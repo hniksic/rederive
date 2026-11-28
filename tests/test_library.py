@@ -1749,7 +1749,7 @@ LIBRARY_CASES = [
         ),
         (
             "HOMOGENEOUS((3*x^2*y - y^3)/(x^3 - 3*x*y^2), x, y, -3, -2)",
-            "LN(y/x)/2 - LN(y^2/x^2 + 1) + LN(13*SQRT(6)/18) = LN(-x/3)",
+            "LN(y/x)/2 - LN(y^2/x^2 + 1) + LN(169/54)/2 = LN(-x/3)",
         ),
         ("HOMOGENEOUS(1 + y/x, x, y, 1, 0)", "y/x = LN(x)"),
         ("HOMOGENEOUS(x*y, x, y, 1, 1)", "\"inapplicable\""),
@@ -1846,7 +1846,7 @@ LIBRARY_CASES = [
             "LIN_FRAC((-3*x + 2*y - 10)/(2*x - 3*y - 5), -3, 2, -10, 2, -3, -5, x, "
             "y, 0, 3)",
             "-LN(-(x - y + 1)/(x + 8))/6 - 5*LN((x + y + 15)/(x + 8))/6 "
-            "+ LN(3*3^(2/3)/4) = LN(x/8 + 1)",
+            "+ LN(243/64)/3 = LN(x/8 + 1)",
         ),
     ),
     (

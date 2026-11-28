@@ -1907,6 +1907,37 @@ def test_an_exponential_of_a_logarithm_is_a_power(text, expected, context):
     assert simp(text, context) == expected
 
 
+#: Logarithms of numbers keep a rational argument: fractional coefficients are joined
+#: over their common denominator, and a root comes out of a logarithm. Whole
+#: coefficients are powers of the arguments, and a lone logarithm stands.
+LOGARITHMS_OF_NUMBERS = [
+    ("LN(7)/2 - LN(5)/2", "LN(7/5)/2"),
+    ("LN(2)/2 + LN(7)/2 - LN(3)/2 - LN(5)/2", "LN(14/15)/2"),
+    ("LN(2)/4 + LN(3)/4 - LN(7)/4", "LN(6/7)/4"),
+    ("LN(3)/6 - LN(2)/3", "LN(3/4)/6"),
+    ("LN(7)/2 + LN(2)", "LN(28)/2"),
+    ("LN(2)/2 - LN(3)/2 + pi", "pi + LN(2/3)/2"),
+    ("LN(2)/2 + LN(3)/2 + LN(x + 1)", "LN(x + 1) + LN(6)/2"),
+    ("LN(2)/2 + LN(8)/2 + x", "x + 2*LN(2)"),
+    ("LN(SQRT(210)/15)", "LN(14/15)/2"),
+    ("LN((14/15)^(1/3))", "LN(14/15)/3"),
+    ("LN((6/7)^(1/4))", "LN(6/7)/4"),
+    ("LN(2*SQRT(7))", "LN(28)/2"),
+    ("LN(1/SQRT(2))", "-LN(2)/2"),
+    ("LN(2^(1/3)*SQRT(3))", "LN(108)/6"),
+    ("INT(1/(1 - x^2), x, 5, 6)", "LN(14/15)/2"),
+    ("INT(1/(4 - x^2), x, 5, 6)", "LN(6/7)/4"),
+    ("3*LN(2) + LN(5)", "LN(40)"),
+    ("LN(2)/2 + x", "x + LN(2)/2"),
+    ("LN(SQRT(2) + 1)", "LN(SQRT(2) + 1)"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LOGARITHMS_OF_NUMBERS, ids=str)
+def test_a_logarithm_of_a_number_keeps_a_rational_argument(text, expected):
+    assert simp(text) == expected
+
+
 #: Section 4.5's rectangular form, and three cases it doesn't cover: a symbolic base;
 #: a fifth root, which would need nested radicals; and a seventh, which would need a
 #: cosine, i.e. the polar form the rule avoids.
