@@ -1925,6 +1925,31 @@ def test_a_numeric_power_that_is_complex_is_written_in_rectangular_form(text, ex
     assert simp(text) == expected
 
 
+#: Powers multiplied together are one number, with the product of their moduli and the
+#: sum of their angles: two eighths of a turn make a quarter, plainly written though
+#: neither factor is. The last two add up to angles that are not, and stand.
+RECTANGULAR_PRODUCTS = [
+    ("(-1)^(1/8)*SQRT(1 + #i)", "2^(3/4)/2 + 2^(3/4)*#i/2"),
+    ("(-1)^(1/8)/2^(3/4)*SQRT(1 + #i) + #i*#e^(pi*#i/2)", "-1/2 + #i/2"),
+    ("SQRT(1 + #i)*SQRT(1 - #i)", "SQRT(2)"),
+    ("SQRT(1 + #i)/(-1)^(1/8)", "2^(1/4)"),
+    ("(-1)^(1/8)/SQRT(1 + #i)", "2^(3/4)/2"),
+    ("SQRT(-1 + #i)*(-1)^(1/8)", "2^(1/4)*#i"),
+    ("SQRT(-1 - #i)*(-1)^(1/8)", "2^(3/4)/2 - 2^(3/4)*#i/2"),
+    ("SQRT(2 + 2*#i)*SQRT(1 + #i)", "SQRT(2) + SQRT(2)*#i"),
+    ("(1 + SQRT(3)*#i)^(1/4)*(-1)^(1/6)", "2^(3/4)/2 + 2^(3/4)*#i/2"),
+    ("#e^(#i*pi/8)*SQRT(1 - #i)", "2^(1/4)"),
+    ("x*pi*SQRT(1 + #i)*SQRT(1 - #i)", "SQRT(2)*pi*x"),
+    ("(-1)^(1/8)*(-1)^(1/5)*SQRT(1 + #i)", "(-1)^(13/40)*SQRT(1 + #i)"),
+    ("(-1)^(1/8)*(-1)^(1/7)*SQRT(1 + #i)", "(-1)^(15/56)*SQRT(1 + #i)"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), RECTANGULAR_PRODUCTS, ids=str)
+def test_a_product_of_complex_powers_is_one_number_in_rectangular_form(text, expected):
+    assert simp(text) == expected
+
+
 #: A power with a complex exponent is its principal value, `#e^(z*LN(b))`. An
 #: exponential of a rational multiple of `pi*#i` is written in rectangular form when
 #: the cosine and sine have simple values, like a root of -1 above.

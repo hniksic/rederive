@@ -7641,8 +7641,81 @@ def _rectangular(expression: sp.Basic) -> sp.Basic:
     `x`. And only when both parts come out plainly written: the seventh root of -1
     would be `COS(pi/7) + #i*SIN(pi/7)`, polar form in disguise, and the fifth root
     needs nested radicals, so both are left alone.
+
+    Powers multiplied together are taken as one number first (see
+    `_product_in_rectangular`), since their product can be plainly written where none
+    of them is.
     """
+    expression = expression.replace(
+        lambda e: e.is_Mul, _product_in_rectangular, simultaneous=False
+    )
     return expression.replace(_is_complex_power, _in_rectangular, simultaneous=False)
+
+
+def _product_in_rectangular(product: sp.Mul) -> sp.Basic:
+    """Write the non-real numeric powers in a product as one number in rectangular
+    form, if their arguments add up to an angle whose cosine and sine are plainly
+    written.
+
+    The principal `z^r` is `ABS(z)^r*#e^(#i*r*PHASE(z))` for every real `r`, so a
+    product of such powers has the product of the moduli and the sum of the angles.
+    `(-1)^(1/8)*SQRT(1 + #i)` is `2^(1/4)*#e^(#i*pi/4)`, i.e. `2^(3/4)*(1 + #i)/2`,
+    though each factor is an eighth of a turn, whose rectangular form needs nested
+    radicals. The roots of rationals beside the powers are multiplied in, so that
+    `2^(1/4)*(1 + #i)/2^(3/4)` comes out as `1/2 + #i/2`.
+    """
+    polar = {
+        factor: _polar_form(factor)
+        for factor in product.args
+        if _is_complex_power(factor) or _is_turn(factor)
+    }
+    if len(polar) < 2 or None in polar.values():
+        return product
+    angle = _plain_angle(sp.pi * sp.Add(*[turn for _, turn in polar.values()]))
+    if angle is None:
+        return product
+    cosine, sine = angle
+    surds = [
+        factor
+        for factor in product.args
+        if factor.is_Rational
+        or (factor.is_Pow and factor.exp.is_Rational and factor.base.is_Rational
+            and factor.base > 0)
+    ]
+    rest = [factor for factor in product.args if factor not in polar and factor not in surds]
+    modulus = sp.Mul(*surds, *[modulus for modulus, _ in polar.values()])
+    return sp.Mul(*rest) * sp.expand(modulus * (cosine + sp.I * sine))
+
+
+def _is_turn(expression: sp.Basic) -> bool:
+    """Whether `expression` is `#e^(#i*pi*r)` for a rational `r`."""
+    return isinstance(expression, sp.exp) and bool(
+        (expression.args[0] / (sp.I * sp.pi)).is_Rational
+    )
+
+
+def _polar_form(power: sp.Basic) -> tuple[sp.Basic, sp.Rational] | None:
+    """The modulus of a numeric power `z^r` and its principal argument as a multiple of
+    pi, or None unless the argument of `z` is a rational multiple of pi that is found
+    exactly: the signs of the parts of `z` from their structure, the angle from the
+    arctangent of their ratio. `#e^(#i*pi*r)` is its own polar form."""
+    if _is_turn(power):
+        return sp.Integer(1), power.args[0] / (sp.I * sp.pi)
+    real, imaginary = power.base.as_real_imag()
+    across, up = _known_sign(real), _known_sign(imaginary)
+    if across is None or up is None or not (across or up):
+        return None
+    if not up:
+        turn = sp.Integer(0 if across > 0 else 1)
+    elif not across:
+        turn = sp.Rational(up, 2)
+    else:
+        acute = sp.atan((up * imaginary) / (across * real)) / sp.pi
+        if not acute.is_Rational:
+            return None
+        turn = up * (acute if across > 0 else 1 - acute)
+    modulus = sp.sqrt(sp.expand(real**2 + imaginary**2))
+    return modulus**power.exp, turn * power.exp
 
 
 def _is_complex_power(expression: sp.Basic) -> bool:
@@ -7854,7 +7927,7 @@ def _plain_angle(angle: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
     if not (angle / sp.pi).is_Rational:
         return None
     cosine, sine = sp.cos(angle), sp.sin(angle)
-    if not _plainly_written(cosine + sine):
+    if not (_plainly_written(cosine) and _plainly_written(sine)):
         return None
     return cosine, sine
 
