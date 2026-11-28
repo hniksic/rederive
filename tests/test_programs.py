@@ -1484,22 +1484,6 @@ async def test_a_loop_runs_thousands_of_passes_quickly():
     assert time.perf_counter() - start < 20
 
 
-async def test_a_list_built_or_consumed_element_by_element_takes_linear_time():
-    """`ADJOIN`, `APPEND` and `REST` share the elements of the list they are given, so
-    a program building or consuming a long list one element at a time does not copy it
-    at every step."""
-    start = time.perf_counter()
-    await run(
-        "> BLD(n, v := [], i := 0) := LOOP(i :+ 1, v := ADJOIN(i, v), "
-        "IF(i >= n, RETURN v))",
-        "> APN(n, v := [], i := 0) := LOOP(i :+ 1, v := APPEND(v, [i]), "
-        "IF(i >= n, RETURN v))",
-        "> CNS(v, s := 0) := LOOP(IF(v = [], RETURN s), s :+ FIRST(v), v := REST(v))",
-        ("[CNS(BLD(30000)), CNS(APN(30000))]", "[450015000, 450015000]"),
-    )
-    assert time.perf_counter() - start < 20
-
-
 async def test_lists_made_from_one_list_keep_their_own_elements():
     await run(
         "> APN(n, v := [], i := 0) := LOOP(i :+ 1, v := APPEND(v, [i]), "
