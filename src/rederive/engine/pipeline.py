@@ -7649,7 +7649,204 @@ def _rectangular(expression: sp.Basic) -> sp.Basic:
     expression = expression.replace(
         lambda e: e.is_Mul, _product_in_rectangular, simultaneous=False
     )
+    expression = expression.replace(
+        lambda e: e.is_Add or e.is_Mul, _one_part_cancelled, simultaneous=False
+    )
     return expression.replace(_is_complex_power, _in_rectangular, simultaneous=False)
+
+
+def _one_part_cancelled(expression: sp.Basic) -> sp.Basic:
+    """Write a product of non-real numeric powers, or two terms of a sum with such
+    powers, over real radicals where the real or the imaginary part cancels.
+
+    A power that is not plainly written in rectangular form stands, but its parts are
+    still real radicals, and what is left when one of them cancels is no longer polar
+    form in disguise: a term added to its conjugate is twice its real part, so
+    `SQRT(1 + #i) + SQRT(1 - #i)` is `SQRT(2*SQRT(2) + 2)`, and a term less its
+    conjugate is twice its imaginary part, `#i*SQRT(2*SQRT(2) - 2)`. Likewise
+    `SQRT(1 + 2*#i)*SQRT(1 - 2*#i)` is `SQRT(5)`. The cancellation is the exact one of
+    like terms, and the result is taken where it is plainly written or a single term:
+    a difference of two nested roots is no clearer than the powers it would replace.
+    """
+    if expression.is_Mul:
+        parts = _parts(expression)
+        if parts is None:
+            return expression
+        found = _surviving_part(*parts)
+        return expression if found is None else found
+    terms = list(expression.args)
+    parts = {
+        index: found
+        for index, term in enumerate(terms)
+        if (found := _parts(term)) is not None
+    }
+    pending = list(parts)
+    while pending:
+        first = pending.pop(0)
+        for second in pending:
+            if any(not parts[first][k] and not parts[second][k] for k in (0, 1)):
+                # Each is real, or each imaginary, on its own.
+                continue
+            joined = _surviving_part(
+                parts[first][0] + parts[second][0],
+                parts[first][1] + parts[second][1],
+            )
+            if joined is not None:
+                terms[first], terms[second] = joined, sp.S.Zero
+                pending.remove(second)
+                break
+    return sp.Add(*terms) if sp.S.Zero in terms else expression
+
+
+def _surviving_part(real: sp.Basic, imaginary: sp.Basic) -> sp.Basic | None:
+    """`real + #i*imaginary` if one of the two is 0 and the other is plainly written or
+    a single term, else None."""
+    real, imaginary = sp.expand(real), sp.expand(imaginary)
+    if real != 0 and imaginary != 0:
+        return None
+    value = _roots_folded(real + imaginary)
+    if value.is_Add and not _plainly_written(value):
+        return None
+    if real != 0:
+        return value
+    # `#i*SQRT(2*SQRT(2) - 2)` is `SQRT(2 - 2*SQRT(2))` where that is shorter, as the
+    # identities leave it.
+    return _gated(sp.I * value, _on_powers(sp.powsimp))
+
+
+def _parts(term: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
+    """The real and imaginary parts of a term that is a real coefficient times non-real
+    numeric powers (and possibly `#i`), written with real radicals, or None if it is
+    not such a term or they can't be so written.
+
+    The powers whose base has a rational part of a turn for its argument are taken
+    together in polar form, as modulus times cosine and sine of the summed angle. A
+    half-integer power of any other `a + b*#i` with rational parts has the parts of
+    its square root (see `_root_parts`).
+    """
+    coefficient = sp.S.One
+    value = (sp.S.One, sp.S.Zero)
+    modulus, turn = sp.S.One, sp.S.Zero
+    powers = False
+    for factor in sp.Mul.make_args(term):
+        if factor is sp.I:
+            value = _times(value, (sp.S.Zero, sp.S.One))
+        elif _is_complex_power(factor) or _is_turn(factor) or _is_off_the_line(factor):
+            powers = True
+            polar = _polar_form(factor)
+            if polar is not None:
+                modulus, turn = modulus * polar[0], turn + polar[1]
+                continue
+            root = _root_parts(factor)
+            if root is None:
+                return None
+            value = _times(value, root)
+        elif factor.is_real:
+            coefficient *= factor
+        else:
+            return None
+    if not powers:
+        return None
+    if turn:
+        cosine, sine = sp.cos(sp.pi * turn), sp.sin(sp.pi * turn)
+        if cosine.atoms(sp.Function) or sine.atoms(sp.Function):
+            return None
+        value = _times(value, (cosine, sine))
+    scale = coefficient * modulus
+    return scale * value[0], scale * value[1]
+
+
+def _is_off_the_line(expression: sp.Basic) -> bool:
+    """Whether `expression` is a fractional power of a non-real number, which is a
+    complex power even where sympy can't tell that its value is not real."""
+    return (
+        isinstance(expression, sp.Pow)
+        and bool(expression.exp.is_Rational)
+        and not expression.exp.is_Integer
+        and bool(expression.base.is_number)
+        and expression.base.is_real is False
+    )
+
+
+def _times(
+    first: tuple[sp.Basic, sp.Basic], second: tuple[sp.Basic, sp.Basic]
+) -> tuple[sp.Basic, sp.Basic]:
+    """The product of two complex numbers given by their parts."""
+    (a, b), (c, d) = first, second
+    return sp.expand(a * c - b * d), sp.expand(a * d + b * c)
+
+
+def _root_parts(power: sp.Pow) -> tuple[sp.Basic, sp.Basic] | None:
+    """The parts of `(a + b*#i)^(k/2)` for rational `a` and `b`, `b` other than 0, and
+    odd `k`, or None for another power.
+
+    The principal `SQRT(a + b*#i)` has the real part `SQRT((m + a)/2)` and the imaginary
+    part `SIGN(b)*SQRT((m - a)/2)`, where `m` is the modulus `SQRT(a^2 + b^2)`. For a
+    positive `k` the power is that root times the integer power
+    `(a + b*#i)^((k - 1)/2)`, and for a negative one it is the conjugate of the
+    power for `-k` over `m^(-k)`, the square of its modulus.
+    """
+    if power.exp.q != 2:
+        return None
+    if power.exp < 0:
+        found = _root_parts(1 / power)
+        if found is None:
+            return None
+        real, imaginary = found
+        square = sp.Abs(power.base) ** (-power.exp.p)
+        return sp.expand(real / square), sp.expand(-imaginary / square)
+    real, imaginary = power.base.as_real_imag()
+    if not (real.is_Rational and imaginary.is_Rational and imaginary):
+        return None
+    modulus = sp.sqrt(real**2 + imaginary**2)
+    sign = 1 if imaginary > 0 else -1
+    root = (sp.sqrt((modulus + real) / 2), sign * sp.sqrt((modulus - real) / 2))
+    whole = sp.expand((real + sp.I * imaginary) ** ((power.exp.p - 1) // 2))
+    return _times(whole.as_real_imag(), root)
+
+
+def _roots_folded(value: sp.Basic) -> sp.Basic:
+    """`value` with the numeric coefficient of each term that has one square root of a
+    sum taken under that root, and the largest rational square taken back out of the
+    radicand: `2*SQRT(SQRT(2)/2 + 1/2)` is `SQRT(2*SQRT(2) + 2)`, and three times it
+    is `3*SQRT(2*SQRT(2) + 2)`. The radicand is written the same way.
+
+    Only rationals and square and fourth roots of positive rationals go in, whose
+    squares leave the radicand a sum of square roots.
+    """
+
+    def folded(term: sp.Basic) -> sp.Basic:
+        factors = sp.Mul.make_args(term)
+        roots = [
+            factor
+            for factor in factors
+            if factor.is_Pow and factor.exp is sp.S.Half and factor.base.is_Add
+        ]
+        if len(roots) != 1 or not roots[0].base.is_number:
+            return term
+        (root,) = roots
+        inside = [
+            factor
+            for factor in factors
+            if factor.is_Rational
+            or (factor.is_Pow and factor.base.is_Rational and factor.base > 0
+                and factor.exp.is_Rational and factor.exp.q in (2, 4))
+        ]
+        outside = [factor for factor in factors if factor not in (*inside, root)]
+        scale = sp.Mul(*inside)
+        sign = -1 if scale < 0 else 1
+        radicand = _roots_folded(scale**2 * root.base)
+        content, primitive = radicand.primitive()
+        # `content` is `square^2*free/q^2` with `free` square-free.
+        free = prod(
+            prime
+            for prime, power in sp.factorint(content.p * content.q).items()
+            if power % 2
+        )
+        square = sp.sqrt(content / free)
+        return sign * square * sp.Mul(*outside) * sp.sqrt(sp.expand(free * primitive))
+
+    return sp.Add(*[folded(term) for term in sp.Add.make_args(sp.expand(value))])
 
 
 def _product_in_rectangular(product: sp.Mul) -> sp.Basic:
@@ -7706,15 +7903,15 @@ def _polar_form(power: sp.Basic) -> tuple[sp.Basic, sp.Rational] | None:
     if across is None or up is None or not (across or up):
         return None
     if not up:
-        turn = sp.Integer(0 if across > 0 else 1)
+        modulus, turn = across * real, sp.Integer(0 if across > 0 else 1)
     elif not across:
-        turn = sp.Rational(up, 2)
+        modulus, turn = up * imaginary, sp.Rational(up, 2)
     else:
         acute = sp.atan((up * imaginary) / (across * real)) / sp.pi
         if not acute.is_Rational:
             return None
+        modulus = sp.sqrt(sp.expand(real**2 + imaginary**2))
         turn = up * (acute if across > 0 else 1 - acute)
-    modulus = sp.sqrt(sp.expand(real**2 + imaginary**2))
     return modulus**power.exp, turn * power.exp
 
 

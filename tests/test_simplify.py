@@ -1945,6 +1945,44 @@ RECTANGULAR_PRODUCTS = [
 ]
 
 
+#: A power that is not plainly written still has real radicals for its parts, and they
+#: are used where one part cancels: in a term added to its conjugate or taken from it,
+#: and in a product. The first is Derive's answer. The last four stand: the parts don't
+#: cancel, the result would be a difference of nested roots, a seventh of a turn has
+#: no radicals, and the base is not a number.
+CANCELLED_PARTS = [
+    ("SQRT(1 + #i) + SQRT(1 - #i)", "SQRT(2*SQRT(2) + 2)"),
+    ("SQRT(1 + #i) - SQRT(1 - #i)", "SQRT(2 - 2*SQRT(2))"),
+    ("SQRT(1 - #i) - SQRT(1 + #i)", "-SQRT(2 - 2*SQRT(2))"),
+    ("#i*SQRT(1 + #i) - #i*SQRT(1 - #i)", "-SQRT(2*SQRT(2) - 2)"),
+    ("SQRT(-1 + #i) + SQRT(-1 - #i)", "SQRT(2*SQRT(2) - 2)"),
+    ("SQRT(1 + 2*#i) + SQRT(1 - 2*#i)", "SQRT(2*SQRT(5) + 2)"),
+    ("SQRT(1/2 + #i/3) - SQRT(1/2 - #i/3)", "SQRT(9 - 3*SQRT(13))/3"),
+    ("1/SQRT(1 + #i) + 1/SQRT(1 - #i)", "SQRT(SQRT(2) + 1)"),
+    ("1/SQRT(1 + 2*#i) + 1/SQRT(1 - 2*#i)", "SQRT(10*SQRT(5) + 10)/5"),
+    ("3*x*SQRT(1 + #i) + 3*x*SQRT(1 - #i)", "3*SQRT(2*SQRT(2) + 2)*x"),
+    (
+        "SQRT(1 + #i) + SQRT(1 - #i) + SQRT(2 + #i) + SQRT(2 - #i)",
+        "SQRT(2*SQRT(5) + 4) + SQRT(2*SQRT(2) + 2)",
+    ),
+    ("(-1)^(1/8) + (-1)^(-1/8)", "SQRT(SQRT(2) + 2)"),
+    ("#e^(#i*pi/8) + #e^(-#i*pi/8)", "SQRT(SQRT(2) + 2)"),
+    ("(-1)^(1/10) + (-1)^(-1/10)", "SQRT(2*SQRT(5) + 10)/2"),
+    ("(-1)^(1/5) + (-1)^(-1/5)", "SQRT(5)/2 + 1/2"),
+    ("SQRT(1 + 2*#i)*SQRT(1 - 2*#i)", "SQRT(5)"),
+    ("(1 + 2*#i)^(3/2)*(1 - 2*#i)^(3/2)", "5*SQRT(5)"),
+    ("SQRT(1 + #i) + 2*SQRT(1 - #i)", "SQRT(1 + #i) + 2*SQRT(1 - #i)"),
+    ("(1 + 2*#i)^(3/2) + (1 - 2*#i)^(3/2)", "(1 + 2*#i)^(3/2) + (1 - 2*#i)^(3/2)"),
+    ("(-1)^(1/7) + (-1)^(-1/7)", "(-1)^(1/7) - (-1)^(6/7)"),
+    ("SQRT(x + #i) + SQRT(x - #i)", "SQRT(x - #i) + SQRT(x + #i)"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), CANCELLED_PARTS, ids=str)
+def test_complex_powers_are_real_radicals_where_a_part_cancels(text, expected):
+    assert simp(text) == expected
+
+
 @pytest.mark.parametrize(("text", "expected"), RECTANGULAR_PRODUCTS, ids=str)
 def test_a_product_of_complex_powers_is_one_number_in_rectangular_form(text, expected):
     assert simp(text) == expected
