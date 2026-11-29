@@ -14,8 +14,10 @@ import math
 import time
 
 import pytest
+import sympy as sp
 from simplifying import simp
 
+from rederive.engine import factoring, reach
 from rederive.engine.computing import Amount, Context, Definition, factor, simplify
 from rederive.engine.context import Precision
 from rederive.model.session import Session
@@ -668,3 +670,20 @@ def test_a_large_number_with_only_small_prime_factors_factors_at_once():
         "64871*75431*75479*76123*76717*81457*82003*94933*94993"
     )
     assert time.perf_counter() - started < 5
+
+
+def test_a_sum_too_large_to_multiply_out_is_factored_only_trivially(monkeypatch):
+    # Sympy factors each factor of the numerator and denominator multiplied out, of a
+    # power its base alone.
+    x, y = sp.symbols("x y")
+    huge = (x + y) ** (10**400)
+    assert not factoring._polynomials_within_reach(huge - 1)
+    assert not factoring._polynomials_within_reach(x * huge - x)
+    assert not factoring._polynomials_within_reach(1 / (huge - 1))
+    assert factoring._polynomials_within_reach(huge * (x**2 - 1))
+    # With the bound at ten terms, `(x + y)^20 - 1` is past it, and only the content
+    # comes out.
+    monkeypatch.setattr(reach, "EXPANSION", 10)
+    monkeypatch.setattr(reach, "_CEILING", 11)
+    assert simp("FACTOR(x*(x + y)^20 - x)") == "x*((x + y)^20 - 1)"
+    assert simp("FACTOR((x + y)^20*(x^2 - 1))") == "(x + 1)*(x - 1)*(x + y)^20"

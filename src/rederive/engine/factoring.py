@@ -44,6 +44,7 @@ from sympy.core.mul import _keep_coeff
 
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
 from rederive.engine.matrix_factoring import MATRIX_AMOUNTS, matrix_product
+from rederive.engine.reach import expands_within_reach
 from rederive.engine.shape import attempt as _attempt
 from rederive.engine.shape import distributed
 from rederive.engine.vectors import Vector
@@ -218,11 +219,33 @@ def _leaf(expression: sp.Basic, request: _Request) -> sp.Basic:
     elif not expression.free_symbols:
         return expression
     else:
+        amount = request.amount
+        if not _polynomials_within_reach(expression):
+            # Trivial factors no sum, so it multiplies nothing out.
+            amount = Amount.TRIVIAL
         generators = _generators(expression, request.variables)
-        product = _attempt(
-            expression, lambda e: _AMOUNTS[request.amount](e, generators)
-        )
+        product = _attempt(expression, lambda e: _AMOUNTS[amount](e, generators))
     return request.finish(product) if request.finish else product
+
+
+def _polynomials_within_reach(expression: sp.Expr) -> bool:
+    """Whether the polynomials sympy factors `expression` as can be built (see `reach`).
+
+    Sympy puts the expression over one denominator and multiplies out each factor of
+    the numerator and the denominator, of a power its base alone: `(x + y)^(10^400)` is
+    factored as `x + y`, but `(x + y)^(10^400) - 1` would be multiplied out, which no
+    memory holds. Such an expression is factored only as Trivial does.
+    """
+    try:
+        combined = sp.together(expression)
+    except Exception:
+        return True
+    for factor in sp.Mul.make_args(combined):
+        if factor.is_Pow and factor.base is not sp.E:
+            factor = factor.base
+        if not expands_within_reach(factor):
+            return False
+    return True
 
 
 def _generators(
@@ -259,10 +282,15 @@ def _trivial(expression: sp.Expr, generators: tuple[sp.Symbol, ...]) -> sp.Expr:
     split = expression.replace(
         sp.exp,
         lambda exponent: sp.Mul(
-            *(sp.exp(term) for term in sp.Add.make_args(sp.expand(exponent)))
+            *(sp.exp(term) for term in sp.Add.make_args(_expanded(exponent)))
         ),
     )
     return _joined_exponentials(_over_common_denominator(split))
+
+
+def _expanded(expression: sp.Expr) -> sp.Expr:
+    """`expression` multiplied out, where that is within reach (see `reach`)."""
+    return sp.expand(expression) if expands_within_reach(expression) else expression
 
 
 def _over_common_denominator(expression: sp.Expr) -> sp.Expr:
