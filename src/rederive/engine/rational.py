@@ -31,6 +31,7 @@ upstream assumes it real and puts `#i` into the answer for `1/(x^4 + x + 1)`; an
 from __future__ import annotations
 
 import sympy as sp
+from sympy.core.evalf import PrecisionExhausted
 from sympy.core.sorting import ordered
 from sympy.integrals.rationaltools import log_to_atan, ratint_logpart, ratint_ratpart
 from sympy.polys.polyroots import roots
@@ -346,15 +347,26 @@ def _roots_real_complex(q: sp.Poly) -> tuple[dict, dict] | None:
 
 def _conjugate_by_value(r: sp.Basic, others: list) -> sp.Basic | None:
     """The unique element of `others` numerically equal to the conjugate of `r`, or None
-    (also if `r` is real)."""
-    value = sp.N(r, 30)
-    if abs(sp.im(value)) <= sp.Float("1e-20", 30) * (1 + abs(value)):
+    (also if `r` is real, or a value can't be computed to full accuracy).
+
+    `others` are the roots of the real polynomial not yet paired, which hold the
+    conjugate of `r`, itself a root. Each value is computed to 30 digits, an accuracy
+    `evalf` ensures by its error control or raises for (as in sympy's own sign tests),
+    so the conjugate lies within the tolerance of 1e-20: a lone root within it is the
+    conjugate, and where two are, none is taken.
+    """
+    try:
+        value = sp.N(r, 30, strict=True)
+        if abs(sp.im(value)) <= sp.Float("1e-20", 30) * (1 + abs(value)):
+            return None
+        tolerance = sp.Float("1e-20", 30) * abs(value)
+        close = [
+            other
+            for other in others
+            if abs(sp.N(other, 30, strict=True) - sp.conjugate(value)) <= tolerance
+        ]
+    except PrecisionExhausted:
         return None
-    close = [
-        other
-        for other in others
-        if abs(sp.N(other, 30) - sp.conjugate(value)) <= sp.Float("1e-20", 30) * abs(value)
-    ]
     return close[0] if len(close) == 1 else None
 
 

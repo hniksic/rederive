@@ -23,6 +23,7 @@ import pytest
 import sympy as sp
 from simplifying import declared, declaring, parse, simp
 
+from rederive.engine import rational
 from rederive.engine.computing import Context, simplify, to_sympy
 from rederive.engine.integration.indefinite import by_a_positive_substitution
 from rederive.engine.integration.proof import unbroken
@@ -1015,6 +1016,20 @@ def test_an_antiderivative_is_written_in_radicals_where_the_roots_are_known():
         "+ SIN(3*pi/14)*LN(x^2 + 2*SIN(3*pi/14)*x + 1)/7 "
         "- SIN(pi/14)*LN(x^2 - 2*SIN(pi/14)*x + 1)/7 + LN(x + 1)/7"
     )
+
+
+def test_a_root_is_paired_only_with_a_lone_conjugate_by_value():
+    t = sp.Symbol("t")
+    found = list(sp.roots(sp.Poly(16777216 * t**8 + 1, t)))
+    root, others = found[0], found[1:]
+    mate = rational._conjugate_by_value(root, others)
+    assert mate in others
+    assert abs(complex(sp.N(mate - sp.conjugate(root), 30))) < 1e-25
+    # Two roots within the tolerance of the conjugate: neither is taken.
+    near = mate + sp.Rational(1, 10**25)
+    assert rational._conjugate_by_value(root, [*others, near]) is None
+    # A real root has no conjugate to pair with.
+    assert rational._conjugate_by_value(sp.sqrt(2), [-sp.sqrt(2)]) is None
 
 
 def test_an_antiderivative_pairs_roots_whose_radicals_are_written_apart():
