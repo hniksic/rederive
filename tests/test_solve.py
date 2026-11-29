@@ -2047,6 +2047,22 @@ def test_an_underdetermined_system_reduces_to_the_rows_of_its_echelon_form():
     )
 
 
+def test_an_echelon_form_divides_only_by_a_pivot_nonzero_for_every_parameter():
+    # Reducing would divide by `k - 2`, leaving rows undefined at `k = 2`, where the
+    # solution `y = 1` holds for every `x`. The solution is written as found instead.
+    assert simp("SOLVE([(k - 2)*x + y = 1, 2*(k - 2)*x + 2*y = 2], [x, y])") == (
+        "[y = x*(2 - k) + 1]"
+    )
+    assert simp("SOLVE([(k - 2)*x + y + z = 1, x - y = 0], [x, y, z])") == (
+        "[y = x AND z = x*(1 - k) + 1]"
+    )
+
+
+def test_variables_sharing_a_free_value_are_written_equal():
+    # The free value of `x` is that of `y` too, which naming it `x` must not drop.
+    assert simp("SOLVE([x*y = y^2, z = x^2, y = x], [x, y, z])") == "[y = x AND z = x^2]"
+
+
 # -- nonlinear systems ----------------------------------------------------------
 
 

@@ -58,7 +58,7 @@ from rederive.engine.context import (
     Precision,
     TrigPower,
 )
-from rederive.engine.normal import normal_form
+from rederive.engine.normal import expands_within_reach, normal_form
 from rederive.model.expr import Kind
 from rederive.syntax import ParseState, VariableDeclaration, parse_expression
 from rederive.syntax.names import BUILTIN_FUNCTIONS
@@ -657,6 +657,16 @@ def test_the_normal_form_does_not_depend_on_which_equal_numbers_are_shared():
     assert sp.srepr(shared) == sp.srepr(apart)
     assert sp.srepr(normal_form(apart)) == sp.srepr(normal_form(shared))
     assert sp.srepr(normal_form(apart)) == sp.srepr(shared)
+
+
+def test_the_size_of_a_power_of_a_sum_is_counted_exactly():
+    # `(x + y + z)^n` has `C(n + 2, 2)` terms: 19,900 for 198, which is within the
+    # bound, and 20,100 for 199, which is past it. An exponent with hundreds of digits
+    # is counted too, past the bound, rather than overflowing.
+    x, y, z = sp.symbols("x y z")
+    assert expands_within_reach((x + y + z) ** 198)
+    assert not expands_within_reach((x + y + z) ** 199)
+    assert not expands_within_reach((x + y) ** (10**400))
 
 
 # -- domains: the whole of "don't guess" --------------------------------------

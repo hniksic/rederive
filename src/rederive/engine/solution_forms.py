@@ -43,6 +43,7 @@ from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.logic.boolalg import Boolean, BooleanAtom
 
 from rederive.engine.context import Angle, Context, Precision
+from rederive.engine.matrix_factoring import reduced_echelon
 from rederive.engine.normal import normal_form
 from rederive.engine.ordering import main_order
 from rederive.engine.sets import is_set
@@ -892,17 +893,28 @@ def _underdetermined(
         if echelon is not None:
             done.append(relations)
             return echelon
-    named = {
-        value: symbol
-        for symbol, value in zip(symbols, row, strict=True)
-        if value in found.minted
-    }
-    equations = [
+    equations = _named_free_values(row, symbols, found, context)
+    return InOrder(*equations)
+
+
+def _named_free_values(
+    row: tuple[sp.Basic, ...],
+    symbols: tuple[sp.Symbol, ...],
+    found: _Found,
+    context: Context,
+) -> list[sp.Basic]:
+    """The equations of a solution with free values, each free value named by the first
+    variable it is the value of: `x = @1, y = @1, z = 1 - 2*@1` is `y = x AND z = 1 -
+    2*x`."""
+    named: dict[sp.Basic, sp.Symbol] = {}
+    for symbol, value in zip(symbols, row, strict=True):
+        if value in found.minted:
+            named.setdefault(value, symbol)
+    return [
         _equated(symbol, value.xreplace(named), context)
         for symbol, value in zip(symbols, row, strict=True)
-        if value not in found.minted
+        if named.get(value) != symbol
     ]
-    return InOrder(*equations)
 
 
 def _conditioned_underdetermined(
@@ -936,16 +948,7 @@ def _conditioned_underdetermined(
     row = tuple(values[symbol] for symbol in symbols)
     if not any(value.has(*found.minted) for value in row):
         return part
-    named = {
-        value: symbol
-        for symbol, value in zip(symbols, row, strict=True)
-        if value in found.minted
-    }
-    equations = [
-        _equated(symbol, value.xreplace(named), context)
-        for symbol, value in zip(symbols, row, strict=True)
-        if value not in found.minted
-    ]
+    equations = _named_free_values(row, symbols, found, context)
     if any(equation.has(*found.minted) for equation in equations):
         return part
     written = _echelon(equations, symbols, context) if equations else None
@@ -959,7 +962,9 @@ def _echelon(
     relations: list[sp.Basic], symbols: tuple[sp.Symbol, ...], context: Context
 ) -> sp.Basic | None:
     """A consistent underdetermined linear system as its reduced row echelon form, with
-    the columns in the order of the variables, or None if it isn't linear.
+    the columns in the order of the variables, or None if it isn't linear or its form
+    is not the same at every value of the parameters: dividing by a pivot such as `k -
+    2` would leave the rows undefined at `k = 2`.
 
     Each row is written with its pivot variable first, then the terms in the free
     variables, and the rest on the right: `2*x + 6*y = 2 AND 3*x = 3 - 9*y` is `x + 3*y
@@ -968,11 +973,7 @@ def _echelon(
     try:
         residuals = [relation.lhs - relation.rhs for relation in relations]
         matrix, right = sp.linear_eq_to_matrix(residuals, list(symbols))
-        augmented = matrix.row_join(right)
-        echelon, pivots = augmented.rref(
-            iszerofunc=lambda value: sp.cancel(sp.together(value)).is_zero,
-            simplify=lambda value: sp.cancel(sp.together(value)),
-        )
+        echelon, pivots = reduced_echelon(matrix.row_join(right), generic=False)
     except Exception:
         return None
     if len(symbols) in pivots:

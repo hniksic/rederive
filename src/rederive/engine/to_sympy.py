@@ -65,6 +65,7 @@ from rederive.engine.context import (
 )
 from rederive.engine.fresh import forgotten
 from rederive.engine.integration import integral
+from rederive.engine.matrix_factoring import reduced_echelon
 from rederive.engine.ordering import main_order
 from rederive.engine.printer import (
     HeldBase,
@@ -2997,9 +2998,16 @@ def _explodes(base: sp.Basic, exponent: sp.Basic) -> bool:
 
 def _explodes_factorial(operand: sp.Basic) -> bool:
     """Whether `operand!` is a number too big to build, by the measure of `_explodes`:
-    `(10!)!` would be 22 million digits."""
+    `(10!)!` would be 22 million digits.
+
+    The size is estimated in floating point, which suffices for a limit on what is
+    built. An operand past `POWER_BITS` is too big for that estimate to be needed: `n!`
+    has at least `n - 1` bits.
+    """
     if not (isinstance(operand, sp.Integer) and operand > 1):
         return False
+    if operand > POWER_BITS:
+        return True
     return math.lgamma(int(operand) + 1) / math.log(2) > POWER_BITS
 
 
@@ -8397,68 +8405,47 @@ def _cross(conv: Converter, args: list) -> sp.Basic:
 def _row_reduce(conv: Converter, args: list) -> sp.Basic:
     """`ROW_REDUCE(A)`, and `ROW_REDUCE(A, B)` on the augmented matrix.
 
-    The manual's echelon form is the reduced one (leading 1s with zeros above), as
-    computed by `rref`.
+    The manual's echelon form is the reduced one (leading 1s with zeros above). With
+    symbolic entries it is the generic form, that of the matrix over the functions of
+    its variables (see `reduced_echelon`), as the Derive 6 help describes it:
+    `ROW_REDUCE([1, 0; 0, x - 2])` is the identity, though at `x = 2` the form is `[1,
+    0; 0, 0]`. A number has no generic value, so a pivot that is a number not proved
+    zero or nonzero leaves the call as written.
 
     A second matrix is adjoined to the right, solving `A . X = B`: `B`'s columns end up
     holding `X` if `A` is nonsingular. A flat vector second argument is a single column,
     as in `A . X = b`, which VECTOR.MTH's `APPROX_EIGENVECTOR` uses.
 
     In Approximate mode the entries are evaluated numerically first. Pivoting asks
-    whether entries are zero, and sympy simplifies undecided ones: for a Newton step
-    with nested exponentials and arctangents, that means factoring a polynomial in
-    several transcendental generators, which never finishes. Approximate numbers are
-    rationals, so zero-testing is trivial.
+    whether entries are zero, and undecided ones are simplified: for a Newton step with
+    nested exponentials and arctangents, that means factoring a polynomial in several
+    transcendental generators, which never finishes. Approximate numbers are rationals,
+    so zero-testing is trivial.
     """
     matrix, *rest = args
     matrix = _linear(_worked_out(matrix, conv.context))
-    if not rest:
-        return from_matrix(matrix.rref()[0])
-    adjoined = _worked_out(_one(rest), conv.context)
-    if isinstance(adjoined, Vector) and not is_matrix(adjoined):
-        adjoined = column(adjoined)
-    return from_matrix(sp.Matrix.hstack(matrix, _linear(adjoined)).rref()[0])
+    if rest:
+        adjoined = _worked_out(_one(rest), conv.context)
+        if isinstance(adjoined, Vector) and not is_matrix(adjoined):
+            adjoined = column(adjoined)
+        matrix = sp.Matrix.hstack(matrix, _linear(adjoined))
+    echelon, _ = reduced_echelon(matrix, generic=True)
+    return from_matrix(echelon)
 
 
 def _rank(conv: Converter, args: list) -> sp.Basic:
-    """`RANK(A)`, the number of independent rows of the matrix `A`, by Gaussian
-    elimination.
+    """`RANK(A)`, the number of independent rows of the matrix `A`: the number of
+    pivots of its reduced echelon form (see `reduced_echelon`).
 
-    Each pivot must be provably nonzero, and every entry left over at the end provably
-    zero; an entry that is either for some values of its variables, such as `x - 2`,
-    leaves the call as written. In Approximate mode the entries are evaluated
-    numerically first, and the rank is that of the rationals they become.
+    The rank is the one at every value of the variables, so each pivot must be proved
+    nonzero and every entry left over proved zero; an entry that is either for some
+    values of its variables, such as `x - 2`, leaves the call as written. In
+    Approximate mode the entries are evaluated numerically first, and the rank is that
+    of the rationals they become.
     """
     value = _worked_out(_one(args), conv.context)
-    matrix = _linear(value)
-    rows = [list(matrix.row(row)) for row in range(matrix.rows)]
-    rank = 0
-    for col in range(matrix.cols):
-        zeros = [_vanishes(rows[row][col]) for row in range(rank, len(rows))]
-        if False not in zeros:
-            if None in zeros:
-                raise ValueError("undecided pivot")
-            continue
-        pivot = rank + zeros.index(False)
-        rows[rank], rows[pivot] = rows[pivot], rows[rank]
-        lead = rows[rank][col]
-        for row in range(rank + 1, len(rows)):
-            factor = rows[row][col]
-            rows[row] = [
-                sp.cancel(lead * entry - factor * above)
-                for entry, above in zip(rows[row], rows[rank], strict=True)
-            ]
-        rank += 1
-    return sp.Integer(rank)
-
-
-def _vanishes(entry: sp.Expr) -> bool | None:
-    """Whether `entry` is zero for every value of its variables, False if for none,
-    None if that is undecided."""
-    known = entry.is_zero
-    if known is None:
-        known = sp.simplify(entry).is_zero
-    return known
+    _, pivots = reduced_echelon(_linear(value), generic=False)
+    return sp.Integer(len(pivots))
 
 
 def _linear(value: sp.Basic) -> sp.ImmutableMatrix:

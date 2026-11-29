@@ -1326,18 +1326,19 @@ def _power_terms(power: sp.Pow) -> int:
     """The number of terms in a power of a sum, or one if it isn't one.
 
     `(u_1 + ... + u_k)^n` has `C(n + k - 1, k - 1)` terms, computed as a running
-    product so it can stop as soon as it passes the limit.
+    product so it can stop as soon as it passes the limit. After `i` steps the product
+    is `C(n + i, i)`, an integer, so each division is exact.
     """
     terms = _expanded_terms(power.base)
     if terms <= 1 or not power.exp.is_Integer or power.exp <= 0:
         return 1
     exponent = int(power.exp)
-    count = 1.0
+    count = 1
     for index in range(1, terms):
-        count *= (exponent + index) / index
+        count = count * (exponent + index) // index
         if count > _EXPANSION:
             return _CEILING
-    return round(count)
+    return count
 
 
 #: Maximum total digits in an evaluated power's integers before the power is kept as

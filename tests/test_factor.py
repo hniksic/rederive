@@ -599,6 +599,16 @@ MATRICES = [
     ("FACTOR(x^2 - 1, Turing)", "FACTOR(x^2 - 1, Turing)"),
     ("FACTORS(x^2 - 1, Schmidt)", "FACTORS(x^2 - 1, Schmidt)"),
     ("FACTOR([[0, 0], [0, 0]], Schmidt)", "FACTOR([[0, 0], [0, 0]], Schmidt)"),
+    # `ACOS(1/3) - 2*ATAN(SQRT(2)/2)` is zero, which nothing here proves: a number has
+    # no generic value, so neither the pivot nor the column's dependence is decided.
+    (
+        "FACTOR([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [0, 1]], Turing)",
+        "FACTOR([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [0, 1]], Turing)",
+    ),
+    (
+        "FACTOR([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 0], [0, 1]], Schmidt)",
+        "FACTOR([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 0], [0, 1]], Schmidt)",
+    ),
 ]
 
 

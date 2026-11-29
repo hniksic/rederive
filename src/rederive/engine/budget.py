@@ -109,7 +109,9 @@ EXTENDED = 1_000_000
 
 #: A test of whether a system of equations is consistent, or a condition on its
 #: parameters zero, done to decide between no solution and a condition: undecided, the
-#: condition stays. The most such a test needs is 75,000 units, in the suite.
+#: condition stays. The most such a test needs is 75,000 units, in the suite. Also the
+#: minimal polynomial that decides whether a number in a matrix being reduced is zero,
+#: which needs at most 21,000 units in the suite.
 DECIDING = 1_000_000
 
 

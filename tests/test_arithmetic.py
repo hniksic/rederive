@@ -176,6 +176,8 @@ def test_a_factorial_too_big_to_build_stays_a_factorial():
     assert simp("10!!") == "3628800!"
     assert simp("2*10!! - 10!!") == "3628800!"
     assert simp("(-1)^(10!!)") == "1"
+    # An operand too big for a float is too big to build, too.
+    assert simp("(10^400)!") == f"{10**400}!"
 
 
 # -- approximation ------------------------------------------------------------

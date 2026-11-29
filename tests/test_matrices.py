@@ -565,12 +565,43 @@ RANKS = [
     ("RANK([[1, 0], [0, x^2 + 1]])", "2"),
     ("RANK([[1, 0], [0, x - 2]])", "RANK([[1, 0], [0, x - 2]])"),
     ("RANK([[a, b], [c, d]])", "RANK([[a, b], [c, d]])"),
+    ("RANK([[x, 1], [1, x]])", "RANK([[x, 1], [1, x]])"),
     ("RANK([1, 2])", "RANK([1, 2])"),
+    # A number that simplifying leaves undecided is decided by its minimal polynomial:
+    # `SIN(pi/14)*SIN(3*pi/14)*COS(pi/7)` is 1/8.
+    ("RANK([[1, 1], [1, 9/8 - SIN(pi/14)*SIN(3*pi/14)*COS(pi/7)]])", "1"),
 ]
 
 
 @pytest.mark.parametrize(("text", "expected"), RANKS, ids=str)
 def test_rank(text, expected):
+    assert simp(text) == expected
+
+
+#: The reduced echelon form of a matrix with variables is the generic one, which the
+#: Derive 6 help shows for `[1, 0; 0, x - 2]`: a pivot may be an entry with variables
+#: that vanishes at some of their values. A number has no generic value, and a pivot
+#: that is a number not proved zero or nonzero leaves the call as written.
+GENERIC_ECHELON = [
+    ("ROW_REDUCE([[x, 1], [1, x]])", "[[1, 0], [0, 1]]"),
+    ("ROW_REDUCE([[1, x], [x, x^2]])", "[[1, x], [0, 0]]"),
+    ("ROW_REDUCE([[SIN(x), COS(x)], [COS(x), -SIN(x)]])", "[[1, 0], [0, 1]]"),
+    (
+        "ROW_REDUCE([[1, 1], [1, 9/8 - SIN(pi/14)*SIN(3*pi/14)*COS(pi/7)]])",
+        "[[1, 1], [0, 0]]",
+    ),
+    # `ACOS(1/3) - 2*ATAN(SQRT(2)/2)` is zero, which nothing here proves.
+    (
+        "ROW_REDUCE([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [0, 1]])",
+        "ROW_REDUCE([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [0, 1]])",
+    ),
+    # Where an entry with variables can be the pivot instead, the number is eliminated.
+    ("ROW_REDUCE([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [x, 1]])", "[[1, 0], [0, 1]]"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), GENERIC_ECHELON, ids=str)
+def test_generic_echelon(text, expected):
     assert simp(text) == expected
 
 
