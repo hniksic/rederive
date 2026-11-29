@@ -3878,14 +3878,23 @@ def _checked_intervals(
 def _refined(
     polynomial: sp.Poly, low: sp.Rational, high: sp.Rational, tolerance: sp.Rational
 ) -> tuple[sp.Rational, sp.Rational] | None:
-    """An isolating interval of a rational polynomial's root narrowed by bisection
-    until its width is `tolerance` of its distance from 0, or None if that takes too
-    long. Signs are computed exactly, in integers."""
+    """An isolating interval of a square-free rational polynomial's root narrowed by
+    bisection until its width is `tolerance` of its distance from 0, or None if that
+    takes too long. The interval is one `Poly.intervals` gives: the root itself when
+    `low == high`, otherwise the only root strictly between them, while an end may be
+    another root, as `0` is in `(0, 1/3)` for `chebyshevt(15, x)`. The interval
+    returned has no other root at its ends. Signs are computed exactly, in integers.
+    """
     numerators = [sp.Rational(coefficient) for coefficient in polynomial.all_coeffs()]
     scale = math.lcm(*(int(coefficient.q) for coefficient in numerators))
     coefficients = [int(coefficient * scale) for coefficient in numerators]
+    degree = len(coefficients) - 1
+    slopes = [
+        coefficient * (degree - power)
+        for power, coefficient in enumerate(coefficients[:-1])
+    ]
 
-    def sign(point: Fraction) -> int:
+    def sign(point: Fraction, coefficients: list[int] = coefficients) -> int:
         top, bottom = point.numerator, point.denominator
         value = coefficients[0]
         for power, coefficient in enumerate(coefficients[1:], 1):
@@ -3893,13 +3902,21 @@ def _refined(
         return (value > 0) - (value < 0)
 
     first, last = Fraction(int(low.p), int(low.q)), Fraction(int(high.p), int(high.q))
-    at_first = sign(first)
+    if first == last:
+        return (low, high) if sign(first) == 0 else None
+    # The sign just above `first`: at a root there, that of the slope, which a simple
+    # root doesn't make zero.
+    at_first = sign(first) or sign(first, slopes)
     if at_first == 0:
-        return low, low
+        return None
+    # Whether an end is still a root other than the one isolated.
+    on_root = [sign(first) == 0, sign(last) == 0]
     narrow = Fraction(int(tolerance.p), int(tolerance.q))
     for _ in range(_REFINEMENT):
-        if first == last or (
-            first * last > 0 and last - first <= min(abs(first), abs(last)) * narrow
+        if (
+            not any(on_root)
+            and first * last > 0
+            and last - first <= min(abs(first), abs(last)) * narrow
         ):
             return sp.Rational(first), sp.Rational(last)
         middle = Fraction(0) if first < 0 < last else (first + last) / 2
@@ -3907,9 +3924,9 @@ def _refined(
         if at_middle == 0:
             return sp.Rational(middle), sp.Rational(middle)
         if at_middle == at_first:
-            first = middle
+            first, on_root[0] = middle, False
         else:
-            last = middle
+            last, on_root[1] = middle, False
     return None
 
 

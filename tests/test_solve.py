@@ -2709,6 +2709,23 @@ def test_a_point_is_a_root_if_a_sign_change_beside_it_narrows_to_one():
     assert not solving._vanishing(jump, X, sp.Float(1, 20), digits)
 
 
+def test_refining_an_interval_isolates_its_root_past_another_at_an_end():
+    # `Poly.intervals` gives `(0, 0)` for the root at 0 and `(0, 1/3)` and `(-1/3, 0)`
+    # for its neighbors near +-0.208, so an end of an interval may be another root.
+    polynomial = sp.Poly(sp.chebyshevt(15, X), X)
+    tolerance = sp.Rational(1, 10**15)
+    root = sp.cos(sp.Rational(13, 30) * sp.pi)
+    for low, high, near in [(0, sp.Rational(1, 3), root), (sp.Rational(-1, 3), 0, -root)]:
+        first, last = solving._refined(polynomial, sp.S(low), sp.S(high), tolerance)
+        assert first < near < last
+        assert polynomial.eval(first) != 0 and polynomial.eval(last) != 0
+        assert last - first <= abs(first) * tolerance
+    assert solving._refined(polynomial, sp.S(0), sp.S(0), tolerance) == (0, 0)
+    found = solving._real_intervals(polynomial, EXACT)
+    assert len(found) == 15
+    assert all(found[i][1] < found[i + 1][0] for i in range(14))
+
+
 def test_a_candidate_offered_under_a_condition_holds_where_its_parameter_allows():
     assert simp("SOLVE(t + 2*SQRT(v) = 24, v)") == "v = IF(t <= 24, (t - 24)^2/4)"
 
