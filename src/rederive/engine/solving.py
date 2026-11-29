@@ -1026,8 +1026,10 @@ def _values(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
         if not part.has(variable)
     }
     if standing:
-        # Solveset refuses any `ABS` over the complexes, even of a parameter, which is
-        # just a nonnegative constant to it.
+        # SymPy issue, still in 1.15.0rc3: solveset over the complexes refuses any Abs,
+        # even of a parameter, which is just a nonnegative constant to it: `x**2 - Abs(a)`
+        # raises "Absolute values cannot be inverted". Reported as
+        # https://github.com/sympy/sympy/issues/28213.
         found = _values(residual.xreplace(standing), variable)
         if found is None:
             return None
@@ -1051,6 +1053,9 @@ def _values(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     return found
 
 
+# SymPy issue, still in 1.15.0rc3: solveset leaves the zeros of `factorial(k)`, which has
+# none, as an undecided ConditionSet: `(k - n*t)/factorial(k)` gives
+# `Complement({n*t}, ConditionSet(k, Eq(factorial(k), 0)))`.
 def _without_impossible_poles(found: sp.Set) -> sp.Set:
     """`found` with each set of the zeros of a function that has none taken as empty:
     solveset takes out of `(k - n*t)/k!` the values where `k! = 0`, which none is."""
@@ -1071,6 +1076,8 @@ def _without_impossible_poles(found: sp.Set) -> sp.Set:
         return found
 
 
+# SymPy issue, still in 1.15.0rc3: solveset of `7*p**(17/10) - 225000*p**(2/5) - 2625000`
+# names the roots by CRootOf and refines them numerically, which takes minutes.
 def _roots_unwritten_in_root(residual: sp.Basic, variable: sp.Symbol) -> bool:
     """Whether `residual` is a polynomial in a root of `variable` with roots that have
     no radical form.
@@ -1105,6 +1112,9 @@ def _roots_unwritten_in_root(residual: sp.Basic, variable: sp.Symbol) -> bool:
     return sum(found.values()) != polynomial.degree()
 
 
+# SymPy issue, still in 1.15.0rc3: solveset leaves finitely many candidates in an
+# undecided ConditionSet, non-solutions among them: `x**(2/3) - 2*x**(1/3) - 35` offers
+# -125, which the principal cube root doesn't satisfy.
 def _candidates_checked(
     found: sp.Set, residual: sp.Basic, variable: sp.Symbol
 ) -> sp.Set:
@@ -1151,6 +1161,8 @@ def _candidates_checked(
     return decided(found)
 
 
+# SymPy issue, still in 1.15.0rc3: solveset gives up (ConditionSet) on
+# `(sin(x)**2 + 1)**2`, though it solves `sin(x) - I` and `sin(x) + I`.
 def _through_kernels(found: sp.Set, variable: sp.Symbol) -> sp.Set:
     """`found` with each condition set over the complexes solved through a kernel, where
     its equation is a polynomial in one function of the variable, as `(SIN(x)^2 + 1)^2`
@@ -1210,6 +1222,8 @@ _ARCS = {
 }
 
 
+# SymPy issue, still in 1.15.0rc3: solveset gives up (ConditionSet) on
+# `asin(x) - atan(x)`, whose only solution is 0.
 def _between_arcs(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     """The real solutions of an equation between two inverse trigonometric functions of
     the variable, like `ASIN(x) = ATAN(x)`, or None.
@@ -1327,6 +1341,9 @@ def _over_reals(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     return found
 
 
+# SymPy issue, still in 1.15.0rc3: solveset over the reals leaves an undecided
+# Intersection of two Cardano roots with `Interval(0, 1)` for
+# `Max(2 - x**2, x) - Max(-x, x**3/9)`, whose solutions are -1 and 3.
 def _sign_by_sign(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     """The real solutions of an equation in the `ABS` of rational polynomials, found
     between consecutive real roots of the arguments, or None.
@@ -1397,6 +1414,8 @@ def _sign_by_sign(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     return sp.Union(*found)
 
 
+# SymPy issue, still in 1.15.0rc3: solveset inverts `exp(x*log(3)) - 5` but gives up
+# (ConditionSet) on `3**x - 5`. Reported as https://github.com/sympy/sympy/issues/11307.
 def _exponential(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     """The solutions of `residual` with powers of positive numbers or of parameters
     rewritten as powers of `#e`, or None if that doesn't help, since `solveset` inverts
@@ -1560,6 +1579,9 @@ def _real_cube_root(value: sp.Basic) -> sp.Basic | None:
     return sign * sp.Integer(cube) * sp.Pow(inside, sp.Rational(1, 3)) / denominator
 
 
+# SymPy issue, still in 1.15.0rc3: solveset gives up (ConditionSet) on Lambert W equations
+# such as `x*exp(x) - 1`, which solve answers with `LambertW(1)`. Covered by the feature
+# request https://github.com/sympy/sympy/issues/12243.
 def _inverted(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     """What `solve` finds where `solveset` gives up, or None.
 
@@ -1579,6 +1601,8 @@ def _inverted(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     return sp.FiniteSet(*found)
 
 
+# SymPy issue, still in 1.15.0rc3: solveset gives up (ConditionSet) on `z*(x - r)**k - 1`
+# with a symbolic `k`, which solve answers with `r + (1/z)**(1/k)`.
 def _inverted_whatever(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     """What `solve` finds, as `_inverted`, checked as Branch Any takes powers, where a
     power of a power is one power whatever the base: `z*(x - r)^k = 1` is solved by `x =
@@ -1617,6 +1641,10 @@ def _inverted_whatever(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None
     return sp.FiniteSet(*found)
 
 
+# SymPy issue, still in 1.15.0rc3: simplify can't prove that a Lambert W value solves its
+# equation: `x*exp(x) - 1` at `LambertW(1)`, or `x - log(x) - 2` at
+# `-LambertW(-exp(-2), -1)`, stays undecided. The first is
+# https://github.com/sympy/sympy/issues/29737, with open PR 29738.
 def _satisfies(residual: sp.Basic, variable: sp.Symbol, value: sp.Basic) -> bool:
     """Whether substituting `value` is proved to make `residual` vanish, applying Lambert
     W identities that simplification misses.
@@ -1689,6 +1717,13 @@ def _unwound(expression: sp.Basic) -> sp.Basic:
     return expression
 
 
+# SymPy issue, still in 1.15.0rc3: solveset returns values that don't satisfy the
+# equation: -2 for `log(x) + log(x - 1) - log(6)`, `tan(2)` for `atan(x) - 2`, `sin(2)`
+# for `asin(x) - 2`. The logarithms are item W8 of
+# https://github.com/sympy/sympy/issues/31017 and
+# https://github.com/sympy/sympy/issues/31254, with open PR 31298; the inverse
+# trigonometric functions are https://github.com/sympy/sympy/issues/30114, with open PR
+# 30146.
 def _fails(residual: sp.Basic, variable: sp.Symbol, value: sp.Basic) -> bool:
     """Whether substituting `value` into `residual` provably leaves it nonzero.
 
@@ -1704,6 +1739,10 @@ def _fails(residual: sp.Basic, variable: sp.Symbol, value: sp.Basic) -> bool:
         return False
 
 
+# SymPy issue, still in 1.15.0rc3: solveset answers `sqrt(x) - a` with `{a**2}`
+# unconditionally, though for real `a < 0` it is no solution. Reported as item V261 of
+# https://github.com/sympy/sympy/issues/31275, where a test asserts the unconditional
+# answer.
 def _guarded(
     residual: sp.Basic, variable: sp.Symbol, value: sp.Basic, signs: bool = True
 ) -> sp.Basic | None:
@@ -1765,6 +1804,10 @@ _ARC_RANGES = {
 }
 
 
+# SymPy issue, still in 1.15.0rc3: solveset answers `atan(x) - a`, `2*atan(x) - a` and
+# `acos(x) - 2*a - 1` with `tan(a)`, `tan(a/2)` and `cos(2*a + 1)` unconditionally, though
+# each is a solution only where the angle is in the inverse's range (the parametric form
+# of https://github.com/sympy/sympy/issues/30114).
 def _arc_guard(
     residual: sp.Basic, variable: sp.Symbol, value: sp.Basic
 ) -> sp.Basic | None:
@@ -1828,6 +1871,8 @@ def _arc_guard(
     return sp.Piecewise((value, condition))
 
 
+# SymPy issue, still in 1.15.0rc3: solveset leaves `sqrt(a**2*k**2 + b**2) + k*x - y`,
+# solved for k, as an undecided ConditionSet over the two roots of its square.
 def _isolated_root_guard(
     residual: sp.Basic, variable: sp.Symbol, value: sp.Basic
 ) -> sp.Basic | None:
@@ -1888,6 +1933,9 @@ def _isolated_root_guard(
 _SIGN_SPLITS = 3
 
 
+# SymPy issue, still in 1.15.0rc3: solveset leaves `log(sqrt(v) - x) - k`, solved for v,
+# as an undecided ConditionSet over `(exp(k) + x)**2`, which is a solution exactly where
+# `exp(k) + x >= 0`.
 def _sign_guard(
     residual: sp.Basic, variable: sp.Symbol, value: sp.Basic
 ) -> sp.Basic | None:
@@ -2093,6 +2141,8 @@ def _zero_decided(left: sp.Basic, region: sp.Dummy | None) -> bool | None:
 _ARGUMENT_DENOMINATOR = 60
 
 
+# SymPy issue, still in 1.15.0rc3: simplify and is_zero can't decide that
+# `(-1 - sqrt(5) + I*sqrt(2)*sqrt(5 - sqrt(5)))**(5/2) - 32` is zero.
 def _polar_powers(expression: sp.Basic) -> sp.Basic:
     """`expression` with each non-integer power of a complex constant whose argument is
     a rational multiple of pi written in polar form, `m^e*#e^(#i*e*r*pi)`, the
@@ -2138,6 +2188,9 @@ def _polar_powers(expression: sp.Basic) -> sp.Basic:
     except Exception:
         return expression
 
+# SymPy issue, still in 1.15.0rc3: solveset takes a coefficient it can't decide for
+# nonzero: `size*(1 - c)` with `c = (sqrt(2) + sqrt(3))**2 - 4 - 2*sqrt(6)`, which is 1,
+# gives EmptySet over `Interval.open(0, oo)`, every point of which is a solution.
 def _no_positive_zero(left: sp.Basic, region: sp.Dummy) -> bool:
     """Whether `left = 0` is proved to have no solution for the positive `region`, by
     solving each of its factors exactly. Solveset takes a coefficient it can't decide
@@ -2191,6 +2244,9 @@ def _divides_by_zero(
     return False
 
 
+# SymPy issue, still in 1.15.0rc3: solveset says `1/(x - 1) + 1 - x/(x - 1)`, which is
+# zero for every x other than 1, has no solution, over the complexes and over the reals.
+# Reported as https://github.com/sympy/sympy/issues/23254, with open PR 30744.
 def _cancels(residual: sp.Basic, variable: sp.Symbol) -> bool:
     """Whether `residual` is a rational function that cancels to zero, making the equation
     an identity, like `1/(x - 1) + 1 = x/(x - 1)`, which solveset says has no solution.
@@ -2993,6 +3049,9 @@ def _negligible(
     return total <= max(sizes, default=0.0) * 10.0 ** -digits
 
 
+# SymPy issue, still in 1.15.0rc3: linsolve decides consistency without simplifying in the
+# parameters: `[a - cos(t)**2 - 1, a - 2 + sin(t)**2]` in `a` is EmptySet, though it holds
+# for every t. (The split is needed regardless for systems like `[a - x, a - y]`.)
 def _dependent_conditions(
     residuals: list[sp.Basic], chosen: tuple[sp.Symbol, ...]
 ) -> tuple[list[sp.Basic], list[sp.Basic]] | None:
@@ -3050,6 +3109,8 @@ def _inconsistent(residuals: list[sp.Basic], chosen: tuple[sp.Symbol, ...]) -> b
     Only a system rational in all its symbols counts: functions of the parameters are
     related in ways the basis doesn't know, as `TAN(a)*COS(2*a)` is to `COS(a)`.
     """
+    # SymPy issue, still in 1.15.0rc3: groebner over EX gets the basis `[1]` for
+    # consistent systems, as in `lex_basis`.
     if not all(
         residual.is_rational_function(*residual.free_symbols) for residual in residuals
     ):
@@ -3083,6 +3144,9 @@ def lex_basis(
         sp.Poly(sp.fraction(sp.together(residual))[0], *chosen)
         for residual in residuals
     ]
+    # SymPy issue, still in 1.15.0rc3: groebner over EX can't tell a zero coefficient
+    # from a nonzero one: `[x*(sin(q)**2 + cos(q)**2) - 1, x - 1]` with
+    # `q = 161*pi/900` gets the basis `[1]`, though x = 1 solves it.
     if rational and not all(
         _rational_domain(polynomial.domain) for polynomial in polynomials
     ):
@@ -3163,8 +3227,9 @@ def _linear(
         if found is sp.S.EmptySet and any(
             residual.has(TrigonometricFunction) for residual in residuals
         ):
-            # Elimination sees `TAN(phi)*COS(2*phi)` and `2*COS(phi)^2 - 1` as unrelated
-            # and finds no solution; in sines and cosines of single angles it does.
+            # SymPy issue, still in 1.15.0rc3: linsolve treats trigonometric
+            # coefficients as unrelated, so `[x*tan(phi) - 1, x*sin(phi) - cos(phi)]` is
+            # EmptySet; in sines and cosines of single angles it finds the solution.
             written = [sp.expand_trig(TR2(residual)) for residual in residuals]
             found = sp.linsolve(written, list(reversed(chosen)))
     except Exception:
@@ -3206,9 +3271,15 @@ def _nonlinear(
     A constant like `COT(161*pi/900)` is solved for as a parameter: `solve` would try
     to find the number field it lies in, and fail.
     """
+    # SymPy issue, still in 1.15.0rc3: solve with real symbols drops some non-real roots
+    # and keeps others: for `[x**5 + x + y, y - 1]` it drops the roots of `x**2 + x + 1`
+    # but keeps the non-real ones of `x**3 - x**2 + 1`. Keeping the undecided ones is
+    # https://github.com/sympy/sympy/issues/12561.
     plain = {variable: sp.Dummy(variable.name) for variable in chosen}
     if not all(residual.is_rational_function(*chosen) for residual in residuals):
         plain = {variable: variable for variable in chosen}
+    # SymPy issue, still in 1.15.0rc3: solve raises NotAlgebraic on a polynomial system
+    # with a coefficient like `cot(161*pi/900)`.
     calls = {
         call
         for residual in residuals
@@ -3222,6 +3293,9 @@ def _nonlinear(
     stand_ins = tuple(plain[variable] for variable in chosen)
     # The split first: where it applies, `solve` would try to write the roots that
     # have no radicals, which for a system of six Lagrange equations takes minutes.
+    # SymPy issue, still in 1.15.0rc3: solve doesn't finish in a minute on
+    # `[2*x1*(l + 1) - 2*x2, 2*x2*(u + 1) - 2*x1 + 6*u, 2*y1*(4*l + 1) - 2*y2,
+    # 2*y2*(u + 1) - 2*y1 - 4*u, x1**2 + 4*y1**2 - 4, (x2 + 3)**2 + (y2 - 2)**2 - 49]`.
     split = _split(residuals, stand_ins, numeric)
     if split is None:
         try:
@@ -3253,6 +3327,11 @@ def _nonlinear(
 _WRITTEN_ROOT = 60
 
 
+# SymPy issue, still in 1.15.0rc3: solve silently drops the solutions whose last variable
+# is a root of an eliminant factor without radicals:
+# `[x**2*y + 3*y*z - 4, 2*y**2 - 3*x**2*z + 1, 2*y*z**2 - z**2 - 1]` gets 6 solutions,
+# none of them on the quintic factor. Reported as
+# https://github.com/sympy/sympy/issues/23637.
 def _split(
     residuals: list[sp.Basic], chosen: tuple[sp.Symbol, ...], numeric: bool = False
 ) -> tuple[list[dict[sp.Symbol, sp.Basic]], list[_Unwritten]] | None:
@@ -3299,7 +3378,9 @@ def _split(
         roots = sum(found.values())
         if degree > 4 and any(sp.count_ops(root) > _WRITTEN_ROOT for root in found):
             # Radicals this large, from a polynomial that decomposes, make the
-            # substitution into the rest of the basis take minutes.
+            # substitution into the rest of the basis take minutes. SymPy issue, still
+            # in 1.15.0rc3: solve substitutes them back for minutes, as on the Lagrange
+            # system in `_nonlinear`.
             roots = 0
         (written if roots == degree else unwritten).append(factor)
     if not unwritten:
@@ -3309,7 +3390,9 @@ def _split(
         return None if found is None else (found, [])
     if numeric:
         # The solutions will be numbers, which the reduced bases give every one of:
-        # `solve` on the factors with radicals may miss some, or take minutes.
+        # `solve` on the factors with radicals may miss some, or take minutes. SymPy
+        # issue, still in 1.15.0rc3: the slow solve of the Lagrange system in
+        # `_nonlinear`.
         unwritten, written = written + unwritten, []
     unsolved: tuple[list[dict[sp.Symbol, sp.Basic]], list[_Unwritten]] = ([], [])
     if any(

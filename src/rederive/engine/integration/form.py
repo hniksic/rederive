@@ -255,6 +255,11 @@ def _multiplied_when_read(written: sp.Basic) -> bool:
     return numerator.is_Add and denominator.is_Add
 
 
+# SymPy issue, fixed in 1.15.0rc3 for the known case: the manual rules' trigonometric
+# substitution answers `integrate(sqrt(x**2 - 1)/x, x)` and
+# `integrate(1/(x**2*sqrt(x**2 - 1)), x)` only for `-1 < x < 1`, where the integrand isn't
+# real; 1.15.0rc3 answers them unconditionally. Drop this with 1.15 unless another case
+# turns up. Reported as https://github.com/sympy/sympy/issues/29895, fixed by PR 30250.
 def somewhere_only(value: sp.Basic) -> bool:
     """Whether the answer is a split that leaves some values of the variable without a
     case.
@@ -267,6 +272,8 @@ def somewhere_only(value: sp.Basic) -> bool:
     )
 
 
+# SymPy issue, still in 1.15.0rc3: `integrate(x*exp(x)/c, x)` is split on `c != 0`, with a
+# case `x**2/(2*c)` reached only where the integrand is undefined.
 def defined_cases(
     value: sp.Basic, integrand: sp.Basic, variable: sp.Basic
 ) -> sp.Basic:
@@ -530,6 +537,9 @@ def _principal_part(expression: sp.Basic, divisor: sp.Basic) -> sp.Basic | None:
 _BRANCH_POINTS = {sp.log: 0, sp.atan: sp.I, sp.acot: sp.I, sp.atanh: 1, sp.acoth: 1}
 
 
+# SymPy issue, still in 1.15.0rc3: series of the table antiderivative of
+# `x**2/(a*x**2 + b*x + c)` at `a = 0` runs for about 20 seconds and then raises
+# ValueError.
 def _logarithmic_branch_point(expression: sp.Basic, coordinate: sp.Basic) -> bool:
     """Whether the expression has a logarithm or inverse tangent at a branch point when
     the coordinate is zero, so there is no Laurent expansion.
@@ -575,6 +585,8 @@ def unwritable(value: sp.Basic, variable: sp.Basic) -> bool:
     )
 
 
+# SymPy issue, still in 1.15.0rc3: Meijer G leaves `exp_polar` in antiderivatives:
+# `integrate(log(1 - x)/x, x)` is `-polylog(2, x*exp_polar(2*I*pi))`.
 def on_the_principal_sheet(
     value: sp.Basic, integrand: sp.Basic, variable: sp.Basic
 ) -> sp.Basic:

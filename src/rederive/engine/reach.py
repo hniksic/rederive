@@ -120,6 +120,9 @@ def explodes(base: sp.Basic, exponent: sp.Basic) -> bool:
     bits = max(abs(base.p).bit_length(), abs(base.q).bit_length())
     if isinstance(exponent, sp.Integer):
         return bits * abs(int(exponent)) > POWER_BITS
+    # SymPy issue, still in 1.15.0rc3:
+    # `Rational('2.1322219996628413452')**(1/Rational('0.38562256641529'))` runs for
+    # more than a minute in `Integer._eval_power`.
     # Sympy takes a root of a rational number by raising its prime factors to the
     # exponent's numerator modulo its denominator: with a denominator of 40 digits,
     # `2.13^((1/0.3856)^3)` would never be built.

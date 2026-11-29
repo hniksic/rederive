@@ -39,6 +39,10 @@ from sympy.polys.polyroots import roots
 __all__ = ["formal_root", "over_a_parametric_quadratic", "rational_antiderivative"]
 
 
+# SymPy issue, fixed in 1.15.0rc3, so drop this with 1.15: ratint loses the conjugate
+# pairs of roots whose coordinates involve a cube root, as described in the module
+# docstring; 1.15.0rc3 includes PR 28189. The two differences that docstring lists still
+# need keeping or upstreaming. Reported as https://github.com/sympy/sympy/issues/28186.
 def rational_antiderivative(
     integrand: sp.Basic,
     variable: sp.Basic,

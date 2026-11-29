@@ -1517,8 +1517,7 @@ def test_a_definite_integral_with_no_antiderivative_in_reach_stands(text, expect
 )
 def test_a_definite_integral_of_a_power_uses_its_antiderivative(text, expected):
     """The antiderivative `_of_a_binomial_power` or `_of_a_power_times_its_derivative`
-    finds is evaluated between the ends, where sympy's definite integrators take
-    minutes."""
+    finds is evaluated between the ends, where the other methods take minutes."""
     assert simp(text) == expected
 
 

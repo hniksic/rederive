@@ -32,11 +32,10 @@ def unbroken(
     it is defined.
 
     This is what makes an antiderivative's endpoint difference equal the integral. A
-    jump (a logarithm whose argument crosses zero) makes the difference miss it, and on
-    a branch cut sympy differentiates from one side: `POLYLOG(2, z)` past 1
-    differentiates to `-LN(1 - z)/z` with the wrong sign of `#i*pi`. A logarithm or
-    power of an argument negative throughout stays on one side of its cut, so it counts
-    as continuous.
+    jump (a logarithm whose argument crosses zero) makes the difference miss it. A
+    logarithm or power of an argument negative throughout stays on one side of its cut,
+    so it counts as continuous; `POLYLOG(s, z)`, whose cut is past 1, is taken only for
+    `z` below 1.
 
     The proof follows the expression's structure, as described in `Stretch`.
     """
@@ -396,6 +395,14 @@ def agrees_at(
     )
 
 
+# SymPy issue, partly fixed in 1.15.0rc3: SymPy's antiderivatives can be wrong, so each is
+# proved. Still in 1.15.0rc3: for real `x` the Meijer G route's
+# `integrate(sin(x)/x**2, x)` is wrong for `x < 0`, and for `x > 0`,
+# `integrate(log(x)/(x + 1), x)` is `I*pi*log(x + 1) - polylog(2, x + 1)`, whose
+# derivative is off by `2*I*pi/(x + 1)`. Fixed in 1.15.0rc3: Risch gives 0 for
+# `integrate(1/(x**2 + a), x)` with real `a`. The Risch case is
+# https://github.com/sympy/sympy/issues/28596, fixed by PR 28189; the polylog one is
+# https://github.com/sympy/sympy/issues/13850.
 def differentiates_back(
     value: sp.Basic, integrand: sp.Basic, variable: sp.Basic
 ) -> bool:
@@ -412,8 +419,9 @@ def differentiates_back(
     hold unconditionally.
     """
     if not integrand.has(variable) and value == integrand * variable:
-        # A constant integrand, which may be an interval that sympy's derivative
-        # doesn't map back to itself.
+        # A constant integrand, which may be an interval, for which the proof by
+        # difference fails: an interval minus itself is not zero (`[-1, 1] - [-1, 1]`
+        # is `[-2, 2]`).
         return True
     folded = attempt(value, sp.piecewise_fold)
     if folded is None:

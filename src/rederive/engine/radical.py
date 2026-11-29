@@ -23,8 +23,8 @@ denominator to the same power, and any other factor to one less; the logarithmic
 integrals take the simple poles off the roots of `Q`. The unknown coefficients of
 `A`'s numerator and the `k`s come from a linear system obtained by differentiating
 and comparing coefficients. The identity is algebraic in `y`, so the answer holds on
-every interval where `Q` is positive. Sympy takes minutes over `(a*x^2 + b*x +
-c)^(7/2)` and splits the answer by cases on the coefficients; this takes a second.
+every interval where `Q` is positive. Sympy splits its answer for `(a*x^2 + b*x +
+c)^(7/2)` by cases on the coefficients.
 
 `INT(1/y, x)` is an arcsine when `a` is a negative number. Where the arcsine would
 need the absolute value of a parameter (`ASIN(x/ABS(a))`), or `a` is a negated square

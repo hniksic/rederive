@@ -2132,6 +2132,9 @@ def _rounding_of(rounded: _Rounded) -> sp.Basic:
     return sp.Mul(*plain) * sp.Function("APPROX")(rest, *digits)
 
 
+# SymPy issue, still in 1.15.0rc3: diff takes a product to a high order by the general
+# Leibniz rule: the 10th derivative of `prod(1 + x**i for i in range(1, 11))` takes about
+# 45 seconds.
 def _polynomial_derivative(head: sp.Derivative) -> sp.Basic | None:
     """A higher derivative of a product of polynomials in one variable, worked out on
     the expanded polynomial, or None for any other derivative.
@@ -2567,6 +2570,8 @@ def _summation(head: sp.Sum) -> sp.Basic:
     return _factored(value)
 
 
+# SymPy issue, still in 1.15.0rc3: `Sum((3/4)**k*exp(k*t), (k, 0, oo))` is left
+# unevaluated.
 def _geometric_series(head: sp.Sum) -> sp.Basic | None:
     """An infinite sum whose terms have a constant ratio `r`, which sympy misses where
     the powers have different bases: `SUM((3/4)^k*#e^(k*t), k, 0, inf)` has `r =
@@ -2592,6 +2597,8 @@ def _geometric_series(head: sp.Sum) -> sp.Basic | None:
         return None
 
 
+# SymPy issue, still in 1.15.0rc3: `Sum(binomial(n - i - 1, n - i), (i, 0, n))` is left
+# unevaluated, though the sum reversed gives 1.
 def _reflected(head: sp.Sum) -> sp.Basic | None:
     """The sum with its terms in reverse order, `i` going to `a + b - i`, when that has
     a closed form the sum as written doesn't get, or None.
@@ -2613,6 +2620,10 @@ def _reflected(head: sp.Sum) -> sp.Basic | None:
     return value
 
 
+# SymPy issue, still in 1.15.0rc3: `Sum(x**k/(k*factorial(k)), (k, 1, oo))` is
+# `Ei(x) - log(x) - EulerGamma`, which is off by `I*pi` for `x < 0`, where the series is
+# real, and undefined at 0; a negative assumption on `x` isn't used. The same cause as
+# item H2 of https://github.com/sympy/sympy/issues/31283.
 def _exponential_integral_series(head: sp.Sum, value: sp.Basic) -> sp.Basic:
     """`value`, sympy's closed form of the sum `head`, with its exponential integrals
     made right for every value of their argument, or `head` if they can't be.
@@ -2654,6 +2665,9 @@ def _exponential_integral_series(head: sp.Sum, value: sp.Basic) -> sp.Basic:
     return value.xreplace(negated) if negated else value
 
 
+# SymPy issue, still in 1.15.0rc3: a convergent rational series is split into divergent
+# parts and summed to nan: `Sum(1/(k*(2*k + 1)), (k, 1, oo))`, which is `2 - 2*log(2)`.
+# Reported in a comment on https://github.com/sympy/sympy/issues/15838.
 def _rational_series(head: sp.Sum) -> sp.Basic | None:
     """An infinite sum of a rational function with rational coefficients and simple
     rational poles, by the digamma function `psi`, or None if the summand isn't one.
@@ -2748,6 +2762,13 @@ def _counted(head: sp.Sum | sp.Product) -> bool:
 _COUNTS_CHECKED = 6
 
 
+# SymPy issue, partly fixed in 1.15.0rc3: `Sum((-1)**k*binomial(n, k), (k, 0, n))` is 0,
+# which is wrong at `n = 0`, still in 1.15.0rc3. Terminating binomial sums come with a
+# hypergeometric convergence condition; 1.15.0rc3 sums
+# `Sum(binomial(n, k)*x**k, (k, 0, n))` to `(x + 1)**n` for a nonnegative integer `n`, but
+# for an `n` only known to be an integer it is still conditional. Reported as
+# https://github.com/sympy/sympy/issues/30593, with open PR 30594, and
+# https://github.com/sympy/sympy/issues/14142.
 def _over_the_counts(head: sp.Sum, value: sp.Basic) -> sp.Basic:
     """The closed form of a sum whose summand involves its upper limit, valid for
     integer term counts.
@@ -2849,6 +2870,7 @@ def _closed_by_rule(head: sp.Sum | sp.Product, context: Context) -> sp.Basic | N
     return _sum_of_logarithms(head, context)
 
 
+# SymPy issue, still in 1.15.0rc3: `Sum(sin(k), (k, 1, n))` is left unevaluated.
 def _sum_of_waves(head: sp.Sum, context: Context) -> sp.Basic | None:
     """Closed form of a sum of sines and cosines of a linear function of the index.
 
@@ -2926,6 +2948,8 @@ def _linear(argument: sp.Basic, index: sp.Basic) -> tuple[sp.Basic, sp.Basic] | 
     return step, phase
 
 
+# SymPy issue, still in 1.15.0rc3: `Product(exp(k), (k, 1, n))` and
+# `Product(exp(1/k**2), (k, 1, oo))` are left unevaluated.
 def _product_of_powers(head: sp.Product, context: Context) -> sp.Basic | None:
     """A product of powers of one positive base, as the base to the sum of exponents:
     `PRODUCT(#e^k, k, 1, n)` is `#e^(n*(n + 1)/2)` and `PRODUCT(#e^(1/k^2), k, 1, inf)`
@@ -2951,6 +2975,8 @@ def _product_of_powers(head: sp.Product, context: Context) -> sp.Basic | None:
     return sp.exp(total) if base == sp.E else base**total
 
 
+# SymPy issue, still in 1.15.0rc3: sums of logarithms like `Sum(log(k), (k, 1, n))` and
+# `Sum(log(1 + 1/k), (k, 1, n))` are left unevaluated.
 def _sum_of_logarithms(head: sp.Sum, context: Context) -> sp.Basic | None:
     """A sum of logarithms, as the logarithm of the product of their arguments if that
     has a closed form: `SUM(LN(k), k, 1, n)` is `LN(n!)` and `SUM(LN(1 + 1/k), k, 1, n)`
@@ -3012,6 +3038,7 @@ def _product(head: sp.Product) -> sp.Basic:
     return value if partial is None else partial
 
 
+# SymPy issue, still in 1.15.0rc3: `Product(1 - 1/k**2, (k, 2, oo))` is left unevaluated.
 def _partial_products(head: sp.Product) -> sp.Basic | None:
     """An infinite product as the limit of the products up to `n`, or None.
 
@@ -3063,6 +3090,9 @@ def _partial_products(head: sp.Product) -> sp.Basic | None:
 _TERMS = (sp.factorial, sp.factorial2, sp.gamma, sp.rf, sp.ff)
 
 
+# SymPy issue, still in 1.15.0rc3: Gosper's algorithm doesn't return on a factorial that
+# scales the index by more than one, as in Chebyshev's `Sum(t, (k, 0, n/2))` with
+# `t = (-1)**k*factorial(n - k)/(factorial(k)*factorial(n - 2*k))*(2*x)**(n - 2*k)`.
 def _searchable(head: sp.Basic) -> bool:
     """Whether searching for a closed form of this sum is known to terminate.
 
@@ -3090,6 +3120,8 @@ def _searchable(head: sp.Basic) -> bool:
     return True
 
 
+# SymPy issue, still in 1.15.0rc3: the telescoping check doesn't finish on
+# `Sum(sin(k)*cos(2*k) - sin(3*k)*cos(5*k), (k, 1, n))`.
 def _trigonometric_terms(function: sp.Basic, index: sp.Basic) -> bool:
     """Whether two summand terms have trigonometric functions of the index without
     being shifts of each other, which hangs sympy's telescoping check.
@@ -3204,7 +3236,10 @@ def _limit(head: sp.Limit) -> sp.Basic:
     if substituted is not None:
         return substituted
     if moving_integrals(expression, {variable: point}):
-        # Sympy would substitute into the integrand.
+        # Sympy would substitute into the integrand. SymPy issue, still in 1.15.0rc3:
+        # subs into an indefinite integral captures its variable:
+        # `Integral(x*t, t).subs(x, t)` is `Integral(t**2, t)`. The same cause as item
+        # I6 of https://github.com/sympy/sympy/issues/31287.
         return head
     geometric = _geometric_terms_limit(expression, variable, point)
     if geometric is not None:
@@ -3216,12 +3251,17 @@ def _limit(head: sp.Limit) -> sp.Basic:
     except Exception:
         factor = sp.S.One
     if factor != 1 and _finite_nonzero(factor):
+        # SymPy issue, still in 1.15.0rc3: limit loses a constant product of gammas of
+        # complex arguments: the limit at `oo` of
+        # `gamma(n + 1 - I)*gamma(n + 1 + I)/(gamma(1 - I)*gamma(1 + I)*factorial(n)**2)`
+        # is 1, where it is `sinh(pi)/pi`.
         constant, varying = factor, rest
     varying = _symbolic_powers_combined(varying, variable)
     varying = _constant_powers_combined(varying, variable)
     if point is sp.S.NegativeInfinity:
-        # Take the limit of the reflection at `inf` instead; sympy's limit at `-inf`
-        # wrongly sends `2^x` to `inf`.
+        # Take the limit of the reflection at `inf` instead. SymPy issue, fixed in
+        # 1.15.0rc3, so drop this with 1.15: `limit(2**x, x, -oo)` is `oo`. Reported as
+        # https://github.com/sympy/sympy/issues/28130, fixed by PR 28148.
         varying, point, direction = varying.subs(variable, -variable), sp.oo, "-"
     asked = sp.Limit(varying, variable, point, dir=direction)
     try:
@@ -3262,6 +3302,8 @@ def _complex_sign(found: sp.sign) -> bool:
     )
 
 
+# SymPy issue, still in 1.15.0rc3: `limit(a + b*(-3/4)**n, n, oo)` raises
+# NotImplementedError. The same cause as https://github.com/sympy/sympy/issues/23835.
 def _geometric_terms_limit(
     expression: sp.Basic,
     variable: sp.Basic,
@@ -3362,6 +3404,7 @@ def _proved(ratio: sp.Basic, context: Context | None, how: str) -> bool:
     return holds(sp.Gt(ratio, 1))
 
 
+# SymPy issue, still in 1.15.0rc3: `limit(erf((1 + I)*x), x, oo)` is left unevaluated.
 def _limit_of_error_functions(
     expression: sp.Basic, variable: sp.Basic
 ) -> sp.Basic | None:
@@ -3402,6 +3445,9 @@ def _limit_of_error_functions(
     return value if value.is_finite else None
 
 
+# SymPy issue, still in 1.15.0rc3: `limit((sin(x)**2)**(1/x), x, oo)` and
+# `limit(Abs(cos(x))**(1/x), x, oo)` are 1, though the power is 0 at every zero of the
+# wave, so there is no limit.
 def _power_of_a_vanishing_wave(
     expression: sp.Basic, variable: sp.Basic, point: sp.Basic
 ) -> sp.Basic | None:
@@ -3437,6 +3483,9 @@ def _power_of_a_vanishing_wave(
     return sp.AccumBounds(0, 1)
 
 
+# SymPy issue, still in 1.15.0rc3: limit runs for minutes on a quotient whose denominator
+# is identically zero:
+# `limit((tan(x)**2 + 1 - sec(x)**2)/(sin(x)**2 + cos(x)**2 - 1), x, 0)`.
 def _nowhere_defined(expression: sp.Basic) -> bool:
     """Whether `expression` is a quotient whose denominator is identically zero, like
     `(TAN(x)^2 + 1 - SEC(x)^2)/(SIN(x)^2 + COS(x)^2 - 1)`, so it has no limit anywhere.
@@ -3548,6 +3597,11 @@ def _absent_beside(values: sp.Set, point: sp.Basic, side: str) -> bool:
     return near is sp.S.EmptySet or (near.sup < point) is sp.true
 
 
+# SymPy issue, still in 1.15.0rc3: limit compares growth factor by factor and misses
+# symbolic powers of the variable cancelling across a product: for positive `k`,
+# `limit(x**(-2*k - 2)*p, x, oo)` is `-oo*sign(b**2)`, where it is `2*b - b**2`, for
+# KUMMER's `p = -4*a*x**(k + 2)*z - x**2*(b*x**k - z)**2
+# + 2*x**(k + 2)*(k + 2)*(b*x**k - z) - 2*x**(k + 2)*(b*k*x**k + b*x**k - z)`.
 def _symbolic_powers_combined(expression: sp.Basic, variable: sp.Basic) -> sp.Basic:
     """`expression` multiplied out, if it has powers of `variable` to symbolic
     exponents, so that those powers are combined term by term.
@@ -3574,6 +3628,8 @@ def _symbolic_powers_combined(expression: sp.Basic, variable: sp.Basic) -> sp.Ba
 _COMBINED_SIZE = 200
 
 
+# SymPy issue, still in 1.15.0rc3:
+# `limit((sqrt(2) - 1)**(4*n + 4)*(sqrt(2) + 1)**(4*n), n, oo)` is left unevaluated.
 def _constant_powers_combined(expression: sp.Basic, variable: sp.Basic) -> sp.Basic:
     """`expression` with the powers of positive constants in each product combined
     where their exponents vary alike, and those of reciprocal constants cancelled:
@@ -3667,6 +3723,9 @@ def _split_on_a_sign(value: sp.Basic, head: sp.Limit) -> sp.Basic | None:
     return sp.Piecewise(*cases, (head, True))
 
 
+# SymPy issue, still in 1.15.0rc3: for a real parameter of unknown sign,
+# `limit(atan(x/a), x, oo)` is `atan(zoo/a)`, and `limit(tanh(a*x), x, oo)` raises
+# NotImplementedError.
 def _limit_by_the_sign_of_a_parameter(asked: sp.Limit) -> sp.Basic | None:
     """A limit with a real parameter, combined from the cases where the parameter is
     positive and negative.
@@ -3818,6 +3877,9 @@ def _real_infinity(value: sp.Basic) -> bool:
     )
 
 
+# SymPy issue, still in 1.15.0rc3: sign and Abs of an AccumBounds stay unevaluated, so
+# `limit(sin(1/x)/x, x, 0)`, whose sides are both `AccumBounds(-oo, oo)`, raises
+# ValueError. Reported as item L11 of https://github.com/sympy/sympy/issues/31282.
 def _undecided(head: sp.Basic) -> sp.Basic:
     """The value of a head whose evaluation raised.
 
@@ -4034,6 +4096,8 @@ _AS_FACTORIALS: dict[type, Callable[..., sp.Basic]] = {
 }
 
 
+# SymPy issue, still in 1.15.0rc3: the hypergeometric search doesn't return on
+# `Sum(factorial(n)/(factorial(k)*factorial(n - k)), (k, 0, n))`.
 def _ratios(expression: sp.Basic) -> sp.Basic:
     """Expand `_AS_FACTORIALS`, except under a calculus head.
 
@@ -5619,6 +5683,8 @@ def _trigonometric_value(part: sp.Basic) -> sp.Basic:
     return candidate if candidate.count_ops() < part.count_ops() else part
 
 
+# SymPy issue, still in 1.15.0rc3: `minimal_polynomial((sin(4*pi/25) + cos(4*pi/25))/2)`
+# takes about 10 seconds.
 def _quadratic_minimal(part: sp.Basic) -> sp.Poly | None:
     """The minimal polynomial of a constant of trigonometric values at rational
     multiples of pi, in `_ROOT`, if it has degree one or two, else None.
@@ -6477,6 +6543,9 @@ def _trigsimp(expression: sp.Basic) -> sp.Basic:
     return simplified
 
 
+# SymPy issue, still in 1.15.0rc3: futrig's cost explodes with trigonometric calls
+# nested in angles: the third Newton step for `cos(x) - x` from 1, of 146 operations,
+# takes more than two minutes, where the second, of 35, takes half a second.
 #: The largest expression with trigonometric calls nested in angles that `_trigsimp`
 #: takes on, in operations.
 _NESTED_TRIGSIMP = 60
@@ -7004,6 +7073,9 @@ def _log_term(term: sp.Basic) -> list[sp.log]:
     return []
 
 
+# SymPy issue, still in 1.15.0rc3: `logcombine(12345678901/98765432109*log(13/20))`
+# exhausts memory, as `Integer._eval_power` takes the root of a rational for a long
+# exponent denominator.
 def _small_rational(number: sp.Basic) -> bool:
     return bool(number.is_Rational) and max(abs(number.p), number.q) <= _LOG_POWER
 
@@ -7960,6 +8032,7 @@ def _plainly_written(value: sp.Basic) -> bool:
     )
 
 
+# SymPy issue, still in 1.15.0rc3: `im(2**(x + I*y))` stays `2**x*im(2**(I*y))`.
 def _parts_of_powers(expression: sp.Basic) -> sp.Basic:
     """Evaluate `RE(a^z)` and `IM(a^z)` for positive `a` and `z` not known to be real.
 
@@ -8453,6 +8526,10 @@ def _numbers_distributed(expression: sp.Basic) -> sp.Basic:
     )
 
 
+# SymPy issue, still in 1.15.0rc3: radsimp takes `sqrt(v**3)` and `v**(3/2)` for equal,
+# which they aren't for negative `v`: `radsimp((sqrt(v**3) + 1)/(v**(3/2) + 1))` is 1,
+# though at `v = -1` the quotient is `I`. The same cause as item R2 of
+# https://github.com/sympy/sympy/issues/31283.
 def _radsimp_opened(expression: sp.Basic) -> sp.Basic:
     """`radsimp`, with reciprocal exponentials multiplied back and roots that may be
     negative hidden from it (see `_one_denominator`)."""

@@ -161,6 +161,9 @@ _TIDIER = sp.Rational(2, 3)
 _TIDIED_SIZE = 300
 
 
+# SymPy issue, fixed in part in 1.15.0rc3: integrate searches for more than a minute on
+# `LAGRANGE_B`'s uncancelled quotient `DIF(g, d)/(d + g)`, while the cancelled form takes
+# under 3 seconds; 1.15.0rc3 answers in about 35 seconds.
 def _with_integrand_tidied(head: sp.Basic) -> sp.Basic | None:
     """`head` with its integrand much smaller over one denominator, cancelled, or with
     the square roots of its denominator sums moved to the numerator, or None.
@@ -221,6 +224,10 @@ def _by_quadrature(head: sp.Basic) -> bool:
     return low.is_finite is True and high.is_finite is True
 
 
+# SymPy issue, partly fixed in 1.15.0rc3: heurisch takes about a minute to give up on
+# `exp(13*cos(t)/10)*cos(t)` over `(t, 0, pi)`, still in 1.15.0rc3; definite integration
+# takes minutes on `t**2*(exp(2*t)*(1 - t)**(-5/2) - 1)` over `(t, 0, 1/2)`, which
+# 1.15.0rc3 does in about 3 seconds.
 @contextmanager
 def numerically() -> Iterator[None]:
     """Compute integrals that are going to be approximated: without heuristic Risch.
@@ -267,6 +274,9 @@ def _with_exponentials_combined(head: sp.Basic) -> sp.Basic:
     return head.func(function, *head.limits)
 
 
+# SymPy issue, still in 1.15.0rc3: with `meijerg=False`,
+# `integrate(exp(-s*t - 3*t), (t, 0, oo))` is `1/(s + 3)` for every `s`, taking `exp` at
+# `oo` as 0, though for `s < -3` the integral diverges.
 def _with_exponents_nested(head: sp.Basic) -> sp.Basic | None:
     """A definite integral to an infinite end with each exponent of `#e` that is a
     polynomial in the variable written in nested form, or None if none changes.
@@ -304,6 +314,9 @@ def _with_exponents_nested(head: sp.Basic) -> sp.Basic | None:
     return head.func(function, *head.limits)
 
 
+# SymPy issue, still in 1.15.0rc3: integrate takes about 11 seconds to leave
+# `sqrt(x**2/(1 - x**2 - y**2) + y**2/(1 - x**2 - y**2) + 1)` unevaluated, while it does
+# `1/sqrt(1 - x**2 - y**2)` in half a second.
 def _with_radicands_combined(head: sp.Basic) -> sp.Basic | None:
     """The integral with each radicand that is a sum of quotients and comes to a
     nonnegative constant over a function of the variables written as that quotient,
@@ -370,15 +383,18 @@ def _square_root(expression: sp.Basic) -> sp.Basic | None:
     return sp.sqrt(coefficient) * sp.Mul(*(f ** (m // 2) for f, m in factors))
 
 
+# SymPy issue, still in 1.15.0rc3: integrate doesn't see that `sqrt(1 + sinh(x)**2)` is
+# `cosh(x)`, and leaves it unevaluated. Reported as
+# https://github.com/sympy/sympy/issues/4941.
 def _with_hyperbolic_squares(head: sp.Basic) -> sp.Basic | None:
     """The integral with each square root of a multiple of a squared hyperbolic sine or
     cosine taken, or None if there is none.
 
     For real `x`, `SQRT(1 + SINH(x)^2)` is `COSH(x)` and `SQRT(COSH(x)^2 - 1)` is
-    `ABS(SINH(x))`. Sympy sees neither, and on the first the methods search for a
-    minute before the integral, spelled in exponentials, comes out: INT_APPS.MTH's
-    `ARC_LENGTH(COSH(x), x, 0, 1)` integrates it. The integral is used only if this
-    form answers it.
+    `ABS(SINH(x))`. Sympy sees neither: for INT_APPS.MTH's `ARC_LENGTH(COSH(x), x, 0,
+    1)`, which integrates the first, the methods take seconds and leave it spelled in
+    exponentials, as `INT(#e^x, x, 0, 1)/2 + INT(#e^(-x), x, 0, 1)/2`. The integral is
+    used only if this form answers it.
     """
     variables = [limit[0] for limit in head.limits]
     if not all(variable.is_real for variable in variables):
@@ -521,6 +537,8 @@ def _integral_through(head: sp.Basic) -> sp.Basic:
         if isinstance(value, sp.Integral) and definite(head):
             value = by_the_antiderivative(head) or value
         infinite = value.has(sp.nan, sp.zoo) or value.is_finite is False
+        # SymPy issue, still in 1.15.0rc3: integrate goes through a singularity inside
+        # the interval, as described at `at_the_singularities`.
         if verdict is not None and infinite:
             value = head
     value = off_the_polar_plane(head, value)
@@ -637,6 +655,10 @@ def _accepted(head: sp.Basic, candidate: Candidate) -> sp.Basic | None:
 _CHECKED_DIGITS = 15
 
 
+# SymPy issue, still in 1.15.0rc3: definite integration can take the endpoint difference
+# across a branch cut: `integrate(t**(3/2)*(1 - t)**(7/2), (t, 0, -3/2))` gives about
+# `-9.87*I`, where the integral is about `15.49*I`. The same cause, a Meijer G case in
+# `acosh` that holds only on one side, is https://github.com/sympy/sympy/issues/23566.
 def _refuted(head: sp.Basic, value: sp.Basic) -> bool:
     """Whether quadrature refutes the value of a definite integral of numbers.
 
@@ -808,8 +830,8 @@ def _between_the_ends_of_a_power(head: sp.Basic) -> Candidate | None:
     """A definite integral as the endpoint difference of the antiderivative
     `_of_a_binomial_power` or `_of_a_power_times_its_derivative` finds, or None.
 
-    `INT(COS(x)*(SIN(x) + 2)^12, x, 0, pi)` is 0 at once, where sympy's definite
-    integrators expand the power and take minutes. `between_the_ends` checks that the
+    `INT(COS(x)*(SIN(x) + 2)^12, x, 0, pi/2)` is `1586131/13` at once, where the other
+    methods run for more than five minutes. `between_the_ends` checks that the
     antiderivative is continuous on the interval, and the checks in `_integral_through`
     still apply to the value.
     """
@@ -869,6 +891,10 @@ def _of_a_rational_function(head: sp.Basic) -> Candidate | None:
     if value is None or value.has(sp.nan):
         if head.free_symbols or integrand.free_symbols - {variable}:
             return None
+        # SymPy issue, partly fixed in 1.15.0rc3: `integrate(1/(x**5 + x + 1), (x, 0, 1))`
+        # doesn't finish in a minute, still in 1.15.0rc3, and 1.14 gives 0 for
+        # `integrate(1/(x**8 + 1), (x, 0, 1))`. The first is item H6 of
+        # https://github.com/sympy/sympy/issues/31287; the second was fixed by PR 28189.
         return Candidate(head, formed=True)
     return Candidate(_on_the_side_of(value, low, high), formed=True)
 
@@ -895,6 +921,10 @@ def _on_the_side_of(value: sp.Basic, low: sp.Basic, high: sp.Basic) -> sp.Basic:
     return value if written is None or written.has(sp.I) else written
 
 
+# SymPy issue, still in 1.15.0rc3: limit can't take the antiderivative of `1/(x**7 + 1)`,
+# a RootSum, to `oo`: 1.14 raises NotImplementedError and 1.15.0rc3 answers `oo`, though
+# the limit is finite. The exception is https://github.com/sympy/sympy/issues/23688; the
+# `oo` isn't reported.
 def _toward_an_end(
     primitive: sp.Basic, integrand: sp.Basic, variable: sp.Basic, end: sp.Basic
 ) -> sp.Basic:
@@ -991,6 +1021,9 @@ def _of_a_radical(head: sp.Basic) -> Candidate | None:
     return Candidate(primitive, trusted=True, tabled=True)
 
 
+# SymPy issue, still in 1.15.0rc3: Risch picks its exponential generator by set order, so
+# its antiderivative of `coth(a*x)**2` written in exponentials, while correct, depends on
+# the string hash seed.
 def _over_an_exponential(head: sp.Basic) -> Candidate | None:
     """An antiderivative of a rational function of exponentials of multiples of one linear
     argument, by the substitution `u = #e^(g*x)`, or None.
@@ -2053,6 +2086,8 @@ _parting: ContextVar[bool] = ContextVar("_parting", default=False)
 _ARCS_OVER_THE_VARIABLE = (sp.asin, sp.acos, sp.atan, sp.acot)
 
 
+# SymPy issue, fixed in 1.15.0rc3, so drop this with 1.15: `integrate(atan(b*x)/x, x)`
+# takes about 30 seconds to come back unevaluated (1.3 seconds in 1.15.0rc3).
 def _an_arc_over_its_variable(head: sp.Basic) -> bool:
     """Whether the head is an indefinite integral of `c*f(b*x)/x` with `f` an inverse
     trigonometric function, whose antiderivative is non-elementary and on which sympy
@@ -2093,6 +2128,9 @@ def _derivatives(function: sp.Basic, variable: sp.Basic) -> list[sp.Basic]:
     return [*written, sp.diff(function, variable)]
 
 
+# SymPy issue, still in 1.15.0rc3: integrate gives up, after about 3 seconds, on
+# `(2*x**2 - cos(x))*exp(k*x)` with `k = (1 - sqrt(13))/2`, which it integrates term by
+# term.
 def _term_by_term(head: sp.Basic) -> Candidate | None:
     """An antiderivative of a product of a transcendental factor and a sum, as the sum
     of the antiderivatives of the distributed terms, or None unless each term is
@@ -2220,6 +2258,10 @@ def _by_a_radical(head: sp.Basic) -> Candidate | None:
     return None
 
 
+# SymPy issue, still in 1.15.0rc3: when Risch proves a part non-elementary,
+# `Integral._eval_integral` integrates it again by
+# `NonElementaryIntegral(f, x).doit(risch=False)`, dropping the caller's hints, so
+# heurisch runs even with `heurisch=False`.
 def _non_elementary(head: sp.Basic) -> bool:
     """Whether Risch proves part of an indefinite integral non-elementary.
 
@@ -2321,6 +2363,8 @@ def _by_the_full_methods(head: sp.Basic) -> Candidate | None:
     return Candidate(found, retries=_RETRIES)
 
 
+# SymPy issue, still in 1.15.0rc3: `integrate(1/(sin(1/y) + y**3), y)` searches for more
+# than a minute.
 def _beside_a_composition(head: sp.Basic) -> bool:
     """Whether the integrand's denominator holds a sum in which a transcendental call of
     a non-polynomial argument stands beside a term that varies without it, as in
@@ -2362,6 +2406,9 @@ def _beside_a_composition(head: sp.Basic) -> bool:
     return False
 
 
+# SymPy issue, still in 1.15.0rc3:
+# `integrate(1/((1 - 3*sin(t)**2/10)*sqrt(1 - sin(t)**2/2)), (t, 0, 1))` doesn't finish in
+# a minute.
 def _elliptic(head: sp.Basic) -> bool:
     """Whether the integrand is a rational function of `w = SIN(u)^2` times an odd power
     of the square root of `a + b*w`, for a linear `u` and with neither `a`, `b` nor `a +
@@ -2429,6 +2476,8 @@ def _unaffordable(head: sp.Basic) -> bool:
     return parametrised(head) and not affordable(head)
 
 
+# SymPy issue, still in 1.15.0rc3: Meijer G alone answers `integrate(exp(x)*cos(x), x)`
+# with besseli and besselj of `exp_polar` arguments.
 #: Hints for the bounded-cost methods: sympy's tables, the trigonometric rules, Risch,
 #: and the manual rules. Excludes `meijerg`, which on its own answers
 #: `INT(#e^x*COS(x), x)` with a page of Bessel functions, and `heurisch`, whose cost
@@ -2436,11 +2485,15 @@ def _unaffordable(head: sp.Basic) -> bool:
 BOUNDED = {"meijerg": False, "heurisch": False}
 
 
+# SymPy issue, still in 1.15.0rc3: heurisch is slow on three bases with symbolic
+# exponents: `integrate(x**(a - 1)*(1 - x)**(c - a - 1)*(1 - x*z)**(-b), x)` gives up
+# after about 25 seconds.
 #: The maximum number of bases with symbolic exponents before the ansatz is too big.
 #: With two, `INT(x^(a-1)*(1-x)^(b-1), x)`, sympy answers in under a second; with a
-#: third, `INT(x^(a-1)*(1-x)^(c-a-1)*(1-x*z)^(-b), x)`, it doesn't finish. Measured
-#: over every parametrized integral in Derive's utility library: under this rule each
-#: either answers within a second or is refused, and no refusal loses an answer.
+#: third, `INT(x^(a-1)*(1-x)^(c-a-1)*(1-x*z)^(-b), x)`, it gives up after about 25
+#: seconds. Measured over every parametrized integral in Derive's utility library:
+#: under this rule each either answers within a second or is refused, and no refusal
+#: loses an answer.
 _ANSATZ = 2
 
 
@@ -2525,6 +2578,8 @@ def in_one_periodic(base: sp.Basic, variables: list) -> sp.Basic | None:
     return generator
 
 
+# SymPy issue, still in 1.15.0rc3: over a positive `x`,
+# `integrate(log(1 + x)/(x**2 + 1), (x, 1, 2))` doesn't finish in a minute.
 @remembered(256)
 def within_reach(head: sp.Basic) -> dict[str, bool]:
     """Sympy hints for a definite integral: Risch and the manual rules disabled if they
@@ -2594,6 +2649,10 @@ def _over_a_positive_variable(head: sp.Basic) -> Candidate | None:
     return None if value is None else Candidate(value, trusted=True, tabled=True)
 
 
+# SymPy issue, still in 1.15.0rc3: for real `x`, `integrate(1/(x*sqrt(x**2 + a**2)), x)`
+# is `-Abs(x)*asinh(Abs(a)/Abs(x))/(x*Abs(a))`, which pulls `x` out of the root as if
+# positive and is wrong for `x < 0`. Probably the same defect as
+# https://github.com/sympy/sympy/issues/30236.
 def by_a_positive_substitution(
     integrand: sp.Basic, variable: sp.Basic
 ) -> sp.Basic | None:
@@ -2722,6 +2781,9 @@ def _by_the_manual_rules(head: sp.Basic) -> Candidate | None:
     return Candidate(manual, tabled=True)
 
 
+# SymPy issue, still in 1.15.0rc3: for real `x`, the Meijer G route's
+# `integrate(sin(x)/x**2, x)` is wrong for `x < 0`, while over a symbol without
+# assumptions it is right.
 def _over_any_variable(head: sp.Basic) -> Candidate | None:
     """The integral redone over a variable with no assumptions, or None.
 

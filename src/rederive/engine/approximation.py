@@ -885,6 +885,9 @@ def _resolved(
     return tuple(p if abs(p) == size else sp.Integer(0) for p in parts)
 
 
+# SymPy issue, still in 1.15.0rc3: evalf evaluates an outer function only to the precision
+# of its inner value, so `N(atan(tan(11 + 30*I)), 15)` is about `-0.785 + 32.36*I`, all
+# digits claimed, where the value is `11 - 4*pi + 30*I`.
 def _composed(part: sp.Basic) -> bool:
     """Whether `part` applies a function to a value of a function.
 
@@ -933,12 +936,14 @@ def _agree(
 _VANISHING = -(10**6)
 
 
+# SymPy issue, still in 1.15.0rc3: `N(Integral(log(t)/(1 - t), (t, 1, -1)))` is `oo`,
+# though the integral is finite, about `2.467 - 2.178*I`.
 def _with_integrals_by_quadrature(part: sp.Basic, digits: int) -> sp.Basic:
     """`part` with each numeric definite integral replaced by its value by quadrature.
 
-    Sympy's own evaluation raises the precision until the digits agree, which through a
-    singularity never ends: ZETA.MTH's `DILOG(-1)`, `INT(LN(t)/(1 - t), t, 1, -1)`,
-    passes the branch point of the logarithm at 0. Here the range is cut where the
+    Sympy's own evaluation goes wrong through a singularity: ZETA.MTH's `DILOG(-1)`,
+    `INT(LN(t)/(1 - t), t, 1, -1)`, passes the branch point of the logarithm at 0, and
+    sympy answers `inf`, though the integral is finite. Here the range is cut where the
     integrand may be singular (see `_breaks`), and the quadrature is done once at
     working precision. An integral whose error estimate is not within the digits asked
     for is left to sympy.

@@ -57,6 +57,9 @@ __all__ = [
 ]
 
 
+# SymPy issue, still in 1.15.0rc3: `integrate(log(x)/(x + 1), (x, 0, 1))` is
+# `-pi**2/12 + 2*I*pi*log(2)`: the antiderivative crosses a branch cut. Reported as
+# https://github.com/sympy/sympy/issues/13850.
 def real_where_real(head: sp.Basic, value: sp.Basic) -> sp.Basic:
     """A definite integral's value, rejected if the integral is real but the value is not
     proved real.
@@ -445,6 +448,8 @@ def definite(head: sp.Basic) -> bool:
     return len(head.limits) == 1 and len(head.limits[0]) == 3
 
 
+# SymPy issue, still in 1.15.0rc3: `limit(atan((cos(a) + x)/Abs(sin(a))), x, oo)` is left
+# unevaluated.
 def ends(
     antiderivative: sp.Basic,
     variable: sp.Basic,
@@ -509,6 +514,8 @@ def _positively(
     return end.xreplace({stand_in: call for call, stand_in in stand_ins.items()})
 
 
+# SymPy issue, still in 1.15.0rc3: `integrate(1/x**2, (x, 0, alpha))` is `oo - 1/alpha`,
+# which is `oo` also for `alpha < 0`, where the integral is `-oo`.
 def past_a_singular_end(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     """A definite integral from a singular endpoint to a symbolic one, valued by how it
     diverges there, or None.
@@ -546,6 +553,9 @@ def past_a_singular_end(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     return beyond if beyond == before else head
 
 
+# SymPy issue, still in 1.15.0rc3: Meijer G answers
+# `integrate(exp(t*(1 - s)), (t, 0, oo))` under `Abs(arg(1 - s) + pi) < pi/2`, which is
+# false for every real `s`, so at `s = 2` the integral stays unevaluated.
 def off_the_polar_plane(head: sp.Basic, value: sp.Basic) -> sp.Basic:
     """A definite integral's case split with conditions on a polar argument rewritten as
     conditions on the real part.
@@ -706,17 +716,20 @@ VERDICTS = (CONVERGENT, _UNSETTLED, UNDECIDED)
 _POLES = 40
 
 
+# SymPy issue, still in 1.15.0rc3: integrate goes straight through a singularity inside
+# the interval: `integrate(exp(1/x), (x, -1, 1))` comes out finite, and
+# `integrate(1/Abs(x), (x, -1, 1))` as `oo + I*pi`.
 def at_the_singularities(head: sp.Basic) -> sp.Basic | None:
     """A definite integral decided by the integrand's behavior at its singularities.
 
     An integral across a singularity exists only if both improper halves do, but an
-    antiderivative taken straight through gives a number anyway: -2 for `INT(1/x^2, x,
-    -1, 1)` instead of `inf`. So the interval is cut at every singularity sympy can
-    locate, and `_end_verdict` examines each side and any infinite end. One infinity
-    with all other ends converging is the integral; two of opposite signs give `?`. If
-    everything converges, the parts are integrated separately, since an antiderivative
-    can jump at an interior singularity; with no interior cut the result is
-    `CONVERGENT`, meaning sympy should be asked.
+    antiderivative taken straight through gives a number anyway: sympy finds
+    `INT(#e^(1/x), x, -1, 1)` finite, though it diverges at zero. So the interval is cut
+    at every singularity sympy can locate, and `_end_verdict` examines each side and any
+    infinite end. One infinity with all other ends converging is the integral; two of
+    opposite signs give `?`. If everything converges, the parts are integrated
+    separately, since an antiderivative can jump at an interior singularity; with no
+    interior cut the result is `CONVERGENT`, meaning sympy should be asked.
 
     `UNDECIDED` means an end diverges with unknown sign (`a/x^2` at zero), so sympy's
     answer is unusable. `_UNSETTLED` means an end couldn't be decided (`1/(x*LN(x))` at
@@ -778,6 +791,8 @@ def at_the_singularities(head: sp.Basic) -> sp.Basic | None:
     return orientation * total
 
 
+# SymPy issue, still in 1.15.0rc3: `integrate(1/(x - a)**2, (x, 0, 2))` is
+# `-1/(2 - a) - 1/a` for every `a`, which is -2 at `a = 1`, where the integral is `oo`.
 def with_moving_poles(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     """A definite integral of a rational function whose poles move with a parameter, split
     on where the poles are, or None if no pole can be in the interval.
@@ -903,6 +918,9 @@ def with_moving_poles(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     return sp.Piecewise(*cases)
 
 
+# SymPy issue, still in 1.15.0rc3:
+# `solveset((sqrt(cos(a)**2 - 1) - cos(a))**2 >= 0, a, Reals)` is Reals, though at `a = 1`
+# the square isn't real.
 def _real_pole(pole: sp.Basic, parameter: sp.Basic) -> sp.Basic | None:
     """The parameter values for which a pole is real, or None if they can't be found.
 
@@ -1024,8 +1042,7 @@ def _end_verdict(
 
     def approached(weight: sp.Basic) -> sp.Basic | None:
         # An optional question, bounded as Simplify's rewrites are: unanswered, the
-        # part is unsettled, and sympy's limit of a product of logarithms and powers
-        # can run for minutes.
+        # part is unsettled.
         nonlocal exhausted
         found = within(
             budget.CONVERGING,
@@ -1069,6 +1086,11 @@ _ROUNDING = (sp.floor, sp.ceiling, sp.frac)
 _STEP_PIECES = 64
 
 
+# SymPy issue, still in 1.15.0rc3: `integrate(Abs(sin(x)), (x, 0, 10*pi))` is 4 rather
+# than 20, since the antiderivative holds only near the origin, and
+# `integrate(floor(x), (x, 0, 3))` is left unevaluated. Reported as
+# https://github.com/sympy/sympy/issues/15402 and
+# https://github.com/sympy/sympy/issues/12234.
 def between_the_steps(head: sp.Basic) -> sp.Basic | None:
     """A definite integral of a step function, as a sum over the steps.
 
@@ -1182,6 +1204,10 @@ class _Lattice(NamedTuple):
     alternating: bool
 
 
+# SymPy issue, still in 1.15.0rc3: `integrate(Abs(sin(x)), x)` is
+# `Piecewise((cos(x), x <= 0), (2 - cos(x), x <= pi), (cos(x) + 4, True))`, an
+# antiderivative only on `[-pi, 2*pi]`. Reported as
+# https://github.com/sympy/sympy/issues/15402.
 def across_the_steps(head: sp.Basic) -> sp.Basic | None:
     """An indefinite integral of a step function, valid across all of its jumps.
 
@@ -1216,6 +1242,9 @@ def across_the_steps(head: sp.Basic) -> sp.Basic | None:
     return folded_signs(sp.expand(total - constant))
 
 
+# SymPy issue, still in 1.15.0rc3: `integrate(Abs(cos(t)), (t, 0, phi))` is built from
+# `Min(pi/2, phi)` up to `Min(2*pi, phi)`, so it is wrong past `2*pi`: 4 at `phi = 5*pi`
+# rather than 10. The same cause as https://github.com/sympy/sympy/issues/15402.
 def up_to_the_steps(head: sp.Basic) -> sp.Basic | None:
     """A definite integral of a step function with a symbolic limit, as the difference
     of `across_the_steps` at the limits, or None if no step has infinitely many jumps
@@ -1506,6 +1535,10 @@ def _held(step: sp.Basic, variable: sp.Basic, point: sp.Basic) -> sp.Basic | Non
 _THRESHOLDS = 3
 
 
+# SymPy issue, still in 1.15.0rc3: with `s > 0` and `meijerg=False`,
+# `integrate(t**n*exp(-s*t), (t, 0, oo))` is `s**(-n - 1)*gamma(n + 1)` unconditionally,
+# though at `n = -3/2` the integral diverges, and `integrate(x**n, (x, 0, 1))` leaves
+# `0**(n + 1)` unresolved.
 def by_the_sign_of_a_parameter(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     """A definite integral with a parameter, computed separately for each sign of the
     parameter.

@@ -497,6 +497,9 @@ def _decomposed(expression: sp.Expr) -> sp.Expr:
     return _attempt(expression, _primes)
 
 
+# SymPy issue, still in 1.15.0rc3: factorint spends minutes in ECM on a large number whose
+# prime factors are all small, such as the one in `tests/test_factor.py`, before trying
+# division. The same cause as https://github.com/sympy/sympy/issues/27424.
 def integer_powers(number: int) -> dict[int, int]:
     """The prime factorization of a positive integer, as primes and their powers.
 

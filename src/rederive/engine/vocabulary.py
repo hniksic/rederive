@@ -45,6 +45,9 @@ def _as_log_gamma(argument: sp.Basic) -> sp.Basic:
     return sp.loggamma(argument)
 
 
+# SymPy issue, still in 1.15.0rc3: `rf(1 + I, n).rewrite(gamma)` raises TypeError,
+# "Invalid comparison of non-real 1 + I". The same cause as item K8 of
+# https://github.com/sympy/sympy/issues/31281.
 def _as_gamma_ratio(base: sp.Basic, count: sp.Basic) -> sp.Basic:
     """`RisingFactorial(x, k)` as `GAMMA(x + k)/GAMMA(x)`, whatever the sign of `x`.
 

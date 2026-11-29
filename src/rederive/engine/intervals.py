@@ -232,6 +232,10 @@ class _Box:
         if self.facts is not sp.true:
             if _attempt(lambda: sp.ask(predicate(relaxed), self.facts)) is True:
                 return True
+        # SymPy issue, still in 1.15.0rc3: ask doesn't decide `log(w) < 0` for `w` in
+        # `(0, 1)`, `Abs(w) < 1` for `w` in `(-1, 1)`, or `w**2 + w + 1 > 0` for real
+        # `w`. The first is https://github.com/sympy/sympy/issues/29186, closed without
+        # a fix.
         reach = _attempt(lambda: _range(relaxed, self.ranges))
         if reach is not None and _holds(predicate, reach):
             return True
@@ -268,6 +272,9 @@ def _box(expression: sp.Basic, context: Context) -> _Box | None:
             continue
         about = symbol
         if domain.kind is DomainKind.INTEGER:
+            # SymPy issue, still in 1.15.0rc3: ask decides nothing about a bounded
+            # integer symbol: `ask(Q.positive(m - 1), Q.gt(m, 2))` is None for an
+            # integer m, though True for a real one.
             about = sp.Dummy(symbol.name, real=True)
             standing_in[symbol] = about
         low, high = _bound(domain.low), _bound(domain.high)
