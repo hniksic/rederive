@@ -1,8 +1,8 @@
 """Rewriting sympy functions Derive lacks in terms of ones it has.
 
 Sympy answers with functions Derive has no name for (the logarithmic integral, Fresnel
-integrals, numbers marked with a logarithm's sheet). `in_vocabulary` rewrites each in
-Derive's functions where that is exact.
+integrals of complex numbers, numbers marked with a logarithm's sheet). `in_vocabulary`
+rewrites each in Derive's functions where that is exact.
 """
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import sympy as sp
+
+from rederive.engine.printer import shadowed_names
 
 __all__ = ["INVERSE_HYPERBOLIC", "POLAR", "in_vocabulary"]
 
@@ -81,12 +83,21 @@ _SPELLED_OVER: dict[type, Callable[..., sp.Basic]] = {
     sp.acot: lambda z: sp.atan(1 / z),
 }
 
-#: The Fresnel integrals, which are `ERF`s of complex arguments.
-_FRESNEL = (sp.fresnels, sp.fresnelc)
+#: The Fresnel integrals, which are `ERF`s of complex arguments, by the names the
+#: utility library gives them.
+_FRESNEL = {sp.fresnels: "FRESNEL_SIN", sp.fresnelc: "FRESNEL_COS"}
+
+
+def _named(head: type[sp.Function], argument: sp.Basic) -> bool:
+    """Whether the Fresnel integral `head` of `argument` is written by its name: that
+    of a real argument is, unless the session has taken the name (see
+    `printer.shadowed`)."""
+    return argument.is_extended_real is True and _FRESNEL[head] not in shadowed_names()
 
 
 def _as_error_functions(expression: sp.Basic) -> sp.Basic:
-    """Every Fresnel integral in `expression` rewritten as error functions.
+    """Every Fresnel integral in `expression` that has no name of its own (see
+    `_named`) rewritten as error functions.
 
     Sympy answers `INT(COSH(x^2), x)` with a Fresnel cosine integral of
     `x*#e^(#i*pi/4)`, whose `erf` rewrite has argument `x*(1 - #i)*#e^(#i*pi/4)`. That
@@ -96,7 +107,10 @@ def _as_error_functions(expression: sp.Basic) -> sp.Basic:
     `SQRT(pi)*(ERF(x) + ERFI(x))/4`.
     """
     for head in _FRESNEL:
-        expression = expression.replace(head, lambda z, h=head: h(z).rewrite(sp.erf))
+        expression = expression.replace(
+            lambda e, h=head: isinstance(e, h) and not _named(h, e.args[0]),
+            lambda e: e.rewrite(sp.erf),
+        )
     expression = expression.replace(
         lambda e: isinstance(e, sp.exp) and e.args[0].is_number,
         sp.expand_complex,

@@ -38,11 +38,13 @@ from sympy.concrete.gosper import gosper_term
 from sympy.core import relational as sympy_relational
 from sympy.core.function import AppliedUndef, UndefinedFunction
 from sympy.core.relational import Relational
+from sympy.functions.combinatorial.numbers import stirling
 from sympy.functions.elementary.piecewise import ExprCondPair
 from sympy.logic.boolalg import Boolean, BooleanAtom, BooleanFunction
 from sympy.matrices.exceptions import MatrixError
 from sympy.ntheory.factor_ import factorint, perfect_power
 
+from rederive import library
 from rederive.engine.approximation import (
     GUARD,
     approximated,
@@ -70,6 +72,7 @@ from rederive.engine.printer import (
     author_text,
     factor_order,
     logical_order,
+    is_written,
     spelling,
     term_order,
     tree,
@@ -2123,7 +2126,7 @@ class Converter:
             if mapped is not None:
                 return mapped
         handler = FUNCTIONS.get(name)
-        if handler is None:
+        if handler is None or self._taken_from_library(name):
             return self.opaque(name, args)
         if name in ELEMENTWISE:
             spread = self._elementwise(name, list(args))
@@ -2147,6 +2150,14 @@ class Converter:
         except Exception:
             result = None
         return self.opaque(name, args) if result is None else result
+
+    def _taken_from_library(self, name: str) -> bool:
+        """Whether `name` is a library function Rederive computes that the session
+        cleared or defined itself, so the converter is not its meaning (see
+        `rederive.library`)."""
+        return name in library.COMPUTED and (
+            name in self.context.withdrawn or self.context.function(name) is not None
+        )
 
     def _elementwise(self, name: str, args: list[sp.Basic]) -> sp.Basic | None:
         """`name` applied to each element of its vector or set arguments (see
@@ -8852,6 +8863,322 @@ def _field(value: sp.Basic) -> list[sp.Basic]:
     return elements
 
 
+# -- the utility library's functions that sympy computes ------------------------------
+#
+# Each gives what the utility file's definition gives for the arguments Derive
+# documents (see `rederive.library.COMPUTED`), and refuses any other, so the call stands.
+
+
+def _natural(value: sp.Basic, least: int = 0) -> int:
+    """`value` as an integer of at least `least`, refused if it is no such integer."""
+    if not isinstance(value, sp.Integer) or value < least:
+        raise ValueError("out of the domain")
+    return int(value)
+
+
+def _point(value: sp.Basic) -> sp.Expr:
+    """`value` as a point a polynomial or a matrix of the library is taken at, a number
+    or an expression; a vector, a set, a matrix or a string is refused."""
+    if not isinstance(value, sp.Expr) or isinstance(
+        value, (Vector, SetOf, sp.MatrixExpr, StringLiteral)
+    ):
+        raise TypeError("not a scalar")
+    return value
+
+
+def _of_positive(function: Callable[[int], Any]) -> Handler:
+    """A function of a positive integer, `function` of it as a number."""
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        return sp.sympify(function(_natural(_one(args), 1)))
+
+    return handler
+
+
+def _of_natural(function: Callable[[int], Any]) -> Handler:
+    """A function of a nonnegative integer, `function` of it as a number."""
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        return sp.sympify(function(_natural(_one(args))))
+
+    return handler
+
+
+def _of_integer(function: Callable[[int], Any]) -> Handler:
+    """A function of any integer, `function` of it as a number."""
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        (number,) = _integers(args)
+        return sp.sympify(function(number))
+
+    return handler
+
+
+def _divisors(conv: Converter, args: list) -> sp.Basic:
+    """`DIVISORS(n)`: the positive divisors of the positive integer `n`, in order."""
+    return Vector(*(sp.Integer(each) for each in sp.divisors(_natural(_one(args), 1))))
+
+
+def _squarefree(conv: Converter, args: list) -> sp.Basic:
+    """`SQUAREFREE(n)`: whether no square of a prime divides the nonzero integer `n`."""
+    (number,) = _integers(args)
+    if number == 0:
+        raise ValueError("out of the domain")
+    return _truth(sp.mobius(abs(number)) != 0)
+
+
+def _cyclotomic(conv: Converter, args: list) -> sp.Basic:
+    """`CYCLOTOMIC(n, x)`: the `n`th cyclotomic polynomial, of a positive integer `n`,
+    at `x`."""
+    order, value = args
+    return _at(sp.cyclotomic_poly(_natural(order, 1), _VARIABLE), value)
+
+
+def _jacobi(conv: Converter, args: list) -> sp.Basic:
+    """`JACOBI(a, b)`: the Jacobi symbol of the integer `a` over the odd natural number
+    `b`, and `?` over an even or negative `b`, as the utility file gives it."""
+    top, bottom = _integers(args)
+    if bottom < 0 or bottom % 2 == 0:
+        return sp.nan
+    return sp.Integer(sp.jacobi_symbol(top, bottom))
+
+
+def _primitive_root(conv: Converter, args: list) -> sp.Basic:
+    """`PRIMITIVE_ROOT(n)`: the least primitive root modulo the positive integer `n`,
+    `?` if there is none. Modulo 1 that is 0, which generates the one residue.
+
+    `PRIMITIVE_ROOT(n, a)` is the least primitive root that is at least the integer
+    `a`, not reduced modulo `n`: the utility file's search starts at its second
+    parameter, and DNL 53's worksheet convert.dfw asks `PRIMITIVE_ROOT(p, 10) = 10` to
+    find the primes that 10 is a primitive root of.
+    """
+    modulus, *start = args
+    modulus = _natural(modulus, 1)
+    if len(start) > 1:
+        raise TypeError("not the arguments")
+    least = sp.primitive_root(modulus) if modulus > 1 else 0
+    if least is None:
+        return sp.nan
+    if not start:
+        return sp.Integer(least)
+    (first,) = _integers(start)
+    if modulus == 1:
+        return sp.Integer(first)
+    # The residues repeat, so the first `modulus` candidates hold a primitive root.
+    for candidate in range(first, first + modulus):
+        if math.gcd(candidate, modulus) == 1 and sp.is_primitive_root(
+            candidate % modulus, modulus
+        ):
+            return sp.Integer(candidate)
+    raise ArithmeticError("no primitive root")
+
+
+def _bell(conv: Converter, args: list) -> sp.Basic:
+    """`BELL(n)`: the `n`th Bell number. The utility file's further parameters carry
+    the state of its loop, and are not arguments."""
+    return sp.Integer(sp.bell(_natural(_one(args))))
+
+
+def _stirling_number(n: int, k: int) -> sp.Basic:
+    """The utility file's `STIRLING(n, k)` of two integers: the Stirling number of the
+    second kind for nonnegative `n` and `k`, that of the first kind of `-k` and `-n`,
+    unsigned, for nonpositive ones, and 0 for opposite signs."""
+    if n * k < 0:
+        return sp.Integer(0)
+    if n >= 0 and k >= 0:
+        return sp.Integer(stirling(n, k))
+    return sp.Integer(stirling(-k, -n, kind=1, signed=False))
+
+
+def _stirling(cycles: bool) -> Handler:
+    """`STIRLING(n, k)`, and as `STIRLING2(n, k)` and `STIRLING_SUBSET(n, k)` the number
+    of partitions of `n` objects into `k` subsets; with `cycles`, `STIRLING1(n, k)` and
+    `STIRLING_CYCLE(n, k)`, the number of permutations of `n` objects with `k` cycles,
+    which is `STIRLING(-k, -n)`."""
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        n, k = _integers(args)
+        return _stirling_number(-k, -n) if cycles else _stirling_number(n, k)
+
+    return handler
+
+
+#: The variable a polynomial of the library is built in, then replaced by the point.
+_VARIABLE = sp.Dummy("x")
+
+
+def _at(polynomial: sp.Basic, value: sp.Basic) -> sp.Basic:
+    """`polynomial` in `_VARIABLE` at the point `value`."""
+    return polynomial.xreplace({_VARIABLE: _point(value)})
+
+
+def _polynomial(function: Callable[..., sp.Basic], parameters: int = 0) -> Handler:
+    """`F(n, ..., x)`: a polynomial of a family indexed by a nonnegative integer `n`,
+    `function(n, ..., x)`, with `parameters` scalar parameters between `n` and `x`."""
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        degree, *given, value = args
+        if len(given) != parameters:
+            raise TypeError("not the arguments")
+        constants = [_point(each) for each in given]
+        return _at(function(_natural(degree), *constants, _VARIABLE), value)
+
+    return handler
+
+
+def _associated_legendre(conv: Converter, args: list) -> sp.Basic:
+    """`ASSOCIATED_LEGENDRE_P(n, m, x)`: the associated Legendre function of nonnegative
+    integers `n` and `m`, with the Condon-Shortley phase, which is 0 for `m > n`."""
+    degree, order, value = args
+    degree, order, value = _natural(degree), _natural(order), _point(value)
+    if order > degree:
+        return sp.Integer(0)
+    return _at(sp.assoc_legendre(degree, order, _VARIABLE), value)
+
+
+def _spherical_bessel(function: type[sp.Function]) -> Handler:
+    """`SPHERICAL_BESSEL_J(n, z)` and `SPHERICAL_BESSEL_Y(n, z)`, of an integer `n`, in
+    closed form."""
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        order, value = args
+        (order,) = _integers([order])
+        return sp.together(sp.expand_func(function(order, _point(value))))
+
+    return handler
+
+
+def _special(function: type[sp.Function], count: int) -> Handler:
+    """A special function of the library that is sympy's `function`, of `count` scalar
+    arguments in the same order. The call stands where sympy answers with a function
+    the notation has no name for, as `BESSEL_I` of an imaginary number does."""
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        if len(args) != count:
+            raise TypeError("not the arguments")
+        value = function(*(_point(each) for each in args))
+        if not is_written(value):
+            raise ValueError("no name for the value")
+        return value
+
+    return handler
+
+
+def _rectangular(value: sp.Basic) -> sp.ImmutableMatrix:
+    """`value` as a matrix of expressions, refused if it is none."""
+    matrix = matrix_of(value)
+    if matrix is None:
+        raise TypeError("not a matrix")
+    return matrix
+
+
+def _place(matrix: sp.MatrixBase, row: sp.Basic, column: sp.Basic) -> tuple[int, int]:
+    """The 1-based `row` and `column` of `matrix`, as 0-based indices; refused outside
+    it."""
+    across, down = _natural(row, 1) - 1, _natural(column, 1) - 1
+    if across >= matrix.rows or down >= matrix.cols:
+        raise ValueError("out of the matrix")
+    return across, down
+
+
+def _minor(conv: Converter, args: list) -> sp.Basic:
+    """`MINOR(A, i, j)`: the matrix `A` without its row `i` and column `j`."""
+    value, row, column = args
+    matrix = _rectangular(value)
+    return from_matrix(matrix.minor_submatrix(*_place(matrix, row, column)))
+
+
+def _cofactor(conv: Converter, args: list) -> sp.Basic:
+    """`COFACTOR(A, i, j)`: the determinant of `MINOR(A, i, j)` of the square matrix
+    `A`, negated for an odd `i + j`."""
+    value, row, column = args
+    matrix = _square(value)
+    return matrix.cofactor(*_place(matrix, row, column))
+
+
+def _adjoint(conv: Converter, args: list) -> sp.Basic:
+    """`ADJOINT(A)`: the adjugate of the square matrix `A`, the transpose of its matrix
+    of cofactors."""
+    return from_matrix(_square(_one(args)).adjugate())
+
+
+def _kronecker(conv: Converter, args: list) -> sp.Basic:
+    """`KRONECKER(i, j)`: 1 if `i = j` and 0 if not; the call stands where that is not
+    decided, as for `KRONECKER(m, n)`."""
+    first, second = (_point(value) for value in args)
+    delta = sp.KroneckerDelta(first, second)
+    if isinstance(delta, sp.KroneckerDelta):
+        delta = sp.KroneckerDelta(_formed(conv, first - second), 0)
+    if isinstance(delta, sp.KroneckerDelta):
+        raise ValueError("undecided")
+    return delta
+
+
+def _rotation(about: Callable[[sp.Basic], sp.MatrixBase]) -> Handler:
+    """`ROTATE_X(α)`, `ROTATE_Y(α)` and `ROTATE_Z(α)`: the matrix that rotates a vector
+    by the angle `α` counterclockwise about an axis, `about(α)`."""
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        return from_matrix(about(conv.angle_in(_point(_one(args)))))
+
+    return handler
+
+
+#: The converters of the utility library's functions that sympy computes.
+_COMPUTED: dict[str, Handler] = {
+    "NTH_PRIME": _of_positive(sp.prime),
+    "EULER_PHI": _of_positive(sp.totient),
+    "MOEBIUS_MU": _of_positive(sp.mobius),
+    "DIVISORS": _divisors,
+    "DIVISOR_TAU": _of_positive(lambda number: sp.divisor_sigma(number, 0)),
+    "SQUAREFREE": _squarefree,
+    "CYCLOTOMIC": _cyclotomic,
+    "FIBONACCI": _of_integer(sp.fibonacci),
+    "LUCAS": _of_integer(sp.lucas),
+    "JACOBI": _jacobi,
+    "PRIMITIVE_ROOT": _primitive_root,
+    "CATALAN": _of_natural(sp.catalan),
+    "BELL": _bell,
+    "PARTS": _of_natural(sp.partition),
+    "EULER": _of_natural(sp.euler),
+    "HARMONIC_NUMBER": _of_natural(sp.harmonic),
+    "STIRLING": _stirling(cycles=False),
+    "STIRLING2": _stirling(cycles=False),
+    "STIRLING_SUBSET": _stirling(cycles=False),
+    "STIRLING1": _stirling(cycles=True),
+    "STIRLING_CYCLE": _stirling(cycles=True),
+    "BERNOULLI_POLY": _polynomial(sp.bernoulli),
+    "EULER_POLY": _polynomial(sp.euler),
+    "CHEBYCHEV_T": _polynomial(sp.chebyshevt_poly),
+    "CHEBYCHEV_U": _polynomial(sp.chebyshevu_poly),
+    "LEGENDRE_P": _polynomial(sp.legendre_poly),
+    "ASSOCIATED_LEGENDRE_P": _associated_legendre,
+    "HERMITE_H": _polynomial(sp.hermite_poly),
+    "HERMITE_HE": _polynomial(sp.hermite_prob_poly),
+    "LAGUERRE_L": _polynomial(sp.laguerre_poly),
+    "GENERALIZED_LAGUERRE": _polynomial(
+        lambda n, a, x: sp.laguerre_poly(n, x, a), parameters=1
+    ),
+    "JACOBI_P": _polynomial(sp.jacobi_poly, parameters=2),
+    "BESSEL_I": _special(sp.besseli, 2),
+    "BESSEL_K": _special(sp.besselk, 2),
+    "ELLIPTIC_F": _special(sp.elliptic_f, 2),
+    "ELLIPTIC_E": _special(sp.elliptic_e, 2),
+    "EN": _special(sp.expint, 2),
+    "FRESNEL_SIN": _special(sp.fresnels, 1),
+    "FRESNEL_COS": _special(sp.fresnelc, 1),
+    "SPHERICAL_BESSEL_J": _spherical_bessel(sp.jn),
+    "SPHERICAL_BESSEL_Y": _spherical_bessel(sp.yn),
+    "MINOR": _minor,
+    "COFACTOR": _cofactor,
+    "ADJOINT": _adjoint,
+    "KRONECKER": _kronecker,
+    "ROTATE_X": _rotation(sp.rot_ccw_axis1),
+    "ROTATE_Y": _rotation(sp.rot_ccw_axis2),
+    "ROTATE_Z": _rotation(sp.rot_ccw_axis3),
+}
+
+
 #: Converters for each function name. Other names become inert heads, which keeps user
 #: functions intact through a round trip and makes `DIF(F(x)^3, x)` differentiable.
 #: `SOLVE` is absent because it is in `COMMAND_HEADS`, run by the evaluator.
@@ -8972,6 +9299,7 @@ FUNCTIONS: dict[str, Handler] = {
     "CURL": _curl,
     "POTENTIAL": _potential,
     "VECTOR_POTENTIAL": _vector_potential,
+    **_COMPUTED,
 }
 
 # An old name Derive 6 keeps computes as the function it stands for.

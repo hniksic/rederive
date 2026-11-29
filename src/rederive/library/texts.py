@@ -5,8 +5,8 @@ mathematical formulas and a few dozen of them short programs, taken from publicl
 available material. It is not a copy of Derive's utility files: none of them is
 reproduced with its header, comments, order or layout. The definitions are those of the
 functions the Derive 6.1 online help documents for the utility files that Derive 6
-loaded by itself, and of the helpers those definitions call, grouped by the file that
-provided them.
+loaded by itself, except those Rederive computes (`rederive.library.COMPUTED`), and of
+the helpers those definitions call, grouped by the file that provided them.
 
 The texts come from three public sources:
 
@@ -29,7 +29,7 @@ Where the texts of each group come from:
 - NumberTheoryFunctions: Recovered from published Derive User Group newsletter
   worksheets (https://www.austromath.at/dug/): the saved state of 23 Derive 6
   worksheets, for example 100/Appendix 2A extended.dfw. Written for Rederive from the
-  Derive 6.1 online help: DIVISORS, CONVERGENT, CONVERGENTS.
+  Derive 6.1 online help: CONVERGENT, CONVERGENTS.
 - EquationSolving: Recovered from published Derive User Group newsletter worksheets
   (https://www.austromath.at/dug/): the saved state of 6 Derive 6 worksheets, for
   example 121/newton.dfw.
@@ -110,26 +110,7 @@ definitions does not matter: they call each other by name.
 #: The definitions of each group, by the name of the utility file that provided them.
 TEXTS: dict[str, tuple[str, ...]] = {
     "CombinatorialFunctions": (
-        "CATALAN(n):=COMB(2*n, n)/(n + 1)",
         "BERNOULLI(n):=IF(n = 0, 1, IF(n = 1, - 1/2, - n*ZETA(1 - n)))",
-        (
-            "BERNOULLI_POLY(n, x):=IF(n = 1, x - 1/2, n*LIM(SUM(k^(n - 1), k, 1, x_ "
-            "- 1), x_, x) + BERNOULLI(n))"
-        ),
-        (
-            "EULER_POLY(n, x):=2/(n + 1)*(BERNOULLI_POLY(n + 1, x) - 2^(n + "
-            "1)*BERNOULLI_POLY(n + 1, x/2))"
-        ),
-        "EULER(n):=IF(MOD(n, 2) = 1, 0, 2^n*EULER_POLY(n, 1/2))",
-        (
-            "PARTS(n):=IF(n < 2, 1, FLOOR(APPROX(SUM(- "
-            "1/pi*SQRT(k_/2)*SUM(IF(GCD(h_, k_) = 1, COS(pi*(SUM((i_/k_ - "
-            "1/2)*(MOD(i_*h_/k_) - 1/2), i_, 1, k_ - 1) - 2*n*h_/k_)), 0), h_, 1, "
-            "k_)*2*SQRT(6)*#e^(- pi*SQRT(24*n - 1)/(6*k_))*(#e^(pi*SQRT(24*n - "
-            "1)/(3*k_))*(6*k_ - pi*SQRT(24*n - 1)) - 6*k_ - pi*SQRT(24*n - "
-            "1))/(k_*(24*n - 1)^(3/2)), k_, 1, SQRT(n)/LOG(n, 11)), "
-            "LOG(1/(4*n*SQRT(3))*#e^(pi*SQRT(2*n/3)), 10) + 5) + 1/2))"
-        ),
         (
             "DISTINCT_PARTS(n):=SUM(IF(8*n - 16*i_ + 1 = FLOOR(SQRT(8*n - 16*i_ + "
             "1))^2, PARTS(i_), 0), i_, 0, n/2)"
@@ -139,10 +120,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "[APPEND([p_*v_], p_), APPEND(v_, [IF((3*m_^2 - m_)/2 = DIM(p_) + 1 OR "
             "(3*m_^2 + m_)/2 = DIM(p_) + 1, (-1)^(m_ + 1), 0)]), IF((3*m_^2 + m_)/2 "
             "= DIM(p_) + 1, m_ + 1, m_)]), [p_, v_, m_], [[1], [1], 1], n)) SUB 1)"
-        ),
-        (
-            "BELL(n, b := [1], bc := [1]):=LOOP(IF(n = 0, RETURN b SUB 1), b := "
-            "ADJOIN(b*bc, b), bc := ADJOIN(0, bc) + INSERT(0, bc, 0), n :- 1)"
         ),
         "RECURRENCE(u, v, v0, m):=REVERSE(ITERATE(APPEND([u], v), v, v0, m - DIM(v0)))",
         "POLYGONAL_PYRAMID(n, p, d):=COMB(n + d - 2, d - 1)*(n*(p - 2) - p + d + 2)/d",
@@ -158,26 +135,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
         "CENTERED_CUBE(n, d):=n^d + (n - 1)^d",
         "CENTERED_HEX(n, d):=n^(d + 1) - (n - 1)^(d + 1)",
         "RHOMBIC_DODECAHEDRAL(n):=CENTERED_HEX(n, 3)",
-        (
-            "STIRLING(n, k, k_ := 0, u_, v_ := [1]):=PROG(IF(n*k < 0, RETURN 0), "
-            "IF(n > 0, PROG(IF(n <= k, RETURN MAX(0, n - k + 1)), u_ := "
-            "VECTOR((-1)^(k - j_)*j_^n, j_, 0, k), n := k, LOOP(IF(k = 0, RETURN "
-            "u_*v_/n!), v_ := ADJOIN(0, v_) + APPEND(v_, [0]), k :- 1))), n := -n, k "
-            ":= -k, IF(n >= k, RETURN MAX(k - n + 1, 0)), IF(n = 0, RETURN 0), IF(n "
-            "= 1, RETURN (k - 1)!), IF(n = k - 1, RETURN COMB(k, 2)), IF(n > k/2, "
-            "PROG(LOOP(IF(k_ = k - n, exit), v_ := k_*APPEND(v_, [0]) + ADJOIN(0, "
-            "v_), k_ :+ 1), LOOP(IF(k_ = n, exit), v_ := REST(k_*APPEND(v_, [0]) + "
-            "ADJOIN(0, v_)), k_ :+ 1), LOOP(IF(k_ = k, RETURN FIRST(v_)), v_ := "
-            "DELETE(REST(k_*APPEND(v_, [0]) + ADJOIN(0, v_)), -1), k_ :+ 1))), "
-            "LOOP(IF(k_ = n, exit), v_ := k_*ADJOIN(0, v_) + APPEND(v_, [0]), k_ :+ "
-            "1), LOOP(IF(k_ = k - n, exit), v_ := REST(k_*ADJOIN(0, v_) + APPEND(v_, "
-            "[0])), k_ :+ 1), LOOP(IF(k_ = k, RETURN FIRST(v_)), v_ := "
-            "DELETE(REST(k_*ADJOIN(0, v_) + APPEND(v_, [0])), -1), k_ :+ 1))"
-        ),
-        "STIRLING1(n, k):=STIRLING(-k, -n)",
-        "STIRLING_CYCLE(n, k):=STIRLING(-k, -n)",
-        "STIRLING2(n, k):=STIRLING(n, k)",
-        "STIRLING_SUBSET(n, k):=STIRLING(n, k)",
     ),
     "NumberTheoryFunctions": (
         (
@@ -198,7 +155,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "(FIRST(a) - x_)*m_*INVERSE_MOD(m_, FIRST(m)), m_ :* FIRST(m), x_ := "
             "MOD(x_, m_), a := REST(a), m := REST(m))"
         ),
-        "NTH_PRIME(n):=ITERATE(NEXT_PRIME(k_), k_, 1, n)",
         (
             "PRIMEPI(x, d := 1, a := 1):=IF(d > 1, SUM(IF(PRIME?(d*n_ + a)), n_, 0, "
             "(x - a)/d), PRIMEPI(x, 6, 1) + PRIMEPI(x, 6, 5) + IF(x >= 3, 2, CHI(2, "
@@ -210,18 +166,9 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "APPEND(l_, [a_/b_])), a_ :+ 1)"
         ),
         (
-            "DIVISORS(n, d_ := [1]) := PROG(MAP(d_ := APPEND(VECTOR(d_*v_ SUB 1^k_, "
-            "k_, 0, v_ SUB 2)), v_, FACTORS(n)), SORT(d_))"
-        ),
-        (
             "DIVISOR_SIGMA(k, n):=PRODUCT(SUM(v_ SUB 1^(k*j_), j_, 0, v_ SUB 2), v_, "
             "FACTORS(n))"
         ),
-        "DIVISOR_TAU(n):=PRODUCT(v_ SUB 2 + 1, v_, FACTORS(n))",
-        "EULER_PHI(n):=n*PRODUCT(1 - 1/v_ SUB 1, v_, FACTORS(n))",
-        "MOEBIUS_MU(n):=PRODUCT(- MAX(2 - v_ SUB 2, 0), v_, FACTORS(n))",
-        "SQUAREFREE(n):=EVERY(v_ SUB 2 = 1, v_, FACTORS(n))",
-        "CYCLOTOMIC(n, x):=PRODUCT((x^(n/d_) - 1)^MOEBIUS_MU(d_), d_, DIVISORS(n))",
         "GEN_LUCAS(n, p, q, l0, l1):=([0, 1; -q, p]^n*[l0, l1]) SUB 1",
         "U_LUCAS(n, p, q):=GEN_LUCAS(n, p, q, 0, 1)",
         "V_LUCAS(n, p, q):=GEN_LUCAS(n, p, q, 2, p)",
@@ -244,8 +191,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "POLY_MOD(l_*ll_ - p*q_, m), ll_ := POLY_MOD(ll_^2 - 2*q_*q, m), q_ := "
             "MOD(q*q_^2, m))), n := REST(n)))"
         ),
-        "LUCAS(n):=V_LUCAS(n, 1, -1)",
-        "FIBONACCI(n):=GEN_LUCAS(n, 1, -1, 0, 1)",
         "PELL(n):=GEN_LUCAS(n, 2, -1, 1, 0)",
         (
             "LUCAS_LEHMER(p, m_):=PROG(m_ := 2^p - 1, SOLVE(ITERATE(MOD(s_^2 - 2, "
@@ -270,22 +215,8 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "FIRST(REVERSE(CONVERGENTS(x, k))), ?)"
         ),
         (
-            "JACOBI(a, b, s_ := 1, t_):=PROG(IF(b < 0 OR MOD(b, 2) = 0, RETURN ?), "
-            "IF(GCD(a, b) > 1, RETURN 0), LOOP(IF(a = 1 OR b = 1, RETURN s_), a := "
-            "MODS(a, b), IF(a < 0 AND MOD(b, 4) = 3, s_ := -s_), a := ABS(a), t_ := "
-            "0, LOOP(IF(MOD(a, 2) = 1, exit), t_ :+ 1, a :/ 2), IF(MOD(t_, 2) = 1 "
-            "AND MODS(b, 8) = \"+-\"3, s_ := -s_), t_ := a, a := b, b := t_, IF(MOD(a, "
-            "4) = 3 AND MOD(b, 4) = 3, s_ := -s_)))"
-        ),
-        (
             "PRIME_POWER?(n, k_ := 1, t_ := 2):=LOOP(IF(t_ > n, RETURN false), "
             "IF(PRIME?(n^(1/k_)), exit), k_ :+ 1, t_ :* 2)"
-        ),
-        (
-            "PRIMITIVE_ROOT(n, a_ := 2, n_, l_, p_):=IF(n < 5, n - 1, IF(MOD(n, 4) > "
-            "0, IF(PRIME_POWER?(n/(2 - MOD(n, 2))), PROG(n_ := EULER_PHI(n), l_ := "
-            "(FACTORS(n_)) SUB SUB 1, LOOP(IF(GCD(a_, n) = 1, "
-            "IF(EVERY(MOD(a_^(n_/p_), n) /= 1, p_, l_), RETURN a_)), a_ :+ 1)))))"
         ),
         (
             "CONVERGENTS(x, k, a_, p_ := [1, 0], q_ := [0, 1], c_ := []) := "
@@ -338,7 +269,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
         ),
     ),
     "LinearAlgebra": (
-        "MINOR(M, i, j):=DELETE(DELETE(M, i)`, j)`",
         (
             "SWAP_ELEMENTS(v, i, j, t_):=PROG(t_ := v SUB i, v := REPLACE(v SUB j, "
             "v, i), v := REPLACE(t_, v, j))"
@@ -353,8 +283,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "PIVOT(M, i, j):=VECTOR(IF(k_ <= i, M SUB k_, M SUB k_ - M SUB k_ SUB "
             "j/M SUB i SUB j*M SUB i), k_, DIM(M))"
         ),
-        "COFACTOR(M, i, j):=COS(pi*(i + j))*DET(MINOR(M, i, j))",
-        "ADJOINT(M):=VECTOR(VECTOR(COFACTOR(M, k_, n_), k_, DIM(M)), n_, DIM(M))",
         (
             "NULL_SPACE(M, R_, b_, t_, c_, k_, id_, i_ := 1, ns_ := []):=PROG(R_ := "
             "ROW_REDUCE(M), c_ := DIM(FIRST(M)), k_ := RANK(R_), IF(c_ = k_, RETURN "
@@ -378,7 +306,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
     ),
     "VectorMatrixFunctions": (
         "OUTER(v, w):=MAP_LIST(r*w, r, v)",
-        "KRONECKER(i, j):=IF(i = j, 1, 0)",
         (
             "APPEND_COLUMNS args_ := IF(DIM(args_) = 1 AND VECTOR?(FIRST(args_)) AND "
             "EVERY(MATRIX?(a_), a_, FIRST(args_)), APPEND(MAP_LIST(a_`, a_, "
@@ -1029,9 +956,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
         ),
     ),
     "GraphicsFunctions": (
-        "ROTATE_X(α):=[1, 0, 0; 0, COS(α), - SIN(α); 0, SIN(α), COS(α)]",
-        "ROTATE_Y(β):=[COS(β), 0, SIN(β); 0, 1, 0; - SIN(β), 0, COS(β)]",
-        "ROTATE_Z(σ):=[COS(σ), - SIN(σ), 0; SIN(σ), COS(σ), 0; 0, 0, 1]",
         "ISOMETRIC(v):=[v SUB 2 - v SUB 1, v SUB 3 - (v SUB 1 + v SUB 2)/2]",
         (
             "GRID(u, s, s0, sm, m, t, t0, tn, n):=VECTOR(VECTOR(LIM(u, [s, t], [s0 + "
@@ -1139,7 +1063,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "BESSELY0(z), IF(ABS(n) = 1, BESSELY1(z), (BESSEL_Y1(ABS(n), z)) SUB "
             "ABS(n) SUB 3)))"
         ),
-        "HARMONIC_NUMBER(n):=SUM(1/k, k, 1, n)",
         (
             "BESSEL_Y_SERIES(n, z, m):=2/pi*((euler_gamma + "
             "LN(z/2))*BESSEL_J_SERIES(n, z, m) - (SUM((n - m_ - 1)!/m_!*(z/2)^(2*m_ "
@@ -1147,19 +1070,9 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "m_)!)*(HARMONIC_NUMBER(m_) + HARMONIC_NUMBER(n + m_)), m_, 0, m))/2)"
         ),
         "BESSEL_Y_ASYMP(n, z):=SQRT(2/(pi*z))*SIN(z - (n + 1/2)*pi/2)",
-        "BESSEL_I(n, z):=INT(#e^(z*COS(t))*COS(n*t), t, 0, pi)/pi",
         "BESSEL_I_SERIES(n, z, m):=(z/2)^n*SUM((z^2/4)^k/(k!*(n + k)!), k, 0, m)",
         "BESSEL_I_ASYMP(n, z):=#e^z/SQRT(2*pi*z)*(1 - (4*n^2 - 1)/(8*z))",
-        "BESSEL_K(n, z):=INT(#e^(- z*COSH(t))*COSH(n*t), t, 0, inf)",
         "BESSEL_K_ASYMP(n, z):=#e^(-z)*SQRT(pi/(2*z))*(1 + (4*n^2 - 1)/(8*z))",
-        (
-            "SPHERICAL_BESSEL_Y(n, z):=IF(n < 0, - (-1)^n*SPHERICAL_BESSEL_J(-n - 1, "
-            "z), - z^n*LIM(ITERATE(- 1/z_*DIF(u_, z_), u_, COS(z_)/z_, n), z_, z, 0))"
-        ),
-        (
-            "SPHERICAL_BESSEL_J(n, z):=IF(n < 0, (-1)^n*SPHERICAL_BESSEL_Y(-n - 1, "
-            "z), z^n*LIM(ITERATE(- 1/z_*DIF(u_, z_), u_, SIN(z_)/z_, n), z_, z, 0))"
-        ),
         "SPHERICAL_BESSEL_J2(v):=v/SQRT(SUM((2*k_ - 1)*v SUB k_^2, k_, 1, DIM(v)))",
         (
             "SPHERICAL_BESSEL_J1(n, z):=ITERATE(APPEND([(2*(n - DIM(v_)) + 5)/z*v_ "
@@ -1178,8 +1091,10 @@ TEXTS: dict[str, tuple[str, ...]] = {
         ),
     ),
     "EllipticIntegrals": (
-        "ELLIPTIC_F(phi,m):=INT(1/SQRT(1-m*SIN(t_)^2),t_,0,phi)",
-        "ELLIPTIC_E(phi,m):=INT(SQRT(1-m*SIN(t_)^2),t_,0,phi)",
+        # Not computed with sympy's `elliptic_pi`, which for `m = 0` evaluates to a form
+        # in `tan` that is wrong past `pi/2`: `elliptic_pi(1/2, 2*pi/3, 0)` is about
+        # -1.2531 where the integral is about 3.1898 (sympy 1.14 and 1.15.0rc3; item
+        # J17 of https://github.com/sympy/sympy/issues/31281).
         "ELLIPTIC_PI(phi,m,n):=INT(1/((1-n*SIN(t_)^2)*SQRT(1-m*SIN(t_)^2)),t_,0,phi)",
         (
             "JACOBI_AGM(m,n):=ITERATES([(v_ SUB 1+v_ SUB 2)/2,SQRT(v_ SUB 1*v_ SUB "
@@ -1205,18 +1120,15 @@ TEXTS: dict[str, tuple[str, ...]] = {
     ),
     "ExponentialIntegrals": (
         "LI(x, m):=EI(LN(x), m)",
-        "EN(n, z):=INT(#e^(- z*t_)/t_^n, t_, 1, inf)",
         "EN_ASYMP(n, z, m):=#e^(-z)/z*SUM(PERM(n + l_ - 1, l_)/(-z)^l_, l_, 0, m)",
         "EI1(z, m):=-euler_gamma - LN(z) - SUM((-z)^n_/(n_*n_!), n_, 1, m)",
     ),
     "FresnelIntegrals": (
         "DAWSON(x):=- SQRT(pi)*#i*#e^(- x^2)*ERF(#i*x)/2",
-        "FRESNEL_SIN(z):=INT(SIN(pi*t_^2/2), t_, 0, z)",
         (
             "FRESNEL_SIN_SERIES(z, m):=SUM(COS(pi*k_)*(pi/2)^(2*k_ + 1)*z^(4*k_ + "
             "3)/((2*k_ + 1)!*(4*k_ + 3)), k_, 0, m)"
         ),
-        "FRESNEL_COS(z):=INT(COS(pi*t_^2/2), t_, 0, z)",
         (
             "FRESNEL_COS_SERIES(z, m):=SUM(COS(pi*k_)*(pi/2)^(2*k_)*z^(4*k_ + "
             "1)/((2*k_)!*(4*k_ + 1)), k_, 0, m)"
@@ -1267,57 +1179,15 @@ TEXTS: dict[str, tuple[str, ...]] = {
         "GAUSS_SERIES(a,b,c,z,m):=HYPERGEOMETRIC_SERIES([a,b],[c],z,m)",
     ),
     "OrthogonalPolynomials": (
-        (
-            "CHEBYCHEV_T_SYMBOLIC(n,x):=IF(n=0,1,(SUM(ITERATES([v_ SUB 1*(2*v_ SUB "
-            "2-n-1)*(2*v_ SUB 2-n-2)/(4*x^2*v_ SUB 2*(v_ SUB 2-n)),v_ SUB "
-            "2+1],v_,[2^(n-1)*x^n,1],n/2))) SUB 1)"
-        ),
-        (
-            "CHEBYCHEV_T_NUMERIC(n,x):=IF(n=0,1,IF(n=1,x,IF(MOD(n,2)=0,2*CHEBYCHEV_T_N"
-            "UMERIC(n/2,x)^2-1,2*CHEBYCHEV_T_NUMERIC((n-1)/2,x)*CHEBYCHEV_T_NUMERIC((n"
-            "+1)/2,x)-x)))"
-        ),
-        (
-            "CHEBYCHEV_T(n,x):=IF(NUMBER(x),CHEBYCHEV_T_NUMERIC(n,x),CHEBYCHEV_T_SYMBO"
-            "LIC(n,x),CHEBYCHEV_T_SYMBOLIC(n,x))"
-        ),
         "CHEBYCHEV_T_LIST(n,x):=RECURRENCE(2*x*v_ SUB 1-v_ SUB 2,v_,[x,1],n)",
-        (
-            "CHEBYCHEV_U_SYMBOLIC(n,x):=IF(n=0,1,(SUM(ITERATES([(2*v_ SUB "
-            "2-n-1)*(2*v_ SUB 2-n-2)/(4*v_ SUB 2*x^2*(v_ SUB 2-n-1))*v_ SUB 1,v_ SUB "
-            "2+1],v_,[2^n*x^n,1],n/2))) SUB 1)"
-        ),
-        (
-            "CHEBYCHEV_U_NUMERIC(n,x):=IF(n=0,1,IF(n=1,2*x,IF(MOD(n,2)=0,2*CHEBYCHEV_T"
-            "_NUMERIC(n/2,x)*CHEBYCHEV_U_NUMERIC(n/2,x)-1,2*CHEBYCHEV_T_NUMERIC((n-1)/"
-            "2,x)*CHEBYCHEV_U_NUMERIC((n+1)/2,x)-2*x)))"
-        ),
-        (
-            "CHEBYCHEV_U(n,x):=IF(NUMBER(x),CHEBYCHEV_U_NUMERIC(n,x),CHEBYCHEV_U_SYMBO"
-            "LIC(n,x),CHEBYCHEV_U_SYMBOLIC(n,x))"
-        ),
         "CHEBYCHEV_U_LIST(n,x):=RECURRENCE(2*x*v_ SUB 1-v_ SUB 2,v_,[2*x,1],n)",
-        (
-            "LEGENDRE_P(n,x):=2^(-n)*(SUM(ITERATES([v_ SUB 1*(2*v_ SUB 2-n-1)*(2*v_ "
-            "SUB 2-n-2)/(2*x^2*v_ SUB 2*(2*v_ SUB 2-2*n-1)),v_ SUB "
-            "2+1],v_,[COMB(2*n,n)*x^n,1],n/2))) SUB 1"
-        ),
         (
             "LEGENDRE_P_LIST(n,x):=RECURRENCE(2*x*v_ SUB 1-v_ SUB 2+(v_ SUB 2-x*v_ "
             "SUB 1)/DIMENSION(v_),v_,[x,1],n)"
         ),
-        "ASSOCIATED_LEGENDRE_P(n,m,x):=(-1)^m*(1-x^2)^(m/2)*DIF(LEGENDRE_P(n,x),x,m)",
-        (
-            "HERMITE_H(n,x):=(SUM(ITERATES([-v_ SUB 1*(2*v_ SUB 2-n-1)*(2*v_ SUB "
-            "2-n-2)/(4*x^2*v_ SUB 2),v_ SUB 2+1],v_,[2^n*x^n,1],n/2))) SUB 1"
-        ),
         (
             "HERMITE_H_LIST(n,x):=RECURRENCE(2*x*v_ SUB 1-2*(DIMENSION(v_)-1)*v_ SUB "
             "2,v_,[2*x,1],n)"
-        ),
-        (
-            "HERMITE_HE(n,x):=(SUM(ITERATES([-v_ SUB 1*(2*v_ SUB 2-n-1)*(2*v_ SUB "
-            "2-n-2)/(2*x^2*v_ SUB 2),v_ SUB 2+1],v_,[x^n,1],n/2))) SUB 1"
         ),
         (
             "HERMITE_HE_LIST(n,x):=RECURRENCE(x*v_ SUB 1-(DIMENSION(v_)-1)*v_ SUB "
@@ -1325,26 +1195,12 @@ TEXTS: dict[str, tuple[str, ...]] = {
         ),
         "WEBER_D(n,x):=#e^(-x^2/4)*HERMITE_HE(n,x)",
         (
-            "LAGUERRE_L(n,x):=(SUM(ITERATES([v_ SUB 1*x*(v_ SUB 2-n-1)/(v_ SUB 2*v_ "
-            "SUB 2),v_ SUB 2+1],v_,[1,1],n))) SUB 1"
-        ),
-        (
             "LAGUERRE_L_LIST(n,x):=RECURRENCE(2*v_ SUB 1-v_ SUB 2+(v_ SUB 2-(x+1)*v_ "
             "SUB 1)/DIMENSION(v_),v_,[1-x,1],n)"
         ),
         (
-            "GENERALIZED_LAGUERRE(n,a,x):=(SUM(ITERATES([v_ SUB 1*x*(v_ SUB "
-            "2-n-1)/(v_ SUB 2*(a+v_ SUB 2)),v_ SUB "
-            "2+1],v_,[PRODUCT(a+k_,k_,1,n)/n!,1],n))) SUB 1"
-        ),
-        (
             "GENERALIZED_LAGUERRE_LIST(n,a,x):=RECURRENCE(2*v_ SUB 1-v_ SUB "
             "2+((1-a)*v_ SUB 2-(1+x-a)*v_ SUB 1)/DIMENSION(v_),v_,[1-x+a,1],n)"
-        ),
-        (
-            "JACOBI_P(n,a,b,x):=(SUM(ITERATES([v_ SUB 1*(a+b+v_ SUB 2+n)*(v_ SUB "
-            "2-n-1)*(1-x)/(2*v_ SUB 2*(a+v_ SUB 2)),v_ SUB "
-            "2+1],v_,[PRODUCT(a+k_,k_,1,n)/n!,1],n))) SUB 1"
         ),
         (
             "JACOBI_P_LIST(n,a,b,x):=RECURRENCE(((a+b+2*DIMENSION(v_)-1)*(x*(a+b+2*DIM"

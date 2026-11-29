@@ -14,7 +14,13 @@ from rederive import library
 from rederive.engine.context import library_definition
 from rederive.model.expr import Kind
 from rederive.model.session import Session
-from rederive.syntax import CaseMode, ParseState, SettingDeclaration, parse_expression
+from rederive.syntax import (
+    CaseMode,
+    InputMode,
+    ParseState,
+    SettingDeclaration,
+    parse_expression,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -52,10 +58,13 @@ def math_file(path, *lines):
 # -- the texts ----------------------------------------------------------------------
 
 
-def test_the_library_has_404_definitions_two_of_them_variables():
-    assert len(library.DEFINED) == 404
+def test_the_library_has_352_definitions_two_of_them_variables_and_48_computed():
+    assert len(library.DEFINED) == 352
     assert library.VARIABLES == {"default1", "random_sign"}
-    assert len(library.GROUPS) == 404
+    assert len(library.COMPUTED) == 48
+    assert not library.DEFINED & library.COMPUTED
+    assert library.COMPUTED <= library.FUNCTIONS
+    assert len(library.GROUPS) == 400
     assert len(set(library.GROUPS.values())) == 23
 
 
@@ -72,8 +81,9 @@ def test_no_library_name_is_a_built_in_or_reserved():
     from rederive.syntax import reserved
     from rederive.syntax.names import KNOWN_FUNCTIONS
 
-    assert not library.DEFINED & KNOWN_FUNCTIONS
-    assert not [name for name in library.DEFINED if reserved(name, function=True)]
+    names = library.DEFINED | library.COMPUTED
+    assert not names & KNOWN_FUNCTIONS
+    assert not [name for name in names if reserved(name, function=True)]
 
 
 def test_the_functions_rederive_builds_in_are_not_defined():
@@ -92,9 +102,12 @@ async def test_a_definition_replaces_the_library_s_and_the_others_call_it():
         "> DIVISORS(n) := [n, 1]",
         "DIVISORS(6)",
         "DIVISOR_TAU(6)",
-        "CYCLOTOMIC(2, x)",
-        "CYCLOTOMIC(4, x)",
-    ) == ["[6, 1]", "4", "x + 1", "x^4 - 1"]
+        "> HERMITE_HE(n, x) := x^n",
+        "WEBER_D(2, x)",
+        "HERMITE_H(2, x)",
+        "> PARTS(n) := 10*n",
+        "DISTINCT_PARTS(4)",
+    ) == ["[6, 1]", "4", "x^2*#e^(-x^2/4)", "4*x^2 - 2", "20"]
 
 
 async def test_an_empty_definition_leaves_an_arbitrary_function():
@@ -105,13 +118,14 @@ async def test_an_empty_definition_leaves_an_arbitrary_function():
 
 async def test_library_functions_call_each_other_by_name():
     assert await answers(
-        "> STIRLING2(n, k) := n + k",
-        "STIRLING2(4, 2)",
-        "STIRLING_SUBSET(4, 2)",
-        "> STIRLING(n, k) := 100",
-        "STIRLING_SUBSET(4, 2)",
-        "STIRLING1(4, 2)",
-    ) == ["6", "7", "100", "100"]
+        "> POLYGONAL(n, p) := n + p",
+        "POLYGONAL(4, 2)",
+        "TRIANGULAR(4)",
+        "TETRAHEDRAL(4)",
+        "> POLYGONAL_PYRAMID(n, p, d) := 100",
+        "TETRAHEDRAL(4)",
+        "PENTATOPE(4)",
+    ) == ["6", "7", "20", "100", "100"]
 
 
 async def test_a_worksheet_s_state_replaces_the_definitions_it_holds(session, tmp_path):
@@ -161,12 +175,22 @@ async def test_a_loaded_file_s_built_ins_are_refused_its_library_names_replaced(
 
 async def test_clearing_the_functions_takes_the_library_s_away(session):
     session.clear_functions()
-    assert session.context.function("DIVISORS") is None
+    assert session.context.function("STAR") is None
     assert session.author("DIVISORS(6)").node.kind is not Kind.CALL
     assert await simplified(session, "default1") == "1"
     session.clear_variables()
     assert session.context.assigned("default1") is None
     assert await simplified(session, "default1") == "a*d*e*f*l*t*u"
+
+
+def test_a_function_rederive_computes_is_none_once_cleared(session):
+    from rederive.engine.evaluate import evaluated
+
+    session.clear_functions()
+    # As a file reads it, where an unknown name before `(` is a call.
+    state = ParseState(input_mode=InputMode.WORD, reading_file=True)
+    node = parse_expression("DIVISORS(6)", state).node
+    assert str(evaluated(node, session.context)) == "DIVISORS(6)"
 
 
 async def test_a_definition_after_clearing_is_the_user_s(session):
@@ -177,7 +201,8 @@ async def test_a_definition_after_clearing_is_the_user_s(session):
 
 def test_a_split_window_keeps_what_was_cleared(session):
     session.clear_functions()
-    assert session.copy().context.function("DIVISORS") is None
+    assert session.copy().context.function("STAR") is None
+    assert "DIVISORS" in session.copy().context.withdrawn
 
 
 # -- DOS-era files loaded over the library ------------------------------------------
@@ -343,6 +368,18 @@ def test_a_library_name_inside_a_longer_run_is_letters(session):
     assert session.author("xstar(3)").text == "x*s*t*a*r*3"
 
 
+async def test_a_computed_library_name_is_read_as_the_others_are(session):
+    # Rederive computes `EN`, `BELL` and `JACOBI`, which are still names only as a
+    # whole run before `(`, never letters picked out of a longer run.
+    assert session.author("xen(3)").text == "x*e*n*3"
+    assert session.author("ben + bell + 1").text == "b*e*n + b*e*l*l + 1"
+    assert session.author("xjacobi(2)").text == "x*j*a*c*o*b*i*2"
+    assert await simplified(session, "en(0, 1)") == "#e^(-1)"
+    session.author("InputMode := Word")
+    assert session.author("bell + parts").node.kind is Kind.SUM
+    assert session.author("PARTS (4)").node.kind is Kind.CALL
+
+
 def test_in_word_mode_a_library_name_before_a_parenthesis_is_a_call(session):
     session.author("InputMode := Word")
     assert session.author("STAR (3)").node.kind is Kind.CALL
@@ -430,7 +467,9 @@ LIBRARY_CASES = [
             "x^10 - 5*x^9 + 15*x^8/2 - 7*x^6 + 5*x^4 - 3*x^2/2 + 5/66",
         ),
         ("BERNOULLI_POLY(2, x)", "x^2 - x + 1/6"),
-        ("BERNOULLI_POLY(3, x)", "x*(x - 1)*(2*x - 1)/2"),
+        # Expanded, as every polynomial of the family is, not in the factors a sum of
+        # powers happens to come in.
+        ("BERNOULLI_POLY(3, x)", "x^3 - 3*x^2/2 + x/2"),
         ("BERNOULLI_POLY(4, 1)", "-1/30"),
     ),
     (
@@ -441,14 +480,13 @@ LIBRARY_CASES = [
     ),
     (
         "EULER_POLY",
-        (
-            "EULER_POLY(10, x)",
-            "(x - 1)*(x^9 - 4*x^8 - 4*x^7 + 26*x^6 + 26*x^5 - 100*x^4 - 100*x^3 + "
-            "155*x^2 + 155*x)",
-        ),
-        ("EULER_POLY(2, x)", "x*(x - 1)"),
+        # Expanded, not in the partial factors a difference of Bernoulli polynomials
+        # happens to leave, such as `(x - 1)*(x^3 - x^2 - x)` with its factor `x` left
+        # inside.
+        ("EULER_POLY(10, x)", "x^10 - 5*x^9 + 30*x^7 - 126*x^5 + 255*x^3 - 155*x"),
+        ("EULER_POLY(2, x)", "x^2 - x"),
         ("EULER_POLY(3, x)", "x^3 - 3*x^2/2 + 1/4"),
-        ("EULER_POLY(4, x)", "(x - 1)*(x^3 - x^2 - x)"),
+        ("EULER_POLY(4, x)", "x^4 - 2*x^3 + x"),
     ),
     (
         "PARTS",
@@ -634,7 +672,8 @@ LIBRARY_CASES = [
         ("NTH_PRIME(9)", "23"),
         ("NTH_PRIME(100)", "541"),
         ("VECTOR(NTH_PRIME(n), n, 1, 10)", "[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]"),
-        ("NTH_PRIME(n)", "ITERATE(NEXT_PRIME(k_), k_, 1, n)"),
+        ("NTH_PRIME(n)", "NTH_PRIME(n)"),
+        ("[NTH_PRIME(0), NTH_PRIME(5/2)]", "[NTH_PRIME(0), NTH_PRIME(5/2)]"),
     ),
     (
         "PRIMEPI",
@@ -676,7 +715,8 @@ LIBRARY_CASES = [
             "72, 90, 120, 180, 360]",
         ),
         ("DIVISORS(1)", "[1]"),
-        ("DIVISORS(x)", "[1, x]"),
+        # Not `[1, x]`, which a prime `x` alone has.
+        ("DIVISORS(x)", "DIVISORS(x)"),
     ),
     (
         "DIVISOR_SIGMA",
@@ -697,7 +737,8 @@ LIBRARY_CASES = [
         "EULER_PHI",
         ("EULER_PHI(100)", "40"),
         ("EULER_PHI(1)", "1"),
-        ("EULER_PHI(x)", "x - 1"),
+        # Not `x - 1`, which a prime `x` alone has.
+        ("EULER_PHI(x)", "EULER_PHI(x)"),
         ("VECTOR(EULER_PHI(n_), n_, 1, 10)", "[1, 1, 2, 2, 4, 2, 6, 4, 6, 4]"),
         ("INVERSE_MOD(301, EULER_PHI(15251))", "14701"),
     ),
@@ -725,11 +766,15 @@ LIBRARY_CASES = [
         ("PRIMITIVE_ROOT(101)", "2"),
         ("PRIMITIVE_ROOT(2551)", "6"),
         ("PRIMITIVE_ROOT(3397745833)", "5"),
+        # The second argument is where the search starts: DNL 53's worksheet convert.dfw
+        # lists the primes that 10 is a primitive root of so, with this answer.
         (
             "SELECT(PRIMITIVE_ROOT(p, 10) = 10, p, SELECT(PRIME?(q_), q_, 1, 100))",
             "[7, 17, 19, 23, 29, 47, 59, 61, 97]",
         ),
         ("PRIMITIVE_ROOT(5, 10)", "12"),
+        ("[PRIMITIVE_ROOT(8, 10), PRIMITIVE_ROOT(7, -4)]", "[?, -4]"),
+        ("PRIMITIVE_ROOT(7, 3, 1)", "PRIMITIVE_ROOT(7, 3, 1)"),
         ("PRIMITIVE_ROOT(18)", "5"),
         ("PRIMITIVE_ROOT(8)", "?"),
         ("PRIMITIVE_ROOT(15)", "?"),
@@ -1094,7 +1139,7 @@ LIBRARY_CASES = [
         ("matel(m, 2, m + 2)", "c1^2*SQRT(m + 1)*SQRT(m + 2)"),
         (
             "matel(m, 1, n)",
-            "c1*SQRT(m + 1)*IF(n = m + 1, 1, 0) + c2*SQRT(m)*IF(n = m - 1, 1, 0)",
+            "c1*SQRT(m + 1)*KRONECKER(m + 1, n) + c2*SQRT(m)*KRONECKER(m - 1, n)",
         ),
         ("[KRONECKER(2, 2), KRONECKER(1, 2)]", "[1, 0]"),
         (

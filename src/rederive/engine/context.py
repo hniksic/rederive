@@ -638,11 +638,17 @@ class Context:
 
     def function(self, name: str) -> Definition | None:
         """The definition of function `name`, including one this command made, and
-        the pre-defined library's where the session has none."""
+        the pre-defined library's where the session has none. A library function
+        Rederive computes has none (see `rederive.library`)."""
         if name in self.store.functions:
             return self.store.functions[name]
         found = self.functions.get(name)
-        if found is None and name in library.FUNCTIONS and name not in self.withdrawn:
+        if (
+            found is None
+            and name in library.FUNCTIONS
+            and name not in library.COMPUTED
+            and name not in self.withdrawn
+        ):
             return library_definition(name)
         return found
 

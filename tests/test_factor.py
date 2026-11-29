@@ -495,10 +495,7 @@ async def test_an_integer_that_is_no_number_has_no_known_factors():
     for text, answer in [
         ("FACTORS(FLOOR(x))", "FACTORS(FLOOR(x))"),
         ("FACTORS(FLOOR(x) + 1)", "FACTORS(FLOOR(x) + 1)"),
-        (
-            "EULER_PHI(FLOOR(x))",
-            "PRODUCT(1 - 1/v_ SUB 1, v_, FACTORS(FLOOR(x)))*FLOOR(x)",
-        ),
+        ("EULER_PHI(FLOOR(x))", "EULER_PHI(FLOOR(x))"),
         ("FACTORS(STEP(t - 2))", "[[SIGN(t - 2)/2 + 1/2, 1]]"),
         ("FACTORS(x)", "[[x, 1]]"),
     ]:

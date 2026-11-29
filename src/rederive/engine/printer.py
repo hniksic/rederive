@@ -46,6 +46,7 @@ from sympy.printing.precedence import (
 )
 from sympy.printing.printer import Printer
 
+from rederive import library
 from rederive.engine import notation
 from rederive.engine.approximation import is_approximation
 from rederive.engine.context import Context, Notation
@@ -139,6 +140,16 @@ _FUNCTION_NAMES = {
     "Trace": "TRACE",
     "Modulo": "MOD",
     "SymmetricModulo": "MODS",
+    # Sympy's special functions that the utility library names. The complete elliptic
+    # integrals are those of the angle `pi/2` (see `TreePrinter._print_elliptic_k`).
+    "besseli": "BESSEL_I",
+    "besselk": "BESSEL_K",
+    "elliptic_f": "ELLIPTIC_F",
+    "elliptic_k": "ELLIPTIC_F",
+    "elliptic_e": "ELLIPTIC_E",
+    "expint": "EN",
+    "fresnels": "FRESNEL_SIN",
+    "fresnelc": "FRESNEL_COS",
 }
 
 
@@ -508,8 +519,9 @@ def _magnitude(number: sp.Basic) -> Fraction | float:
 P = ParamSpec("P")
 R = TypeVar("R")
 
-#: The built-ins that yield to a definition (`YIELDING_FUNCTIONS`) whose names the user
-#: has taken for a function or variable of their own, during the command that is running.
+#: The built-ins that yield to a definition (`YIELDING_FUNCTIONS`), and the library
+#: functions Rederive computes, whose names the user has taken for a function or variable
+#: of their own, during the command that is running.
 _shadowed: ContextVar[frozenset[str]] = ContextVar("shadowed", default=frozenset())
 
 
@@ -517,14 +529,17 @@ def shadowed(context: Context) -> frozenset[str]:
     """The built-ins that a user function or variable in `context` shadows.
 
     Old utility files define functions that later became built-ins, such as `ZETA` and
-    `FLOOR`, and those names yield to a definition. The user's definition then owns the
-    name, on input and in every answer. An answer can't spell the built-in, since
-    reading it back would call the user's function, so it is left standing as if the
-    engine had no name for it. The other built-ins can't be redefined, so they are
-    never shadowed.
+    `FLOOR`, and those names yield to a definition, as do the library functions Rederive
+    computes (`rederive.library.COMPUTED`). The user's definition then owns the name, on
+    input and in every answer. An answer can't spell the built-in, since reading it back
+    would call the user's function, so it is left standing as if the engine had no name
+    for it. The other built-ins can't be redefined, so they are never shadowed. A
+    computed library function that the session cleared is no name either.
     """
     taken = frozenset(context.functions) | frozenset(context.assignments)
-    return YIELDING_FUNCTIONS & taken
+    return (YIELDING_FUNCTIONS | library.COMPUTED) & taken | (
+        library.COMPUTED & context.withdrawn
+    )
 
 
 def shadowed_names() -> frozenset[str]:
@@ -1582,6 +1597,22 @@ class TreePrinter(Printer):
         if _is_digamma(expr):
             return _call("DIGAMMA", [self._print(expr.args[1])])
         return self._print_Function(expr)
+
+    def _print_elliptic_k(self, expr) -> Node:
+        """`ELLIPTIC_F(pi/2, m)` for sympy's complete elliptic integral of the first
+        kind, `K(m)`."""
+        name = spelling(expr)
+        if name is None:
+            return self._print_Function(expr)
+        return _call(name, self._arguments([sp.pi / 2, *expr.args]))
+
+    def _print_elliptic_e(self, expr) -> Node:
+        """`ELLIPTIC_E(phi, m)`, and `ELLIPTIC_E(pi/2, m)` for sympy's complete elliptic
+        integral of the second kind, `E(m)`."""
+        name = spelling(expr)
+        if name is None or len(expr.args) == 2:
+            return self._print_Function(expr)
+        return _call(name, self._arguments([sp.pi / 2, *expr.args]))
 
     def _print_Gcd(self, expr) -> Node:
         """`GCD(n, m)`, with arguments from least main up, as Derive writes them: `GCD(m,

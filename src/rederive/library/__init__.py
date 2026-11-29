@@ -1,16 +1,18 @@
 """The pre-defined utility library: Derive's utility functions, in force in every session.
 
 Derive 6 loaded a utility file by itself the first time one of its functions was used.
-Rederive has no files to load; instead every session starts with the definitions of
-those functions made, as ordinary definitions in Derive's own language (`texts`). They
-are not built-ins:
+Rederive has no files to load; instead every session starts with those functions in
+force. Where SymPy has the same function, Rederive computes it (`COMPUTED`, by a
+converter in `engine.to_sympy`), giving what the utility file's definition gives for the
+arguments Derive documents and leaving any other call standing. The others are
+definitions made in Derive's own language (`texts`). Neither kind is a built-in:
 
 - A definition of one of the names, typed, read from a file or restored from a
   worksheet's state, replaces the library's for the session, and an empty definition
   leaves an arbitrary function. Clearing the functions or variables removes the
   library's too. None of it comes back until a new session.
-- They call each other by name, at the time of the call, so a user's redefinition of one
-  is what the others call.
+- The definitions call each other by name, at the time of the call, so a user's
+  redefinition of one is what the others call.
 - A library function is a function name only directly before `(` (and, in Word mode,
   before spaces and `(`); in Character mode only when the whole run of letters is its
   name. So `star + 1` is still a product of letters and `star(3)` is a call. The two
@@ -40,19 +42,47 @@ _HEAD = re.compile(r"([^\s(:]+)\s*(\(|:=|\w)")
 #: reason. They are left out of `FUNCTIONS` until it does.
 PENDING: dict[str, str] = {}
 
+#: The library functions Rederive computes with SymPy, by the group of the utility file
+#: that defined them. They have no text.
+_COMPUTED: dict[str, str] = {
+    "CombinatorialFunctions": """
+        CATALAN BERNOULLI_POLY EULER_POLY EULER PARTS BELL STIRLING STIRLING1
+        STIRLING_CYCLE STIRLING2 STIRLING_SUBSET
+    """,
+    "NumberTheoryFunctions": """
+        NTH_PRIME DIVISORS DIVISOR_TAU EULER_PHI MOEBIUS_MU SQUAREFREE CYCLOTOMIC LUCAS
+        FIBONACCI JACOBI PRIMITIVE_ROOT
+    """,
+    "LinearAlgebra": "MINOR COFACTOR ADJOINT",
+    "VectorMatrixFunctions": "KRONECKER",
+    "GraphicsFunctions": "ROTATE_X ROTATE_Y ROTATE_Z",
+    "BesselFunctions": """
+        BESSEL_I BESSEL_K SPHERICAL_BESSEL_J SPHERICAL_BESSEL_Y HARMONIC_NUMBER
+    """,
+    "EllipticIntegrals": "ELLIPTIC_F ELLIPTIC_E",
+    "ExponentialIntegrals": "EN",
+    "FresnelIntegrals": "FRESNEL_SIN FRESNEL_COS",
+    "OrthogonalPolynomials": """
+        CHEBYCHEV_T CHEBYCHEV_U LEGENDRE_P ASSOCIATED_LEGENDRE_P HERMITE_H HERMITE_HE
+        LAGUERRE_L GENERALIZED_LAGUERRE JACOBI_P
+    """,
+}
+
 
 def _defined() -> tuple[dict[str, str], dict[str, str], frozenset[str]]:
-    """Each definition text by the name it defines, the group of each name, and the
-    names that are variables."""
+    """Each definition text by the name it defines, the group of each name, computed
+    ones included, and the names that are variables."""
     texts: dict[str, str] = {}
-    groups: dict[str, str] = {}
+    groups: dict[str, str] = {
+        name: group for group, names in _COMPUTED.items() for name in names.split()
+    }
     variables: set[str] = set()
     for group, definitions in TEXTS.items():
         for text in definitions:
             found = _HEAD.match(text)
             assert found is not None, text
             name = found.group(1)
-            assert name not in texts, name
+            assert name not in groups, name
             texts[name] = text
             groups[name] = group
             if found.group(2) == ":=":
@@ -65,8 +95,11 @@ _TEXTS, GROUPS, VARIABLES = _defined()
 #: Every definition the library holds, pending or not.
 DEFINED: frozenset[str] = frozenset(_TEXTS)
 
+#: The library functions Rederive computes instead of defining them.
+COMPUTED: frozenset[str] = frozenset(GROUPS) - DEFINED
+
 #: The library functions in force when a session starts.
-FUNCTIONS: frozenset[str] = DEFINED - VARIABLES - frozenset(PENDING)
+FUNCTIONS: frozenset[str] = (DEFINED - VARIABLES - frozenset(PENDING)) | COMPUTED
 
 #: Every library name in force when a session starts.
 NAMES: frozenset[str] = FUNCTIONS | VARIABLES

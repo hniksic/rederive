@@ -306,9 +306,10 @@ INT(#e^(x^2), x)      SQRT(pi) ERFI(x)/2
 
 ## Utility library
 
-The functions of Derive's utility files are defined in every session, without loading
-anything. A definition of your own under the same name replaces one. The table names the
-main ones of about 400.
+The functions of Derive's utility files are in force in every session, without loading
+anything, and for the arguments Derive documents they give what the utility files'
+definitions give. A definition of your own under the same name replaces one. The table
+names the main ones of about 400.
 
 ```examples
 DIVISORS(12)              [1, 2, 3, 4, 6, 12]
