@@ -58,10 +58,10 @@ def math_file(path, *lines):
 # -- the texts ----------------------------------------------------------------------
 
 
-def test_the_library_has_352_definitions_two_of_them_variables_and_48_computed():
-    assert len(library.DEFINED) == 352
+def test_the_library_has_351_definitions_two_of_them_variables_and_49_computed():
+    assert len(library.DEFINED) == 351
     assert library.VARIABLES == {"default1", "random_sign"}
-    assert len(library.COMPUTED) == 48
+    assert len(library.COMPUTED) == 49
     assert not library.DEFINED & library.COMPUTED
     assert library.COMPUTED <= library.FUNCTIONS
     assert len(library.GROUPS) == 400
@@ -1096,6 +1096,15 @@ LIBRARY_CASES = [
             "NULL_SPACE([ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1; 0, 1])",
             "NULL_SPACE([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [0, 1]])",
         ),
+        (
+            "NULL_SPACE([ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1, x; 0, 1, 0])",
+            "NULL_SPACE([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1, x], [0, 1, 0]])",
+        ),
+        # With variables the null space is the generic one, as ROW_REDUCE's form is.
+        ("NULL_SPACE([1, x; x, x^2])", "[[x], [-1]]"),
+        ("NULL_SPACE([x, 1; x, 1])", "[[1/x], [-1]]"),
+        # A flat vector is no matrix.
+        ("NULL_SPACE([1, 2])", "NULL_SPACE([1, 2])"),
     ),
     (
         "EXACT_EIGENVECTOR",

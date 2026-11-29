@@ -53,7 +53,7 @@ _COMPUTED: dict[str, str] = {
         NTH_PRIME DIVISORS DIVISOR_TAU EULER_PHI MOEBIUS_MU SQUAREFREE CYCLOTOMIC LUCAS
         FIBONACCI JACOBI PRIMITIVE_ROOT
     """,
-    "LinearAlgebra": "MINOR COFACTOR ADJOINT",
+    "LinearAlgebra": "MINOR COFACTOR ADJOINT NULL_SPACE",
     "VectorMatrixFunctions": "KRONECKER",
     "GraphicsFunctions": "ROTATE_X ROTATE_Y ROTATE_Z",
     "BesselFunctions": """

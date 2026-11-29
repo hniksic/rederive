@@ -284,15 +284,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "j/M SUB i SUB j*M SUB i), k_, DIM(M))"
         ),
         (
-            "NULL_SPACE(M, R_, b_, t_, c_, k_, id_, i_ := 1, ns_ := []):=PROG(R_ := "
-            "ROW_REDUCE(M), c_ := DIM(FIRST(M)), k_ := RANK(R_), IF(c_ = k_, RETURN "
-            "[]), b_ := VECTOR(POSITION(1, R_ SUB t_), t_, 1, k_), id_ := - "
-            "IDENTITY_MATRIX(c_ - k_), LOOP(IF(i_ > c_, RETURN REVERSE(ns_)), "
-            "IF(MEMBER?(i_, b_), PROG(ns_ := ADJOIN(DELETE(FIRST(R_), b_), ns_), R_ "
-            ":= REST(R_)), PROG(ns_ := ADJOIN(FIRST(id_), ns_), id_ := REST(id_))), "
-            "i_ :+ 1))"
-        ),
-        (
             "EXACT_EIGENVECTOR(M, λ, r_, c_, trig_):=PROG(c_ := M - "
             "λ*IDENTITY_MATRIX(DIM(M)), r_ := NULL_SPACE(c_), IF(r_ = [], PROG(trig_ "
             ":= Trigonometry, Trigonometry := Collect, r_ := NULL_SPACE(c_), "

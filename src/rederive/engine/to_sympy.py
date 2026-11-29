@@ -9058,6 +9058,34 @@ def _adjoint(conv: Converter, args: list) -> sp.Basic:
     return from_matrix(_square(_one(args)).adjugate())
 
 
+def _null_space(conv: Converter, args: list) -> sp.Basic:
+    """`NULL_SPACE(A)`: a basis of the vectors `x` with `A . x = 0`, the columns of a
+    matrix, or `[]` if only the zero vector is one.
+
+    Each column of `A` without a pivot in its reduced echelon form gives a basis
+    vector, as VECTOR.MTH's definition builds it: -1 at that column, 0 at the other
+    columns without a pivot, and at the column of each pivot the entry of that pivot's
+    row in the column. The form is that of `ROW_REDUCE` (see `reduced_echelon`), so
+    with symbolic entries the null space is the generic one, that of the matrix over
+    the functions of its variables: `NULL_SPACE([1, 0; 0, x - 2])` is `[]`, though at
+    `x = 2` it is not. A pivot that is a number not proved zero or nonzero leaves the
+    call as written. In Approximate mode the entries are evaluated numerically first,
+    as for `ROW_REDUCE`.
+    """
+    matrix = _linear(_worked_out(_one(args), conv.context))
+    echelon, pivots = reduced_echelon(matrix, generic=True)
+    free = [col for col in range(matrix.cols) if col not in pivots]
+    if not free:
+        return Vector()
+    rows = [
+        [echelon[pivots.index(col), other] for other in free]
+        if col in pivots
+        else [sp.Integer(-1 if other == col else 0) for other in free]
+        for col in range(matrix.cols)
+    ]
+    return from_matrix(sp.Matrix(rows))
+
+
 def _kronecker(conv: Converter, args: list) -> sp.Basic:
     """`KRONECKER(i, j)`: 1 if `i = j` and 0 if not; the call stands where that is not
     decided, as for `KRONECKER(m, n)`."""
@@ -9128,6 +9156,7 @@ _COMPUTED: dict[str, Handler] = {
     "MINOR": _minor,
     "COFACTOR": _cofactor,
     "ADJOINT": _adjoint,
+    "NULL_SPACE": _null_space,
     "KRONECKER": _kronecker,
     "ROTATE_X": _rotation(sp.rot_ccw_axis1),
     "ROTATE_Y": _rotation(sp.rot_ccw_axis2),
