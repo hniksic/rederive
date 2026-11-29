@@ -547,7 +547,7 @@ requires-dist = [
     { name = "pyqtgraph", marker = "extra == 'plot'", specifier = ">=0.13.7" },
     { name = "pyside6-essentials", marker = "extra == 'full'", specifier = ">=6.7" },
     { name = "pyside6-essentials", marker = "extra == 'plot'", specifier = ">=6.7" },
-    { name = "sympy", specifier = ">=1.14" },
+    { name = "sympy", specifier = "==1.14.0" },
     { name = "textual", specifier = ">=0.86" },
 ]
 provides-extras = ["desktop", "full", "plot"]
