@@ -592,10 +592,10 @@ def test_a_vector_of_numbers_iterates_without_being_simplified(monkeypatch):
     assert not any(isinstance(value, Vector) for value in simplified)
 
 
-def test_an_iteration_with_a_symbolic_count_runs_until_it_repeats():
-    # SOLVE.MTH's `NEWTON(u, x, x0, n)` called without `n`, which Derive then runs to
-    # convergence; exactly, Newton's method for SQRT(3) never repeats.
-    text = "ITERATES((x^2 + 3)/(2*x), x, 2, n)"
+def test_an_iteration_without_a_count_runs_until_it_repeats():
+    # SOLVE.MTH's `NEWTON(u, x, x0, n)` called without `n` runs to convergence;
+    # exactly, Newton's method for SQRT(3) never repeats.
+    text = "ITERATES((x^2 + 3)/(2*x), x, 2)"
     assert simp(text, APPROXIMATE) == (
         "[2, 1.75, 1.732142857, 1.732050810, 1.732050807, 1.732050807]"
     )

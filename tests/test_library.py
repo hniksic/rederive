@@ -634,6 +634,7 @@ LIBRARY_CASES = [
         ("NTH_PRIME(9)", "23"),
         ("NTH_PRIME(100)", "541"),
         ("VECTOR(NTH_PRIME(n), n, 1, 10)", "[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]"),
+        ("NTH_PRIME(n)", "ITERATE(NEXT_PRIME(k_), k_, 1, n)"),
     ),
     (
         "PRIMEPI",

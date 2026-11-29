@@ -1349,10 +1349,10 @@ ITERATION = [
     ("ITERATES(x + 1, x, 0, 5/2)", "[0, 1, 2]"),
     ("ITERATES(x + 1, x, 0, -5/2)", "[0, -1, -2]"),
     ("ITERATE(x + 1, x, 0, 5/2)", "2"),
-    # A count that isn't a number runs the iteration as if it were omitted, as the
-    # manual says and Derive does: SOLVE.MTH's `NEWTON` called without its count.
-    ("ITERATES(1/x, x, 2, n)", "[2, 1/2, 2]"),
-    ("ITERATE(1/x, x, 2, n)", "?"),
+    # A count that is a variable is a count not known yet: the call stands.
+    ("ITERATES(1/x, x, 2, n)", "ITERATES(1/x, x, 2, n)"),
+    ("ITERATE(1/x, x, 2, n)", "ITERATE(1/x, x, 2, n)"),
+    ("ITERATES(x + 1, x, 0, n)", "ITERATES(x + 1, x, 0, n)"),
     # Exact numbers may take hundreds of steps to settle.
     ("ITERATE(FLOOR(x, 2), x, 10^100)", "0"),
     # So may vectors of them: a binary power `[result, square, exponent]` halves the
@@ -1363,8 +1363,8 @@ ITERATION = [
     # or in digits (Newton's method for SQRT(3), exactly), stays unevaluated; Derive
     # runs until memory runs out.
     ("ITERATES(x^2, x, 2)", "ITERATES(x^2, x, 2)"),
-    ("ITERATES((x^2 + 3)/(2*x), x, 2, n)", "ITERATES((x^2 + 3)/(2*x), x, 2, n)"),
-    # So does a count that is an expression other than a variable.
+    ("ITERATES((x^2 + 3)/(2*x), x, 2, inf)", "ITERATES((x^2 + 3)/(2*x), x, 2, inf)"),
+    # So does a count that is an expression in a variable.
     ("ITERATES(x + 1, x, 0, n + 1)", "ITERATES(x + 1, x, 0, n + 1)"),
     # An infinite count is no count.
     ("ITERATES(1/x, x, 2, inf)", "[2, 1/2, 2]"),
@@ -1378,7 +1378,7 @@ def test_iteration(text, expected):
 
 @pytest.mark.parametrize(
     "text",
-    ["ITERATE(a*x, a, 1, n)", "ITERATES(x + 1, x, 0, n)", "ITERATES(k + 1, k, 0)"],
+    ["ITERATE(a*x, a, 1, inf)", "ITERATES(x + 1, x, 0, inf)", "ITERATES(k + 1, k, 0)"],
 )
 def test_an_uncounted_iteration_that_never_repeats_runs_until_stopped(text):
     # As in Derive, there is no limit on the number of steps; here the step limit
@@ -1423,6 +1423,44 @@ def test_a_parameter_a_counted_call_differentiates_is_taken_as_supplied():
     context = Context(functions={"NEWTON": newton})
     assert simp("NEWTON(x^2 - 3, x, 2, 3)", context) == "[2, 7/4, 97/56, 18817/10864]"
     assert simp("NEWTON(t^2 - 3, t, 2, 3)", context) == "[2, 7/4, 97/56, 18817/10864]"
+
+
+def test_a_count_the_call_left_out_runs_the_iteration_until_it_repeats():
+    # The manual: "If n is omitted in a call on NEWTONS, iteration continues until a
+    # row is identical to one of the earlier rows." A parameter left out of a call is
+    # the variable of its name, so that variable as the count is no count, also where
+    # the parameter is passed on to another function, as NEWTONS passes it on.
+    context = Context(
+        functions={
+            "CYCLE": Definition(("a", "n"), parse("ITERATES(1/x, x, a, n)")),
+            "PASSED": Definition(("a", "m"), parse("CYCLE(a, m)", declaring("CYCLE"))),
+        }
+    )
+    state = declaring("CYCLE", "PASSED")
+    assert simp("CYCLE(2)", context, state) == "[2, 1/2, 2]"
+    assert simp("PASSED(2)", context, state) == "[2, 1/2, 2]"
+    assert simp("CYCLE(2, 3)", context, state) == "[2, 1/2, 2, 1/2]"
+
+
+def test_a_count_supplied_as_a_variable_leaves_the_iteration_standing():
+    # NUMBER.MTH's `NTH_PRIME(n) := ITERATE(NEXT_PRIME(k), k, 1, n)` of a variable is
+    # the iteration over a count not known yet, which simplifies to itself.
+    context = Context(
+        functions={
+            "CYCLE": Definition(("a", "n"), parse("ITERATES(1/x, x, a, n)")),
+            "PASSED": Definition(("a", "m"), parse("CYCLE(a, m)", declaring("CYCLE"))),
+            "NAMED": Definition(("m", "n"), parse("ITERATES(1/x, x, 2, m)")),
+        }
+    )
+    state = declaring("CYCLE", "PASSED", "NAMED")
+    assert simp("CYCLE(2, n)", context, state) == "ITERATES(1/x, x, 2, n)"
+    assert simp("CYCLE(2, m)", context, state) == "ITERATES(1/x, x, 2, m)"
+    assert simp("PASSED(2, n)", context, state) == "ITERATES(1/x, x, 2, n)"
+    # The supplied variable has the name of a parameter that was left out.
+    assert simp("NAMED(n)", context, state) == "ITERATES(1/x, x, 2, n)"
+    assert simp("VECTOR(CYCLE(2, n), n, 1, 2)", context, state) == (
+        "[[2, 1/2], [2, 1/2, 2]]"
+    )
 
 
 def test_a_function_iterated_over_its_own_variable_is_applied_once_per_step():

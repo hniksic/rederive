@@ -306,6 +306,8 @@ class Environment:
     holds just the parameters of the definition being shown. `expanding` and `labels`
     are the assigned names and labels being followed on this branch, to stop
     self-reference. `depth` is the nesting depth of defined function calls.
+    `unsupplied` holds the parameters of the running call whose argument is a name
+    that its caller was itself called without (see `_Evaluator._left_out`).
 
     `written` holds the values a suspended conditional was resumed with, substituted
     wherever those variables occur.
@@ -351,6 +353,7 @@ class Environment:
     bound: frozenset[str] = frozenset()
     computing: frozenset[str] = frozenset()
     parameters: frozenset[str] = frozenset()
+    unsupplied: frozenset[str] = frozenset()
     expanding: frozenset[str] = frozenset()
     labels: frozenset[int] = frozenset()
     depth: int = 0
@@ -2051,7 +2054,12 @@ class _Evaluator(Converter):
             if self.env.writing:
                 return self.opaque(name, values)
             with absorbed_by_infinity(False):
-                value = self._entered(name, definition, values, taken)
+                left_out = frozenset(
+                    index
+                    for index, argument in enumerate(arguments)
+                    if self._left_out(argument)
+                )
+                value = self._entered(name, definition, values, taken, left_out)
             if name == "LAPLACE" and definition is library_definition(name):
                 return _transform_where_it_converges(sympy_of(value), values)
             return value
@@ -2366,6 +2374,7 @@ class _Evaluator(Converter):
         definition: Definition,
         values: list,
         taken: Sequence = (),
+        left_out: frozenset[int] = frozenset(),
     ) -> Any:
         """A call of a defined function: its body evaluated in a new activation.
 
@@ -2380,6 +2389,9 @@ class _Evaluator(Converter):
 
         A parameter takes a native vector among the arguments `taken` as it is, so the
         caller and the callee share it (see `NativeVector`).
+
+        `left_out` are the positions of the arguments that name what the caller was not
+        given (see `_left_out`): their parameters are not given here either.
 
         The value is the body's, or what a `RETURN` gives; an `exit` that ends nothing
         in the body ends the body. A function without a body stands, with its omitted
@@ -2401,6 +2413,7 @@ class _Evaluator(Converter):
         if definition.variadic and names:
             values = [Vector(*values)]
             taken = ()
+            left_out = frozenset()
         frame = Frame(frozenset(names), activation=True)
         bindings: dict[str, sp.Basic] = {}
         supplied: dict[str, Argument] = {}
@@ -2411,6 +2424,9 @@ class _Evaluator(Converter):
             frame=frame,
             bound=frozenset(),
             parameters=frozenset(),
+            unsupplied=frozenset(
+                names[index] for index in left_out if index < len(names)
+            ),
             depth=self.env.depth + 1,
         )
         evaluator = _Evaluator(inner)
@@ -2610,6 +2626,7 @@ class _Evaluator(Converter):
             supplied={},
             frame=Frame(frozenset(parameters), activation=True),
             bound=frozenset({parameters[0]}),
+            unsupplied=frozenset(),
             depth=self.env.depth + 1,
         )
         try:
@@ -2717,7 +2734,16 @@ class _Evaluator(Converter):
                 return self.opaque(name, [converted, index, *limits])
         if name in _MAPPING and not self.env.writing:
             return _over(self._mapped(name, body, index, inner, limits), taken)
-        return self._ranged(name, body, index, evaluator, limits, taken, converted)
+        return self._ranged(
+            name,
+            body,
+            index,
+            evaluator,
+            limits,
+            taken,
+            converted,
+            uncounted=self._uncounted(name, rest, limits),
+        )
 
     def _ranged(
         self,
@@ -2729,6 +2755,7 @@ class _Evaluator(Converter):
         taken: Mapping[sp.Basic, sp.Basic],
         converted: sp.Basic | None = None,
         counted: bool = True,
+        uncounted: bool = False,
     ) -> sp.Basic:
         """The rest of `_binding` for a call of `name` that maps nothing, with its
         variable `index`, the evaluator `evaluator` of its body, its `limits`, the
@@ -2736,10 +2763,11 @@ class _Evaluator(Converter):
         it is evaluated already. Unless `counted`, the body is not evaluated at each
         value (see `_counted`): a native binding whose body raised at a value goes on
         so, as `_counted` gives up there (see `_generated_closure` and
-        `_iterated_closure`)."""
+        `_iterated_closure`). `uncounted` says that an iteration's count runs it as if
+        omitted (see `_uncounted`)."""
         inner = evaluator.env
         if counted and name in _COUNTED and not self.env.writing:
-            found = self._counted(name, body, index, inner, limits)
+            found = self._counted(name, body, index, inner, limits, uncounted)
             if found is not None:
                 return _over(found, taken)
         if name == "LIM" and not self.env.writing:
@@ -2915,6 +2943,7 @@ class _Evaluator(Converter):
         index: sp.Basic,
         inner: Environment,
         limits: list[sp.Basic],
+        uncounted: bool = False,
     ) -> sp.Basic | None:
         """A binding call over known values, evaluating the body at each.
 
@@ -2946,7 +2975,7 @@ class _Evaluator(Converter):
                 if not limits or len(limits) > 2:
                     return None
                 start, *count = limits
-                if count and self._uncounted(count[0]):
+                if uncounted:
                     count = []
                 symbolic: list[sp.Basic | None] = []
 
@@ -3186,22 +3215,49 @@ class _Evaluator(Converter):
         written_test = _value_of(self.within(inner).convert(test))
         return self.opaque("SORT", [values, written_test, *symbols])
 
-    def _uncounted(self, count: sp.Basic) -> bool:
-        """Whether an `ITERATE` count runs the iteration as if it were omitted.
+    def _uncounted(self, name: str, rest: list[Node], limits: list[sp.Basic]) -> bool:
+        """Whether the count of an `ITERATE` or `ITERATES`, written after the index as
+        `rest` with the values `limits`, runs the iteration as if it were omitted.
 
-        The manual: "If n is a positive integer, the iteration is repeated n times;
-        otherwise, it is repeated until x is equal to one of its earlier values."
-        SOLVE.MTH's `NEWTON(u, x, x0, n)` called without `n` leaves it a variable, and
-        Derive then iterates to convergence; `ITERATES(u, n, n0, inf)` asks for the
-        same. Any other count that isn't a number leaves the call standing. In a
-        definition being shown, or where the count is a parameter or bound variable,
+        `ITERATES(u, n, n0, inf)` asks for that. So does a count naming a parameter
+        that the running call was not given (see `_left_out`) and that has no value
+        otherwise: SOLVE.MTH's `NEWTON(u, x, x0, n)` passes `n` as the count, and
+        the manual's `NEWTON(x^2 - 3, x, 2)` iterates until a value repeats.
+
+        Any other count that isn't a number leaves the call standing, a variable the
+        caller supplied included: NUMBER.MTH's `NTH_PRIME(n)` of a variable `n` is its
+        `ITERATE` over a count not known yet, which is counted once `n` is a number. In
+        a definition being shown, or where the count is a parameter or bound variable,
         it may yet become a number, so the call is left as written.
         """
+        if name not in ("ITERATE", "ITERATES") or len(rest) != 2 or len(limits) != 2:
+            return False
+        count = limits[1]
         if count is sp.oo:
             return True
         if self.env.defining or type(count) is not sp.Symbol:
             return False
-        return count.name not in self.env.bound | self.env.parameters
+        if count.name in self.env.bound | self.env.parameters:
+            return False
+        return self._left_out(rest[1])
+
+    def _left_out(self, node: Node) -> bool:
+        """Whether `node` names a parameter that the running call was not given.
+
+        That is a parameter the call left out, which reads as the variable of its
+        name, and one whose argument is such a name in the caller: `NEWTONS(u, x, x0,
+        n)` passes its `n` on to `NEWTON_AUX`, where it is no more given than in
+        `NEWTONS`. A parameter assigned since has a value of its own.
+        """
+        if node.kind is not Kind.NAME:
+            return False
+        name = str(node.value)
+        frame = self.env.frame
+        if frame is None or name not in frame.formals or name in self.env.bound:
+            return False
+        if name in self._omitted():
+            return True
+        return name in self.env.unsupplied and name not in frame.locals
 
     def _index(self, index: Node) -> tuple[sp.Basic, frozenset[str], frozenset[str]]:
         """The variable a binding call ranges over, the names it binds, and the
@@ -4944,7 +5000,13 @@ def _iterated_closure(node: Node) -> Native | None:
         start, count = ends
         if type(count) is not int or count < 0:
             made = evaluator._ranged(
-                name, body, index, evaluator.within(inner), written, taken
+                name,
+                body,
+                index,
+                evaluator.within(inner),
+                written,
+                taken,
+                uncounted=evaluator._uncounted(name, rest, written),
             )
             return native_of(made)
         current = native_of(written[0])
