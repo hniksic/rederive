@@ -1940,6 +1940,11 @@ def test_a_function_defined_by_cases_is_integrated_case_by_case(text, expected):
     assert simp(text) == expected
 
 
+def test_a_function_defined_by_cases_is_integrated_up_to_a_variable_past_its_tests():
+    context = declared("a :epsilon Real (2, inf)")
+    assert simp("INT(IF(x < 1, x, 1), x, 0, a)", context) == "a - 1/2"
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

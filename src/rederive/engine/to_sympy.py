@@ -73,6 +73,7 @@ from rederive.engine.printer import (
     factor_order,
     logical_order,
     is_written,
+    numeral as numeral_in_base,
     spelling,
     term_order,
     tree,
@@ -4353,10 +4354,8 @@ def _fit(conv: Converter, args: list) -> sp.Basic:
 
     The expression must be linear in the parameters, but not necessarily in the data
     variables, so `q*ATAN(t) + r*SIN(t)` works. Substituting a row's data gives an
-    expression in the parameters whose derivatives are their coefficients; a coefficient
-    that still contains a parameter means nonlinearity, and the call stands. Each row
-    becomes one equation of a linear system solved by least squares, exactly when rows
-    equal parameters.
+    equation linear in the parameters, or the call stands. The rows make a linear system
+    solved by least squares, exactly when rows equal parameters.
 
     In Approximate mode the data and the system are evaluated numerically first, as
     for `ROW_REDUCE`: data written as `TAN(0.1)` would otherwise be solved for exactly,
@@ -4399,17 +4398,13 @@ def _fit(conv: Converter, args: list) -> sp.Basic:
     )
     if not parameters:
         raise ValueError("no parametric variables")
-    design, targets = [], []
-    for index in range(data.rows):
-        row = list(data[index, :])
-        here = sp.expand(expression.subs(dict(zip(variables, row))))
-        coefficients = [sp.diff(here, parameter) for parameter in parameters]
-        if any(coefficient.has(*parameters) for coefficient in coefficients):
-            raise ValueError("not linear in the parameters")
-        design.append(coefficients)
-        targets.append(row[-1] - here.subs(dict.fromkeys(parameters, 0)))
-    design = _worked_out(sp.Matrix(design), conv.context)
-    targets = _worked_out(sp.Matrix(targets), conv.context)
+    equations = [
+        sp.expand(expression.subs(dict(zip(variables, row)))) - row[-1]
+        for row in data.tolist()
+    ]
+    design, targets = sp.linear_eq_to_matrix(equations, parameters)
+    design = _worked_out(design, conv.context)
+    targets = _worked_out(targets, conv.context)
     solution = _worked_out(design.solve_least_squares(targets), conv.context)
     return expression.subs(dict(zip(parameters, solution)))
 
@@ -4976,22 +4971,6 @@ def _string_head(node: Node) -> tuple[str, list]:
     return head, children
 
 
-def _output_numeral(number: int, context: Context) -> str:
-    """The digits of a nonnegative integer in the output base, as displayed: digits
-    above 9 are upper-case letters, and a numeral starting with one gets a leading 0."""
-    setting = context.setting_values.get("OutputBase", 10)
-    base = BASES.get(setting, 10) if isinstance(setting, str) else int(setting)
-    if base == 10:
-        return str(number)
-    text = ""
-    while True:
-        number, digit = divmod(number, base)
-        text = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[digit] + text
-        if not number:
-            break
-    return "0" + text if text[0].isalpha() else text
-
-
 def _shown_number(value: sp.Rational, context: Context) -> str | None:
     """A positive non-integer as the current notation shows it, where that is a decimal
     (with an exponent part or not); None where it is a ratio."""
@@ -5023,8 +5002,7 @@ def _string_of(conv: Converter, value: sp.Basic) -> sp.Basic:
     if isinstance(value, (Assign, FunDef, Declare)):
         raise TypeError("not a value")
     if isinstance(value, sp.Integer):
-        numeral = _output_numeral(abs(int(value)), conv.context)
-        return StringLiteral(numeral if value >= 0 else "-" + numeral)
+        return StringLiteral(numeral_in_base(int(value), _digit_base(conv.context)))
     if isinstance(value, sp.Rational):
         shown = _shown_number(abs(value), conv.context)
         if shown is not None:
@@ -5099,8 +5077,7 @@ def _named_text(conv: Converter, value: sp.Basic) -> str:
     if isinstance(value, StringLiteral):
         return value.name
     if isinstance(value, sp.Integer):
-        sign = "-" if value < 0 else ""
-        return sign + _output_numeral(abs(int(value)), conv.context)
+        return numeral_in_base(int(value), _digit_base(conv.context))
     if isinstance(value, sp.Rational):
         return author_text(value, conv.context)
     if _is_variable(value) and not isinstance(value, sp.MatrixSymbol):
@@ -6895,16 +6872,8 @@ def _digit_base(context: Context) -> int:
 
 def _digits(number: int) -> str:
     """The digits of a nonnegative integer in `_DIGIT_BASE`, upper-case letters above
-    9."""
-    base = _DIGIT_BASE.get()
-    if base == 10:
-        return str(number)
-    text = ""
-    while True:
-        number, digit = divmod(number, base)
-        text = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[digit] + text
-        if not number:
-            return text
+    9: its numeral without the zero put before a leading letter."""
+    return numeral_in_base(number, _DIGIT_BASE.get()).removeprefix("0") or "0"
 
 
 def digits_in[T](context: Context, compute: Callable[[], T]) -> T:

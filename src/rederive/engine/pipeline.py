@@ -2218,12 +2218,11 @@ def _integral_by_branches(head: sp.Integral, context: Context) -> sp.Basic | Non
 
 def _integral_by_pieces(head: sp.Integral) -> sp.Basic | None:
     """A definite integral of a function defined by cases, with ends in known order, as
-    the sum of the integrals between the points where a test changes, or None.
+    the sum of the integrals over the intervals each case applies on, or None.
 
-    Between two consecutive such points every test keeps its truth value, so one case
-    applies throughout, and which one is decided at a point inside. A `?` case applying
-    there makes the integral `?`; one applying only at the points doesn't count:
-    `INT(IF(0 < x < 1, x, IF(1 < x < 2, 1, ?)), x, 0, 2)` is 3/2.
+    A `?` case applying on an interval makes the integral `?`; one applying only at
+    single points doesn't count: `INT(IF(0 < x < 1, x, IF(1 < x < 2, 1, ?)), x, 0, 2)`
+    is 3/2.
 
     Conditionals (`IF`) are taken so wherever the tests are on the variable alone; the
     absolute value, sign, step, maximum and minimum of a polynomial in it only between
@@ -2263,46 +2262,32 @@ def _integral_by_pieces(head: sp.Integral) -> sp.Basic | None:
     folded = attempt(cases, sp.piecewise_fold)
     if not isinstance(folded, sp.Piecewise):
         return None
-    tests = [test for _, test in folded.args]
-    if any(test.free_symbols - {variable} for test in tests):
+    if any(test.free_symbols - {variable} for _, test in folded.args):
         return None
-    points = {low, high}
-    for test in tests:
-        if test is sp.true or test is sp.false:
-            continue
-        edges = attempt(test, lambda t: t.as_set().boundary)
-        if not isinstance(edges, (sp.FiniteSet, sp.sets.sets.EmptySet)):
-            return None
-        points |= {
-            point for point in edges if point.is_real and (low < point) == (point < high)
-        }
-    if len(points) > _PIECES:
+    span = sp.Interval(low, high)
+    try:
+        pairs = folded.as_expr_set_pairs(span)
+    except Exception:
         return None
-    ordered = sorted(points, key=lambda point: float(point) if point.is_finite else (
-        float("-inf") if point == -sp.oo else float("inf")
-    ))
-    if any(
-        (right - left).is_extended_positive is not True
-        for left, right in zip(ordered, ordered[1:])
+    # The intervals each case applies on, leaving out the points it applies at alone.
+    pieces = [
+        (case, stretch)
+        for case, region in pairs
+        for stretch in (region.args if isinstance(region, sp.Union) else (region,))
+        if not isinstance(stretch, sp.FiniteSet)
+    ]
+    if len(pieces) > _PIECES or not all(
+        isinstance(stretch, sp.Interval) for _, stretch in pieces
     ):
         return None
+    uncovered = span - sp.Union(*(stretch for _, stretch in pieces))
+    if not isinstance(uncovered, (sp.FiniteSet, sp.sets.sets.EmptySet)):
+        return None
     total = sp.S.Zero
-    for left, right in zip(ordered, ordered[1:]):
-        if left.is_finite and right.is_finite:
-            inside = (left + right) / 2
-        else:
-            inside = left + 1 if left.is_finite else right - 1
-        value = None
-        for case, test in folded.args:
-            held = attempt(test, lambda t: t.subs(variable, inside))
-            if held is sp.true:
-                value = case
-                break
-            if held is not sp.false:
-                return None
-        if value is None or value.has(sp.nan):
-            return None if value is None else sp.nan
-        part = integral(sp.Integral(value, (variable, left, right)))
+    for case, stretch in pieces:
+        if case.has(sp.nan):
+            return sp.nan
+        part = integral(sp.Integral(case, (variable, stretch.start, stretch.end)))
         if part.has(sp.Integral) or part.has(sp.nan):
             return None
         total += part
@@ -2313,7 +2298,7 @@ def _integral_by_pieces(head: sp.Integral) -> sp.Basic | None:
 #: at on an infinite interval.
 _KINKS = (sp.Abs, sp.sign, sp.Heaviside, sp.Max, sp.Min)
 
-#: The most points an integral is split at by `_integral_by_pieces`.
+#: The most pieces an integral is split into by `_integral_by_pieces`.
 _PIECES = 40
 
 
@@ -5122,26 +5107,14 @@ def _radicand_contents(expression: sp.Basic) -> sp.Basic:
         if not content.is_Rational or content <= 0:
             return power
         degree = power.exp.q
-        outside = _perfect_part(content.p, degree)
+        # The coefficient sympy takes out of the root of the numerator.
+        outside = sp.root(content.p, degree).as_coeff_Mul()[0]
         if outside == 1:
             return power
-        rest = content / sp.Integer(outside) ** degree * primitive
-        return sp.Integer(outside) ** power.exp.p * sp.Pow(rest, power.exp)
+        rest = content / outside**degree * primitive
+        return outside**power.exp.p * sp.Pow(rest, power.exp)
 
     return expression.replace(root_of_sum, taken)
-
-
-def _perfect_part(number: int, degree: int) -> int:
-    """The largest `k` whose `degree`-th power divides `number`, among the factors found
-    by trial division up to `_CONTENT_FACTORS`."""
-    part = 1
-    for prime, times in sp.factorint(number, limit=_CONTENT_FACTORS).items():
-        part *= prime ** (times // degree)
-    return part
-
-
-#: The trial division bound `_perfect_part` factors a root's content with.
-_CONTENT_FACTORS = 10**5
 
 
 def _combined_radicands(expression: sp.Basic) -> sp.Basic:
@@ -6124,9 +6097,7 @@ def _arc_multiples(expression: sp.Basic) -> sp.Basic:
     plane, since the formulas are identities. An arc of a real rational number is
     expanded up to a larger multiple: `SIN(5*ATAN(3/2))` is `-597*SQRT(13)/2197`.
     """
-    return expression.replace(
-        _is_arc_multiple, _expanded_arc_multiple, simultaneous=False
-    )
+    return expression.replace(_is_arc_multiple, sp.expand_trig, simultaneous=False)
 
 
 def _is_arc_multiple(expression: sp.Basic) -> bool:
@@ -6142,83 +6113,19 @@ def _is_arc_multiple(expression: sp.Basic) -> bool:
         return False
     if multiple <= _ARC_MULTIPLE:
         return True
-    return multiple <= _RATIONAL_ARC_MULTIPLE and _arc_in_a_field(arc) is not None
+    return multiple <= _RATIONAL_ARC_MULTIPLE and _is_real_rational_arc(arc)
 
 
-def _expanded_arc_multiple(expression: sp.Basic) -> sp.Basic:
-    multiple, arc = expression.args[0].as_coeff_Mul()
-    field = _arc_in_a_field(arc)
-    if field is None:
-        return sp.expand_trig(expression)
-    cosine, sine = _power_of_angle(*field, int(multiple))
-    if isinstance(expression, sp.cos):
-        return cosine
-    if isinstance(expression, sp.sin):
-        return sine
-    # The cosine isn't zero: a multiple of `ATAN(r)` is an odd multiple of `pi/2` only
-    # for `r` of 0 or +/-1, whose arctangents are evaluated.
-    return sp.radsimp(sine / cosine)
+def _is_real_rational_arc(arc: sp.Basic) -> bool:
+    """Whether `arc` is a real arc of a rational number.
 
-
-#: A number `a + b*SQRT(d)` of a quadratic field, as the rationals `a` and `b`.
-_Surd = tuple[sp.Rational, sp.Rational]
-
-
-def _arc_in_a_field(arc: sp.Basic) -> tuple[sp.Rational, _Surd, _Surd] | None:
-    """The cosine and sine of an arc of a real rational number, in `Q(SQRT(d))`.
-
-    `ATAN(r)` is the angle of `1 + r*#i`, so its cosine and sine are `1/SQRT(d)` and
-    `r/SQRT(d)` with `d = 1 + r^2`. `ACOS(r)` has the cosine `r` and the sine
-    `SQRT(1 - r^2)`, and `ASIN(r)` the other way round; both are real only for `r` in
-    `[-1, 1]`. Returns `d` and the cosine and sine, or None for any other arc.
+    `ATAN(r)` is real for every rational `r`, `ACOS(r)` and `ASIN(r)` only for `r` in
+    `[-1, 1]`.
     """
     argument = arc.args[0]
-    if not isinstance(arc, _ARCS) or not argument.is_Rational:
-        return None
-    zero, one = sp.S.Zero, sp.S.One
-    if isinstance(arc, sp.atan):
-        square = 1 + argument**2
-        return square, (zero, 1 / square), (zero, argument / square)
-    if abs(argument) > 1:
-        return None
-    square = 1 - argument**2
-    if isinstance(arc, sp.acos):
-        return square, (argument, zero), (zero, one)
-    return square, (zero, one), (argument, zero)
-
-
-def _power_of_angle(
-    square: sp.Rational, cosine: _Surd, sine: _Surd, power: int
-) -> tuple[sp.Basic, sp.Basic]:
-    """The cosine and sine of `power` times an angle, given the angle's cosine and sine
-    in `Q(SQRT(square))`.
-
-    They are the real and imaginary parts of `(cosine + #i*sine)^power`, computed exactly
-    in the field by repeated squaring.
-    """
-
-    def times(u: _Surd, v: _Surd) -> _Surd:
-        return (u[0] * v[0] + u[1] * v[1] * square, u[0] * v[1] + u[1] * v[0])
-
-    def plus(u: _Surd, v: _Surd, sign: int = 1) -> _Surd:
-        return (u[0] + sign * v[0], u[1] + sign * v[1])
-
-    def product(z, w):
-        return (
-            plus(times(z[0], w[0]), times(z[1], w[1]), -1),
-            plus(times(z[0], w[1]), times(z[1], w[0])),
-        )
-
-    zero, one = sp.S.Zero, sp.S.One
-    result = ((one, zero), (zero, zero))
-    base = (cosine, sine)
-    while power:
-        if power & 1:
-            result = product(result, base)
-        base = product(base, base)
-        power >>= 1
-    root = sp.sqrt(square)
-    return tuple(part[0] + part[1] * root for part in result)
+    if not argument.is_Rational:
+        return False
+    return isinstance(arc, sp.atan) or abs(argument) <= 1
 
 
 def _half_angles(expression: sp.Basic) -> sp.Basic:
@@ -6882,7 +6789,7 @@ def _numbers_joined(terms: Sequence[sp.Basic]) -> tuple[list[sp.Basic], sp.Basic
         return list(terms), sp.S.Zero
     rest = [term for term in terms if term not in numbers]
     value = sp.Mul(*(a ** (k * q) for k, a in numbers.values()))
-    base, exponent = _perfect_power(value) or (value, sp.S.One)
+    base, exponent = sp.perfect_power(value) or (value, 1)
     joined = sp.Rational(exponent, q) * sp.log(base)
     if exponent % q == 0:
         return [*rest, joined], sp.S.Zero
@@ -7196,13 +7103,13 @@ def _extracted_power(expression: sp.Basic, whatever: bool = False) -> sp.Basic |
         return None
     argument = expression.args[0]
     if argument.is_Rational and argument.is_positive:
-        power = _perfect_power(argument)
-        return None if power is None else power[1] * sp.log(power[0])
+        power = sp.perfect_power(argument)
+        return power[1] * sp.log(power[0]) if power else None
     root = _root_of_rational(argument)
     if root is not None:
         # A root of a rational: `LN(SQRT(210)/15)` is `LN(14/15)/2`.
         value, q = root
-        base, exponent = _perfect_power(value) or (value, sp.S.One)
+        base, exponent = sp.perfect_power(value) or (value, 1)
         return sp.Rational(exponent, q) * sp.log(base)
     if argument.is_Mul:
         exponentials, rest = sp.sift(
@@ -7263,8 +7170,8 @@ def _whole_power(product: sp.Mul) -> tuple[sp.Basic, sp.Integer] | None:
     if coefficient != 1:
         if not (coefficient.is_Rational and coefficient.is_positive):
             return None
-        perfect = _perfect_power(coefficient)
-        if perfect is None:
+        perfect = sp.perfect_power(coefficient)
+        if not perfect:
             return None
         root, exponent = perfect
         exponents.append(exponent)
@@ -7278,24 +7185,6 @@ def _whole_power(product: sp.Mul) -> tuple[sp.Basic, sp.Integer] | None:
         if k < 0:
             root = 1 / root
     return root * sp.Mul(*(base ** (exponent / k) for base, exponent in powers)), k
-
-
-def _perfect_power(number: sp.Rational) -> tuple[sp.Rational, sp.Integer] | None:
-    """`(z, k)` where `number` is `z^k`, for the largest integer `k` above one.
-
-    The numerator and denominator must be powers with a common exponent: 256 is 2^8 and
-    4/9 is (2/3)^2, while 12 and 4/3 aren't perfect powers.
-    """
-    parts = [sp.perfect_power(whole) or (whole, 1) for whole in (number.p, number.q)]
-    exponents = [exponent for base, exponent in parts if base > 1]
-    if not exponents:
-        return None
-    exponent = gcd(*exponents)
-    if exponent < 2:
-        return None
-    (top, above), (bottom, below) = parts
-    root = sp.Rational(top ** (above // exponent), bottom ** (below // exponent))
-    return root, sp.Integer(exponent)
 
 
 def _collected_powers(
