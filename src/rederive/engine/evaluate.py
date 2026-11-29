@@ -716,17 +716,24 @@ class _Undecided(BaseException):
 
 
 def _open_question(node: Node, test: sp.Basic | None, omitted: frozenset[str]) -> bool:
-    """Whether the undecided test `node`, evaluated to `test`, is a question about the
-    values of variables, so that a program can't go past it (see
-    `_Evaluator._conditional`): not an equation, naming a variable other than the
-    `omitted` locals, and over no element that doesn't exist."""
-    if test is None or _equations_only(node) or not _variables_named(test) - omitted:
+    """Whether the undecided test `node`, evaluated to `test`, is an open question, so
+    that a program can't go past it (see `_Evaluator._conditional`). A test over an
+    element that doesn't exist is not. One that names no variable is a question about
+    numbers, which have no generic value, so it is open even as an equation. Otherwise
+    it is open if it is not an equation and names a variable other than the `omitted`
+    locals."""
+    if test is None or test.has(Subscript):
         return False
-    return not test.has(Subscript) and not any(
+    if any(
         isinstance(found.args[0], Vector)
         for found in test.atoms(AppliedUndef)
         if _is_call_of(found, "ELEMENT")
-    )
+    ):
+        return False
+    named = _variables_named(test)
+    if not named:
+        return True
+    return not _equations_only(node) and bool(named - omitted)
 
 
 def _equations_only(node: Node) -> bool:
@@ -3319,11 +3326,14 @@ class _Evaluator(Converter):
         that names no variable but the function's own locals without a value, as a
         parameter the call leaves out is (a tolerance `eps` not given, so the loop
         runs to its end); and one over an element that doesn't exist, which no value
-        of a variable makes exist. A test whose clauses only give a value doesn't
-        steer: the conditional is that value. A call that has gone on past an
-        undecided equation may nest only a little deeper (see `_PASSED_OVER_DEPTH`);
-        past that it stands, with nothing it did kept, as `fact(m)` with `IF(m = 0,
-        RETURN 1)` does for a symbolic m rather than recurse without end.
+        of a variable makes exist. A test that names no variable at all asks about
+        numbers, which have no generic value, and is not passed over, an equation
+        included: `IF(k = 2, RETURN ...)` with `k` a `RANK` that stands undecided. A
+        test whose clauses only give a value doesn't steer: the conditional is that
+        value. A call that has gone on past an undecided equation may nest only a
+        little deeper (see `_PASSED_OVER_DEPTH`); past that it stands, with nothing it
+        did kept, as `fact(m)` with `IF(m = 0, RETURN 1)` does for a symbolic m rather
+        than recurse without end.
         """
         return self._chosen(node, arguments, self._tested(arguments[0]), statement)
 

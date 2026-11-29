@@ -1090,6 +1090,12 @@ LIBRARY_CASES = [
         ("NULL_SPACE([0, 0; 0, 0])", "[[-1, 0], [0, -1]]"),
         ("NULL_SPACE([1, 2, 0, 3; 0, 0, 1, 4])", "[[2, 3], [-1, 0], [0, 4], [0, -1]]"),
         ("NULL_SPACE([1, 0; 0, x - 2])", "[]"),
+        # `ACOS(1/3) - 2*ATAN(SQRT(2)/2)` is zero, which nothing here proves: the rank
+        # stands, and so does the call.
+        (
+            "NULL_SPACE([ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1; 0, 1])",
+            "NULL_SPACE([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [0, 1]])",
+        ),
     ),
     (
         "EXACT_EIGENVECTOR",
@@ -1102,6 +1108,10 @@ LIBRARY_CASES = [
             "EXACT_EIGENVECTOR([-2, 1, 0, 0; 2, -9/5, 0, 0; 0, 1/5, 0, 0; 0, 3/5, "
             "0, 0], 0)",
             "[[0, 0], [0, 0], [-1, 0], [0, -1]]",
+        ),
+        (
+            "EXACT_EIGENVECTOR([ACOS(1/3) - 2*ATAN(SQRT(2)/2) + 1, 1; 0, 2], 1)",
+            "EXACT_EIGENVECTOR([[ACOS(1/3) - 2*ATAN(SQRT(2)/2) + 1, 1], [0, 2]], 1)",
         ),
     ),
     (

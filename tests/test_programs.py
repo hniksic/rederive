@@ -649,6 +649,27 @@ async def test_a_program_passes_over_an_equation_it_cannot_decide():
     )
 
 
+async def test_a_program_cannot_go_past_an_undecided_test_of_numbers():
+    """A test that names no variable asks about numbers, which have no generic value,
+    so an undecided one is not passed over, an equation included: going past it would
+    take the test for false. `ACOS(1/3) - 2*ATAN(SQRT(2)/2)` is zero, which nothing
+    here proves."""
+    await run(
+        "> zr(a) := PROG(IF(ACOS(1/3) - 2*ATAN(SQRT(2)/2) = 0, RETURN 0), 1)",
+        ("zr(5)", "zr(5)"),
+        "> ps(a) := PROG(IF(ACOS(1/3) - 2*ATAN(SQRT(2)/2) > a, RETURN 0), 1)",
+        ("[ps(1), ps(-1), ps(0)]", "[1, 0, ps(0)]"),
+        # A test of a value the activation computed, as the library's NULL_SPACE
+        # compares a rank that stands with a column count.
+        "> rk(M, k) := PROG(k := RANK(M), IF(k = 2, RETURN \"full\"), \"short\")",
+        ("rk([[1, 0], [0, 1]])", '"full"'),
+        (
+            "rk([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [0, 1]])",
+            "rk([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [0, 1]])",
+        ),
+    )
+
+
 async def test_a_call_past_an_undecided_equation_nests_little_deeper():
     """Going on past an undecided equation, a recursion over a symbolic value need not
     end: the call stands once it nests a little further, with nothing it did kept, and
