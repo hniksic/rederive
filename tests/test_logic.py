@@ -775,6 +775,53 @@ def test_a_predicate_awaiting_its_argument_is_a_test_as_written():
     assert simp("H(4)", context) == "3"
 
 
+PRIMALITY = declared(
+    "a :epsilon Integer (2, inf)",
+    "b :epsilon Integer [2, 20]",
+    "n :epsilon Integer",
+    "p :epsilon Integer (0, inf)",
+    "r :epsilon Real (2, inf)",
+)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # Two integer factors above one make a composite number.
+        ("PRIME?(a*b)", "false"),
+        ("PRIME?(2*a)", "false"),
+        ("PRIME?(a^2*b)", "false"),
+        ("PRIME?(a*b + a)", "false"),
+        ("IF(PRIME?(a*b), 1, 2)", "2"),
+        ("PRIME?([a*b, 7, a])", "[false, true, PRIME?(a)]"),
+        # An integer power is 0, 1 or composite; a prime is a positive integer.
+        ("PRIME?(n^2)", "false"),
+        ("PRIME?(-p)", "false"),
+        ("PRIME?(n + 1/2)", "false"),
+        # `p` may be 1, and `r` no integer.
+        ("PRIME?(2*p)", "PRIME?(2*p)"),
+        ("PRIME?(a*p)", "PRIME?(a*p)"),
+        ("PRIME?(a*r)", "PRIME?(a*r)"),
+        # `b - 1` may be 1.
+        ("PRIME?(a*b - a)", "PRIME?(a*(b - 1))"),
+        ("PRIME?(a)", "PRIME?(a)"),
+        ("PRIME?(a*b + 1)", "PRIME?(a*b + 1)"),
+        ("PRIME?(x)", "PRIME?(x)"),
+        # A number is what it simplifies to.
+        ("PRIME?(SIN(1)^2 + COS(1)^2 + 1)", "true"),
+        ("PRIME?(SQRT(2*SQRT(2) + 3) - SQRT(2) + 1)", "true"),
+        ("PRIME?(LN(8)/LN(2))", "true"),
+        ("PRIME?(SIN(1)^2 + COS(1)^2 + 3)", "false"),
+        ("PRIME?(LN(7))", "false"),
+    ],
+    ids=str,
+)
+def test_primality_is_answered_where_it_is_proved(text, expected):
+    """`PRIME?` of an expression is true or false where that holds of every value the
+    declarations allow, and stays as written otherwise."""
+    assert simp(text, PRIMALITY) == expected
+
+
 def test_the_last_iterate_of_a_system_may_be_a_conditional():
     """The test at the last step is undecided, so the `IF` is the last iterate, and
     nothing needs to be taken apart for a further step.

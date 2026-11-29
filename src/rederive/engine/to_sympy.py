@@ -4760,21 +4760,64 @@ def _real_number(conv: Converter, value: sp.Basic) -> sp.Expr | None:
 def _is_prime(conv: Converter, args: list) -> sp.Basic:
     """`PRIME?(m)`, also `PRIME(m)`: whether `m` is a prime number.
 
-    Any number that isn't a prime is false: a negative or non-integer one, a real or
-    complex constant. Anything else stays as written, since `PRIME?(k)` for a variable
-    `k` hasn't been asked yet. The test is exact: `sp.isprime` runs a deterministic
-    Miller-Rabin test below 3.3*10^24 and the BPSW test above.
+    True or false where that is proved of every value `m` may take, so a number that
+    isn't a prime is false (a negative or non-integer one, a real or complex constant),
+    and so is `a*b` for integers `a` and `b` declared above one, or `n^2` for an integer
+    `n`. What isn't proved either way stays as written, as `PRIME?(k)` does for a
+    variable `k`; the argument is simplified before giving up. The test of an integer is
+    exact: `sp.isprime` runs a deterministic Miller-Rabin test below 3.3*10^24 and the
+    BPSW test above.
 
     The manual's second argument is the number of rounds of a probabilistic test. The
     test here is deterministic, so it is accepted and ignored.
     """
     value, *rounds = args
     value = _numeric(conv, value)
-    if isinstance(value, sp.Integer):
-        return _truth(sp.isprime(int(value)))
-    if isinstance(value, sp.Expr) and value.is_number and value is not sp.nan:
-        return sp.false
-    raise TypeError("not a number")
+    if not isinstance(value, sp.Expr):
+        raise TypeError("not a number")
+    prime = _bounded_below(conv, value).is_prime
+    if prime is None:
+        # Simplifying may show what the argument is: `SIN(1)^2 + COS(1)^2 + 1` is 2.
+        simplified = _formed(conv, value)
+        if isinstance(simplified, sp.Expr) and simplified != value:
+            prime = _bounded_below(conv, simplified).is_prime
+    if prime is None:
+        raise TypeError("undecided")
+    return _truth(prime)
+
+
+def _bounded_below(conv: Converter, value: sp.Expr) -> sp.Expr:
+    """`value` with each integer variable declared above a number written as that
+    variable's least value plus a nonnegative integer, for asking sympy about.
+
+    A symbol carries a sign but no other bound, so sympy knows nothing of `a*b` for `a`
+    and `b` declared in `Integer (2, inf)`, while `(j + 3)*(k + 3)` for nonnegative
+    integers `j` and `k`, which takes the same values, it knows to be composite. An
+    upper bound is dropped: the stand-in takes every value the variable does, so what
+    holds of it holds of the variable.
+
+    The factors of a product are kept apart, since sympy would multiply a number into
+    the sum, and it knows nothing of `2*k + 6` either.
+    """
+    standing_in: dict[sp.Basic, sp.Basic] = {}
+    for symbol in value.free_symbols:
+        if not isinstance(symbol, sp.Symbol):
+            continue
+        domain = conv.context.domain(symbol.name)
+        if domain.kind is not DomainKind.INTEGER or symbol != conv.symbol(symbol.name):
+            continue
+        low = conv._bound(domain.low)
+        if low is None or not (low.is_real and low.is_finite):
+            continue
+        least = sp.ceiling(low) if domain.closed_low else sp.floor(low) + 1
+        if isinstance(least, sp.Integer):
+            standing_in[symbol] = least + sp.Dummy(
+                symbol.name, integer=True, nonnegative=True
+            )
+    if not standing_in:
+        return value
+    factors = [factor.xreplace(standing_in) for factor in sp.Mul.make_args(value)]
+    return sp.Mul(*factors, evaluate=False) if len(factors) > 1 else factors[0]
 
 
 def _next_prime(conv: Converter, args: list) -> sp.Basic:
