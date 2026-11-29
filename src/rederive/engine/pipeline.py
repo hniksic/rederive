@@ -109,6 +109,7 @@ from rederive.engine.to_sympy import (
     Antidifference,
     Approx,
     Assign,
+    Converter,
     annuity,
     Declare,
     FunDef,
@@ -3886,7 +3887,7 @@ def _factor_head(name: str, args: list, context: Context) -> sp.Basic:
             target, amount or DEFAULT_AMOUNT, variables, order=context.order
         )
     if amount in MATRIX_AMOUNTS:
-        product = matrix_product(target, amount)
+        product = matrix_product(target, amount, samples=Converter(context).samples)
         return _command_head(name, args) if product is None else product
     # A vector's content is pulled out by `FACTOR(v)` and `FACTOR(v, Trivial)`; any
     # other amount factors each element.

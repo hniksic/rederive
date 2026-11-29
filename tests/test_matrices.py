@@ -12,9 +12,12 @@ from __future__ import annotations
 import time
 
 import pytest
+import sympy as sp
 from simplifying import declared, declaring, parse, simp
 
 from rederive.engine.computing import Context, Definition, StepLimitExceeded
+from rederive.engine.matrix_factoring import reduced_echelon
+from rederive.engine.to_sympy import Converter
 from rederive.model.session import Session
 
 
@@ -580,8 +583,9 @@ def test_rank(text, expected):
 
 #: The reduced echelon form of a matrix with variables is the generic one, which the
 #: Derive 6 help shows for `[1, 0; 0, x - 2]`: a pivot may be an entry with variables
-#: that vanishes at some of their values. A number has no generic value, and a pivot
-#: that is a number not proved zero or nonzero leaves the call as written.
+#: that vanishes at some of their values, once it is shown not to vanish at all of them.
+#: A number has no generic value, and a pivot that is a number not proved zero or
+#: nonzero leaves the call as written, as does one with variables not shown nonzero.
 GENERIC_ECHELON = [
     ("ROW_REDUCE([[x, 1], [1, x]])", "[[1, 0], [0, 1]]"),
     ("ROW_REDUCE([[1, x], [x, x^2]])", "[[1, x], [0, 0]]"),
@@ -597,12 +601,54 @@ GENERIC_ECHELON = [
     ),
     # Where an entry with variables can be the pivot instead, the number is eliminated.
     ("ROW_REDUCE([[ACOS(1/3) - 2*ATAN(SQRT(2)/2), 1], [x, 1]])", "[[1, 0], [0, 1]]"),
+    # A polynomial is shown nonzero by a coefficient, other entries by a value at a
+    # point: `SIN(2) - 2` is proved nonzero.
+    ("ROW_REDUCE([[SIN(x) - x, 1], [0, 0]])", "[[1, -1/(x - SIN(x))], [0, 0]]"),
+    (
+        "ROW_REDUCE([[(ACOS(1/3) - 2*ATAN(SQRT(2)/2))*x, 1], [0, 0]])",
+        "ROW_REDUCE([[(ACOS(1/3) - 2*ATAN(SQRT(2)/2))*x, 1], [0, 0]])",
+    ),
+    # `ATAN(SINH(x)) - ASIN(TANH(x))` is zero at every x, which simplifying doesn't
+    # show: dividing by it would give a form that holds nowhere.
+    (
+        "ROW_REDUCE([[ATAN(SINH(x)) - ASIN(TANH(x)), 1], [0, 0]])",
+        "ROW_REDUCE([[ATAN(SINH(x)) - ASIN(TANH(x)), 1], [0, 0]])",
+    ),
+    (
+        "NULL_SPACE([[ATAN(SINH(x)) - ASIN(TANH(x)), 1], [0, 0]])",
+        "NULL_SPACE([[ATAN(SINH(x)) - ASIN(TANH(x)), 1], [0, 0]])",
+    ),
+    (
+        "FACTORS([[SIN(x), 1], [1, 1]], Turing)",
+        "[[[0, 1], [1, 0]], [[1, 0], [SIN(x), 1]], [[1, 0], [0, 1 - SIN(x)]], "
+        "[[1, 1], [0, 1]], [[1, 0], [0, 1]]]",
+    ),
 ]
 
 
 @pytest.mark.parametrize(("text", "expected"), GENERIC_ECHELON, ids=str)
 def test_generic_echelon(text, expected):
     assert simp(text) == expected
+
+
+def test_a_generic_pivot_is_shown_nonzero_inside_the_declared_domain():
+    # `ABS(x - 1) + x - 1` is zero on (0, 1) and not past it: a point outside would
+    # show nothing about the matrix in its domain.
+    context = declared("x :epsilon Real (0, 1)")
+    converter = Converter(context)
+    x = converter.symbol("x")
+    assert converter.samples(x)
+    assert all(0 < value < 1 for value in converter.samples(x))
+    zero = sp.ImmutableMatrix([[1, 1], [1, sp.Abs(x - 1) + x]])
+    with pytest.raises(ValueError, match="undecided"):
+        reduced_echelon(zero, generic=True, samples=converter.samples)
+    nonzero = "ROW_REDUCE([[1, 1], [1, ABS(x - 2) + x]])"
+    assert simp(nonzero, context) == "[[1, 0], [0, 1]]"
+    # An integer takes integers inside its interval, a symbolic bound offers none.
+    integers = Converter(declared("n :epsilon Integer (-3/2, 4]"))
+    assert integers.samples(integers.symbol("n")) == [-1, 0, 1, 2, 3]
+    bounded = Converter(declared("y :epsilon Real (0, a)"))
+    assert bounded.samples(bounded.symbol("y")) == []
 
 
 @pytest.mark.parametrize(("text", "expected"), VECTORS, ids=str)

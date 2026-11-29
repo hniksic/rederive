@@ -9,7 +9,8 @@ a column permutation P when the columns of `A` are dependent.
 
 Both are exact over the entries given. Elimination may pivot on an entry with variables
 that vanishes at some of their values, so the factorization is the generic one: it
-holds wherever its entries are defined. A pivot that is a number must be proved
+holds wherever its entries are defined. Such a pivot must be shown not to be zero at
+every value (see `_somewhere_nonzero`), and a pivot that is a number must be proved
 nonzero.
 
 `reduced_echelon` is the elimination of `ROW_REDUCE` and `RANK`, generic for the one and
@@ -18,7 +19,7 @@ at every value of the variables for the other.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import sympy as sp
 
@@ -28,6 +29,7 @@ from rederive.engine.vectors import from_matrix, matrix_of
 
 __all__ = [
     "MATRIX_AMOUNTS",
+    "Samples",
     "matrix_factors",
     "matrix_product",
     "reduced_echelon",
@@ -37,15 +39,28 @@ __all__ = [
 #: The amounts that factor a matrix rather than its elements.
 MATRIX_AMOUNTS = (Amount.TURING, Amount.SCHMIDT)
 
+#: Values of a variable in its declared domain, to evaluate an entry at (see
+#: `_somewhere_nonzero`); empty if there are none to offer.
+type Samples = Callable[[sp.Symbol], Sequence[sp.Expr]]
 
-def matrix_factors(value: sp.Basic, amount: Amount) -> list[sp.Basic] | None:
+#: How many points `_somewhere_nonzero` evaluates an entry at.
+_WITNESSES = 4
+
+
+def matrix_factors(
+    value: sp.Basic, amount: Amount, samples: Samples | None = None
+) -> list[sp.Basic] | None:
     """The factors of the matrix `value` by `amount`, as vectors of rows, or None when
     `value` is not a matrix, has no such factorization (the zero matrix has no
-    Gram-Schmidt factors), or a pivot or a dependence is undecided."""
+    Gram-Schmidt factors), or a pivot or a dependence is undecided. `samples` are the
+    values of the variables an entry may be evaluated at (see `_somewhere_nonzero`)."""
     matrix = matrix_of(value)
     if matrix is None:
         return None
-    factors = _turing(matrix) if amount is Amount.TURING else _schmidt(matrix)
+    if amount is Amount.TURING:
+        factors = _turing(matrix, samples)
+    else:
+        factors = _schmidt(matrix, samples)
     if factors is None:
         return None
     return [from_matrix(factor) for factor in factors]
@@ -55,13 +70,14 @@ def matrix_product(
     value: sp.Basic,
     amount: Amount,
     finish: Callable[[sp.Expr], sp.Expr] | None = None,
+    samples: Samples | None = None,
 ) -> sp.Basic | None:
     """The factors of the matrix `value` by `amount` as their product `P . L . D . U .
     R`, held unevaluated, or None (see `matrix_factors`). `finish` is applied to each
     entry, as Factor rounds its factors."""
     from rederive.engine.to_sympy import Dot
 
-    factors = matrix_factors(value, amount)
+    factors = matrix_factors(value, amount, samples)
     if factors is None:
         return None
     if finish is not None:
@@ -74,16 +90,19 @@ def matrix_product(
     return product
 
 
-def _turing(matrix: sp.ImmutableMatrix) -> list[sp.Matrix] | None:
+def _turing(
+    matrix: sp.ImmutableMatrix, samples: Samples | None
+) -> list[sp.Matrix] | None:
     """`[P, L, D, U, R]` with `matrix = P . L . D . U . R`, or None if a pivot is
     undecided.
 
     Elimination goes column by column. The pivot of a column is chosen among the entries
-    in and below the current row that are proved nonzero, or have variables and are not
-    proved zero: a number before a symbolic entry, and among numbers the one of largest
-    magnitude (the magnitude only chooses; any nonzero pivot gives an exact
-    factorization). A column with no such entry but a number not proved zero or nonzero
-    is undecided. A row left without a pivot gets 1 in `D`.
+    in and below the current row that are proved nonzero, or have variables and are
+    shown not to be zero at every value (see `_somewhere_nonzero`): a number before a
+    symbolic entry, and among numbers the one of largest magnitude (the magnitude only
+    chooses; any nonzero pivot gives an exact factorization). A column with no such
+    entry but one not proved zero is undecided. A row left without a pivot gets 1 in
+    `D`.
     """
     rows, columns = matrix.shape
     work = [list(matrix.row(row)) for row in range(rows)]
@@ -98,7 +117,8 @@ def _turing(matrix: sp.ImmutableMatrix) -> list[sp.Matrix] | None:
         candidates = [
             row
             for row, zero in zeros.items()
-            if zero is False or (zero is None and work[row][col].free_symbols)
+            if zero is False
+            or (zero is None and _somewhere_nonzero(work[row][col], samples))
         ]
         if not candidates:
             if None in zeros.values():
@@ -155,16 +175,18 @@ def _pivot_row(rows: list[int], entries: list[sp.Expr]) -> int:
     return best
 
 
-def _schmidt(matrix: sp.ImmutableMatrix) -> list[sp.Matrix] | None:
+def _schmidt(
+    matrix: sp.ImmutableMatrix, samples: Samples | None
+) -> list[sp.Matrix] | None:
     """`[Q, R]` with `matrix = Q . R`, or `[Q, R, P]` with `matrix = Q . R . P` when the
     columns are dependent; None for the zero matrix, or if a column's dependence is
     undecided.
 
     Each column in turn is made orthogonal to the unit vectors found so far; one left
     with nothing is dependent and goes after the independent ones, which `P` records.
-    One left with an entry proved nonzero, or with variables and not proved zero, is
-    independent; one left with only zeros and numbers not proved zero or nonzero is
-    undecided.
+    One left with an entry proved nonzero, or with variables and shown not to be zero
+    at every value (see `_somewhere_nonzero`), is independent; one left with no such
+    entry but one not proved zero is undecided.
     """
     rows, columns = matrix.shape
     # Over real entries nothing is conjugated: a norm of symbolic entries would be, and
@@ -185,7 +207,7 @@ def _schmidt(matrix: sp.ImmutableMatrix) -> list[sp.Matrix] | None:
             dependent.append(col)
             continue
         if not any(
-            zero is False or (zero is None and entry.free_symbols)
+            zero is False or (zero is None and _somewhere_nonzero(entry, samples))
             for zero, entry in zip(zeros, residual, strict=True)
         ):
             return None
@@ -236,7 +258,7 @@ def _tidy(entry: sp.Expr) -> sp.Expr:
 
 
 def reduced_echelon(
-    matrix: sp.MatrixBase, generic: bool
+    matrix: sp.MatrixBase, generic: bool, samples: Samples | None = None
 ) -> tuple[sp.ImmutableMatrix, list[int]]:
     """The reduced row echelon form of `matrix` by Gauss-Jordan elimination, and the
     columns of its pivots.
@@ -244,11 +266,13 @@ def reduced_echelon(
     A column's pivot is the first entry left in it that is proved nonzero for every
     value of its variables, and a column whose entries left are all proved zero has
     none. Otherwise there is no pivot that holds at every value. If `generic`, the
-    first entry with variables not proved zero is then the pivot, and the form is the
-    generic one, that of the matrix over the functions of its variables: at a value
+    first entry with variables shown not to be zero at every value is then the pivot
+    (see `_somewhere_nonzero`, which evaluates an entry at `samples`), and the form is
+    the generic one, that of the matrix over the functions of its variables: at a value
     where that pivot vanishes, the form at that value differs. A number has no generic
-    value, so where no entry with variables can be the pivot, or if not `generic`, the
-    form is undecided, and ValueError is raised.
+    value, and an entry not shown to be anything but zero can't be divided by, so where
+    no entry with variables can be the pivot, or if not `generic`, the form is
+    undecided, and ValueError is raised.
     """
     rows = [list(matrix.row(row)) for row in range(matrix.rows)]
     pivots: list[int] = []
@@ -260,13 +284,16 @@ def reduced_echelon(
         if False in zeros:
             chosen = done + zeros.index(False)
         else:
-            symbolic = [
+            symbolic = (
                 done + index
                 for index, zero in enumerate(zeros)
-                if zero is None and rows[done + index][col].free_symbols
-            ]
-            if generic and symbolic:
-                chosen = symbolic[0]
+                if zero is None
+                and generic
+                and _somewhere_nonzero(rows[done + index][col], samples)
+            )
+            found = next(symbolic, None)
+            if found is not None:
+                chosen = found
             elif None in zeros:
                 raise ValueError("undecided pivot")
             else:
@@ -293,6 +320,60 @@ def reduced_echelon(
 def _reduced_entry(entry: sp.Expr) -> sp.Expr:
     """An entry of a matrix being reduced, over one denominator in lowest terms."""
     return sp.cancel(sp.together(entry))
+
+
+def _somewhere_nonzero(entry: sp.Expr, samples: Samples | None) -> bool:
+    """Whether `entry` is shown to have variables and not to be zero at every value of
+    them, so that the generic form may divide by it.
+
+    Simplifying an entry that is zero at every value doesn't always show it, as for
+    `ATAN(SINH(x)) - ASIN(TANH(x))`, so not being proved zero shows nothing. A rational
+    function of the variables is not zero if its numerator in lowest terms has a
+    coefficient proved nonzero: such a polynomial is not zero everywhere on an
+    interval, nor at every integer.
+    Any entry is not zero if it is proved nonzero at a point, exactly: the variables
+    are given values from `samples`, each at a different place in its values, at up to
+    `_WITNESSES` points.
+    """
+    symbols = sorted(entry.free_symbols, key=sp.default_sort_key)
+    if not symbols:
+        return False
+    if entry.is_rational_function(*symbols):
+        numerator, _ = sp.fraction(_reduced_entry(entry))
+        try:
+            coefficients = sp.Poly(numerator, *symbols).coeffs()
+        except sp.PolynomialError:
+            coefficients = []
+        if any(vanishes(coefficient) is False for coefficient in coefficients):
+            return True
+    if samples is None:
+        return False
+    values = [samples(symbol) for symbol in symbols]
+    if not all(values):
+        return False
+    for attempt in range(_WITNESSES):
+        point = {
+            symbol: options[(attempt + place) % len(options)]
+            for place, (symbol, options) in enumerate(zip(symbols, values, strict=True))
+        }
+        if _nonzero_at(entry, point):
+            return True
+    return False
+
+
+def _nonzero_at(entry: sp.Expr, point: dict[sp.Symbol, sp.Expr]) -> bool:
+    """Whether `entry` is defined at `point` and proved nonzero there."""
+
+    def decided() -> bool:
+        value = entry.subs(point)
+        if not value.is_number or value.has(sp.nan, sp.zoo, sp.oo, -sp.oo):
+            return False
+        return vanishes(value) is False
+
+    try:
+        return bool(budget.within(budget.DECIDING, decided))
+    except Exception:
+        return False
 
 
 def vanishes(entry: sp.Expr) -> bool | None:

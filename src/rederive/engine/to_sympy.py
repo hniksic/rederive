@@ -1387,6 +1387,44 @@ _PLAIN_SYMBOLS: dict[tuple[str, DomainKind, bool], sp.Basic] = {}
 _PLAIN_SYMBOLS_KEPT = 4096
 forgotten(_PLAIN_SYMBOLS.clear)
 
+#: The values `Converter.samples` offers: for a variable without an interval, for an
+#: integer one, the fractions of an interval's width past its lower bound, and the steps
+#: past the one bound an interval has. Zero and one, where many functions take special
+#: values, come late.
+_REAL_SAMPLES = tuple(
+    sp.Rational(value) for value in ("2", "-1", "1/2", "3", "-1/3", "5", "1", "-2")
+)
+_INTEGER_SAMPLES = tuple(sp.Integer(value) for value in (2, -1, 3, -2, 5, 1, 4, 0))
+_BETWEEN = tuple(sp.Rational(value) for value in ("1/2", "1/3", "2/3", "1/5", "4/5"))
+_STEPS = tuple(sp.Rational(value) for value in ("1", "1/2", "2", "3", "1/3"))
+
+
+def _integer_samples(low: sp.Basic | None, high: sp.Basic | None) -> list[sp.Integer]:
+    """Integers strictly between `low` and `high`, either of which may be None for no
+    bound, as `Converter.samples` offers them; none unless the bounds are rational."""
+    if low is None and high is None:
+        return list(_INTEGER_SAMPLES)
+    if not all(bound is None or bound.is_Rational for bound in (low, high)):
+        return []
+    count = len(_INTEGER_SAMPLES)
+    if low is None:
+        last = sp.ceiling(high) - 1
+        return [last - step for step in range(count)]
+    first = sp.floor(low) + 1
+    if high is None:
+        return [first + step for step in range(count)]
+    last = sp.ceiling(high) - 1
+    stop = int(min(last, first + count - 1)) + 1
+    return [sp.Integer(value) for value in range(int(first), stop)]
+
+
+def _admits(symbol: sp.Symbol, value: sp.Expr) -> bool:
+    """Whether the number `value` has every property assumed of `symbol`."""
+    return all(
+        getattr(value, f"is_{fact}") is holds
+        for fact, holds in symbol.assumptions0.items()
+    )
+
 
 class Converter:
     """State for one conversion: the context and the labels being expanded.
@@ -1600,6 +1638,37 @@ class Converter:
         except Exception:
             return None
         return value if getattr(value, "is_number", False) else None
+
+    def samples(self, symbol: sp.Symbol) -> list[sp.Expr]:
+        """Exact values the variable `symbol` may take by its declared domain, to
+        evaluate an expression at (see `matrix_factoring.Samples`); none where the
+        domain is not known well enough, as with a symbolic bound.
+
+        An interval gives values inside it by construction: between its bounds, or
+        past the one it has. An integer takes integers, which needs bounds that are
+        rational. Each value satisfies the symbol's assumptions too.
+        """
+        domain = self.context.domain(symbol.name)
+        bounds = []
+        for node in (domain.low, domain.high):
+            bound = self._bound(node)
+            if node is not None and bound is None:
+                return []
+            bounds.append(None if bound is None or bound.is_infinite else bound)
+        low, high = bounds
+        if symbol.is_integer:
+            found = _integer_samples(low, high)
+        elif low is not None and high is not None:
+            if (high - low).is_positive is not True:
+                return []
+            found = [low + (high - low) * part for part in _BETWEEN]
+        elif low is not None:
+            found = [low + step for step in _STEPS]
+        elif high is not None:
+            found = [high - step for step in _STEPS]
+        else:
+            found = list(_REAL_SAMPLES)
+        return [value for value in found if _admits(symbol, value)]
 
     def _label(self, node: Node) -> sp.Basic:
         """`#3`: the expression labeled 3, or an inert `#3` if unknown.
@@ -5423,7 +5492,9 @@ def _factors(conv: Converter, args: list) -> sp.Basic:
     if rest and isinstance(rest[0], sp.Symbol):
         amount = amount_named(rest[0].name)
         if amount in MATRIX_AMOUNTS:
-            factors = matrix_factors(value, amount) if len(rest) == 1 else None
+            factors = (
+                matrix_factors(value, amount, conv.samples) if len(rest) == 1 else None
+            )
             if factors is None:
                 raise TypeError("not a matrix")
             return Vector(*factors)
@@ -8410,7 +8481,9 @@ def _row_reduce(conv: Converter, args: list) -> sp.Basic:
     its variables (see `reduced_echelon`), as the Derive 6 help describes it:
     `ROW_REDUCE([1, 0; 0, x - 2])` is the identity, though at `x = 2` the form is `[1,
     0; 0, 0]`. A number has no generic value, so a pivot that is a number not proved
-    zero or nonzero leaves the call as written.
+    zero or nonzero leaves the call as written, and so does one with variables not
+    shown to be nonzero at some value in their domains: `ATAN(SINH(x)) - ASIN(TANH(x))`
+    is zero, which simplifying doesn't show.
 
     A second matrix is adjoined to the right, solving `A . X = B`: `B`'s columns end up
     holding `X` if `A` is nonsingular. A flat vector second argument is a single column,
@@ -8429,7 +8502,7 @@ def _row_reduce(conv: Converter, args: list) -> sp.Basic:
         if isinstance(adjoined, Vector) and not is_matrix(adjoined):
             adjoined = column(adjoined)
         matrix = sp.Matrix.hstack(matrix, _linear(adjoined))
-    echelon, _ = reduced_echelon(matrix, generic=True)
+    echelon, _ = reduced_echelon(matrix, generic=True, samples=conv.samples)
     return from_matrix(echelon)
 
 
@@ -9068,12 +9141,12 @@ def _null_space(conv: Converter, args: list) -> sp.Basic:
     row in the column. The form is that of `ROW_REDUCE` (see `reduced_echelon`), so
     with symbolic entries the null space is the generic one, that of the matrix over
     the functions of its variables: `NULL_SPACE([1, 0; 0, x - 2])` is `[]`, though at
-    `x = 2` it is not. A pivot that is a number not proved zero or nonzero leaves the
-    call as written. In Approximate mode the entries are evaluated numerically first,
-    as for `ROW_REDUCE`.
+    `x = 2` it is not. Where `ROW_REDUCE` finds no pivot it can take, the call stands
+    as written. In Approximate mode the entries are evaluated numerically first, as for
+    `ROW_REDUCE`.
     """
     matrix = _linear(_worked_out(_one(args), conv.context))
-    echelon, pivots = reduced_echelon(matrix, generic=True)
+    echelon, pivots = reduced_echelon(matrix, generic=True, samples=conv.samples)
     free = [col for col in range(matrix.cols) if col not in pivots]
     if not free:
         return Vector()

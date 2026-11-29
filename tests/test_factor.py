@@ -596,6 +596,13 @@ MATRICES = [
         "[[SQRT(5)/5, -2*SQRT(5)/5], [2*SQRT(5)/5, SQRT(5)/5]] . [[SQRT(5), 2*SQRT(5)/5,"
         " 0], [0, SQRT(5)/5, 0]] . [[0, 1, 0], [0, 0, 1], [1, 0, 0]]",
     ),
+    # An entry that only its value at a point shows not to be zero everywhere is a
+    # pivot for `FACTOR` as for `FACTORS`.
+    (
+        "FACTOR([[SIN(x), 1], [1, 1]], Turing)",
+        "[[0, 1], [1, 0]] . [[1, 0], [SIN(x), 1]] . [[1, 0], [0, 1 - SIN(x)]] . "
+        "[[1, 1], [0, 1]] . [[1, 0], [0, 1]]",
+    ),
     ("FACTOR(x^2 - 1, Turing)", "FACTOR(x^2 - 1, Turing)"),
     ("FACTORS(x^2 - 1, Schmidt)", "FACTORS(x^2 - 1, Schmidt)"),
     ("FACTOR([[0, 0], [0, 0]], Schmidt)", "FACTOR([[0, 0], [0, 0]], Schmidt)"),
