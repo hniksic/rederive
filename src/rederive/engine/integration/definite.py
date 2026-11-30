@@ -28,6 +28,7 @@ from rederive.engine.integration.proof import (
 )
 from rederive.engine import budget
 from rederive.engine.budget import within
+from rederive.engine.reach import expands_within_reach
 from rederive.engine.rewriting import attempt
 from rederive.engine.signs import folded_signs
 
@@ -293,9 +294,6 @@ def _cancelled(expression: sp.Basic) -> sp.Basic | None:
     long sum is past reach: the reflection of `(3*x^2 + 10*x^27)^12` about `1/2` raises
     a sum of 28 terms to the 12th power, billions of terms.
     """
-    # Imported here, since `normal` imports modules that import this one.
-    from rederive.engine.normal import expands_within_reach
-
     combined = attempt(expression, sp.together)
     if combined is None or not all(
         expands_within_reach(part) for part in sp.fraction(combined)

@@ -48,9 +48,10 @@ from rederive.engine import budget
 from rederive.engine.budget import within
 from rederive.engine.expanding import _BOUND
 from rederive.engine.ordering import ORDER_LIST
+from rederive.engine.reach import expands_within_reach, explodes
 from rederive.engine.vectors import Vector, mapped
 
-__all__ = ["expands_within_reach", "normal_form", "over_one_denominator"]
+__all__ = ["normal_form", "over_one_denominator"]
 
 
 def normal_form(
@@ -279,7 +280,7 @@ class _Writer:
             return self.written(part.xreplace(holder.held))
 
         written = None
-        if _thaws_back(frozen, holder, holding) and _expanded_terms(frozen) <= _EXPANSION:
+        if _thaws_back(frozen, holder, holding) and expands_within_reach(frozen):
             try:
                 written = _rational_in(frozen, symbol, thaw)
             except Exception:
@@ -528,19 +529,23 @@ def _cancelled(
         if not _cancellable(low):
             continue
         for high in highs:
-            while low[1] > 0 and high[1] > 0 and _cancellable(high):
-                try:
-                    common = sp.gcd(high[0], low[0])
-                except Exception:
-                    break
-                if common.is_Number:
-                    break
-                for side, sides in ((high, highs), (low, lows)):
-                    rest = sp.quo(side[0], common)
-                    side[1] -= 1
-                    if rest != 1:
-                        sides.append([rest, sp.S.One])
-                changed = True
+            if not (low[1] > 0 and high[1] > 0 and _cancellable(high)):
+                continue
+            try:
+                common = sp.gcd(high[0], low[0])
+            except Exception:
+                continue
+            if common.is_Number:
+                continue
+            # The gcd of the bases cancels as often as the lesser power has it, and
+            # what is left of each base keeps that power.
+            shared = min(high[1], low[1])
+            for side, sides in ((high, highs), (low, lows)):
+                rest = sp.quo(side[0], common)
+                side[1] -= shared
+                if rest != 1:
+                    sides.append([rest, shared])
+            changed = True
     if not changed:
         return None
     return _powers(highs), _powers(lows)
@@ -585,7 +590,7 @@ def _shared_powers_cancelled(
             if shared is None or not shared.is_positive:
                 continue
             top = sp.Add(*(_lowered(term, variable, shared) for term in top.args))
-            bottoms[index] = variable ** sp.expand(
+            bottoms[index] = variable ** _exponent(
                 bottoms[index].as_base_exp()[1] - shared
             )
         tops[place] = top
@@ -609,7 +614,7 @@ def _symbolic_powers_multiplied_in(
             # Only where a term is left free of the power, so that the sum does not
             # share it again for the common factor to take back out.
             if top.is_Add and any(
-                sp.expand(term.as_powers_dict().get(base, sp.S.Zero) - exponent) == 0
+                _exponent(term.as_powers_dict().get(base, sp.S.Zero) - exponent) == 0
                 for term in top.args
             ):
                 tops[place] = sp.Add(*(term / bottom for term in top.args))
@@ -622,7 +627,13 @@ def _lowered(term: sp.Expr, variable: sp.Symbol, shared: sp.Expr) -> sp.Expr:
     """`term` with the power of `variable` in it lowered by `shared`."""
     rest = [f for f in sp.Mul.make_args(term) if f.as_base_exp()[0] != variable]
     total = term.as_powers_dict().get(variable, sp.S.Zero)
-    return sp.Mul(*rest, variable ** sp.expand(total - shared))
+    return sp.Mul(*rest, variable ** _exponent(total - shared))
+
+
+def _exponent(exponent: sp.Expr) -> sp.Expr:
+    """An exponent multiplied out, so that its terms cancel, where that is within reach
+    (see `reach`); otherwise as it is."""
+    return sp.expand(exponent) if expands_within_reach(exponent) else exponent
 
 
 def _least(exponents: list[sp.Expr]) -> sp.Expr | None:
@@ -671,7 +682,7 @@ def _cancellable(factor: list[sp.Basic]) -> bool:
         bool(exponent.is_Integer)
         and exponent > 0
         and not base.is_Number
-        and _expanded_terms(base) <= _EXPANSION
+        and expands_within_reach(base)
     )
 
 
@@ -783,7 +794,7 @@ def _cleared(
             numbers = [term.as_coeff_Mul()[0] for term in base.args]
             if all(number.is_Rational for number in numbers):
                 shared = reduce(sp.ilcm, (number.q for number in numbers), 1)
-                if shared != 1:
+                if shared != 1 and not explodes(sp.Integer(shared), exponent):
                     base = sp.Add(*(shared * term for term in base.args))
                     scale *= sp.Integer(shared) ** exponent
                     bottom = base**exponent
@@ -841,6 +852,8 @@ def _numeric_content(factor: sp.Expr, below: bool) -> tuple[sp.Expr, sp.Expr]:
         return sp.S.One, factor
     content = base.as_content_primitive()[0]
     if not (content.is_Integer if below else content.is_Rational) or content == 1:
+        return sp.S.One, factor
+    if explodes(content, exponent):
         return sp.S.One, factor
     primitive = sp.Add(*(_divided(term, content) for term in base.args))
     return content**exponent, primitive**exponent
@@ -1137,7 +1150,7 @@ def _unified_kernels(total: sp.Add) -> sp.Basic:
     """
     groups: dict[tuple, list[sp.Basic]] = {}
     for kernel in _calls(total):
-        if not all(_expanded_terms(a) <= _EXPANSION for a in kernel.args):
+        if not all(expands_within_reach(a) for a in kernel.args):
             continue
         try:
             key = (kernel.func, tuple(_expanded(a) for a in kernel.args))
@@ -1284,63 +1297,6 @@ def _roots_of_quotients_hidden(
     )
 
 
-#: Maximum number of terms in an expansion the normal form will build. Derive writes
-#: `(v + w + x + y + z)^60 + 1` about `x` instantly, as sixty-one powers of `x`, and
-#: freezing makes it equally cheap here. This guards against expansions freezing
-#: doesn't shrink (a dozen squared binomials in the generator give half a million
-#: terms) and gcds of numerators nobody asked to expand. The largest expansion in the
-#: corpus is 120 terms, two orders of magnitude below this.
-_EXPANSION = 20_000
-
-
-def expands_within_reach(expression: sp.Basic) -> bool:
-    """Whether `expression` multiplied out has few enough terms to build, by the bound
-    the normal form keeps to (see `_EXPANSION`)."""
-    return _expanded_terms(expression) <= _EXPANSION
-
-
-def _expanded_terms(expression: sp.Basic) -> int:
-    """An upper bound on the number of terms in `expression` multiplied out.
-
-    Terms that would collect are counted separately, which errs on the safe side. The
-    count is capped at `_CEILING` so that nested powers can't make estimating
-    expensive.
-    """
-    if isinstance(expression, sp.Add):
-        return min(sum(_expanded_terms(term) for term in expression.args), _CEILING)
-    if isinstance(expression, sp.Mul):
-        total = 1
-        for factor in expression.args:
-            total = min(total * _expanded_terms(factor), _CEILING)
-        return total
-    if isinstance(expression, sp.Pow):
-        return _power_terms(expression)
-    return 1
-
-
-#: The cap on `_expanded_terms`, one past `_EXPANSION`.
-_CEILING = _EXPANSION + 1
-
-
-def _power_terms(power: sp.Pow) -> int:
-    """The number of terms in a power of a sum, or one if it isn't one.
-
-    `(u_1 + ... + u_k)^n` has `C(n + k - 1, k - 1)` terms, computed as a running
-    product so it can stop as soon as it passes the limit. After `i` steps the product
-    is `C(n + i, i)`, an integer, so each division is exact.
-    """
-    terms = _expanded_terms(power.base)
-    if terms <= 1 or not power.exp.is_Integer or power.exp <= 0:
-        return 1
-    exponent = int(power.exp)
-    count = 1
-    for index in range(1, terms):
-        count = count * (exponent + index) // index
-        if count > _EXPANSION:
-            return _CEILING
-    return count
-
-
 #: Maximum total digits in an evaluated power's integers before the power is kept as
 #: written. `(1 + SQRT(2))^100` has two forty-digit numbers, `(1 + SQRT(2))^1000` two of
 #: nearly four hundred, which is unreadable compared to the power.
@@ -1392,13 +1348,13 @@ def _arithmetic(number: sp.Expr) -> sp.Expr | None:
     - x` from 1, a tower of 150 operations, multiplies out to 2,700 and rationalizes
     for minutes.
     """
-    if _expanded_terms(number) > _EXPANSION:
+    if not expands_within_reach(number):
         return None
     expanded = sp.expand(number, log=False)
     if sp.count_ops(expanded) > 2 * sp.count_ops(number) + _GROWTH:
         return None
     rationalized = sp.radsimp(expanded)
-    if _expanded_terms(rationalized) > _EXPANSION:
+    if not expands_within_reach(rationalized):
         return None
     return _expanded(rationalized)
 
@@ -1415,7 +1371,7 @@ def _constants_divided(number: sp.Expr) -> sp.Expr:
         return number
     if any(not power.exp.is_Integer for power in number.atoms(sp.Pow)):
         return number
-    if _expanded_terms(number) > _EXPANSION:
+    if not expands_within_reach(number):
         return number
 
     def divided(value: sp.Expr) -> sp.Expr:

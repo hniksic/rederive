@@ -51,6 +51,7 @@ from rederive.engine import notation
 from rederive.engine.approximation import is_approximation
 from rederive.engine.context import Context, Notation
 from rederive.engine.ordering import main_order
+from rederive.engine.reach import expands_within_reach
 from rederive.model.expr import FOLDING_LEFT, VARIADIC, Kind, Node
 from rederive.syntax.lexer import numeral_value
 from rederive.syntax.names import (
@@ -481,12 +482,16 @@ def _shape_key(base: sp.Basic, exponent: sp.Basic, order: Sequence[str]) -> tupl
 
 def _polynomial_key(base: sp.Basic, order: Sequence[str]) -> tuple:
     """A compound base as its degree in its main variable, then its coefficients. Anything
-    that isn't a polynomial shares one position, ahead of every polynomial.
+    that isn't a polynomial shares one position, ahead of every polynomial, and so does
+    one too large to multiply out (see `reach`): `(x + 1)^(10^400) + 2` has no
+    coefficients that could be built.
     """
     names = main_order((symbol.name for symbol in base.free_symbols), order)
     variable = next(
         (symbol for symbol in base.free_symbols if symbol.name == names[0]), None
     )
+    if not expands_within_reach(base):
+        return ((0,), ())
     try:
         polynomial = sp.Poly(base, variable)
         coefficients = tuple(map(_coefficient_key, polynomial.all_coeffs()))

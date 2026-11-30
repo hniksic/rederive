@@ -48,7 +48,7 @@ from test_matrices import (
     VECTORS,
 )
 
-from rederive.engine import pipeline
+from rederive.engine import pipeline, printer
 from rederive.engine.computing import Context, from_sympy, simplify, to_sympy
 from rederive.engine.context import (
     Angle,
@@ -58,7 +58,8 @@ from rederive.engine.context import (
     Precision,
     TrigPower,
 )
-from rederive.engine.normal import expands_within_reach, normal_form
+from rederive.engine.normal import normal_form
+from rederive.engine.reach import expands_within_reach, explodes
 from rederive.model.expr import Kind
 from rederive.syntax import ParseState, VariableDeclaration, parse_expression
 from rederive.syntax.names import BUILTIN_FUNCTIONS
@@ -667,6 +668,95 @@ def test_the_size_of_a_power_of_a_sum_is_counted_exactly():
     assert expands_within_reach((x + y + z) ** 198)
     assert not expands_within_reach((x + y + z) ** 199)
     assert not expands_within_reach((x + y) ** (10**400))
+
+
+def test_the_size_of_a_power_counts_what_multiplying_out_builds():
+    # Multiplying out expands a denominator and the arguments of a call too.
+    x, y = sp.symbols("x y")
+    assert expands_within_reach(1 / (x + y) ** 3)
+    assert not expands_within_reach(1 / (x + y) ** (10**400))
+    assert expands_within_reach(sp.sin((x + y) ** 3))
+    assert not expands_within_reach(sp.sin((x + y) ** (10**400)) + x)
+    assert not expands_within_reach(sp.sqrt((x + y) ** (10**400) + 1))
+    assert not expands_within_reach(x ** ((x + y) ** (10**400)))
+
+
+# Each power is just past the bound on what multiplying out builds, so that a step
+# that ignored it would take seconds, not run out of memory.
+PAST_REACH = [
+    # Over one denominator, the sum's numerator would be `(x + 1)^20001 + x`.
+    ("1/(x + 1)^20001 + 1/x", "1/x + 1/(x + 1)^20001"),
+    # Exponents are compared without being multiplied out.
+    ("x^(-(y + 1)^20001)*(x^((y + 1)^20001) + z)", "x^(-(y + 1)^20001)*z + 1"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), PAST_REACH)
+def test_a_power_past_reach_is_not_multiplied_out(text, expected):
+    start = time.perf_counter()
+    assert simp(text) == expected
+    assert time.perf_counter() - start < 5
+
+
+def test_a_power_past_reach_is_not_multiplied_out_to_be_printed():
+    # A power of a sum in a product is ordered by the base's degree, which a base past
+    # reach does not have.
+    x = sp.Symbol("x")
+    assert printer._polynomial_key((x + 1) ** 20001 + 2, ("x",)) == ((0,), ())
+    start = time.perf_counter()
+    assert simp("((x + 1)^20001 + 1)/x + 1/x") == "((x + 1)^20001 + 2)/x"
+    assert time.perf_counter() - start < 5
+
+
+def test_the_rewrites_hold_a_power_past_reach_as_a_symbol():
+    x, y = sp.symbols("x y", real=True)
+    power = (x + 1) ** (10**400)
+    held, back = pipeline._held_past_reach(sp.sin(power) ** 2 + y)
+    (symbol,) = back
+    assert back[symbol] == power
+    assert held == sp.sin(symbol) ** 2 + y
+    # What it knows of the power's value, for identities that hold only for some.
+    assert symbol.is_nonnegative
+    # Inside an integral the power depends on the variable bound there.
+    integral = sp.Integral(power, x)
+    assert pipeline._held_past_reach(integral) == (integral, {})
+    for text, expected in [
+        ("SIN((x + 1)^20001)^2 + COS((x + 1)^20001)^2", "1"),
+        ("SQRT((x + 1)^20001 + 1) + x", "SQRT((x + 1)^20001 + 1) + x"),
+    ]:
+        start = time.perf_counter()
+        assert simp(text) == expected
+        assert time.perf_counter() - start < 5
+
+
+def test_a_power_common_to_both_sides_cancels_at_once():
+    # The gcd of the bases cancels in one step, not once for each unit of the power.
+    start = time.perf_counter()
+    assert simp("(x^2 - 1)^20001/(x - 1)^20001") == "(x + 1)^20001"
+    assert simp("(x^2 - 1)^3*(x + 2)/(x - 1)^5") == "(x + 2)*(x + 1)^3/(x - 1)^2"
+    assert time.perf_counter() - start < 5
+
+
+def test_a_number_too_big_to_build_inside_a_power_keeps_it_as_written():
+    # Sympy raises each factor of a product to the power, and the base of a power of a
+    # number to the product of the exponents.
+    x = sp.Symbol("x")
+    assert explodes(2 * x, sp.Integer(10**20))
+    assert explodes(sp.sqrt(2), sp.Integer(10**20))
+    assert not explodes(2 * x, sp.Integer(3))
+    assert not explodes(x, sp.Integer(10**20))
+    assert not explodes(x**2, sp.Integer(10**20))
+    # Each just past the bound on the bits of a number built, so that building it
+    # would take seconds, not run out of memory.
+    for text, expected in [
+        ("(2*x)^(2*10^7)", "(2*x)^20000000"),
+        ("SQRT(2)^(4*10^7)", "SQRT(2)^40000000"),
+        ("(4*x + 6)^(2*10^7)/(x + 1)", "(4*x + 6)^20000000/(x + 1)"),
+        ("1/(x/2 + 1)^(2*10^7)", "1/(x/2 + 1)^20000000"),
+    ]:
+        start = time.perf_counter()
+        assert simp(text) == expected
+        assert time.perf_counter() - start < 5
 
 
 # -- domains: the whole of "don't guess" --------------------------------------

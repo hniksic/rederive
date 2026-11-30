@@ -96,6 +96,7 @@ from rederive.engine.intervals import (
 from rederive.engine.normal import normal_form, over_one_denominator
 from rederive.engine.ordering import ORDER_LIST, main_order
 from rederive.engine.printer import is_written, shadowing_built_ins
+from rederive.engine.reach import expands_within_reach
 from rederive.engine import budget
 from rederive.engine.budget import within
 from rederive.engine.rewriting import Rewrite, attempt, forced, larger_than, pays
@@ -1280,6 +1281,7 @@ def _simplified_fully(expression: sp.Basic, context: Context, decide: bool) -> s
     held = {found: sp.Dummy("answer") for found in sp.ordered(_commands(expression))}
     if held:
         expression = expression.xreplace(held)
+    expression, beyond = _held_past_reach(expression)
     expression = _numeric(expression)
     expression = _bounded(expression, _spliced_cases)
     # Roots of perfect powers go before the intervals, which then settle the absolute
@@ -1296,18 +1298,71 @@ def _simplified_fully(expression: sp.Basic, context: Context, decide: bool) -> s
     expression = _rewritten_beside_standing(expression, context)
     expression = _factorials(expression)
     expression = forced(expression, ambiguous_products)
+    expression = _restored(expression, beyond)
     # The normal form is not gated on getting shorter.
     #
     # `over_numbers` is off so numeric denominators stay with their terms instead of
     # becoming a common denominator: `x^2/6 + x/2` comes back as authored.
     expression = normal_form(expression, context.order, over_numbers=False)
+    expression, beyond = _held_past_reach(expression)
     expression = _spelled(expression, context)
     expression = forced(expression, ambiguous_products)
+    expression = _restored(expression, beyond)
     if held:
         expression = expression.xreplace(
             {dummy: found.args[0] for found, dummy in held.items()}
         )
     return _approximated_finally(expression, context)
+
+
+def _held_past_reach(expression: sp.Basic) -> tuple[sp.Basic, dict[sp.Dummy, sp.Basic]]:
+    """`expression` with each integer power whose expansion is past reach (see
+    `reach`), though its base's is not, replaced by a symbol, which knows what is known
+    of the power's value, and the map back.
+
+    The steps around the normal form hand their operands to sympy routines that
+    multiply out what they are given (`trigsimp` factors, `sqrtdenest` builds
+    polynomials), and `(x + 1)^(10^400)` could not be built. In its place a symbol
+    takes part in every identity that holds for any value the power may take:
+    `SIN((x + 1)^(10^400))^2 + COS((x + 1)^(10^400))^2` is 1. The normal form, which
+    keeps to what it can build, sees the powers themselves.
+
+    Only arithmetic, relations, vectors and sympy's functions are looked into, whose
+    value at a point is a function of their operands' values there, so that an
+    identity of the symbol holds for the power. Inside an integral or another head
+    that binds a variable, the power depends on that variable, and a step may evaluate
+    the head.
+    """
+    found: list[sp.Basic] = []
+    pending = [expression]
+    while pending:
+        node = pending.pop()
+        # A function declared in the session is a class with no module.
+        module = type(node).__module__ or ""
+        if not isinstance(node, _POINTWISE) and not module.startswith("sympy.functions."):
+            continue
+        if (
+            isinstance(node, sp.Pow)
+            and node.exp.is_Integer
+            and expands_within_reach(node.base)
+            and not expands_within_reach(node)
+        ):
+            found.append(node)
+            continue
+        pending.extend(node.args)
+    if not found:
+        return expression, {}
+    held = {power: sp.Dummy(**_known(power)) for power in sp.ordered(set(found))}
+    return expression.xreplace(held), {dummy: power for power, dummy in held.items()}
+
+
+#: The heads besides sympy's functions `_held_past_reach` looks into.
+_POINTWISE = (sp.Add, sp.Mul, sp.Pow, Relational, sp.And, sp.Or, sp.Not, Vector)
+
+
+def _restored(expression: sp.Basic, held: dict[sp.Dummy, sp.Basic]) -> sp.Basic:
+    """`expression` with the powers `_held_past_reach` held put back."""
+    return expression.xreplace(held) if held else expression
 
 
 def _approximated_finally(expression: sp.Basic, context: Context) -> sp.Basic:

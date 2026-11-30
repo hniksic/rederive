@@ -79,6 +79,7 @@ from rederive.engine.printer import (
     term_order,
     tree,
 )
+from rederive.engine.reach import POWER_BITS, explodes
 from rederive.engine.sets import (
     MOST_TERMS,
     SetComplement,
@@ -189,11 +190,6 @@ COMMAND_HEADS = (
     "RATE",
 )
 
-
-#: Largest number, in bits, a power may build: 16 megabits, about five million decimal
-#: digits. Generous so it never fires on legitimate work (`2^1000000` is under it), but
-#: far below what makes a machine swap.
-POWER_BITS = 1 << 24
 
 #: Largest power, in bits of numerator or denominator, that is approximated when the
 #: exact power is too big. Approximate numbers are rationals, so approximating
@@ -462,12 +458,13 @@ class Transposed(sp.Function):
 
 
 class Power(sp.Function):
-    """`u^v` whose value is a number too big to build, or a power of a vector that stands.
+    """`u^v` whose value is or holds a number too big to build, such as `(2*x)^(10^20)`,
+    or a power of a vector that stands.
 
     A separate head rather than an unevaluated `Pow`, because `together` and
     `as_numer_denom` rebuild powers from their parts, which would trigger the
-    evaluation. See `_explodes` for when one is made. A vector's power that becomes an
-    integer one by substitution is worked out (`power`).
+    evaluation. See `reach.explodes` for when one is made. A vector's power that becomes
+    an integer one by substitution is worked out (`power`).
 
     It can still be approximated if the result is small enough
     (`APPROXIMATE_POWER_BITS`). This is done in floating point, with extra precision
@@ -2843,7 +2840,7 @@ def power(base: sp.Basic, exponent: sp.Basic) -> sp.Basic:
     A set's power to a positive integer is the Cartesian product of that many copies:
     `{1, 2}^2` is `{[1, 1], [1, 2], [2, 1], [2, 2]}`.
     """
-    if _explodes(base, exponent):
+    if explodes(base, exponent):
         return Power(base, exponent)
     if (
         isinstance(exponent, sp.Mul)
@@ -3040,33 +3037,8 @@ def _cancelling(factors: Sequence[sp.Basic]) -> bool:
     return any(total == 0 for total in exponents.values())
 
 
-def _explodes(base: sp.Basic, exponent: sp.Basic) -> bool:
-    """Whether `base^exponent` is a number too big to build.
-
-    Sympy evaluates `Integer**Integer` on construction, so this must be checked first:
-    `10^10^10` would be ten billion digits, and an OOM kill would take the worksheet
-    with it. As with anything Derive can't do, the expression comes back as written,
-    an inert power that prints and saves as `10^10^10`.
-
-    Only exact rationals are checked; float powers cost only the working precision, and
-    symbolic ones aren't built as numbers.
-    """
-    # Check by class rather than assumptions, since the base may be a matrix.
-    if not (isinstance(exponent, sp.Rational) and isinstance(base, sp.Rational)):
-        return False
-    if base.is_zero:
-        return False
-    bits = max(abs(base.p).bit_length(), abs(base.q).bit_length())
-    if isinstance(exponent, sp.Integer):
-        return bits * abs(int(exponent)) > POWER_BITS
-    # Sympy takes a root of a rational number by raising its prime factors to the
-    # exponent's numerator modulo its denominator: with a denominator of 40 digits,
-    # `2.13^((1/0.3856)^3)` would never be built.
-    return bits * max(exponent.q, abs(exponent.p) // exponent.q) > POWER_BITS
-
-
 def _explodes_factorial(operand: sp.Basic) -> bool:
-    """Whether `operand!` is a number too big to build, by the measure of `_explodes`:
+    """Whether `operand!` is a number too big to build, by the measure of `explodes`:
     `(10!)!` would be 22 million digits.
 
     The size is estimated in floating point, which suffices for a limit on what is
