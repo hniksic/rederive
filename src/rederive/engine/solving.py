@@ -327,9 +327,10 @@ def _in_parts(
     With `x` and `y` declared Real, `3*x - (2 + #i)*y = -3*#i` is the two equations
     `3*x - 2*y = 0` and `-y = -3`. A variable declared Complex that the equation takes
     the conjugate, real or imaginary part of is two real unknowns: `(1 + #i)*z + (2 -
-    #i)*CONJ(z) = -3*#i` is solved by `z = 2 + 3*#i`. This applies only where each
-    equation splits into two that aren't trivial, so `ABS(z - 1) = 2`, a circle, is
-    not split.
+    #i)*CONJ(z) = -3*#i` is solved by `z = 2 + 3*#i`, and so is one it takes the
+    absolute value of: `ABS(z) + z = 3 + 4*#i` by `z = -7/6 + 4*#i`. This applies only
+    where each equation splits into two that aren't trivial, so `ABS(z - 1) = 2`, a
+    circle, is not split.
     """
     if equations is None:
         if not isinstance(expression, sp.Equality):
@@ -338,12 +339,13 @@ def _in_parts(
     if not all(isinstance(equation, sp.Equality) for equation in equations):
         return None
     joined = Vector(*equations)
-    if not variables:
-        return None
-    symbols = _symbols_of(joined)
-    chosen = [symbols.get(name) for name in variables]
-    if any(symbol is None for symbol in chosen):
-        return None
+    if variables:
+        symbols = _symbols_of(joined)
+        chosen = [symbols.get(name) for name in variables]
+        if any(symbol is None for symbol in chosen):
+            return None
+    else:
+        chosen = list(solution_variables(joined, context, len(equations)))
     residuals = [_residual(equation) for equation in equations]
     declared = [context.domains.get(symbol.name) for symbol in chosen]
     kinds = {None if domain is None else domain.kind for domain in declared}
@@ -356,7 +358,7 @@ def _in_parts(
     elif kinds == {DomainKind.COMPLEX}:
         if len(chosen) != len(equations):
             return None
-        if not any(r.has(sp.conjugate, sp.re, sp.im) for r in residuals):
+        if not any(r.has(sp.conjugate, sp.re, sp.im, sp.Abs) for r in residuals):
             return None
         for symbol in chosen:
             real_part = sp.Dummy(f"{symbol.name}_re", real=True)
@@ -385,6 +387,11 @@ def _in_parts(
         solved = split[0]
     if not solved:
         return None
+    rooted = any(
+        power.has(*unknowns) and not power.exp.is_integer
+        for part in parts
+        for power in part.atoms(sp.Pow)
+    )
     answers = []
     for mapping in solved:
         values = [
@@ -395,13 +402,69 @@ def _in_parts(
         ]
         if any(value.has(*unknowns) for value in values):
             return None
+        values = [sp.expand(value) for value in values]
+        if rooted:
+            holds = _parts_hold(parts, mapping)
+            if holds is None:
+                return None
+            if holds is sp.false:
+                continue
+            if holds is not sp.true:
+                values = [sp.Piecewise((value, holds)) for value in values]
         relations = [
-            _equated(symbol, sp.expand(value), context)
-            for symbol, value in zip(chosen, values)
+            _equated(symbol, value, context) for symbol, value in zip(chosen, values)
         ]
         single = len(relations) == 1 and equations == (expression,)
         answers.append(relations[0] if single else Vector(*relations))
-    return tuple(answers)
+    return tuple(answers) or None
+
+
+def _parts_hold(
+    parts: list[sp.Basic], mapping: dict[sp.Symbol, sp.Basic]
+) -> sp.Basic | None:
+    """The condition under which the candidate `mapping` makes every one of `parts`
+    vanish: true, false, a relation in the parameters they depend on, or None if that
+    can't be decided.
+
+    The modulus of a complex unknown is a square root in its parts, and squaring that
+    away can bring in a value that is a solution only for some values of a parameter:
+    `ABS(z) + z = a + 4*#i` gives `a/2 - 8/a + 4*#i`, a solution where `a > 0`. A part
+    that substitution doesn't prove zero is decided by `_isolated_root_guard`, as an
+    equation in one of the unknowns under its root with the others at their values.
+    """
+    conditions = []
+    for part in parts:
+        try:
+            check = sp.simplify(part.xreplace(mapping))
+        except Exception:
+            return None
+        if check.is_zero:
+            continue
+        if not check.free_symbols:
+            if check.is_zero is False:
+                return sp.false
+            return None
+        under = [
+            unknown
+            for unknown in mapping
+            if any(
+                power.exp == sp.S.Half and power.has(unknown)
+                for power in part.atoms(sp.Pow)
+            )
+        ]
+        if not under:
+            return None
+        unknown = under[0]
+        others = {key: value for key, value in mapping.items() if key != unknown}
+        value = mapping[unknown]
+        guarded = _isolated_root_guard(part.xreplace(others), unknown, value)
+        if guarded is None:
+            return None
+        if guarded is sp.S.EmptySet:
+            return sp.false
+        if guarded != value:
+            conditions.append(guarded.args[0][1])
+    return sp.And(*conditions)
 
 
 def _scalar(
@@ -645,11 +708,12 @@ def _equation(
     if not real and variable.is_extended_real is not True:
         circle = _on_circle(residual, variable)
         if circle is not None:
-            radius = circle
+            radius, center = circle
             if radius.is_extended_negative:
                 return ()
             if radius.is_extended_nonnegative:
-                return (_equated(variable, radius * UNIT_CIRCLE, context),)
+                point = radius * UNIT_CIRCLE + center
+                return (_equated(variable, point, context),)
     found = None
     if context.branch is Branch.REAL:
         found = _on_real_branch(residual, variable)
@@ -800,25 +864,36 @@ def _given_by(
         return False
     return False
 
-def _on_circle(residual: sp.Basic, variable: sp.Symbol) -> sp.Basic | None:
-    """The radius `c` if `residual = 0` says `ABS(z) = c` of the complex `variable` z,
-    with `c` free of it; None otherwise. Its solutions are the circle
-    `z = c*unit_circle`."""
-    modulus = sp.Abs(variable)
-    if not isinstance(modulus, sp.Abs):
+def _on_circle(
+    residual: sp.Basic, variable: sp.Symbol
+) -> tuple[sp.Basic, sp.Basic] | None:
+    """The radius and center of the circle that `residual = 0` puts the complex
+    `variable` z on, or None if it isn't one.
+
+    That is an equation `ABS(a*z + b) = c` with `a`, `b` and `c` free of z and `a`
+    nonzero: z is at distance `c/ABS(a)` from `-b/a`, so its solutions are `z =
+    c/ABS(a)*unit_circle - b/a`. The equation may be written any way that is linear in
+    the `ABS`, as `3*ABS(z) - 6 = 0`.
+    """
+    moduli = [part for part in residual.atoms(sp.Abs) if part.has(variable)]
+    if len(moduli) != 1:
         return None
     marker = sp.Dummy()
-    linear = residual.subs(modulus, marker)
+    linear = residual.xreplace({moduli[0]: marker})
     if linear.has(variable):
         return None
     try:
+        inside = sp.Poly(moduli[0].args[0], variable)
         polynomial = sp.Poly(linear, marker)
     except sp.PolynomialError:
         return None
-    if polynomial.degree() != 1:
+    if inside.degree() != 1 or polynomial.degree() != 1:
+        return None
+    scale, shift = inside.all_coeffs()
+    if scale.is_zero is not False:
         return None
     slope, offset = polynomial.all_coeffs()
-    return sp.simplify(-offset / slope)
+    return sp.simplify(-offset / slope) / sp.Abs(scale), sp.simplify(-shift / scale)
 
 
 def _on_real_branch(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:

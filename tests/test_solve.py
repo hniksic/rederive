@@ -187,15 +187,6 @@ def test_an_equation_in_abs_is_solved_sign_by_sign(text, expected):
     assert sol(text) == expected
 
 
-def test_an_equation_in_abs_of_a_complex_variable_stands():
-    """Over the complexes `ABS(x - 1) = 2` is a circle, which no list of relations can
-    describe."""
-    state = ParseState()
-    name, domain = domain_of_node(parse("x :epsilon Complex", state))
-    context = Context(domains={name: domain})
-    assert sol("ABS(x - 1) = 2", ("x",), context=context) == ["ABS(x - 1) = 2"]
-
-
 def test_a_polynomial_in_a_root_without_radical_roots_is_left_unsolved_at_once():
     # In `p^(1/10)` it is of degree 17, irreducible; Approximate searches for the root.
     text = "7*p^(17/10) - 225000*p^(2/5) = 2625000"
@@ -827,6 +818,7 @@ def test_the_conjugate_of_a_complex_variable_makes_two_real_unknowns():
     context = Context(domains={name: domain})
     eqn = "(1 + #i)*z + (2 - #i)*CONJ(z) = -3*#i"
     assert sol(eqn, ("z",), context=context) == ["z = 2 + 3*#i"]
+    assert sol(eqn, context=context) == ["z = 2 + 3*#i"]
 
 
 def test_a_complex_variable_of_given_modulus_is_on_a_circle():
@@ -838,6 +830,47 @@ def test_a_complex_variable_of_given_modulus_is_on_a_circle():
     assert sol("ABS(z) = -1", ("z",), context=context) == []
     # A real variable of given absolute value is one of two numbers.
     assert sol("ABS(x) = 5", ("x",)) == ["x = -5", "x = 5"]
+
+
+def test_a_complex_variable_at_a_given_distance_from_a_point_is_on_a_circle():
+    """Derive answers `ABS(z - 1) = 2` with `z = 2*unit_circle + 1`."""
+    state = ParseState()
+    name, domain = domain_of_node(parse("z :epsilon Complex", state))
+    context = Context(domains={name: domain})
+    assert sol("ABS(z - 1) = 2", ("z",), context=context) == ["z = 2*unit_circle + 1"]
+    # The argument's coefficient scales the radius, and its phase is the circle's.
+    assert sol("ABS(2*z - 2 + 4*#i) = 6", ("z",), context=context) == [
+        "z = 3*unit_circle + 1 - 2*#i"
+    ]
+    assert sol("ABS(#i*z + 1) = 3", ("z",), context=context) == [
+        "z = 3*unit_circle + #i"
+    ]
+    assert sol("ABS(z - a) = 2", ("z",), context=context) == ["z = a + 2*unit_circle"]
+    assert sol("ABS(z - 1) = -2", ("z",), context=context) == []
+    # Where `a` is 0 this is no circle, and other loci have no such form.
+    for text in ("ABS(a*z - 1) = 2", "ABS(z - 1) + ABS(z + 1) = 4"):
+        assert sol(text, ("z",), context=context) == [text]
+
+
+def test_the_modulus_of_a_complex_variable_makes_two_real_unknowns():
+    state = ParseState()
+    name, domain = domain_of_node(parse("z :epsilon Complex", state))
+    context = Context(domains={name: domain})
+    # `ABS(z) = 25/6` there, and `25/6 - 7/6 = 3`.
+    eqn = "ABS(z) + z = 3 + 4*#i"
+    assert sol(eqn, ("z",), context=context) == ["z = -7/6 + 4*#i"]
+    # The same when the variable is left to be chosen, as Solve does with only one.
+    assert sol(eqn, context=context) == ["z = -7/6 + 4*#i"]
+    assert sol("z*ABS(z) = 2*#i", ("z",), context=context) == ["z = SQRT(2)*#i"]
+    assert sol("ABS(z)^2 + z = 3 + #i", ("z",), context=context) == [
+        "z = -2 + #i",
+        "z = 1 + #i",
+    ]
+    # Squaring the modulus away gives `a/2 - 8/a + 4*#i`, whose modulus is `a/2 + 8/a`
+    # only where that is positive.
+    assert sol("ABS(z) + z = a + 4*#i", ("z",), context=context) == [
+        "z = IF(a > 0, a/2 - 8/a + 4*#i)"
+    ]
 
 
 def test_a_system_nobody_can_solve_falls_back_to_its_own_residuals():
