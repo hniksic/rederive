@@ -448,8 +448,8 @@ def definite(head: sp.Basic) -> bool:
     return len(head.limits) == 1 and len(head.limits[0]) == 3
 
 
-# SymPy issue, still in 1.15.0rc3: `limit(atan((cos(a) + x)/Abs(sin(a))), x, oo)` is left
-# unevaluated.
+# SymPy limitation, still in 1.15.0rc3: `limit(atan((cos(a) + x)/Abs(sin(a))), x, oo)` is
+# left unevaluated.
 def ends(
     antiderivative: sp.Basic,
     variable: sp.Basic,
@@ -553,9 +553,9 @@ def past_a_singular_end(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     return beyond if beyond == before else head
 
 
-# SymPy issue, still in 1.15.0rc3: Meijer G answers
-# `integrate(exp(t*(1 - s)), (t, 0, oo))` under `Abs(arg(1 - s) + pi) < pi/2`, which is
-# false for every real `s`, so at `s = 2` the integral stays unevaluated.
+# SymPy limitation, still in 1.15.0rc3: Meijer G answers `integrate(exp(t*(1 - s)), (t, 0,
+# oo))` under `Abs(arg(1 - s) + pi) < pi/2`, which is false for every real `s`, so at `s =
+# 2` the integral stays unevaluated.
 def off_the_polar_plane(head: sp.Basic, value: sp.Basic) -> sp.Basic:
     """A definite integral's case split with conditions on a polar argument rewritten as
     conditions on the real part.
@@ -791,8 +791,9 @@ def at_the_singularities(head: sp.Basic) -> sp.Basic | None:
     return orientation * total
 
 
-# SymPy issue, still in 1.15.0rc3: `integrate(1/(x - a)**2, (x, 0, 2))` is
-# `-1/(2 - a) - 1/a` for every `a`, which is -2 at `a = 1`, where the integral is `oo`.
+# SymPy issue, still in 1.15.0rc3: `integrate(1/(x - a)**2, (x, 0, 2))` is `-1/(2 - a) -
+# 1/a` for every `a`, even one declared positive, which is -2 at `a = 1`, where the
+# integral is `oo`.
 def with_moving_poles(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     """A definite integral of a rational function whose poles move with a parameter, split
     on where the poles are, or None if no pole can be in the interval.
@@ -1087,10 +1088,10 @@ _STEP_PIECES = 64
 
 
 # SymPy issue, still in 1.15.0rc3: `integrate(Abs(sin(x)), (x, 0, 10*pi))` is 4 rather
-# than 20, since the antiderivative holds only near the origin, and
-# `integrate(floor(x), (x, 0, 3))` is left unevaluated. Reported as
-# https://github.com/sympy/sympy/issues/15402 and
-# https://github.com/sympy/sympy/issues/12234.
+# than 20, since the antiderivative holds only near the origin. Reported as
+# https://github.com/sympy/sympy/issues/15402.
+# SymPy limitation, still in 1.15.0rc3: `integrate(floor(x), (x, 0, 3))` is left
+# unevaluated, the feature request https://github.com/sympy/sympy/issues/12234.
 def between_the_steps(head: sp.Basic) -> sp.Basic | None:
     """A definite integral of a step function, as a sum over the steps.
 
@@ -1204,7 +1205,7 @@ class _Lattice(NamedTuple):
     alternating: bool
 
 
-# SymPy issue, still in 1.15.0rc3: `integrate(Abs(sin(x)), x)` is
+# SymPy issue, still in 1.15.0rc3: for real `x`, `integrate(Abs(sin(x)), x)` is
 # `Piecewise((cos(x), x <= 0), (2 - cos(x), x <= pi), (cos(x) + 4, True))`, an
 # antiderivative only on `[-pi, 2*pi]`. Reported as
 # https://github.com/sympy/sympy/issues/15402.
@@ -1242,9 +1243,11 @@ def across_the_steps(head: sp.Basic) -> sp.Basic | None:
     return folded_signs(sp.expand(total - constant))
 
 
-# SymPy issue, still in 1.15.0rc3: `integrate(Abs(cos(t)), (t, 0, phi))` is built from
-# `Min(pi/2, phi)` up to `Min(2*pi, phi)`, so it is wrong past `2*pi`: 4 at `phi = 5*pi`
-# rather than 10. The same cause as https://github.com/sympy/sympy/issues/15402.
+# SymPy issue, still in 1.15.0rc3: for a positive `phi`, `integrate(Abs(cos(t)), (t, 0,
+# phi))` is built from `Min(pi/2, phi)` up to `Min(2*pi, phi)`, so it is wrong past
+# `2*pi`: 4 at `phi = 5*pi` rather than 10. The same cause as
+# https://github.com/sympy/sympy/issues/15402; this form is
+# https://github.com/sympy/sympy/issues/27379.
 def up_to_the_steps(head: sp.Basic) -> sp.Basic | None:
     """A definite integral of a step function with a symbolic limit, as the difference
     of `across_the_steps` at the limits, or None if no step has infinitely many jumps
@@ -1537,8 +1540,9 @@ _THRESHOLDS = 3
 
 # SymPy issue, still in 1.15.0rc3: with `s > 0` and `meijerg=False`,
 # `integrate(t**n*exp(-s*t), (t, 0, oo))` is `s**(-n - 1)*gamma(n + 1)` unconditionally,
-# though at `n = -3/2` the integral diverges, and `integrate(x**n, (x, 0, 1))` leaves
-# `0**(n + 1)` unresolved.
+# though at `n = -3/2` the integral diverges.
+# SymPy limitation, still in 1.15.0rc3: `integrate(x**n, (x, 0, 1))` leaves `0**(n + 1)`
+# unresolved.
 def by_the_sign_of_a_parameter(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     """A definite integral with a parameter, computed separately for each sign of the
     parameter.

@@ -60,8 +60,8 @@ _TRIGONOMETRIC = (sp.sin, sp.cos, sp.tan, sp.cot, sp.sec, sp.csc)
 _MULTIPLES = 4
 
 
-# SymPy issue, still in 1.15.0rc3: `integrate(1/(b + c*sin(a*x))**2, x)` takes about a
-# minute and gives a page of cases.
+# SymPy limitation, still in 1.15.0rc3: `integrate(1/(b + c*sin(a*x))**2, x)` takes about
+# a minute and gives a page of cases.
 def trigonometric_antiderivative(
     integrand: sp.Basic, variable: sp.Basic
 ) -> sp.Basic | None:

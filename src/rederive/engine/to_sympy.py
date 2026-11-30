@@ -4131,7 +4131,7 @@ def _absolute(conv: Converter, args: list) -> sp.Basic:
     return sp.sqrt(total)
 
 
-# SymPy issue, still in 1.15.0rc3: `Abs((x + I*y)**2)` for real `x` and `y` is
+# SymPy limitation, still in 1.15.0rc3: `Abs((x + I*y)**2)` for real `x` and `y` is
 # `sqrt((x - I*y)**2*(x + I*y)**2)`, which simplify doesn't take to `x**2 + y**2`.
 def _magnitude_of_power(cls: type[sp.Abs], arg: sp.Basic) -> sp.Basic | None:
     """`ABS(w^r)` as `ABS(w)^r`, for a base `w` not known real and a real exponent `r`.

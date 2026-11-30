@@ -257,12 +257,11 @@ def _tidy(entry: sp.Expr) -> sp.Expr:
     return entry
 
 
-# SymPy issue, still in 1.15.0rc3: rref and rank pivot on entries they can't prove
-# nonzero: `Matrix([[1, 0], [0, acos(1/3) - 2*atan(sqrt(2)/2)]])`, whose second entry on
-# the diagonal is 0, has rank 2, and
-# `Matrix([[atan(sinh(x)) - asin(tanh(x)), 1], [0, 0]])` for real `x` is divided by an
-# entry that is identically 0. The same cause as
-# https://github.com/sympy/sympy/issues/7146.
+# SymPy behavior, as documented: rref and rank take an entry they can't prove zero for
+# nonzero, and the matrices tutorial leaves a better zero test to the caller's
+# `iszerofunc`: `Matrix([[1, 0], [0, acos(1/3) - 2*atan(sqrt(2)/2)]])`, whose second entry
+# on the diagonal is 0, has rank 2, and `Matrix([[atan(sinh(x)) - asin(tanh(x)), 1], [0,
+# 0]])` for real `x` is divided by an entry that is identically 0.
 def reduced_echelon(
     matrix: sp.MatrixBase, generic: bool, samples: Samples | None = None
 ) -> tuple[sp.ImmutableMatrix, list[int]]:

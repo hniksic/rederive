@@ -272,8 +272,8 @@ def somewhere_only(value: sp.Basic) -> bool:
     )
 
 
-# SymPy issue, still in 1.15.0rc3: `integrate(x*exp(x)/c, x)` is split on `c != 0`, with a
-# case `x**2/(2*c)` reached only where the integrand is undefined.
+# SymPy limitation, still in 1.15.0rc3: `integrate(x*exp(x)/c, x)` is split on `c != 0`,
+# with a case `x**2/(2*c)` reached only where the integrand is undefined.
 def defined_cases(
     value: sp.Basic, integrand: sp.Basic, variable: sp.Basic
 ) -> sp.Basic:
@@ -537,7 +537,7 @@ def _principal_part(expression: sp.Basic, divisor: sp.Basic) -> sp.Basic | None:
 _BRANCH_POINTS = {sp.log: 0, sp.atan: sp.I, sp.acot: sp.I, sp.atanh: 1, sp.acoth: 1}
 
 
-# SymPy issue, still in 1.15.0rc3: series of the table antiderivative of
+# SymPy limitation, still in 1.15.0rc3: series of the table antiderivative of
 # `x**2/(a*x**2 + b*x + c)` at `a = 0` runs for about 20 seconds and then raises
 # ValueError.
 def _logarithmic_branch_point(expression: sp.Basic, coordinate: sp.Basic) -> bool:
@@ -585,7 +585,7 @@ def unwritable(value: sp.Basic, variable: sp.Basic) -> bool:
     )
 
 
-# SymPy issue, still in 1.15.0rc3: Meijer G leaves `exp_polar` in antiderivatives:
+# SymPy limitation, still in 1.15.0rc3: Meijer G leaves `exp_polar` in antiderivatives:
 # `integrate(log(1 - x)/x, x)` is `-polylog(2, x*exp_polar(2*I*pi))`.
 def on_the_principal_sheet(
     value: sp.Basic, integrand: sp.Basic, variable: sp.Basic

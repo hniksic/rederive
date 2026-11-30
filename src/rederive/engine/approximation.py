@@ -936,8 +936,10 @@ def _agree(
 _VANISHING = -(10**6)
 
 
-# SymPy issue, still in 1.15.0rc3: `N(Integral(log(t)/(1 - t), (t, 1, -1)))` is `oo`,
-# though the integral is finite, about `2.467 - 2.178*I`.
+# SymPy limitation, still in 1.15.0rc3: `N(Integral(log(t)/(1 - t), (t, 1, -1)))` is `oo`,
+# though the integral is finite, about `2.467 - 2.178*I`: the quadrature samples the
+# midpoint 0, where the integrand is infinite, and the evalf documentation says to split
+# an integral at such a point.
 def _with_integrals_by_quadrature(part: sp.Basic, digits: int) -> sp.Basic:
     """`part` with each numeric definite integral replaced by its value by quadrature.
 
