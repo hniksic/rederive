@@ -1145,6 +1145,12 @@ def _candidates_checked(
                 if signed is not None:
                     kept.append(signed)
                     continue
+                isolated = _isolated_root_guard(residual, variable, sp.factor(value))
+                if isolated is sp.S.EmptySet:
+                    continue
+                if isolated is not None:
+                    kept.append(isolated)
+                    continue
                 # A candidate that is a solution for some values of a single parameter
                 # is kept under that condition: `SQRT(v) + t = 24` gives `(t - 24)^2`
                 # where `t <= 24`.
@@ -1768,10 +1774,10 @@ def _guarded(
         for power in residual.atoms(sp.Pow)
     )
     parameters = value.free_symbols
-    if radical and len(parameters) > 1:
+    if radical and parameters:
         isolated = _isolated_root_guard(residual, variable, value)
         if isolated is not None:
-            return isolated
+            return None if isolated is sp.S.EmptySet else isolated
     if radical and signs:
         signed = _sign_guard(residual, variable, value)
         if signed is not None:
@@ -1881,15 +1887,20 @@ def _isolated_root_guard(
     residual: sp.Basic, variable: sp.Symbol, value: sp.Basic
 ) -> sp.Basic | None:
     """A candidate of `c*SQRT(P) + R = 0`, one square root of the variable alone in
-    it, under the condition that makes it a solution, or None if the equation is not
-    of that form or the candidate doesn't solve its square.
+    it, under the condition that makes it a solution: the candidate itself if it is one
+    for all values of the parameters, the empty set if for none, or None if the
+    equation is not of that form, the candidate doesn't solve its square, or the
+    condition can't be written.
 
-    The candidate solves `P = Q^2` for `Q = -R/c`, proved by substitution; for real
-    parameters `SQRT(Q^2)` is `Q` exactly where `Q >= 0`, so the candidate is a solution
-    there: `SQRT(a^2*k^2 + b^2) + k*x = y` gives each root of the square where `y - k*x
-    >= 0`. Any parameter declared other than real leaves it to the caller.
+    The candidate solves `P = Q^2` for `Q = -R/c`, proved by substitution, so `SQRT(P)`
+    is `Q` or `-Q` there, and it is `Q` exactly where `Q` is in the range of the
+    principal root (`_principal_condition`): `SQRT(a^2*k^2 + b^2) + k*x = y` gives each
+    root of the square where `y - k*x >= 0`, and `SQRT(x) = 1 + #i*y` gives `(1 +
+    #i*y)^2` for every `y`, the real part of `1 + #i*y` being positive. Any parameter
+    declared other than real leaves it to the caller.
     """
-    if any(symbol.is_real is not True for symbol in value.free_symbols):
+    symbols = value.free_symbols | (residual.free_symbols - {variable})
+    if any(symbol.is_real is not True for symbol in symbols):
         return None
     terms = sp.Add.make_args(sp.expand(residual))
     rooted = [
@@ -1924,13 +1935,83 @@ def _isolated_root_guard(
         if squared != 0:
             return None
         side = sp.factor(sp.together(other.xreplace({variable: value})))
-        if side.is_nonnegative is True:
-            return value
-        if side.is_negative is True:
-            return None
-        return sp.Piecewise((value, sp.Ge(side, 0, evaluate=False)))
+        condition = _principal_condition(side, value)
     except Exception:
         return None
+    if condition is None:
+        return None
+    if condition is sp.true:
+        return value
+    if condition is sp.false:
+        return sp.S.EmptySet
+    return sp.Piecewise((value, condition))
+
+
+def _principal_condition(side: sp.Basic, value: sp.Basic) -> sp.Basic | None:
+    """The condition on real parameters under which `SQRT(side^2)` is `side`, for the
+    candidate `value` that `side` was computed at: `sp.true` or `sp.false` where it
+    holds for all their values or for none, or None if it can't be written.
+
+    The principal square root has a positive real part, or a zero real part and a
+    nonnegative imaginary part, so that is the condition on `side`; for a real `side`
+    it is `side >= 0`. With a single parameter the condition is solved for it exactly;
+    a value of the parameter at which the candidate is undefined is not held against
+    it.
+    """
+    real, imaginary = side, sp.S.Zero
+    if side.has(sp.I):
+        real, imaginary = (
+            sp.factor(sp.cancel(part))
+            for part in sp.expand_complex(side).as_real_imag()
+        )
+        if sp.Tuple(real, imaginary).has(sp.I, sp.re, sp.im, sp.arg, sp.atan2):
+            return None
+    if imaginary == 0 or real.is_zero is True:
+        # On the real or the imaginary axis, the one coordinate decides.
+        coordinate = real if imaginary == 0 else imaginary
+        if coordinate.is_nonnegative is True:
+            return sp.true
+        if coordinate.is_negative is True:
+            return sp.false
+        alternatives = [(sp.Ge(coordinate, 0, evaluate=False),)]
+    elif real.is_positive is True:
+        return sp.true
+    elif real.is_negative is True:
+        return sp.false
+    else:
+        alternatives = [
+            (sp.Gt(real, 0, evaluate=False),),
+            (sp.Eq(real, 0, evaluate=False), sp.Ge(imaginary, 0, evaluate=False)),
+        ]
+    written = sp.Or(*(sp.And(*together) for together in alternatives))
+    parameters = side.free_symbols
+    if len(parameters) != 1:
+        return written
+    (parameter,) = parameters
+    try:
+        holds = sp.Union(
+            *(
+                sp.Intersection(
+                    *(
+                        sp.solveset(relation, parameter, sp.S.Reals)
+                        for relation in together
+                    )
+                )
+                for together in alternatives
+            )
+        )
+        if holds.has(sp.ConditionSet):
+            return written
+        fails = sp.Complement(sp.S.Reals, holds)
+        if isinstance(fails, sp.FiniteSet) and all(
+            _undefined_at(value, {parameter: point}) for point in fails.args
+        ):
+            return sp.true
+        if holds is sp.S.EmptySet:
+            return sp.false
+        return holds.as_relational(parameter)
+    except Exception:
+        return written
 
 
 #: How many `ABS` deep `_sign_guard` splits before giving up.

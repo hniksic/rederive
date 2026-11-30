@@ -2814,3 +2814,35 @@ def test_a_root_isolated_in_several_parameters_gives_guarded_solutions():
         "k = IF((x*SQRT(b*x^2 + y^2 - b) - y)/((x + 1)*(x - 1)) >= 0, "
         "(x*y - SQRT(b*x^2 + y^2 - b))/((x + 1)*(x - 1)))"
     )
+
+
+def test_a_root_equal_to_a_complex_side_is_solved_where_the_side_is_principal():
+    # `SQRT(P) = Q` holds where `P = Q^2` and `Q` is in the range of the principal root:
+    # its real part is positive, or zero with a nonnegative imaginary part. Derive 3.14
+    # answers the first with the same value split into real and imaginary parts,
+    # unconditionally; there the real part of the side is
+    # `3*(2*y^2 - 8*y + 25)/(2*(y^2 - 8*y + 25))`, positive for every real y.
+    assert sol("SQRT(x^2 + y^2) + x + #i*y = 3 + 4*#i", ("x",)) == [
+        "x = ((1 - #i)*y - 4 + 3*#i)*((1 - #i)*y + 3 + 4*#i)/(2*(y - 4 + 3*#i))"
+    ]
+    assert sol("SQRT(x) = 1 + #i*y", ("x",)) == ["x = -(y - #i)^2"]
+    assert sol("SQRT(x) = -1 - #i*y", ("x",)) == []
+    # On the imaginary axis the root is the half with a nonnegative imaginary part, so
+    # the boundary belongs to the side above the real axis and not to the one below.
+    assert sol("SQRT(x) = y + #i", ("x",)) == ["x = IF(y >= 0, (y + #i)^2)"]
+    assert sol("SQRT(x) = y - #i", ("x",)) == ["x = IF(y > 0, (y - #i)^2)"]
+    assert sol("SQRT(x) = #i*y", ("x",)) == ["x = IF(y >= 0, -y^2)"]
+    assert sol("SQRT(x + y) = a + #i", ("x",)) == [
+        "x = IF(a >= 0, -y + a^2 - 1 + 2*#i*a)"
+    ]
+
+
+def test_a_complex_side_in_several_parameters_is_guarded_by_its_parts():
+    # The side is no real number to compare with zero; the condition is on its real
+    # and imaginary parts.
+    assert sol("SQRT(x^2 + y^2) + x + #i*y = a + 4*#i", ("x",)) == [
+        "x = IF(a*(2*y^2 - 8*y + a^2 + 16)/(y^2 - 8*y + a^2 + 16) > 0 OR "
+        "(y - 4)*(8*y - a^2 - 16)/(y^2 - 8*y + a^2 + 16) >= 0 AND "
+        "a*(2*y^2 - 8*y + a^2 + 16)/(y^2 - 8*y + a^2 + 16) = 0, "
+        "((1 - #i)*y - 4 + #i*a)*((1 - #i)*y + a + 4*#i)/(2*(y - 4 + #i*a)))"
+    ]
