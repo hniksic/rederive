@@ -1683,6 +1683,9 @@ CONDITIONS = [
     # Without the variable, the relation is the answer, or its truth value.
     ("SOLVE(a = 0, x)", {"a = 0"}),
     ("SOLVE(5, x)", {"false"}),
+    ("SOLVE(0, [x, y])", {"true"}),
+    ("SOLVE(x - x = 0, [x, y])", {"true"}),
+    ("SOLVE([0 = 0, 0 = 0], [x, y])", {"[true]"}),
     ("SOLVE(SUBST(x^2*y - x - y + 1, x, 1), y)", {"true"}),
     ("SOLVE(SUBST(x^2*y - x - y + 1, x, 0), y)", {"y = 1"}),
     ("SOLVE(SUBST(x*(y^2 - 1) - y + 1, x, 1), y)", {"y = 1", "y = 0"}),
@@ -1996,6 +1999,15 @@ LINEAR = [
         "[x + 3*z/2 = 3 AND y - z = -2 AND k = 18]",
     ),
     ("SOLVE([q - p, p - q], [p, q])", "[p - q = 0]"),
+    # Variables that share one free value are a line or plane, not every point.
+    ("SOLVE([x = y, z = y], [x, y, z])", "[x - z = 0 AND y - z = 0]"),
+    ("SOLVE([x - y = 0, x - z = 0], [x, y, z])", "[x - z = 0 AND y - z = 0]"),
+    (
+        "SOLVE([x - w = 0, y - w = 0, z - w = 0], [x, y, z, w])",
+        "[x - w = 0 AND y - w = 0 AND z - w = 0]",
+    ),
+    ("SOLVE([x = y, z = y, a = b], [x, y, z])", "[x - z = 0 AND y - z = 0 AND a = b]"),
+    ("SOLUTIONS([x = y, z = y], [x, y, z])", "[[@1, @1, @1]]"),
     # Inconsistent for most values of the parameters: the system holds where they meet
     # the condition, and in an identity the elimination doesn't know, everywhere.
     ("SOLVE([x + y = 1, 2*x + 2*y = k], [x, y])", "[x + y = 1 AND k = 2]"),

@@ -491,9 +491,12 @@ def _single(
     residual = relation.lhs - relation.rhs
     try:
         numerator = sp.fraction(sp.together(residual))[0]
-        _, factors = sp.factor_list(numerator)
+        coefficient, factors = sp.factor_list(numerator)
     except Exception:
-        factors = [(residual, 1)]
+        coefficient, factors = sp.S.One, [(residual, 1)]
+    if coefficient.is_zero:
+        found.everything = True
+        return found
     for factor, _ in factors:
         if factor.is_number:
             if factor.is_zero:
@@ -547,7 +550,11 @@ def _classified(
             continue
         row = _row(entry, names)
         if row is not None:
-            if all(result.is_arbitrary(value) for value in row):
+            # Every value is a solution only where each variable has a free value of its
+            # own: `x = @1, y = @1, z = @1` is the line `x = y = z`.
+            if all(result.is_arbitrary(value) for value in row) and len(set(row)) == len(
+                row
+            ):
                 found.everything = True
                 found.arbitrary = row
             else:
