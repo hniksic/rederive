@@ -1981,24 +1981,80 @@ def _arc_guard(
 def _isolated_root_guard(
     residual: sp.Basic, variable: sp.Symbol, value: sp.Basic, principal: bool = True
 ) -> sp.Basic | None:
-    """A candidate of `c*P^(1/n) + R = 0`, one root of the variable alone in it, under
-    the condition that makes it a solution: the candidate itself if it is one for all
-    values of the parameters, the empty set if for none, or None if the equation is not
-    of that form, the candidate doesn't solve its power, or the condition can't be
-    written.
+    """A candidate of `c*P^(1/n) + R = 0`, one root of the variable alone in it, or of
+    `c*SQRT(P) + d*SQRT(S) + R = 0`, two square roots, under the condition that makes
+    it a solution: the candidate itself if it is one for all values of the parameters,
+    the empty set if for none, or None if the equation is not of that form, the
+    candidate doesn't solve its power, or the condition can't be written.
 
-    The candidate solves `P = Q^n` for `Q = -R/c`, proved by substitution, so `P^(1/n)`
-    is one of the nth roots of `Q^n` there, and it is `Q` exactly where `Q` is in the
-    range of the principal root (`_principal_condition`): `SQRT(a^2*k^2 + b^2) + k*x =
-    y` gives each root of the square where `y - k*x >= 0`, `x^(1/3) = a` gives `a^3`
-    where `a >= 0`, and `SQRT(x) = 1 + #i*y` gives `(1 + #i*y)^2` for every `y`, the
-    real part of `1 + #i*y` being positive. Any parameter declared other than real
-    leaves it to the caller, and so does a root higher than the square root unless
-    `principal` says the branch takes the principal one.
+    Each root equals a side free of roots (`_root_sides`), `P^(1/n) = Q`. The candidate
+    solves `P = Q^n`, proved by substitution, so `P^(1/n)` is one of the nth roots of
+    `Q^n` there, and it is `Q` exactly where `Q` is in the range of the principal root
+    (`_principal_condition`): `SQRT(a^2*k^2 + b^2) + k*x = y` gives each root of the
+    square where `y - k*x >= 0`, `x^(1/3) = a` gives `a^3` where `a >= 0`, and `SQRT(x)
+    = 1 + #i*y` gives `(1 + #i*y)^2` for every `y`, the real part of `1 + #i*y` being
+    positive. With two roots both sides must be in the range: `SQRT(x + a) + SQRT(x) =
+    3` gives `(a - 9)^2/36`, where the roots are `(9 + a)/6` and `(9 - a)/6`, so it is
+    a solution where `-9 <= a <= 9`. Any parameter declared other than real leaves it
+    to the caller, and so does a root higher than the square root unless `principal`
+    says the branch takes the principal one.
     """
     symbols = value.free_symbols | (residual.free_symbols - {variable})
     if any(symbol.is_real is not True for symbol in symbols):
         return None
+    sides = _root_sides(residual, variable)
+    if sides is None:
+        return None
+    if not principal and any(order > 2 for _, _, order in sides):
+        return None
+    conditions = []
+    try:
+        for base, other, order in sides:
+            raised = sp.simplify((base - other**order).xreplace({variable: value}))
+            if raised != 0:
+                return None
+            side = sp.factor(sp.together(other.xreplace({variable: value})))
+            if side.has(sp.nan, sp.zoo, sp.oo):
+                return None
+            condition = _principal_condition(side, value, order)
+            if condition is None:
+                return None
+            conditions.append(condition)
+        condition = sp.And(*conditions)
+        if len(conditions) > 1 and len(condition.free_symbols) == 1:
+            # Relations in one parameter, each solved for it, are solved together.
+            (parameter,) = condition.free_symbols
+            holds = condition.as_set()
+            if not holds.has(sp.ConditionSet):
+                condition = (
+                    sp.false
+                    if holds is sp.S.EmptySet
+                    else holds.as_relational(parameter)
+                )
+    except Exception:
+        return None
+    if condition is sp.true:
+        return value
+    if condition is sp.false:
+        return sp.S.EmptySet
+    return sp.Piecewise((value, condition))
+
+
+def _root_sides(
+    residual: sp.Basic, variable: sp.Symbol
+) -> list[tuple[sp.Basic, sp.Basic, int]] | None:
+    """The roots of the variable in `residual = 0`, each as `(P, Q, n)` for `P^(1/n) =
+    Q` with `Q` free of roots, such that the equation holds exactly where every one of
+    them does; or None if `residual` is not a sum in which one root, or two square
+    roots, of the variable stand alone with coefficients free of it.
+
+    One root is isolated: `c*P^(1/n) + R = 0` is `P^(1/n) = -R/c`. With two square
+    roots, `c*SQRT(P) + d*SQRT(S) + R = 0`, moving one across and squaring leaves the
+    other alone, linearly: `SQRT(P) = (d^2*S - c^2*P - R^2)/(2*R*c)`, and likewise
+    `SQRT(S)`. The two sides `Q` and `T` satisfy `c*Q + d*T + R = 0` identically, so
+    the equation holds wherever the roots are `Q` and `T`. Where `R` is zero the sides
+    are undefined and say nothing; an equation with no `R` at all is not of this form.
+    """
 
     def rooted_in(term: sp.Basic) -> list[sp.Pow]:
         return [
@@ -2012,36 +2068,36 @@ def _isolated_root_guard(
         ]
 
     terms = sp.Add.make_args(sp.expand(residual))
-    rooted = [term for term in terms if rooted_in(term)]
-    roots = {power for term in rooted for power in rooted_in(term)}
-    if len(roots) != 1:
+    roots = sorted(
+        {power for term in terms for power in rooted_in(term)},
+        key=sp.default_sort_key,
+    )
+    rest = sp.Add(*(term for term in terms if not rooted_in(term)))
+    coefficients = [
+        sp.Add(*(term for term in terms if root in rooted_in(term))) / root
+        for root in roots
+    ]
+    if rest.has(*roots) or any(
+        coefficient.has(variable) or coefficient.is_zero is not False
+        for coefficient in coefficients
+    ):
         return None
-    (root,) = roots
-    order = int(root.exp.q)
-    if order > 2 and not principal:
+    if len(roots) == 1:
+        (root,), (coefficient,) = roots, coefficients
+        return [(root.base, -rest / coefficient, int(root.exp.q))]
+    if len(roots) != 2 or rest == 0:
         return None
-    coefficient = sp.Add(*rooted) / root
-    rest = sp.Add(*(term for term in terms if term not in rooted))
-    if coefficient.has(variable) or rest.has(root) or coefficient.is_zero is not False:
+    first, second = roots
+    if first.exp != sp.S.Half or second.exp != sp.S.Half:
         return None
-    other = -rest / coefficient
-    try:
-        raised = sp.simplify(
-            (root.base - other**order).xreplace({variable: value})
-        )
-        if raised != 0:
-            return None
-        side = sp.factor(sp.together(other.xreplace({variable: value})))
-        condition = _principal_condition(side, value, order)
-    except Exception:
+    if first.base.has(second) or second.base.has(first):
         return None
-    if condition is None:
-        return None
-    if condition is sp.true:
-        return value
-    if condition is sp.false:
-        return sp.S.EmptySet
-    return sp.Piecewise((value, condition))
+    scale, other_scale = coefficients
+    difference = scale**2 * first.base - other_scale**2 * second.base
+    return [
+        (first.base, (-difference - rest**2) / (2 * rest * scale), 2),
+        (second.base, (difference - rest**2) / (2 * rest * other_scale), 2),
+    ]
 
 
 def _principal_condition(

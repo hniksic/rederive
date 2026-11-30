@@ -2906,3 +2906,35 @@ def test_a_higher_root_off_the_principal_branch_is_not_held_to_its_range(branch)
     assert sol("x^(1/3) + y = a", ("x",), context) == ["x = (a - y)^3"]
     # A square root is the principal one on every branch.
     assert sol("SQRT(x) = a", ("x",), context) == ["x = IF(a >= 0, a^2)"]
+
+
+def test_two_square_roots_are_solved_where_both_sides_are_principal():
+    # Squaring one root across leaves the other alone: at the candidate `(a - 9)^2/36`
+    # the roots are `(9 + a)/6` and `(9 - a)/6`, and both must be nonnegative. At a =
+    # -27 the candidate is 36 and the left side is 3 + 6.
+    assert sol("SQRT(x + a) + SQRT(x) = 3", ("x",)) == [
+        "x = IF(-9 <= a <= 9, (a - 9)^2/36)"
+    ]
+    assert sol("SQRT(x + a) - SQRT(x) = 1", ("x",)) == ["x = IF(a >= 1, (a - 1)^2/4)"]
+    assert sol("SQRT(x + a) + SQRT(x) = -3", ("x",)) == []
+    assert sol("SQRT(x + 1) + SQRT(x) = b", ("x",)) == [
+        "x = IF(b >= 1, (b + 1)^2*(b - 1)^2/(4*b^2))"
+    ]
+    # Of the two roots of the square, one is a solution for some a and one for none.
+    assert sol("2*SQRT(x + a) - 3*SQRT(x - a) = 1", ("x",)) == [
+        "x = IF(a >= 1/8, -(12*SQRT(10*a + 1) - 65*a - 13)/25)"
+    ]
+    assert sol("SQRT(x + a) + SQRT(x) = b", ("x",)) == [
+        "x = IF((a + b^2)/b >= 0 AND (a - b^2)/b <= 0, (a - b^2)^2/(4*b^2))"
+    ]
+
+
+def test_two_square_roots_with_a_complex_side_are_solved_by_its_parts():
+    # At y = 1 the answer is `-1/2 + 3*#i/8`, whose roots are `1/4 + 3*#i/4` and `3/4 +
+    # #i/4`.
+    assert sol("SQRT(x + 1) + SQRT(x) = 1 + #i*y", ("x",)) == [
+        "x = -y^2*(y - 2*#i)^2/(4*(y - #i)^2)"
+    ]
+    assert sol("SQRT(x + a) + SQRT(x) = 1 + #i", ("x",)) == [
+        "x = IF(-2 <= a <= 2, -#i*(a - 2*#i)^2/8)"
+    ]
