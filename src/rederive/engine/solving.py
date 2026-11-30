@@ -721,7 +721,7 @@ def _equation(
     # the principal root.
     checked = found is None
     if found is None:
-        found = _values(residual, variable)
+        found = _values(residual, variable, context.branch is Branch.PRINCIPAL)
     if found is None:
         split = _by_factors(residual, variable, context, divisors, constants, real)
         if split is not None:
@@ -765,7 +765,12 @@ def _equation(
                 # A condition is already its guard.
                 value
                 if isinstance(value, sp.Piecewise)
-                else _guarded(residual, variable, value)
+                else _guarded(
+                    residual,
+                    variable,
+                    value,
+                    principal=context.branch is Branch.PRINCIPAL,
+                )
                 for value in found.args
             ]
             found = sp.FiniteSet(
@@ -1070,8 +1075,11 @@ def _by_product(
     return tuple(answers)
 
 
-def _values(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
+def _values(
+    residual: sp.Basic, variable: sp.Symbol, principal: bool = True
+) -> sp.Set | None:
     """Every value of `variable` that makes `residual` vanish, or None if unknown.
+    `principal` is whether a root is the principal one (see `_guarded`).
 
     Polynomials go to `roots` rather than `solveset`, as in the original: it gives
     radicals rather than naming roots by their polynomial, and collapses
@@ -1105,7 +1113,7 @@ def _values(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
         # even of a parameter, which is just a nonnegative constant to it: `x**2 - Abs(a)`
         # raises "Absolute values cannot be inverted". Reported as
         # https://github.com/sympy/sympy/issues/28213.
-        found = _values(residual.xreplace(standing), variable)
+        found = _values(residual.xreplace(standing), variable, principal)
         if found is None:
             return None
         return found.xreplace({dummy: part for part, dummy in standing.items()})
@@ -1116,7 +1124,7 @@ def _values(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     if found.has(sp.ConditionSet):
         found = _without_impossible_poles(found)
     if found.has(sp.ConditionSet):
-        found = _candidates_checked(found, residual, variable)
+        found = _candidates_checked(found, residual, variable, principal)
     if found.has(sp.ConditionSet):
         found = _through_kernels(found, variable)
     if found.has(sp.ConditionSet):
@@ -1192,14 +1200,15 @@ def _roots_unwritten_in_root(residual: sp.Basic, variable: sp.Symbol) -> bool:
 # undecided ConditionSet, non-solutions among them: `x**(2/3) - 2*x**(1/3) - 35` offers
 # -125, which the principal cube root doesn't satisfy.
 def _candidates_checked(
-    found: sp.Set, residual: sp.Basic, variable: sp.Symbol
+    found: sp.Set, residual: sp.Basic, variable: sp.Symbol, principal: bool = True
 ) -> sp.Set:
     """`found` with each condition set over finitely many candidates decided, where
     each candidate is proved a solution or not one by substituting it.
 
     For `x^(2/3) - 2*x^(1/3) - 35 = 0` solveset offers -125 under a condition, from
     the quadratic in `x^(1/3)`, which the principal cube root of -125 doesn't meet.
-    A candidate undecided either way leaves the condition set as it is.
+    A candidate undecided either way leaves the condition set as it is. `principal`
+    is whether a root is the principal one (see `_guarded`).
     """
 
     def decided(part: sp.Set) -> sp.Set:
@@ -1220,7 +1229,9 @@ def _candidates_checked(
                 if signed is not None:
                     kept.append(signed)
                     continue
-                isolated = _isolated_root_guard(residual, variable, sp.factor(value))
+                isolated = _isolated_root_guard(
+                    residual, variable, sp.factor(value), principal
+                )
                 if isolated is sp.S.EmptySet:
                     continue
                 if isolated is not None:
@@ -1229,7 +1240,9 @@ def _candidates_checked(
                 # A candidate that is a solution for some values of a single parameter
                 # is kept under that condition: `SQRT(v) + t = 24` gives `(t - 24)^2`
                 # where `t <= 24`.
-                guarded = _guarded(residual, variable, sp.factor(value), signs=False)
+                guarded = _guarded(
+                    residual, variable, sp.factor(value), signs=False, principal=principal
+                )
                 if isinstance(guarded, sp.Piecewise):
                     kept.append(guarded)
                     continue
@@ -1829,7 +1842,11 @@ def _fails(residual: sp.Basic, variable: sp.Symbol, value: sp.Basic) -> bool:
 # V261 of https://github.com/sympy/sympy/issues/31275, about a test that asserts the
 # unconditional answer to a similar equation.
 def _guarded(
-    residual: sp.Basic, variable: sp.Symbol, value: sp.Basic, signs: bool = True
+    residual: sp.Basic,
+    variable: sp.Symbol,
+    value: sp.Basic,
+    signs: bool = True,
+    principal: bool = True,
 ) -> sp.Basic | None:
     """A candidate of an equation with a root of the variable, under the condition on
     its parameter for which it is a solution, or None if it is a solution for none.
@@ -1840,6 +1857,9 @@ def _guarded(
     signs the roots of the substituted equation depend on (`_sign_guard`, unless
     `signs` is off because the caller tried it), or by solving the substituted equation
     for a single real parameter, exactly; anything else leaves the candidate as it is.
+    `principal` is off where the branch isn't Principal, which leaves a root higher
+    than the square root unguarded: Real takes `(a^3)^(1/3)` as `a` for a negative `a`
+    too.
     """
     arc = _arc_guard(residual, variable, value)
     if arc is not None:
@@ -1850,7 +1870,7 @@ def _guarded(
     )
     parameters = value.free_symbols
     if radical and parameters:
-        isolated = _isolated_root_guard(residual, variable, value)
+        isolated = _isolated_root_guard(residual, variable, value, principal)
         if isolated is not None:
             return None if isolated is sp.S.EmptySet else isolated
     if radical and signs:
@@ -1959,58 +1979,60 @@ def _arc_guard(
 # SymPy limitation, still in 1.15.0rc3: solveset leaves `sqrt(a**2*k**2 + b**2) + k*x -
 # y`, solved for k, as an undecided ConditionSet over the two roots of its square.
 def _isolated_root_guard(
-    residual: sp.Basic, variable: sp.Symbol, value: sp.Basic
+    residual: sp.Basic, variable: sp.Symbol, value: sp.Basic, principal: bool = True
 ) -> sp.Basic | None:
-    """A candidate of `c*SQRT(P) + R = 0`, one square root of the variable alone in
-    it, under the condition that makes it a solution: the candidate itself if it is one
-    for all values of the parameters, the empty set if for none, or None if the
-    equation is not of that form, the candidate doesn't solve its square, or the
-    condition can't be written.
+    """A candidate of `c*P^(1/n) + R = 0`, one root of the variable alone in it, under
+    the condition that makes it a solution: the candidate itself if it is one for all
+    values of the parameters, the empty set if for none, or None if the equation is not
+    of that form, the candidate doesn't solve its power, or the condition can't be
+    written.
 
-    The candidate solves `P = Q^2` for `Q = -R/c`, proved by substitution, so `SQRT(P)`
-    is `Q` or `-Q` there, and it is `Q` exactly where `Q` is in the range of the
-    principal root (`_principal_condition`): `SQRT(a^2*k^2 + b^2) + k*x = y` gives each
-    root of the square where `y - k*x >= 0`, and `SQRT(x) = 1 + #i*y` gives `(1 +
-    #i*y)^2` for every `y`, the real part of `1 + #i*y` being positive. Any parameter
-    declared other than real leaves it to the caller.
+    The candidate solves `P = Q^n` for `Q = -R/c`, proved by substitution, so `P^(1/n)`
+    is one of the nth roots of `Q^n` there, and it is `Q` exactly where `Q` is in the
+    range of the principal root (`_principal_condition`): `SQRT(a^2*k^2 + b^2) + k*x =
+    y` gives each root of the square where `y - k*x >= 0`, `x^(1/3) = a` gives `a^3`
+    where `a >= 0`, and `SQRT(x) = 1 + #i*y` gives `(1 + #i*y)^2` for every `y`, the
+    real part of `1 + #i*y` being positive. Any parameter declared other than real
+    leaves it to the caller, and so does a root higher than the square root unless
+    `principal` says the branch takes the principal one.
     """
     symbols = value.free_symbols | (residual.free_symbols - {variable})
     if any(symbol.is_real is not True for symbol in symbols):
         return None
-    terms = sp.Add.make_args(sp.expand(residual))
-    rooted = [
-        term
-        for term in terms
-        if any(
-            power.exp == sp.S.Half and power.base.has(variable)
+
+    def rooted_in(term: sp.Basic) -> list[sp.Pow]:
+        return [
+            power
             for power in sp.Mul.make_args(term)
             if isinstance(power, sp.Pow)
-        )
-    ]
-    roots = {
-        power
-        for term in rooted
-        for power in sp.Mul.make_args(term)
-        if isinstance(power, sp.Pow)
-        and power.exp == sp.S.Half
-        and power.base.has(variable)
-    }
+            and power.exp.is_Rational
+            and power.exp.p == 1
+            and power.exp.q > 1
+            and power.base.has(variable)
+        ]
+
+    terms = sp.Add.make_args(sp.expand(residual))
+    rooted = [term for term in terms if rooted_in(term)]
+    roots = {power for term in rooted for power in rooted_in(term)}
     if len(roots) != 1:
         return None
     (root,) = roots
+    order = int(root.exp.q)
+    if order > 2 and not principal:
+        return None
     coefficient = sp.Add(*rooted) / root
     rest = sp.Add(*(term for term in terms if term not in rooted))
     if coefficient.has(variable) or rest.has(root) or coefficient.is_zero is not False:
         return None
     other = -rest / coefficient
     try:
-        squared = sp.simplify(
-            (root.base - other**2).xreplace({variable: value})
+        raised = sp.simplify(
+            (root.base - other**order).xreplace({variable: value})
         )
-        if squared != 0:
+        if raised != 0:
             return None
         side = sp.factor(sp.together(other.xreplace({variable: value})))
-        condition = _principal_condition(side, value)
+        condition = _principal_condition(side, value, order)
     except Exception:
         return None
     if condition is None:
@@ -2022,16 +2044,21 @@ def _isolated_root_guard(
     return sp.Piecewise((value, condition))
 
 
-def _principal_condition(side: sp.Basic, value: sp.Basic) -> sp.Basic | None:
-    """The condition on real parameters under which `SQRT(side^2)` is `side`, for the
-    candidate `value` that `side` was computed at: `sp.true` or `sp.false` where it
-    holds for all their values or for none, or None if it can't be written.
+def _principal_condition(
+    side: sp.Basic, value: sp.Basic, order: int = 2
+) -> sp.Basic | None:
+    """The condition on real parameters under which `(side^n)^(1/n)` is `side`, for the
+    root of order `n` and the candidate `value` that `side` was computed at: `sp.true`
+    or `sp.false` where it holds for all their values or for none, or None if it can't
+    be written.
 
-    The principal square root has a positive real part, or a zero real part and a
-    nonnegative imaginary part, so that is the condition on `side`; for a real `side`
-    it is `side >= 0`. With a single parameter the condition is solved for it exactly;
-    a value of the parameter at which the candidate is undefined is not held against
-    it.
+    The principal nth root is zero or has its argument in `(-pi/n, pi/n]`, so that is
+    the condition on `side`. For a real `side` it is `side >= 0`, whatever the order.
+    A square root has a positive real part, or a zero real part and a nonnegative
+    imaginary part; a higher root has a positive real part `r` and an imaginary part in
+    `(-r*TAN(pi/n), r*TAN(pi/n)]`. With a single parameter the condition is solved for
+    it exactly; a value of the parameter at which the candidate is undefined is not
+    held against it.
     """
     real, imaginary = side, sp.S.Zero
     if side.has(sp.I):
@@ -2041,23 +2068,43 @@ def _principal_condition(side: sp.Basic, value: sp.Basic) -> sp.Basic | None:
         )
         if sp.Tuple(real, imaginary).has(sp.I, sp.re, sp.im, sp.arg, sp.atan2):
             return None
-    if imaginary == 0 or real.is_zero is True:
-        # On the real or the imaginary axis, the one coordinate decides.
-        coordinate = real if imaginary == 0 else imaginary
-        if coordinate.is_nonnegative is True:
+    if imaginary == 0:
+        if real.is_nonnegative is True:
             return sp.true
-        if coordinate.is_negative is True:
+        if real.is_negative is True:
             return sp.false
-        alternatives = [(sp.Ge(coordinate, 0, evaluate=False),)]
-    elif real.is_positive is True:
-        return sp.true
+        alternatives = [(sp.Ge(real, 0, evaluate=False),)]
     elif real.is_negative is True:
         return sp.false
+    elif order == 2:
+        if real.is_positive is True:
+            return sp.true
+        on_axis = (sp.Ge(imaginary, 0, evaluate=False),)
+        if real.is_zero is True:
+            if imaginary.is_nonnegative is True:
+                return sp.true
+            if imaginary.is_negative is True:
+                return sp.false
+            alternatives = [on_axis]
+        else:
+            alternatives = [
+                (sp.Gt(real, 0, evaluate=False),),
+                (sp.Eq(real, 0, evaluate=False), *on_axis),
+            ]
     else:
-        alternatives = [
-            (sp.Gt(real, 0, evaluate=False),),
-            (sp.Eq(real, 0, evaluate=False), sp.Ge(imaginary, 0, evaluate=False)),
-        ]
+        slope = sp.tan(sp.pi / order)
+        at_zero = (sp.Eq(imaginary, 0, evaluate=False),)
+        if real.is_zero is True:
+            alternatives = [at_zero]
+        else:
+            alternatives = [
+                (
+                    sp.Gt(real, 0, evaluate=False),
+                    sp.Gt(sp.expand(imaginary + slope * real), 0, evaluate=False),
+                    sp.Le(sp.expand(imaginary - slope * real), 0, evaluate=False),
+                ),
+                (sp.Eq(real, 0, evaluate=False), *at_zero),
+            ]
     written = sp.Or(*(sp.And(*together) for together in alternatives))
     parameters = side.free_symbols
     if len(parameters) != 1:

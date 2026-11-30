@@ -2879,3 +2879,30 @@ def test_a_complex_side_in_several_parameters_is_guarded_by_its_parts():
         "a*(2*y^2 - 8*y + a^2 + 16)/(y^2 - 8*y + a^2 + 16) = 0, "
         "((1 - #i)*y - 4 + #i*a)*((1 - #i)*y + a + 4*#i)/(2*(y - 4 + #i*a)))"
     ]
+
+
+def test_a_higher_root_is_solved_where_the_side_is_principal():
+    # `P^(1/n) = Q` holds where `P = Q^n` and `Q` is zero or has its argument in
+    # `(-pi/n, pi/n]`. A real side is there where it isn't negative: the principal
+    # cube root of -8 is `1 + SQRT(3)*#i`, not -2.
+    assert sol("x^(1/3) = a", ("x",)) == ["x = IF(a >= 0, a^3)"]
+    assert sol("x^(1/3) = -2", ("x",)) == []
+    assert sol("x^(1/3) + y = a", ("x",)) == ["x = IF(a - y >= 0, -(y - a)^3)"]
+    # A complex side is there in a sector, open below and closed above.
+    assert sol("x^(1/3) = 1 + #i*y", ("x",)) == [
+        "x = IF(-SQRT(3) < y <= SQRT(3), -#i*(y - #i)^3)"
+    ]
+    assert sol("x^(1/4) = y + #i", ("x",)) == ["x = IF(y >= 1, (y + #i)^4)"]
+    assert sol("x^(1/3) = -1 + #i*y", ("x",)) == []
+    assert sol("x^(1/3) = #i*y", ("x",)) == ["x = IF(y = 0, 0)"]
+
+
+@pytest.mark.parametrize("branch", [Branch.REAL, Branch.ANY])
+def test_a_higher_root_off_the_principal_branch_is_not_held_to_its_range(branch):
+    # Real takes the cube root of `a^3` as `a` for a negative `a` too, and Any takes a
+    # power of a power as one power.
+    context = Context(branch=branch)
+    assert sol("x^(1/3) = a", ("x",), context) == ["x = a^3"]
+    assert sol("x^(1/3) + y = a", ("x",), context) == ["x = (a - y)^3"]
+    # A square root is the principal one on every branch.
+    assert sol("SQRT(x) = a", ("x",), context) == ["x = IF(a >= 0, a^2)"]
