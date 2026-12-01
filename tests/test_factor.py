@@ -20,6 +20,7 @@ from simplifying import simp
 from rederive.engine import factoring, reach
 from rederive.engine.computing import Amount, Context, Definition, factor, simplify
 from rederive.engine.context import Precision
+from rederive.engine.matrix_factoring import MATRIX_AMOUNTS
 from rederive.model.session import Session
 from rederive.syntax import FunctionDeclaration, ParseState, parse_expression
 
@@ -212,8 +213,8 @@ def test_a_number_is_its_prime_decomposition(text, expected):
 
 def test_the_amount_does_not_reach_a_number():
     """Which is why the original doesn't ask for an amount when the expression is a
-    number."""
-    for amount in Amount:
+    number. The matrix amounts, which the original lacks, factor no number."""
+    for amount in set(Amount) - set(MATRIX_AMOUNTS):
         assert fact("1234567890", amount) == "2*3^2*5*3607*3803"
 
 
@@ -654,7 +655,38 @@ def test_the_factor_command_factors_a_matrix():
         "[[5/13, -12/13], [12/13, 5/13]] . [[13, 41/13], [0, 3/13]]"
     )
     assert fact("[[1, 2], [2, 4]]", Amount.TURING).startswith("[[0, 1], [1, 0]] . ")
-    assert fact("x^2 - 1", Amount.TURING) == "(x + 1)*(x - 1)"
+
+
+def test_the_factor_command_factors_what_simplifies_to_a_matrix():
+    named = Context(assignments={"a": parse("[[5, 1], [12, 3]]")})
+    expected = "[[5/13, -12/13], [12/13, 5/13]] . [[13, 41/13], [0, 3/13]]"
+    assert fact("a", Amount.SCHMIDT, context=named) == expected
+    assert fact("[[1, 0], [0, 1]] . a", Amount.SCHMIDT, context=named) == expected
+
+
+@pytest.mark.parametrize(
+    "text, amount, reason",
+    [
+        ("x^2 - 1", Amount.TURING, "The Turing factorization is only for a matrix"),
+        ("[1, 2, 3]", Amount.SCHMIDT, "The Schmidt factorization is only for a matrix"),
+        # The zero matrix has no Gram-Schmidt factors.
+        (
+            "[[0, 0], [0, 0]]",
+            Amount.SCHMIDT,
+            "No Schmidt factorization of this matrix was found",
+        ),
+    ],
+)
+def test_a_matrix_amount_says_why_it_factored_nothing(text, amount, reason):
+    answer = factor(parse(text), Context(), amount)
+    assert answer.unfactored == reason
+    # Nothing is factored the way another amount would.
+    assert answer.text == text
+
+
+def test_an_amount_that_factors_says_nothing():
+    assert factor(parse("x^2 - 1"), Context()).unfactored is None
+    assert factor(parse("[[5, 1], [12, 3]]"), Context(), Amount.TURING).unfactored is None
 
 
 def test_a_large_number_with_only_small_prime_factors_factors_at_once():

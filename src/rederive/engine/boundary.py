@@ -58,6 +58,10 @@ class Result:
     looked for yet; the command then ended there, and the rest of the answer means
     nothing (see `FileNeeded`). `random` is the state of the random generator after the
     command's draws, None if it drew nothing (see `Context.random_state`).
+
+    `unfactored` is why Factor, asked for a matrix amount, made no product of matrices,
+    as the message for the user; the command then did nothing, and the rest of the
+    answer is the expression simplified.
     """
 
     node: Node
@@ -68,6 +72,7 @@ class Result:
     written: str | None = None
     needs: str | None = None
     random: int | None = None
+    unfactored: str | None = None
 
     @property
     def exact(self) -> Node:

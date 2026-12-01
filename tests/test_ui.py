@@ -540,25 +540,43 @@ async def test_a_matrix_amount_is_offered_but_refused_for_what_is_no_matrix(app)
         assert band(app) == [FACTOR_AMOUNTS]
         count = len(entries(app))
         await pilot.press("u")
-        assert message(app) == "tUring factors only a matrix written out as rows"
-        # The menu stays up for another choice.
+        assert message(app) == "The Turing factorization is only for a matrix"
+        # The menu is up for another choice, highlighted as it was.
         assert len(entries(app)) == count
         assert band(app) == [FACTOR_AMOUNTS]
-        await pilot.press("r")
+        assert highlighted_menu_option(app) == "Rational"
+        await pilot.press("enter")
         assert entries(app)[-1] == "(x + 2)*(x - 2)"
+        assert highlighted_menu_option(app) == "Author"
 
 
-async def test_the_amount_menu_does_not_open_on_an_amount_it_would_refuse(app):
+async def test_a_matrix_amount_factors_what_simplifies_to_a_matrix(app):
+    async with app.run_test() as pilot:
+        authored(app, "a := [[5, 1], [12, 3]]")
+        authored(app, "a")
+        await pilot.press("f", "enter", "h")
+        assert entries(app)[-1] == (
+            "[[5/13, -12/13], [12/13, 5/13]] . [[13, 41/13], [0, 3/13]]"
+        )
+        authored(app, "[[1, 0], [0, 1]] . a")
+        await pilot.press("f", "enter", "h")
+        assert entries(app)[-1] == (
+            "[[5/13, -12/13], [12/13, 5/13]] . [[13, 41/13], [0, 3/13]]"
+        )
+
+
+async def test_the_amount_menu_opens_on_a_matrix_amount_chosen_last(app):
     async with app.run_test() as pilot:
         authored(app, "[[5, 1], [12, 3]]")
         await pilot.press("f", "enter", "h")
-        authored(app, "[[1, 2], [3, 4]]")
-        await pilot.press("f", "enter")
-        assert highlighted_menu_option(app) == "scHmidt"
-        await pilot.press("escape")
         authored(app, "x^2 - 4")
         await pilot.press("f", "enter")
-        assert highlighted_menu_option(app) == "Rational"
+        assert highlighted_menu_option(app) == "scHmidt"
+        await pilot.press("enter")
+        assert message(app) == "The Schmidt factorization is only for a matrix"
+        assert highlighted_menu_option(app) == "scHmidt"
+        await pilot.press("escape")
+        assert highlighted_menu_option(app) == "Author"
 
 
 async def test_the_amount_menu_opens_on_what_was_chosen_last(app):

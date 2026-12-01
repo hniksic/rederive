@@ -79,7 +79,6 @@ __all__ = [
     "main_order",
     "replace",
     "reporting",
-    "written_as_matrix",
     "written_as_ratio",
 ]
 
@@ -157,18 +156,6 @@ def decomposes(node: Node) -> bool:
     if node.kind is Kind.BINOP and node.value == "/":
         return all(decomposes(child) for child in node.children)
     return False
-
-
-def written_as_matrix(node: Node) -> bool:
-    """Whether `node` is written as a matrix, a vector of rows of one nonzero length,
-    which Factor's matrix amounts are for. Like `decomposes` the test is on how the
-    expression is written."""
-    if node.kind is not Kind.VECTOR or not node.children:
-        return False
-    rows = node.children
-    return all(row.kind is Kind.VECTOR for row in rows) and (
-        len({len(row.children) for row in rows}) == 1 and bool(rows[0].children)
-    )
 
 
 def written_as_ratio(node: Node) -> bool:

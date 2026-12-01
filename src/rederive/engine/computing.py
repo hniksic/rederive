@@ -47,7 +47,6 @@ from rederive.engine.client import (
     main_order,
     replace,
     reporting,
-    written_as_matrix,
     written_as_ratio,
 )
 from rederive.engine.evaluate import evaluated
@@ -106,6 +105,5 @@ __all__ = [
     "solve",
     "solved",
     "to_sympy",
-    "written_as_matrix",
     "written_as_ratio",
 ]

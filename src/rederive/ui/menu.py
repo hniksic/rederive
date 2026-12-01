@@ -149,8 +149,8 @@ MNEMONICS = ALGEBRA.mnemonics
 
 #: How much factoring Factor does. The first five are in increasing order: each does
 #: everything the previous one does, and takes longer. `raDical` uses `D` because `R` is
-#: Rational. The last two (`MATRIX_AMOUNTS`) are always offered, so that they can be
-#: found, and refused for anything but a matrix.
+#: Rational. The last two (`MATRIX_AMOUNTS`) are offered whatever the expression, so
+#: that they can be found; the command says so if it finds no matrix to factor.
 AMOUNT = Menu(
     "FACTOR: Amount:",
     ("Trivial", "Squarefree", "Rational", "raDical", "Complex", "tUring", "scHmidt"),

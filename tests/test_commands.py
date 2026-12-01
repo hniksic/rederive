@@ -10,7 +10,7 @@ import pytest
 from rederive.display import render
 from rederive.engine.client import Amount
 from rederive.model import building
-from rederive.model.session import Session
+from rederive.model.session import Session, Unfactored
 from rederive.syntax import DeriveSyntaxError
 
 
@@ -467,6 +467,20 @@ async def test_a_line_that_does_not_parse_factors_nothing(session):
     with pytest.raises(DeriveSyntaxError):
         await session.factor("x +")
     assert texts(session) == ["x"]
+
+
+async def test_a_matrix_amount_that_factors_nothing_is_refused(session):
+    session.author("x^2 - 4")
+    with pytest.raises(Unfactored, match="The Turing factorization is only for a matrix"):
+        await session.factor("#1", Amount.TURING)
+    assert texts(session) == ["x^2 - 4"]
+
+
+async def test_a_matrix_amount_factors_a_name_assigned_a_matrix(session):
+    session.author("a := [[5, 1], [12, 3]]")
+    assert (await session.factor("a", Amount.SCHMIDT)).text == (
+        "[[5/13, -12/13], [12/13, 5/13]] . [[13, 41/13], [0, 3/13]]"
+    )
 
 
 async def test_an_assignment_reaches_the_factoring(session):

@@ -148,7 +148,7 @@ from rederive.model import help as helps
 from rederive.model import session as sessions
 from rederive.model.expr import Node
 from rederive.model.plotting import Unplottable, classify, learned, preferences
-from rederive.model.session import LoadReport, Session
+from rederive.model.session import LoadReport, Session, Unfactored
 from rederive.model.settings import (
     PLOT_PREFERENCES,
     ChoiceField,
@@ -350,8 +350,6 @@ ENTER_TO_DERIVE = "Enter expression"
 #: Asked by Quit and the two Clear commands that discard expressions.
 ABANDON_PROMPT = "Abandon expressions (Y/N)?"
 DEFAULTS_PROMPT = "Restore factory defaults (Y/N)?"
-#: Said when Factor is asked for a matrix amount on something not written as a matrix.
-MATRIX_AMOUNT_REFUSED = "{amount} factors only a matrix written out as rows"
 AUTHOR_PROMPT = " AUTHOR expression: "
 SIMPLIFY_PROMPT = " SIMPLIFY expression: "
 APPROX_PROMPT = " APPROX expression: "
@@ -3018,18 +3016,11 @@ class RederiveApp(App[None]):
             self._answer()
 
     def _ask_amount(self) -> None:
-        """Hide the prompt band and push the amount menu.
-
-        The menu opens on the last choice, except that a matrix amount is not offered
-        first for an expression it would be refused for.
-        """
+        """Hide the prompt band and push the amount menu, which opens on the last
+        choice."""
         pending = self.asking
         assert pending is not None
         cursor = self.amounts[pending.command.amounts]
-        if cursor.word in menus.MATRIX_AMOUNTS and not self.session.written_as_matrix(
-            pending.request
-        ):
-            cursor.index = cursor.menu.words.index("Rational")
         self._hide_prompt()
         self.mode = MODE_MENU
         self.stack.append(cursor)
@@ -3039,25 +3030,22 @@ class RederiveApp(App[None]):
     def _chose_amount(self, index: int) -> None:
         """Choosing the amount, the last question, runs the command.
 
-        A matrix amount is refused for an expression not written as a matrix, leaving
-        the menu up for another choice.
+        Any amount is tried on any expression: what a matrix amount can factor is for
+        the engine to say, once the expression is simplified.
         """
         pending = self.asking
         assert pending is not None
         cursor = self.amounts[pending.command.amounts]
-        word = cursor.menu.words[index]
-        if word in menus.MATRIX_AMOUNTS and not self.session.written_as_matrix(
-            pending.request
-        ):
-            self._beep()
-            self._set_message(MATRIX_AMOUNT_REFUSED.format(amount=word))
-            return
-        cursor.index = index
+        highlighted, cursor.index = cursor.index, index
         self.stack.pop()
-        self._answer(word)
+        self._answer(cursor.word, highlighted)
 
-    def _answer(self, amount: str | None = None) -> None:
-        """Run the command and report how long it took."""
+    def _answer(self, amount: str | None = None, highlighted: int = 0) -> None:
+        """Run the command and report how long it took.
+
+        `highlighted` is where the amount menu's highlight was before `amount` was
+        chosen from it.
+        """
         pending = self.asking
         assert pending is not None
         self.asking = None
@@ -3070,8 +3058,23 @@ class RederiveApp(App[None]):
                 Amount(amount or "Rational"),
                 pending.chosen,
             ),
-            self._appended,
+            partial(self._tried, pending, highlighted),
         )
+
+    def _tried(self, pending: Asking, highlighted: int, outcome: Outcome) -> None:
+        """Report the answer, or ask for another amount if this one was refused.
+
+        A matrix amount that found nothing to factor says so over the amount menu, put
+        back as it was before the choice.
+        """
+        if not isinstance(outcome.error, Unfactored):
+            self._appended(outcome)
+            return
+        self._beep()
+        self.asking = pending
+        self.amounts[pending.command.amounts].index = highlighted
+        self._ask_amount()
+        self._set_message(str(outcome.error))
 
     def _appended(self, outcome: Outcome) -> None:
         """Report the answer, or the reason there is none.

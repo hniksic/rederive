@@ -19,6 +19,7 @@ from screen import entries
 from rederive.engine.remote import EngineAborted, EngineStepLimit, RemoteEngine
 from rederive.model.session import Session
 from rederive.syntax import write_expression
+from rederive.ui import menu as menus
 from rederive.ui.app import MODE_CALCULUS_VARIABLE, MODE_MENU, RederiveApp
 
 #: The worksheet: `>` lines are entered, the others simplified to the answer given. The
@@ -197,6 +198,17 @@ async def settled(pilot, app, count, patience=60.0):
     raise AssertionError(f"still {entries(app)}")
 
 
+async def said(pilot, app, message, patience=60.0):
+    """Wait until the message line says `message`, as it does once the worker has
+    answered."""
+    for _ in range(int(patience / 0.05)):
+        if app.message == message and app.computing is None:
+            await pilot.pause()
+            return
+        await pilot.pause(0.05)
+    raise AssertionError(f"still saying {app.message!r}")
+
+
 async def asked(pilot, app, mode, patience=60.0):
     """Wait until the app asks the question `mode` stands for, which a command may need
     the worker's answer to reach.
@@ -264,6 +276,15 @@ async def test_the_app_runs_a_loaded_worksheet_and_the_new_commands_through_the_
         app.place_windows()
         await pilot.press("s", "enter")
         assert (await settled(pilot, app, 13))[-1] == "w"
+        # Factor with a matrix amount on what is no matrix: the worker's answer is a
+        # refusal, which leaves the amount menu up and appends nothing.
+        await pilot.press("f", "enter")
+        await asked(pilot, app, MODE_MENU)
+        await pilot.press("u")
+        await said(pilot, app, "The Turing factorization is only for a matrix")
+        assert app.top.menu is menus.AMOUNT
+        assert len(entries(app)) == 13
+        await pilot.press("escape")
         # Options Defaults.
         session.author("Precision := Approximate")
         await pilot.press("o", "d", "y")

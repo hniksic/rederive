@@ -141,6 +141,11 @@ Rename = Callable[[int], int | None]
 Command = Callable[[Node, "engine.Context", ParseState], Awaitable["engine.Result"]]
 
 
+class Unfactored(Exception):
+    """Factor was asked for a matrix amount and made no product of matrices; the message
+    says why. Nothing was appended, and nothing the command's programs did was done."""
+
+
 class Runner(Protocol):
     """The engine calls that can be expensive.
 
@@ -993,6 +998,9 @@ class Session:
 
         `amount` is how far to factor and `variables` lists the factorization variables in
         the order chosen; otherwise it behaves exactly like Simplify.
+
+        Raises `Unfactored` and appends nothing if `amount` is a matrix amount and the
+        expression has no such factorization.
         """
 
         def run(
@@ -1301,14 +1309,6 @@ class Session:
         """
         return engine.decomposes(self.target(request))
 
-    def written_as_matrix(self, request: str) -> bool:
-        """Whether what `request` names is written as a matrix, which Factor can also
-        factor into a product of matrices.
-
-        Raises `DeriveSyntaxError` when `request` does not parse.
-        """
-        return engine.written_as_matrix(self.target(request))
-
     def written_as_ratio(self, request: str) -> bool:
         """Whether what `request` names is a quotient, which Expand asks about.
 
@@ -1421,6 +1421,9 @@ class Session:
         or is aborted keeps those it showed before, as the output the user watched. The
         notice is what a `LOAD` could not find or take, else the last text a `WRITE`
         wrote.
+
+        Raises `Unfactored` for a Factor that did nothing (see `Result.unfactored`):
+        like a command that fails, it keeps what it showed and nothing else.
         """
         self.notice = None
         loads: dict[str, bool] = {}
@@ -1450,6 +1453,10 @@ class Session:
             raise
         finally:
             self._listen(listening)
+        if result.unfactored is not None:
+            for text in result.displayed:
+                self._kept(text, AUTHORED)
+            raise Unfactored(result.unfactored)
         self._perform(result)
         if result.random is not None:
             self.random = result.random

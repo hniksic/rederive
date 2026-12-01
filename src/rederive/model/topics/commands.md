@@ -27,9 +27,8 @@ A command works on the highlighted expression unless another is named.
 
 Factor asks how far to go: Trivial, Squarefree, Rational, raDical or Complex, each doing
 what the one before it does and more. Its two other amounts, tUring and scHmidt, are for
-an expression written as a matrix, and write it as a
-[product of matrices](help:functions/vectors-and-matrices). When Precision is
-Approximate, soLve asks for the interval to search.
+a matrix, and write it as a [product of matrices](help:functions/vectors-and-matrices).
+When Precision is Approximate, soLve asks for the interval to search.
 
 ## Declaring
 

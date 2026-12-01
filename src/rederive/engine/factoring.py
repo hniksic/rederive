@@ -43,7 +43,6 @@ import sympy as sp
 from sympy.core.mul import _keep_coeff
 
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
-from rederive.engine.matrix_factoring import MATRIX_AMOUNTS, matrix_product
 from rederive.engine.reach import expands_within_reach
 from rederive.engine.shape import attempt as _attempt
 from rederive.engine.shape import distributed
@@ -87,19 +86,11 @@ def factored_expression(
     is `10*[1, 10, 100]` (see `vector_content`); Trivial pulls out no sum. A vector
     without content is factored element by element.
 
-    The matrix amounts write a matrix as a product of matrices (see
-    `matrix_factoring`); anything else they factor as Rational does.
+    `amount` is one that factors an expression; the matrix amounts are the Factor
+    command's and the `FACTOR` function's to apply (see `matrix_factoring`).
 
     Never raises on output of the conversion layer; a failed rewrite is skipped.
     """
-    if amount in MATRIX_AMOUNTS:
-        try:
-            product = matrix_product(expression, amount, finish)
-        except Exception:
-            product = None
-        if product is not None:
-            return product
-        amount = DEFAULT_AMOUNT
     if content and isinstance(expression, Vector):
         whole = amount is not Amount.TRIVIAL
         pulled = _attempt(expression, lambda vector: vector_content(vector, whole))
