@@ -571,6 +571,45 @@ def test_a_product_of_conjugates_over_a_root_is_multiplied_out(text, expected):
     assert simp(text) == expected
 
 
+#: A sum times roots is multiplied out where the roots outside join those inside, so
+#: that the product has fewer roots, and the result is shorter.
+ROOT_PRODUCTS = [
+    ("x^(1/3)*(1 - x^(2/3))", "x^(1/3) - x"),
+    ("(r^2 - (r*y)^(4/3))*(r*y)^(2/3)/r^2", "(r*y)^(2/3) - y^2"),
+    # DUG newsletter 60, ROSETTE.DFW: the deltoid's `x = t*(r^2 - t^2)/r^2` at
+    # `t = (y^2*r^2/x)^(1/3)`. Derive 6 gives `SIGN(x^(2/3))*ABS(r*y)^(2/3)/x^(1/3) -
+    # y^2/x`.
+    (
+        "SUBST(t*(r^2 - t^2)/r^2, t, (y^2*r^2/x)^(1/3))",
+        "ABS(r)^(2/3)*(1/x)^(1/3)*ABS(y)^(2/3) - y^2/x",
+    ),
+    # No root joins another.
+    ("SQRT(x)*(y + 1)", "SQRT(x)*(y + 1)"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), ROOT_PRODUCTS, ids=str)
+def test_roots_outside_a_sum_join_its_own_where_that_is_shorter(text, expected):
+    assert simp(text) == expected
+
+
+#: Terms over one root, with other factors below, go over a common denominator where
+#: the radicand then divides the numerator and the sum shortens.
+SHARED_ROOTS = [
+    # DUG newsletter 60, ROSETTE2.DFW: a solution of `ladder = perp1`, which Derive 6
+    # gives as `t*SQRT(r^2 - t^2)/r^2`.
+    ("t/SQRT(r^2 - t^2) - t^3/(r^2*SQRT(r^2 - t^2))", "t*SQRT(r^2 - t^2)/r^2"),
+    ("x/(a*SQRT(x - 1)) - 1/(a*SQRT(x - 1))", "SQRT(x - 1)/a"),
+    # Over one denominator the radicand doesn't divide out, and the sum is no shorter.
+    ("t/SQRT(u) - t^3/(r^2*SQRT(u))", "t/SQRT(u) - t^3/(r^2*SQRT(u))"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), SHARED_ROOTS, ids=str)
+def test_terms_over_one_root_combine_where_the_radicand_divides_out(text, expected):
+    assert simp(text) == expected
+
+
 #: Exponentials of fractional multiples of one exponent are powers of one exponential,
 #: and the quotient cancels in it; so does a power of a perfect-power base.
 OVER_EXPONENTIALS = [

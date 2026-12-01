@@ -4462,6 +4462,41 @@ def _conjugate_products(expression: sp.Basic) -> sp.Basic:
     return expression.replace(lambda e: isinstance(e, sp.Mul), paired)
 
 
+def _root_products(expression: sp.Basic) -> sp.Basic:
+    """A product of one sum and roots multiplied out where that leaves fewer roots and is
+    shorter.
+
+    `x^(1/3)*(1 - x^(2/3))` is `x^(1/3) - x`: the root outside joins a root of the same
+    base inside into a power the normal form, keeping a product as it is, doesn't form.
+    Substituting `t = (r^2*y^2/x)^(1/3)` into `t*(r^2 - t^2)/r^2` gives such a product,
+    whose terms are `t` and `-y^2/x`. Multiplying out is ring arithmetic, and `u^a*u^b`
+    is `u^(a + b)` for principal powers of one base, so this holds wherever the product
+    is defined. A product with two sums is left to `_conjugate_products`, and one whose
+    roots don't join stays factored: `SQRT(x)*(y + 1)`.
+    """
+
+    def multiplied(product: sp.Mul) -> sp.Basic:
+        sums = [factor for factor in product.args if factor.is_Add]
+        if len(sums) != 1 or not _radicals(sums[0]):
+            return product
+        (total,) = sums
+        rest = [factor for factor in product.args if factor is not total]
+        if not _radicals(sp.Mul(*rest)):
+            return product
+        written = sp.Add(*(sp.Mul(term, *rest) for term in total.args))
+        if len(_radicals(written)) >= len(_radicals(product)) or sp.count_ops(
+            written
+        ) >= sp.count_ops(product):
+            return product
+        return written
+
+    if not isinstance(expression, sp.Expr) or not _radicals(expression):
+        return expression
+    if sp.count_ops(expression) > _OVER_ROOTS_SIZE:
+        return expression
+    return expression.replace(lambda e: isinstance(e, sp.Mul), multiplied)
+
+
 def _over_surds(expression: sp.Basic) -> sp.Basic:
     """A quotient cancelled over the field its numeric roots span.
 
@@ -8958,6 +8993,9 @@ _IDENTITIES = (
           "COS(pi/9)*COS(2*pi/9)*COS(4*pi/9) is 1/8: values of rational angles"),
     _Rule("conjugate products", _conjugate_products, _gated,
           "(SQRT(a) + 1)*(SQRT(a) - 1) is a - 1: conjugates over a root multiplied out"),
+    _Rule("root products", _root_products, _gated,
+          "x^(1/3)*(1 - x^(2/3)) is x^(1/3) - x: roots outside a sum joined with its "
+          "own"),
     _Rule("over roots", _over_roots, _gated,
           "a quotient in x and SQRT(y) cancels: (x*SQRT(y) + y)/(x + SQRT(y)) is SQRT(y)"),
     _Rule("over conjugates", _over_conjugates, _gated,

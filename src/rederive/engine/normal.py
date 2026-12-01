@@ -1012,6 +1012,7 @@ def _over_one_denominator(total: sp.Basic) -> sp.Basic:
     if not total.is_Add:
         return total
     bases = set()
+    roots: set[sp.Basic] | None = None
     for term in total.args:
         if not isinstance(term, sp.Expr):
             return total
@@ -1019,12 +1020,44 @@ def _over_one_denominator(total: sp.Basic) -> sp.Basic:
         if denominator == 1:
             return total
         bases.add(denominator.as_base_exp()[0])
-    if len(bases) != 1:
+        found = {
+            base
+            for base, exponent in (
+                factor.as_base_exp() for factor in sp.Mul.make_args(denominator)
+            )
+            if exponent.is_Rational and not exponent.is_Integer and base.free_symbols
+        }
+        roots = found if roots is None else roots & found
+    if len(bases) != 1 and not roots:
         return total
     combined = _attempt(total, sp.together)
+    if combined is not None and roots:
+        combined = _attempt(combined, lambda found: _radicands_divided(found, roots))
     if combined is None or sp.count_ops(combined) >= sp.count_ops(total):
         return total
     return combined
+
+
+def _radicands_divided(quotient: sp.Expr, radicands: set[sp.Basic]) -> sp.Expr:
+    """`quotient` with each of `radicands` divided out of its numerator as often as it
+    divides, each time raising the radicand's power below by one.
+
+    `t*(r^2 - t^2)/(r^2*SQRT(r^2 - t^2))` is `t*SQRT(r^2 - t^2)/r^2`. For an integer
+    `k`, `u^k*u^e` is `u^(k + e)` for every `u` and principal power `u^e`, so this holds
+    wherever the quotient is defined.
+    """
+    numerator, denominator = sp.fraction(quotient)
+    for radicand in radicands:
+        for _ in range(_DIVISIONS):
+            divided = sp.cancel(numerator / radicand)
+            if sp.fraction(divided)[1].free_symbols:
+                break
+            numerator, denominator = divided, denominator / radicand
+    return numerator / denominator
+
+
+#: The most times `_radicands_divided` divides a radicand out of a numerator.
+_DIVISIONS = 4
 
 
 # -- freezing what is free of the generator --------------------------------------
