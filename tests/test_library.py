@@ -263,9 +263,10 @@ async def test_a_loaded_file_s_helper_is_defined_and_the_library_s_others_stay(
         "CHEBYSHEV_T_LIST(n,x):=RECURRENCE('(2*x*v_ SUB 1-v_ SUB 2),v_,[x,1],n)",
     )
     assert not session.load_utility(tmp_path / "r.mth")
-    # The held recurrence stays held at each pass of the iteration.
+    # The quoted recurrence is evaluated at each pass of the iteration, from the last
+    # iterate, giving the polynomials the library's CHEBYCHEV_T_LIST gives.
     assert await simplified(session, "CHEBYSHEV_T_LIST(4, x)") == (
-        "[1, x, 2*x*v_ SUB 1 - v_ SUB 2, 2*x*v_ SUB 1 - v_ SUB 2]"
+        "[1, x, 2*x^2 - 1, 4*x^3 - 3*x]"
     )
     assert await simplified(session, "CHEBYSHEV_T_SERIES(x^3, x, -1, 1, 1, 3)") == "3*x/4"
 

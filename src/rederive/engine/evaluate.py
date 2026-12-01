@@ -340,6 +340,11 @@ class Environment:
     `defining` means a definition is being shown, so the calls its body enters perform
     no assignment. `in_call` means a call of a defined function is running, which stands
     if its program can't decide which way to go (see `_Evaluator._conditional`).
+
+    `binding` means this is the body of a binding call (a sum, a generated vector, an
+    iteration), in the activation that made the call: a parameter supplied with a
+    quoted expression is that expression there, evaluated where the body is, at each
+    value of the variable (see `_Evaluator._quoted_argument`).
     """
 
     context: Context
@@ -367,6 +372,7 @@ class Environment:
     )
     top: Node | None = field(default=None, compare=False)
     in_call: bool = False
+    binding: bool = False
 
     def decides(self, test: sp.Basic) -> bool | None:
         """Whether `test` holds, or None if undecided (including if deciding raises)."""
@@ -971,6 +977,13 @@ class _Evaluator(Converter):
                     return _over(sympy_of(cell.raw), env.written)
                 unset = True
         value = None if unset else env.bindings.get(name)
+        if (
+            env.binding
+            and isinstance(value, HeldBase)
+            and not env.writing
+            and not env.defining
+        ):
+            return self._quoted_argument(value)
         if value is not None:
             argument = env.supplied.get(name)
             if argument is not None and argument.value is value:
@@ -1239,6 +1252,37 @@ class _Evaluator(Converter):
 
         return value_of
 
+    def _quoted_argument(self, value: HeldBase) -> sp.Basic:
+        """The value of a parameter supplied with the quoted expression `value`, read in
+        the body of a binding call.
+
+        A quoted argument is not evaluated before being passed, and a binding call
+        evaluates its body at each value of its variable, so the expression is
+        evaluated there, at each pass, with the values the binding calls around it give
+        their variables. With `repeat(n, c) := last(VECTOR(c, i, 1, n))`, `repeat(4,
+        'Block(fd(2), lt(90)))` runs the block four times, as the turtle of DNL #38
+        does, whose plot of it is a square; with RECURRENCE called with
+        `'(2*x*v_ SUB 1 - v_ SUB 2)` over `v_`, each iterate is computed from the last.
+
+        The locals in scope where the quote was made are filled in already, so the
+        names left in it are read as at top level, but for the variables of binding
+        calls: the parameters and locals of the activation reading it don't capture
+        them.
+        """
+        env = replace(
+            self.env,
+            bindings={},
+            supplied={},
+            frame=Frame() if self.env.running else None,
+            parameters=frozenset(),
+            binding=False,
+        )
+        evaluator = self.within(env)
+        tree = type(value).node
+        if env.frame is not None:
+            return _value_of(_unit(evaluator, tree))
+        return _value_of(evaluator.convert(tree))
+
     def released_held(self, value: sp.Basic) -> sp.Basic:
         """`value` with each held value in it evaluated as an expression at top level:
         its locals were filled in when it was made, and the globals in it are read now.
@@ -1255,6 +1299,7 @@ class _Evaluator(Converter):
             written={},
             defining=False,
             writing=False,
+            binding=False,
         )
         evaluator = self.within(env)
         found = {}
@@ -2435,6 +2480,7 @@ class _Evaluator(Converter):
                 names[index] for index in left_out if index < len(names)
             ),
             depth=self.env.depth + 1,
+            binding=False,
         )
         evaluator = _Evaluator(inner)
         for index, parameter in enumerate(names):
@@ -2804,6 +2850,7 @@ class _Evaluator(Converter):
             bound=self.env.bound | names,
             computing=computing,
             written=_unwritten(self.env.written, names),
+            binding=True,
         )
 
     def _taken_by(
@@ -6332,7 +6379,9 @@ _HOLDING = frozenset(
 )
 
 #: Binding built-ins that compute with their body's value, which releases a held value
-#: in it; the others (`VECTOR`, `SUM`, ...) keep it held at each value of the variable.
+#: in it; the others (`VECTOR`, `SUM`, ...) keep a held value the body makes held at
+#: each value of the variable. A parameter supplied with a quoted expression is that
+#: expression evaluated, in the body of any of them (see `_Evaluator._quoted_argument`).
 _COMPUTING_BINDERS = frozenset(
     "DIF INT LIM TAYLOR ROOT_OF ROOT_SUM SUBST_DIFF".split()
 )

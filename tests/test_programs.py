@@ -1992,7 +1992,11 @@ async def test_the_euclidean_algorithm_as_a_table_of_equations():
 
 
 async def test_turtle_graphics_with_a_held_block():
+    """A quoted block passed to `repeat` runs at each pass of its `VECTOR`, as in the
+    turtle of DNL #38 (38/LOGODFW6.DFW), whose plots show a square, three triangles
+    and a whole Koch star."""
     await run(
+        "> InputMode := Word",
         "> new := PROG(xcor_ := 0, ycor_ := 0, heading_ := 0, trace_ := [[0, 0]], "
         "RETURN trace_)",
         "> fd(l) := PROG(xcor_ := xcor_ + l*COS(heading_*deg), "
@@ -2007,10 +2011,28 @@ async def test_turtle_graphics_with_a_held_block():
         "koch(s/3, t - 1), rt(120), koch(s/3, t - 1), lt(60), koch(s/3, t - 1))",
         "> kochstar(s, t) := repeat(3, 'Block(koch(s, t), rt(120)))",
         ("new", "[[0, 0]]"),
-        # The held body stays held at each pass of `VECTOR`: no turtle moves.
-        ("repeat(4, 'Block(fd(2), lt(90)))", "Block(fd(2), lt(90))"),
-        ("trace_", "[[0, 0]]"),
-        ("kochstar(1, 3)", "Block(koch(1, 3), rt(120))"),
+        (
+            "repeat(4, 'Block(fd(2), lt(90)))",
+            "[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]",
+        ),
+        ("new", "[[0, 0]]"),
+        (
+            "repeat(3, 'Block(repeat(3, 'Block(fd(2), lt(120))), rt(120)))",
+            "[[0, 0], [2, 0], [1, SQRT(3)], [0, 0], [-1, -SQRT(3)], [1, -SQRT(3)], "
+            "[0, 0], [-1, SQRT(3)], [-2, 0], [0, 0]]",
+        ),
+        ("new", "[[0, 0]]"),
+        (
+            "kochstar(3, 1)",
+            "[[0, 0], [1, 0], [3/2, SQRT(3)/2], [2, 0], [3, 0], [5/2, -SQRT(3)/2], "
+            "[3, -SQRT(3)], [2, -SQRT(3)], [3/2, -3*SQRT(3)/2], [1, -SQRT(3)], "
+            "[0, -SQRT(3)], [1/2, -SQRT(3)/2], [0, 0]]",
+        ),
+        ("[xcor_, ycor_, heading_]", "[0, 0, 0]"),
+        # Outside a binding call the quoted argument is passed on unevaluated.
+        "> idq(u) := u",
+        ("idq('Block(fd(2), lt(90)))", "Block(fd(2), lt(90))"),
+        ("DIM(trace_)", "13"),
     )
 
 

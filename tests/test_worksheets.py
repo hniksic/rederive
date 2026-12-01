@@ -697,9 +697,10 @@ async def test_col_pade_a_compressed_state_with_a_program(session, tmp_path):
 async def test_col_pade_a_held_recurrence(session, tmp_path):
     state = ["CHEBYSHEV_T_LIST(n,x):=RECURRENCE('(2·x·v_↓1-v_↓2),v_,[x,1],n)"]
     assert not session.load(Sheet(state=state).write(tmp_path / "COL_PADE.dfw"))
-    # The held recurrence stays held at each pass of the iteration.
+    # The quoted recurrence is evaluated at each pass of the iteration, from the last
+    # iterate: the Chebyshev polynomials the file's series is built from.
     assert await simplified(session, "CHEBYSHEV_T_LIST(4, x)") == (
-        "[1, x, 2*x*v_ SUB 1 - v_ SUB 2, 2*x*v_ SUB 1 - v_ SUB 2]"
+        "[1, x, 2*x^2 - 1, 4*x^3 - 3*x]"
     )
 
 
