@@ -19,7 +19,7 @@ from screen import entries
 from rederive.engine.remote import EngineAborted, EngineStepLimit, RemoteEngine
 from rederive.model.session import Session
 from rederive.syntax import write_expression
-from rederive.ui.app import RederiveApp
+from rederive.ui.app import MODE_CALCULUS_VARIABLE, MODE_MENU, RederiveApp
 
 #: The worksheet: `>` lines are entered, the others simplified to the answer given. The
 #: notice is what the command left to say, if anything.
@@ -190,11 +190,27 @@ async def settled(pilot, app, count, patience=60.0):
     """Wait until the worksheet holds `count` entries: the worker answers on another
     thread, after the key that asked has been handled."""
     for _ in range(int(patience / 0.05)):
-        if len(app.session.entries) >= count:
+        if len(app.session.entries) >= count and app.computing is None:
             await pilot.pause()
             return entries(app)
         await pilot.pause(0.05)
     raise AssertionError(f"still {entries(app)}")
+
+
+async def asked(pilot, app, mode, patience=60.0):
+    """Wait until the app asks the question `mode` stands for, which a command may need
+    the worker's answer to reach.
+
+    The app discards keys while the worker computes, and the pilot's own wait between
+    keys doesn't cover the worker, so the keys that answer the question can only be
+    pressed after this.
+    """
+    for _ in range(int(patience / 0.05)):
+        if app.mode == mode:
+            await pilot.pause()
+            return
+        await pilot.pause(0.05)
+    raise AssertionError(f"still in mode {app.mode}, not {mode}")
 
 
 async def test_the_app_runs_a_loaded_worksheet_and_the_new_commands_through_the_worker(
@@ -224,7 +240,9 @@ async def test_the_app_runs_a_loaded_worksheet_and_the_new_commands_through_the_
         # Calculus tAble, then simplified.
         session.author("x^2")
         app.place_windows()
-        await pilot.press("c", "a", "enter", "enter", "5", "enter")
+        await pilot.press("c", "a", "enter")
+        await asked(pilot, app, MODE_CALCULUS_VARIABLE)
+        await pilot.press("enter", "5", "enter")
         assert (await settled(pilot, app, 7))[-1] == "TABLE(x^2, x, 1, 5)"
         await pilot.press("s", "enter")
         assert (await settled(pilot, app, 8))[-1] == (
@@ -233,7 +251,9 @@ async def test_the_app_runs_a_loaded_worksheet_and_the_new_commands_through_the_
         # Factor on a matrix, with scHmidt.
         session.author("[[5, 1], [12, 3]]")
         app.place_windows()
-        await pilot.press("f", "enter", "h")
+        await pilot.press("f", "enter")
+        await asked(pilot, app, MODE_MENU)
+        await pilot.press("h")
         assert (await settled(pilot, app, 10))[-1] == (
             "[[5/13, -12/13], [12/13, 5/13]] . [[13, 41/13], [0, 3/13]]"
         )
