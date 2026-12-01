@@ -45,6 +45,7 @@ from sympy.simplify.fu import TR1, TR2
 from rederive.engine import budget
 from rederive.engine.approximation import GUARD, simplest_rational
 from rederive.engine.context import Branch, Context, DomainKind, Precision
+from rederive.engine.enclosure import bounds
 from rederive.engine.normal import normal_form
 from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, spelling, term_order
@@ -5232,17 +5233,15 @@ def _enclosing(
     `residual` on it, its real and imaginary parts, or None if a part of it has no
     such rule.
 
-    The rules are those of `mpmath.iv`, which rounds outwards. A constant other than a
-    rational is enclosed by SymPy's 30-digit evaluation of it, widened by 10^-25 of its
-    size (`_constant_enclosure`): that evaluation's accuracy is what SymPy's error
-    tracking estimates, not a bound it proves, so an enclosure holding such a constant
-    is only as good as that estimate. A power of a negative base is complex on the
-    principal branch, `x^(1/3)` being `ABS(x)^(1/3)*#e^(#i*pi/3)` there, so `x^(2/3) -
-    2*x^(1/3) = 35` is proved to have no root below 0 by its imaginary part. Off it
-    (`principal` false) a fractional power of a base that may be negative has no rule.
-    A function of a complex value, a fractional power of a base whose values have both
-    signs and `LN` of one not positive have no rule either; they raise, and the piece
-    they are on is then not dropped.
+    The rules are those of `mpmath.iv`, which rounds outwards, and a constant is
+    enclosed by bounds that hold it (`_constant_enclosure`). A power of a negative base
+    is complex on the principal branch, `x^(1/3)` being `ABS(x)^(1/3)*#e^(#i*pi/3)`
+    there, so `x^(2/3) - 2*x^(1/3) = 35` is proved to have no root below 0 by its
+    imaginary part. Off it (`principal` false) a fractional power of a base that may be
+    negative has no rule. A function of a complex value, a fractional power of a base
+    whose values have both signs, `LN` of one not positive and a constant the bounds
+    don't cover have no rule either; they raise, and the piece they are on is then not
+    dropped.
     """
     try:
         return _enclosure(residual, variable, principal)
@@ -5301,29 +5300,19 @@ def _enclosure(expression: sp.Basic, variable: sp.Symbol, principal: bool) -> Ca
 
 
 def _constant_enclosure(constant: sp.Basic):
-    """An enclosure of a constant, real or complex: exact for a rational, otherwise
-    SymPy's 30-digit value widened by 10^-25 of its size and rounded outwards."""
-    iv = mpmath.iv
-    if constant.is_Rational:
-        return iv.mpf(int(constant.p)) / iv.mpf(int(constant.q)), None
-    value = sp.sympify(constant).evalf(30, strict=True)
-    real, imaginary = value.as_real_imag()
-    if not (real.is_Number and imaginary.is_Number):
+    """An enclosure of a constant, real or complex: bounds that hold it however its
+    digits cancel (see `enclosure.bounds`), as `mpmath.iv` intervals."""
+    found = bounds(sp.sympify(constant))
+    if found is None:
         raise _NoEnclosure("not a number")
-    with mpmath.workprec(256):
-        # A 30-digit value converts to an mpf exactly at this precision.
-        parts = [mpmath.mpf(sp.Float(part, 30)._mpf_) for part in (real, imaginary)]
-        size = max(abs(part) for part in parts)
-        if not size or not mpmath.isfinite(size):
-            raise _NoEnclosure("no size to widen by")
-        radius = size * mpmath.mpf(10) ** -25
-    # `iv` keeps the exact endpoints it is given and rounds the sum outwards.
-    widening = iv.mpf([-radius, radius])
+    real, imaginary = found
+    return _interval(real), None if imaginary is None else _interval(imaginary)
 
-    def interval(part):
-        return iv.mpf(part) + widening
 
-    return interval(parts[0]), None if imaginary == 0 else interval(parts[1])
+def _interval(ends):
+    """The `mpmath.iv` interval between two binary fractions, which it keeps exact."""
+    low, high = ends
+    return mpmath.iv.mpf([mpmath.mp.make_mpf(low), mpmath.mp.make_mpf(high)])
 
 
 def _real(values):

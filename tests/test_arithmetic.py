@@ -19,6 +19,7 @@ from fractions import Fraction
 
 import mpmath
 import pytest
+import sympy as sp
 from simplifying import parse, simp
 
 from rederive.engine.computing import Context, approx
@@ -178,6 +179,100 @@ def test_a_factorial_too_big_to_build_stays_a_factorial():
     assert simp("(-1)^(10!!)") == "1"
     # An operand too big for a float is too big to build, too.
     assert simp("(10^400)!") == f"{10**400}!"
+
+
+# -- integer parts of surds ---------------------------------------------------
+
+
+def pell(k: int) -> tuple[int, int]:
+    """The integers `a` and `b` with `(SQRT(2) - 1)^k = a + b*SQRT(2)`, which have
+    opposite signs and grow while the value shrinks to zero."""
+    a, b = 1, 0
+    for _ in range(k):
+        a, b = 2 * b - a, a - b
+    return a, b
+
+
+def surd_floor(a: int, b: int) -> int:
+    """The floor of `a + b*SQRT(2)` for integers `b /= 0`, by integer square roots."""
+    root = math.isqrt(2 * b * b)
+    return a + root if b > 0 else a - root - 1
+
+
+def surd(a: int, b: int) -> str:
+    return f"({a} + {b}*SQRT(2))"
+
+
+#: Successive remainders of the continued fraction of `SQRT(2)`, reached at these
+#: depths: their quotient is `SQRT(2) + 1`, but in floating point the 73-digit
+#: coefficients cancel to nothing, and sympy alone takes the floor at depth 190 to be
+#: 68719476735.
+DEPTHS = [190, 300]
+
+
+@pytest.mark.parametrize("depth", DEPTHS)
+def test_the_integer_part_of_a_quotient_of_cancelling_surds_is_proved(depth):
+    m, n = surd(*pell(depth)), surd(*pell(depth + 1))
+    assert simp(f"FLOOR({m}, {n})") == "2"
+    assert simp(f"CEILING({m}, {n})") == "3"
+    assert simp(f"ROUND({m}, {n})") == "2"
+    assert simp(f"FLOOR({n}, {m})") == "0"
+    assert simp(f"FLOOR(-{n}, {m})") == "-1"
+    assert simp(f"MOD({m}, {n}) - ({m} - 2*{n})") == "0"
+    assert simp(f"MOD({n}, {m}) - {n}") == "0"
+
+
+@pytest.mark.parametrize("depth", DEPTHS + [DEPTHS[0] + 1])
+def test_the_integer_part_of_a_tiny_surd_with_huge_coefficients_is_proved(depth):
+    a, b = pell(depth)
+    assert simp(f"FLOOR{surd(a, b)}") == str(surd_floor(a, b))
+    assert simp(f"CEILING{surd(a, b)}") == str(surd_floor(a, b) + 1)
+    assert simp(f"FLOOR(-{surd(a, b)})") == str(surd_floor(-a, -b))
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        # Integers written with surds, which no enclosure tells from their neighbors.
+        ("FLOOR((SQRT(2) + 1)*(SQRT(2) - 1))", 1),
+        ("CEILING((SQRT(2) + 1)*(SQRT(2) - 1))", 1),
+        ("FLOOR(-(SQRT(2) + 1)*(SQRT(2) - 1))", -1),
+        ("FLOOR(SQRT(3 + 2*SQRT(2)) - SQRT(2))", 1),
+        ("MOD(SQRT(3 + 2*SQRT(2)) - SQRT(2), 1)", 0),
+        ("FLOOR(LN(8), LN(2))", 3),
+        # Just below and just above an integer.
+        ("FLOOR((1 + SQRT(2))^40)", 2046573816377473),
+        ("CEILING((1 + SQRT(2))^40)", 2046573816377474),
+        ("FLOOR((1 - SQRT(2))^41)", -1),
+        ("FLOOR(10^40*SQRT(2) - 14142135623730950488016887242096980785696)", 0),
+        ("FLOOR(#e^(pi*SQRT(163)))", 262537412640768743),
+        ("CEILING(-#e^(pi*SQRT(163)))", -262537412640768743),
+        ("FLOOR(pi, SQRT(2))", 2),
+        ("ROUND(-7/2*SQRT(2))", -5),
+    ],
+)
+def test_an_integer_part_near_or_at_an_integer_is_proved(text, value):
+    assert simp(text) == str(value)
+
+
+@pytest.mark.parametrize("depth", [300, 1000])
+def test_the_sign_of_a_tiny_surd_with_huge_coefficients_is_proved(depth):
+    # Sympy alone finds no significant digit, and its minimal polynomial decides
+    # nothing either: the sign stays unknown.
+    m = surd(*pell(depth))
+    assert simp(f"SIGN{m}") == "1"
+    assert simp(f"SIGN(-{m})") == "-1"
+    assert simp(f"{m} > 0") == "true"
+    assert simp(f"-{m} >= 0") == "false"
+    assert simp(f"ABS{m} - {m}") == "0"
+    assert simp(f"IF({m} /= 0, 1, 2)") == "1"
+
+
+def test_an_integer_part_that_is_not_proved_stays_a_call():
+    # 1 exactly, which neither an enclosure nor expansion shows.
+    value = sp.sin(1) ** 2 + sp.cos(1) ** 2
+    assert isinstance(sp.floor(value), sp.floor)
+    assert isinstance(sp.ceiling(value), sp.ceiling)
 
 
 # -- approximation ------------------------------------------------------------

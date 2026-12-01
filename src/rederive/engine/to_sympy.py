@@ -39,12 +39,14 @@ from sympy.core import relational as sympy_relational
 from sympy.core.function import AppliedUndef, UndefinedFunction
 from sympy.core.relational import Relational
 from sympy.functions.combinatorial.numbers import stirling
+from sympy.functions.elementary import integers as sympy_integers
 from sympy.functions.elementary.piecewise import ExprCondPair
 from sympy.logic.boolalg import Boolean, BooleanAtom, BooleanFunction
 from sympy.matrices.exceptions import MatrixError
 from sympy.ntheory.factor_ import factorint, perfect_power
 
 from rederive import library
+from rederive.engine import enclosure
 from rederive.engine.approximation import (
     GUARD,
     approximated,
@@ -63,6 +65,7 @@ from rederive.engine.context import (
     Precision,
     domain_of_node,
 )
+from rederive.engine.enclosure import proved_ceiling, proved_floor, proved_sign
 from rederive.engine.fresh import forgotten
 from rederive.engine.integration import integral
 from rederive.engine.matrix_factoring import reduced_echelon
@@ -507,6 +510,9 @@ class Power(sp.Function):
         if base.is_negative:
             value = value if exponent % 2 == 0 else -value
         return sp.Float(value, precision=prec)
+
+
+enclosure.POWERS.add(Power)
 
 
 class Factorial(sp.Function):
@@ -4170,6 +4176,64 @@ def _complex_magnitude(value: sp.Basic) -> sp.Basic | None:
     if unit is not sp.I or not isinstance(real, sp.Rational):
         return None
     return approximate_root(real**2 + imaginary**2, sp.S.Half)
+
+
+def _proved_rounding(cls: type[sp.floor | sp.ceiling], arg: sp.Basic) -> sp.Basic | None:
+    """`FLOOR(u)` or `CEILING(u)` of a number `u` as the integer proved to be it (see
+    `enclosure`), the call standing where none is; sympy's own rules for the rest.
+
+    Sympy takes the integer part of a number from its floating-point value, which is
+    wrong where the digits cancel, as they do in the remainders of a continued fraction
+    of `SQRT(2)`.
+    """
+    if (
+        isinstance(arg, sp.Expr)
+        and arg.is_number
+        and not arg.is_Number
+        and not arg.has(sp.oo, -sp.oo, sp.zoo, sp.nan)
+    ):
+        return (proved_floor if cls is sp.floor else proved_ceiling)(arg)
+    original = _sympy_floor_eval if cls is sp.floor else _sympy_ceiling_eval
+    return original(cls, arg)
+
+
+def _proved_integer_part(
+    expr: sp.Expr, no: int, options: dict, return_ints: bool = False
+) -> tuple[int, int]:
+    """Sympy's `get_integer_part` for the numeric terms of a symbolic argument of
+    `floor` or `ceiling` (`no` -1 or 1), proved as `_proved_rounding` proves a number's;
+    `PrecisionExhausted` where it isn't, which leaves the terms in the call."""
+    whole = (proved_floor if no == -1 else proved_ceiling)(expr)
+    if whole is None:
+        raise sp.core.evalf.PrecisionExhausted
+    real, imaginary = whole.as_real_imag()
+    return int(real), int(imaginary)
+
+
+def _signed_number(self: sp.Expr, positive: bool) -> bool | None:
+    """Whether the number `self` is positive (`positive`) or negative, by an enclosure
+    that proves its sign (see `proved_sign`), and otherwise as sympy finds it."""
+    if self.is_number:
+        try:
+            sign = proved_sign(self)
+        except Exception:
+            sign = None
+        if sign is not None:
+            return sign == (1 if positive else -1)
+    return _sympy_positive_negative(self, positive)
+
+
+_sympy_positive_negative = sp.Expr._eval_is_extended_positive_negative
+sp.Expr._eval_is_extended_positive_negative = _signed_number
+
+
+# Sympy evaluates `floor` and `ceiling` also when `subs` or arithmetic rebuilds one, so
+# only their own `eval` sees every integer part of a number.
+_sympy_floor_eval = sp.floor.eval.__func__
+_sympy_ceiling_eval = sp.ceiling.eval.__func__
+sp.floor.eval = classmethod(_proved_rounding)
+sp.ceiling.eval = classmethod(_proved_rounding)
+sympy_integers.get_integer_part = _proved_integer_part
 
 
 def _floor(conv: Converter, args: list) -> sp.Basic:

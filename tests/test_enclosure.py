@@ -54,10 +54,28 @@ def test_a_constant_enclosure_holds_the_constant(constant):
 
 
 def test_a_constant_enclosure_is_narrow():
-    """Wide enough to hold the constant and no wider than its 30-digit value allows."""
+    """Wide enough to hold the constant, and narrow enough to tell it apart from its
+    neighbors in double precision."""
     real, imaginary = _constant_enclosure(sp.pi)
     assert imaginary is None
     assert real.b - real.a < mpmath.mpf(10) ** -15
+
+
+def test_a_constant_whose_digits_cancel_is_enclosed_apart_from_zero():
+    """`(SQRT(2) - 1)^190`, about 10^-73, written as a difference of 73-digit multiples:
+    a 30-digit evaluation of it has no correct digit, and the bounds still hold it and
+    leave zero out."""
+    a, b = 1, 0
+    for _ in range(190):
+        a, b = 2 * b - a, a - b
+    constant = a + b * sp.sqrt(2)
+    real, imaginary = _constant_enclosure(constant)
+    assert imaginary is None
+    with mpmath.workdps(200):
+        value = mpmath.mpf(sp.Float(constant.evalf(200), 200)._mpf_)
+        assert _holds(real, value)
+    assert real.a > 0
+    assert real.b < 2 * value
 
 
 def test_nsolve_proves_no_root_only_where_a_constant_allows_it():
