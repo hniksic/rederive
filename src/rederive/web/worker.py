@@ -35,8 +35,8 @@ import traceback
 from collections.abc import Callable
 from typing import Any
 
-from rederive.engine.context import reporting
-from rederive.engine.worker import BUG, MEMORY, READY, methods, reporter
+from rederive.engine.context import StepLimitExceeded, reporting
+from rederive.engine.worker import BUG, MEMORY, READY, STEPS, methods, reporter
 from rederive.plot.web import protocol as plots
 
 __all__ = ["serve"]
@@ -84,6 +84,8 @@ def _asked(table: dict[str, Callable[..., Any]], data: Any) -> None:
             _drawing({"number": number} | answer)
         else:
             _post(pickle.dumps((number, "ok", answer)))
+    except StepLimitExceeded as exceeded:
+        _post(_trouble(number, STEPS, str(exceeded)))
     except MemoryError:
         _post(_trouble(number, MEMORY))
         _close()
@@ -155,14 +157,16 @@ def _drawing(answer: dict[str, Any]) -> None:
     js.self.postMessage(to_js(answer, dict_converter=js.Object.fromEntries))
 
 
-def _trouble(number: int, kind: str) -> bytes:
-    """Build an error answer, including the traceback, and print it to the console.
+def _trouble(number: int, kind: str, message: str | None = None) -> bytes:
+    """Build an error answer, as `message` or else as the exception's own, including
+    the traceback, and print it to the console.
 
     The console copy survives when the worker dies before the answer can be sent.
     """
     text = traceback.format_exc()
     print(text, file=sys.stderr)
-    return pickle.dumps((number, "error", kind, _message(), text))
+    said = _message() if message is None else message
+    return pickle.dumps((number, "error", kind, said, text))
 
 
 def _message() -> str:

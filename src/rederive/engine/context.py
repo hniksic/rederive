@@ -463,6 +463,16 @@ class StepLimitExceeded(BaseException):
     """
 
 
+class NestingLimitExceeded(StepLimitExceeded):
+    """A command nested calls of defined functions deeper than the engine allows, as a
+    recursion that never reaches its end does.
+
+    It abandons the command as running out of steps does, and is reported the same
+    way: the answer the calls were building would hold the pending call at the bottom
+    of thousands of levels, too big to be worth working out, let alone showing.
+    """
+
+
 class PassedOverTooFar(BaseException):
     """A call that went on past an undecided test nested deeper than such a call may
     (see `Store.passed_over`): the call stands.

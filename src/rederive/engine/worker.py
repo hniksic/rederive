@@ -60,7 +60,8 @@ READY = -1
 #: The kinds of error an answer can report. A bug is an exception the engine promised
 #: not to raise, and the worker survives it. Memory is a `MemoryError`, after which the
 #: worker exits, since the heap can't be trusted after a failed allocation. Steps is a
-#: command that exceeded the step limit its context set.
+#: command that exceeded the step limit its context set, or nested calls too deeply,
+#: the message saying which.
 BUG = "bug"
 MEMORY = "memory"
 STEPS = "steps"
@@ -117,8 +118,8 @@ def _loop(connection: Connection, methods: dict[str, Callable[..., Any]]) -> Non
             with reporting(reporter(connection.send, number)):
                 answer = methods[method](*args)
             connection.send((number, "ok", answer))
-        except StepLimitExceeded:
-            _report(connection, number, STEPS)
+        except StepLimitExceeded as exceeded:
+            _report(connection, number, STEPS, str(exceeded))
         except MemoryError:
             # Report before exiting, so the parent knows how memory ran out.
             _report(connection, number, MEMORY)
@@ -153,15 +154,19 @@ def reporter(
     return report
 
 
-def _report(connection: Connection, number: int, kind: str) -> None:
-    """Send the error and its traceback to the parent, and log the traceback.
+def _report(
+    connection: Connection, number: int, kind: str, message: str | None = None
+) -> None:
+    """Send the error, as `message` or else as the exception's own, and its traceback
+    to the parent, and log the traceback.
 
     The log copy covers deaths where the pipe is gone.
     """
     text = traceback.format_exc()
     print(text, file=sys.stderr)
     try:
-        connection.send((number, "error", kind, _message(), text))
+        said = _message() if message is None else message
+        connection.send((number, "error", kind, said, text))
     except (OSError, ValueError):
         pass
 

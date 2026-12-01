@@ -57,6 +57,7 @@ from rederive.engine.client import (
     EngineDown,
     EngineError,
     EngineMemoryExceeded,
+    EngineStepLimit,
     EngineTimedOut,
 )
 from rederive.engine.context import Context
@@ -384,6 +385,9 @@ class WebEngine:
             self._collapse(EngineMemoryExceeded("The engine ran out of memory"))
             return
         self._pending = None
+        if kind == worker.STEPS:
+            answer.set_exception(EngineStepLimit(said))
+            return
         answer.set_exception(EngineBug(said, traceback_text))
 
     # -- worker death ------------------------------------------------------

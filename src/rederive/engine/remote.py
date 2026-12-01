@@ -376,7 +376,7 @@ class RemoteEngine:
             self._record(EngineMemoryExceeded(self._out_of_memory()))
             raise self._collapse()
         if kind == worker.STEPS:
-            raise EngineStepLimit("Step limit exceeded")
+            raise EngineStepLimit(message)
         raise EngineBug(message, traceback_text)
 
     def _out_of_memory(self) -> str:

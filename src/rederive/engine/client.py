@@ -100,7 +100,8 @@ class EngineMemoryExceeded(EngineError):
 
 class EngineStepLimit(EngineError):
     """The command took more program steps than the session allows (see
-    `Context.step_limit`), and was abandoned like an aborted one."""
+    `Context.step_limit`), or nested calls of defined functions deeper than the engine
+    allows, and was abandoned like an aborted one. The message says which."""
 
 
 class EngineTimedOut(EngineError):

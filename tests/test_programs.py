@@ -228,8 +228,17 @@ async def test_a_return_ends_only_its_own_activation():
     )
 
 
-async def test_runaway_recursion_leaves_the_pending_call():
-    await run("> RUN(n) := RUN(n + 1)", ("RUN(1)", "RUN(10001)"))
+async def test_a_runaway_recursion_is_abandoned_at_the_nesting_limit():
+    # Derive runs out of memory. The answer, built up through ten thousand levels with
+    # the pending call at the bottom, would show nothing worth the time it takes.
+    await run(
+        "> gl := 1",
+        "> RUN(n) := RUN(n + 1)",
+        ("RUN(1)", "(error: Nesting limit exceeded)"),
+        "> GROW(n) := PROG(gl := gl + 1, GROW(n + 1) + 1)",
+        ("GROW(1)", "(error: Nesting limit exceeded)"),
+        ("gl", "1"),
+    )
 
 
 # -- assignments ----------------------------------------------------------------

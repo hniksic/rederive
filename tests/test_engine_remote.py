@@ -252,6 +252,18 @@ async def test_a_program_past_the_step_limit_its_context_sets_is_reported(remote
     assert (await session.simplify("gl")).text == "1"
 
 
+async def test_a_recursion_past_the_nesting_limit_is_reported(remote):
+    # A session given a runner has no step limit, so only the depth of the calls ends
+    # a recursion that never would, and the message says so.
+    session = Session(runner=remote)
+    session.author("RUN(n) := RUN(n + 1)")
+    with pytest.raises(EngineStepLimit, match="^Nesting limit exceeded$"):
+        await session.simplify("RUN(1)")
+    assert (await session.simplify("2 + 3")).text == "5"
+    with pytest.raises(EngineStepLimit, match="^Step limit exceeded$"):
+        await Session(runner=remote, step_limit=1000).simplify("ITERATES(k + 1, k, 0)")
+
+
 # -- the deaths --------------------------------------------------------------
 
 

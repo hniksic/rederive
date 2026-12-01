@@ -19,7 +19,7 @@ dispatches them:
 * A call of a defined function: arguments are evaluated and bound to the parameters,
   an omitted one taking its default or else standing for the variable of its name,
   and the body evaluated. Recursion nests calls until the terminating test decides;
-  past `_NESTING` levels the pending call is left in the answer.
+  past `_NESTING` levels the command is abandoned.
 * `F'(a)` of a defined `F`: the body is differentiated in its first parameter, then
   evaluated at `a`.
 * A variable-binding function (`SUM`, `INT`, `VECTOR` and the rest of
@@ -89,6 +89,7 @@ from rederive.engine.context import (
     DomainKind,
     FileNeeded,
     Global,
+    NestingLimitExceeded,
     PassedOverTooFar,
     Precision,
     SettingValue,
@@ -694,10 +695,14 @@ def _plainly_decided(test: sp.Basic, context: Context) -> bool | None:
 
 #: Maximum nesting depth of defined function calls. Typical Derive recursions
 #: terminate long before this; a program recursing over a list of thousands of elements
-#: doesn't. One that never terminates, like `F(n) := DIF(F(n + 1), x)` or `FACT(-1)`,
-#: returns what it built so far with the pending call inside: a correct rewriting that
-#: shows why it won't finish. Derive itself runs out of memory there.
+#: doesn't. A command whose calls nest deeper, as one that never terminates does, like
+#: `F(n) := DIF(F(n + 1), x)` or `FACT(-1)`, is abandoned with `NestingLimitExceeded`,
+#: as Derive runs out of memory there. Where no program runs (a definition being shown,
+#: an expression's variables listed), the call at the limit stands instead.
 _NESTING = 10_000
+
+#: What `NestingLimitExceeded` says on the message line.
+_TOO_DEEP = "Nesting limit exceeded"
 
 #: Program steps a call of a program may take in a definition being shown (see
 #: `_Evaluator._run_in_definition`): a program over symbolic values that ends does so
@@ -2451,6 +2456,8 @@ class _Evaluator(Converter):
         with `FOO(x, y := 3, z) :=`, `FOO(5)` is `FOO(5, 3, z)`.
         """
         if self.env.depth >= _NESTING:
+            if self.env.runs:
+                raise NestingLimitExceeded(_TOO_DEEP)
             return self.opaque(name, values)
         if self.env.running:
             self.context.step()
@@ -2595,6 +2602,9 @@ class _Evaluator(Converter):
         except _Exit:
             value = frame.last
         except RecursionError:
+            # The calls nested deeper than the stack goes, short of `_NESTING`.
+            if self.env.runs:
+                raise NestingLimitExceeded(_TOO_DEEP) from None
             return self.opaque(name, values)
         # Rounded under the settings in force at its return, which the body may have
         # changed: a value computed at a raised PrecisionDigits keeps its digits. A
