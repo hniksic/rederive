@@ -161,8 +161,8 @@ def decomposes(node: Node) -> bool:
 
 def written_as_matrix(node: Node) -> bool:
     """Whether `node` is written as a matrix, a vector of rows of one nonzero length,
-    for which Factor also offers the matrix factorizations. Like `decomposes` the test
-    is on how the expression is written."""
+    which Factor's matrix amounts are for. Like `decomposes` the test is on how the
+    expression is written."""
     if node.kind is not Kind.VECTOR or not node.children:
         return False
     rows = node.children

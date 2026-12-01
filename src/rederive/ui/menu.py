@@ -147,27 +147,28 @@ ALGEBRA = Menu(
 ALGEBRA_MENU = ALGEBRA.words
 MNEMONICS = ALGEBRA.mnemonics
 
-#: How much factoring Factor does, in increasing order: each amount does everything the
-#: previous one does, and takes longer. `raDical` uses `D` because `R` is Rational.
+#: How much factoring Factor does. The first five are in increasing order: each does
+#: everything the previous one does, and takes longer. `raDical` uses `D` because `R` is
+#: Rational. The last two (`MATRIX_AMOUNTS`) are always offered, so that they can be
+#: found, and refused for anything but a matrix.
 AMOUNT = Menu(
     "FACTOR: Amount:",
-    ("Trivial", "Squarefree", "Rational", "raDical", "Complex"),
+    ("Trivial", "Squarefree", "Rational", "raDical", "Complex", "tUring", "scHmidt"),
     message="Select amount of factoring",
 )
 
-#: Factor's amounts for a matrix: also its factorization into a product of matrices,
-#: by elimination (`tUring`) or by Gram-Schmidt (`scHmidt`).
-MATRIX_AMOUNT = Menu(
-    AMOUNT.title,
-    (*AMOUNT.words, "tUring", "scHmidt"),
-    message=AMOUNT.message,
-)
+#: Factor's amounts that write a matrix as a product of matrices, by elimination
+#: (`tUring`) or by Gram-Schmidt (`scHmidt`), rather than factor its elements.
+MATRIX_AMOUNTS = ("tUring", "scHmidt")
 
-#: How much Expand factors the denominator for partial fractions. Same as `AMOUNT` minus
-#: `Complex`, which Derive omits here because it would put `#i` into real answers.
+#: How much Expand factors the denominator for partial fractions: the amounts that
+#: factor an expression, minus `Complex`, which Derive omits here because it would put
+#: `#i` into real answers.
 EXPAND_AMOUNT = Menu(
     "EXPAND: Amount:",
-    tuple(word for word in AMOUNT.words if word != "Complex"),
+    tuple(
+        word for word in AMOUNT.words if word not in ("Complex", *MATRIX_AMOUNTS)
+    ),
     message=AMOUNT.message,
 )
 

@@ -484,6 +484,12 @@ async def test_shift_alone_answers_no_question(app):
 # follows the original, not the manual, which has the amount asked before the variables.
 
 
+#: The amount menu. The original's ends at Complex; the two matrix amounts are added.
+FACTOR_AMOUNTS = (
+    " FACTOR: Amount: Trivial Squarefree Rational raDical Complex tUring scHmidt"
+)
+
+
 async def test_factor_asks_for_expression_then_variables_then_amount(app):
     async with app.run_test() as pilot:
         authored(app, "6x^2 + 10x^3/y")
@@ -494,9 +500,7 @@ async def test_factor_asks_for_expression_then_variables_then_amount(app):
         assert prompt(app) == ("FACTOR variable 1:", "")
         assert message(app) == "Return for all or select 1: x,y"
         await pilot.press("enter")
-        assert band(app) == [
-            " FACTOR: Amount: Trivial Squarefree Rational raDical Complex"
-        ]
+        assert band(app) == [FACTOR_AMOUNTS]
         assert message(app) == "Select amount of factoring"
         await pilot.press("t")
         assert work_area(app)[-4:] == [
@@ -522,18 +526,39 @@ async def test_a_matrix_can_be_factored_into_matrices(app):
     async with app.run_test() as pilot:
         authored(app, "[[5, 1], [12, 3]]")
         await pilot.press("f", "enter")
-        assert band(app) == [
-            " FACTOR: Amount: Trivial Squarefree Rational raDical Complex tUring scHmidt"
-        ]
+        assert band(app) == [FACTOR_AMOUNTS]
         await pilot.press("h")
         assert entries(app)[-1] == (
             "[[5/13, -12/13], [12/13, 5/13]] . [[13, 41/13], [0, 3/13]]"
         )
+
+
+async def test_a_matrix_amount_is_offered_but_refused_for_what_is_no_matrix(app):
+    async with app.run_test() as pilot:
         authored(app, "x^2 - 4")
         await pilot.press("f", "enter")
-        assert band(app) == [
-            " FACTOR: Amount: Trivial Squarefree Rational raDical Complex"
-        ]
+        assert band(app) == [FACTOR_AMOUNTS]
+        count = len(entries(app))
+        await pilot.press("u")
+        assert message(app) == "tUring factors only a matrix written out as rows"
+        # The menu stays up for another choice.
+        assert len(entries(app)) == count
+        assert band(app) == [FACTOR_AMOUNTS]
+        await pilot.press("r")
+        assert entries(app)[-1] == "(x + 2)*(x - 2)"
+
+
+async def test_the_amount_menu_does_not_open_on_an_amount_it_would_refuse(app):
+    async with app.run_test() as pilot:
+        authored(app, "[[5, 1], [12, 3]]")
+        await pilot.press("f", "enter", "h")
+        authored(app, "[[1, 2], [3, 4]]")
+        await pilot.press("f", "enter")
+        assert highlighted_menu_option(app) == "scHmidt"
+        await pilot.press("escape")
+        authored(app, "x^2 - 4")
+        await pilot.press("f", "enter")
+        assert highlighted_menu_option(app) == "Rational"
 
 
 async def test_the_amount_menu_opens_on_what_was_chosen_last(app):

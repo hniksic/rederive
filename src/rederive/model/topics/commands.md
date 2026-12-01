@@ -25,8 +25,11 @@ A command works on the highlighted expression unless another is named.
 | Calculus Vector | vector of values over a range of an index |
 | Calculus tAble | table of an index and the values over its range |
 
-Factor asks how far to go: Trivial, Squarefree, Rational, raDical or Complex. When
-Precision is Approximate, soLve asks for the interval to search.
+Factor asks how far to go: Trivial, Squarefree, Rational, raDical or Complex, each doing
+what the one before it does and more. Its two other amounts, tUring and scHmidt, are for
+an expression written as a matrix, and write it as a
+[product of matrices](help:functions/vectors-and-matrices). When Precision is
+Approximate, soLve asks for the interval to search.
 
 ## Declaring
 

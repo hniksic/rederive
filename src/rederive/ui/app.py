@@ -351,6 +351,8 @@ ENTER_TO_DERIVE = "Enter expression"
 #: Asked by Quit and the two Clear commands that discard expressions.
 ABANDON_PROMPT = "Abandon expressions (Y/N)?"
 DEFAULTS_PROMPT = "Restore factory defaults (Y/N)?"
+#: Said when Factor is asked for a matrix amount on something not written as a matrix.
+MATRIX_AMOUNT_REFUSED = "{amount} factors only a matrix written out as rows"
 AUTHOR_PROMPT = " AUTHOR expression: "
 SIMPLIFY_PROMPT = " SIMPLIFY expression: "
 APPROX_PROMPT = " APPROX expression: "
@@ -592,7 +594,6 @@ class Command:
 
     `needs_amount` says whether to ask for the amount: Factor asks unless the
     expression is a number, and Expand asks only if there is a denominator to factor.
-    `matrix_amounts`, if any, is the amount menu for an expression written as a matrix.
     """
 
     #: The command word in prompts and in the amount menu title.
@@ -602,13 +603,6 @@ class Command:
     amounts: Menu
     needs_amount: Callable[[Session, str], bool]
     run: Callable[[Session, str, Amount, tuple[str, ...]], Awaitable[object]]
-    matrix_amounts: Menu | None = None
-
-    def amounts_for(self, session: Session, request: str) -> Menu:
-        """The amount menu for `request`."""
-        if self.matrix_amounts is not None and session.written_as_matrix(request):
-            return self.matrix_amounts
-        return self.amounts
 
 
 FACTOR = Command(
@@ -619,7 +613,6 @@ FACTOR = Command(
     lambda session, request, amount, variables: session.factor(
         request, amount, variables
     ),
-    menus.MATRIX_AMOUNT,
 )
 
 EXPAND = Command(
@@ -634,7 +627,7 @@ EXPAND = Command(
 
 
 #: Menus that answer a command's question rather than listing commands.
-AMOUNT_MENUS = (FACTOR.amounts, menus.MATRIX_AMOUNT, EXPAND.amounts)
+AMOUNT_MENUS = (FACTOR.amounts, EXPAND.amounts)
 
 
 def _text(values: Mapping[str, str | int], setting: str) -> str:
@@ -808,8 +801,6 @@ class Asking:
     remaining: tuple[str, ...] = ()
     #: Variables chosen so far, in order; the first is the primary variable.
     chosen: tuple[str, ...] = ()
-    #: The amount menu, once it is shown.
-    amounts: Menu | None = None
 
 
 @dataclass
@@ -3034,24 +3025,43 @@ class RederiveApp(App[None]):
             self._answer()
 
     def _ask_amount(self) -> None:
-        """Hide the prompt band and push the amount menu."""
+        """Hide the prompt band and push the amount menu.
+
+        The menu opens on the last choice, except that a matrix amount is not offered
+        first for an expression it would be refused for.
+        """
         pending = self.asking
         assert pending is not None
-        pending.amounts = pending.command.amounts_for(self.session, pending.request)
+        cursor = self.amounts[pending.command.amounts]
+        if cursor.word in menus.MATRIX_AMOUNTS and not self.session.written_as_matrix(
+            pending.request
+        ):
+            cursor.index = cursor.menu.words.index("Rational")
         self._hide_prompt()
         self.mode = MODE_MENU
-        self.stack.append(self.amounts[pending.amounts])
-        self.message = pending.amounts.message
+        self.stack.append(cursor)
+        self.message = cursor.menu.message
         self.refresh_screen()
 
     def _chose_amount(self, index: int) -> None:
-        """Choosing the amount, the last question, runs the command."""
+        """Choosing the amount, the last question, runs the command.
+
+        A matrix amount is refused for an expression not written as a matrix, leaving
+        the menu up for another choice.
+        """
         pending = self.asking
         assert pending is not None
-        assert pending.amounts is not None
-        self.amounts[pending.amounts].index = index
+        cursor = self.amounts[pending.command.amounts]
+        word = cursor.menu.words[index]
+        if word in menus.MATRIX_AMOUNTS and not self.session.written_as_matrix(
+            pending.request
+        ):
+            self._beep()
+            self._set_message(MATRIX_AMOUNT_REFUSED.format(amount=word))
+            return
+        cursor.index = index
         self.stack.pop()
-        self._answer(pending.amounts.words[index])
+        self._answer(word)
 
     def _answer(self, amount: str | None = None) -> None:
         """Run the command and report how long it took."""
