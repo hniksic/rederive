@@ -407,6 +407,8 @@ def test_another_spelling_of_a_reserved_name_is_free(text):
         "PI:=3",
         "ROW:=3",
         "Real:=3",
+        "Radical:=3",
+        "raDical:=3",
         "exit:=1",
         "SIN:=3",
         "FIRST:=3",

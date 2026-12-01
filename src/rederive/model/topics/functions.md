@@ -47,7 +47,7 @@ NSOLVE(COS(x) = x, x)     x = 0.7390851332
 
 | Function | Meaning |
 |---|---|
-| `FACTOR(u)`, `FACTOR(u, x, ...)` | the Factor command, over all variables or those named; `FACTOR(u, amount, x, ...)` goes as far as the amount says: Trivial, Squarefree, Rational, raDical or Complex; for a matrix, see [Vectors and matrices](help:functions/vectors-and-matrices) |
+| `FACTOR(u)`, `FACTOR(u, x, ...)` | the Factor command, over all variables or those named; `FACTOR(u, amount, x, ...)` goes as far as the amount says: Trivial, Squarefree, Rational, Radical or Complex; for a matrix, see [Vectors and matrices](help:functions/vectors-and-matrices) |
 | `EXPAND(u)`, `EXPAND(u, x, ...)` | the Expand command; `EXPAND(u, amount, x, ...)` takes any amount but Complex |
 | `APPROX(u)`, `APPROX(u, n)` | the approX command, at the set precision or at n digits |
 | `TERMS(u)`, `FACTORS(u)` | the terms of a sum, the factors as [base, exponent] pairs, as a vector; of a logical u, the disjuncts and the conjuncts of its normal forms; with further arguments `a, x, ...`, after expanding or factoring by the amount a in the variables x, ... |

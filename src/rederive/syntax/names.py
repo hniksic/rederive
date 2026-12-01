@@ -192,9 +192,15 @@ SETTING_VALUES: frozenset[str] = frozenset(
     Decimal Hexadecimal Exact Approximate Mixed Rational Scientific Normal
     Compressed Asterisk Dot Implicit Degree Radian Auto Collect Expand Sines
     Cosines Principal Real Any Integer Complex Nonscalar Trivial Squarefree
-    raDical Turing Schmidt
+    Radical Turing Schmidt
     """.split()
 )
+
+# Older spellings of setting values, which read as the value in both case modes and are
+# reserved like it. DOS Derive wrote the Radical amount in an expression as its menu
+# shows it, with the capital that marks the menu key; Derive for Windows writes
+# `Radical` and still reserves the old spelling.
+SETTING_VALUE_ALIASES: dict[str, str] = {"raDical": "Radical"}
 
 # The values each setting takes, for telling a setting line in another case spelling
 # (`inputmode:=word`) from an assignment to a variable (`angle:=30`). `NUMBER` stands for

@@ -146,7 +146,9 @@ _KEYWORD_ENTRIES = [
     | names.INFIX_WORDS
 ] + [(spelling, NameInfo(names.EXIT)) for spelling in (names.EXIT, names.EXIT.upper())]
 _CONSTANT_ENTRIES = [(name, NameInfo(name, is_constant=True)) for name in names.CONSTANTS]
-_WORD_ENTRIES = [(word, NameInfo(word)) for word in names.SETTING_VALUES | names.SETTINGS]
+_WORD_ENTRIES = [
+    (word, NameInfo(word)) for word in names.SETTING_VALUES | names.SETTINGS
+] + [(old, NameInfo(value)) for old, value in names.SETTING_VALUE_ALIASES.items()]
 
 #: The names the session starts with, by exact spelling: Derive's functions, keyword
 #: operators, constants, setting names and values, the Greek letters by name, and the
@@ -212,6 +214,7 @@ def reserved(spelling: str, function: bool = False) -> bool:
         or exact in names.RESERVED_WORDS
         or exact in names.UNDEFINABLE_FUNCTIONS
         or exact in names.SETTING_VALUES
+        or exact in names.SETTING_VALUE_ALIASES
         or (function and exact in names.SETTINGS)
     )
 

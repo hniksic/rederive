@@ -13,6 +13,8 @@ from test_expr_library import GROUPS, refused, starting_state
 
 from rederive.model.expr import Kind, Node
 from rederive.syntax import (
+    CaseMode,
+    InputMode,
     ParseState,
     SettingDeclaration,
     parse_expression,
@@ -276,3 +278,18 @@ def test_a_numeral_is_written_in_the_digits_it_was_typed_in() -> None:
     state = ParseState()
     state.declare(SettingDeclaration("InputBase", "16"))
     assert write_expression(parse_expression("0FF + 1", state).node) == "0FF + 1"
+
+
+@pytest.mark.parametrize("case_mode", list(CaseMode), ids=str)
+@pytest.mark.parametrize("input_mode", list(InputMode), ids=str)
+def test_the_radical_amount_is_written_as_the_word(case_mode, input_mode) -> None:
+    """The capital in the menu's `raDical` marks its key. Derive for Windows writes the
+    amount in an expression as `Radical` (its help's "amount is Trivial, Squarefree,
+    Rational, Radical, or Complex", and `FACTOR(aufg,Radical)` in the files it saves),
+    and still reads the spelling DOS Derive wrote, the menu's."""
+    state = ParseState(case_mode=case_mode, input_mode=input_mode)
+    for spelling in ("Radical", "raDical"):
+        text = f"FACTOR(x^2 - 2, {spelling}, x)"
+        assert write_expression(parse_expression(text, state).node) == (
+            "FACTOR(x^2 - 2, Radical, x)"
+        )
