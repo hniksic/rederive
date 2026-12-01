@@ -129,9 +129,8 @@ def entry(number: int, text: str) -> str:
 def test_keys_pastes_and_the_mouse_reach_the_app(console):
     console.wait_for(r"COMMAND:", timeout=60)
 
-    # The hint names Shift-Enter, which the driver says the keyboard reports.
     console.type("a")
-    console.wait_for(r"Shift-Enter: new line")
+    console.wait_for(r"Enter expression")
 
     # Shift-Enter starts a row on a finished expression; Enter enters it.
     console.type("23")

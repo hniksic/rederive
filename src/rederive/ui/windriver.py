@@ -91,7 +91,6 @@ class ConsoleDriver(WindowsDriver):
         self._enable_mouse_support()
         self.write("\x1b[?25l")  # Hide cursor
         self.flush()
-        self._app.shift_enter = True
         self._event_thread = _InputThread(
             loop, self._app, self.exit_event, self.process_message
         )

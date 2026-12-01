@@ -547,6 +547,8 @@ class HelpScreen(ModalScreen[Closed]):
     and Shift-Tab returns to the tree, as Tab and Shift-Tab do past the last and the
     first item. The pick is let go when it is scrolled out of view, when the page loses
     the keys, and when another page is shown.
+
+    The tree has the keys at first, or with `read` the page.
     """
 
     BINDINGS = [
@@ -566,10 +568,12 @@ class HelpScreen(ModalScreen[Closed]):
         settings: Settings,
         place: helps.Place,
         line: bool = False,
+        read: bool = False,
     ) -> None:
         super().__init__()
         self.document = document
         self.line = line
+        self.read = read
         self.settings = settings
         self.start = place
         #: The page on screen, and the pages shown before it, the latest last.
@@ -608,7 +612,7 @@ class HelpScreen(ModalScreen[Closed]):
 
     async def on_mount(self) -> None:
         self._layout(self.size.width)
-        self.tree.focus()
+        (self.page if self.read else self.tree).focus()
         if self._point(self.start, record=False):
             self._wanted = (self.start, False)
             await self._load()

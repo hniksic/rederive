@@ -98,7 +98,6 @@ class BrowserDriver(Driver):
         self.write("\x1b[?25l")  # hide the cursor
         self.write("\x1b[?2004h")  # bracketed paste
         self.write(keyboard.PROTOCOL_ON)
-        self.write(keyboard.QUERY)
         self._ticker = asyncio.get_running_loop().create_task(self._ticking())
 
     def disable_input(self) -> None:
@@ -139,14 +138,10 @@ class BrowserDriver(Driver):
     def _typed(self, data: str) -> None:
         """Parse a string of terminal input into events."""
         try:
-            data, flags = keyboard.screened(data)
-            if flags:
-                self._app.shift_enter = True
-            # Input that was only a reply leaves nothing, and the parser takes an empty
-            # feed for the end of input.
+            # The parser takes an empty feed for the end of input.
             if not data:
                 return
-            for event in self._parser.feed(data):
+            for event in self._parser.feed(keyboard.screened(data)):
                 self.process_message(event)
         except Exception:
             self._panicked()

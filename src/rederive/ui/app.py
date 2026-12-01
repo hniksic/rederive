@@ -342,10 +342,9 @@ ALT_GLYPHS = {
 
 # A prompt on the message line says what is expected, in a few words. It is not where
 # keys are documented: that is the F1 help, which every line offers. As in Derive, only
-# the Author line mentions F1, and besides it names just the key that starts a new row
-# (Shift-Enter where the keyboard reports it, otherwise Alt-Enter). Don't add more keys
-# here; a key named in passing explains nothing, and the line has room for one.
-ENTER_EXPRESSION = "Enter expression ({new_row}: new line, F1: help)"
+# the Author line mentions F1. Don't add more keys here; a key named in passing explains
+# nothing.
+ENTER_EXPRESSION = "Enter expression (F1: help)"
 #: Prompt for commands that derive an expression, without the Author line's help hint.
 ENTER_TO_DERIVE = "Enter expression"
 #: Asked by Quit and the two Clear commands that discard expressions.
@@ -1287,11 +1286,6 @@ class RederiveApp(App[None]):
         self.offering: tuple[str, Selection] | None = None
         #: The action for Y while a command asks a yes/no question.
         self.confirm: Callable[[], None] | None = None
-        #: Whether the keyboard reports Shift-Enter apart from Enter, so the Author
-        #: line's hint can offer it. The terminal driver sets this when the terminal
-        #: answers its query, and the Windows console driver always does; otherwise the
-        #: hint offers Alt-Enter.
-        self.shift_enter = False
         #: Whether that question was asked over a dialog, which the answer must close.
         self.confirmed_over = False
         #: The dialog `_ask` last showed, so a command can redisplay it with its answer.
@@ -2512,12 +2506,6 @@ class RederiveApp(App[None]):
         """Ctrl-Up and Ctrl-Down: move the highlight under a line, whatever its rows."""
         self._walk_prompt(movement)
 
-    def _author_hint(self) -> str:
-        """The Author line's prompt, naming the key that starts a new row."""
-        return ENTER_EXPRESSION.format(
-            new_row="Shift-Enter" if self.shift_enter else "Alt-Enter"
-        )
-
     def action_toggle_arrow_mode(self) -> None:
         """F6: toggle whether left/right keys go to the line or the highlight.
 
@@ -2695,7 +2683,7 @@ class RederiveApp(App[None]):
     # -- commands ----------------------------------------------------------
 
     def _command_author(self) -> None:
-        self._prompt(MODE_AUTHOR, AUTHOR_PROMPT, "", self._author_hint())
+        self._prompt(MODE_AUTHOR, AUTHOR_PROMPT, "", ENTER_EXPRESSION)
 
     def _command_simplify(self) -> None:
         """Ask which expression to simplify, offering the highlighted one."""
@@ -2768,19 +2756,24 @@ class RederiveApp(App[None]):
     def action_help(self) -> None:
         """F1 on an input line: open help at line editing, keeping the line.
 
+        The page has the keys, so Up and Down scroll it.
         From a line that takes an expression, F3 in help inserts an example there.
         """
         self._open_help(
-            helps.Place(helps.LINE_EDITING), line=self.mode in EXPRESSION_LINES
+            helps.Place(helps.LINE_EDITING),
+            line=self.mode in EXPRESSION_LINES,
+            read=True,
         )
 
-    def _open_help(self, place: helps.Place, line: bool = False) -> None:
+    def _open_help(
+        self, place: helps.Place, line: bool = False, read: bool = False
+    ) -> None:
         """Show the help dialog at `place`, remembering what the screen was doing."""
         self.helping = Helping(self.mode, self.message)
         self.mode = MODE_HELP
         self._close_list()
         self.push_screen(
-            HelpScreen(helps.document(), self.settings, place, line),
+            HelpScreen(helps.document(), self.settings, place, line, read),
             self._help_closed,
         )
 

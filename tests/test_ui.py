@@ -2558,13 +2558,6 @@ async def test_tab_and_shift_tab_indent_and_dedent(app):
         assert app.query_one("#prompt-text").cursor_location == (1, 5)
 
 
-async def test_the_hint_names_shift_enter_where_the_keyboard_reports_it(app):
-    async with app.run_test() as pilot:
-        app.shift_enter = True
-        await pilot.press("a")
-        assert message(app) == "Enter expression (Shift-Enter: new line, F1: help)"
-
-
 async def test_ctrl_k_at_the_end_of_a_row_joins_the_next_one(app):
     async with app.run_test() as pilot:
         await pilot.press("a", *"x", "shift+enter", *"+ y", "up", "end", "ctrl+k")

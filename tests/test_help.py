@@ -598,13 +598,30 @@ async def test_f1_opens_line_editing_and_gives_the_line_back(app):
         help = dialog(app)
         assert help.address == helps.LINE_EDITING
         # Reading elsewhere and closing returns to the line, with the typed text intact.
-        await pilot.press("down", "escape")
+        await pilot.press("tab", "enter", "escape")
         await idle(pilot)
         assert app.helping is None
         assert prompt(app) == ("AUTHOR expression:", "x^2+1")
-        assert message(app) == "Enter expression (Alt-Enter: new line, F1: help)"
+        assert message(app) == "Enter expression (F1: help)"
         await pilot.press("enter")
         assert [entry.text for entry in app.session.entries] == ["x^2 + 1"]
+
+
+@pytest.mark.parametrize("size", [(100, 24), (64, 24)])
+async def test_f1_on_a_line_gives_the_page_the_keys(app, size):
+    async with app.run_test(size=size) as pilot:
+        await pilot.press("a", "f1")
+        await idle(pilot)
+        help = dialog(app)
+        assert app.focused is help.page
+        assert help.query_one("#help-reader").display
+        await pilot.press("down", "down")
+        await pilot.wait_for_animation()
+        assert help.address == helps.LINE_EDITING
+        assert help.page.scroll_y == 2
+        await pilot.press("up")
+        await pilot.wait_for_animation()
+        assert help.page.scroll_y == 1
 
 
 async def test_f1_at_the_command_menu_is_still_the_next_window(app):
@@ -802,8 +819,6 @@ async def from_the_line(pilot, app, place):
     await idle(pilot)
     help = dialog(app)
     help.go(helps.Place(place))
-    await idle(pilot)
-    await pilot.press("tab")
     await idle(pilot)
     assert app.focused is help.page
     return help
