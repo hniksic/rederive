@@ -7159,11 +7159,11 @@ def _element_of(conv: Converter, args: list) -> sp.Basic:
 
     Each index selects from the previous result: `ELEMENT(q, 2, 1, 2)` reads a number
     from a vector of matrices. Vectors of relations work too, as the shipped ODE library
-    uses in `RHS((SOLVE(z, y)) SUB 1)`.
+    uses in `RHS((SOLVE(z, y)) SUB 1)`. With no index nothing is selected, so
+    `ELEMENT(v)` is `v`. A Derive 6 worksheet (DNL 14, LIFE_new.dfw) sizes its square
+    boards by `DIMENSION(ELEMENT(a))`, which Derive evaluates.
     """
     value, *indices = args
-    if not indices:
-        raise ValueError("no index")
     for index in indices:
         value = _element_at(value, index)
         if value is None:

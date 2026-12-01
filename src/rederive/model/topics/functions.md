@@ -137,7 +137,7 @@ VECTOR(u, [x, y], [a, c], [b, d])
 | Function | Meaning |
 |---|---|
 | `DIM(v)` | number of elements |
-| `ELEMENT(v, i)` | element i, also written `v SUB i`; counted from the right if i is negative; for a vector of indices, those elements; `ELEMENT(m, i, j)` is element j of row i |
+| `ELEMENT(v, i)` | element i, also written `v SUB i`; counted from the right if i is negative; for a vector of indices, those elements; `ELEMENT(m, i, j)` is element j of row i, and `ELEMENT(v)` is v |
 | `FIRST(v)` | the first element |
 | `REST(v)`, `REST(v, n)` | all but the first element, or the first n; for a negative n, all but the last -n |
 | `ADJOIN(u, v)` | u put before the elements of v |

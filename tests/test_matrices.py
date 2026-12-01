@@ -280,6 +280,11 @@ INDEXING = [
     ("[a, b, c, d] SUB (-1)", "d"),
     ("[a, b, c, d] SUB (-4)", "a"),
     ("ELEMENT([a, b, c], -2)", "b"),
+    # With no index nothing is selected. DNL 14's Game of Life sizes its square boards
+    # by `DIMENSION(ELEMENT(a))`.
+    ("ELEMENT([[a, b], [c, d]])", "[[a, b], [c, d]]"),
+    ("DIMENSION(ELEMENT([[a, b, c], [d, e, f], [g, h, i]]))", "3"),
+    ("ELEMENT(x)", "x"),
     ("[a, b, c] SUB 0", "ELEMENT([a, b, c], 0)"),
     ("[a, b, c] SUB 4", "ELEMENT([a, b, c], 4)"),
     ("[a, b, c] SUB (-4)", "ELEMENT([a, b, c], -4)"),
