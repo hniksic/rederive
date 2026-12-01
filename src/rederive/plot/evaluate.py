@@ -246,8 +246,9 @@ def polar_pair(
 ) -> tuple[Callable[..., np.ndarray], Callable[..., np.ndarray]]:
     """`r = f(θ)` as a parametric pair for the sampler.
 
-    θ is in the worksheet's angle unit: in degree mode `SIN(θ)` takes degrees, so the
-    conversion to a point must use degrees too.
+    The polar angle θ is measured in the worksheet's angle unit, as in Derive 6, so in
+    degree mode it is converted to place the point. `f` computes with θ as a plain
+    number: a `SIN(θ)` in it takes radians, in either mode.
     """
     turn = np.pi / 180.0 if degrees else 1.0
 
