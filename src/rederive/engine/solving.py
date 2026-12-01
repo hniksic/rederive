@@ -1117,6 +1117,9 @@ def _values(
         if found is None:
             return None
         return found.xreplace({dummy: part for part, dummy in standing.items()})
+    quotient = _logarithm_quotient(residual, variable)
+    if quotient is not None:
+        return quotient
     try:
         found = sp.solveset(residual, variable, sp.S.Complexes)
     except Exception:
@@ -1134,6 +1137,66 @@ def _values(
     if isinstance(found, sp.ConditionSet):
         return _between_arcs(residual, variable) or _inverted(residual, variable)
     return found
+
+
+# SymPy limitation, still in 1.15.0rc3: solveset combines `a*log(f) - a*log(g)` into the
+# log of `(f/g)**a`, so that `2*log(3 - x) - 2*log(x + 3) + 5*y` offers the roots of the
+# square of `(3 - x)/(x + 3)`, one of them no solution, and an irrational `a` sends it into
+# factoring a polynomial of huge degree, which takes minutes.
+def _logarithm_quotient(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
+    """The solutions of `k*LN(f) - k*LN(g) + r = 0`, with `f` and `g` polynomials in the
+    variable and `k` and `r` free of it, or None if the equation is not of that form.
+
+    With `w = -r/k` real, the equation holds exactly where `f = #e^w*g` and `g` is not
+    zero. Where `f/g` is a positive number, `f` and `g` have the same argument, as
+    principal arguments in `(-pi, pi]` that differ by a multiple of `2*pi` are equal, so
+    `LN(f) - LN(g)` is `LN(f/g)`, which is `w`, for complex values as for real ones.
+    `LN(c - y) - LN(y + c) = w` is `y = c*(1 - #e^w)/(1 + #e^w)`.
+    """
+    if not residual.has(sp.log):
+        return None
+    logarithms: dict[sp.Basic, sp.Basic] = {}
+    rest = sp.S.Zero
+    for term in sp.Add.make_args(sp.expand_mul(residual)):
+        coefficient, dependent = term.as_independent(variable, as_Add=False)
+        if dependent == 1:
+            rest += term
+        elif isinstance(dependent, sp.log):
+            (argument,) = dependent.args
+            logarithms[argument] = logarithms.get(argument, sp.S.Zero) + coefficient
+        else:
+            return None
+    if len(logarithms) != 2:
+        return None
+    (first, scale), (second, other) = logarithms.items()
+    if sp.expand(scale + other) != 0:
+        return None
+    polynomials = [_polynomial(first, variable), _polynomial(second, variable)]
+    if None in polynomials:
+        return None
+    exponent = sp.expand(-rest / scale)
+    if exponent.is_extended_real is not True:
+        return None
+    if exponent.could_extract_minus_sign():
+        # `LN(g) - LN(f) = -w` instead, so the roots are written in `#e^x`, not
+        # `#e^(-x)`.
+        first, second, exponent = second, first, -exponent
+    # The roots are found in terms of a stand-in for `#e^w`, which keeps the polynomial
+    # solver from factoring them as functions of `w`.
+    quotient = sp.Dummy("q", positive=True)
+    found = _values(first - quotient * second, variable)
+    if not isinstance(found, sp.FiniteSet):
+        return None
+    values = [value.xreplace({quotient: sp.exp(exponent)}) for value in found.args]
+    # A root whose denominator `#e^w` makes zero is none: `LN(y + 1) = LN(y - 1)`.
+    return sp.FiniteSet(
+        *(
+            value
+            for value in values
+            if not value.has(sp.zoo, sp.nan, sp.oo)
+            and not sp.simplify(second.xreplace({variable: value})).is_zero
+        )
+    )
 
 
 # SymPy limitation, still in 1.15.0rc3: solveset leaves the zeros of `factorial(k)`, which

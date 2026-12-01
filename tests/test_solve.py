@@ -147,6 +147,45 @@ def test_a_candidate_that_does_not_hold_is_no_solution(text, expected):
     assert sol(text) == expected
 
 
+#: `k*LN(f) - k*LN(g) = r` holds exactly where `f/g = #e^(r/k)` with `g` nonzero: where
+#: `f/g` is positive, `f` and `g` have the same argument, so no multiple of `2*pi*#i`
+#: comes in. Squaring the quotient, as combining `2*LN(3 - y)` into one logarithm does,
+#: would offer `-#e^(-5*x/2)` too, which is no solution.
+LOGARITHM_QUOTIENTS = [
+    ("LN(1 - y) - LN(1 + y) = x", ["y = (1 - #e^x)/(#e^x + 1)"]),
+    ("2*LN(3 - y) - 2*LN(y + 3) + 5*x = 0", ["y = 3*(#e^(5*x/2) - 1)/(#e^(5*x/2) + 1)"]),
+    ("LN(y) - LN(y - 1) = x", ["y = #e^x/(#e^x - 1)"]),
+    ("LN(y + 2) - LN(y) = LN(3)", ["y = 1"]),
+    # `y + 1 = y - 1` has no root, as `LN(y + 1) = LN(y - 1)` has no solution.
+    ("LN(y + 1) = LN(y - 1)", []),
+    # DUG newsletter 67, free_fall.mth: the falling body's speed, from DSOLVE1. Derive
+    # 6 gives `y = 40.62906784*(#e^(0.482905492*x) - 1)/(#e^(0.482905492*x) + 1)`.
+    (
+        "125*SQRT(19838)*LN(15*SQRT(19838)/52 - y) - 125*SQRT(19838)*LN(y + "
+        "15*SQRT(19838)/52) + 8502*x = 0",
+        [
+            "y = 15*SQRT(19838)*(#e^(3*SQRT(19838)*x/875) - 1)/(52*(#e^(3*SQRT(19838)"
+            "*x/875) + 1))"
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LOGARITHM_QUOTIENTS, ids=str)
+def test_a_difference_of_logarithms_is_solved_through_their_quotient(text, expected):
+    assert sol(text, ("y",)) == expected
+
+
+def test_a_difference_of_logarithms_with_numeric_coefficients_approximates():
+    equation = (
+        "125*SQRT(19838)*LN(15*SQRT(19838)/52 - y) - 125*SQRT(19838)*LN(y + "
+        "15*SQRT(19838)/52) + 8502*x = 0"
+    )
+    assert sol(equation, ("y",), APPROXIMATE) == [
+        "y = 40.62906784*(#e^(0.4829054920*x) - 1)/(#e^(0.4829054920*x) + 1)"
+    ]
+
+
 #: `ABS` of a real argument is the argument or its negation, so the equation splits into
 #: finitely many cases, each over the range where its signs hold. The answer can be a
 #: range, written as an inequality.
