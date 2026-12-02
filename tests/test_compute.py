@@ -360,6 +360,25 @@ async def test_an_abort_ends_the_demonstration_where_it_stands(app, runner, demo
         assert entries(app) == ["2 + 3", "(x + 1)^2", "(x + 1)^2"]
 
 
+async def test_a_demonstration_chosen_mid_computation_aborts_it_first(
+    app, runner, demo
+):
+    """The page's demo menu can be clicked while a command computes. The command is
+    aborted as Esc aborts it, and the demonstration starts once the abort is in, so the
+    abandoned command's answer never lands in the demonstration's worksheet."""
+    async with app.run_test() as pilot:
+        await author(pilot, "1+1")
+        await simplify(pilot, runner)
+        app.demonstrate(demo.name)
+        waiting = "Press any key to continue, ESC to stop"
+        assert await settle(pilot, lambda: entries(app) == ["1 + 1", "2 + 3"])
+        assert await settle(pilot, runner.running.is_set)
+        assert app.mode == MODE_COMPUTE
+        runner.release()
+        assert await settle(pilot, lambda: message(app) == waiting)
+        assert entries(app) == ["1 + 1", "2 + 3", "5"]
+
+
 async def test_control_enter_aborted_leaves_what_it_entered_standing(app, runner):
     async with app.run_test() as pilot:
         await pilot.press("a")

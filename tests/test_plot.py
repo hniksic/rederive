@@ -3647,6 +3647,21 @@ async def test_a_gallery_somebody_stopped_leaves_its_picture_standing(app, galle
         assert (app.plots.released, app.plots.finished) == (1, False)
 
 
+async def test_a_gallery_left_for_another_demonstration_lets_its_window_go(
+    app, gallery, tmp_path
+):
+    """The page's demo menu, chosen over a paused gallery, ends it as Esc does."""
+    path = tmp_path / "show.dmo"
+    path.write_text("; adds two numbers\n2 + 3\n")
+    async with app.run_test() as pilot:
+        app.demonstrate(str(gallery), plotting=True)
+        await pilot.pause()
+        app.demonstrate(str(path))
+        await pilot.pause()
+        assert (app.plots.released, app.plots.finished) == (1, False)
+        assert band(app) == [" adds two numbers"]
+
+
 async def test_a_script_has_no_window_to_let_go_of(app, tmp_path):
     """A non-plot script sends no release, which would needlessly start a host."""
     path = tmp_path / "show.dmo"

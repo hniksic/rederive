@@ -1315,6 +1315,9 @@ class RederiveApp(App[None]):
         #: is done. The message line names them everywhere; a browser tab also says how
         #: to supply them.
         self.unfound: Callable[[list[str]], None] | None = None
+        #: What `at_menu` was asked to run while a computation was being aborted, run
+        #: once the abort is in, or None.
+        self.returning: Callable[[], None] | None = None
         #: Demos downloaded in this run, by Derive's file name. They are kept in memory
         #: and not written to disk, so a repeat viewing is instant but the next run
         #: downloads again.
@@ -1726,6 +1729,7 @@ class RederiveApp(App[None]):
             self.computing = None
             self.mode = self.resumed
         done(outcome)
+        self._returned()
 
     def _tick(self) -> None:
         """Update the elapsed time on the message line.
@@ -1747,6 +1751,63 @@ class RederiveApp(App[None]):
         abort = getattr(self.session.runner, "abort", None)
         if abort is not None:
             abort()
+
+    # -- commands from outside the program -------------------------------------
+    #
+    # The web page has controls of its own, such as its demonstration menu, which can be
+    # used whatever the program is doing. Each gets the program back to its command menu
+    # first, as Esc would, and then does its work there.
+
+    def at_menu(self, then: Callable[[], None]) -> None:
+        """Run `then` at the command menu, getting there from whatever state the
+        program is in as Esc would.
+
+        A half-answered prompt or dialog, a question, help, or a paused demo is
+        abandoned at once. A running computation is aborted, and since the engine
+        reports an abort back rather than ending at once, `then` runs when the aborted
+        command has finished; asked again in the meantime, only the latest runs.
+        Running anything sooner would leave the old command's answer to land in the
+        new one's worksheet.
+        """
+        if self.mode == MODE_COMPUTE:
+            self.returning = then
+            self._abort()
+            return
+        self.returning = None
+        self._leave_for_menu()
+        then()
+
+    def _returned(self) -> None:
+        """Run what `at_menu` held back once the computation it aborted has finished.
+
+        A command whose ending started another computation has that aborted too.
+        """
+        if self.returning is None:
+            return
+        if self.mode == MODE_COMPUTE:
+            self._abort()
+            return
+        then, self.returning = self.returning, None
+        self._leave_for_menu()
+        then()
+
+    def _leave_for_menu(self) -> None:
+        """Abandon whatever is on screen for the command menu, as Esc does.
+
+        A gallery paused between steps lets its window go, as Esc does: the picture
+        stays as an ordinary window.
+        """
+        if self.helping is not None:
+            self.helping = None
+            self.pop_screen()
+        if self.mode == MODE_DEMO and self.demo is not None and self.demo.plotting:
+            self.run_worker(self.plots.release(False))
+        self.mode = MODE_MENU
+        self.confirm = None
+        self.confirmed_over = False
+        self.choosing = None
+        self.closed_window = False
+        self._end_prompt()
 
     # -- key routing -------------------------------------------------------
 
@@ -4347,19 +4408,16 @@ class RederiveApp(App[None]):
     ) -> None:
         """Run `name` as a demo, from whatever state the program is in.
 
-        Used by the web page's demo menu, which can be clicked at any time. Whatever was
-        on screen (a prompt, help, a paused demo) is abandoned first.
+        Used by the web page's demo menu, which can be clicked at any time: the program
+        gets back to the command menu first, as `at_menu` does.
 
         A plot gallery is refused with the same message as Plot when plotting is
         unavailable.
         """
         self.greeting = False
-        if self.helping is not None:
-            self.helping = None
-            self.pop_screen()
-        self.mode = MODE_MENU
-        # Abandon any half-answered command.
-        self._end_prompt()
+        self.at_menu(partial(self._demonstrate, name, plotting, text))
+
+    def _demonstrate(self, name: str, plotting: bool, text: str | None) -> None:
         if plotting and not available():
             self._plot_refused(UNAVAILABLE)
             return
