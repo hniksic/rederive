@@ -504,6 +504,32 @@ class MessageLine(Band):
         self.update(Text(f" {message}", style=self.colors["prompt"]))
 
 
+class KeysInOrder:
+    """A text field that runs its own key bindings as their keys reach it.
+
+    Textual runs a binding only once the key has bubbled from the focused widget back up
+    to the app, while the field inserts a printable character as soon as it arrives.
+    Keys that come in quick succession (typed while the screen is redrawn, or delivered
+    by the terminal in one read) therefore take effect out of order: Backspace followed
+    at once by `x` inserts `x` first and then deletes it. Running the field's own
+    bindings (Backspace, Delete, the cursor keys, the kill ring) here, where its typed
+    characters are inserted, keeps them in the order they were pressed. The app's
+    bindings are all priority bindings, which Textual runs before the key is passed to
+    the field, so they are in order already.
+    """
+
+    async def handle_key(self, event: events.Key) -> bool:
+        field: Any = self
+        if await super().handle_key(event):
+            return True
+        for binding in field._bindings.key_to_bindings.get(event.key, ()):
+            if not binding.priority and await field.app.run_action(binding.action, field):
+                event.stop()
+                event.prevent_default()
+                return True
+        return False
+
+
 class KillRing:
     """An Emacs-style kill ring, for the two widgets that edit a line.
 
@@ -628,7 +654,7 @@ class KillRing:
         self._yanked = (index, start, start + len(text), self._contents())
 
 
-class PromptLine(KillRing, Input):
+class PromptLine(KeysInOrder, KillRing, Input):
     """The input line used by every command that reads a line, except Author.
 
     Textual's input only inserts, so this adds Derive's overwrite mode: with
@@ -723,7 +749,7 @@ class PromptLine(KillRing, Input):
         self._capture(start, end, partial(Input.delete, self, start, end))
 
 
-class AuthorText(KillRing, TextArea):
+class AuthorText(KeysInOrder, KillRing, TextArea):
     """The Author line, which grows to several rows for a long expression.
 
     Enter enters the expression when it is complete, and otherwise starts a new row, so
