@@ -23,10 +23,10 @@ jobs:
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # The suite takes about seven minutes on a runner, longer on Windows. Anything
-    # past twenty is a hang, and a hang left alone runs into GitHub's six-hour ceiling
-    # rather than telling anyone.
-    timeout-minutes: 20
+    # The suite takes ten to fifteen minutes on a runner, and up to twenty on Windows,
+    # whose runners vary most in speed. Anything past the limit is a hang, and a hang
+    # left alone runs into GitHub's six-hour ceiling rather than telling anyone.
+    timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:
