@@ -32,6 +32,7 @@ still parses every line.
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from pathlib import Path
 
@@ -47,9 +48,18 @@ from rederive.engine.computing import (
     to_sympy,
 )
 from rederive.model.expr import Kind, Node
-from rederive.syntax import DeriveSyntaxError, InputMode, ParseState, parse_expression
+from rederive.syntax import (
+    DeriveSyntaxError,
+    FunctionDeclaration,
+    InputMode,
+    ParseState,
+    parse_expression,
+)
 
 CORPUS = Path(__file__).parent / "corpus"
+
+#: The head of a line that defines a function, `NAME(p1, p2) :=`.
+_FUNCTION_HEAD = re.compile(r"([^\W\d]\w*\??)\s*\(([^()]*)\)\s*:=")
 
 #: Names of expressions that settle only on a second Simplify. The list must be exact:
 #: one that starts settling fails just like one that stops, so the list stays accurate.
@@ -74,28 +84,33 @@ UNSETTLED: tuple[str, ...] = (
 def _library() -> dict[str, list[tuple[str, ParseState]]]:
     """The shipped utility file lines, grouped by their `##` header.
 
-    Every line is parsed with a fresh state, as a line of a file: in Word mode, where an
-    unknown name directly before `(` is a call. The files define their own names, so
-    the pre-defined library is withdrawn: a line of `BESSEL.MTH` calls the file's
+    Every line is parsed with a fresh state, as a line of a file: in Word mode, with the
+    functions the file defines known. The files define their own names, so the
+    pre-defined library is withdrawn: a line of `BESSEL.MTH` calls the file's
     `BESSEL_J`, which the replay does not define, not the library's.
     """
-    groups: dict[str, list[tuple[str, ParseState]]] = {}
-    current: list[tuple[str, ParseState]] = []
+    groups: dict[str, list[str]] = {}
+    current: list[str] = []
     for line in (CORPUS / "library-expressions.txt").read_text(encoding="utf-8").splitlines():
         if line.startswith("##"):
             current = groups.setdefault(line[2:].strip(), [])
         elif line.strip() and not line.startswith("#"):
-            current.append(
-                (
-                    line,
-                    ParseState(
-                        input_mode=InputMode.WORD,
-                        reading_file=True,
-                        withdrawn=library.NAMES,
-                    ),
-                )
-            )
-    return groups
+            current.append(line)
+    return {
+        group: [(line, _file_state(lines)) for line in lines]
+        for group, lines in groups.items()
+    }
+
+
+def _file_state(lines: list[str]) -> ParseState:
+    """A state that knows the functions `lines` define, as a file is read."""
+    state = ParseState(input_mode=InputMode.WORD, withdrawn=library.NAMES)
+    for line in lines:
+        head = _FUNCTION_HEAD.match(line)
+        if head is not None:
+            parameters = tuple(filter(None, map(str.strip, head[2].split(","))))
+            state.declare(FunctionDeclaration(head[1], parameters, has_body=True))
+    return state
 
 
 def _parser_cases() -> list[tuple[str, ParseState]]:

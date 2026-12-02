@@ -187,8 +187,8 @@ def test_a_function_rederive_computes_is_none_once_cleared(session):
     from rederive.engine.evaluate import evaluated
 
     session.clear_functions()
-    # As a file reads it, where an unknown name before `(` is a call.
-    state = ParseState(input_mode=InputMode.WORD, reading_file=True)
+    # Parsed where the library is still known, so that it is a call.
+    state = ParseState(input_mode=InputMode.WORD)
     node = parse_expression("DIVISORS(6)", state).node
     assert str(evaluated(node, session.context)) == "DIVISORS(6)"
 

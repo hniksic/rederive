@@ -237,22 +237,6 @@ def test_a_variable_assigned_is_known_to_the_rest_of_the_line():
     assert sexpr("[w1 := 2, w1^2]") == "(vec (:= w1 2) (^ w1 2))"
 
 
-def test_an_unknown_name_before_a_parenthesis_in_a_file_is_a_call():
-    # Derive writes every product with `*`, so a name directly before `(` is a function
-    # defined later in the file, or never. It is declared, so later lines agree.
-    state = ParseState(input_mode=InputMode.WORD, reading_file=True)
-    result = parse("G(x):=H(x+1)+2", state)
-    assert to_sexpr(result.node) == "(fundef G (params x) (+ (call H (+ x 1)) 2))"
-    assert FunctionDeclaration("H", ("_0",)) in result.declarations
-    assert sexpr("K(x):=NOSUCH(x)+1", state) == (
-        "(fundef K (params x) (+ (call NOSUCH x) 1))"
-    )
-    # A blank between them, or a name known as a variable, still multiplies.
-    assert sexpr("foo (x)", state) == "(juxt foo x)"
-    state.declare(VariableDeclaration("a", has_value=True))
-    assert sexpr("a(b+c)", state) == "(juxt a (+ b c))"
-
-
 def test_a_setting_the_caller_ignores_changes_nothing():
     source = Source.from_file("InputMode:=Word\nxyz\n")
     state = ParseState()

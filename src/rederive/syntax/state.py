@@ -234,11 +234,10 @@ class ParseState:
     reads as a declared one; a library function is a name only before `(`, which the
     lexer asks about (`library_function`).
 
-    `reading_file` is set while the text of a file is read, where an unknown name
-    directly before `(` is a function, never a factor. `restoring` is set while the state
-    block of a worksheet is read, whose text Derive wrote as it displays it: there a
-    user's function name that an operand follows without parentheses, `k x`, is a
-    factor, as it was when the line was saved, whatever the state defines later.
+    `restoring` is set while the state block of a worksheet is read, whose text Derive
+    wrote as it displays it: there a user's function name that an operand follows
+    without parentheses, `k x`, is a factor, as it was when the line was saved, whatever
+    the state defines later.
     """
 
     input_mode: InputMode = InputMode.CHARACTER
@@ -247,7 +246,6 @@ class ParseState:
     functions: dict[str, FunctionInfo] = field(default_factory=dict)
     variables: dict[str, VariableInfo] = field(default_factory=dict)
     revision: int = 0
-    reading_file: bool = False
     restoring: bool = False
     withdrawn: frozenset[str] = frozenset()
 
@@ -268,7 +266,6 @@ class ParseState:
             self.input_mode,
             self.case_mode,
             self.input_base,
-            self.reading_file,
             self.restoring,
             self.withdrawn,
         )

@@ -317,15 +317,17 @@ def test_a_file_is_read_in_word_mode(session, file):
     assert session.author("ab + y1").text == "a*b + y*1"
 
 
-def test_a_file_that_sets_the_input_mode_is_still_read_in_word_mode(session, file):
-    """The setting is the session's, for the Author line after the load. Word mode reads
-    every file Derive wrote, so the rest of the file is read in it."""
-    session.settings.assign("InputMode", "Word")
+def test_a_file_that_sets_the_input_mode_reads_the_rest_in_it(session, file):
+    """As in Derive 4.11: the setting is the session's afterwards too. The next file
+    starts in Word mode again."""
     file.write_text("ab\nInputMode := Character\nab\n")
     session.load(file)
-    assert texts(session) == ["ab", "InputMode := Character", "ab"]
+    assert texts(session) == ["ab", "InputMode := Character", "a*b"]
     assert session.settings["InputMode"] == "Character"
     assert session.author("ab").text == "a*b"
+    file.write_text("ab\n")
+    session.merge(file)
+    assert texts(session)[-1] == "ab"
     file.write_text("InputMode := Word\n")
     session.load_utility(file)
     assert session.author("ab").text == "ab"
@@ -530,15 +532,15 @@ async def test_a_utility_file_cannot_redefine_an_added_built_in(session, file):
     assert (await session.simplify("SI(inf)")).text == "pi/2"
 
 
-async def test_an_unknown_name_before_a_parenthesis_in_a_file_is_a_call(session, file):
-    """Derive writes every product with `*`, so `k(x)` is a function defined later in
-    the file, or never, whatever the number of arguments; a known variable still
-    multiplies."""
+async def test_a_file_may_call_a_function_it_defines_further_down(session, file):
+    """Derive 4.11 reads such a call as a product for good, though Derive 5 and 6 save
+    worksheets that make one. Otherwise an unknown name before `(` multiplies when one
+    argument follows, as on the Author line, as FUNCTION.DMO's `2x(y+1)` must."""
     file.write_bytes(
         b"g(x):=k(x)+d\r\n\r\nk(x):=x^2\r\n\r\ng(2)\r\n\r\n"
         b'EXTR_DEC(a,s,r,h):=IF(DER_2ND(a,s,r,h)<0,"Maximum","Minimum")\r\n\r\n'
-        b"AreaUnder(x^2,x,0,1)\r\n\r\nSEP_GEN(p,q,x,y,c):=p\r\n\r\n"
-        b"SEP_GEN(SIN(x),y,x,y,c)\r\n\r\nm:=3\r\n\r\nm(b+c)\r\n"
+        b"AreaUnder(x^2,x,0,1)\r\n\r\nm:=3\r\n\r\nm(b+c)\r\n\r\n"
+        b"#e^(2x(y+1)+y) - #e^(2 x y+2x+y)\r\n"
     )
     assert not session.load(file)
     assert texts(session)[3:5] == [
@@ -547,8 +549,15 @@ async def test_an_unknown_name_before_a_parenthesis_in_a_file_is_a_call(session,
     ]
     assert (await session.simplify("#3")).text == "d + 4"
     assert (await session.simplify("#5")).text == "AreaUnder(x^2, x, 0, 1)"
-    assert (await session.simplify("#7")).text == "SIN(x)"
-    assert (await session.simplify("#9")).text == "3*b + 3*c"
+    assert (await session.simplify("#7")).text == "3*b + 3*c"
+    assert (await session.simplify("#8")).text == "0"
+
+
+def test_a_function_whose_definition_does_not_read_is_not_declared_after(session, file):
+    file.write_text("k(x) := x +\nk(y+1)\n")
+    session.load(file)
+    assert texts(session)[1] == "k(y + 1)"
+    assert session.author("k(y+1)").text == "k*(y + 1)"
 
 
 def test_a_radix_may_be_assigned_as_a_number(session, file):
@@ -572,14 +581,6 @@ def test_a_case_mode_in_a_file_keeps_names_apart_after_it(session, file):
     )
     assert not session.load(file)
     assert session.assignments.keys() == {"Rg", "rg"}
-
-
-def test_character_mode_in_a_file_is_for_the_author_line_after_it(session, file):
-    file.write_bytes(b"InputMode:=Character\r\n\r\nabc:=7\r\n\r\nabc\r\n")
-    session.settings.assign("InputMode", "Word")
-    assert not session.load(file)
-    assert texts(session) == ["InputMode := Character", "abc := 7", "abc"]
-    assert session.settings["InputMode"] == "Character"
 
 
 def test_a_line_that_does_not_parse_is_kept_as_a_string(session, file):
@@ -1627,6 +1628,15 @@ async def test_a_demonstration_step_is_read_in_word_mode(app, tmp_path):
         assert entries(app) == ["ab + 1", "ab + 1"]
         await pilot.press("space")
     assert app.session.author("ab").text == "a*b"
+
+
+async def test_a_demonstration_reads_the_steps_after_an_input_mode_in_it(app, tmp_path):
+    """As the rest of a file is: the next step is not read in Word mode again."""
+    path = tmp_path / "modes.dmo"
+    path.write_text("InputMode := Character\nab + 1\n")
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "o", *path.name, "enter", "space")
+        assert entries(app)[-2:] == ["a*b + 1", "a*b + 1"]
 
 
 async def test_escape_suspends_a_demonstration_where_it_stands(app, demo):

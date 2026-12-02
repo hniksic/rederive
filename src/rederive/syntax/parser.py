@@ -616,37 +616,14 @@ class Parser:
     def argument_list_on_a_variable(self, name: Token, opening: Token) -> _Parsed | None:
         """`NAME(...)` where `NAME` is not a known function.
 
-        With one argument, a name known as anything else, such as a variable or a
-        parameter, multiplies, so return None and let juxtaposition handle it. An
-        unknown name is a function called before it is defined, or one that never is,
-        when the call can't be a product: with no argument or several, which goes for a
-        known name too. In a file it is a call whenever the `(`
-        follows the name directly, since Derive writes every product with `*`; the name
-        is then declared an arbitrary function, so later lines read it the same way.
+        With one argument it multiplies, as in Derive, so return None and let
+        juxtaposition handle it. With no argument or several it can't be a product, so
+        it is a call, of a function defined later or never.
         """
         count = self.lexer.count_arguments(opening.start)
-        if count is None:
+        if count is None or count == 1:
             return None
         written = name.surface or name.value
-        info = self.lexer.state.resolve(written)
-        # Another spelling of a word operator, such as `row`, is no known name here.
-        known = info is not None and not (
-            info.is_keyword_operator and info.canonical in names.INFIX_WORDS
-        )
-        if known and not info.is_function and not info.is_constant:
-            # A Greek letter is known by its name only as a letter: until the session
-            # declares it, it is as unknown as any other name.
-            letter = names.GREEK_LETTERS.get(written) or names.DOS_GREEK.get(written)
-            if letter is not None and not self.lexer.state.is_declared(letter):
-                known = False
-        if known and count == 1:
-            return None
-        in_file = self.lexer.state.reading_file and opening.start == name.end
-        if count == 1 and not in_file:
-            return None
-        if in_file and not known:
-            parameters = tuple(f"_{index}" for index in range(count))
-            self._declare(FunctionDeclaration(written, parameters, has_body=False))
         self.advance()
         self.expect("(", "'('")
         arguments = [] if _is_op(self.peek(), ")") else self.arguments()

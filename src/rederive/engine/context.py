@@ -207,7 +207,7 @@ def library_definition(name: str) -> Definition:
     """
     from rederive.syntax import parse_expression
 
-    state = ParseState(input_mode=InputMode.WORD, reading_file=True)
+    state = ParseState(input_mode=InputMode.WORD)
     node = parse_expression(library.text(name), state).node
     if node.kind is Kind.ASSIGN:
         return Definition((), node.children[1])
