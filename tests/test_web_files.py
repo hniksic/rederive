@@ -847,6 +847,86 @@ async def test_open_picked_before_the_abort_is_in_still_loads(page, storage):
         assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
 
 
+async def _superseded_open(pilot, app, page, runner, picked=True):
+    """Click Open while a computation runs, pick a file in its dialog unless `picked`
+    is false, and click Save before the abort is in, which takes Open's place."""
+    from test_compute import settle, simplify
+
+    await pilot.press("a", *"1+1", "enter")
+    await simplify(pilot, runner)
+    page.handlers["open"]()
+    if picked:
+        page.handlers["picked"]("theirs.mth", SHEET_TEXT)
+    page.handlers["save"]()
+    saving = "TRANSFER SAVE DERIVE file:"
+    assert await settle(pilot, lambda: prompt(app)[0] == saving)
+    await pilot.press("escape")
+
+
+ADDED_THEIRS = "theirs.mth added. A worksheet that LOADs it will find it now"
+
+
+async def test_a_file_picked_for_an_open_another_control_replaced_is_kept(
+    page, storage
+):
+    """Open's load never runs, so the file picked for it is only stored, as a file
+    picked for a command that moved on is, and no later command is handed it."""
+    from test_compute import Blocking
+
+    runner = Blocking()
+    app = _app(page, storage, Session(runner=runner))
+    async with app.run_test() as pilot:
+        await _superseded_open(pilot, app, page, runner)
+        assert storage.read(Path("theirs.mth")) == SHEET_TEXT
+        assert page.notices == [ADDED_THEIRS]
+        assert app.session.file is None
+        await pilot.press("t", "l", "t")
+        assert page.dialogs == [".mth,.dfw,text/plain", ".dat,text/plain"]
+        await pilot.pause()
+        assert [entry.text for entry in app.session.entries] == ["1 + 1"]
+
+
+async def test_a_file_picked_after_its_open_was_replaced_is_kept(page, storage):
+    from test_compute import Blocking
+
+    runner = Blocking()
+    app = _app(page, storage, Session(runner=runner))
+    async with app.run_test() as pilot:
+        await _superseded_open(pilot, app, page, runner, picked=False)
+        assert page.notices == []
+        page.handlers["picked"]("theirs.mth", SHEET_TEXT)
+        await pilot.pause()
+        assert storage.read(Path("theirs.mth")) == SHEET_TEXT
+        assert page.notices == [ADDED_THEIRS]
+        await pilot.press("t", "l", "d")
+        assert len(page.dialogs) == 2
+        assert [entry.text for entry in app.session.entries] == ["1 + 1"]
+
+
+async def test_an_offered_file_whose_open_was_replaced_goes_to_no_other_command(
+    page, storage
+):
+    """The notice's Open, used while a computation runs and then replaced, leaves the
+    file where it was stored and the next command opening its own dialog."""
+    from test_compute import Blocking, settle, simplify
+
+    runner = Blocking()
+    app = _app(page, storage, Session(runner=runner))
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"1+1", "enter")
+        page.handlers["arrived"]([("theirs.mth", SHEET_TEXT)])
+        await simplify(pilot, runner)
+        page.handlers["acted"]()
+        page.handlers["save"]()
+        saving = "TRANSFER SAVE DERIVE file:"
+        assert await settle(pilot, lambda: prompt(app)[0] == saving)
+        await pilot.press("escape", "t", "l", "u")
+        assert page.dialogs == [".mth,.dfw,text/plain"]
+        await pilot.pause()
+        assert app.session.file is None
+        assert storage.read(Path("theirs.mth")) == SHEET_TEXT
+
+
 async def test_save_asks_for_the_name_and_downloads(page, storage):
     app = _app(page, storage)
     async with app.run_test() as pilot:

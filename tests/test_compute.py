@@ -379,6 +379,20 @@ async def test_a_demonstration_chosen_mid_computation_aborts_it_first(
         assert entries(app) == ["1 + 1", "2 + 3", "5"]
 
 
+async def test_a_control_replaced_while_an_abort_comes_back_is_told(app, runner):
+    """Only the latest of two page controls used during one abort runs, and the one it
+    replaced hears that it never will."""
+    done = []
+    async with app.run_test() as pilot:
+        await author(pilot, "1+1")
+        await simplify(pilot, runner)
+        app.at_menu(lambda: done.append("first"), lambda: done.append("first dropped"))
+        app.at_menu(lambda: done.append("second"), lambda: done.append("second dropped"))
+        assert await settle(pilot, lambda: "second" in done)
+        assert done == ["first dropped", "second"]
+        assert entries(app) == ["1 + 1"]
+
+
 async def test_control_enter_aborted_leaves_what_it_entered_standing(app, runner):
     async with app.run_test() as pilot:
         await pilot.press("a")

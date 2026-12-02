@@ -1316,8 +1316,10 @@ class RederiveApp(App[None]):
         #: to supply them.
         self.unfound: Callable[[list[str]], None] | None = None
         #: What `at_menu` was asked to run while a computation was being aborted, run
-        #: once the abort is in, or None.
-        self.returning: Callable[[], None] | None = None
+        #: once the abort is in, with what to tell if it never runs, or None.
+        self.returning: (
+            tuple[Callable[[], None], Callable[[], None] | None] | None
+        ) = None
         #: Demos downloaded in this run, by Derive's file name. They are kept in memory
         #: and not written to disk, so a repeat viewing is instant but the next run
         #: downloads again.
@@ -1759,22 +1761,26 @@ class RederiveApp(App[None]):
     # program back to its command menu first, as Esc would, and then does its work
     # there.
 
-    def at_menu(self, then: Callable[[], None]) -> None:
+    def at_menu(
+        self, then: Callable[[], None], dropped: Callable[[], None] | None = None
+    ) -> None:
         """Run `then` at the command menu, getting there from whatever state the
         program is in as Esc would.
 
         A half-answered prompt or dialog, a question, help, or a paused demo is
         abandoned at once. A running computation is aborted, and since the engine
         reports an abort back rather than ending at once, `then` runs when the aborted
-        command has finished; asked again in the meantime, only the latest runs.
-        Running anything sooner would leave the old command's answer to land in the
-        new one's worksheet.
+        command has finished. Running anything sooner would leave the old command's
+        answer to land in the new one's worksheet. Asked again in the meantime, only
+        the latest runs, and `dropped` is called for the one it replaces.
         """
+        held, self.returning = self.returning, None
+        if held is not None and held[1] is not None:
+            held[1]()
         if self.mode == MODE_COMPUTE:
-            self.returning = then
+            self.returning = (then, dropped)
             self._abort()
             return
-        self.returning = None
         self._leave_for_menu()
         then()
 
@@ -1788,14 +1794,33 @@ class RederiveApp(App[None]):
         if self.mode == MODE_COMPUTE:
             self._abort()
             return
-        then, self.returning = self.returning, None
+        (then, _), self.returning = self.returning, None
         self._leave_for_menu()
         then()
 
-    def open_worksheet(self) -> None:
+    def open_worksheet(
+        self,
+        chooser: Chooser | None = None,
+        dropped: Callable[[], None] | None = None,
+    ) -> None:
         """Transfer Load Derive, run from whatever state the program is in as
-        `at_menu` runs it, for the web page's File > Open."""
-        self.at_menu(partial(self._run_command, menus.TRANSFER_LOAD, "Derive"))
+        `at_menu` runs it, for the web page's File > Open.
+
+        The command asks `chooser` for its file rather than the app's own, so what the
+        page has for this one Open (a dialog it opened during the click, or a file
+        already here) goes to this command and to no other. `dropped` is called if the
+        command never runs, replaced by another control while a computation is aborted.
+        """
+        self.at_menu(partial(self._open_worksheet, chooser), dropped)
+
+    def _open_worksheet(self, chooser: Chooser | None) -> None:
+        usual = self.chooser
+        if chooser is not None:
+            self.chooser = chooser
+        try:
+            self._run_command(menus.TRANSFER_LOAD, "Derive")
+        finally:
+            self.chooser = usual
 
     def save_worksheet(self, empty: Callable[[], None] | None = None) -> None:
         """Transfer Save Derive, run as `open_worksheet` runs Load, for File > Save.

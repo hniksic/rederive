@@ -10,8 +10,8 @@
   Transfer Save Derive, run by the app from whatever state it is in (`open`, `save`).
   Open's dialog opens during the click, since a browser allows one only right after a
   click or a key, and the program may have a computation to abort before it gets to
-  the command. The command then finds the dialog already open, or the file already
-  picked in it, rather than opening one of its own.
+  the command. That command alone is given the dialog, or the file already picked in
+  it, rather than opening one of its own (see `_Pick`).
 * **Files added or dropped** on the page arrive at `arrived` and go into storage,
   where a worksheet's `LOAD` finds them: the files a worksheet loads are named inside
   it, and no dialog asks for them. A single worksheet among them is offered for
@@ -141,12 +141,76 @@ FORGETFUL = "This browser keeps no site data: files and settings go with the tab
 
 
 class _Ahead(Enum):
-    """Where File > Open's dialog stands while the program hasn't yet asked for it."""
+    """Where a dialog stands that was opened before its command asked for a file."""
 
     #: Open, nothing picked yet.
     WAITING = auto()
     #: Dismissed, which abandons the command once it asks.
     DISMISSED = auto()
+
+
+class _Pick:
+    """The file one command reads: picked in a dialog, or one already here.
+
+    A command that reads a file asks for it through `choose`, which `Files` gives the
+    app as its chooser, or which File > Open gives its own load command alone. Either
+    way one `_Pick` serves one command, so what was picked for one command can never
+    be handed to another.
+
+    File > Open opens its dialog before its command has asked, and the notice's Open
+    action has its file before then, so until the command asks, what it will find waits
+    here. A command that never runs, because another control took its place while a
+    computation was being aborted, is `dropped`, and a file picked for it is kept as an
+    added file, as one picked for a command that moved on is.
+    """
+
+    def __init__(self, files: Files, ahead: _Ahead | tuple[str, bytes | None]) -> None:
+        self._files = files
+        #: What the command finds when it asks: the dialog still open or dismissed, or a
+        #: file, as its name and its bytes (None for a file already stored under it).
+        self._ahead: _Ahead | tuple[str, bytes | None] | None = ahead
+        #: The command's callbacks, once it has asked.
+        self._command: (
+            tuple[Callable[[str], str | None], Callable[[], None]] | None
+        ) = None
+        self._dropped = False
+
+    def choose(
+        self,
+        _suffixes: tuple[str, ...],
+        chosen: Callable[[str], str | None],
+        dismissed: Callable[[], None],
+    ) -> bool:
+        """Give the command what there is, as its chooser; the dialog is already open,
+        or done with."""
+        self._command = (chosen, dismissed)
+        ahead, self._ahead = self._ahead, None
+        if ahead is _Ahead.DISMISSED:
+            dismissed()
+        elif isinstance(ahead, tuple):
+            self._files._delivered(chosen, *ahead)
+        return True
+
+    def picked(self, name: str, data: bytes) -> None:
+        if self._command is not None:
+            self._files._delivered(self._command[0], name, data)
+        elif self._dropped:
+            self._files._unwanted(name, data)
+        else:
+            self._ahead = (name, data)
+
+    def dismissed(self) -> None:
+        if self._command is not None:
+            self._command[1]()
+        elif not self._dropped:
+            self._ahead = _Ahead.DISMISSED
+
+    def drop(self) -> None:
+        """The command will never ask: keep a file picked for it as an added file."""
+        self._dropped = True
+        ahead, self._ahead = self._ahead, None
+        if isinstance(ahead, tuple) and ahead[1] is not None:
+            self._files._unwanted(ahead[0], ahead[1])
 
 
 class Files:
@@ -168,18 +232,11 @@ class Files:
         #: The history a reset is a step of, for Ctrl-Z to undo; the app's, once there
         #: is one.
         self.history = History()
-        #: The command waiting on the file dialog, as the callbacks `choose` was given,
-        #: or None.
-        self._choosing: (
-            tuple[Callable[[str], str | None], Callable[[], None]] | None
-        ) = None
+        #: What the open file dialog answers, or None. The page has one dialog, so a
+        #: dialog opened replaces one that never said it was dismissed.
+        self._dialog: _Pick | None = None
         #: The app, once there is one; see `attend`.
         self._app: RederiveApp | None = None
-        #: For Transfer Load Derive run by File > Open or an arrival, what it finds when
-        #: it asks for its file: the dialog opened during the click, or a file, as its
-        #: name and its bytes (None for a file already stored under that name). None
-        #: means the command opens a dialog of its own.
-        self._ahead: _Ahead | tuple[str, bytes | None] | None = None
         #: The file the notice's Open action loads, or None.
         self._offered: str | None = None
 
@@ -315,11 +372,12 @@ class Files:
         """
         if not self._running():
             return
-        # A dialog of the program's own that never said it was dismissed is over.
-        self._choosing = None
-        opened = self._page.choose(_accepted(worksheet.READABLE))
-        self._ahead = _Ahead.WAITING if opened else None
-        self._app.call_next(self._app.open_worksheet)
+        if not self._page.choose(_accepted(worksheet.READABLE)):
+            self._app.call_next(self._app.open_worksheet)
+            return
+        pick = _Pick(self, _Ahead.WAITING)
+        self._dialog = pick
+        self._app.call_next(self._app.open_worksheet, pick.choose, pick.drop)
 
     def save(self) -> None:
         """File > Save: Transfer Save Derive, from whatever state the program is in."""
@@ -345,68 +403,57 @@ class Files:
         It doesn't without the user activation a browser requires of a dialog, which
         the key that chose the command normally grants, or in a browser that can't open
         one on request; the command then asks for the name instead.
-
-        For a command File > Open or an arrival runs, the dialog was opened already,
-        or the file is already here, and the command is given what there is.
         """
-        ahead, self._ahead = self._ahead, None
-        if ahead is None:
-            if not self._page.choose(_accepted(suffixes)):
-                return False
-            self._choosing = (chosen, dismissed)
-        elif ahead is _Ahead.WAITING:
-            self._choosing = (chosen, dismissed)
-        elif ahead is _Ahead.DISMISSED:
-            dismissed()
-        else:
-            self._delivered(chosen, *ahead)
+        if not self._page.choose(_accepted(suffixes)):
+            return False
+        pick = _Pick(self, _Ahead.WAITING)
+        pick.choose(suffixes, chosen, dismissed)
+        self._dialog = pick
         return True
 
     def picked(self, name: str, data: Any) -> None:
-        """Give the name of the file picked in the dialog to the command, and store
+        """Give the name of the file picked in the dialog to its command, and store
         the file under the name the command reads it by.
 
-        A file picked in File > Open's dialog before the program has asked for it waits
+        A file picked in File > Open's dialog before its command has asked for it waits
         for the command. A command that no longer wants it leaves it stored under its
         own name, as an added file.
         """
         raw = received(data)
-        if self._ahead is _Ahead.WAITING:
-            self._ahead = (name, raw)
-            return
-        choosing, self._choosing = self._choosing, None
-        if choosing is None:
-            self._page.said(_arrival([name], [self._kept(name, raw)]))
+        pick, self._dialog = self._dialog, None
+        if pick is None:
+            self._unwanted(name, raw)
         else:
-            self._delivered(choosing[0], name, raw)
+            pick.picked(name, raw)
 
     def dismissed(self) -> None:
         """Abandon the command whose dialog was dismissed."""
-        if self._ahead is _Ahead.WAITING:
-            self._ahead = _Ahead.DISMISSED
-            return
-        choosing, self._choosing = self._choosing, None
-        if choosing is not None:
-            choosing[1]()
+        pick, self._dialog = self._dialog, None
+        if pick is not None:
+            pick.dismissed()
 
     def _open(self, name: str, data: bytes | None) -> None:
         """Load a file already here, as File > Open loads one picked in its dialog."""
-        self._choosing = None
-        self._ahead = (name, data)
         assert self._app is not None
-        self._app.call_next(self._app.open_worksheet)
+        pick = _Pick(self, (name, data))
+        self._app.call_next(self._app.open_worksheet, pick.choose, pick.drop)
 
     def _delivered(
         self, chosen: Callable[[str], str | None], name: str, data: bytes | None
     ) -> None:
-        """Give a command the file picked for it, as `picked` does."""
+        """Give a command the file picked for it, storing it under the name the command
+        reads it by; `data` is None for a file already stored under its name."""
         named = chosen(name)
         if data is None:
             return
         if named is None:
-            self._page.said(_arrival([name], [self._kept(name, data)]))
+            self._unwanted(name, data)
         else:
             self._kept(named, data)
+
+    def _unwanted(self, name: str, data: bytes) -> None:
+        """Keep a file picked for a command that no longer wants it, as an added file."""
+        self._page.said(_arrival([name], [self._kept(name, data)]))
 
     def _running(self) -> bool:
         """Whether the app is running, saying it isn't yet if not."""
