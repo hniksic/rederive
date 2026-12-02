@@ -6,11 +6,19 @@
   dialog through `choose`. The file picked arrives at `picked`, as bytes, goes into
   storage under its name, and the command goes on as if that name had been typed at its
   prompt. Where the dialog can't open, the command asks for the name as on the desktop.
-* **A file added or dropped** on the page arrives at `arrived` and goes into storage,
-  where a worksheet's `LOAD` finds it: the files a worksheet loads are named inside it,
-  and no dialog asks for them. It isn't loaded on arrival, since Load replaces the
-  worksheet and a dropped file shouldn't discard the current one. `unfound` tells the
-  user which files a `LOAD` missed, and how to supply them.
+* **File > Open and File > Save** on the page's menu are Transfer Load Derive and
+  Transfer Save Derive, run by the app from whatever state it is in (`open`, `save`).
+  Open's dialog opens during the click, since a browser allows one only right after a
+  click or a key, and the program may have a computation to abort before it gets to
+  the command. The command then finds the dialog already open, or the file already
+  picked in it, rather than opening one of its own.
+* **Files added or dropped** on the page arrive at `arrived` and go into storage,
+  where a worksheet's `LOAD` finds them: the files a worksheet loads are named inside
+  it, and no dialog asks for them. A single worksheet among them is offered for
+  opening, through the same command as File > Open: loaded at once if the worksheet is
+  empty, otherwise by the action on the notice that reports it, since Load replaces the
+  worksheet and a dropped file shouldn't discard the current one unasked. `unfound`
+  tells the user which files a `LOAD` missed, and how to supply them.
 * **A link** carries the worksheet in the URL fragment, which is never sent to a server.
   `linked` writes it there and `shared` reads it back on the next visit. It carries
   what Save would write, so a worksheet read from a Derive for Windows file goes as a
@@ -31,6 +39,7 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Callable
+from enum import Enum, auto
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +50,7 @@ from rederive.model.session import Session
 from rederive.model.settings import DEFAULTS
 from rederive.model.undo import History
 from rederive.platform.web import WebStorage, received
-from rederive.ui.app import STATE_FILE
+from rederive.ui.app import STATE_FILE, RederiveApp
 
 __all__ = ["Files", "SHARED", "STATE"]
 
@@ -81,21 +90,38 @@ TOO_LONG = (
     " Transfer Save writes it to a file instead"
 )
 
-#: Shown when a file is added or dropped, saying what finds it there.
-ARRIVED = "{name} is in this page now, where a worksheet's LOAD finds it"
+#: Shown when files are added or dropped, saying what they are now good for.
+ARRIVED = "{names} added. A worksheet that LOADs {them} will find {them} now"
 
-#: The same for a file the store has no room for, which only this visit has.
+#: The same for files the store has no room for, which only this visit has.
 ARRIVED_UNREMEMBERED = (
-    "{name} is in this page until it is closed, with no room to remember it longer;"
-    " a worksheet's LOAD finds it until then"
+    "{names} added. A worksheet that LOADs {them} will find {them} until this page is"
+    " closed (no room to remember {them} longer)"
 )
+
+#: The same when the store has room for only some of them.
+ARRIVED_PARTLY = (
+    "{names} added. A worksheet that LOADs them will find them now, and {forgotten}"
+    " until this page is closed (no room to remember {them} longer)"
+)
+
+#: The action on the notice for a single worksheet added to a worksheet in use.
+OPEN = "Open"
 
 #: Page notice for the files a `LOAD` could not find, with the remedy: the message line
 #: has already said that they could not be found.
 UNFOUND = (
-    "{names} {verb} not in this page. Drop {pronoun} on the page or add {pronoun} with"
-    " File > Add file..., then load again"
+    "{names} {verb} not in this page. Drop {pronoun} here or use File > Add supporting"
+    " files..., then load again"
 )
+
+#: Shown for File > Save with nothing to save, where the command only beeps: a click
+#: answered with nothing but a beep looks like a click that went nowhere.
+NOTHING_TO_SAVE = "There is nothing to save: the worksheet is empty"
+
+#: Shown when File > Open, File > Save or a notice's action is used before the program
+#: has started.
+TOO_SOON = "Rederive is still starting; try again in a moment"
 
 #: What a file dialog accepts besides the extensions a command reads, as the page's
 #: own picker does: a worksheet is plain text whatever it is called.
@@ -112,6 +138,15 @@ FROM_LINK = "{count} expression{s} from the link in this page's address"
 #: Page notice when the browser keeps no site data (e.g. private browsing). Everything
 #: works, but nothing outlives the tab, which the user couldn't otherwise tell.
 FORGETFUL = "This browser keeps no site data: files and settings go with the tab"
+
+
+class _Ahead(Enum):
+    """Where File > Open's dialog stands while the program hasn't yet asked for it."""
+
+    #: Open, nothing picked yet.
+    WAITING = auto()
+    #: Dismissed, which abandons the command once it asks.
+    DISMISSED = auto()
 
 
 class Files:
@@ -138,6 +173,15 @@ class Files:
         self._choosing: (
             tuple[Callable[[str], str | None], Callable[[], None]] | None
         ) = None
+        #: The app, once there is one; see `attend`.
+        self._app: RederiveApp | None = None
+        #: For Transfer Load Derive run by File > Open or an arrival, what it finds when
+        #: it asks for its file: the dialog opened during the click, or a file, as its
+        #: name and its bytes (None for a file already stored under that name). None
+        #: means the command opens a dialog of its own.
+        self._ahead: _Ahead | tuple[str, bytes | None] | None = None
+        #: The file the notice's Open action loads, or None.
+        self._offered: str | None = None
 
     # -- before the screen -------------------------------------------------
 
@@ -206,18 +250,23 @@ class Files:
 
     # -- while the screen is up --------------------------------------------
 
-    def attend(self) -> None:
-        """Connect the page's file controls and tab-closing events to this session.
+    def attend(self, app: RederiveApp) -> None:
+        """Connect the page's file controls and tab-closing events to this session and
+        to `app`, which runs the commands File > Open and File > Save stand for.
 
         The proxies are kept for the lifetime of the page.
         """
         import js
         from pyodide.ffi import create_proxy, to_js
 
+        self._app = app
         table = {
             "arrived": self.arrived,
             "picked": self.picked,
             "dismissed": self.dismissed,
+            "open": self.open,
+            "save": self.save,
+            "acted": self.acted,
             "linked": self.linked,
             "reset": self.reset,
         }
@@ -230,9 +279,59 @@ class Files:
         js.window.addEventListener("pagehide", leaving)
         js.document.addEventListener("visibilitychange", leaving)
 
-    def arrived(self, name: str, data: Any) -> None:
-        """Store a file the user added or dropped, and tell them its name."""
-        self._said_arrived(name, self._kept(name, data))
+    def arrived(self, given: Any, unread: Any = ()) -> None:
+        """Store the files the user added or dropped, and say what they are for.
+
+        `given` holds a name and its bytes for each file the page could read, and
+        `unread` a sentence for each it couldn't. A single worksheet is offered for
+        opening: loaded at once into an empty worksheet, and otherwise by the notice's
+        Open action, since loading replaces the worksheet. Several files, or one that
+        isn't a worksheet, are only stored, and reported in one notice.
+        """
+        files = [(str(pair[0]), received(pair[1])) for pair in given]
+        unread = [str(sentence) for sentence in unread]
+        if len(files) == 1 and not unread and _is_worksheet(files[0][0]):
+            name, data = files[0]
+            app = self._app
+            if app is not None and app.is_running and not app.session.entries:
+                self._open(name, data)
+                return
+            remembered = self._kept(name, data)
+            self._offered = name
+            self._page.said(_arrival([name], [remembered]), True, OPEN)
+            return
+        remembered = [self._kept(name, data) for name, data in files]
+        said = [_arrival([name for name, _ in files], remembered)] if files else []
+        if said or unread:
+            self._page.said(". ".join(said + unread))
+
+    def open(self) -> None:
+        """File > Open: Transfer Load Derive, from whatever state the program is in.
+
+        Called during the click, so the dialog opens here: the program may have a
+        computation to abort first, and by the time it gets to the command the click
+        may no longer allow a dialog. Where none opens, the command asks for the name
+        as it does from the keys.
+        """
+        if not self._running():
+            return
+        # A dialog of the program's own that never said it was dismissed is over.
+        self._choosing = None
+        opened = self._page.choose(_accepted(worksheet.READABLE))
+        self._ahead = _Ahead.WAITING if opened else None
+        self._app.call_next(self._app.open_worksheet)
+
+    def save(self) -> None:
+        """File > Save: Transfer Save Derive, from whatever state the program is in."""
+        if not self._running():
+            return
+        self._app.call_next(self._app.save_worksheet, self._nothing_to_save)
+
+    def acted(self) -> None:
+        """Open the file the notice offered, as File > Open opens one picked."""
+        name, self._offered = self._offered, None
+        if name is not None and self._running():
+            self._open(name, None)
 
     def choose(
         self,
@@ -246,47 +345,92 @@ class Files:
         It doesn't without the user activation a browser requires of a dialog, which
         the key that chose the command normally grants, or in a browser that can't open
         one on request; the command then asks for the name instead.
+
+        For a command File > Open or an arrival runs, the dialog was opened already,
+        or the file is already here, and the command is given what there is.
         """
-        if not self._page.choose(",".join([*suffixes, ALSO_ACCEPTED])):
-            return False
-        self._choosing = (chosen, dismissed)
+        ahead, self._ahead = self._ahead, None
+        if ahead is None:
+            if not self._page.choose(_accepted(suffixes)):
+                return False
+            self._choosing = (chosen, dismissed)
+        elif ahead is _Ahead.WAITING:
+            self._choosing = (chosen, dismissed)
+        elif ahead is _Ahead.DISMISSED:
+            dismissed()
+        else:
+            self._delivered(chosen, *ahead)
         return True
 
     def picked(self, name: str, data: Any) -> None:
         """Give the name of the file picked in the dialog to the command, and store
         the file under the name the command reads it by.
 
-        A command that no longer wants it leaves it stored under its own name, as an
-        added file.
+        A file picked in File > Open's dialog before the program has asked for it waits
+        for the command. A command that no longer wants it leaves it stored under its
+        own name, as an added file.
         """
+        raw = received(data)
+        if self._ahead is _Ahead.WAITING:
+            self._ahead = (name, raw)
+            return
         choosing, self._choosing = self._choosing, None
-        named = None if choosing is None else choosing[0](name)
-        if named is None:
-            self._said_arrived(name, self._kept(name, data))
+        if choosing is None:
+            self._page.said(_arrival([name], [self._kept(name, raw)]))
         else:
-            self._kept(named, data)
+            self._delivered(choosing[0], name, raw)
 
     def dismissed(self) -> None:
         """Abandon the command whose dialog was dismissed."""
+        if self._ahead is _Ahead.WAITING:
+            self._ahead = _Ahead.DISMISSED
+            return
         choosing, self._choosing = self._choosing, None
         if choosing is not None:
             choosing[1]()
+
+    def _open(self, name: str, data: bytes | None) -> None:
+        """Load a file already here, as File > Open loads one picked in its dialog."""
+        self._choosing = None
+        self._ahead = (name, data)
+        assert self._app is not None
+        self._app.call_next(self._app.open_worksheet)
+
+    def _delivered(
+        self, chosen: Callable[[str], str | None], name: str, data: bytes | None
+    ) -> None:
+        """Give a command the file picked for it, as `picked` does."""
+        named = chosen(name)
+        if data is None:
+            return
+        if named is None:
+            self._page.said(_arrival([name], [self._kept(name, data)]))
+        else:
+            self._kept(named, data)
+
+    def _running(self) -> bool:
+        """Whether the app is running, saying it isn't yet if not."""
+        if self._app is not None and self._app.is_running:
+            return True
+        self._page.said(TOO_SOON)
+        return False
+
+    def _nothing_to_save(self) -> None:
+        self._page.said(NOTHING_TO_SAVE)
 
     def unfound(self, names: list[str]) -> None:
         """Tell the user how to supply the files a `LOAD` could not find, as the
         app's `unfound`.
 
-        The notice is kept until the user dismisses it or another takes its place, as
-        the one for a file supplied does: it is an instruction, followed while the user
-        goes to find the files.
+        The notice is kept until the user dismisses it or another takes its place: it is
+        an instruction, followed while the user goes to find the files.
         """
         several = len(names) > 1
-        listed = names[0] if not several else f"{', '.join(names[:-1])} and {names[-1]}"
         self._page.said(
             UNFOUND.format(
-                names=listed,
+                names=_listed(names),
                 verb="are" if several else "is",
-                pronoun="them" if several else "it",
+                pronoun=_them(names),
             ),
             True,
         )
@@ -301,13 +445,6 @@ class Files:
         raw = received(data)
         contents = raw if dfw.is_worksheet(raw) else worksheet.decoded(raw)
         return self._storage.keep(Path(name), contents)
-
-    def _said_arrived(self, name: str, remembered: bool) -> None:
-        """Tell the user a file is in the page, and what finds it there."""
-        if remembered:
-            self._page.said(ARRIVED.format(name=name))
-        else:
-            self._page.said(ARRIVED_UNREMEMBERED.format(name=name))
 
     def linked(self) -> None:
         """Put the worksheet in the address, and copy it to the clipboard if allowed.
@@ -349,6 +486,41 @@ class Files:
     def _refused(self, why: str) -> None:
         """Report that the clipboard refused the link."""
         self._page.said(f"{why} - the address bar carries the link either way")
+
+
+def _arrival(names: list[str], remembered: list[bool]) -> str:
+    """Say which files arrived and what finds them, naming any the store has no room
+    for, which only this visit has."""
+    forgotten = [name for name, kept in zip(names, remembered) if not kept]
+    if not forgotten:
+        return ARRIVED.format(names=_listed(names), them=_them(names))
+    if len(forgotten) == len(names):
+        return ARRIVED_UNREMEMBERED.format(names=_listed(names), them=_them(names))
+    return ARRIVED_PARTLY.format(
+        names=_listed(names), forgotten=_listed(forgotten), them=_them(forgotten)
+    )
+
+
+def _listed(names: list[str]) -> str:
+    """`a.mth`, `a.mth and b.mth`, `a.mth, b.mth and c.mth`."""
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _them(names: list[str]) -> str:
+    return "them" if len(names) > 1 else "it"
+
+
+def _is_worksheet(name: str) -> bool:
+    """Whether a file is one Transfer Load Derive reads, by its extension."""
+    return Path(name).suffix.lower() in worksheet.READABLE
+
+
+def _accepted(suffixes: tuple[str, ...]) -> str:
+    """What a file dialog accepts for a command that reads files ending in
+    `suffixes`."""
+    return ",".join([*suffixes, ALSO_ACCEPTED])
 
 
 def _fragment() -> str | None:

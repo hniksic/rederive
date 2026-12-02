@@ -13,7 +13,8 @@
 //   seconds after a key or a click: the keypress that chose the command is
 //   what lets it open, and where it cannot, the program asks for a name
 //   instead. The files a worksheet loads are named inside it, and are handed
-//   over beforehand, picked with the menu's button or dropped on the page.
+//   over beforehand, picked with Add supporting files or dropped on the page.
+//   A single worksheet handed over that way is offered for opening as well.
 // * **A link is the address.** The worksheet goes in the fragment, which is
 //   the half of a URL no server is ever sent, so a shared link carries the
 //   mathematics and tells nobody about it.
@@ -21,9 +22,12 @@
 // The controls are on one menu in a corner rather than in a bar, because the
 // terminal is the page and a bar would take a row of it away from the program.
 // It is faded until pointed at, and the keyboard goes back to the terminal the
-// moment anything on it has been used. Beside the gestures the menu carries
-// the one piece of housekeeping a tab that remembers its settings needs, which
-// is a way to make it forget them.
+// moment anything on it has been used. Its first two items are the program's
+// own Transfer Load Derive and Transfer Save Derive, for a reader who has not
+// learned the keys; Open's dialog is opened by the click itself, since by the
+// time the program gets to it the click may no longer allow one. Beside the
+// gestures the menu carries the one piece of housekeeping a tab that remembers
+// its settings needs, which is a way to make it forget them.
 
 const NOTICE_SECONDS = 8;
 
@@ -65,6 +69,14 @@ export function wire(term) {
   });
   picker.addEventListener('change', () => {
     take(picker.files);
+    focus();
+  });
+  named('open').addEventListener('click', () => {
+    if (ready()) handlers.open();
+    focus();
+  });
+  named('save').addEventListener('click', () => {
+    if (ready()) handlers.save();
     focus();
   });
   // The command's dialog has an input of its own, which takes one file and
@@ -159,7 +171,7 @@ export function choose(accept) {
   if (typeof chooser.showPicker !== 'function') return false;
   const activation = navigator.userActivation;
   if (activation !== undefined && !activation.isActive) return false;
-  // Cleared for the same reason as the menu's picker.
+  // Cleared for the same reason as Add supporting files' picker.
   chooser.value = '';
   chooser.accept = accept;
   try {
@@ -177,9 +189,22 @@ export function choose(accept) {
 // until it is dismissed or the next notice takes its place, since how long
 // following it takes is not the page's to guess. A kept notice shows a mark
 // to click, so that it does not look like something to be waited out.
-export function said(text, kept = false) {
+//
+// A notice can carry an `action`, a button with those words on it, which does
+// what Python said it would when it offered it and dismisses the notice too.
+export function said(text, kept = false, action = null) {
   if (notice === null) return;
   notice.textContent = text;
+  if (action !== null && action !== undefined) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'notice-action';
+    button.textContent = action;
+    button.addEventListener('click', () => {
+      if (ready()) handlers.acted();
+    });
+    notice.append(button);
+  }
   notice.classList.toggle('kept', kept);
   notice.hidden = false;
   clearTimeout(timer);
@@ -193,19 +218,26 @@ function unsaid() {
 
 // -- what the gestures produce ------------------------------------------------
 
-// Every file handed over, read as bytes and passed on one at a time. Bytes
+// Every file handed over, read as bytes and passed on together, as pairs of a
+// name and its bytes, so that what is said about them is said once. Bytes
 // rather than text: a Derive for Windows worksheet is binary, and an old math
 // file is in a DOS code page, and which a file is Python decides. A file that
-// will not read is reported and the rest still arrive: a drop of six
-// worksheets should not be lost to one of them.
+// will not read is passed on as a sentence saying so, and the rest still
+// arrive: a drop of six worksheets should not be lost to one of them.
 function take(files) {
   if (!ready()) return;
-  for (const file of files) {
-    file
-      .arrayBuffer()
-      .then((buffer) => handlers.arrived(file.name, new Uint8Array(buffer)))
-      .catch((error) => said(`${file.name} could not be read: ${error}`));
-  }
+  const reading = Array.from(files, (file) =>
+    file.arrayBuffer().then(
+      (buffer) => [file.name, new Uint8Array(buffer)],
+      (error) => `${file.name} could not be read: ${error}`,
+    ),
+  );
+  if (reading.length === 0) return;
+  Promise.all(reading).then((read) => {
+    const given = read.filter((each) => typeof each !== 'string');
+    const unread = read.filter((each) => typeof each === 'string');
+    handlers.arrived(given, unread);
+  });
 }
 
 function ready() {

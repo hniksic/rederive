@@ -1,5 +1,5 @@
-"""File handling in the browser, tested without one: the store, downloads, links, and
-the file dialog of a command that reads a file.
+"""File handling in the browser, tested without one: the store, downloads, links, the
+file dialog of a command that reads a file, and the page's File menu.
 
 A browser has no filesystem, only the store, downloads and the link, so these tests
 check which of them a file went through and what the user was told. All the Python is
@@ -11,6 +11,7 @@ clipboard that can refuse, an address). No browser is started.
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,13 @@ from rederive import platform
 from rederive.model import worksheet
 from rederive.model.session import Session
 from rederive.platform.web import CLIPBOARD_REFUSED, KEPT, Web, WebStorage
-from rederive.ui.app import CHOOSING_FILE, ENTER_OPTION, RederiveApp
+from rederive.ui.app import (
+    CHOOSING_FILE,
+    ENTER_OPTION,
+    MODE_COMPUTE,
+    MODE_MENU,
+    RederiveApp,
+)
 from rederive.web import files as gestures
 from rederive.web.files import Files
 
@@ -373,9 +380,37 @@ def test_a_reset_is_undone_like_a_command(page, storage):
 
 def test_a_dropped_file_says_what_finds_it(page, storage):
     """It arrived unrequested, so the notice says what it is there for."""
-    Files(page, Session(), storage).arrived("theirs.mth", b"x^3\n")
-    assert storage.read(Path("theirs.mth")) == b"x^3\n"
-    assert page.notices[-1] == gestures.ARRIVED.format(name="theirs.mth")
+    Files(page, Session(), storage).arrived([("theirs.dat", b"1, 2\n")])
+    assert storage.read(Path("theirs.dat")) == b"1, 2\n"
+    assert page.notices == [
+        "theirs.dat added. A worksheet that LOADs it will find it now"
+    ]
+    assert page.actions == [None]
+
+
+def test_files_dropped_together_are_reported_together(page, storage):
+    """One notice for the lot, rather than one each with only the last left standing.
+    Several files are only stored, worksheets among them: which to open isn't the page's
+    to guess."""
+    Files(page, Session(), storage).arrived(
+        [("a.mth", b"x\n"), ("b.mth", b"y\n"), ("c.dat", b"1\n")]
+    )
+    assert page.notices == [
+        "a.mth, b.mth and c.dat added. A worksheet that LOADs them will find them now"
+    ]
+    assert page.actions == [None]
+    assert storage.read(Path("b.mth")) == b"y\n"
+
+
+def test_a_file_that_would_not_read_is_reported_beside_the_rest(page, storage):
+    Files(page, Session(), storage).arrived(
+        [("a.mth", b"x\n")], ["b.mth could not be read: NotReadableError"]
+    )
+    assert page.notices == [
+        "a.mth added. A worksheet that LOADs it will find it now."
+        " b.mth could not be read: NotReadableError"
+    ]
+    assert page.actions == [None]
 
 
 # -- worksheets of Derive for Windows, which are binary -------------------------
@@ -393,9 +428,11 @@ def _worksheet(*expressions):
 def test_a_dropped_worksheet_is_kept_as_its_bytes_and_loads(page, storage):
     """As on the desktop: the bytes Load reads are the bytes that were dropped."""
     data = _worksheet("x^2", "#1+1")
-    Files(page, Session(), storage).arrived(DFW.name, data)
+    Files(page, Session(), storage).arrived([(DFW.name, data)])
     assert storage.read(DFW) == data
-    assert page.notices[-1] == gestures.ARRIVED.format(name=DFW.name)
+    assert page.notices[-1] == (
+        "work.dfw added. A worksheet that LOADs it will find it now"
+    )
     session = Session()
     session.load(DFW)
     assert [entry.text for entry in session.entries] == ["x^2", "#1 + 1"]
@@ -403,7 +440,7 @@ def test_a_dropped_worksheet_is_kept_as_its_bytes_and_loads(page, storage):
 
 def test_a_worksheet_is_remembered_by_the_next_visit(page, storage):
     data = _worksheet("x")
-    Files(page, Session(), storage).arrived(DFW.name, data)
+    Files(page, Session(), storage).arrived([(DFW.name, data)])
     returning = again(page)
     assert returning.read(DFW) == data
     session = Session()
@@ -423,9 +460,12 @@ def test_a_worksheet_too_large_to_remember_still_loads_now(page):
     platform.use(Web(page))
     storage = platform.current().storage()
     files = Files(page, Session(), storage)
-    files.arrived("small.mth", b"x + 1\n")
-    files.arrived(DFW.name, _worksheet(*["x^2 + 1"] * 200))
-    assert "no room to remember it" in page.notices[-1]
+    files.arrived([("small.mth", b"x + 1\n")])
+    files.arrived([(DFW.name, _worksheet(*["x^2 + 1"] * 200))])
+    assert page.notices[-1] == (
+        "work.dfw added. A worksheet that LOADs it will find it until this page is"
+        " closed (no room to remember it longer)"
+    )
     session = Session()
     session.load(DFW)
     assert len(session.entries) == 200
@@ -451,7 +491,7 @@ def test_a_store_from_before_binary_files_still_reads(page):
 def test_a_dos_math_file_is_decoded_as_on_the_desktop(page, storage):
     """Code page 437, where `\\xe3` is pi, as Derive for DOS wrote it."""
     raw = b"\xe3 + 1\r\n"
-    Files(page, Session(), storage).arrived("old.mth", raw)
+    Files(page, Session(), storage).arrived([("old.mth", raw)])
     assert storage.read(Path("old.mth")).decode("utf-8") == worksheet.decoded(raw)
     session = Session()
     session.load(Path("old.mth"))
@@ -460,7 +500,7 @@ def test_a_dos_math_file_is_decoded_as_on_the_desktop(page, storage):
 
 def test_a_worksheet_is_linked_as_the_math_file_it_saves_as(page, storage):
     """A link carries what Save writes: the expressions, as text."""
-    Files(page, Session(), storage).arrived(DFW.name, _worksheet("x^2"))
+    Files(page, Session(), storage).arrived([(DFW.name, _worksheet("x^2"))])
     session = Session()
     session.load(DFW)
     assert session.file == Path("work.mth")
@@ -473,11 +513,11 @@ def test_a_worksheet_is_linked_as_the_math_file_it_saves_as(page, storage):
 # -- the file dialog of a command that reads a file -------------------------------
 
 
-def _app(page, storage):
+def _app(page, storage, session=None):
     """The app with the page's file operations attached, as `web.boot` does."""
-    app = RederiveApp()
+    app = RederiveApp(session)
     files = Files(page, app.session, storage)
-    files.attend()
+    files.attend(app)
     app.chooser = files.choose
     app.unfound = files.unfound
     return app
@@ -582,7 +622,7 @@ async def test_a_dismissed_dialog_lands_where_esc_at_the_prompt_does(page, stora
 async def test_a_dialog_that_will_not_open_leaves_the_name_prompt(page, storage):
     """Without user activation, or `showPicker`, the page refuses, and the command asks
     for the name as on the desktop, finding a file added to the page by it."""
-    Files(page, Session(), storage).arrived("theirs.mth", b"y\n")
+    Files(page, Session(), storage).arrived([("theirs.mth", b"y\n")])
     page.opens = False
     app = _app(page, storage)
     async with app.run_test() as pilot:
@@ -601,7 +641,9 @@ async def test_a_file_picked_after_the_program_moved_on_is_only_kept(page, stora
         await pilot.pause()
         assert app.session.entries == []
         assert storage.read(Path("late.mth")) == b"z\n"
-        assert page.notices == [gestures.ARRIVED.format(name="late.mth")]
+        assert page.notices == [
+            "late.mth added. A worksheet that LOADs it will find it now"
+        ]
 
 
 async def test_a_picked_file_that_cannot_be_read_leaves_its_name_up(page, storage):
@@ -629,12 +671,12 @@ async def test_a_worksheet_whose_load_misses_a_file_says_how_to_supply_it(page, 
         await pilot.pause()
         assert message(app) == "other.mth could not be found"
         assert page.notices == [
-            "other.mth is not in this page. Drop it on the page or add it with"
-            " File > Add file..., then load again"
+            "other.mth is not in this page. Drop it here or use File > Add supporting"
+            " files..., then load again"
         ]
         assert page.kept == [True]
         # Supplied, the same worksheet loads it.
-        Files(page, app.session, storage).arrived("other.mth", b"f(x) := x^2\n")
+        Files(page, app.session, storage).arrived([("other.mth", b"f(x) := x^2\n")])
         await pilot.press("t", "l", "d")
         page.handlers["picked"]("main.mth", b'LOAD("other.mth")\nx\n')
         await pilot.pause()
@@ -650,8 +692,8 @@ async def test_a_load_typed_at_the_author_line_says_how_to_supply_its_file(
         await pilot.press("a", *'LOAD("a.mth")', "enter")
         assert message(app) == "a.mth could not be found"
         assert page.notices == [
-            "a.mth is not in this page. Drop it on the page or add it with"
-            " File > Add file..., then load again"
+            "a.mth is not in this page. Drop it here or use File > Add supporting"
+            " files..., then load again"
         ]
 
 
@@ -664,6 +706,258 @@ async def test_every_file_a_load_missed_is_named_once(page, storage):
         )
         await pilot.pause()
         assert page.notices == [
-            "a.mth and b.mth are not in this page. Drop them on the page or add them"
-            " with File > Add file..., then load again"
+            "a.mth and b.mth are not in this page. Drop them here or use File > Add"
+            " supporting files..., then load again"
         ]
+
+
+# -- the File menu's Open and Save ------------------------------------------------
+
+
+def test_the_page_calls_only_what_python_hands_it():
+    """The fake page calls Python by name, so the real module's calls must be checked:
+    a handler `files.js` calls and Python never attended would throw in a browser."""
+    source = (Path(__file__).resolve().parents[1] / "web" / "files.js").read_text()
+    called = set(re.findall(r"handlers\.(\w+)\(", source))
+    page = FakeTab()
+    Files(page, Session(), WebStorage(page)).attend(RederiveApp())
+    assert called <= set(page.handlers)
+    assert {"open", "save", "acted"} <= called
+
+
+SHEET_TEXT = b"x^2\n#1 + 1\n"
+
+
+async def test_open_loads_the_file_picked_as_transfer_load_derive_does(page, storage):
+    """The dialog opens during the click, before the program has done anything, and the
+    file picked is loaded by the command itself, as one step for undo."""
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        page.handlers["open"]()
+        assert page.dialogs == [".mth,.dfw,text/plain"]
+        await pilot.pause()
+        assert message(app) == CHOOSING_FILE
+        page.handlers["picked"]("theirs.mth", SHEET_TEXT)
+        await pilot.pause()
+        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert app.session.file == Path("theirs.mth")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert message(app) == ENTER_OPTION
+        assert page.notices == []
+        await pilot.press("ctrl+z")
+        assert message(app) == "Undid Transfer Load Derive"
+
+
+async def test_open_abandons_a_half_answered_prompt(page, storage):
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"x+")
+        assert prompt(app)[0] == "AUTHOR expression:"
+        page.handlers["open"]()
+        await pilot.pause()
+        assert not _prompted(app)
+        page.handlers["picked"]("theirs.mth", SHEET_TEXT)
+        await pilot.pause()
+        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert band(app)[0].startswith(" COMMAND:")
+
+
+async def test_open_abandons_a_dialog_and_its_submenus(page, storage):
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        await pilot.press("o", "n")
+        page.handlers["open"]()
+        page.handlers["dismissed"]()
+        await pilot.pause()
+        assert band(app)[0].startswith(" COMMAND:")
+        assert message(app) == ENTER_OPTION
+        assert not _prompted(app)
+
+
+async def test_open_picks_a_file_before_the_program_asks_for_one(page, storage):
+    """The dialog is the click's, and can be answered before the program has got to the
+    command; the file then waits for it."""
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        page.handlers["open"]()
+        page.handlers["picked"]("theirs.mth", SHEET_TEXT)
+        await pilot.pause()
+        await pilot.pause()
+        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert storage.read(Path("theirs.mth")) == SHEET_TEXT
+
+
+async def test_open_dismissed_leaves_the_program_at_its_menu(page, storage):
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"x+")
+        page.handlers["open"]()
+        page.handlers["dismissed"]()
+        await pilot.pause()
+        assert not _prompted(app)
+        assert band(app)[0].startswith(" COMMAND:")
+        assert message(app) == ENTER_OPTION
+        assert app.session.entries == []
+
+
+async def test_open_where_no_dialog_opens_asks_for_the_name(page, storage):
+    """As Transfer Load Derive does from its keys."""
+    Files(page, Session(), storage).arrived([("theirs.mth", b"y\n")])
+    page.opens = False
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        page.handlers["open"]()
+        await pilot.pause()
+        assert prompt(app)[0] == "TRANSFER LOAD DERIVE file:"
+        await pilot.press(*"theirs", "enter")
+        assert [entry.text for entry in app.session.entries] == ["y"]
+
+
+async def test_open_mid_computation_aborts_it_and_loads_once_it_is_over(page, storage):
+    """The dialog opens during the click, while the computation is still being
+    aborted, and the file is loaded once the program is back at its menu."""
+    from test_compute import Blocking, settle, simplify
+
+    runner = Blocking()
+    app = _app(page, storage, Session(runner=runner))
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"1+1", "enter")
+        await simplify(pilot, runner)
+        assert app.mode == MODE_COMPUTE
+        page.handlers["open"]()
+        assert page.dialogs == [".mth,.dfw,text/plain"]
+        assert await settle(pilot, lambda: message(app) == CHOOSING_FILE)
+        page.handlers["picked"]("theirs.mth", SHEET_TEXT)
+        assert await settle(pilot, lambda: app.session.file == Path("theirs.mth"))
+        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert app.mode == MODE_MENU
+
+
+async def test_open_picked_before_the_abort_is_in_still_loads(page, storage):
+    from test_compute import Blocking, settle, simplify
+
+    runner = Blocking()
+    app = _app(page, storage, Session(runner=runner))
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"1+1", "enter")
+        await simplify(pilot, runner)
+        page.handlers["open"]()
+        page.handlers["picked"]("theirs.mth", SHEET_TEXT)
+        assert await settle(pilot, lambda: app.session.file == Path("theirs.mth"))
+        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+
+
+async def test_save_asks_for_the_name_and_downloads(page, storage):
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"x+")
+        app.session.author("x^2")
+        page.handlers["save"]()
+        await pilot.pause()
+        assert prompt(app)[0] == "TRANSFER SAVE DERIVE file:"
+        await pilot.press(*"mine", "enter")
+        assert page.downloads == [("mine.mth", "x^2\n")]
+        assert band(app)[0].startswith(" COMMAND:")
+
+
+async def test_save_with_nothing_to_save_says_so_on_the_page(page, storage, monkeypatch):
+    """The command only beeps, which from a click looks like nothing happened."""
+    app = _app(page, storage)
+    beeps = []
+    monkeypatch.setattr(app, "bell", lambda: beeps.append(True))
+    async with app.run_test() as pilot:
+        page.handlers["save"]()
+        await pilot.pause()
+        assert page.notices == [gestures.NOTHING_TO_SAVE]
+        assert beeps == [True]
+        assert not _prompted(app)
+
+
+async def test_save_mid_computation_asks_once_it_is_aborted(page, storage):
+    from test_compute import Blocking, settle, simplify
+
+    runner = Blocking()
+    app = _app(page, storage, Session(runner=runner))
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"1+1", "enter")
+        await simplify(pilot, runner)
+        page.handlers["save"]()
+        saving = "TRANSFER SAVE DERIVE file:"
+        assert await settle(pilot, lambda: prompt(app)[0] == saving)
+        assert app.mode != MODE_COMPUTE
+        assert [entry.text for entry in app.session.entries] == ["1 + 1"]
+
+
+def test_the_menu_used_before_the_program_runs_says_so(page, storage):
+    files = Files(page, Session(), storage)
+    files.attend(RederiveApp())
+    page.handlers["open"]()
+    page.handlers["save"]()
+    assert page.notices == [gestures.TOO_SOON] * 2
+    assert page.dialogs == []
+
+
+# -- a worksheet handed over, offered for opening ----------------------------------
+
+
+async def test_a_worksheet_dropped_on_an_empty_one_is_opened(page, storage):
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"x+")
+        page.handlers["arrived"]([("theirs.mth", SHEET_TEXT)])
+        await pilot.pause()
+        await pilot.pause()
+        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert app.session.file == Path("theirs.mth")
+        assert not _prompted(app)
+        assert page.dialogs == []
+        assert page.notices == []
+
+
+async def test_a_worksheet_dropped_on_one_in_use_is_offered(page, storage):
+    """Loading replaces the worksheet, so the notice offers it rather than doing it."""
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        app.session.author("y")
+        page.handlers["arrived"]([("theirs.mth", SHEET_TEXT)])
+        await pilot.pause()
+        assert [entry.text for entry in app.session.entries] == ["y"]
+        assert page.notices == [
+            "theirs.mth added. A worksheet that LOADs it will find it now"
+        ]
+        assert page.kept == [True]
+        assert page.actions == [gestures.OPEN]
+        page.handlers["acted"]()
+        await pilot.pause()
+        await pilot.pause()
+        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert page.dialogs == []
+        # The offer is taken once.
+        page.handlers["acted"]()
+        await pilot.pause()
+        assert app.session.file == Path("theirs.mth")
+
+
+async def test_what_is_not_one_worksheet_is_never_opened(page, storage):
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        page.handlers["arrived"]([("points.dat", b"1, 2\n")])
+        page.handlers["arrived"]([("a.mth", b"x\n"), ("b.mth", b"y\n")])
+        await pilot.pause()
+        assert app.session.entries == []
+        assert page.actions == [None, None]
+
+
+def test_files_the_store_has_room_for_only_some_of_are_named(page):
+    import js
+
+    js.localStorage = Store(room=2000)
+    platform.use(Web(page))
+    files = Files(page, Session(), platform.current().storage())
+    files.arrived(
+        [("small.mth", b"x + 1\n"), (DFW.name, _worksheet(*["x^2 + 1"] * 200))]
+    )
+    assert page.notices == [
+        "small.mth and work.dfw added. A worksheet that LOADs them will find them now,"
+        " and work.dfw until this page is closed (no room to remember it longer)"
+    ]

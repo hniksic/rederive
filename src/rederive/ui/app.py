@@ -1754,9 +1754,10 @@ class RederiveApp(App[None]):
 
     # -- commands from outside the program -------------------------------------
     #
-    # The web page has controls of its own, such as its demonstration menu, which can be
-    # used whatever the program is doing. Each gets the program back to its command menu
-    # first, as Esc would, and then does its work there.
+    # The web page has controls of its own, its demonstration menu and File > Open and
+    # Save among them, which can be used whatever the program is doing. Each gets the
+    # program back to its command menu first, as Esc would, and then does its work
+    # there.
 
     def at_menu(self, then: Callable[[], None]) -> None:
         """Run `then` at the command menu, getting there from whatever state the
@@ -1790,6 +1791,23 @@ class RederiveApp(App[None]):
         then, self.returning = self.returning, None
         self._leave_for_menu()
         then()
+
+    def open_worksheet(self) -> None:
+        """Transfer Load Derive, run from whatever state the program is in as
+        `at_menu` runs it, for the web page's File > Open."""
+        self.at_menu(partial(self._run_command, menus.TRANSFER_LOAD, "Derive"))
+
+    def save_worksheet(self, empty: Callable[[], None] | None = None) -> None:
+        """Transfer Save Derive, run as `open_worksheet` runs Load, for File > Save.
+
+        With nothing to save the command only beeps, and `empty` is told as well.
+        """
+        self.at_menu(partial(self._save_worksheet, empty))
+
+    def _save_worksheet(self, empty: Callable[[], None] | None) -> None:
+        if not self.session.entries and empty is not None:
+            empty()
+        self._run_command(menus.TRANSFER_SAVE, "Derive")
 
     def _leave_for_menu(self) -> None:
         """Abandon whatever is on screen for the command menu, as Esc does.
@@ -2639,11 +2657,15 @@ class RederiveApp(App[None]):
         if target is not None:
             self._open(target)
             return
-        command = self.commands.get((cursor.menu, word))
+        self._run_command(cursor.menu, word)
+
+    def _run_command(self, menu: Menu, word: str) -> None:
+        """Run the command that `word` on `menu` stands for, as one step for undo."""
+        command = self.commands.get((menu, word))
         if command is None:
             self._set_message(f"{word}: not implemented yet")
         else:
-            self.history.begin(self.session, _command_name(cursor.menu.title, word))
+            self.history.begin(self.session, _command_name(menu.title, word))
             command()
 
     # -- Options -----------------------------------------------------------

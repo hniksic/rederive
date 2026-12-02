@@ -146,7 +146,8 @@ async def start(
         keyboard,
         files.welcome,
     )
-    files.attend()
+    # File > Open and Save run the app's own commands.
+    files.attend(app)
     # A command that reads a file asks the page's file dialog for it, and a `LOAD` that
     # misses a file is told to the page, which says how to supply it.
     app.chooser = files.choose

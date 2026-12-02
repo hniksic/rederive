@@ -438,6 +438,8 @@ class FakeTab:
         self.fetched = []
         #: Whether each notice is kept until dismissed, rather than fading by itself.
         self.kept = []
+        #: The words on the button each notice carried, or None.
+        self.actions = []
         #: Whether a file dialog opens when asked: a browser refuses one without user
         #: activation, or without `showPicker`.
         self.opens = True
@@ -457,9 +459,10 @@ class FakeTab:
     def download(self, name, text):
         self.downloads.append((name, text))
 
-    def said(self, text, kept=False):
+    def said(self, text, kept=False, action=None):
         self.notices.append(text)
         self.kept.append(kept)
+        self.actions.append(action)
 
     def choose(self, accept):
         if self.opens:
