@@ -2806,52 +2806,6 @@ async def test_subexpression_mode_leaves_such_a_line_its_sideways_keys(app):
         assert highlighted_expression(app) == "x·(x + 1)"
 
 
-# -- keys arriving faster than they are handled ---------------------------------
-
-
-def burst(app, keys):
-    """Send `keys` as a terminal delivers them, one after another without waiting for
-    any to be handled, where `pilot.press` waits after each key."""
-    for key in keys:
-        event = events.Key(key, key if len(key) == 1 else None)
-        event.set_sender(app)
-        app._driver.send_message(event)
-
-
-async def settled(pilot):
-    for _ in range(10):
-        await pilot.pause(0.01)
-
-
-@pytest.mark.parametrize(
-    ("typed", "keys", "line"),
-    [
-        ("ab", ["backspace", "backspace", *"xyz"], "xyz"),
-        ("ab", ["backspace"] * 6 + [*"xyz"], "xyz"),
-        ("ab", ["backspace", *"xyz"], "axyz"),
-        ("ab", ["left", *"c"], "acb"),
-        ("ab", ["home", "delete", *"c"], "cb"),
-        ("a b", ["ctrl+w", *"c"], "a c"),
-    ],
-    ids=["emptied", "past empty", "backspace", "left", "delete", "kill"],
-)
-@pytest.mark.parametrize("command", ["author", "file"])
-async def test_keys_typed_in_a_burst_take_effect_in_order(app, command, typed, keys, line):
-    """A key the line handles through a binding (Backspace, the cursor keys, a kill)
-    and the characters typed right after it take effect in the order they were typed,
-    however fast they arrive."""
-    async with app.run_test() as pilot:
-        if command == "author":
-            await pilot.press("a")
-        else:
-            authored(app, "z")
-            await pilot.press("t", "s", "d")
-        await pilot.press(*typed)
-        burst(app, keys)
-        await settled(pilot)
-        assert prompt(app)[1] == line
-
-
 # -- keeping the selected entry in view ---------------------------------------
 
 

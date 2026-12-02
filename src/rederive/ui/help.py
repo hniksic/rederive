@@ -48,7 +48,6 @@ from textual.widgets.option_list import Option
 
 from rederive.model import help as helps
 from rederive.model.settings import Settings
-from rederive.ui.widgets import KeysInOrder
 
 #: Below this width the tree and the page alternate instead of sitting side by side.
 NARROW = 80
@@ -505,10 +504,6 @@ def _line(text: str, style: str = "") -> Text:
     return Text(text, style)
 
 
-class SearchLine(KeysInOrder, Input):
-    """The search box, whose editing keys keep their order with the typing around them."""
-
-
 class TopicList(OptionList):
     """The topic tree, or the search results while a query is typed.
 
@@ -607,9 +602,7 @@ class HelpScreen(ModalScreen[Closed]):
             dialog.border_title = "Help"
             with Horizontal(id="help-body"):
                 with Vertical(id="help-side"):
-                    yield SearchLine(
-                        placeholder="/ search", id="help-search", compact=True
-                    )
+                    yield Input(placeholder="/ search", id="help-search", compact=True)
                     yield TopicList(id="help-topics")
                 with Vertical(id="help-reader"):
                     yield Static(id="help-crumb")

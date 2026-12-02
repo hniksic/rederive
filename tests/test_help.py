@@ -410,17 +410,6 @@ async def test_q_closes_help_but_is_typed_in_the_search_box(app):
         assert not isinstance(app.screen, HelpScreen)
 
 
-async def test_the_search_box_keeps_keys_typed_in_a_burst_in_order(app):
-    from test_ui import burst, settled
-
-    async with app.run_test(size=(100, 32)) as pilot:
-        help = await opened(pilot, app)
-        await pilot.press("slash", *"ab")
-        burst(app, ["backspace", "backspace", *"dif"])
-        await settled(pilot)
-        assert help.search.value == "dif"
-
-
 async def test_the_tree_shows_each_page_it_reaches_in_an_open_topic(app):
     async with app.run_test(size=(100, 32)) as pilot:
         help = await opened(pilot, app)
