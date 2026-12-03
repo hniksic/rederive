@@ -249,16 +249,11 @@ def test_a_name_that_is_on_no_list_runs_nothing(demos, page, app):
     assert not platform.current().storage().exists(Path("MALICE.DMO"))
 
 
-def test_the_notice_names_the_command_that_runs_it_again(demos, page):
+def test_a_demonstration_starts_without_a_notice(demos, page):
+    """The demonstration itself shows that it started; storing it needs no mention."""
     chose(page, "ALGEBRA.DMO", SCRIPT)
     chose(page, "PLOT2D.MTH", GALLERY)
-    # Transfer Demo's menu finds a gallery in the page as it finds a script.
-    assert page.notices == [
-        "ALGEBRA.DMO is kept in this page now; its word on the Transfer Demo menu runs"
-        " it again without a download",
-        "PLOT2D.MTH is kept in this page now; its word on the Transfer Demo menu runs"
-        " it again without a download",
-    ]
+    assert page.notices == []
 
 
 def test_a_file_the_original_wrote_is_read_in_its_own_encoding(demos, page):
