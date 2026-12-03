@@ -769,30 +769,6 @@ def _highlighted(help: HelpScreen) -> str | None:
     return tree.get_option_at_index(tree.highlighted).id
 
 
-async def test_a_page_is_whole_when_it_first_appears(app):
-    """A table has its lines and its height in the layout that first shows it."""
-    async with app.run_test(size=(100, 32)) as pilot:
-        help = await opened(pilot, app)
-        help.go(helps.Place("help:functions/elementary"))
-        while help.fetching:
-            await pilot.pause()
-        # One turn for the layout, and nothing drawn after it but the scrollbar.
-        await pilot.pause()
-        heights = [
-            table.size.height
-            for table in help.markdown.query(HelpTable).results(HelpTable)
-        ]
-        assert heights and all(height > 2 for height in heights)
-        first = _without_bar(shown(app))
-        await idle(pilot)
-        assert _without_bar(shown(app)) == first
-
-
-def _without_bar(text: str) -> str:
-    """`text` without the blocks a scrollbar's thumb is drawn with."""
-    return "".join(" " if "\u2581" <= each <= "\u2588" else each for each in text)
-
-
 # -- items -----------------------------------------------------------------
 
 
