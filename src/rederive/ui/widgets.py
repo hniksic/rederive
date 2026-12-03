@@ -28,7 +28,7 @@ from textual.widgets import Input, Static, TextArea
 from textual.widgets.text_area import Edit, EditResult, Location
 
 from rederive import memory
-from rederive.model.session import Entry
+from rederive.model.session import Entry, Rect
 from rederive.model.settings import (
     ChoiceField,
     DialogEditor,
@@ -45,7 +45,8 @@ from rederive.ui.menu import Menu
 #: start the expression at column 5, as in Derive; longer labels push it right.
 _LABEL_WIDTH = 5
 
-#: Ctrl-Right and Ctrl-Left scroll by a third of the visible width, as in Derive.
+#: Ctrl-Right and Ctrl-Left scroll by a third of the visible width, as in Derive, and
+#: Ctrl-Up and Ctrl-Down by a third of the visible height.
 #: Keeping two thirds in place makes it read as a slide rather than a new screen.
 _SCROLL_SHARE = 3
 
@@ -315,8 +316,10 @@ class WorkArea(VerticalScroll):
     aligned with their labels. Ctrl-Right and Ctrl-Left scroll manually, and moving the
     highlight past either edge scrolls along with it.
 
-    Vertical scrolling is Textual's own. The pane does have to map clicks back to
-    entries, since only it knows which row each entry was painted on.
+    Vertically the pane scrolls as a whole, by Textual's own scrolling. It follows the
+    highlight there too, again only when the highlight moves, so a pane scrolled by the
+    wheel or by Ctrl-Up and Ctrl-Down stays put. The pane maps clicks back to entries,
+    since only it knows which row each entry was painted on.
     """
 
     can_focus = False
@@ -341,9 +344,12 @@ class WorkArea(VerticalScroll):
         self._drawn: list[tuple[int, int, int]] = []
         #: Which entry was drawn shifted, so clicks on it can account for the shift.
         self._shifted: int | None = None
-        #: The selected entry's rows while waiting to be scrolled into view; see
-        #: `_reveal`.
+        #: The selection's rows while waiting to be scrolled into view; see `_reveal`.
         self._revealing: Region | None = None
+        #: The selected entry, its start row, the selection and the pane size when the
+        #: selection was last scrolled into view, so that a pane scrolled by hand stays
+        #: put until one of them changes.
+        self._revealed: tuple[Entry, int, Rect | None, Size] | None = None
 
     def reset(self) -> None:
         """Reset scroll and layout state, for reuse in a new window."""
@@ -354,6 +360,7 @@ class WorkArea(VerticalScroll):
         self._drawn = []
         self._shifted = None
         self._revealing = None
+        self._revealed = None
 
     def show(
         self,
@@ -382,13 +389,23 @@ class WorkArea(VerticalScroll):
         if selected is not None and rect is not None:
             marks = _marks(starts[selected], indents[selected], rect, self.shift)
         self.content.paint(lines, styles["work"], styles["selection"], marks)
-        self._revealing = None
-        if selected is not None:
-            self._revealing = Region(0, starts[selected], 1, entries[selected].height)
-            self.call_after_refresh(self._reveal)
+        if selected is None:
+            self._revealing = self._revealed = None
+            return
+        entry = entries[selected]
+        top, _, height, _ = rect if rect is not None else (0, 0, entry.height, 0)
+        at = (entry, starts[selected], rect, self.size)
+        last = self._revealed
+        if last is not None and last[0] is entry and last[1:] == at[1:]:
+            return
+        self._revealed = at
+        self._revealing = Region(0, starts[selected] + top, 1, height)
+        self.call_after_refresh(self._reveal)
 
     def _reveal(self) -> None:
-        """Scroll the selected entry into view, once the layout has room for it.
+        """Scroll the selection into view, once the layout has room for it.
+
+        A selection taller than the pane is shown from its top.
 
         A post-refresh callback can run before the layout grows the scrollable region,
         and scrolling then would be clamped to the old height, leaving the newest entry
@@ -402,7 +419,7 @@ class WorkArea(VerticalScroll):
         if region is None or region.bottom > self.virtual_size.height:
             return
         self._revealing = None
-        self.scroll_to_region(region, animate=False, force=True)
+        self.scroll_to_region(region, animate=False, force=True, immediate=True)
 
     def watch_virtual_size(self) -> None:
         self._reveal()
@@ -419,7 +436,8 @@ class WorkArea(VerticalScroll):
         footer loses its last lines first.
         """
         styles = self.app.palette.styles
-        self._drawn, self._shifted, self._revealing = [], None, None
+        self._drawn, self._shifted = [], None
+        self._revealing = self._revealed = None
         centred = [line.center(width).rstrip()[:width] for line in lines]
         foot = [line.center(width).rstrip()[:width] for line in footer]
         above = max(1, (rows - len(centred) - len(foot) - 2) // 3)
@@ -495,6 +513,11 @@ class WorkArea(VerticalScroll):
         self.shift = self._inside(
             self.shift + direction * max(1, self.showable // _SCROLL_SHARE)
         )
+
+    def scroll_along(self, direction: int) -> None:
+        """Scroll the pane up or down by a third of the visible height."""
+        step = direction * max(1, self.size.height // _SCROLL_SHARE)
+        self.scroll_relative(y=step, animate=False, immediate=True)
 
 
 class MessageLine(Band):

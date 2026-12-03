@@ -1,9 +1,9 @@
 """The mouse: clicking, pointing at a subexpression, and the wheel.
 
 Every gesture has a keyboard equivalent: clicking a menu word is typing its letter,
-clicking an expression is using the arrows, and the wheel is Ctrl-Right and the paging
-keys. So the tests are mostly about geometry: which cell the pointer was over and what
-was drawn there.
+clicking an expression is using the arrows, and the wheel is Ctrl-Right and Ctrl-Down.
+So the tests are mostly about geometry: which cell the pointer was over and what was
+drawn there.
 
 Bands lay out to fit the width, so cells are found in what was actually drawn rather
 than by counting columns.

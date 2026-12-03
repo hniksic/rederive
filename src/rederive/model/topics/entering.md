@@ -110,11 +110,12 @@ keeps the highlight where it is.
 | Key | Highlight |
 |---|---|
 | Up, Down | the previous, the next expression |
-| Ctrl-Up, Ctrl-Down | the same, also on an Author line of several rows (Alt on a Mac) |
+| Ctrl-Up, Ctrl-Down | on a line, the same, also on an Author line of several rows (Alt on a Mac) |
 | PgUp, PgDn | a screenful back, a screenful forward |
 | Ctrl-Home, Ctrl-End | the first, the last expression; also Ctrl-PgUp, Ctrl-PgDn |
 | Ctrl-Left, Ctrl-Right | scroll sideways over an expression wider than the pane |
 | <, > | the same, where the Ctrl keys never reach the program |
+| Ctrl-Up, Ctrl-Down | at the menu, scroll up and down over an expression taller than the pane (Alt on a Mac) |
 
 Press F6, or set Options Input Use to Subexpression, and the sideways keys walk into the
 highlighted expression instead of along the line:

@@ -31,7 +31,8 @@ The Author line is a widget of its own, which grows to several rows: Enter on an
 unfinished expression starts a new row, as do Shift-Enter and Alt-Enter on any. Once it
 has several rows, Up and Down move along them, while Ctrl-Up and Ctrl-Down (Alt on a
 Mac, where Ctrl-Up is Mission Control) move the highlight on every line; the F1 help
-lists them. Tab indents.
+lists them. At the command menu, where Up and Down already move the highlight, Ctrl-Up
+and Ctrl-Down scroll the pane instead, like the wheel. Tab indents.
 
 Ctrl-Enter is Enter followed by simplifying the entered expression, on every line that
 enters an expression. Terminals without the extended keyboard protocol send Ctrl-J for
@@ -1178,6 +1179,19 @@ class RederiveApp(App[None]):
         # don't move the selection, so they aren't `nav`.
         Binding("ctrl+right", "scroll_work(1)", "Right", priority=True, show=False),
         Binding("ctrl+left", "scroll_work(-1)", "Left", priority=True, show=False),
+        # At the command menu, where they don't move the highlight, Ctrl-Up and
+        # Ctrl-Down scroll a history too tall for the pane, Alt again for a Mac.
+        *[
+            Binding(
+                f"{modifier}+{key}",
+                f"scroll_work_along({step})",
+                key,
+                priority=True,
+                show=False,
+            )
+            for modifier in ("ctrl", "alt")
+            for key, step in (("up", -1), ("down", 1))
+        ],
         # Alternatives for terminals where those Ctrl keys don't arrive. Being
         # characters, they only scroll when no line is being typed.
         Binding(">", "scroll_work_typed(1)", "Right", priority=True, show=False),
@@ -1896,7 +1910,7 @@ class RederiveApp(App[None]):
             return self.browsing
         if action.startswith("menu_"):
             return self.mode in MENU_MODES
-        if action == "scroll_work":
+        if action in ("scroll_work", "scroll_work_along"):
             return self.mode == MODE_MENU
         if action == "scroll_work_typed":
             # Like the Ctrl keys, except that a text field takes the characters.
@@ -2654,6 +2668,10 @@ class RederiveApp(App[None]):
         """Ctrl-Right and Ctrl-Left: scroll a selected render wider than the pane."""
         self.work_area.scroll_across(direction)
         self.refresh_screen()
+
+    def action_scroll_work_along(self, direction: int) -> None:
+        """Ctrl-Up and Ctrl-Down at the menu: scroll the pane, leaving the highlight."""
+        self.work_area.scroll_along(direction)
 
     def action_scroll_work_typed(self, direction: int) -> None:
         """`>` and `<`, equivalent to the Ctrl keys."""

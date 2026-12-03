@@ -2840,6 +2840,98 @@ async def test_solutions_that_first_overflow_the_pane_are_scrolled_to(app):
         assert pane.scroll_offset.y == pane.max_scroll_y
 
 
+#: A column of 30 numbers, which renders 59 rows tall: far taller than a 24-row
+#: terminal's 19-row pane, so one Ctrl-Up or Ctrl-Down scrolls 6 rows.
+TALL = "[" + ",".join(f"[{number}]" for number in range(100, 130)) + "]"
+TALL_STEP = 6
+
+
+async def revealed(pilot):
+    """Wait until the pane has scrolled the selection into view.
+
+    The pane scrolls after the next screen refresh, which a busy machine can delay past
+    a single pause.
+    """
+    for _ in range(100):
+        await pilot.pause()
+        if pilot.app.work_area._revealing is None:
+            return
+    raise AssertionError("the selection was never scrolled into view")
+
+
+async def tall(pilot):
+    """Set up `x + 1` above `TALL`, select the last number in it, and return the pane.
+
+    `TALL` starts on row 2 of the pane's content, below `x + 1` and a blank row.
+    """
+    authored(pilot.app, "x+1", TALL)
+    await pilot.pause()
+    await pilot.press("right", "end")
+    await revealed(pilot)
+    assert highlighted_expression(pilot.app) == "129"
+    return pilot.app.work_area
+
+
+async def test_a_highlight_low_in_a_tall_entry_is_scrolled_to(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        pane = await tall(pilot)
+        assert pane.scroll_offset.y == pane.max_scroll_y
+        # Back on the whole entry, which is too tall to show, its top is shown.
+        await pilot.press("up", "down")
+        await revealed(pilot)
+        assert pane.scroll_offset.y == 2
+
+
+async def test_ctrl_up_and_down_scroll_the_pane_and_leave_the_highlight(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        pane = await tall(pilot)
+        bottom = pane.scroll_offset.y
+        await pilot.press("ctrl+up", "ctrl+up")
+        await pilot.pause()
+        assert pane.scroll_offset.y == bottom - 2 * TALL_STEP
+        assert highlighted_expression(app) == "129"
+        await pilot.press("ctrl+down")
+        await pilot.pause()
+        assert pane.scroll_offset.y == bottom - TALL_STEP
+
+
+async def test_alt_up_and_down_scroll_as_the_ctrl_keys_do(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        pane = await tall(pilot)
+        bottom = pane.scroll_offset.y
+        await pilot.press("alt+up")
+        await pilot.pause()
+        assert pane.scroll_offset.y == bottom - TALL_STEP
+        await pilot.press("alt+down")
+        await pilot.pause()
+        assert pane.scroll_offset.y == bottom
+
+
+async def test_a_pane_scrolled_up_stays_put_until_the_highlight_moves(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        pane = await tall(pilot)
+        bottom = pane.scroll_offset.y
+        await pilot.press("ctrl+up", "ctrl+up")
+        # Keys that redraw the screen without moving the highlight leave it alone.
+        await pilot.press("tab", "ctrl+right")
+        await revealed(pilot)
+        assert pane.scroll_offset.y == bottom - 2 * TALL_STEP
+        # Moving the highlight brings it back into view, scrolling as little as it
+        # takes: the number above is two rows up, at the bottom edge.
+        await pilot.press("left")
+        await revealed(pilot)
+        assert highlighted_expression(app) == "128"
+        assert pane.scroll_offset.y == bottom - 2
+
+
+async def test_under_a_line_ctrl_up_moves_the_highlight_rather_than_scrolling(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        authored(app, "x+1", TALL)
+        await pilot.press("a")
+        await pilot.press("ctrl+up")
+        assert highlighted_expression(app) == "x + 1"
+
+
 #: A render much wider than an 80-column pane, drawn exactly as authored, so the
 #: visible columns can be computed by slicing.
 WIDE = " + ".join(str(number) for number in range(100, 130))
