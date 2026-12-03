@@ -270,13 +270,18 @@
      anything. */
   .plot-tools {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 4px 5px;
     padding: 4px 8px;
     background: #131318;
     border-bottom: 1px solid #23232b;
     user-select: none;
   }
+  /* A pane narrower than its controls - on a phone, every pane - wraps the row
+     rather than cutting it off, and it wraps between whole answers: a word and
+     the fields it names stand together in a run. */
+  .plot-run { display: flex; align-items: center; gap: 5px; }
   .plot-label { color: #8d93a0; }
   .plot-field {
     width: 52px;

@@ -413,11 +413,39 @@ class Pane {
     const width = Math.max(this.canvas.clientWidth, 120);
     const height = Math.max(this.canvas.clientHeight, 120);
     if (this.plot === undefined) return;
+    const before = this._picture();
     this.plot.setSize({ width, height });
-    // Through `_look`, so that a pane made taller keeps its scales equal rather
-    // than stretching what it was showing.
     const { x0, x1, y0, y1 } = this.shown;
-    this._look(x0, x1, y0, y1);
+    if (!this.equal) {
+      this._look(x0, x1, y0, y1);
+      return;
+    }
+    // With the scales locked, a picture of another shape shows more or less of
+    // the plane at the scale it had, about the same middle. Reframing it to hold
+    // what it was showing would grow one axis each time and shrink neither, so
+    // that a phone turned on its side and back, or a keyboard that came up and
+    // went, would leave the view zoomed out; this way the round trip comes back
+    // to where it started.
+    const after = this._picture();
+    const unit = (x1 - x0) / before.wide;
+    const middle = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    this.shown = {
+      x0: middle.x - (unit * after.wide) / 2,
+      x1: middle.x + (unit * after.wide) / 2,
+      y0: middle.y - (unit * after.tall) / 2,
+      y1: middle.y + (unit * after.tall) / 2,
+    };
+    this._scaled();
+    this.moved();
+  }
+
+  // The picture's size in logical pixels, which is what the view is measured
+  // against.
+  _picture() {
+    return {
+      wide: Math.max(this.plot.bbox.width / devicePixelRatio, 1),
+      tall: Math.max(this.plot.bbox.height / devicePixelRatio, 1),
+    };
   }
 
   // uPlot with no series to speak of. The two it is given are the least it will

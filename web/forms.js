@@ -239,16 +239,32 @@ function cell(className, text) {
 // The same fields as a form's and a different arrangement, which is the whole
 // of the difference between the two: a strip is a word, a field, another word,
 // another field, in the order the description stands them in.
+//
+// What stands between two dividers is one answer - `x: -5 ... 5` - and is held
+// together in a run of its own, so that a row too narrow for the pane's
+// controls wraps between answers rather than between a word and its field.
 export function strip(where, description, edited) {
   const fields = new Map();
   const words = new Map();
   const pieces = [];
+  let run = null;
   for (const piece of description.pieces) {
     let element;
     if (piece.divider) {
       element = document.createElement('span');
       element.className = 'plot-divider';
-    } else if (piece.entry) {
+      where.appendChild(element);
+      pieces.push(element);
+      run = null;
+      continue;
+    }
+    if (run === null) {
+      run = document.createElement('span');
+      run.className = 'plot-run';
+      where.appendChild(run);
+      pieces.push(run);
+    }
+    if (piece.entry) {
       element = document.createElement('input');
       element.className = 'plot-field';
       element.spellcheck = false;
@@ -269,8 +285,7 @@ export function strip(where, description, edited) {
       element.textContent = piece.word;
       if (piece.name) words.set(piece.name, { element, word: piece.word });
     }
-    where.appendChild(element);
-    pieces.push(element);
+    run.appendChild(element);
   }
   return {
     fields,
