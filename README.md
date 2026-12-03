@@ -18,26 +18,23 @@ user-friendly.
 
 ## Motivation
 
-Derive came out of Honolulu in 1988 and was the first computer algebra system that ran on
-machines mere mortals could afford. It fit on a floppy, worked on a 286 with half a
-megabyte of memory, and you could learn to use it in minutes. Popular with both students
-and teachers, it took over school and university classrooms across Europe (I was
-introduced to it in a Croatian school computer lab around 1992). Its friendly and
-responsive UI made experimenting with math fun in a way not quite matched by modern and
-more advanced programs. Derive was discontinued in 2007 after having been acquired by
-Texas Instruments.
+Derive was created in 1988 by a small Hawaii-based company and was the first computer
+algebra system that ran on machines mere mortals could afford. It fit on a floppy and you
+could learn to use it in minutes, which made it a classroom favorite across the US and
+Europe. (I was introduced to it in a Croatian school computer lab around 1992.) Its
+friendly and responsive UI made experimenting with math fun in a way not quite matched by
+later and more advanced programs that ended up displacing it. Derive was discontinued in
+2007 after having been acquired by Texas Instruments.
 
-Rederive aims to bring the experience back on modern foundations. The important pieces
-have long existed, most notably Python with its built-in infinite-precision arithmetic and
-a rich scientific ecosystem that includes [SymPy](https://www.sympy.org/en/index.html) for
-symbolic math. Rederive assembles these foundations into a user-friendly CAS, using Derive
-as inspiration.
+Rederive aims to bring the joy of Derive to today's computer users, on modern foundations.
+Python offers built-in infinite-precision arithmetic, a rich scientific ecosystem, and
+[SymPy](https://www.sympy.org/en/index.html) for symbolic math. Rederive uses these to
+implement a user-friendly CAS heavily inspired by Derive.
 
-Much like the original Derive, Rederive runs in a text-mode terminal. It follows the
-look&feel of the original, but adopts many 21st century idioms. For example, the display
-assumes a modern Unicode terminal, the mouse and scroll wheel work, plots use OpenGL, it
-uses the system clipboard, file names tab-complete, and the line editor follows Emacs
-conventions.
+Much like the DOS Derive, Rederive runs in a text-mode terminal. It follows the look&feel
+of the original, but adopts many 21st century idioms. For example, the display assumes a
+modern Unicode terminal, mouse buttons and scroll wheel work, plots use OpenGL, and
+editing supports the system clipboard and undo/redo.
 
 ## Installing
 
