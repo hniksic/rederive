@@ -11,6 +11,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
+from itertools import pairwise
 from typing import Any
 
 from rich.cells import cell_len
@@ -57,6 +58,9 @@ _SCROLL_MARGIN = 2
 #: Blanks between two fields of an Options dialog.
 _FIELD_GAP = "  "
 
+#: How much further than the field the rows of a split dialog field are indented.
+_HANG = 2
+
 #: Blanks between two words of a menu.
 _WORD_GAP = 1
 
@@ -89,6 +93,10 @@ _KILLS_KEPT = 10
 _MEMORY_PERIOD = 0.5
 
 
+#: A dialog field's choices, each with the columns it was drawn at.
+_Choices = tuple[tuple[str, int, int], ...]
+
+
 @dataclass(frozen=True)
 class _Place:
     """Where a dialog field was drawn, and its clickable choices.
@@ -101,7 +109,43 @@ class _Place:
     start: int
     end: int
     index: int
-    choices: tuple[tuple[str, int, int], ...]
+    choices: _Choices
+
+
+def _broken(
+    text: Text, choices: _Choices, first: int, rest: int
+) -> list[tuple[Text, _Choices]]:
+    """Split a drawn field into rows between its choices, with columns for each row.
+
+    The first row has `first` columns and holds the label with as many choices as fit;
+    later rows have `rest` and start with a choice, without the blank drawn before it.
+    A choice too wide for a row is left to be clipped.
+    """
+    plain = text.plain
+    # Each choice goes with the blank before it, so a row breaks where one choice ends.
+    label = [choices[0][1]] if choices[0][1] else []
+    cuts = [end for _, _, end in choices[:-1]]
+    bounds = [0, *label, *cuts, len(plain)]
+    rows = [(0, bounds[1])]
+    for start, end in pairwise(bounds[1:]):
+        begun, _ = rows[-1]
+        room = first if len(rows) == 1 else rest
+        if cell_len(plain[begun:end].rstrip()) <= room:
+            rows[-1] = (begun, end)
+        else:
+            blanks = len(plain[start:end]) - len(plain[start:end].lstrip())
+            rows.append((start + blanks, end))
+    return [
+        (
+            text[start:end],
+            tuple(
+                (value, max(begin, start) - start, finish - start)
+                for value, begin, finish in choices
+                if start < finish <= end
+            ),
+        )
+        for start, end in rows
+    ]
 
 
 def _width(field: Field) -> int:
@@ -1273,7 +1317,7 @@ class FieldBand(Band):
             drawn: list[Text] = []
             # The field index of each item and its choices; None and () for plain words.
             owners: list[int | None] = []
-            choices: list[tuple[tuple[str, int, int], ...]] = []
+            choices: list[_Choices] = []
             for item in items:
                 if isinstance(item, str):
                     drawn.append(Text(item, style=self.colors["option"], no_wrap=True))
@@ -1286,24 +1330,36 @@ class FieldBand(Band):
                 choices.append(offered)
                 index += 1
             # A line too wide for the terminal wraps between fields and continues under
-            # the title, like a menu. Fields themselves are never split.
+            # the title, like a menu. A field is split only if it is too wide for a row
+            # of its own; its choices then continue on rows indented under it.
             widths = [item.cell_len for item in drawn]
             tails = [cell_len(item.plain.rstrip()) for item in drawn]
             room = self.room(len(indent))
-            for row, group in enumerate(
-                _packed(widths, range(len(drawn)), room, len(_FIELD_GAP), tails)
-            ):
-                line = Text(
-                    prefix if row == 0 else indent,
-                    style=self.colors["option"],
-                    no_wrap=True,
-                )
-                for position, at in enumerate(group):
+            packed = _packed(widths, range(len(drawn)), room, len(_FIELD_GAP), tails)
+            laid: list[tuple[str, list[tuple[Text, int | None, _Choices]]]] = []
+            for group in packed:
+                lead = indent if laid else prefix
+                at = group[0]
+                if len(group) == 1 and tails[at] > room and choices[at]:
+                    # The rows hang under the field, or further left if the widest
+                    # choice, with its parentheses, would not fit there.
+                    widest = max(len(value) for value, _, _ in choices[at]) + 2
+                    hanging = max(1, min(len(indent) + _HANG, self.width - widest))
+                    hang = " " * hanging
+                    broken = _broken(drawn[at], choices[at], room, self.room(hanging))
+                    for part, (piece, offered) in enumerate(broken):
+                        start = hang if part else lead
+                        laid.append((start, [(piece, owners[at], offered)]))
+                else:
+                    items = [(drawn[item], owners[item], choices[item]) for item in group]
+                    laid.append((lead, items))
+            for lead, pieces in laid:
+                line = Text(lead, style=self.colors["option"], no_wrap=True)
+                for position, (piece, owner, offered) in enumerate(pieces):
                     if position:
                         line.append(_FIELD_GAP)
                     column = len(line.plain)
-                    line.append(drawn[at])
-                    owner = owners[at]
+                    line.append(piece)
                     if owner is not None:
                         places.append(
                             _Place(
@@ -1313,7 +1369,7 @@ class FieldBand(Band):
                                 owner,
                                 tuple(
                                     (value, column + start, column + end)
-                                    for value, start, end in choices[at]
+                                    for value, start, end in offered
                                 ),
                             )
                         )
@@ -1345,7 +1401,7 @@ class FieldBand(Band):
 
     def _field(
         self, editor: DialogEditor, field: Field, active: bool
-    ) -> tuple[Text, tuple[tuple[str, int, int], ...]]:
+    ) -> tuple[Text, _Choices]:
         """A field as drawn, and the columns of its choices.
 
         The columns are relative to the field; the caller offsets them. Typed fields,
@@ -1393,9 +1449,7 @@ class FieldBand(Band):
             written += 1
         text.append(" " * max(0, width - written))
 
-    def _choices(
-        self, text: Text, field: ChoiceField, current: str | int
-    ) -> tuple[tuple[str, int, int], ...]:
+    def _choices(self, text: Text, field: ChoiceField, current: str | int) -> _Choices:
         colors = self.colors
         offered = []
         for choice in field.choices:
@@ -1407,9 +1461,7 @@ class FieldBand(Band):
         return tuple(offered)
 
     @staticmethod
-    def _parenthesized(
-        text: Text, field: ChoiceField, current: str | int
-    ) -> tuple[tuple[str, int, int], ...]:
+    def _parenthesized(text: Text, field: ChoiceField, current: str | int) -> _Choices:
         """`Mode:(Character)Word`, where the parentheses replace the adjacent spaces.
 
         Each choice includes the blank before it, so a click between two choices lands

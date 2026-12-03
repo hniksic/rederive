@@ -19,6 +19,7 @@ from screen import (
     entries,
     highlighted,
     highlighted_expression,
+    laid_out,
     message,
     pointed,
     prompt,
@@ -484,6 +485,22 @@ async def test_a_click_on_the_value_the_active_field_holds_commits_the_dialog(ap
         assert app.settings["InputBase"] == "Decimal"
         assert app.settings["OutputBase"] == "Hexadecimal"
         assert band(app)[0].startswith(" COMMAND:")
+
+
+async def test_a_click_reaches_a_value_on_a_row_a_field_continues_on(app):
+    async with app.run_test(size=(40, 24)) as pilot:
+        await pilot.press("o", "r")
+        await laid_out(pilot, app, "#fields")
+        assert band(app)[5].strip() == "Other"
+        await click_value(pilot, app, 4, "Hexadecimal")
+        assert app.editor.values["OutputBase"] == "Hexadecimal"
+        await click_value(pilot, app, 1, "Hexadecimal")
+        assert app.editor.values["InputBase"] == "Hexadecimal"
+        assert app.editor.field.setting == "OutputBase"
+        # The blanks a continued row starts with belong to no field.
+        await pilot.click(app.query_one(band_id(app)), offset=(17, 2))
+        assert app.editor.field.setting == "OutputBase"
+        await pilot.press("escape")
 
 
 async def test_a_click_on_a_field_moves_the_highlight_onto_it_and_no_more(app):

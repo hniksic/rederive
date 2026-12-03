@@ -203,14 +203,35 @@ async def test_a_narrow_terminal_keeps_every_word_of_the_menu(app, width):
         assert max(len(line) for line in lines) <= width
 
 
-async def test_a_narrow_terminal_keeps_both_lines_of_a_dialog(app):
-    async with app.run_test(size=(60, 24)) as pilot:
+async def test_a_field_too_wide_for_a_row_continues_on_the_rows_under_it(app):
+    async with app.run_test(size=(40, 24)) as pilot:
         await pilot.press("o", "r")
         # The band reaches the height the fields need only after the layout catches up.
         await laid_out(pilot, app, "#fields")
+        assert band(app) == [
+            " OPTIONS RADIX: Input: Binary Octal",
+            "                  Decimal Hexadecimal",
+            "                  Other",
+            "                Output: Binary Octal",
+            "                  (Decimal)Hexadecimal",
+            "                  Other",
+        ]
+        assert app.query_one("#fields").size.height == 6
+
+
+@pytest.mark.parametrize("width", [70, 60, 45, 40, 30], ids=str)
+@pytest.mark.parametrize("keys", [("o", "r"), ("o", "n"), ("o", "i")], ids="".join)
+async def test_a_narrow_terminal_keeps_every_choice_of_a_dialog(app, width, keys):
+    async with app.run_test(size=(width, 24)) as pilot:
+        await pilot.press(*keys)
+        await laid_out(pilot, app, "#fields")
         lines = band(app)
-        assert lines[0].startswith(" OPTIONS RADIX: Input:")
-        assert lines[-1].strip().startswith("Output:")
+        words = " ".join(lines).replace("(", " ").replace(")", " ").split()
+        for field in app.editor.fields:
+            choices = getattr(field, "choices", ())
+            at = words.index(f"{field.label}:")
+            assert words[at + 1 : at + 1 + len(choices)] == list(choices)
+        assert max(len(line) for line in lines) <= width
         assert app.query_one("#fields").size.height == len(lines)
 
 
