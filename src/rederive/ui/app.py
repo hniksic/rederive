@@ -2173,6 +2173,10 @@ class RederiveApp(App[None]):
         Clicking a value sets it as typing its letter would, which commits a dialog that
         settles on a choice. Clicking elsewhere on a field activates it, as Tab would,
         with the cursor at its start.
+
+        Clicking the value a field already holds activates the field without moving
+        on, and clicking it once more, on the active field, is Enter. A touch screen
+        has no Enter key while nothing is typed, so this is how it commits a dialog.
         """
         editor = self.editor
         if editor is None or self.mode != MODE_MENU:
@@ -2181,9 +2185,18 @@ class RederiveApp(App[None]):
         if found is None:
             return
         index, choice = found
+        held = choice is not None and choice == editor.value(editor.fields[index])
+        if held and index == editor.active:
+            self._commit()
+            return
         if not editor.activate(index):
             self._beep()
-        elif choice is not None and editor.choose(choice) and editor.settles_on_choice:
+        elif (
+            choice is not None
+            and not held
+            and editor.choose(choice)
+            and editor.settles_on_choice
+        ):
             self._commit()
             return
         self.refresh_screen()

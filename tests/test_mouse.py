@@ -449,6 +449,43 @@ async def test_a_click_on_a_value_of_a_one_field_dialog_settles_it(app):
         assert band(app)[0].startswith(" COMMAND:")
 
 
+async def click_value(pilot, app, row, value):
+    """Click `value` on line `row` of a dialog, where several fields offer it."""
+    await pilot.pause()
+    column = band(app)[row].index(value)
+    await pilot.click(app.query_one(band_id(app)), offset=(column, row))
+
+
+async def test_clicking_a_value_three_times_sets_it_and_commits_the_dialog(app):
+    """The first click sets the value, the second goes back to its field, and the third
+    is Enter, which a touch screen otherwise has no way to give."""
+    async with app.run_test() as pilot:
+        await pilot.press("o", "r")
+        assert band(app)[0].startswith(" OPTIONS RADIX:")
+        await click_value(pilot, app, 1, "Binary")
+        assert app.editor.values["OutputBase"] == "Binary"
+        assert app.editor.field.setting == "InputBase"
+        await click_value(pilot, app, 1, "Binary")
+        assert app.editor.field.setting == "OutputBase"
+        assert app.editor.values["OutputBase"] == "Binary"
+        assert app.settings["OutputBase"] == "Decimal"
+        await click_value(pilot, app, 1, "Binary")
+        assert app.settings["OutputBase"] == "Binary"
+        assert band(app)[0].startswith(" COMMAND:")
+
+
+async def test_a_click_on_the_value_the_active_field_holds_commits_the_dialog(app):
+    """Whatever was set in the other fields is applied with it."""
+    async with app.run_test() as pilot:
+        await pilot.press("o", "r")
+        await click_value(pilot, app, 1, "Hexadecimal")
+        assert app.editor.field.setting == "InputBase"
+        await click_value(pilot, app, 0, "Decimal")
+        assert app.settings["InputBase"] == "Decimal"
+        assert app.settings["OutputBase"] == "Hexadecimal"
+        assert band(app)[0].startswith(" COMMAND:")
+
+
 async def test_a_click_on_a_field_moves_the_highlight_onto_it_and_no_more(app):
     async with app.run_test() as pilot:
         await pilot.press("o", "n")
