@@ -405,7 +405,7 @@ class Traced:
 
 @dataclass(frozen=True)
 class Stepped:
-    """A key the plot window doesn't use was pressed in it during a demonstration.
+    """A key or a click the plot window doesn't use came to it during a demonstration.
 
     The program prompts for a key to continue, but some desktops (GNOME) give keyboard
     focus to a newly shown window anyway, so the key often lands in the plot window,
@@ -414,6 +414,10 @@ class Stepped:
     Only keys the window doesn't use (Space, Enter and the like) are forwarded. The
     window keeps handling its own keys, so a gallery can be traced, rotated and zoomed,
     and Esc closes the picture rather than ending the demonstration.
+
+    A pane in a browser tab also forwards a click on its picture that isn't a drag,
+    since on a phone the pane covers most of the screen and the terminal's clicks are
+    hard to reach.
     """
 
 

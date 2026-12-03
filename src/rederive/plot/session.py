@@ -321,10 +321,10 @@ class PlotSession:
         self.event(protocol.Traced(worksheet, text))
 
     def stepped(self) -> None:
-        """Forward a key pressed in a window showing a demonstration step.
+        """Forward a key or click that came to a window showing a demonstration step.
 
-        The window doesn't use the key, and the demonstration is run by the app, so it
-        is simply passed on.
+        The window doesn't use it, and the demonstration is run by the app, so it is
+        simply passed on.
         """
         self.event(protocol.Stepped())
 

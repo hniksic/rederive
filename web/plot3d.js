@@ -254,6 +254,9 @@ class Solid {
     this.sheet = null;
     this.message = '';
     this.spinning = null;
+    // Whether a demonstration step is showing here, which makes a click on the
+    // picture the program's next step.
+    this.stepping = false;
     this._build();
     this._scene();
   }
@@ -303,18 +306,36 @@ class Solid {
   // A right click on the picture opens the menu, unless it was a drag: the
   // right button also pans the camera, and a menu at the end of a pan would be
   // a menu nobody asked for.
+  //
+  // A left click, which is otherwise only the start of a turn of the camera,
+  // steps a demonstration while one is showing here, as a click on the terminal
+  // does. On a phone the pane covers most of the screen, and the strip of
+  // terminal left beside it is a small thing to aim at.
+  //
+  // A press made while another pointer is down is a pinch and clicks nothing.
   _menued() {
     let from = null;
+    const down = new Set();
     this.canvas.addEventListener('contextmenu', (event) => event.preventDefault());
     this.canvas.addEventListener('pointerdown', (event) => {
-      from = event.button === 2 ? { x: event.clientX, y: event.clientY } : null;
+      down.add(event.pointerId);
+      from = down.size === 1 && (event.button === 0 || event.button === 2)
+        ? { x: event.clientX, y: event.clientY, button: event.button }
+        : null;
+    });
+    this.canvas.addEventListener('pointercancel', (event) => {
+      down.delete(event.pointerId);
+      from = null;
     });
     this.canvas.addEventListener('pointerup', (event) => {
-      if (from === null || event.button !== 2) return;
+      down.delete(event.pointerId);
+      if (from === null || event.button !== from.button) return;
       const moved =
         Math.abs(event.clientX - from.x) + Math.abs(event.clientY - from.y);
       from = null;
-      if (moved <= look.slop) this._menu(event);
+      if (moved > look.slop) return;
+      if (event.button === 2) this._menu(event);
+      else if (this.stepping) this.say.stepped();
     });
   }
 
@@ -571,10 +592,16 @@ class Solid {
   present(quietly) {
     this.element.style.display = '';
     this.raise();
+    this.stepping = Boolean(quietly);
     if (quietly) focus();
     else this.element.focus();
     // A pane made while the page was busy may never have been measured.
     this._resized();
+  }
+
+  // The demonstration is over, and a click on the picture is the pane's again.
+  released() {
+    this.stepping = false;
   }
 
   retitle(title, current) {

@@ -299,6 +299,9 @@ class Pane {
     // When and where the last click on the picture was, which is how the second
     // one is known to be the second.
     this.doubling = null;
+    // Whether a demonstration step is showing here, which makes a click on the
+    // picture the program's next step rather than a gesture of the pane's own.
+    this.stepping = false;
     // Where the legend card was last put, so that a frame which did not move the
     // picture's corner does not touch the DOM.
     this.cardAt = null;
@@ -570,8 +573,14 @@ class Pane {
   present(quietly) {
     this.element.style.display = '';
     this.raise();
+    this.stepping = Boolean(quietly);
     if (quietly) focus();
     else this.element.focus();
+  }
+
+  // The demonstration is over, and a click on the picture is the pane's again.
+  released() {
+    this.stepping = false;
   }
 
   retitle(title, current) {
@@ -1423,13 +1432,24 @@ class Pane {
     this.said(`x: ${at.x.toFixed(6)}   y: ${at.y.toFixed(6)}`);
   }
 
-  // A left click on the picture: the middle of the view, or a curve.
+  // A left click on the picture: the middle of the view, or a curve, or the
+  // next step of a demonstration.
   //
   // Two clicks in the same place put that place in the middle of the canvas, and
   // one on a curve takes hold of it. Both are the desktop's gestures, and there
   // as here the first of a pair of clicks is still a click: a double click over
   // a curve traces it and then centres on it.
+  //
+  // While a demonstration step is showing, a click steps it instead, as a click
+  // on the terminal does. On a phone the pane covers most of the screen, and the
+  // strip of terminal left beside it is a small thing to aim at. A drag still
+  // pans and a pinch still zooms.
   _clicked(event) {
+    if (this.stepping) {
+      this.doubling = null;
+      this.say.stepped();
+      return;
+    }
     const at = this._value(event.offsetX, event.offsetY);
     const before = this.doubling;
     const twice = before !== null &&

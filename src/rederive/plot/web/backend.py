@@ -240,6 +240,7 @@ class Pane:
                     "changed": self.changed,
                     "closed": self.dismissed,
                     "touched": self.touched,
+                    "stepped": self.stepped,
                     "traced": self.traced,
                     "scanned": self.scanned,
                     "author": self.author,
@@ -337,11 +338,16 @@ class Pane:
         """End a demonstration, closing its pane if it ran to completion.
 
         Unlike a desktop window, a pane hides nothing that needs restoring. A finished
-        gallery's pane closes so the page returns to the worksheet.
+        gallery's pane closes so the page returns to the worksheet; a pane left open is
+        told, so that a click on its picture is the pane's own gesture again.
         """
-        if self.demonstrating and finished:
-            self.close()
+        if not self.demonstrating:
+            return
         self.demonstrating = False
+        if finished:
+            self.close()
+        else:
+            self.page.released()
 
     def retitle(self, current: bool | None = None) -> None:
         """Title the pane by its plots, marking whether it receives the next plot."""
@@ -399,6 +405,14 @@ class Pane:
     def touched(self) -> None:
         """Make this pane the receiver of the next plot after the user clicks in it."""
         self.session.touched(self.number)
+
+    def stepped(self) -> None:
+        """Step the demonstration after a click on the picture of its step.
+
+        The page sends this only while a step is showing, and the app drops it once the
+        demonstration is over.
+        """
+        self.session.stepped()
 
     def dismissed(self) -> None:
         """The user closed this pane."""
@@ -978,6 +992,7 @@ class Solid:
                 {
                     "closed": self.dismissed,
                     "touched": self.touched,
+                    "stepped": self.stepped,
                     "framed": self.framed,
                     "stood": self.stood,
                     "hide": self.hide,
@@ -1057,11 +1072,16 @@ class Solid:
         """End a demonstration, closing its pane if it ran to completion.
 
         Unlike a desktop window, a pane hides nothing that needs restoring. A finished
-        gallery's pane closes so the page returns to the worksheet.
+        gallery's pane closes so the page returns to the worksheet; a pane left open is
+        told, so that a click on its picture is the pane's own gesture again.
         """
-        if self.demonstrating and finished:
-            self.close()
+        if not self.demonstrating:
+            return
         self.demonstrating = False
+        if finished:
+            self.close()
+        else:
+            self.page.released()
 
     def retitle(self, current: bool | None = None) -> None:
         """Title the pane by its plots, marking whether it receives the next plot."""
@@ -1109,6 +1129,14 @@ class Solid:
     def touched(self) -> None:
         """Make this pane the receiver of the next plot after the user clicks in it."""
         self.session.touched(self.number)
+
+    def stepped(self) -> None:
+        """Step the demonstration after a click on the picture of its step.
+
+        The page sends this only while a step is showing, and the app drops it once the
+        demonstration is over.
+        """
+        self.session.stepped()
 
     def dismissed(self) -> None:
         """The user closed this pane."""

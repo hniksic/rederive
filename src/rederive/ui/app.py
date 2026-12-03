@@ -4798,7 +4798,8 @@ class RederiveApp(App[None]):
 
         The plot window likely has focus, so "any key to continue" must work there too.
         Only keys the window doesn't use arrive; Esc there closes the picture, while
-        stopping the demo is this screen's Esc.
+        stopping the demo is this screen's Esc. A pane in a browser tab sends a click on
+        its picture too, as a click here steps the demo.
 
         Keys arriving after the demo has ended are dropped.
         """

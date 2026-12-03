@@ -190,6 +190,36 @@ async def test_a_closed_pane_hands_its_kind_on_and_says_so(session, page):
     assert session.windows == {}
 
 
+@pytest.mark.parametrize(
+    "landing, where",
+    [
+        (_landing("SIN(x)", demonstrating=True), "page"),
+        (
+            _landing(
+                "x*y", kind=PlotKind.SURFACE, variables=("x", "y"), demonstrating=True
+            ),
+            "solids",
+        ),
+    ],
+)
+async def test_a_click_on_a_demonstration_steps_it_until_it_is_released(
+    session, landing, where, request
+):
+    # On a phone the pane covers most of the screen, so a click on the picture of a
+    # demonstration step continues the demonstration, as a click on the terminal does.
+    # The page clicks for the program only while it is told a step is showing.
+    heard = []
+    session.events = heard.append
+    session.add(landing)
+    pane = request.getfixturevalue(where).panes[1]
+    assert pane.quietly
+    pane.say["stepped"]()
+    assert heard == [plots.Stepped()]
+    session.release(finished=False)
+    assert not pane.quietly
+    assert pane.dismissed == 0
+
+
 async def test_a_pane_that_reframes_for_a_new_curve_says_it_in_pythons_words(
     session, page
 ):

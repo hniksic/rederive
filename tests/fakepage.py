@@ -135,6 +135,9 @@ class FakePane:
         self.presented += 1
         self.quietly = quietly
 
+    def released(self):
+        self.quietly = False
+
     def retitle(self, title, current):
         self.title = title
         self.current = current
@@ -259,6 +262,9 @@ class FakeSolid:
     def present(self, quietly=False):
         self.presented += 1
         self.quietly = quietly
+
+    def released(self):
+        self.quietly = False
 
     def retitle(self, title, current):
         self.title = title
