@@ -740,9 +740,7 @@ def _solved(
         return Vector(*(_conjoined(*disjunct) for disjunct in disjuncts))
     if disjuncts == [(sp.true, ())]:
         return sp.true
-    # Derive builds the disjunction back to front: SOLVE lists the solutions in the
-    # reverse of the order of SOLUTIONS.
-    return _either(list(reversed(disjuncts)))
+    return _either(_disjuncts(found, symbols, context, arranged=True))
 
 
 def _conjoined(solution: sp.Basic, conditions: tuple[sp.Basic, ...]) -> sp.Basic:
@@ -840,14 +838,29 @@ def _symbols(formula: sp.Basic, names: Sequence[str]) -> tuple[sp.Symbol, ...]:
     return tuple(held.get(name, sp.Symbol(name)) for name in names)
 
 
+type _Disjunct = tuple[sp.Basic, tuple[sp.Basic, ...]]
+
+#: The kinds of disjunct `SOLVE` writes, in the order it writes them: equations left
+#: unsolved and solutions under conditions, explicit solutions, ranges, and conditions
+#: on the parameters under which every value is a solution.
+_OTHER, _POINT, _RANGE, _CONDITION = range(4)
+
+
 def _disjuncts(
-    found: _Found, symbols: tuple[sp.Symbol, ...], context: Context
-) -> list[tuple[sp.Basic, tuple[sp.Basic, ...]]]:
+    found: _Found,
+    symbols: tuple[sp.Symbol, ...],
+    context: Context,
+    arranged: bool = False,
+) -> list[_Disjunct]:
     """What `SOLVE` writes for `found`, one disjunct each, as the solution and the
-    conditions on the parameters it holds under: `[(true, ())]` for everything."""
+    conditions on the parameters it holds under: `[(true, ())]` for everything.
+
+    They come in the order they were found, the order of `SOLUTIONS` and of the vector
+    form, or `arranged` in the order of the disjunction (see `_in_derive_order`).
+    """
     if found.everything:
         return [(sp.true, ())]
-    disjuncts: list[tuple[sp.Basic, tuple[sp.Basic, ...]]] = []
+    blocks: list[tuple[int, list[_Disjunct]]] = []
     reduced_done: list[sp.Basic] = []
     for row in found.rows:
         if any(value.has(*found.minted) for value in row):
@@ -865,21 +878,138 @@ def _disjuncts(
                     for symbol, value in zip(symbols, row, strict=True)
                 )
             )
-        if (written, ()) not in disjuncts:
-            disjuncts.append((written, ()))
+        blocks.append((_POINT, [(written, ())]))
     for part in found.others:
         if isinstance(part, _Branch):
-            for solution, conditions in _disjuncts(part.found, symbols, context):
-                disjunct = (solution, (*conditions, *part.conditions))
-                if disjunct not in disjuncts:
-                    disjuncts.append(disjunct)
+            inner = _disjuncts(part.found, symbols, context, arranged)
+            # Where every value is a solution, the branch is its conditions alone.
+            kind = _CONDITION if inner == [(sp.true, ())] else _OTHER
+            conditioned = [
+                (solution, (*conditions, *part.conditions))
+                for solution, conditions in inner
+            ]
+            blocks.append((kind, conditioned))
             continue
         if part is sp.true:
             return [(sp.true, ())]
         part = _conditioned_underdetermined(part, symbols, found, context)
-        if part is not sp.false and (part, ()) not in disjuncts:
-            disjuncts.append((part, ()))
+        if part is not sp.false:
+            blocks.append((_kind(part, symbols), [(part, ())]))
+    ordered = (
+        _in_derive_order(blocks, symbols)
+        if arranged
+        else [block for _, block in blocks]
+    )
+    disjuncts: list[_Disjunct] = []
+    for block in ordered:
+        for disjunct in block:
+            if disjunct not in disjuncts:
+                disjuncts.append(disjunct)
     return disjuncts
+
+
+def _kind(part: sp.Basic, symbols: tuple[sp.Symbol, ...]) -> int:
+    """Which kind of disjunct `part`, no explicit solution of `found.rows`, is: a
+    condition in none of the variables, a range, an explicit solution in some of the
+    variables (`yo = b` solving `2*xo*(yo^2 - b^2)` for `xo` and `yo`), possibly under
+    conditions, or another relation, as an equation left unsolved."""
+    if not part.has(*symbols):
+        return _CONDITION
+    if _is_interval(part, [symbol.name for symbol in symbols]):
+        return _RANGE
+    relations = sp.And.make_args(part)
+    if all(
+        not relation.has(*symbols)
+        or (
+            isinstance(relation, sp.Equality)
+            and relation.lhs in symbols
+            and not relation.rhs.has(*symbols)
+        )
+        for relation in relations
+    ):
+        return _POINT
+    return _OTHER
+
+
+def _in_derive_order(
+    blocks: list[tuple[int, list[_Disjunct]]], symbols: tuple[sp.Symbol, ...]
+) -> list[list[_Disjunct]]:
+    """The disjuncts, in blocks of their kinds, in the order of `SOLVE`'s disjunction:
+    the kinds from `_OTHER` to `_CONDITION`, each in Derive 6's order.
+
+    Derive builds a disjunction of solutions back to front, so the explicit solutions
+    come in the reverse of the order of `SOLUTIONS`, `x = 2 - #i OR x = 2 + #i`, and
+    with several variables those of the first variable first: `2*xo*(yo^2 - b^2)`
+    solved for `xo` and `yo` is `xo = 0 OR yo = -b OR yo = b` (DUG worksheet
+    46/beispiel2.dfw). The other disjuncts come back to front too, before the
+    solutions: `7*p^(17/10) - 225000*p^(2/5) = 2625000 OR p = ...`
+    (13/flat_function.dfw). The ranges go along the real line, `x < -4 OR -2 < x < 1
+    OR x > 3`, as the 6.1 online help has `SOLVE(ABS(ABS(2*x + 1) - 5) > 2, x)`. The
+    conditions on the parameters come last, in a fixed order: `Ieff = -SQRT(2)*Imax/2
+    OR Ieff = SQRT(2)*Imax/2 OR R = 0 OR T = 0` (14/scheuer3.dfw) and `c = -1 OR t =
+    -5 OR t = 0` (77/A Wronskian calculation question.dfw), as Derive 6.10 saved them.
+    """
+    of_kind: dict[int, list[list[_Disjunct]]] = {kind: [] for kind in range(4)}
+    for kind, block in blocks:
+        of_kind[kind].append(block)
+    points = sorted(
+        reversed(of_kind[_POINT]), key=lambda block: _lead(block[0][0], symbols)
+    )
+    conditions = sorted(
+        of_kind[_CONDITION],
+        key=lambda block: [
+            sp.default_sort_key(_conjoined(*disjunct)) for disjunct in block
+        ],
+    )
+    ranges = _along_the_line(of_kind[_RANGE], symbols)
+    return [*reversed(of_kind[_OTHER]), *points, *ranges, *conditions]
+
+
+def _along_the_line(
+    ranges: list[list[_Disjunct]], symbols: tuple[sp.Symbol, ...]
+) -> list[list[_Disjunct]]:
+    """Ranges of one variable in the order of their lower ends, those of different
+    conjunctions too: `x < 2 OR x > 5/2`. Ranges with an end that is no real number
+    stay in the order they were found, in which an inequality's own come already."""
+    if len(symbols) != 1:
+        return ranges
+    ends = [_lower_end(block, symbols[0]) for block in ranges]
+    if any(end is None for end in ends):
+        return ranges
+    try:
+        places = sorted(range(len(ranges)), key=lambda index: ends[index])
+    except TypeError:
+        return ranges
+    return [ranges[index] for index in places]
+
+
+def _lower_end(block: list[_Disjunct], symbol: sp.Symbol) -> sp.Basic | None:
+    """The lower end of a range of `symbol` with real number ends, `-inf` for one
+    unbounded below, or None for any other block."""
+    if len(block) != 1 or block[0][1]:
+        return None
+    end: sp.Basic = -sp.oo
+    for relation in sp.And.make_args(block[0][0]):
+        if not isinstance(relation, Relational):
+            return None
+        if relation.rhs == symbol:
+            relation = relation.reversed
+        if relation.lhs != symbol:
+            return None
+        if relation.rhs.free_symbols or relation.rhs.is_extended_real is not True:
+            return None
+        if isinstance(relation, (sp.StrictGreaterThan, sp.GreaterThan)):
+            end = relation.rhs
+    return end
+
+
+def _lead(solution: sp.Basic, symbols: tuple[sp.Symbol, ...]) -> int:
+    """The place in `symbols` of the first variable `solution` solves for."""
+    first = solution.args[0] if isinstance(solution, sp.And) else solution
+    return next(
+        (index for index, symbol in enumerate(symbols) if first.has(symbol)),
+        len(symbols),
+    )
 
 
 def _underdetermined(
@@ -1338,7 +1468,7 @@ def _identity(
         if found.everything:
             return Vector(arbitrary(context))
         return Vector(*(row[0] for row in found.rows))
-    disjuncts = _disjuncts(found, (symbol,), context)
+    disjuncts = _disjuncts(found, (symbol,), context, arranged=True)
     if disjuncts == [(sp.true, ())]:
         return sp.true
-    return _either(list(reversed(disjuncts)))
+    return _either(disjuncts)

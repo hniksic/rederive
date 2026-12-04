@@ -1336,11 +1336,11 @@ SHARED_CONDITIONS = [
     # Derive 4.11 states a condition every solution shares once, `(x = 2 OR x = -2) AND
     # a = b`; the solutions keep this engine's order.
     ("SOLVE(x^2 = 4 AND a > 0, x)", "(x = -2 OR x = 2) AND a > 0"),
-    ("SOLVE(x^2 > 4 AND a = b, x)", "(x > 2 OR x < -2) AND a = b"),
-    ("SOLVE(4 < x^2 AND x^2 < 9 AND a = b, x)", "(2 < x < 3 OR -3 < x < -2) AND a = b"),
+    ("SOLVE(x^2 > 4 AND a = b, x)", "(x < -2 OR x > 2) AND a = b"),
+    ("SOLVE(4 < x^2 AND x^2 < 9 AND a = b, x)", "(-3 < x < -2 OR 2 < x < 3) AND a = b"),
     ("SOLVE(x^2 = 4 AND a = b AND c > 0, x)", "(x = -2 OR x = 2) AND a = b AND c > 0"),
     ("SOLVE((x - 1)*(x^5 + x + 3) = 0 AND a = b, x)", "(x^5 + x = -3 OR x = 1) AND a = b"),
-    ("SOLVE(a*x^2 = a AND b = c, x)", "(a = 0 OR x = -1 OR x = 1) AND b = c"),
+    ("SOLVE(a*x^2 = a AND b = c, x)", "(x = -1 OR x = 1 OR a = 0) AND b = c"),
     (
         "SOLVE(x^2 + y^2 = 2 AND x = y AND a = b, [x, y])",
         "(x = -1 AND y = -1 OR x = 1 AND y = 1) AND a = b",
@@ -1532,13 +1532,13 @@ def test_solutions_under_conditions_are_settled_at_once(text, expected):
 
 BOUNDED_RANGES = [
     ("SOLVE(x^2 > 4, x, 0, 5)", "2 < x <= 5"),
-    ("SOLVE(x^2 > 4, x, -5, 5)", "2 < x <= 5 OR -5 <= x < -2"),
+    ("SOLVE(x^2 > 4, x, -5, 5)", "-5 <= x < -2 OR 2 < x <= 5"),
     ("SOLVE(x^2 > 4, x, -1, 1)", "false"),
     ("SOLVE(x^2 > 4, x, 0, inf)", "x > 2"),
     ("SOLVE(x > 0, x, 1, 3)", "1 <= x <= 3"),
     ("SOLVE(x^2 > 2, x, 0, 5)", "SQRT(2) < x <= 5"),
     ("SOLVE(x^5 + x > 3, x, 0, 2)", "ROOT_OF(x^5 + x - 3, x, 0) < x <= 2"),
-    ("SOLVE(x /= 2, x, 0, 5)", "2 < x <= 5 OR 0 <= x < 2"),
+    ("SOLVE(x /= 2, x, 0, 5)", "0 <= x < 2 OR 2 < x <= 5"),
     ("SOLVE([x^2 > 4], x, 0, 5)", "[2 < x <= 5]"),
     # A range cut to a single value is that solution.
     ("SOLVE(x^2 >= 4, x, 0, 2)", "x = 2"),
@@ -1902,6 +1902,36 @@ ORDERED_SOLUTIONS = [
 def test_solutions_come_in_derive_s_order(text, expected):
     """Programs take the k-th solution (`(SOLUTIONS(...)) SUB 2`, `RHS(SOLVE(...))`),
     so the order is part of the answer: the order of Derive 6's recorded results."""
+    assert simp(text) == expected
+
+
+ORDERED_DISJUNCTS = [
+    # The 6.1 online help, "Solving Equations and Inequalities Algebraically".
+    ("SOLVE(ABS(ABS(2*x + 1) - 5) > 2, x)", "x < -4 OR -2 < x < 1 OR x > 3"),
+    # Ranges from several conjunctions go along the real line too.
+    ("SOLVE(2*x + 3 > 8 OR 2*x + 1 < 5, x)", "x < 2 OR x > 5/2"),
+    # Conditions on the parameters come after the solutions, as Derive 6.10 saved them
+    # in the DUG worksheets 14/scheuer3.dfw and 77/A Wronskian calculation
+    # question.dfw.
+    (
+        "SOLVE(Ieff^2*R*T = Imax^2*R*T/2, Ieff)",
+        "Ieff = -SQRT(2)*Imax/2 OR Ieff = SQRT(2)*Imax/2 OR R = 0 OR T = 0",
+    ),
+    ("SOLVE(-t*(c*(t + 5) + 10) = t^2 - 5*t, c)", "c = -1 OR t = -5 OR t = 0"),
+    # An equation left unsolved comes before the solutions (13/flat_function.dfw,
+    # 132/Magda_2.dfw, 115/Heugl_problem2.dfw).
+    ("SOLVE((x - 1)*(x^5 + x + 3) = 0, x)", "x^5 + x = -3 OR x = 1"),
+    # Solved factor by factor, the solutions of the first variable come first, as
+    # Derive 5.04 saved them in 46/beispiel2.dfw.
+    ("SOLVE(2*xo*(yo^2 - b^2), [xo, yo], Real)", "xo = 0 OR yo = -b OR yo = b"),
+    ("SOLVE(2*yo*(xo^2 - a^2), [xo, yo], Real)", "xo = -a OR xo = a OR yo = 0"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), ORDERED_DISJUNCTS, ids=named)
+def test_solve_lists_each_kind_of_disjunct_in_its_place(text, expected):
+    """Equations left unsolved, then the solutions, back to front, then the ranges
+    along the real line, then the conditions on the parameters."""
     assert simp(text) == expected
 
 
