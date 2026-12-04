@@ -1794,6 +1794,51 @@ def test_a_condition_that_cannot_hold_is_dropped():
     assert simp("SOLVE(n!/(k!*(n - k)!)*(k - n*t) = 0, k)") == "k = n*t"
 
 
+#: Conditions on the parameters where the rest of the equation is undefined. Every value
+#: solves the equation under its condition only where the equation is defined: 0/0 is no
+#: solution, though the limit there may be 0.
+UNDEFINED_CONDITIONS = [
+    ("SOLVE(a*x/(#e^a - 1) = 0, x)", "x = 0"),
+    ("SOLVE(a*x/SIN(a) = 0, x)", "x = 0"),
+    ("SOLVE(a*(x - 1)/(#e^a - 1) = 0, x)", "x = 1"),
+    ("SOLVE(a*LN(a)*x = 0, x)", "x = 0 OR LN(a) = 0"),
+    ("SOLVE(a*b*x/(#e^a - 1) = 0, x)", "x = 0 OR b = 0"),
+    ("SOLVE((a - b)*x/(#e^a - #e^b) = 0, x)", "x = 0"),
+    ("SOLVE((a^2 - 2)*x/(#e^(a^2) - #e^2) = 0, x)", "x = 0"),
+    # A divisor in the variable too may vanish for every value of it.
+    ("SOLVE(a*x/(SIN(a)*x + a) = 0, x)", "x = 0"),
+    ("SOLVE(a*x*y/(#e^a - 1) = 0, [x, y])", "x = 0 OR y = 0"),
+    # The Planck radiation law's maximum (DUG newsletter 115, Heugl_problem2.dfw):
+    # Derive 6 offers `c^2*h/(k*t) = 0`, where the exponent is 0 and its denominator 0.
+    (
+        "SOLVE(c^2*h*(#e^(c*h/(k*t*λ))*(c*h - 5*k*t*λ) + 5*k*t*λ)"
+        "/(k*t*λ^7*(#e^(c*h/(k*t*λ)) - 1)^2) = 0, λ)",
+        "c*h*#e^(c*h/(k*t*lambda)) - 5*k*t*lambda*#e^(c*h/(k*t*lambda))"
+        " + 5*k*t*lambda = 0",
+    ),
+    # Defined where the condition holds: the divisor is -1 there, or vanishes at a
+    # single value of the variable, or, as an answer holds for most values of its
+    # parameters, at a single value of another parameter.
+    ("SOLVE(a*x/(a - 1) = 0, x)", "x = 0 OR a = 0"),
+    ("SOLVE(a*x/(x - a) = 0, x)", "x = 0 OR a = 0"),
+    ("SOLVE(SIN(a)*x/(x - a) = 0, x)", "x = 0 OR SIN(a) = 0"),
+    ("SOLVE(a*x/(#e^a - b) = 0, x)", "x = 0 OR a = 0"),
+    ("SOLVE((a^2 - 2)*x/(a - 1) = 0, x)", "x = 0 OR a^2 - 2 = 0"),
+    # Defined at every zero of `SIN(a)` but `a = 0`: a condition with exceptions is
+    # left out, as are other special values of the parameters.
+    ("SOLVE(SIN(a)*x/a = 0, x)", "x = 0"),
+    ("SOLVE(SIN(a)*x*y/a = 0, [x, y])", "x = 0 OR y = 0"),
+    ("SOLVE(SIN(a)*x/(a^2 + 1) = 0, x)", "x = 0 OR SIN(a) = 0"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), UNDEFINED_CONDITIONS, ids=named)
+def test_a_condition_on_the_parameters_holds_where_the_equation_is_defined(
+    text, expected
+):
+    assert simp(text) == expected
+
+
 def test_a_power_to_a_symbolic_exponent_stays_an_equation():
     """Whether `t^(k - 1)` vanishes depends on its exponent, so it stays as an equation
     beside the other factor's solution, solved for the base's variable or for the

@@ -9,9 +9,8 @@ a column permutation P when the columns of `A` are dependent.
 
 Both are exact over the entries given. Elimination may pivot on an entry with variables
 that vanishes at some of their values, so the factorization is the generic one: it
-holds wherever its entries are defined. Such a pivot must be shown not to be zero at
-every value (see `_somewhere_nonzero`), and a pivot that is a number must be proved
-nonzero.
+holds wherever its entries are defined. Such a pivot must be shown not identically
+zero (see `somewhere_nonzero`), and a pivot that is a number must be proved nonzero.
 
 `reduced_echelon` is the elimination of `ROW_REDUCE` and `RANK`, generic for the one and
 at every value of the variables for the other.
@@ -33,6 +32,7 @@ __all__ = [
     "matrix_factors",
     "matrix_product",
     "reduced_echelon",
+    "somewhere_nonzero",
     "vanishes",
 ]
 
@@ -40,10 +40,10 @@ __all__ = [
 MATRIX_AMOUNTS = (Amount.TURING, Amount.SCHMIDT)
 
 #: Values of a variable in its declared domain, to evaluate an entry at (see
-#: `_somewhere_nonzero`); empty if there are none to offer.
+#: `somewhere_nonzero`); empty if there are none to offer.
 type Samples = Callable[[sp.Symbol], Sequence[sp.Expr]]
 
-#: How many points `_somewhere_nonzero` evaluates an entry at.
+#: How many points `somewhere_nonzero` evaluates an entry at.
 _WITNESSES = 4
 
 
@@ -53,7 +53,7 @@ def matrix_factors(
     """The factors of the matrix `value` by `amount`, as vectors of rows, or None when
     `value` is not a matrix, has no such factorization (the zero matrix has no
     Gram-Schmidt factors), or a pivot or a dependence is undecided. `samples` are the
-    values of the variables an entry may be evaluated at (see `_somewhere_nonzero`)."""
+    values of the variables an entry may be evaluated at (see `somewhere_nonzero`)."""
     matrix = matrix_of(value)
     if matrix is None:
         return None
@@ -98,7 +98,7 @@ def _turing(
 
     Elimination goes column by column. The pivot of a column is chosen among the entries
     in and below the current row that are proved nonzero, or have variables and are
-    shown not to be zero at every value (see `_somewhere_nonzero`): a number before a
+    shown not identically zero (see `somewhere_nonzero`): a number before a
     symbolic entry, and among numbers the one of largest magnitude (the magnitude only
     chooses; any nonzero pivot gives an exact factorization). A column with no such
     entry but one not proved zero is undecided. A row left without a pivot gets 1 in
@@ -118,7 +118,7 @@ def _turing(
             row
             for row, zero in zeros.items()
             if zero is False
-            or (zero is None and _somewhere_nonzero(work[row][col], samples))
+            or (zero is None and somewhere_nonzero(work[row][col], samples))
         ]
         if not candidates:
             if None in zeros.values():
@@ -184,8 +184,8 @@ def _schmidt(
 
     Each column in turn is made orthogonal to the unit vectors found so far; one left
     with nothing is dependent and goes after the independent ones, which `P` records.
-    One left with an entry proved nonzero, or with variables and shown not to be zero
-    at every value (see `_somewhere_nonzero`), is independent; one left with no such
+    One left with an entry proved nonzero, or with variables and shown not identically
+    zero (see `somewhere_nonzero`), is independent; one left with no such
     entry but one not proved zero is undecided.
     """
     rows, columns = matrix.shape
@@ -207,7 +207,7 @@ def _schmidt(
             dependent.append(col)
             continue
         if not any(
-            zero is False or (zero is None and _somewhere_nonzero(entry, samples))
+            zero is False or (zero is None and somewhere_nonzero(entry, samples))
             for zero, entry in zip(zeros, residual, strict=True)
         ):
             return None
@@ -271,8 +271,8 @@ def reduced_echelon(
     A column's pivot is the first entry left in it that is proved nonzero for every
     value of its variables, and a column whose entries left are all proved zero has
     none. Otherwise there is no pivot that holds at every value. If `generic`, the
-    first entry with variables shown not to be zero at every value is then the pivot
-    (see `_somewhere_nonzero`, which evaluates an entry at `samples`), and the form is
+    first entry with variables shown not identically zero is then the pivot
+    (see `somewhere_nonzero`, which evaluates an entry at `samples`), and the form is
     the generic one, that of the matrix over the functions of its variables: at a value
     where that pivot vanishes, the form at that value differs. A number has no generic
     value, and an entry not shown to be anything but zero can't be divided by, so where
@@ -294,7 +294,7 @@ def reduced_echelon(
                 for index, zero in enumerate(zeros)
                 if zero is None
                 and generic
-                and _somewhere_nonzero(rows[done + index][col], samples)
+                and somewhere_nonzero(rows[done + index][col], samples)
             )
             found = next(symbolic, None)
             if found is not None:
@@ -327,18 +327,19 @@ def _reduced_entry(entry: sp.Expr) -> sp.Expr:
     return sp.cancel(sp.together(entry))
 
 
-def _somewhere_nonzero(entry: sp.Expr, samples: Samples | None) -> bool:
-    """Whether `entry` is shown to have variables and not to be zero at every value of
-    them, so that the generic form may divide by it.
+def somewhere_nonzero(entry: sp.Expr, samples: Samples | None) -> bool:
+    """Whether `entry` is shown to have variables and not to be identically zero, so
+    that the generic form may divide by it: it is nonzero at some values of them, and
+    may still vanish at others.
 
     Simplifying an entry that is zero at every value doesn't always show it, as for
     `ATAN(SINH(x)) - ASIN(TANH(x))`, so not being proved zero shows nothing. A rational
-    function of the variables is not zero if its numerator in lowest terms has a
-    coefficient proved nonzero: such a polynomial is not zero everywhere on an
+    function of the variables is not identically zero if its numerator in lowest terms
+    has a coefficient proved nonzero: such a polynomial is not zero everywhere on an
     interval, nor at every integer.
-    Any entry is not zero if it is proved nonzero at a point, exactly: the variables
-    are given values from `samples`, each at a different place in its values, at up to
-    `_WITNESSES` points.
+    Any entry is not identically zero if it is proved nonzero at a point, exactly: the
+    variables are given values from `samples`, each at a different place in its values,
+    at up to `_WITNESSES` points.
     """
     symbols = sorted(entry.free_symbols, key=sp.default_sort_key)
     if not symbols:

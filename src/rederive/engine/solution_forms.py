@@ -54,6 +54,7 @@ from rederive.engine.solving import (
     _cancels,
     arbitrary,
     between,
+    cofactor,
     confined,
     listed_in_order,
     numeric_roots,
@@ -497,10 +498,10 @@ def _single(
         return found
     residual = relation.lhs - relation.rhs
     try:
-        numerator = sp.fraction(sp.together(residual))[0]
+        numerator, denominator = sp.fraction(sp.together(residual))
         coefficient, factors = sp.factor_list(numerator)
     except Exception:
-        coefficient, factors = sp.S.One, [(residual, 1)]
+        denominator, coefficient, factors = sp.S.One, sp.S.One, [(residual, 1)]
     if coefficient.is_zero:
         found.everything = True
         return found
@@ -511,7 +512,8 @@ def _single(
             continue
         present = [symbol for symbol in symbols if factor.has(symbol)]
         if not present:
-            condition = parameter_condition(factor, context)
+            rest = cofactor(coefficient, factors, denominator, factor)
+            condition = parameter_condition(factor, rest, context)
             if condition is not None:
                 found.others.append(condition)
             continue

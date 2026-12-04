@@ -48,6 +48,7 @@ from rederive.engine import budget
 from rederive.engine.approximation import GUARD, simplest_rational
 from rederive.engine.context import Branch, Context, DomainKind, Precision
 from rederive.engine.enclosure import bounds, proved_ceiling, proved_floor, proved_sign
+from rederive.engine.matrix_factoring import Samples, somewhere_nonzero, vanishes
 from rederive.engine.normal import normal_form
 from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, spelling, term_order
@@ -55,6 +56,7 @@ from rederive.engine.signs import polar_logarithms
 from rederive.engine.to_sympy import (
     UNIT_CIRCLE,
     Assign,
+    Converter,
     FunDef,
     InOrder,
     Modulo,
@@ -67,6 +69,7 @@ __all__ = [
     "Within",
     "arbitrary",
     "between",
+    "cofactor",
     "confined",
     "equations_of",
     "listed_in_order",
@@ -559,7 +562,9 @@ def _scalar(
     found = _equation(reduced, variable, context, None, divisors, constants, real)
     if any(_is_identity(entry, variable, constants) for entry in found):
         return found
-    conditions = [parameter_condition(factor, context) for factor in factors]
+    conditions = [
+        parameter_condition(factor, rest, context) for factor, rest in factors
+    ]
     return found + tuple(
         condition
         for condition in dict.fromkeys(conditions)
@@ -620,9 +625,10 @@ def _at_poles(
 
 def _parameter_factors(
     residual: sp.Basic, variable: sp.Symbol
-) -> tuple[sp.Basic, list[sp.Basic]] | None:
+) -> tuple[sp.Basic, list[tuple[sp.Basic, sp.Basic]]] | None:
     """`residual` without the factors of its numerator free of `variable`, and those
-    factors, or None if it has none but numbers.
+    factors, each with what multiplies it in `residual`, or None if it has none but
+    numbers.
 
     Each such factor is a condition on the parameters under which every value solves
     the equation: `Ieff^2*R*T = Imax^2*R*T/2` holds for any `Ieff` where `R = 0` or `T =
@@ -637,8 +643,8 @@ def _parameter_factors(
     except Exception:
         return None
     free = [
-        factor
-        for factor, _ in factors
+        (factor, power)
+        for factor, power in factors
         if not factor.has(variable) and not factor.is_number
     ]
     if not free:
@@ -650,7 +656,23 @@ def _parameter_factors(
             if factor.has(variable) or factor.is_number
         )
     )
-    return coefficient * kept / denominator, free
+    return coefficient * kept / denominator, [
+        (factor, cofactor(coefficient, factors, denominator, factor))
+        for factor, _ in free
+    ]
+
+
+def cofactor(
+    coefficient: sp.Basic,
+    factors: list[tuple[sp.Basic, int]],
+    denominator: sp.Basic,
+    factor: sp.Basic,
+) -> sp.Basic:
+    """What multiplies the power of `factor` in a residual, the numerator of which
+    factors as `coefficient` times `factors`: the rest, which must be defined where the
+    factor's condition holds (see `parameter_condition`)."""
+    others = (other**power for other, power in factors if other != factor)
+    return coefficient * sp.Mul(*others) / denominator
 
 
 #: Functions without zeros.
@@ -671,12 +693,24 @@ def _never_zero(value: sp.Basic) -> bool:
     return False
 
 
-def parameter_condition(factor: sp.Basic, context: Context) -> sp.Basic | None:
-    """`factor = 0` as a condition on the parameters, solved for the parameter where it
-    is the only one and the factor is linear in it, or None where it provably fails: a
-    variable declared positive is never 0, nor is a factorial, a gamma function or an
-    exponential."""
+def parameter_condition(
+    factor: sp.Basic, rest: sp.Basic, context: Context
+) -> sp.Basic | None:
+    """`factor = 0` as a condition on the parameters under which `factor*rest`, an
+    equation's residual, is zero for every value of the variables. It is solved for the
+    parameter where it is the only one and the factor is linear in it.
+
+    None where it provably fails, as a variable declared positive is never 0, nor is a
+    factorial, a gamma function or an exponential, and where `rest` isn't shown to be
+    defined at the factor's zeros (see `_defined_at_zeros`): `a*x/(#e^a - 1)` is 0/0 at
+    `a = 0`, which is no solution, nor made one by the limit there. A condition that
+    holds at only some of its zeros is left out too, as special values of the
+    parameters are elsewhere: `SIN(a)*x/a` gets none, though every `x` solves it where
+    `SIN(a) = 0` except at `a = 0`.
+    """
     if factor.is_zero is False or _never_zero(factor):
+        return None
+    if not _defined_at_zeros(factor, rest, Converter(context).samples):
         return None
     parameters = list(factor.free_symbols)
     if len(parameters) == 1:
@@ -685,6 +719,143 @@ def parameter_condition(factor: sp.Basic, context: Context) -> sp.Basic | None:
             slope, offset = polynomial.all_coeffs()
             return _equated(parameters[0], -offset / slope, context)
     return _relation(sp.Eq, normal_form(factor, context.order), sp.Integer(0))
+
+
+def _defined_at_zeros(factor: sp.Basic, rest: sp.Basic, samples: Samples) -> bool:
+    """Whether `rest` is shown to be defined at the zeros of `factor`, for most values
+    of the other symbols, as an answer holds for most values of its parameters.
+
+    Zeros that can be listed are substituted: those of a polynomial in one parameter,
+    or the one value a parameter takes where the factor is linear in it. There no
+    divisor of `rest` may be identically zero in the other symbols, and nothing else in
+    it may be undefined: `a*x/(#e^b - #e^a)` has no condition `a - b = 0`, while
+    `a*x/(#e^a - b)` keeps `a = 0`, undefined only where also `b = 1`.
+
+    Otherwise, as for `SIN(a)`, `rest` must be defined at every value of the factor's
+    parameters (see `_defined_everywhere`).
+    """
+    parameters = sorted(factor.free_symbols, key=sp.default_sort_key)
+    if not rest.has(*parameters):
+        return True
+    zeros = _listed_zeros(factor, parameters)
+    if zeros is not None:
+        return all(_defined_at(rest, zero, samples) for zero in zeros)
+    return _defined_everywhere(rest, set(parameters))
+
+
+def _listed_zeros(
+    factor: sp.Basic, parameters: list[sp.Symbol]
+) -> list[dict[sp.Symbol, sp.Basic]] | None:
+    """The zeros of `factor` as substitutions, or None if they can't be listed exactly.
+
+    In several parameters, a factor linear in one of them is zero where that one is a
+    function of the others. Where its slope vanishes too, so would the offset, which
+    they would share as a factor, but the factors are irreducible.
+    """
+    for parameter in parameters:
+        polynomial = _polynomial(factor, parameter)
+        if polynomial is None or polynomial.degree() < 1:
+            continue
+        if polynomial.degree() == 1:
+            slope, offset = polynomial.all_coeffs()
+            return [{parameter: -offset / slope}]
+        if len(parameters) == 1:
+            try:
+                found = budget.within(budget.DECIDING, lambda: sp.roots(polynomial))
+            except Exception:
+                return None
+            if found is None or sum(found.values()) != polynomial.degree():
+                return None
+            return [{parameter: root} for root in found]
+    return None
+
+
+def _defined_at(
+    rest: sp.Basic, zero: dict[sp.Symbol, sp.Basic], samples: Samples
+) -> bool:
+    """Whether `rest` is shown defined at `zero` for most values of its other symbols:
+    no part of it is undefined there, and no divisor that `zero` changes is identically
+    zero in them."""
+    try:
+        if _undefined_at(rest, zero):
+            return False
+        for power in rest.atoms(sp.Pow):
+            base, exponent = power.args
+            if exponent.is_negative is not False and base.has(*zero):
+                if not _not_identically_zero(base.xreplace(zero), samples):
+                    return False
+    except Exception:
+        return False
+    return True
+
+
+def _not_identically_zero(value: sp.Basic, samples: Samples) -> bool:
+    """Whether `value` is shown not identically zero: nonzero at some values of its
+    symbols, though it may vanish at others, or a number proved nonzero."""
+    if value.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
+        return False
+    if not value.free_symbols:
+        return vanishes(value) is False
+    return somewhere_nonzero(value, samples)
+
+
+#: Functions defined at every argument.
+_DEFINED_EVERYWHERE = (
+    sp.exp,
+    sp.sin,
+    sp.cos,
+    sp.sinh,
+    sp.cosh,
+    sp.Abs,
+    sp.sign,
+    sp.re,
+    sp.im,
+    sp.conjugate,
+    sp.floor,
+    sp.ceiling,
+)
+
+
+def _defined_everywhere(rest: sp.Basic, parameters: set[sp.Symbol]) -> bool:
+    """Whether `rest` is shown to be defined at every value of the `parameters`, for most
+    values of the other symbols: it is built from the parameters by operations defined
+    everywhere, and divides only by what is nonzero by its form, or by a polynomial in
+    the other symbols with a coefficient that is. `x - a` vanishes at a single `x`,
+    whatever `a` is, while `SIN(a)*x + a` vanishes at every `x` where `a = 0`, and `a`
+    alone vanishes at `a = 0`.
+    """
+
+    def defined(node: sp.Basic) -> bool:
+        if not node.has(*parameters) or node.is_Symbol:
+            return True
+        if isinstance(node, (sp.Add, sp.Mul, *_DEFINED_EVERYWHERE)):
+            return all(defined(argument) for argument in node.args)
+        if not isinstance(node, sp.Pow):
+            return False
+        base, exponent = node.args
+        if exponent.has(*parameters) or not defined(base):
+            return False
+        if exponent.is_nonnegative:
+            return True
+        if exponent.is_negative is not True:
+            return False
+        if base.is_zero is False or _never_zero(base):
+            return True
+        others = base.free_symbols - parameters
+        if not others:
+            return False
+        try:
+            coefficients = sp.Poly(
+                base, *sorted(others, key=sp.default_sort_key)
+            ).coeffs()
+        except Exception:
+            return False
+        return any(
+            coefficient.is_zero is False or _never_zero(coefficient)
+            for coefficient in coefficients
+        )
+
+    return defined(rest)
 
 
 def _is_identity(entry: sp.Basic, variable: sp.Symbol, constants: _Constants) -> bool:
