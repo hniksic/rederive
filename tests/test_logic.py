@@ -353,6 +353,22 @@ def test_relations_joined_over_one_variable_are_solved():
     assert simp("x < 1 AND x > 3") == "false"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Solved in one period, these would lose the solutions in the others: 2*pi
+        # holds the first, and 2*pi < x < 5 is in the third, wrongly `x > 0 AND x < 5
+        # AND x < pi`.
+        "SIN(x) = 0 AND COS(x) = 1",
+        "SIN(x) > 0 AND x < 5",
+        "#e^(#i*x) = 1 AND x > 1",
+    ],
+    ids=str,
+)
+def test_relations_periodic_in_the_variable_are_not_solved_in_one_period(text):
+    assert simp(text) == text
+
+
 def test_a_range_is_written_as_the_chain_the_original_writes():
     """Two bounds on one variable are written as a chain, which the grammar can read
     back. Each bound's strictness is independent, so half-open ranges chain too."""

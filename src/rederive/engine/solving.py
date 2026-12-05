@@ -16,7 +16,9 @@ precision.
 
 Two deliberate differences from the original: periodic equations get one representative
 per family near the origin, without Derive's redundant ones, and solutions come in a
-stable order, reals ascending and then complex ones by angle.
+stable order, reals ascending and then complex ones by angle. Solved `within` bounds, a
+family gives every member in them instead, a periodic inequality every range, and
+relations that must all hold the solutions common to them there.
 
 Domains don't filter solutions (manual 5.4); solutions are found over the complexes,
 except that an equation in the `ABS` of a real variable is solved over the reals.
@@ -32,7 +34,7 @@ import math
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 
 import mpmath
@@ -45,7 +47,7 @@ from sympy.simplify.fu import TR1, TR2
 from rederive.engine import budget
 from rederive.engine.approximation import GUARD, simplest_rational
 from rederive.engine.context import Branch, Context, DomainKind, Precision
-from rederive.engine.enclosure import bounds
+from rederive.engine.enclosure import bounds, proved_ceiling, proved_floor, proved_sign
 from rederive.engine.normal import normal_form
 from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, spelling, term_order
@@ -62,6 +64,7 @@ from rederive.engine.to_sympy import (
 
 __all__ = [
     "Outcome",
+    "Within",
     "arbitrary",
     "between",
     "confined",
@@ -71,10 +74,12 @@ __all__ = [
     "oriented",
     "outcome",
     "parameter_condition",
+    "periodic",
     "solved_range",
     "solutions",
     "solution_variables",
     "unsolved_equation",
+    "within",
 ]
 
 #: The number of pieces a bracketing scan cuts an interval into before bisecting:
@@ -147,6 +152,49 @@ def arbitrary(context: Context) -> sp.Symbol:
     if minted is not None:
         minted.next = constants.next
     return constant
+
+
+@dataclass
+class Within:
+    """The real interval `[low, high]` that solutions are wanted in, while a solve
+    confined to it runs, the entries left unsolved because they have more solutions in
+    it than are listed (`_MOST_LISTED`), and whether the solve met a family of
+    solutions or a periodic inequality, which a solve without bounds samples."""
+
+    bounds: tuple[sp.Basic, sp.Basic]
+    unlisted: list[sp.Basic] = field(default_factory=list)
+    periodic: bool = False
+
+
+#: The interval of the solve being computed, or None for a solve without bounds.
+_WITHIN: ContextVar[Within | None] = ContextVar("within", default=None)
+
+#: The most members of one solution family, or periods of a periodic inequality, that a
+#: solve within bounds lists. Past it the relation is left unsolved: a list of hundreds
+#: of solutions is no answer anyone reads, and an infinite one can't be written.
+_MOST_LISTED = 100
+
+
+@contextmanager
+def within(bounds: tuple[sp.Basic, sp.Basic]) -> Iterator[Within]:
+    """Solve with the real solutions wanted in `bounds` only, for `SOLVE(u, x, a, b)`.
+
+    A periodic equation then gives every member of each family of solutions in the
+    bounds, rather than the one near the origin that would stand for the whole family:
+    `SIN(x) = 0` between 0 and 10 is `0`, `pi`, `2*pi` and `3*pi`. A periodic
+    inequality gives its ranges in every period the bounds meet, and relations in the
+    variable that must all hold give the solutions in the bounds common to them (see
+    `_conjunction_within`). Where the members can't be placed exactly, as with a
+    parameter or an infinite bound, or there are more than `_MOST_LISTED`, the relation
+    is left unsolved and noted in `unlisted`, so that no numeric search answers it with
+    one root of many. The caller still cuts the solutions to the bounds.
+    """
+    region = Within(bounds)
+    token = _WITHIN.set(region)
+    try:
+        yield region
+    finally:
+        _WITHIN.reset(token)
 
 
 def solutions(
@@ -487,7 +535,11 @@ def _scalar(
         return _unsolvable(expression, context)
     variable = chosen[0]
     if isinstance(expression, Relational) and not isinstance(expression, sp.Equality):
-        found = _inequality(expression, variable, context, constants)
+        if bounds is None or bounds == (-sp.oo, sp.oo):
+            found = _inequality(expression, variable, context, constants)
+        else:
+            with within(bounds):
+                found = _inequality(expression, variable, context, constants)
         if bounds is None:
             return found
         return _bounded_ranges(found, variable, bounds, context, constants)
@@ -681,7 +733,8 @@ def _equation(
     With bounds an identity is every value in them, and anything else is searched for
     numerically (Approximate). Otherwise an exact solution is tried first, and Mixed
     and Approximate then search for a real root over a widening interval: under
-    Approximate, `SOLVE(ERF(x) + x = 1, x)` is `[x = 0.489116]`.
+    Approximate, `SOLVE(ERF(x) + x = 1, x)` is `[x = 0.489116]`. A family of solutions
+    that a solve `within` bounds doesn't list is left unsolved, unsearched.
 
     A solution written with a function the notation has no name for is no answer (see
     `solutions`), so under Approximate `SOLVE(ERF(x) = 0.3, x)` is searched for too.
@@ -780,6 +833,14 @@ def _equation(
         entries = _entries(found, variable, context, constants, admissible)
         if entries is not None and not any(_unnamed(entry) for entry in entries):
             return entries
+    region = _WITHIN.get()
+    if region is not None and found is not None and found.has(sp.ImageSet):
+        # A family not listed in the bounds has members there that no search for a
+        # root would all find.
+        unlisted = _unsolved(residual, context)
+        region.unlisted.extend(unlisted)
+        region.periodic = True
+        return unlisted
     if context.precision is not Precision.EXACT:
         searched = _searched(residual, variable, context, real)
         if searched is not None:
@@ -2615,7 +2676,7 @@ def _members(found: sp.Set) -> list[sp.Basic] | None:
     """The members of a solution set as a finite list, or None.
 
     Solution families (images of the integers) have no notation, so each contributes
-    one representative near the origin.
+    one representative near the origin, or `within` bounds its members in them.
     """
     if found is sp.S.EmptySet:
         return []
@@ -2635,8 +2696,14 @@ def _members(found: sp.Set) -> list[sp.Basic] | None:
             if part is None:
                 return None
             gathered.extend(part)
+        if _WITHIN.get() is not None and len(gathered) > _MOST_LISTED:
+            return None
         return gathered
     if isinstance(found, sp.ImageSet) and found.base_sets == (sp.S.Integers,):
+        region = _WITHIN.get()
+        if region is not None:
+            region.periodic = True
+            return _members_within(found, region.bounds)
         representative = _representative(found)
         return None if representative is None else [representative]
     if isinstance(found, sp.Complement):
@@ -2658,7 +2725,30 @@ def _remaining(inside: sp.Set, excluded: sp.Set) -> list[sp.Basic] | None:
     A family minus another, as where the equation's divisor vanishes at `2*n*pi`, is
     represented by the member nearest the origin, unless that member is excluded:
     a family minus some of its members has no notation.
+
+    `within` bounds, a family minus numbers is its members in them that are proved not
+    to be one of the numbers: `SIN(x)/x = 0` between -4 and 4 is `-pi` and `pi`.
     """
+    if (
+        _WITHIN.get() is not None
+        and isinstance(inside, sp.ImageSet)
+        and isinstance(excluded, sp.FiniteSet)
+        and not excluded.free_symbols
+    ):
+        members = _members(inside)
+        if members is None:
+            return None
+        kept = []
+        for value in members:
+            try:
+                held = excluded.contains(value)
+            except Exception:
+                return None
+            if held is sp.false:
+                kept.append(value)
+            elif held is not sp.true:
+                return None
+        return kept
     if isinstance(inside, sp.ImageSet) and not isinstance(excluded, sp.FiniteSet):
         members = _members(inside)
         if members is None or any(_provably_holds(excluded, value) for value in members):
@@ -2697,6 +2787,80 @@ def _representative(family: sp.ImageSet) -> sp.Basic | None:
     if not members:
         return None
     return min(members, key=_distance)
+
+
+def _members_within(
+    family: sp.ImageSet, bounds: tuple[sp.Basic, sp.Basic]
+) -> list[sp.Basic] | None:
+    """The members of one solution family that are real and in `[low, high]`, or None
+    if they can't be told exactly or are more than `_MOST_LISTED`.
+
+    A family of a periodic equation is `start + step*n` over the integers `n`, with
+    `step` a multiple of the period. Where `step` is real, every member is real or none
+    is, and the members in the bounds are those with `n` from the ceiling of `(low -
+    start)/step` to the floor of `(high - start)/step`, both proved (see `enclosure`).
+    Where it isn't, as for `EXP(x) = 1`, whose members are `2*n*pi*#i`, only the member
+    whose imaginary parts cancel can be real.
+    """
+    (index,) = family.lamda.variables
+    member = family.lamda.expr
+    step = member.diff(index)
+    start = member.subs(index, 0)
+    if step.has(index) or step.free_symbols or start.free_symbols:
+        return None
+    step_real, step_imaginary = _coordinates(step)
+    start_real, start_imaginary = _coordinates(start)
+    turning = None if step_imaginary is None else _exact_sign(step_imaginary)
+    if turning is None:
+        return None
+    if turning:
+        if start_imaginary is None:
+            return None
+        only = -start_imaginary / step_imaginary
+        if not only.is_Rational:
+            return None
+        return [family.lamda(only)] if only.is_Integer else []
+    real = start.is_extended_real
+    if real is False:
+        return []
+    if real:
+        start_real = start
+    else:
+        offset = None if start_imaginary is None else _exact_sign(start_imaginary)
+        if offset is None:
+            return None
+        if offset:
+            return []
+    if start_real is None:
+        return None
+    direction = None if step_real is None else _exact_sign(step_real)
+    low, high = bounds
+    if not direction or not (low.is_finite and high.is_finite):
+        return None
+    first, last = (low - start_real) / step_real, (high - start_real) / step_real
+    if direction < 0:
+        first, last = last, first
+    lowest, highest = proved_ceiling(first), proved_floor(last)
+    if not (isinstance(lowest, sp.Integer) and isinstance(highest, sp.Integer)):
+        return None
+    if highest - lowest >= _MOST_LISTED:
+        return None
+    return [family.lamda(n) for n in range(int(lowest), int(highest) + 1)]
+
+
+def _coordinates(value: sp.Basic) -> tuple[sp.Basic | None, sp.Basic | None]:
+    """The real and the imaginary part of the number `value`, each None where it is
+    left as `re` or `im` of something."""
+    parts = value.as_real_imag()
+    return tuple(None if part.has(sp.re, sp.im) else part for part in parts)
+
+
+def _exact_sign(value: sp.Basic) -> int | None:
+    """0 for a number that is zero as written, else its sign where an enclosure proves
+    it, else None."""
+    if value == 0:
+        return 0
+    return proved_sign(value)
 
 
 def _distance(value: sp.Basic) -> tuple[int, float, int]:
@@ -2792,7 +2956,9 @@ def _inequality(
     """`<`, `<=`, `>`, `>=` and `/=`, solved into ranges of the variable.
 
     A one-variable problem is solved as a set, giving one chained entry per interval.
-    Anything else, such as a symbolic bound, goes to `reduce_inequalities`.
+    Anything else, such as a symbolic bound, goes to `reduce_inequalities`. A periodic
+    one is solved over one period, `SIN(x) > 0` as `0 < x < pi`, or `within` bounds
+    over each period they meet (`_periods_within`).
     """
     if isinstance(relation, sp.Unequality):
         return _unequal(relation, variable, context, constants)
@@ -2810,6 +2976,12 @@ def _inequality(
             )
         except Exception:
             found = None
+        region = _WITHIN.get()
+        if found is not None and region is not None:
+            found = _periods_within(found, evaluated, variable, region.bounds)
+            if found is None:
+                region.periodic = True
+                return _unsolved(relation, context)
         if found is not None:
             entries = _ranges(found, variable, context, constants)
             if entries is not None:
@@ -2822,6 +2994,70 @@ def _inequality(
     if entries is None:
         return _unsolved(relation, context)
     return entries
+
+
+def _periods_within(
+    found: sp.Set,
+    relation: Relational,
+    variable: sp.Symbol,
+    bounds: tuple[sp.Basic, sp.Basic],
+) -> sp.Set | None:
+    """The solutions of `relation` in every period that `[low, high]` meets, from
+    `found`, sympy's solutions of it; `found` itself where `relation` isn't periodic,
+    and None where the periods can't be placed exactly, or they or the ranges in them
+    are more than `_MOST_LISTED`.
+
+    Sympy solves a periodic inequality over the one period `[0, period)` and returns
+    the solutions there, which are those of every other period shifted: `SIN(x) > 0`
+    is `0 < x < pi` there, and between 0 and 10 also `2*pi < x < 3*pi`.
+    """
+    if found is sp.S.EmptySet or _is_everything(found):
+        return found
+    try:
+        period = sp.periodicity(relation.lhs - relation.rhs, variable)
+        if period is None or period == 0:
+            return found
+        region = _WITHIN.get()
+        if region is not None:
+            region.periodic = True
+        if found.is_subset(sp.Interval.Ropen(0, period)) is not True:
+            return None
+    except Exception:
+        return None
+    low, high = bounds
+    if _exact_sign(period) != 1 or not (low.is_finite and high.is_finite):
+        return None
+    first, last = proved_floor(low / period), proved_floor(high / period)
+    if not (isinstance(first, sp.Integer) and isinstance(last, sp.Integer)):
+        return None
+    if last - first >= _MOST_LISTED:
+        return None
+    shifted = [
+        _shifted(found, n * period) for n in range(int(first), int(last) + 1)
+    ]
+    if any(piece is None for piece in shifted):
+        return None
+    joined = sp.Union(*shifted)
+    if isinstance(joined, sp.Union) and len(joined.args) > _MOST_LISTED:
+        return None
+    return joined
+
+
+def _shifted(found: sp.Set, amount: sp.Basic) -> sp.Set | None:
+    """`found`, a union of intervals and points, moved by `amount`, or None for a set
+    of any other kind."""
+    if isinstance(found, sp.Interval):
+        return sp.Interval(
+            found.start + amount, found.end + amount, found.left_open, found.right_open
+        )
+    if isinstance(found, sp.FiniteSet):
+        return sp.FiniteSet(*(value + amount for value in found.args))
+    if isinstance(found, sp.Union):
+        pieces = [_shifted(piece, amount) for piece in found.args]
+        if any(piece is None for piece in pieces):
+            return None
+        return sp.Union(*pieces)
+    return None
 
 
 def _unequal(
@@ -3115,6 +3351,18 @@ def _system(
     names = tuple(variable.name for variable in chosen)
     if bounds is not None and len(equations) == 1:
         return _scalar(equations[0], context, names, bounds, (), constants, real)
+    region = _WITHIN.get()
+    if (
+        region is not None
+        and len(chosen) == 1
+        and len(equations) > 1
+        and all(equation.has(*chosen) for equation in equations)
+    ):
+        found = _conjunction_within(
+            equations, chosen[0], context, constants, real, region.bounds
+        )
+        if found is not None:
+            return found
     if not all(isinstance(equation, sp.Equality) for equation in equations):
         sides = [relation for relation in equations if not relation.has(*chosen)]
         # The inequalities are taken apart first, so that equations left in the
@@ -3256,6 +3504,205 @@ def _system(
             )
         )
     return tuple(answers)
+
+
+def periodic(expression: sp.Basic, variable: sp.Symbol) -> bool:
+    """Whether `expression` has a function of `variable` that repeats: a trigonometric
+    function, or a power whose exponent in it may be non-real, as `#e^(#i*x)`. Sympy
+    solves a relation in one with the solutions of one period, or near the origin."""
+    if any(call.has(variable) for call in expression.atoms(TrigonometricFunction)):
+        return True
+    return any(
+        power.exp.has(variable) and power.exp.is_extended_real is not True
+        for power in expression.atoms(sp.Pow, sp.exp)
+    )
+
+
+def _conjunction_within(
+    relations: tuple[Relational, ...],
+    variable: sp.Symbol,
+    context: Context,
+    constants: _Constants,
+    real: bool,
+    bounds: tuple[sp.Basic, sp.Basic],
+) -> tuple[sp.Basic, ...] | None:
+    """Relations in one variable that must all hold, one of them with a family of
+    solutions or a periodic inequality, solved `within` `bounds`; None for relations
+    with neither, which are solved as a system.
+
+    Solved as a system, such a relation would give its solutions near the origin
+    only. Here each relation is solved on its own, exactly, and what they solve to in
+    the bounds is intersected. With an equation among them that solves to a list of
+    values, the solutions are those of its values at which every other relation is
+    proved to hold: `SIN(x) = 0 AND COS(x) = 1` between 0 and 20 is `0`, `2*pi`, `4*pi`
+    and `6*pi`. A relation that holds at a value only for some values of the parameters
+    is the condition the value is a solution under: `SIN(x) = 0 AND x > a` between 0
+    and 1 is `x = 0` where `a < 0`. Without such an equation the ranges of the
+    inequalities are intersected. Where the intersection can't be found exactly, the
+    relations are left unsolved.
+    """
+    exact = context.with_precision(Precision.EXACT)
+    # An identity among the relations mints a constant that no answer shows.
+    scratch = _Constants(constants.next)
+    with within(bounds) as region:
+        solved = [
+            _scalar(relation, exact, (variable.name,), None, (), scratch, real)
+            for relation in relations
+        ]
+    if not region.periodic:
+        return None
+    found = _intersected(
+        relations, solved, variable, context, constants, scratch, bounds
+    )
+    return _unsolvable(Vector(*relations), context) if found is None else found
+
+
+def _intersected(
+    relations: tuple[Relational, ...],
+    solved: list[tuple[sp.Basic, ...]],
+    variable: sp.Symbol,
+    context: Context,
+    constants: _Constants,
+    scratch: _Constants,
+    bounds: tuple[sp.Basic, sp.Basic],
+) -> tuple[sp.Basic, ...] | None:
+    """The entries that hold where every one of `relations` does, from `solved`, what
+    each of them solves to on its own, with the identities among them minted from
+    `scratch`; None where that can't be told exactly (see `_conjunction_within`).
+
+    The values are taken from an equation whose values are free of the parameters
+    where there is one, so that the conditions on them are the parameters' values."""
+    listed = [
+        (relation, [entry.rhs for entry in entries])
+        for relation, entries in zip(relations, solved, strict=True)
+        if isinstance(relation, sp.Equality)
+        and all(
+            isinstance(entry, sp.Equality)
+            and entry.lhs == variable
+            and not entry.rhs.has(variable, sp.Piecewise)
+            and not _is_identity(entry, variable, scratch)
+            for entry in entries
+        )
+    ]
+    if listed:
+        relation, values = min(
+            listed, key=lambda pair: any(value.free_symbols for value in pair[1])
+        )
+        return _values_holding(relations, relation, values, variable, context, bounds)
+    found: sp.Set = sp.S.Reals
+    for relation, entries in zip(relations, solved, strict=True):
+        pieces = []
+        for entry in entries:
+            if _is_identity(entry, variable, scratch):
+                piece: sp.Set | None = sp.S.Reals
+            elif isinstance(relation, sp.Equality) or not solved_range(entry, variable):
+                return None
+            else:
+                piece = _region(entry, variable)
+            if piece is None:
+                return None
+            pieces.append(piece)
+        try:
+            found = found.intersect(sp.Union(*pieces))
+        except Exception:
+            return None
+    if found.has(sp.Min, sp.Max):
+        # Ends that couldn't be compared.
+        return None
+    return _ranges(found, variable, context, constants)
+
+
+def _values_holding(
+    relations: tuple[Relational, ...],
+    solved: Relational,
+    values: list[sp.Basic],
+    variable: sp.Symbol,
+    context: Context,
+    bounds: tuple[sp.Basic, sp.Basic],
+) -> tuple[sp.Basic, ...] | None:
+    """The `values` that solve the equation `solved`, those of them that may be in
+    `bounds` and at which the other `relations` hold, each with the conditions on the
+    parameters it holds under; None if one of the relations is undecided at one."""
+    answers = []
+    for value in values:
+        if _outside(value, bounds):
+            continue
+        conditions = []
+        for other in relations:
+            if other is solved:
+                continue
+            held = _held_at(other, variable, value, context)
+            if held is None:
+                return None
+            if held is sp.false:
+                break
+            if held is not sp.true:
+                conditions.append(held)
+        else:
+            answers.append(Vector(_equated(variable, value, context), *conditions))
+    return tuple(answers)
+
+
+def _outside(value: sp.Basic, bounds: tuple[sp.Basic, sp.Basic]) -> bool:
+    """Whether `value` is known not to be a real number in `[low, high]`, the ends
+    compared by enclosures."""
+    low, high = bounds
+    try:
+        return (
+            value.is_extended_real is False
+            or proved_sign(value - low) == -1
+            or proved_sign(high - value) == -1
+        )
+    except Exception:
+        return False
+
+
+def _held_at(
+    relation: Relational, variable: sp.Symbol, value: sp.Basic, context: Context
+) -> sp.Basic | None:
+    """Whether `relation` holds where `variable` is `value`: true or false where that is
+    decided exactly, the relation there where it depends on the parameters, None
+    where it is a number left undecided. A relation undefined there doesn't hold."""
+    try:
+        left = relation.lhs.xreplace({variable: value})
+        right = relation.rhs.xreplace({variable: value})
+        difference = left - right
+    except Exception:
+        return None
+    if difference.has(sp.nan, sp.zoo, sp.oo, -sp.oo):
+        return sp.false
+    if difference.free_symbols:
+        at = _relation(relation.func, left, right)
+        truth = _side_truth(at)
+        if truth is not None:
+            return sp.true if truth else sp.false
+        if isinstance(relation, sp.Equality):
+            return unsolved_equation(difference, context)
+        return _written(at, context)
+    zero = _number_zero(difference)
+    if isinstance(relation, (sp.Equality, sp.Unequality)):
+        if zero is None:
+            return None
+        return sp.true if zero == isinstance(relation, sp.Equality) else sp.false
+    sign = 0 if zero else proved_sign(difference)
+    if sign is None:
+        return None
+    return relation.func(sp.Integer(sign), sp.Integer(0))
+
+
+def _number_zero(value: sp.Basic) -> bool | None:
+    """Whether the number `value` is zero, or None where that can't be decided exactly:
+    it is zero where simplification makes it so, and nonzero where an enclosure proves
+    its real or its imaginary part positive or negative."""
+    try:
+        if any(
+            part is not None and proved_sign(part) is not None
+            for part in _coordinates(value)
+        ):
+            return False
+        return True if _zero_decided(value, None) else None
+    except Exception:
+        return None
 
 
 def _side_truth(relation: Relational) -> bool | None:
@@ -3522,12 +3969,15 @@ def _inequalities(
     """A system with an inequality in it, solved into ranges of a single variable.
 
     `[x > 1, x < 3]` is `1 < x < 3`. A system in several variables is a region, which no
-    list of solutions describes: it is left unsolved.
+    list of solutions describes: it is left unsolved, and so is one with a periodic
+    relation, which `reduce_inequalities` solves in one period only.
     """
     joined = Vector(*relations)
     if len(chosen) != 1:
         return _unsolvable(joined, context)
     (variable,) = chosen
+    if periodic(joined, variable):
+        return _unsolvable(joined, context)
     try:
         reduced = sp.reduce_inequalities(
             [_evaluated(relation) for relation in relations], [variable]

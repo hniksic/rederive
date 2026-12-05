@@ -103,7 +103,7 @@ from rederive.engine.rewriting import Rewrite, attempt, forced, larger_than, pay
 from rederive.engine.sets import SetOf, equal_sets, is_elided, is_set
 from rederive.engine.signs import folded_signs, polar_logarithms
 from rederive.engine.solution_forms import nsolve_head, solutions_head, solve_head
-from rederive.engine.solving import minting, oriented, solutions
+from rederive.engine.solving import minting, oriented, periodic, solutions
 from rederive.engine.to_sympy import (
     CALCULUS_HEADS,
     DEGREE,
@@ -1125,10 +1125,18 @@ def _reduced(expression: Boolean) -> sp.Basic | None:
 
 
 def _range_of(expression: sp.And) -> sp.Basic | None:
-    """The range a conjunction of relations in one variable describes, or None."""
+    """The range a conjunction of relations in one variable describes, or None.
+
+    A relation with a periodic function of the variable is left as it is: sympy solves
+    it in one period, so that `SIN(x) = 0 AND COS(x) = 1` would be `x = 0`, though
+    `2*pi` holds it too.
+    """
     parts = expression.args
     variables = expression.free_symbols
     if len(variables) != 1:
+        return None
+    (variable,) = variables
+    if periodic(expression, variable):
         return None
     # The relations were built unevaluated; `reduce_inequalities` needs them evaluated.
     try:

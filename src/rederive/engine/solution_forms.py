@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 
 import sympy as sp
@@ -49,6 +50,7 @@ from rederive.engine.ordering import main_order
 from rederive.engine.sets import is_set
 from rederive.engine.solving import (
     Outcome,
+    Within,
     _cancels,
     arbitrary,
     between,
@@ -59,6 +61,7 @@ from rederive.engine.solving import (
     parameter_condition,
     solved_range,
     unsolved_equation,
+    within,
 )
 from rederive.engine.to_sympy import (
     DEGREE,
@@ -94,7 +97,11 @@ class _Call:
 def _read(args: Sequence[sp.Basic], one: bool) -> _Call | None:
     """The arguments of `SOLVE`, `SOLUTIONS`, `NSOLVE` or `NSOLUTIONS`, or None for a call
     of no form they accept. `one` allows the target alone, whose variables are then
-    found by the caller."""
+    found by the caller.
+
+    Bounds confine one variable: with several, what they would confine is no form
+    accepted, and the call stays as written rather than ignore them.
+    """
     if not args or len(args) > 4 or (len(args) == 1 and not one):
         return None
     target, *rest = args
@@ -116,7 +123,7 @@ def _read(args: Sequence[sp.Basic], one: bool) -> _Call | None:
         real = word == "Real"
     elif len(rest) == 3:
         low, high = rest[1], rest[2]
-        if not (_real_bound(low) and _real_bound(high)):
+        if not (_real_bound(low) and _real_bound(high)) or len(names) > 1:
             return None
         bounds = (low, high)
     return _Call(target, names, listed, real, bounds)
@@ -727,10 +734,11 @@ def _solved(
     if conjunctions is None:
         return None
     symbols = _symbols(formula, names)
-    found = _solve_all(conjunctions, symbols, context, divisors, call.real, False)
+    with _within(call, symbols) as region:
+        found = _solve_all(conjunctions, symbols, context, divisors, call.real, False)
     _polish(found, decide)
     if call.bounds is not None:
-        found = _bounded(found, symbols, call.bounds, context, call.real)
+        found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
     if context.angle is Angle.DEGREE and formula.has(TrigonometricFunction):
         # The angles of a trigonometric equation are shown in degrees.
@@ -1132,12 +1140,24 @@ def _echelon(
     return InOrder(*rows)
 
 
+def _within(
+    call: _Call, symbols: tuple[sp.Symbol, ...]
+) -> AbstractContextManager[Within | None]:
+    """Where `call` has bounds on its one variable, the solve confined to them (see
+    `solving.within`), so that a periodic equation gives its solutions in the bounds
+    rather than the ones near the origin; elsewhere nothing."""
+    if call.bounds is None or len(symbols) != 1 or call.bounds == (-sp.oo, sp.oo):
+        return nullcontext()
+    return within(call.bounds)
+
+
 def _bounded(
     found: _Found,
     symbols: tuple[sp.Symbol, ...],
     bounds: tuple[sp.Basic, sp.Basic],
     context: Context,
     real: bool,
+    region: Within | None = None,
 ) -> _Found:
     """`found` cut to the real solutions in `[a, b]`, each proved inside or outside
     exactly. A solution that is neither holds where it is inside: `x = SQRT(a) AND
@@ -1148,7 +1168,8 @@ def _bounded(
     are.
 
     In Approximate and Mixed precision an equation left unsolved is searched in the
-    interval numerically, as `NSOLVE` would.
+    interval numerically, as `NSOLVE` would, unless the solve in `region` left it
+    unsolved for having more solutions there than it lists.
     """
     low, high = bounds
     kept = _Found(minted=found.minted)
@@ -1175,12 +1196,16 @@ def _bounded(
             )
     for part in found.others:
         if isinstance(part, _Branch):
-            inner = _bounded(part.found, symbols, bounds, context, real)
+            inner = _bounded(part.found, symbols, bounds, context, real, region)
             if inner.rows or inner.others:
                 kept.others.append(_Branch(part.conditions, inner))
                 kept.intervals = kept.intervals or inner.intervals
             continue
-        if context.precision is not Precision.EXACT and _searchable(part, symbols[0]):
+        if (
+            context.precision is not Precision.EXACT
+            and _searchable(part, symbol)
+            and (region is None or part not in region.unlisted)
+        ):
             roots = numeric_roots(
                 part.lhs - part.rhs, symbols[0], context, True, (low, high)
             )
@@ -1320,10 +1345,11 @@ def _solutions(
             conjunctions = [[]]
         elif decided is sp.false:
             conjunctions = []
-    found = _solve_all(conjunctions, symbols, context, divisors, call.real, True)
+    with _within(call, symbols) as region:
+        found = _solve_all(conjunctions, symbols, context, divisors, call.real, True)
     _polish(found, decide)
     if call.bounds is not None:
-        found = _bounded(found, symbols, call.bounds, context, call.real)
+        found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
     if found.intervals:
         return None

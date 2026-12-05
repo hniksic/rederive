@@ -2058,6 +2058,189 @@ def test_bounds_search_numerically_only_where_numbers_are_asked_for():
     assert simp("SOLVE(x^5 - x + 1 = 0, x, -10, 10)", APPROXIMATE) == "x = -1.167303978"
 
 
+#: Derive's help offers bounds only to numeric solving (6.1, Solve > Expression: "This
+#: option is only available if the Numerically solution method is selected"); here
+#: `SOLVE(u, x, a, b)` is the real solutions between a and b in every precision mode.
+#: The sample of a periodic family near the origin stands for the family only where no
+#: bounds are asked for: within bounds it is every member in them, and a periodic
+#: inequality is solved in every period they meet. Where the members can't be placed
+#: exactly, or there are more than 100 of them, the relation is left unsolved.
+BOUNDED_FAMILIES = [
+    ("SOLVE(SIN(x) = 0, x, 0, 10)", "x = 3*pi OR x = 2*pi OR x = pi OR x = 0"),
+    ("SOLUTIONS(SIN(x) = 0, x, 0, 10)", "[0, pi, 2*pi, 3*pi]"),
+    ("SOLVE(SIN(x) = 0, x, -10, -1)", "x = -3*pi OR x = -2*pi OR x = -pi"),
+    ("SOLVE(SIN(x) = 0, x, pi, 2*pi)", "x = 2*pi OR x = pi"),
+    ("SOLVE(SIN(x) = 0, x, SQRT(2), 7)", "x = 2*pi OR x = pi"),
+    ("SOLVE(SIN(x) = 0, x, 4, 6)", "false"),
+    ("SOLVE(SIN(x) = 0, x, 10, 0)", "false"),
+    ("SOLVE(COS(x) = 0, x, 0, 10)", "x = 5*pi/2 OR x = 3*pi/2 OR x = pi/2"),
+    ("SOLVE(TAN(x) = 1, x, 0, 10)", "x = 9*pi/4 OR x = 5*pi/4 OR x = pi/4"),
+    (
+        "SOLVE(SIN(2*x) = 1/2, x, 0, 10)",
+        "x = 37*pi/12 OR x = 29*pi/12 OR x = 25*pi/12 OR x = 17*pi/12"
+        " OR x = 13*pi/12 OR x = 5*pi/12 OR x = pi/12",
+    ),
+    (
+        "SOLVE(COS(x) = 1/2, x, -7, 7)",
+        "x = 5*pi/3 OR x = -5*pi/3 OR x = pi/3 OR x = -pi/3",
+    ),
+    ("SOLVE((x - 5)*SIN(x) = 0, x, 0, 7)", "x = 2*pi OR x = pi OR x = 5 OR x = 0"),
+    # The members where the equation is undefined are left out.
+    ("SOLVE(SIN(x)/x = 0, x, -4, 4)", "x = pi OR x = -pi"),
+    # A family with an imaginary step has one real member at most, and one with an
+    # imaginary offset none.
+    ("SOLVE(EXP(x) = 1, x, -1, 1)", "x = 0"),
+    ("SOLVE(EXP(x) = -2, x, 0, 10)", "false"),
+    ("SOLVE(SIN(x) = 2, x, 0, 10)", "false"),
+    (
+        "SOLVE(SIN(x) = 1/2 AND a = b, x, 0, 10)",
+        "(x = 17*pi/6 OR x = 13*pi/6 OR x = 5*pi/6 OR x = pi/6) AND a = b",
+    ),
+    # 96 members are listed, 106 are too many.
+    ("DIMENSION(SOLUTIONS(SIN(x) = 0, x, 0, 300))", "96"),
+    ("SOLVE(SIN(x) = 0, x, 0, 330)", "SIN(x) = 0"),
+    ("SOLVE(SIN(x) = 0, x, 0, inf)", "SIN(x) = 0"),
+    ("SOLVE(SIN(x) = a, x, 0, 10)", "SIN(x) - a = 0"),
+    ("SOLUTIONS(SIN(x) = a, x, 0, 10)", "[]"),
+    # Infinite bounds bound nothing, so the family is sampled as without them.
+    ("SOLVE(SIN(x) = 0, x, -inf, inf)", "x = pi OR x = 0"),
+    ("SOLVE(SIN(x) > 0, x, 0, 10)", "0 < x < pi OR 2*pi < x < 3*pi"),
+    ("SOLVE(SIN(x) >= 0, x, -1, 7)", "0 <= x <= pi OR 2*pi <= x <= 7"),
+    ("SOLVE(COS(x) >= 0, x, 0, 10)", "0 <= x <= pi/2 OR 3*pi/2 <= x <= 5*pi/2"),
+    (
+        "SOLVE(SIN(x) /= 0, x, 0, 10)",
+        "0 < x < pi OR pi < x < 2*pi OR 2*pi < x < 3*pi OR 3*pi < x <= 10",
+    ),
+    ("SOLVE(SIN(x) > 0, x, 0, inf)", "SIN(x) > 0"),
+    ("SOLVE(COS(x) >= 0, x, 0, 1000)", "COS(x) >= 0"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), BOUNDED_FAMILIES, ids=str)
+def test_bounds_hold_every_member_of_a_family_of_solutions_in_them(text, expected):
+    assert simp(text) == expected
+
+
+#: Relations that must all hold, one of them periodic, are solved each on its own in the
+#: bounds, and the solutions are those common to all: the values of an equation at which
+#: the other relations are proved to hold, or the ranges of the inequalities
+#: intersected. Solved as a system, they would give the solutions near the origin only.
+BOUNDED_CONJUNCTIONS = [
+    (
+        "SOLVE(SIN(x) = 0 AND COS(x) = 1, x, 0, 20)",
+        "x = 6*pi OR x = 4*pi OR x = 2*pi OR x = 0",
+    ),
+    ("SOLUTIONS(SIN(x) = 0 AND COS(x) = 1, x, 0, 20)", "[0, 2*pi, 4*pi, 6*pi]"),
+    (
+        "SOLVE([SIN(x) = 0, COS(x) = 1], x, 0, 20)",
+        "[x = 0, x = 2*pi, x = 4*pi, x = 6*pi]",
+    ),
+    ("SOLVE(SIN(x) = 0 AND x > 1, x, 0, 10)", "x = 3*pi OR x = 2*pi OR x = pi"),
+    ("SOLUTIONS(SIN(x) = 0 AND x > 1, x, 0, 10)", "[pi, 2*pi, 3*pi]"),
+    (
+        "SOLVE(SIN(x) = 0 AND COS(x) = 1 AND x > 1, x, 0, 20)",
+        "x = 6*pi OR x = 4*pi OR x = 2*pi",
+    ),
+    (
+        "SOLVE(SIN(x) = 1/2 AND COS(x) > 0, x, 0, 14)",
+        "x = 25*pi/6 OR x = 13*pi/6 OR x = pi/6",
+    ),
+    (
+        "SOLVE(SIN(x) = SQRT(2)/2 AND COS(x) = SQRT(2)/2, x, -10, 10)",
+        "x = 9*pi/4 OR x = -7*pi/4 OR x = pi/4",
+    ),
+    ("SOLVE(SIN(x) = 0 AND x /= pi, x, 0, 10)", "x = 3*pi OR x = 2*pi OR x = 0"),
+    (
+        "SOLVE((SIN(x) = 0 OR COS(x) = 0) AND x > 2, x, 0, 7)",
+        "x = 2*pi OR x = 3*pi/2 OR x = pi",
+    ),
+    # TAN is undefined at the zeros of COS.
+    ("SOLVE(COS(x) = 0 AND TAN(x) > 0, x, 0, 10)", "false"),
+    # A relation in a parameter at a value is the condition the value holds under.
+    ("SOLVE(SIN(x) = 0 AND x > a, x, 0, 4)", "x = pi AND a < pi OR x = 0 AND a < 0"),
+    ("SOLUTIONS(SIN(x) = 0 AND x > a, x, 0, 4)", "[IF(a < 0, 0), IF(a < pi, pi)]"),
+    ("SOLVE(SIN(x) = 0 AND x = a, x, 0, 4)", "x = pi AND a = pi OR x = 0 AND a = 0"),
+    (
+        "SOLVE(SIN(x) = 0 AND a = b AND x > 1, x, 0, 10)",
+        "(x = 3*pi OR x = 2*pi OR x = pi) AND a = b",
+    ),
+    (
+        "SOLVE(SIN(x) >= 0 AND COS(x) <= 0, x, -7, 7)",
+        "-3*pi/2 <= x <= -pi OR pi/2 <= x <= pi",
+    ),
+    ("SOLVE(SIN(x) > 0 AND COS(x) > 0, x, 0, 10)", "0 < x < pi/2 OR 2*pi < x < 5*pi/2"),
+    # Members that can't be placed or are too many leave the relations unsolved, as
+    # does an equation without an exact solution.
+    ("SOLVE(SIN(x) = 0 AND COS(x) = 1, x, 0, 1000)", "SIN(x) = 0 AND COS(x) = 1"),
+    ("SOLVE(SIN(x) = 0 AND COS(x) = 1, x, 0, inf)", "SIN(x) = 0 AND COS(x) = 1"),
+    ("SOLVE(SIN(x) = a AND x > 1, x, 0, 10)", "SIN(x) - a = 0 AND x - 1 > 0"),
+    ("SOLVE(x^5 - x + 1 = 0 AND SIN(x) < 0, x, -2, 2)", "x^5 - x = -1 AND SIN(x) < 0"),
+    # Without bounds a periodic conjunction with an inequality has no sample to stand
+    # for its solutions.
+    ("SOLVE(SIN(x) = 0 AND x > 1, x)", "SIN(x) = 0 AND x - 1 > 0"),
+    ("SOLVE(SIN(x) > 0 AND x < 5, x)", "SIN(x) > 0 AND x - 5 < 0"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), BOUNDED_CONJUNCTIONS, ids=str)
+def test_bounds_hold_every_solution_of_a_periodic_conjunction_in_them(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize("context", [APPROXIMATE, MIXED], ids=lambda c: str(c.precision))
+def test_bounds_list_every_solution_of_a_conjunction_in_every_precision_mode(context):
+    assert simp("SOLVE(SIN(x) = 0 AND x > 1, x, 0, 10)", context) == (
+        "x = 9.424777960 OR x = 6.283185307 OR x = 3.141592653"
+    )
+    assert simp("SOLUTIONS(SIN(x) = 0 AND COS(x) = 1, x, 0, 20)", context) == (
+        "[0, 6.283185307, 12.56637061, 18.84955592]"
+    )
+    # An equation solved only by a numeric search has more roots than one search finds.
+    assert simp("SOLVE(SIN(x) = x/5 AND COS(x) > 0, x, -10, 10)", context) == (
+        "5*SIN(x) - x = 0 AND COS(x) > 0"
+    )
+
+
+#: Rederive's help gives bounds to one variable, `SOLVE(u, x, a, b)`; with several, a
+#: call stays as written rather than answer as if there were none: the solutions near
+#: the origin of a periodic system would read as all of those in the bounds.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SOLVE([SIN(x) = 0, y = 1], [x, y], 0, 10)",
+        "SOLUTIONS([SIN(x) = 0, y = 1], [x, y], 0, 10)",
+        "SOLVE([x + y = 3, x - y = 1], [x, y], 5, 10)",
+    ],
+    ids=str,
+)
+def test_bounds_on_several_variables_leave_the_call_as_written(text):
+    assert simp(text) == text
+
+
+@pytest.mark.parametrize("context", [APPROXIMATE, MIXED], ids=lambda c: str(c.precision))
+def test_bounds_list_the_members_of_a_family_in_every_precision_mode(context):
+    assert simp("SOLVE(SIN(x) = 0, x, 0, 10)", context) == (
+        "x = 9.424777960 OR x = 6.283185307 OR x = 3.141592653 OR x = 0"
+    )
+    assert simp("SOLVE(SIN(x)/x = 0, x, -4, 4)", context) == (
+        "x = 3.141592653 OR x = -3.141592653"
+    )
+    # Too many members to list are no reason to search for one of them.
+    assert simp("SOLVE(SIN(x) = 0, x, 0, 1000)", context) == "SIN(x) = 0"
+
+
+@pytest.mark.parametrize("context", [EXACT, APPROXIMATE], ids=["Exact", "Approximate"])
+def test_solve_command_bounds_a_periodic_inequality_in_every_period(context):
+    pi = "pi" if context is EXACT else "3.141592653"
+    two_pi, three_pi = (
+        ("2*pi", "3*pi") if context is EXACT else ("6.283185307", "9.424777960")
+    )
+    assert sol("SIN(x) > 0", context=context, bounds=("0", "10")) == [
+        f"0 < x < {pi}",
+        f"{two_pi} < x < {three_pi}",
+    ]
+
+
 # -- linear systems -------------------------------------------------------------
 
 
