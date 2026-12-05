@@ -172,6 +172,12 @@ COMBINATORIAL = [
     # `COMB(x, 2)` is `x!/(2*(x - 2)!)`, which cancels to `x*(x - 1)/2`.
     ("COMB(x, 2)", "x*(x - 1)/2"),
     ("PERM(x, 2)", "x*(x - 1)"),
+    # Factorials beside powers of one base are reduced with the powers combined, which
+    # the power rules do only later. Hawaii's 10.2 checks the derivative so.
+    ("(k + 1)*k!*(1 - x)^(-k - 1)/(1 - x)", "(1 - x)^(-k - 2)*(k + 1)!"),
+    ("DIF((1 - x)^(-k - 1)*k!, x)", "(1 - x)^(-k - 2)*(k + 1)!"),
+    ("DIF((1 - x)^(-k - 1)*k!, x) - (1 - x)^(-k - 2)*(k + 1)!", "0"),
+    ("n*n!*x^n/x", "n*x^(n - 1)*n!"),
     # Inside an unevaluated head, `COMB` is kept. Rewritten as factorials of the
     # index, sympy's search for a closed form of the sum never returns.
     (

@@ -8845,6 +8845,11 @@ def _combinatorial(expression: sp.Basic) -> sp.Basic:
 
     Not where a binomial `COMB(n, k)` has `n - k` a negative integer and `k` may be 0:
     `combsimp` makes it 0, but `COMB(k - 1, k)` is 1 at `k = 0`.
+
+    Factorials are also tried with the powers of one base beside them combined, which
+    the power rules do only after this one: in `(1 - x)^(-k - 1)*(k + 1)*k!/(1 - x) -
+    (1 - x)^(-k - 2)*(k + 1)!` the two factorials multiply one power and cancel, which
+    `combsimp` sees only once that power is written once. The shorter result is kept.
     """
     if not expression.has(*_COMBINATORIAL) or sp.count_ops(expression) > _COMBSIMP:
         return expression
@@ -8853,7 +8858,12 @@ def _combinatorial(expression: sp.Basic) -> sp.Basic:
         below = top - bottom
         if below.is_integer and below.is_negative and bottom.is_zero is not False:
             return expression
-    return sp.combsimp(expression)
+    simplified = sp.combsimp(expression)
+    combined = sp.powsimp(expression, combine="exp")
+    if combined == expression:
+        return simplified
+    candidate = sp.combsimp(combined)
+    return candidate if pays(candidate, simplified) else simplified
 
 
 def _on_powers(rewrite: Rewrite) -> Rewrite:
