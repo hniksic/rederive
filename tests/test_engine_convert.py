@@ -130,20 +130,6 @@ def test_a_string_is_inert_and_is_not_the_variable_of_that_name():
     assert convert('"x"') != sp.Symbol("x")
 
 
-def test_a_label_resolves_to_what_it_names():
-    context = Context(labels={3: parse("x + 1")})
-    assert convert("#3", context) == sp.Symbol("x", real=True) + 1
-
-
-def test_an_unresolved_label_stays_inert():
-    assert convert("#3") == sp.Symbol("#3")
-
-
-def test_a_label_that_reaches_itself_stops():
-    context = Context(labels={1: parse("#1 + 1")})
-    assert convert("#1", context) == sp.Symbol("#1") + 1
-
-
 # -- operators ---------------------------------------------------------------
 
 
@@ -699,7 +685,6 @@ KINDS = [
     "2/3",
     "x",
     '"note"',
-    "#3",
     "?",
     "x - y + 2",
     "2*x*y",

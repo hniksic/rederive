@@ -27,8 +27,6 @@ def to_sexpr(node: Node) -> str:
             return str(node.value)
         case Kind.STRING:
             return f'"{node.value}"'
-        case Kind.LABEL:
-            return f"(label {node.value})"
         case Kind.SUM | Kind.PRODUCT:
             return _run(node, children)
         case Kind.BINOP:

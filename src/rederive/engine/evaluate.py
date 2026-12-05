@@ -303,12 +303,11 @@ class Environment:
     `bindings`. `bound` holds names that stand for themselves: a definition's
     parameters, and the variable of a sum, integral or generated vector; `computing`
     those of them that a calculus head binds (a limit, derivative or integral), which
-    stays a variable rather than taking values. `parameters`
-    holds just the parameters of the definition being shown. `expanding` and `labels`
-    are the assigned names and labels being followed on this branch, to stop
-    self-reference. `depth` is the nesting depth of defined function calls.
-    `unsupplied` holds the parameters of the running call whose argument is a name
-    that its caller was itself called without (see `_Evaluator._left_out`).
+    stays a variable rather than taking values. `parameters` holds just the parameters
+    of the definition being shown. `expanding` holds the assigned names being followed
+    on this branch, to stop self-reference. `depth` is the nesting depth of defined
+    function calls. `unsupplied` holds the parameters of the running call whose argument
+    is a name that its caller was itself called without (see `_Evaluator._left_out`).
 
     `written` holds the values a suspended conditional was resumed with, substituted
     wherever those variables occur.
@@ -361,7 +360,6 @@ class Environment:
     parameters: frozenset[str] = frozenset()
     unsupplied: frozenset[str] = frozenset()
     expanding: frozenset[str] = frozenset()
-    labels: frozenset[int] = frozenset()
     depth: int = 0
     written: Mapping[sp.Basic, sp.Basic] = field(default_factory=dict)
     running: bool = False
@@ -1100,7 +1098,6 @@ class _Evaluator(Converter):
                 env.bound,
                 env.parameters,
                 env.expanding,
-                env.labels,
                 env.depth,
                 env.running,
                 env.writing,
@@ -1211,20 +1208,6 @@ class _Evaluator(Converter):
         """A side of a relation: an assignment there counts as its value, so `2 > n
         := DIM(x)` compares with the dimension."""
         return _assigned_value(value)
-
-    def _label(self, node: Node) -> sp.Basic:
-        """The value of label `#3`, or the label itself if unknown or self-referential."""
-        try:
-            number = int(str(node.value))
-        except ValueError:
-            number = -1
-        target = self.context.labels.get(number)
-        if target is None or number in self.env.labels:
-            return sp.Symbol(f"#{node.value}")
-        deeper = replace(
-            self.env, bindings={}, frame=Frame(), labels=self.env.labels | {number}
-        )
-        return self.within(deeper).convert(target)
 
     # -- the quote ------------------------------------------------------------
 
@@ -1717,8 +1700,8 @@ class _Evaluator(Converter):
     def _stated(self, node: Node) -> sp.Basic:
         """An assignment that is not made: the value evaluated, the target as written.
 
-        In the value of a variable or label followed here, it is a value like any
-        other: with `home := [x := 0, y := 0]`, `home` is `[0, 0]` where nothing runs.
+        In the value of a variable followed here, it is a value like any other: with
+        `home := [x := 0, y := 0]`, `home` is `[0, 0]` where nothing runs.
         """
         target, *values = node.children
         operator = str(node.value)
@@ -1732,7 +1715,7 @@ class _Evaluator(Converter):
             else self.convert(child)
             for child in values
         ]
-        if written and (self.env.expanding or self.env.labels) and not self.env.writing:
+        if written and self.env.expanding and not self.env.writing:
             return written[-1]
         return Assign(plain.convert(target), sp.Symbol(operator), *written)
 

@@ -581,25 +581,49 @@ class Session:
         A line with a trailing `=` is entered as its `showvalue` parse, uncomputed. To
         compute the value, use the `show_value` command.
         """
-        result = self._authored(text)
-        return self._append(result.source.text, result.node)
+        result, exact = self._authored(text)
+        return self._append(result.source.text, result.node, AUTHORED, exact)
 
-    def _authored(self, text: str) -> ParseResult:
+    def _authored(self, text: str) -> tuple[ParseResult, Node | None]:
         """Parse `text` as an author line, and apply what the line declares.
 
         This is all of authoring except the append, shared so that a line with a trailing
-        `=` declares and defines exactly what it would without it.
+        `=` declares and defines exactly what it would without it. It also returns the
+        line's exact value (see `_entering`).
         """
-        result = self._redrawn(parse_expression(text, self.state))
+        result, exact = self._entering(text)
+        result = self._redrawn(result)
         performed = _on_input(result.node, result.declarations)
         self._refuse_invalid_settings(result.node)
         for declaration in performed:
             self.declare(declaration)
-        self._define(result.node, result.declarations)
+        self._define(result.node if exact is None else exact, result.declarations)
         report = self._perform_loads(result.node)
         if report:
             self.notice = str(report)
-        return result
+        return result, exact
+
+    def _parse(self, text: str, shown: bool = False) -> ParseResult:
+        """`text` parsed, each `#3` in it replaced by expression 3: its exact value, or
+        with `shown`, what it shows (see `Entry.exact`)."""
+
+        def entries(number: int) -> Node | None:
+            entry = self.numbered(number)
+            return None if entry is None else entry.node if shown else entry.value
+
+        return parse_expression(text, self.state, entries)
+
+    def _entering(self, text: str) -> tuple[ParseResult, Node | None]:
+        """`text` parsed as a line to enter, and its exact value, or None if that is the
+        same.
+
+        As in Derive, the line shows what the entries it names show, and computes with
+        their exact values: in Decimal notation, `3*#3` where #3 shows `0.333333` shows
+        `3*0.333333`, and simplifies to 1.
+        """
+        exact = self._parse(text).node
+        shown = self._parse(text, shown=True)
+        return shown, None if _same_tree(shown.node, exact) else exact
 
     def _refuse_invalid_settings(self, node: Node) -> None:
         """Refuse a typed line that assigns a setting a value it doesn't take.
@@ -680,15 +704,18 @@ class Session:
 
         Raises `DeriveSyntaxError` and appends nothing if the line doesn't parse.
         """
-        result = self._authored(text)
+        result, exact = self._authored(text)
         if result.node.kind is not Kind.SHOWVALUE:
-            return self._append(result.source.text, result.node)
+            return self._append(result.source.text, result.node, AUTHORED, exact)
         shown = result.node.children[0]
+        computed = shown if exact is None else exact.children[0]
         answer = await self._ran(
-            lambda context: self.runner.simplify(shown, context, self.state)
+            lambda context: self.runner.simplify(computed, context, self.state)
         )
         line, node = self._equated(shown, answer.node)
-        exact = None if answer.value is None else self._equated(shown, answer.value)[1]
+        if exact is not None or answer.value is not None:
+            value = answer.node if answer.value is None else answer.value
+            exact = self._equated(computed, value)[1]
         return self._append(line, node, AUTHORED, exact)
 
     def _equated(self, shown: Node, value: Node) -> tuple[str, Node]:
@@ -941,10 +968,7 @@ class Session:
 
     @property
     def context(self) -> engine.Context:
-        """Everything an engine command's answer may depend on.
-
-        Every entry is offered as a label, so `#3` means entry 3 wherever it appears.
-        """
+        """Everything an engine command's answer may depend on."""
         return engine.Context.from_settings(
             self.settings,
             order=self.order,
@@ -953,7 +977,6 @@ class Session:
             domains=self.domains,
             assignments=self.assignments,
             functions=self.functions,
-            labels={entry.number: entry.value for entry in self.entries},
             step_limit=self.step_limit,
             withdrawn=self.state.withdrawn,
         )
@@ -1045,10 +1068,7 @@ class Session:
         interval = (
             None
             if bounds is None
-            else (
-                parse_expression(bounds[0], self.state).node,
-                parse_expression(bounds[1], self.state).node,
-            )
+            else (self._parse(bounds[0]).node, self._parse(bounds[1]).node)
         )
         # Like every engine command, this empties the unremove buffer.
         self.removed = []
@@ -1109,7 +1129,7 @@ class Session:
         """
         entry, target = self._requested(request)
         replacements = [
-            (Node(Kind.NAME, 0, 0, (), name), parse_expression(text, self.state).node)
+            (Node(Kind.NAME, 0, 0, (), name), self._parse(text).node)
             for name, text in values.items()
             if text.strip()
         ]
@@ -1134,7 +1154,7 @@ class Session:
         replacements = (
             []
             if part is None or not value.strip()
-            else [(part, parse_expression(value, self.state).node)]
+            else [(part, self._parse(value).node)]
         )
         return await self._substituted(target, replacements, entry, simplified)
 
@@ -1167,10 +1187,9 @@ class Session:
 
         Raises `DeriveSyntaxError` when `request` does not parse.
         """
-        node = parse_expression(request, self.state).node
-        entry = self._labelled(node)
+        entry = self._labelled(request)
         if entry is None:
-            return node, AUTHORED
+            return self._parse(request).node, AUTHORED
         part = self._highlighted_in(entry)
         if part is None:
             return entry.node, f"#{entry.number}"
@@ -1222,7 +1241,7 @@ class Session:
         parse.
         """
         target, source = self.named_target(request)
-        parsed = [parse_expression(text, self.state).node for text in arguments]
+        parsed = [self._parse(text).node for text in arguments]
         name = Node(Kind.NAME, 0, 0, (), head)
         call = Node(Kind.CALL, 0, 0, (name, target, *parsed))
         variable = arguments[0] if arguments else ""
@@ -1322,25 +1341,23 @@ class Session:
 
         Raises `DeriveSyntaxError` and appends nothing if `request` doesn't parse.
         """
-        node = parse_expression(request, self.state).node
+        entry = self._labelled(request)
+        node = self._parse(request).node if entry is None else entry.value
         # Deriving an expression empties the unremove buffer, as in the original.
         self.removed = []
-        entry = self._labelled(node)
         if entry is None:
             return await self._answered(node, run, f"{prefix}({AUTHORED})")
         if self._highlighted_in(entry) is not None:
             return await self._answered_part(entry, run, prefix)
-        return await self._answered(entry.value, run, f"{prefix}(#{entry.number})")
+        return await self._answered(node, run, f"{prefix}(#{entry.number})")
 
-    def _labelled(self, node: Node) -> Entry | None:
-        """The entry a bare `#3` names, or None when that is not what this is."""
-        if node.kind is not Kind.LABEL:
-            return None
-        try:
-            number = int(str(node.value))
-        except ValueError:
-            return None
-        return self.numbered(number)
+    def _labelled(self, request: str) -> Entry | None:
+        """The entry a bare `#3` names, or None if `request` is anything else.
+
+        A command on it acts on that entry, and its annotation names it: `Simp(#3)`.
+        """
+        found = LABEL.fullmatch(request.strip())
+        return None if found is None else self.numbered(int(found.group(1)))
 
     def _requested(self, request: str) -> tuple[Entry | None, Node]:
         """The entry `request` labels (or None), and the whole expression to act on.
@@ -1348,9 +1365,8 @@ class Session:
         Substitution works on the whole entry even when part is highlighted: the part
         says what to replace, not where.
         """
-        node = parse_expression(request, self.state).node
-        entry = self._labelled(node)
-        return entry, node if entry is None else entry.node
+        entry = self._labelled(request)
+        return entry, self._parse(request).node if entry is None else entry.node
 
     def _highlighted_in(self, entry: Entry | None) -> Node | None:
         """The part of `entry` the selection has highlighted, if it has one.
@@ -1634,7 +1650,7 @@ class Session:
         Used by commands that collect expressions one at a time, so each vector element
         is checked as it is entered.
         """
-        parse_expression(text, self.state)
+        self._parse(text)
 
     def is_bound(self, text: str) -> bool:
         """Whether `text` is something an interval bound may say.
@@ -1659,7 +1675,7 @@ class Session:
         """
         if not definition.strip():
             return ()
-        node = parse_expression(definition, self.state).node
+        node = self._parse(definition).node
         return engine.main_order(
             (
                 str(found.value)
@@ -1803,15 +1819,11 @@ class Session:
         """Label the entries 1, 2, 3 ... in the order they physically sit.
 
         This fixes the sequence after `moVe`, `Remove` and `Unremove`. References to moved
-        labels are updated, both in annotations (as the manual promises "provided the
-        numbers are preceded by the # character") and inside expressions.
+        labels in annotations are updated, as the manual promises "provided the numbers
+        are preceded by the # character".
 
-        Expressions must be rewritten because Rederive keeps `#3` as a reference, whereas
-        the original resolved it when reading the line. Otherwise it would silently point
-        at whichever entry gets the number; `merge` makes the same argument.
-
-        Entries whose text changed are re-rendered; the rest keep their renders. The
-        selection stays put, since relabeling changes no expression's shape.
+        Renders are kept, and the selection stays put, since relabeling changes no
+        expression's shape.
 
         The next authored entry is numbered one past the new last label.
         """
@@ -1826,18 +1838,13 @@ class Session:
         if not moved:
             return
         self.entries = [
-            self._renumbered(entry, number, moved)
+            replace(
+                entry,
+                number=number,
+                annotation=_rewrite_annotation(entry.annotation, moved.get),
+            )
             for number, entry in enumerate(self.entries, start=1)
         ]
-
-    def _renumbered(self, entry: Entry, number: int, moved: dict[int, int]) -> Entry:
-        """`entry` under its new label, its references renamed by `moved`."""
-        annotation = _rewrite_annotation(entry.annotation, moved.get)
-        text = _rewrite_labels(entry.text, entry.node, moved.get)
-        if text == entry.text:
-            return replace(entry, number=number, annotation=annotation)
-        node = parse_expression(text, self.state).node
-        return Entry(number, text, node, render(node, self.options), annotation)
 
     def annotate(self, number: int, annotation: str) -> None:
         """Say where the entry labelled `number` came from.
@@ -2064,10 +2071,12 @@ class Session:
     def merge(self, path: Path) -> LoadReport:
         """Append the expressions in `path` to the history.
 
-        Numbering continues, and label references are shifted to match: a file whose
-        third expression is `#1 + 2` still refers to its own first expression when merged
-        after five others. The original resolves references while reading; Rederive
-        keeps them, so they must be shifted.
+        Numbering continues, and a line means what it would mean typed at that point, as
+        in DOS Derive: a `#3` in it names the session's entry 3. Derive and Rederive save
+        an expression with its references replaced, so a file whose expressions have
+        them was written by hand, to go with the session it is merged into. The labels in
+        annotations were written with the file and name its lines, so they are renamed to
+        the numbers those lines get here.
         """
         return self._read(path, worksheet.read(path))
 
@@ -2226,11 +2235,11 @@ class Session:
         skipped = 0
         for block, annotation in data.blocks(worksheet.text_of(path)):
             try:
-                result = self._authored(data.matrix(block))
+                result, exact = self._authored(data.matrix(block))
             except (ValueError, DeriveSyntaxError):
                 skipped += 1
                 continue
-            self._append(result.source.text, result.node, annotation or AUTHORED)
+            self._append(result.source.text, result.node, annotation or AUTHORED, exact)
         self.file = path
         return skipped
 
@@ -2282,8 +2291,9 @@ class Session:
         The state block is read first (`_restore`), so that the expressions parse knowing
         the names and settings in effect when they were written. Its expressions are then
         read like a math file's, and each text object becomes a string per paragraph, as
-        a math file writes prose. Label references follow the expressions to their new
-        numbers, which differ once the text takes numbers too.
+        a math file writes prose. A label in an annotation names an expression of the
+        worksheet by its number there, which differs from the number it gets here once
+        the text takes numbers too.
 
         The state block is the session as it was saved, after everything shown was
         entered, so it has the last word, as when the original opens a worksheet: it is
@@ -2489,22 +2499,21 @@ class Session:
         rename: Rename | None = None,
         loads: bool = False,
     ) -> _Entered:
-        """Append one line of a file as an entry, with its label references renamed.
+        """Append one line of a file as an entry, with the labels of its annotation
+        renamed.
 
         The line is redrawn like an authored line, normalizing hand-written files; files
         this program wrote come back unchanged. With `loads`, a `LOAD` line loads its
         file as it does when typed, so that the lines after it know what it defines.
         """
-        result = parse_expression(text, self.state)
+        result, exact = self._entering(text)
         if rename is not None:
-            text = _rewrite_labels(text, result.node, rename)
-            result = parse_expression(text, self.state)
             annotation = _rewrite_annotation(annotation, rename)
         result = self._redrawn(result)
         ignored = self._declared(_on_input(result.node, result.declarations))
-        self._define(result.node, result.declarations)
+        self._define(result.node if exact is None else exact, result.declarations)
         loaded = self._perform_loads(result.node) if loads else LoadReport()
-        self._append(result.source.text, result.node, annotation)
+        self._append(result.source.text, result.node, annotation, exact)
         return _Entered(result.declarations, ignored, loaded)
 
     # -- clearing ----------------------------------------------------------
@@ -2921,28 +2930,8 @@ def _bound_text(node: Node) -> str:
     return write_expression(node)
 
 
-def _rewrite_labels(text: str, node: Node, rename: Rename) -> str:
-    """`text` with every label it refers to renamed by `rename`.
-
-    Rewritten right to left so earlier spans stay valid. Walking the tree rather than
-    the characters leaves a `#3` inside a string literal alone.
-    """
-    for found in sorted(_subtrees(node), key=lambda found: found.start, reverse=True):
-        if found.kind is not Kind.LABEL:
-            continue
-        try:
-            written = int(str(found.value))
-        except ValueError:
-            continue
-        number = rename(written)
-        if number is None:
-            continue
-        text = f"{text[: found.start]}#{number}{text[found.end :]}"
-    return text
-
-
 def _rewrite_annotation(annotation: str, rename: Rename) -> str:
-    """`_rewrite_labels` for an annotation, which is text rather than a tree."""
+    """`annotation` with every label it refers to renamed by `rename`."""
 
     def renamed(found: re.Match[str]) -> str:
         number = rename(int(found.group(1)))

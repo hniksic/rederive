@@ -249,8 +249,6 @@ class Engine:
                 return text(glyphs.name(str(node.value)), node)
             case Kind.STRING:
                 return text(f'"{node.value}"', node)
-            case Kind.LABEL:
-                return text(f"#{node.value}", node)
             case Kind.UNKNOWN:
                 return text("?", node)
             case Kind.SUM | Kind.PRODUCT:

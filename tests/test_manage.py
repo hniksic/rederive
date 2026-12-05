@@ -264,24 +264,23 @@ def test_renumber_follows_the_order_the_entries_sit_in(session):
     assert labels(session) == ["#1: a", "#2: d", "#3: e", "#4: b", "#5: c"]
 
 
-async def test_renumber_moves_a_reference_inside_an_expression(session):
-    """Unlike the original, which resolved `#3` when reading the line, Rederive keeps
-    it as a reference, so renumbering must update it."""
+async def test_renumbering_leaves_a_line_built_from_a_reference_alone(session):
+    """The reference was replaced by what it named when the line was read, as in
+    Derive, so there is nothing in the line to renumber."""
     authored(session, "x", "y", "z")
     session.remove(2, 2)
     session.author("#3 + 1")
     session.renumber()
-    assert labels(session) == ["#1: x", "#2: z", "#3: #2 + 1"]
-    # It still refers to the same expression.
-    assert (await session.simplify("#3")).text == "z + 1"
+    assert labels(session) == ["#1: x", "#2: z", "#3: z + 1"]
 
 
-def test_a_reference_in_a_renumbered_line_is_drawn_as_it_now_reads(session):
-    authored(session, "x", "y", "z")
-    session.remove(2, 2)
-    session.author("#3 + 1")
+async def test_renumbering_leaves_a_definition_built_from_a_reference_alone(session):
+    authored(session, "a", "b")
+    session.author("f(t) := #2*t")
+    session.move_block(1, 2, 2)
     session.renumber()
-    assert session.entries[-1].layout.lines == ("#2 + 1",)
+    assert labels(session)[-1] == "#3: f(t) := b*t"
+    assert (await session.simplify("f(1)")).text == "b"
 
 
 def test_the_next_label_follows_the_renumbered_history(session):

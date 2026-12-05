@@ -21,7 +21,6 @@ class Kind(StrEnum):
     NUMBER = "number"
     NAME = "name"
     STRING = "string"
-    LABEL = "label"
     UNKNOWN = "unknown"
     SUM = "sum"
     PRODUCT = "product"

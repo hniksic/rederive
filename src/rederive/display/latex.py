@@ -79,8 +79,6 @@ class _Typesetter:
                 return latex.name(str(node.value))
             case Kind.STRING:
                 return latex.string(str(node.value))
-            case Kind.LABEL:
-                return latex.label(str(node.value))
             case Kind.UNKNOWN:
                 return "?"
             case Kind.SUM | Kind.PRODUCT:
@@ -403,10 +401,6 @@ class _Latex:
             elif run:
                 parts.append(rf"\text{{{run}}}")
         return "".join(parts)
-
-    @staticmethod
-    def label(value: str) -> str:
-        return rf"\#{value}"
 
     @staticmethod
     def ellipsis() -> str:

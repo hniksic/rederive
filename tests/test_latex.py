@@ -331,7 +331,6 @@ def test_assignments_and_definitions():
 
 
 def test_the_leaves_that_are_not_mathematics():
-    assert latex("#3 + 1") == r"\#3 + 1"
     assert latex("?") == "?"
     assert latex("'x") == r"\text{'}x"
     assert latex('"x" :epsilon Real') == r"\text{“x”} \in \mathbb{R}"

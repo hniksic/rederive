@@ -587,10 +587,10 @@ def test_a_line_that_does_not_parse_is_kept_as_a_string(session, file):
     """As in Derive, so that it can be corrected and entered again. It keeps its number
     and annotation, so references to the lines after it still mean them, and the rest of
     the file loads."""
-    file.write_text('x^2+1\n\n;Simp(#1)\ny + "a" +\n\n#3\n')
+    file.write_text('x^2+1\n\n;Simp(#1)\ny + "a" +\n\nz\n\n#3 + 1\n')
     report = session.load(file)
-    assert texts(session) == ["x^2 + 1", "\"y + 'a' +\"", "#3"]
-    assert annotations(session) == ["User", "Simp(#1)", "User"]
+    assert texts(session) == ["x^2 + 1", "\"y + 'a' +\"", "z", "z + 1"]
+    assert annotations(session) == ["User", "Simp(#1)", "User", "User"]
     assert str(report) == "1 line kept as strings (#2)"
 
 
@@ -634,25 +634,35 @@ async def test_a_merged_annotation_names_the_entry_it_now_means(session, file):
     assert annotations(session) == ["User", "Simp(#1)", "User", "Simp(#3)"]
 
 
-async def test_a_merged_reference_still_means_the_expression_it_meant(session, file):
-    session.author("p")
-    session.author("#1 + 2")
-    session.save(file)
-    other = Session()
+def test_a_reference_in_a_merged_file_names_an_entry_of_the_session(session, file):
+    file.write_text("p\n#1 + 2\n")
     for text in ("a", "b", "c"):
-        other.author(text)
-    other.merge(file)
-    assert texts(other) == ["a", "b", "c", "p", "#4 + 2"]
-    assert (await other.simplify("#5")).text == "p + 2"
+        session.author(text)
+    session.merge(file)
+    assert texts(session) == ["a", "b", "c", "p", "a + 2"]
 
 
-def test_loading_shifts_nothing(session, file):
-    """A load restarts the numbering, so references need no adjustment."""
+def test_a_reference_in_a_loaded_file_names_a_line_of_the_file(session, file):
+    file.write_text("p\n#1 + 2\n")
+    session.load(file)
+    assert texts(session) == ["p", "p + 2"]
+
+
+def test_a_reference_to_no_entry_keeps_its_line_a_string(session, file):
+    """The second line would be #3 itself."""
+    session.author("a")
+    file.write_text("#1 + 1\n#3\n#9 + 1\np\n")
+    report = session.merge(file)
+    assert texts(session) == ["a", "a + 1", '"#3"', '"#9 + 1"', "p"]
+    assert str(report) == "2 lines kept as strings (#3, #4)"
+
+
+async def test_a_saved_line_holds_the_expression_its_reference_named(session, file):
     session.author("p")
     session.author("#1 + 2")
-    session.save(file)
+    session.save(file, 2, 2)
     session.load(file)
-    assert texts(session) == ["p", "#1 + 2"]
+    assert texts(session) == ["p + 2"]
 
 
 # -- clearing ----------------------------------------------------------------

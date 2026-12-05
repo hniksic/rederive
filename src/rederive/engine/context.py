@@ -1,7 +1,7 @@
 """The evaluation state every engine command reads.
 
-`Context` is plain data (settings, variable domains, assignments, function definitions
-and labels) independent of the session, so tests and commands can build one directly.
+`Context` is plain data (settings, variable domains, assignments and function
+definitions) independent of the session, so tests and commands can build one directly.
 `Context.from_settings` builds one from the session's `Settings` and the parser's
 declarations.
 
@@ -557,7 +557,6 @@ class Context:
     domains: Mapping[str, Domain] = field(default_factory=dict)
     assignments: Mapping[str, Node] = field(default_factory=dict)
     functions: Mapping[str, Definition] = field(default_factory=dict)
-    labels: Mapping[int, Node] = field(default_factory=dict)
     store: Store = field(default_factory=Store, compare=False)
     step_limit: int | None = None
     """How many program steps a command may take (see `step`), or None for no
@@ -717,7 +716,6 @@ class Context:
         domains: Mapping[str, Domain] | None = None,
         assignments: Mapping[str, Node] | None = None,
         functions: Mapping[str, Definition] | None = None,
-        labels: Mapping[int, Node] | None = None,
         step_limit: int | None = None,
         withdrawn: frozenset[str] = frozenset(),
     ) -> Context:
@@ -743,7 +741,6 @@ class Context:
             domains=declared,
             assignments=dict(assignments or {}),
             functions=dict(functions or {}),
-            labels=dict(labels or {}),
             step_limit=step_limit,
             withdrawn=withdrawn,
         )

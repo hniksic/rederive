@@ -150,7 +150,6 @@ _QUOTABLE = frozenset(
         Kind.NAME,
         Kind.NUMBER,
         Kind.STRING,
-        Kind.LABEL,
         Kind.UNKNOWN,
         Kind.VECTOR,
         Kind.SET,
@@ -173,7 +172,6 @@ _BARE_BASES = frozenset(
         Kind.SET,
         Kind.SUB,
         Kind.POSTOP,
-        Kind.LABEL,
         Kind.UNKNOWN,
         Kind.QUOTE,
     )
@@ -263,9 +261,6 @@ class _Writer:
             case Kind.STRING:
                 self.put(f'"{node.value}"')
                 return self.node(Kind.STRING, start, (), node.value)
-            case Kind.LABEL:
-                self.put(f"#{node.value}")
-                return self.node(Kind.LABEL, start, (), node.value)
             case Kind.SUM:
                 return self.sum(node)
             case Kind.PRODUCT:

@@ -102,20 +102,20 @@ def test_a_quote_in_text_does_not_end_the_string(session, file):
     assert texts(session) == ["\"He said 'yes'.\""]
 
 
-def test_label_references_follow_expressions_past_the_text(session, file):
+def test_an_annotation_label_follows_the_expression_past_the_text(session, file):
     """Text takes numbers here, so `#1` in the file is entry 2 once loaded."""
     sheet = Sheet().text(r"{\rtf1 Title\par}").expression("x^2")
-    sheet.expression("#1+1").expression("x^2+1", "Simp(#2)").write(file)
+    sheet.expression("2*x", "Dif(#1,x)").write(file)
     session.load(file)
-    assert texts(session) == ['"Title"', "x^2", "#2 + 1", "x^2 + 1"]
-    assert annotations(session)[3] == "Simp(#3)"
+    assert texts(session) == ['"Title"', "x^2", "2*x"]
+    assert annotations(session)[2] == "Dif(#2,x)"
 
 
 def test_merging_numbers_the_worksheet_after_what_is_there(session, file):
     session.author("y")
     Sheet().expression("x").expression("#1+1").write(file)
     session.merge(file)
-    assert texts(session) == ["y", "x", "#2 + 1"]
+    assert texts(session) == ["y", "x", "y + 1"]
 
 
 def test_a_utf16_annotation_and_expression_are_read(session, file):
@@ -200,10 +200,11 @@ def test_the_worksheet_is_saved_as_a_math_file(session, file):
 def test_an_expression_that_does_not_parse_is_kept_as_a_string(session, file):
     """It keeps its number, so a later reference to the expression after it still
     means that expression."""
-    Sheet().expression("a").expression("2 +", "Simp(#1)").expression("#3").write(file)
+    sheet = Sheet().expression("a").expression("2 +", "Simp(#1)").expression("b")
+    sheet.expression("#3 + 1").write(file)
     report = session.load(file)
-    assert texts(session) == ["a", '"2 +"', "#3"]
-    assert annotations(session) == ["User", "Simp(#1)", "User"]
+    assert texts(session) == ["a", '"2 +"', "b", "b + 1"]
+    assert annotations(session) == ["User", "Simp(#1)", "User", "User"]
     assert str(report) == "1 line kept as strings (#2)"
 
 

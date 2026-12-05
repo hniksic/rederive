@@ -86,7 +86,7 @@ def test_the_factory_context():
     assert context.angle is Angle.RADIAN
     assert context.input_base == 10
     assert not context.domains and not context.assignments
-    assert not context.functions and not context.labels
+    assert not context.functions
 
 
 def test_an_undeclared_variable_is_real():
@@ -387,23 +387,6 @@ def test_a_parameter_supplied_with_a_vector_of_names_is_written_in():
     assert written("F([u, v])", context, declaring("F")) == same_as(
         "LIM([u, v]*y, [u, v], 1)"
     )
-
-
-# -- substitution: labels -----------------------------------------------------
-
-
-def test_a_label_is_replaced_by_the_expression_it_names():
-    context = Context(labels={3: parse("x + 1")})
-    assert written("#3*2", context) == same_as("(x + 1)*2")
-
-
-def test_a_label_nobody_knows_stays_a_label():
-    assert written("#3 + 1", Context()) == same_as("#3 + 1")
-
-
-def test_a_label_that_reaches_itself_stops():
-    context = Context(labels={1: parse("#1 + 1")})
-    assert written("#1", context) == same_as("#1 + 1")
 
 
 def test_substitution_leaves_a_tree_it_has_nothing_to_do_to_alone():

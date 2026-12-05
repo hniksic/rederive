@@ -112,11 +112,11 @@ def test_undoing_a_move_and_a_renumber_restores_the_order_and_the_labels(
     authored(history, session, "x", "y", "#1 + 1")
     run(history, session, "Move", lambda: session.move_block(None, 1, 1))
     run(history, session, "Manage Renumber", session.renumber)
-    assert labels(session) == ["#1: y", "#2: #3 + 1", "#3: x"]
+    assert labels(session) == ["#1: y", "#2: x + 1", "#3: x"]
     undone(history)
-    assert labels(session) == ["#2: y", "#3: #1 + 1", "#1: x"]
+    assert labels(session) == ["#2: y", "#3: x + 1", "#1: x"]
     undone(history)
-    assert labels(session) == ["#1: x", "#2: y", "#3: #1 + 1"]
+    assert labels(session) == ["#1: x", "#2: y", "#3: x + 1"]
 
 
 def test_undoing_an_annotation_restores_the_old_one(session, history):

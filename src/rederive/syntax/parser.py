@@ -29,6 +29,7 @@ saves as `a*b/c`), so `a*b/c*d` is a product of `a·b/c` and `d`.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from rederive.model.expr import (
@@ -97,6 +98,8 @@ class _Parsed:
     node: Node
     lo: int
     hi: int
+    referred: bool = False
+    """Whether the node is the tree a label `#3` stood for."""
 
     @classmethod
     def of(cls, node: Node) -> _Parsed:
@@ -104,10 +107,18 @@ class _Parsed:
 
 
 class Parser:
-    """Parser for a single expression."""
+    """Parser for a single expression.
 
-    def __init__(self, lexer: Lexer) -> None:
+    `entries` gives the tree a label `#3` stands for, which replaces it (see
+    `parse_expression`); `referred` says whether one did.
+    """
+
+    def __init__(
+        self, lexer: Lexer, entries: Callable[[int], Node | None] | None = None
+    ) -> None:
         self.lexer = lexer
+        self.entries = entries
+        self.referred = False
         self.pos = lexer.start
         self.bars = 0
         self.declarations: list[Declaration] = []
@@ -706,8 +717,17 @@ class Parser:
             self.advance()
             return _Parsed.of(_string_node(token))
         if token.kind is TokenKind.LABEL:
+            named = None if self.entries is None else self.entries(int(token.value))
+            if named is None:
+                raise DeriveSyntaxError(
+                    token.start,
+                    "label",
+                    self.lexer.source,
+                    f"There is no expression #{token.value}",
+                )
             self.advance()
-            return _Parsed.of(Node(Kind.LABEL, token.start, token.end, (), token.value))
+            self.referred = True
+            return _Parsed(named, token.start, token.end, referred=True)
         if _is_op(token, "?"):
             self.advance()
             return _Parsed.of(Node(Kind.UNKNOWN, token.start, token.end, (), "?"))
@@ -1207,10 +1227,18 @@ def _combine(
 def _run(kind: Kind, parts: list[_Parsed], gaps: list[tuple[str, str]]) -> _Parsed:
     """A `SUM` or `PRODUCT` over `parts`, with one `gap` between each pair.
 
-    A single part is returned as is.
+    A single part is returned as is. A first part that a label stood for joins the run if
+    it is one of the same kind, as in Derive: `#1 + y` after `a + b` is `a + b + y`,
+    while `y + #1` is `y + (a + b)`.
     """
     if not gaps:
         return parts[0]
+    first = parts[0]
+    if first.referred and first.node.kind is kind:
+        joined = first.node.children
+        parts = [*(_Parsed.of(child) for child in joined), *parts[1:]]
+        surface = first.node.surface or str(first.node.value)
+        gaps = [*zip(str(first.node.value), surface, strict=True), *gaps]
     value = "".join(canonical for canonical, _ in gaps)
     spelled = "".join(surface for _, surface in gaps)
     node = Node(

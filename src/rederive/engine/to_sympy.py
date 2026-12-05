@@ -10,9 +10,9 @@ The mapping is total. Constructs sympy has no head for become inert heads that c
 their operands and print back as written, so anything the engine doesn't understand
 survives a round trip.
 
-Labels, assignments and function definitions are handled by `evaluate`, which is this
-conversion with an environment threaded through. On its own, `to_sympy` converts labels
-and leaves every other name a variable.
+Assignments and function definitions are handled by `evaluate`, which is this
+conversion with an environment threaded through. On its own, `to_sympy` leaves every
+name a variable.
 """
 
 from __future__ import annotations
@@ -1434,14 +1434,13 @@ def _admits(symbol: sp.Symbol, value: sp.Expr) -> bool:
 
 
 class Converter:
-    """State for one conversion: the context and the labels being expanded.
+    """State for one conversion in `context`.
 
     `parameters` are those of the definition whose body is being converted.
     """
 
-    def __init__(self, context: Context, open_labels: frozenset[int] = frozenset()):
+    def __init__(self, context: Context):
         self.context = context
-        self.open_labels = open_labels
         self.parameters: frozenset[str] = frozenset()
         # The variables of the binding calls whose body is being converted, and whether
         # every variable counts, for `mentions_parameters`.
@@ -1470,8 +1469,6 @@ class Converter:
                 return self._name(node)
             case Kind.STRING:
                 return StringLiteral(str(node.value))
-            case Kind.LABEL:
-                return self._label(node)
             case Kind.UNKNOWN:
                 return sp.nan
             case Kind.SUM:
@@ -1676,21 +1673,6 @@ class Converter:
         else:
             found = list(_REAL_SAMPLES)
         return [value for value in found if _admits(symbol, value)]
-
-    def _label(self, node: Node) -> sp.Basic:
-        """`#3`: the expression labeled 3, or an inert `#3` if unknown.
-
-        A label that refers back to itself, directly or indirectly, stays inert.
-        """
-        try:
-            number = int(str(node.value))
-        except ValueError:
-            number = -1
-        target = self.context.labels.get(number)
-        if target is None or number in self.open_labels:
-            return sp.Symbol(f"#{node.value}")
-        deeper = Converter(self.context, self.open_labels | {number})
-        return deeper.convert(target)
 
     # -- operators ----------------------------------------------------------
 

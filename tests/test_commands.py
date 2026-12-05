@@ -89,6 +89,65 @@ async def test_an_answer_can_be_simplified_again(session):
     assert session.entries[-1].annotation == "Simp(#2)"
 
 
+# -- references to entries -----------------------------------------------------
+
+
+def test_an_authored_reference_is_replaced_by_what_it_names(session):
+    """As in DOS Derive, where a sum put in first joins the sum, and anywhere else is
+    parenthesized."""
+    session.author("x^2 + 3")
+    session.author("#1 + y")
+    session.author("#2*z")
+    session.author("y + #1")
+    session.author("a - #1")
+    assert texts(session)[1:] == [
+        "x^2 + 3 + y",
+        "(x^2 + 3 + y)*z",
+        "y + (x^2 + 3)",
+        "a - (x^2 + 3)",
+    ]
+    assert annotations(session) == ["User"] * 5
+
+
+@pytest.mark.parametrize("label", ["#2", "#3"])
+def test_a_reference_to_no_entry_is_refused(session, label):
+    """As in Derive since 5.01. #2 was removed, and #3 is the number the line itself
+    would get."""
+    session.author("x")
+    session.author("y")
+    session.remove(2, 2)
+    with pytest.raises(DeriveSyntaxError) as raised:
+        session.author(f"1 + {label}")
+    assert str(raised.value) == f"There is no expression {label}"
+    assert raised.value.offset == 4
+    assert texts(session) == ["x"]
+
+
+async def test_a_line_keeps_what_its_reference_named_when_that_entry_goes(session):
+    session.author("x^2")
+    session.author("#1 + y")
+    session.remove(1, 1)
+    assert (await session.simplify("#2")).text == "x^2 + y"
+
+
+async def test_substitute_reaches_into_what_a_reference_named(session):
+    session.author("x^2 + 3")
+    session.author("#1 + y")
+    assert (await session.substitute("#2", {"x": "5"})).text == "5^2 + 3 + y"
+
+
+async def test_a_reference_to_a_decimal_answer_keeps_its_exact_value(session):
+    """The line shows the decimals, but computes with the third they stand for, as in
+    DOS Derive, where `3*#3` shows `3·0.333333` and simplifies to 1."""
+    session.author("Notation := Decimal")
+    session.author("1/3")
+    await session.simplify("#2")
+    session.author("3*#3")
+    assert texts(session)[-1] == "3*0.3333333333"
+    assert (await session.simplify("#4")).text == "1"
+    assert (await session.simplify("3*#3")).text == "1"
+
+
 # -- the author line's trailing `=` -------------------------------------------
 
 

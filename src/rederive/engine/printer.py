@@ -1192,11 +1192,7 @@ class TreePrinter(Printer):
 
     def _subscripted(self, name: str) -> Node:
         base, *indices = _subscript_parts(name)
-        if base.startswith("#") and base[1:].isdigit():
-            # A label standing for the expression it numbers, `#3`.
-            node = _node(Kind.LABEL, value=base[1:])
-        else:
-            node = _name(base)
+        node = _name(base)
         for index in indices:
             if index.startswith("("):
                 part = self._subscripted(index[1:-1])

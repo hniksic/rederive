@@ -84,7 +84,7 @@ def expanded(
     expression = simplified(
         node,
         context.with_precision(Precision.EXACT),
-        top=top_level_equation(node, context),
+        top=top_level_equation(node),
     )
     return expanded_expression(
         expression,

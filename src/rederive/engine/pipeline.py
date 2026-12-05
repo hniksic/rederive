@@ -195,7 +195,7 @@ def simplify(
         value, digits = assigned
         return approx(value, context, digits, state, top=False)
     if top is None:
-        top = top_level_equation(node, context)
+        top = top_level_equation(node)
     if context.precision is Precision.APPROXIMATE and exact_closed_form(node, context):
         # A number simplified exactly, then approximated: rounded once, it keeps the
         # digits that cancel, which rounding its parts would lose (see
@@ -266,14 +266,14 @@ def approx(
     return simplify(node, approximate, state, top)
 
 
-def top_level_equation(node: Node, context: Context) -> bool:
+def top_level_equation(node: Node) -> bool:
     """Whether an equation `node` comes to is a top-level one, which Simplify keeps
     with its sides simplified, so that it can still be worked on by hand: `2 = 2` stays
     `2 = 2`, where `[2 = 2]` is `[true]`.
 
     An equation is top-level when it is the whole expression, the result of arithmetic
     on equations or of a function applied to both sides of one (`(x = x + 1) - x` is
-    `0 = 1`), the value of a variable or entry, or the right side of an assignment or
+    `0 = 1`), the value of a variable, or the right side of an assignment or
     definition. An equation anywhere else is decided where it can be: an element, an
     argument of any other function, a user function's result (`SUBST(a*x + b = 0, x,
     -b/a)` is `true`), an operand of a logical operator, an `IF` test.
@@ -283,33 +283,24 @@ def top_level_equation(node: Node, context: Context) -> bool:
             return node.value == "="
         case Kind.NAME:
             return True
-        case Kind.LABEL:
-            labelled = (
-                context.labels.get(int(node.value))
-                if str(node.value).isdigit()
-                else None
-            )
-            return labelled is None or top_level_equation(labelled, context)
         case Kind.SUM | Kind.PRODUCT | Kind.BINOP | Kind.UNOP:
-            return any(top_level_equation(child, context) for child in node.children)
+            return any(top_level_equation(child) for child in node.children)
         case Kind.CALL:
             name, *arguments = node.children
             return (
                 str(name.value) in _MAPPING_CALLS
                 and bool(arguments)
-                and top_level_equation(arguments[0], context)
+                and top_level_equation(arguments[0])
             )
         case Kind.ASSIGN:
             return (
                 node.value == ":="
                 and len(node.children) == 2
                 and node.children[0].kind is Kind.NAME
-                and top_level_equation(node.children[1], context)
+                and top_level_equation(node.children[1])
             )
         case Kind.FUNDEF:
-            return len(node.children) == 2 and top_level_equation(
-                node.children[1], context
-            )
+            return len(node.children) == 2 and top_level_equation(node.children[1])
     return False
 
 
@@ -327,14 +318,9 @@ def _whole_approximation(
     `APPROX(1/2)` gives 0.5 and `APPROX(1/3, 3)` gives 0.333. Nested deeper, the call is
     just the rational it rounds to, so `APPROX(1/2) + 1/3` is 5/6.
 
-    Entry references like `#1` are followed. Returns None if the expression isn't such a
-    call or the digit count is unusable, leaving it to ordinary Simplify.
+    Returns None if the expression isn't such a call or the digit count is unusable,
+    leaving it to ordinary Simplify.
     """
-    while node.kind is Kind.LABEL and str(node.value).isdigit():
-        labelled = context.labels.get(int(node.value))
-        if labelled is None:
-            return None
-        node = labelled
     if node.kind is not Kind.CALL:
         return None
     name, *arguments = node.children
@@ -457,7 +443,7 @@ class _Simplified:
     def conditions(self, context: Context) -> tuple:
         """What simplifying under `context` depends on besides the expression: the
         fields of the context that compare (the settings, and the session's
-        declarations, definitions, assignments and labels), and the declarations and
+        declarations, definitions and assignments), and the declarations and
         definitions the command has made so far, each a dict that `Store` replaces
         rather than changes.
 

@@ -236,7 +236,6 @@ def test_what_passes_through_is_fenced_where_it_has_to_be():
     """The precedence of an untranslatable expression is unknown, so anything but a
     leaf is assumed to bind as loosely as possible."""
     assert written("(a IMP b) + 1", "C") == "(a IMP b) + 1"
-    assert written("#3 + 1", "C") == "#3 + 1"
 
 
 # -- definitions -------------------------------------------------------------

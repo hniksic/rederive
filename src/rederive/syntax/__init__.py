@@ -11,7 +11,7 @@ until the user simplifies them.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from rederive.model.expr import Kind, Node
@@ -83,14 +83,25 @@ class ParseResult:
     source: Source
 
 
-def parse_expression(text: str, state: ParseState) -> ParseResult:
+def parse_expression(
+    text: str, state: ParseState, entries: Callable[[int], Node | None] | None = None
+) -> ParseResult:
     """Parse exactly one expression, raising DeriveSyntaxError on failure.
 
     Used by the Author line. For files, use `Source.from_file` and `parse_source`, which
     handle comments and `~` continuations.
+
+    `entries` gives the tree a label `#3` stands for, which replaces it; without it, or
+    where it gives None, a label is a syntax error. A line with a label comes back
+    written out from its tree, so that the tree's spans index the text.
     """
     source = Source.from_line(text)
-    return _parse_one(source, state, 0, len(source.text))
+    parser = Parser(Lexer(source, state, 0, len(source.text)), entries)
+    result = _parsed(parser, source, state)
+    if not parser.referred:
+        return result
+    text, node = written(result.node)
+    return ParseResult(node, result.declarations, Source.from_line(text))
 
 
 def source_lines(source: Source) -> Iterator[tuple[int, int]]:
@@ -120,10 +131,10 @@ def parse_source(source: Source, state: ParseState) -> Iterator[ParseResult]:
     caller must apply each result's declarations before pulling the next one.
     """
     for start, stop in source_lines(source):
-        yield _parse_one(source, state, start, stop)
+        yield _parsed(Parser(Lexer(source, state, start, stop)), source, state)
 
 
-def _parse_one(source: Source, state: ParseState, start: int, limit: int) -> ParseResult:
+def _parsed(parser: Parser, source: Source, state: ParseState) -> ParseResult:
     """Parse one expression, leaving `state` as it was if the expression doesn't parse.
 
     A function definition declares its name before its body is parsed, so the body can
@@ -131,7 +142,6 @@ def _parse_one(source: Source, state: ParseState, start: int, limit: int) -> Par
     calling it would parse as a call to a function that was never defined.
     """
     tables = state.tables()
-    parser = Parser(Lexer(source, state, start, limit))
     try:
         node = parser.parse()
     except DeriveSyntaxError:

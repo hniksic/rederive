@@ -2578,15 +2578,6 @@ def test_two_spellings_of_one_variable_are_one_variable():
     assert simplify(parsed.node, Context()).text.endswith("X := ELEMENT(x, 1)]")
 
 
-def test_a_label_is_replaced_by_what_it_names():
-    context = Context(labels={3: parse("x + 1")})
-    assert simp("#3*2", context) == "2*x + 2"
-
-
-def test_an_unresolved_label_survives():
-    assert simp("#3 + 1") == "#3 + 1"
-
-
 def test_an_assignment_that_reaches_itself_stops():
     state = ParseState()
     state.declare(VariableDeclaration("pn", True))
@@ -2792,7 +2783,6 @@ KINDS = [
     "2/3",
     "x",
     '"note"',
-    "#3",
     "?",
     "x - y + 2",
     "2*x*y",

@@ -435,7 +435,7 @@ def test_a_dropped_worksheet_is_kept_as_its_bytes_and_loads(page, storage):
     )
     session = Session()
     session.load(DFW)
-    assert [entry.text for entry in session.entries] == ["x^2", "#1 + 1"]
+    assert [entry.text for entry in session.entries] == ["x^2", "x^2 + 1"]
 
 
 def test_a_worksheet_is_remembered_by_the_next_visit(page, storage):
@@ -539,7 +539,7 @@ async def test_load_opens_the_dialog_and_loads_the_file_picked(page, storage):
         assert message(app) == CHOOSING_FILE
         page.handlers["picked"]("theirs.mth", b"x^2\n#1 + 1\n")
         await pilot.pause()
-        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert [entry.text for entry in app.session.entries] == ["x^2", "x^2 + 1"]
         assert app.session.file == Path("theirs.mth")
         assert storage.read(Path("theirs.mth")) == b"x^2\n#1 + 1\n"
         assert not _prompted(app)
@@ -739,7 +739,7 @@ async def test_open_loads_the_file_picked_as_transfer_load_derive_does(page, sto
         assert message(app) == CHOOSING_FILE
         page.handlers["picked"]("theirs.mth", SHEET_TEXT)
         await pilot.pause()
-        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert [entry.text for entry in app.session.entries] == ["x^2", "x^2 + 1"]
         assert app.session.file == Path("theirs.mth")
         assert band(app)[0].startswith(" COMMAND:")
         assert message(app) == ENTER_OPTION
@@ -758,7 +758,7 @@ async def test_open_abandons_a_half_answered_prompt(page, storage):
         assert not _prompted(app)
         page.handlers["picked"]("theirs.mth", SHEET_TEXT)
         await pilot.pause()
-        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert [entry.text for entry in app.session.entries] == ["x^2", "x^2 + 1"]
         assert band(app)[0].startswith(" COMMAND:")
 
 
@@ -783,7 +783,7 @@ async def test_open_picks_a_file_before_the_program_asks_for_one(page, storage):
         page.handlers["picked"]("theirs.mth", SHEET_TEXT)
         await pilot.pause()
         await pilot.pause()
-        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert [entry.text for entry in app.session.entries] == ["x^2", "x^2 + 1"]
         assert storage.read(Path("theirs.mth")) == SHEET_TEXT
 
 
@@ -829,7 +829,7 @@ async def test_open_mid_computation_aborts_it_and_loads_once_it_is_over(page, st
         assert await settle(pilot, lambda: message(app) == CHOOSING_FILE)
         page.handlers["picked"]("theirs.mth", SHEET_TEXT)
         assert await settle(pilot, lambda: app.session.file == Path("theirs.mth"))
-        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert [entry.text for entry in app.session.entries] == ["x^2", "x^2 + 1"]
         assert app.mode == MODE_MENU
 
 
@@ -844,7 +844,7 @@ async def test_open_picked_before_the_abort_is_in_still_loads(page, storage):
         page.handlers["open"]()
         page.handlers["picked"]("theirs.mth", SHEET_TEXT)
         assert await settle(pilot, lambda: app.session.file == Path("theirs.mth"))
-        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert [entry.text for entry in app.session.entries] == ["x^2", "x^2 + 1"]
 
 
 async def _superseded_open(pilot, app, page, runner, picked=True):
@@ -987,7 +987,7 @@ async def test_a_worksheet_dropped_on_an_empty_one_is_opened(page, storage):
         page.handlers["arrived"]([("theirs.mth", SHEET_TEXT)])
         await pilot.pause()
         await pilot.pause()
-        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert [entry.text for entry in app.session.entries] == ["x^2", "x^2 + 1"]
         assert app.session.file == Path("theirs.mth")
         assert not _prompted(app)
         assert page.dialogs == []
@@ -1010,7 +1010,7 @@ async def test_a_worksheet_dropped_on_one_in_use_is_offered(page, storage):
         page.handlers["acted"]()
         await pilot.pause()
         await pilot.pause()
-        assert [entry.text for entry in app.session.entries] == ["x^2", "#1 + 1"]
+        assert [entry.text for entry in app.session.entries] == ["x^2", "x^2 + 1"]
         assert page.dialogs == []
         # The offer is taken once.
         page.handlers["acted"]()

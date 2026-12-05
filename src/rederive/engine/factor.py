@@ -104,5 +104,5 @@ def _simplified(node: Node, context: Context) -> sp.Basic:
     return simplified(
         node,
         context.with_precision(Precision.EXACT),
-        top=top_level_equation(node, context),
+        top=top_level_equation(node),
     )

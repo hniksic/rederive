@@ -289,12 +289,6 @@ def test_a_line_that_is_an_approx_call_is_approx_of_its_operand(text, expected):
     assert simp(text) == expected
 
 
-def test_a_whole_line_approx_follows_a_reference():
-    # `#1` stands for its line, so this line is an APPROX call too.
-    context = Context(labels={1: parse("1/2")})
-    assert simp("APPROX(#1)", context) == "0.5"
-
-
 def test_the_approx_function_takes_the_digits_it_is_given():
     # Twelve digits of pi give a nearer rational than six digits' 355/113.
     assert simp("x + APPROX(pi, 12)") == "x + 5419351/1725033"
