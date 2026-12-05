@@ -868,6 +868,30 @@ def test_an_antiderivative_is_continuous_in_its_parameters(text, expected):
 
 
 @pytest.mark.parametrize(
+    "declaration, text, expected",
+    [
+        # Glynn, "Exploring Math from Algebra to Calculus with Derive", p. 114: "If we
+        # declare n to be positive ... we get the usual answer".
+        ("n :epsilon Real (0, inf)", "INT(x^n, x)", "x^(n + 1)/(n + 1)"),
+        ("n :epsilon Integer [0, inf)", "INT(x^n, x)", "x^(n + 1)/(n + 1)"),
+        ("a :epsilon Real (0, inf)", "INT(a^x, x)", "(a^x - 1)/LN(a)"),
+        (
+            "a :epsilon Real (0, inf)",
+            "INT(x^2*COS(a*x^3 + b), x)",
+            "SIN(a*x^3 + b)/(3*a)",
+        ),
+    ],
+)
+def test_no_constant_is_added_for_a_pole_the_domain_excludes(
+    declaration, text, expected
+):
+    """The constant that makes `INT(x^n, x)` continuous at `n = -1` is only needed
+    where `n` can be -1. `INT(a^x, x)` keeps its constant, since a positive `a` can
+    still be 1."""
+    assert simp(text, declared(declaration)) == expected
+
+
+@pytest.mark.parametrize(
     "text, expected",
     [
         ("INT(1/(1 - a*z), a)", "-LN(1 - a*z)/z"),

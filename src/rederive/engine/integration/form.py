@@ -482,14 +482,20 @@ def _with_logarithms_flipped(expression: sp.Basic, divisor: sp.Basic) -> sp.Basi
 
 
 def parametric_divisors(expression: sp.Basic, variable: sp.Basic | None) -> list:
-    """The divisors in the expression that contain symbols but not the variable; each
-    is where a parameter puts a pole into the answer."""
+    """The divisors in the expression that contain symbols but not the variable, and
+    may vanish; each is where a parameter puts a pole into the answer.
+
+    A divisor its parameters' domains keep from zero puts none: with `n` declared
+    positive, `INT(x^n, x)` is `x^(n + 1)/(n + 1)`, with no constant to make it
+    continuous at an `n = -1` that can't occur.
+    """
     divisors = {
         power.base
         for power in expression.atoms(sp.Pow)
         if power.exp.is_negative
         and power.base.free_symbols
         and not (variable is not None and power.base.has(variable))
+        and power.base.is_zero is not False
     }
     return sorted(divisors, key=sp.default_sort_key)
 
