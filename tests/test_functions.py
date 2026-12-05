@@ -482,6 +482,31 @@ def test_the_parts_of_a_power_of_a_declared_positive_base():
     assert simp("IM(a^(#i*y))", declared("a :epsilon Real (0, inf)")) == "SIN(y*LN(a))"
 
 
+#: A power of a constant off the real line is `#e^(z*LN(a))` on the principal branch,
+#: for every exponent, real or not. Glynn's ch. 8 plots the first two pairs.
+PARTS_OF_COMPLEX_POWERS = [
+    ("RE(#i^n)", "COS(pi*n/2)"),
+    ("IM(#i^n)", "SIN(pi*n/2)"),
+    ("RE((1 + #i)^n)", "2^(n/2)*COS(pi*n/4)"),
+    ("IM((1 + #i)^n)", "2^(n/2)*SIN(pi*n/4)"),
+    ("RE(x*#i^n)", "x*COS(pi*n/2)"),
+    ("RE(#i^(n + #i))", "#e^(-pi/2)*COS(pi*n/2)"),
+    ("VECTOR(IM(#i^n), n, 0, 4)", "[0, 1, 0, -1, 0]"),
+    # A negative base is left alone: under the Real branch its root is another.
+    ("RE((-1)^n)", "RE((-1)^n)"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), PARTS_OF_COMPLEX_POWERS, ids=str)
+def test_the_parts_of_a_power_of_a_complex_constant(text, expected):
+    assert simp(text) == expected
+
+
+def test_the_parts_of_a_complex_power_to_a_complex_exponent():
+    context = declared("z :epsilon Complex")
+    assert simp("RE(#i^z)", context) == simp("RE(#e^(#i*pi*z/2))", context)
+
+
 # -- the indicator function and the normal distribution ------------------------
 
 #: Two Section 6 functions defined by a closed form: the answer is the formula unless

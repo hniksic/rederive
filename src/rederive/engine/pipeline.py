@@ -8073,32 +8073,37 @@ def _plainly_written(value: sp.Basic) -> bool:
 
 
 # SymPy limitation, still in 1.15.0rc3: for real `x` and `y`, `im(2**(x + I*y))` stays
-# `2**x*im(2**(I*y))`.
+# `2**x*im(2**(I*y))`, and for real `n`, `re(I**n)` and `re((1 + I)**n)` stay as they are.
 def _parts_of_powers(expression: sp.Basic) -> sp.Basic:
-    """Evaluate `RE(a^z)` and `IM(a^z)` for positive `a` and `z` not known to be real.
+    """Evaluate `RE(a^z)` and `IM(a^z)` for a constant `a` whose power sympy doesn't
+    split: positive with `z` not known to be real, or not real with `z` not a number.
 
     Sympy splits an exponential (`IM(#e^(#i*y))` is `SIN(y)`) but not a power, giving
-    `IM(2^(x + #i*y))` as `2^x*IM(2^(#i*y))`. So under `RE` and `IM`, a positive-base
-    power is rewritten as `#e^(z*LN(a))`, which sympy then splits into
-    `2^x*SIN(y*LN(2))`. The spelling rules turn real exponentials back into powers.
+    `IM(2^(x + #i*y))` as `2^x*IM(2^(#i*y))` and leaving `RE(#i^n)` as it is. So under
+    `RE` and `IM`, such a power is rewritten as `#e^(z*LN(a))`, which is its value on
+    the principal branch for every `z`, and which sympy then splits into
+    `2^x*SIN(y*LN(2))` and `COS(pi*n/2)`. The spelling rules turn real exponentials
+    back into powers. A negative base is left alone, since its power is another under
+    the Real branch: `(-8)^(1/3)` is -2 there.
     """
     return expression.replace(
         lambda e: isinstance(e, (sp.re, sp.im)) and _has_complex_power(e.args[0]),
-        lambda e: type(e)(e.args[0].replace(_is_power_of_positive, _as_exponential)),
+        lambda e: type(e)(e.args[0].replace(_is_split_power, _as_exponential)),
         simultaneous=False,
     )
 
 
 def _has_complex_power(expression: sp.Basic) -> bool:
-    return any(_is_power_of_positive(power) for power in expression.atoms(sp.Pow))
+    return any(_is_split_power(power) for power in expression.atoms(sp.Pow))
 
 
-def _is_power_of_positive(expression: sp.Basic) -> bool:
-    return (
-        isinstance(expression, sp.Pow)
-        and expression.base.is_positive is True
-        and expression.exp.is_extended_real is not True
-    )
+def _is_split_power(expression: sp.Basic) -> bool:
+    if not isinstance(expression, sp.Pow):
+        return False
+    base, exponent = expression.args
+    if base.is_positive is True:
+        return exponent.is_extended_real is not True
+    return bool(base.is_number) and base.is_extended_real is False and not exponent.is_number
 
 
 def _as_exponential(power: sp.Pow) -> sp.Basic:
