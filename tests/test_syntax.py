@@ -423,6 +423,24 @@ def test_a_reserved_name_cannot_be_bound(text):
     assert raised.value.offset == text.index(":")
 
 
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("SIN(x) := x", "SIN is built in and can't be redefined"),
+        ("FIRST(v) := ELEMENT(v, 1)", "FIRST is built in and can't be redefined"),
+        ("pi := 3", "pi is built in and can't be redefined"),
+        ("Real(x) := x", "Real is a reserved name"),
+        ("exit := 1", "exit is a reserved name"),
+    ],
+    ids=str,
+)
+def test_binding_a_reserved_name_says_why_it_is_refused(text, message):
+    # As a file's loading reports a definition "refused as built-in".
+    with pytest.raises(DeriveSyntaxError) as raised:
+        parse(text)
+    assert str(raised.value) == message
+
+
 def test_a_set_operator_an_older_utility_file_defines_becomes_a_function():
     # Files from before sets were built in define `UNION(u, v)` on vectors.
     state = ParseState()
@@ -699,6 +717,27 @@ def test_an_error_reports_where_the_parser_stopped():
         parse("(x+1")
     assert caught.value.offset == 4
     assert str(caught.value) == "Syntax error detected at cursor"
+
+
+@pytest.mark.parametrize(
+    ("text", "offset", "message"),
+    [
+        # The examples of the Derive 5 introduction, with its messages.
+        ("1/2+1&3", 5, "Syntax error: Unexpected special character"),
+        ("4x-1/x-5)", 8, "Syntax error: Unexpected delimiter"),
+        ("x$", 1, "Syntax error: Unexpected special character"),
+        ("(1+2]", 4, "Syntax error: Unexpected delimiter"),
+        ("[1,,2]", 3, "Syntax error: Unexpected delimiter"),
+        ("1+)", 2, "Syntax error: Unexpected delimiter"),
+        ("1+", 2, "Syntax error detected at cursor"),
+    ],
+    ids=str,
+)
+def test_an_error_names_its_kind_where_it_can_be_told(text, offset, message):
+    with pytest.raises(DeriveSyntaxError) as caught:
+        parse(text)
+    assert caught.value.offset == offset
+    assert str(caught.value) == message
 
 
 def test_an_error_carries_its_source():

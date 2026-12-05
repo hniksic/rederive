@@ -15,7 +15,7 @@ from dataclasses import replace
 from fractions import Fraction
 
 from rederive.syntax import names
-from rederive.syntax.errors import DeriveSyntaxError
+from rederive.syntax.errors import UNEXPECTED_CHARACTER, DeriveSyntaxError
 from rederive.syntax.source import Source
 from rederive.syntax.state import InputMode, ParseState
 from rederive.syntax.tokens import Token, TokenKind
@@ -663,7 +663,7 @@ class Lexer:
             canonical = names.OPERATOR_GLYPHS.get(op, op)
             surface = op if canonical != op else None
             return Token(TokenKind.OP, pos, pos + len(op), canonical, surface)
-        raise self.error(pos, "an operand")
+        raise DeriveSyntaxError(pos, "an operand", self.source, UNEXPECTED_CHARACTER)
 
 
 def _named(token: Token, word: tuple[str, int] | None = None) -> Token:

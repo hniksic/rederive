@@ -1,8 +1,9 @@
 """The syntax error exception.
 
 The lexer and parser both raise this single exception type, with one message and one
-position. There is deliberately no hierarchy: a line refused for another reason than its
-syntax, such as an invalid value for a setting, carries its own message.
+position. There is deliberately no hierarchy: the message names the kind of error where
+it can be told, and a line refused for another reason than its syntax, such as an
+invalid value for a setting, carries its own.
 """
 
 from __future__ import annotations
@@ -11,6 +12,11 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from rederive.syntax.source import Source
+
+
+#: The messages that name the kind of error, as Derive's do, where it can be told.
+UNEXPECTED_CHARACTER = "Syntax error: Unexpected special character"
+UNEXPECTED_DELIMITER = "Syntax error: Unexpected delimiter"
 
 
 class DeriveSyntaxError(Exception):

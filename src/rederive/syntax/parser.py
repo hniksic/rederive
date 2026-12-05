@@ -41,7 +41,7 @@ from rederive.model.expr import (
     parameter_names,
 )
 from rederive.syntax import names
-from rederive.syntax.errors import DeriveSyntaxError
+from rederive.syntax.errors import UNEXPECTED_DELIMITER, DeriveSyntaxError
 from rederive.syntax.lexer import QUOTE, Lexer, is_letter
 from rederive.syntax.state import (
     CaseMode,
@@ -52,6 +52,7 @@ from rederive.syntax.state import (
     SettingDeclaration,
     VariableDeclaration,
     ascii_lower,
+    built_in,
     fold,
     normalize,
     reserved,
@@ -146,7 +147,21 @@ class Parser:
         return token
 
     def error(self, offset: int, expected: str) -> DeriveSyntaxError:
-        return DeriveSyntaxError(offset, expected, self.lexer.source)
+        """The error at `offset`, which names the kind where it is a delimiter out of
+        place, as Derive does."""
+        lexer = self.lexer
+        message = None
+        if offset < lexer.limit and lexer.text[offset] in _CLOSERS:
+            message = UNEXPECTED_DELIMITER
+        return DeriveSyntaxError(offset, expected, lexer.source, message)
+
+    def refused(self, offset: int, expected: str, written: str) -> DeriveSyntaxError:
+        """The error for binding the reserved spelling `written`, saying why."""
+        if built_in(written):
+            message = f"{written} is built in and can't be redefined"
+        else:
+            message = f"{written} is a reserved name"
+        return DeriveSyntaxError(offset, expected, self.lexer.source, message)
 
     def expect(self, text: str, expected: str) -> Token:
         token = self.peek()
@@ -865,8 +880,9 @@ class Parser:
         function's name: `Angle := Grad` is a setting line with an unknown value.
         """
         self.advance()
-        if lhs.kind is Kind.NAME and reserved(name.surface or name.value):
-            raise self.error(self.peek().start, "a name that can be assigned")
+        written = name.surface or name.value
+        if lhs.kind is Kind.NAME and reserved(written):
+            raise self.refused(self.peek().start, "a name that can be assigned", written)
         return self._assigned(_Parsed(lhs, name.start, name.end))
 
     def _assigned(self, target: _Parsed) -> _Parsed:
@@ -977,8 +993,9 @@ class Parser:
         operator = self.peek()
         if not _is_op(operator, ":="):
             raise self.error(operator.start, "':='")
-        if reserved(name.surface or name.value, function=True):
-            raise self.error(operator.start, "a function that can be defined")
+        written = name.surface or name.value
+        if reserved(written, function=True):
+            raise self.refused(operator.start, "a function that can be defined", written)
         self.advance()
         spelled = parameter_names(params_node)
         variadic = params_node.value == VARIADIC
@@ -1106,8 +1123,9 @@ class Parser:
         """
         self.advance()
         operator = self.advance()
-        if reserved(name.surface or name.value, function=True):
-            raise self.error(operator.start, "a name that can be declared")
+        written = name.surface or name.value
+        if reserved(written, function=True):
+            raise self.refused(operator.start, "a name that can be declared", written)
         token = self.lexer.name_run_at(self.pos)
         self.pos = token.end
         domain = _DOMAINS.get(fold(token.value), "?")

@@ -219,6 +219,13 @@ def reserved(spelling: str, function: bool = False) -> bool:
     )
 
 
+def built_in(spelling: str) -> bool:
+    """Whether exactly this spelling is a built-in constant or a built-in function that
+    can't be redefined: the reserved names that aren't keywords or settings."""
+    exact = normalize(spelling)
+    return fold(exact) in _CONSTANTS or exact in names.UNDEFINABLE_FUNCTIONS
+
+
 @dataclass
 class ParseState:
     """Input modes and the live symbol table.
