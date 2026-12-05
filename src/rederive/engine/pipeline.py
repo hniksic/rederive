@@ -3336,7 +3336,12 @@ def _limit(head: sp.Limit) -> sp.Basic:
         value = asked.doit(deep=False)
     except Exception:
         value = _undecided(asked)
-    if value is None or value == asked or (value.has(sp.zoo) and value != sp.zoo):
+    if (
+        value is None
+        or value == asked
+        or (value.has(sp.zoo) and value != sp.zoo)
+        or _of_unknown_size(value)
+    ):
         signed = _limit_by_the_sign_of_a_parameter(asked)
         value = value if signed is None else signed
     if value is sp.zoo and str(direction) == "+-":
@@ -3358,6 +3363,19 @@ def _limit(head: sp.Limit) -> sp.Basic:
         # something only for `b > 0`: the limit stands where nothing decides it.
         return head
     return value
+
+
+# SymPy limitation, still in 1.15.0rc3: for a real `a` of unknown sign, `limit(x**a, x,
+# oo)` is `oo**a`.
+def _of_unknown_size(value: sp.Basic) -> bool:
+    """Whether a limit's value has a power of zero or infinity to an exponent of unknown
+    sign: sympy gives `LIM(x^a, x, inf)` as `inf^a`, which is `inf`, 0 or 1."""
+    return any(
+        power.base in (sp.S.Zero, sp.oo, -sp.oo)
+        and power.exp.free_symbols
+        and power.exp.is_positive is None
+        for power in value.atoms(sp.Pow)
+    )
 
 
 def _complex_sign(found: sp.sign) -> bool:
@@ -3796,7 +3814,8 @@ def _split_on_a_sign(value: sp.Basic, head: sp.Limit) -> sp.Basic | None:
 # SymPy issue, still in 1.15.0rc3: for a real parameter of unknown sign, `limit(atan(x/a),
 # x, oo)` is `atan(zoo/a)`.
 # SymPy limitation, still in 1.15.0rc3: `limit(tanh(a*x), x, oo)` raises
-# NotImplementedError, naming the sign it depends on.
+# NotImplementedError, naming the sign it depends on, and so does `limit(exp(-a*x), x,
+# oo)`, which has no single expression for both signs.
 def _limit_by_the_sign_of_a_parameter(asked: sp.Limit) -> sp.Basic | None:
     """A limit with a real parameter, combined from the cases where the parameter is
     positive and negative.
@@ -3805,6 +3824,8 @@ def _limit_by_the_sign_of_a_parameter(asked: sp.Limit) -> sp.Basic | None:
     fails on `LIM(TANH(a*x), x, inf)`. With it, sympy answers `pi/2` and `-pi/2`, or 1
     and -1. If one expression in `ABS(a)`, or that times `SIGN(a)`, matches both, it is
     the limit for all nonzero `a` (at zero the expression is a different function).
+    Otherwise, if the limit at `a = 0` is found too, the three make a conditional:
+    `LIM(#e^(-a*x), x, inf)` is `IF(a > 0, 0, IF(a < 0, inf, 1))`.
     """
     expression, variable, point = asked.args[:3]
     parameters = asked.free_symbols
@@ -3825,7 +3846,19 @@ def _limit_by_the_sign_of_a_parameter(asked: sp.Limit) -> sp.Basic | None:
     for candidate in (magnitude, sp.sign(parameter) * magnitude):
         if agrees(candidate.subs(parameter, -size), below):
             return candidate
-    return None
+    at = attempt(asked, lambda a: a.subs(parameter, 0).doit(deep=False))
+    if at is None or at.has(sp.Limit, sp.zoo, sp.nan):
+        return None
+    upper, lower = above.subs(size, parameter), below.subs(size, -parameter)
+    if upper == lower:
+        return sp.Piecewise((upper, sp.Ne(parameter, 0)), (at, True))
+    positive = (upper, sp.StrictGreaterThan(parameter, 0))
+    negative = (lower, sp.StrictLessThan(parameter, 0))
+    if lower == at:
+        return sp.Piecewise(positive, (at, True))
+    if upper == at:
+        return sp.Piecewise(negative, (at, True))
+    return sp.Piecewise(positive, negative, (at, True))
 
 
 def _finite_nonzero(constant: sp.Basic) -> bool:

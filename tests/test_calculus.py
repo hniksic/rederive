@@ -997,8 +997,12 @@ LIMITS_OVER_A_PARAMETER_S_SIGN = [
     ("LIM(ATAN(a*x), x, inf)", "pi*SIGN(a)/2"),
     ("LIM(ATAN(a*x), x, -inf)", "-pi*SIGN(a)/2"),
     ("LIM(TANH(a*x), x, inf)", "SIGN(a)"),
-    # No single expression covers both 0 and inf, so the limit stays.
-    ("LIM(#e^(a*x), x, inf)", "LIM(#e^(a*x), x, inf)"),
+    # No single expression covers both 0 and inf, so the limit is a conditional, with
+    # the parameter's value at zero its own case (Freese and Stegenga, "Calculus
+    # Concepts Using Derive for Windows", 7.2).
+    ("LIM(#e^(a*x), x, inf)", "IF(a > 0, inf, IF(a < 0, 0, 1))"),
+    ("LIM(#e^(-k*t), t, inf)", "IF(k > 0, 0, IF(k < 0, inf, 1))"),
+    ("LIM(x^a, x, inf)", "IF(a > 0, inf, IF(a < 0, 0, 1))"),
     # A limit depending on whether the parameter is above or below one becomes a
     # conditional. Elsewhere (one, or a base with a non-real logarithm) the limit
     # stays.

@@ -1543,6 +1543,8 @@ _THRESHOLDS = 3
 # though at `n = -3/2` the integral diverges.
 # SymPy limitation, still in 1.15.0rc3: `integrate(x**n, (x, 0, 1))` leaves `0**(n + 1)`
 # unresolved.
+# SymPy issue, still in 1.15.0rc3: `integrate(a*x**b, (x, 0, 1))` is `oo*sign(a)` at `b =
+# -1`, undefined at `a = 0`, where the integral is 0.
 def by_the_sign_of_a_parameter(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     """A definite integral with a parameter, computed separately for each sign of the
     parameter.
@@ -1558,6 +1560,18 @@ def by_the_sign_of_a_parameter(head: sp.Basic, value: sp.Basic) -> sp.Basic | No
     An integral sympy couldn't do at all isn't retried, since without the sign it could
     still have answered under a condition.
 
+    With several parameters of unknown sign, where sympy answered with a power of zero
+    or an unsigned infinity, one is split on a threshold the answer or the integrand
+    shows, and each side's integral splits on the others in turn: `INT(n*x^b, x, 0,
+    1)` is `n/(b + 1)` for `b > -1` and otherwise diverges as the sign of `n` says, or
+    is 0. Failing that, a split that answers only some sides leaves the others
+    unevaluated, which is still better than sympy's `0^(n + 1)`. With one parameter
+    the cases sympy gave are kept instead, since a side may fail for an answer split on
+    the parameter again: `INT(ABS(a)*x^a, x, 0, 1)` for `a > -1`. An integral sympy
+    didn't answer isn't split on several parameters, since each side's integral can
+    take as long again, and each of those splits once more: `INT((x^t - x^s)/LN(x), x,
+    0, 1)`.
+
     Other parameters may take part if their signs are known. An unconditional answer
     for a power of the variable with a parameter of unknown sign in its exponent, from
     zero, is split too, at the exponent's threshold only, and left unevaluated if it
@@ -1571,25 +1585,39 @@ def by_the_sign_of_a_parameter(head: sp.Basic, value: sp.Basic) -> sp.Basic | No
     if hidden and not _at_zero_unconditionally(head, value):
         return None
     variable = head.limits[0][0]
-    parameters = {p for p in head.free_symbols if not _signed(p)}
-    if len(parameters) != 1 or not all(map(_signed, head.free_symbols - parameters)):
+    parameters = sorted(
+        (p for p in head.free_symbols if not _signed(p)), key=sp.default_sort_key
+    )
+    if not parameters or not all(map(_of_unknown_sign, parameters)):
         return head if hidden else None
-    (parameter,) = parameters
-    if not parameter.is_extended_real or parameter.is_zero is not None:
-        return head if hidden else None
-    if parameter.is_positive is not None or parameter.is_negative is not None:
+    several = len(parameters) > 1
+    if several and not _undecidedly_written(value):
         return head if hidden else None
     # The exponent's threshold comes first for an unconditional answer, and is the only
     # one it can depend on.
     count = 1 if hidden else _THRESHOLDS
-    for threshold in _thresholds(head, value, parameter, variable)[:count]:
+    splits = [
+        (parameter, threshold)
+        for parameter in parameters
+        for threshold in _thresholds(head, value, parameter, variable, not several)[
+            :count
+        ]
+    ]
+    for parameter, threshold in splits:
         found = _on_each_side(head, parameter, threshold)
         if found is not None:
             return found
     if hidden:
         return head
-    signed = attempt(value, lambda v: _with_signed_conditions(v, parameter))
-    return None if signed is None or signed == value else signed
+    if not several:
+        signed = attempt(value, lambda v: _with_signed_conditions(v, parameters[0]))
+        return None if signed is None or signed == value else signed
+    for parameter in parameters:
+        thresholds = _thresholds(head, value, parameter, variable, bare=False)
+        found = thresholds and _on_each_side(head, parameter, thresholds[0], True)
+        if found:
+            return found
+    return None
 
 
 def _signed(parameter: sp.Basic) -> bool:
@@ -1597,16 +1625,28 @@ def _signed(parameter: sp.Basic) -> bool:
     return bool(parameter.is_positive or parameter.is_negative)
 
 
+def _of_unknown_sign(parameter: sp.Basic) -> bool:
+    """Whether a parameter is real and may be positive, negative or zero."""
+    return (
+        bool(parameter.is_extended_real)
+        and parameter.is_zero is None
+        and parameter.is_positive is None
+        and parameter.is_negative is None
+    )
+
+
 def _at_zero_unconditionally(head: sp.Basic, value: sp.Basic) -> bool:
     """Whether an answer has no conditions, though the integral starts or ends at zero
     and its integrand has a power of the variable whose exponent has a parameter of
-    unknown sign, on which convergence at zero depends."""
+    unknown sign, on which convergence at zero depends. It doesn't where the declared
+    domains keep the exponent above -1: `t^(m + 1)` with `m` a nonnegative integer."""
     variable, low, high = head.limits[0]
     if sp.S.Zero not in (low, high) or value.has(sp.Piecewise, sp.Integral):
         return False
     return any(
         power.base == variable
         and any(not _signed(p) for p in power.exp.free_symbols - {variable})
+        and not (power.exp + 1).is_positive
         for power in head.function.atoms(sp.Pow)
     )
 
@@ -1736,6 +1776,14 @@ def unresolved(head: sp.Basic, value: sp.Basic) -> bool:
     )
 
 
+def _undecidedly_written(value: sp.Basic) -> bool:
+    """Whether an answer has a power of zero, or an infinity or undefined value of
+    unknown sign, so that a partly unevaluated one is better."""
+    return value.has(sp.zoo, sp.nan) or any(
+        _zero_power(power) for power in value.atoms(sp.Pow)
+    )
+
+
 def _zero_power(power: sp.Pow) -> bool:
     """Whether this is a power of zero, which is 0 or infinite depending on its
     exponent's sign."""
@@ -1743,10 +1791,14 @@ def _zero_power(power: sp.Pow) -> bool:
 
 
 def _thresholds(
-    head: sp.Basic, value: sp.Basic, parameter: sp.Basic, variable: sp.Basic
+    head: sp.Basic,
+    value: sp.Basic,
+    parameter: sp.Basic,
+    variable: sp.Basic,
+    bare: bool = True,
 ) -> list[sp.Basic]:
     """The quantities an integral's answer may depend on, each the parameter plus a
-    number, most likely first."""
+    number, most likely first. The parameter itself is the last, unless not `bare`."""
     candidates = [power.exp for power in value.atoms(sp.Pow) if _zero_power(power)]
     candidates += [gamma.args[0] for gamma in value.atoms(sp.uppergamma)]
     candidates += [
@@ -1759,7 +1811,8 @@ def _thresholds(
         for power in head.function.atoms(sp.Pow)
         if power.base == variable and power.exp.has(parameter)
     ]
-    candidates.append(parameter)
+    if bare:
+        candidates.append(parameter)
     thresholds: list[sp.Basic] = []
     for candidate in candidates:
         try:
@@ -1777,19 +1830,33 @@ def _thresholds(
 
 
 def _on_each_side(
-    head: sp.Basic, parameter: sp.Basic, threshold: sp.Basic
+    head: sp.Basic, parameter: sp.Basic, threshold: sp.Basic, partial: bool = False
 ) -> sp.Basic | None:
     """The integral as one answer for every parameter value, combined from its answers
-    where `threshold` (the parameter plus a number) is positive, negative and zero."""
+    where `threshold` (the parameter plus a number) is positive, negative and zero.
+
+    If `partial`, a side without a clean answer is left as the unevaluated integral, as
+    long as some side has one: `INT(t^(n + 1)/(1 - x), t, 0, x)` is `x^(n + 2)/((n +
+    2)*(1 - x))` for `n > -2`, where for smaller `n` it diverges in a way that depends
+    on `x`.
+    """
     shift = threshold - parameter
     size = sp.Dummy("p", positive=True)
     answers = []
     for point in (size - shift, -size - shift, -shift):
         answer = attempt(head, lambda h: indefinite.integral(h.subs(parameter, point)))
-        if answer is None or not _clean(answer):
-            return None
+        if answer is None or not _clean(answer, size):
+            if not partial:
+                return None
+            answer = None
         answers.append(answer)
+    if answers == [None] * 3:
+        return None
     above, below, at = answers
+    if None in answers:
+        upper = head if above is None else above.subs(size, threshold)
+        lower = head if below is None else below.subs(size, -threshold)
+        return _split_at(parameter, -shift, upper, lower, head if at is None else at)
     candidates = [
         above.subs(size, threshold),
         above.subs(size, sp.Abs(threshold)),
@@ -1800,12 +1867,24 @@ def _on_each_side(
             candidate, parameter, -shift, at
         ):
             return candidate
-    upper = above.subs(size, threshold)
-    lower = below.subs(size, -threshold)
-    over = sp.StrictGreaterThan(parameter, -shift)
-    under = sp.StrictLessThan(parameter, -shift)
+    return _split_at(
+        parameter, -shift, above.subs(size, threshold), below.subs(size, -threshold), at
+    )
+
+
+def _split_at(
+    parameter: sp.Basic,
+    point: sp.Basic,
+    upper: sp.Basic,
+    lower: sp.Basic,
+    at: sp.Basic,
+) -> sp.Basic:
+    """The case split of a value that is `upper` above the point, `lower` below it, and
+    `at` there, with equal neighboring cases merged."""
+    over = sp.StrictGreaterThan(parameter, point)
+    under = sp.StrictLessThan(parameter, point)
     if upper == lower:
-        return sp.Piecewise((upper, sp.Ne(parameter, -shift)), (at, True))
+        return sp.Piecewise((upper, sp.Ne(parameter, point)), (at, True))
     if lower == at:
         return sp.Piecewise((upper, over), (at, True))
     if upper == at:
@@ -1813,11 +1892,17 @@ def _on_each_side(
     return sp.Piecewise((upper, over), (lower, under), (at, True))
 
 
-def _clean(answer: sp.Basic) -> bool:
+def _clean(answer: sp.Basic, size: sp.Basic) -> bool:
     """Whether an answer is fully evaluated, with an infinity or undefined value only
-    as the whole answer."""
+    as the whole answer, or as a whole case of a split on other parameters than the
+    one `size` stands in for."""
     if answer is sp.nan:
         return True
+    if isinstance(answer, sp.Piecewise):
+        return all(
+            not condition.has(size) and _clean(case, size)
+            for case, condition in answer.args
+        )
     if answer.has(sp.Integral, sp.Piecewise, sp.zoo, sp.nan, sp.uppergamma):
         return False
     if any(_zero_power(power) for power in answer.atoms(sp.Pow)):

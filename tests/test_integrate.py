@@ -1425,6 +1425,16 @@ PARAMETRIC_INTEGRALS = [
     ("INT(#e^(a*x), x, 0, inf)", "IF(a < 0, -1/a, inf)"),
     ("INT(#e^(-a*x^2), x, -inf, inf)", "IF(a > 0, SQRT(pi)/SQRT(a), inf)"),
     ("INT(x^n*LN(x), x, 0, 1)", "IF(n > -1, -1/(n + 1)^2, -inf)"),
+    # With a second parameter, each side of the first's split splits on the second:
+    # for `b <= -1` the integral diverges as the sign of `n` says, and is 0 for `n = 0`
+    # (Glynn, p. 128).
+    ("INT(n*x^b, x, 0, 1)", "IF(b > -1, n/(b + 1), IF(n > 0, inf, IF(n < 0, -inf, 0)))"),
+    # Where the other sides depend on more than a sign, they stay unevaluated (Freese
+    # and Stegenga, "Calculus Concepts Using Derive for Windows", ch. 9).
+    (
+        "INT(t^(n+1)/(1-x), t, 0, x)",
+        "IF(n > -2, x^(n + 2)/((n + 2)*(1 - x)), INT(t^(n + 1)/(1 - x), t, 0, x))",
+    ),
     ("INT(#e^(-x)*x^n, x, 0, inf)", "IF(n > -1, n!, inf)"),
     # An exponent with several terms in the variable is not taken to vanish at
     # infinity for every value of the parameter: `#e^(-s*t - 3*t)` grows for `s < -3`.
@@ -1457,12 +1467,18 @@ def test_a_parametric_integral_is_worked_out_on_each_side_of_a_sign(text, expect
         # the integral diverges at 0 for `n <= -1`.
         ("INT(t^n*#e^(-s*t), t, 0, inf)", "IF(n > -1, s^(-n)*n!/s, inf)"),
         ("INT(t^(p - 1)*#e^(-s*t), t, 0, inf)", "s^(-p)*(p - 1)!"),
+        # Nor where the exponent is known to stay above -1.
+        ("INT(t^(m + 1), t, 0, x)", "x^(m + 2)/(m + 2)"),
         # With two parameters of unknown sign there is no split, and no answer.
         ("INT(t^n*#e^(-a*t), t, 0, inf)", "INT(t^n*#e^(-a*t), t, 0, inf)"),
     ],
 )
 def test_a_parameter_of_known_sign_leaves_the_split_to_the_other(text, expected):
-    context = declared("s :epsilon Real (0, inf)", "p :epsilon Real (0, inf)")
+    context = declared(
+        "s :epsilon Real (0, inf)",
+        "p :epsilon Real (0, inf)",
+        "m :epsilon Integer [0, inf)",
+    )
     assert simp(text, context) == expected
 
 
