@@ -1012,7 +1012,10 @@ def _equation(
         region.unlisted.extend(unlisted)
         region.periodic = True
         return unlisted
-    if context.precision is not Precision.EXACT:
+    if context.precision is not Precision.EXACT and region is None:
+        # A solve within bounds leaves the equation unsolved for its caller to search
+        # the bounds: the root the search here finds may lie outside them, where one
+        # inside goes unseen.
         searched = _searched(residual, variable, context, real)
         if searched is not None:
             return searched

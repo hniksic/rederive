@@ -2103,6 +2103,16 @@ def test_bounds_search_numerically_only_where_numbers_are_asked_for():
     assert simp("SOLVE(x^5 - x + 1 = 0, x, -10, 10)", APPROXIMATE) == "x = -1.167303978"
 
 
+@pytest.mark.parametrize("context", [APPROXIMATE, MIXED], ids=lambda c: str(c.precision))
+def test_bounds_search_for_a_root_in_them_not_near_the_origin(context):
+    """The search without bounds finds the root nearest the origin; one in the bounds is
+    found as `NSOLVE` finds it (Hawaii lab, `SIN(x) = x^2` between 0.5 and 1)."""
+    assert simp("SOLVE(SIN(x) = x^2, x, 0.5, 1)", context) == "x = 0.8767262153"
+    assert simp("SOLUTIONS(SIN(x) = x^2, x, 0.5, 1)", context) == "[0.8767262153]"
+    assert simp("SOLVE(LN(x) - x^(1/4), x, 5000, 6000)", context) == "x = 5503.664689"
+    assert simp("SOLVE(SIN(x) = x^2, x, 2, 3)", context) == "false"
+
+
 #: Derive's help offers bounds only to numeric solving (6.1, Solve > Expression: "This
 #: option is only available if the Numerically solution method is selected"); here
 #: `SOLVE(u, x, a, b)` is the real solutions between a and b in every precision mode.
