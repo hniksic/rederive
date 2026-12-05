@@ -70,7 +70,7 @@ The parameters d and k serve as locals.
 | `LOOP(s, t, ...)` | run them repeatedly, until exit or RETURN |
 | `MAP(u, k, ...)` | run u at each value of k; the value is true |
 | `RETURN u` | end the function being called, with the value u |
-| `exit` | leave the innermost LOOP or PROG, with the value of the statement that ran last |
+| `exit` | leave the innermost LOOP or PROG running, also one a calling function runs: a LOOP has the value of the statement that ran last, a PROG true, and with neither running the whole line is true |
 | `ASSIGN(v, u)` | assign u to the variable that v holds: after `v := z`, `ASSIGN(v, 7)` sets z |
 | `DISPLAY(u)` | add u to the worksheet as a line of text |
 | `WRITE(u)` | show u on the message line while the program runs |

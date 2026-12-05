@@ -44,7 +44,7 @@ Programs run in activations. Each call of a defined function gets a `Frame` hold
 parameters, its locals; an assignment to any other name changes the global, kept for
 the rest of the command in the context's `Store` and handed back to the session with
 the answer. `RETURN` and `exit` are the exceptions `_Return` and `_Exit`, caught by the
-construct or activation they end. A setting assigned takes effect for the statements
+activation or construct they end. A setting assigned takes effect for the statements
 after it (see `Store.context`), and each statement, pass of an iteration and call counts
 against the command's step limit (see `Context.step_limit`). Locals and globals are
 kept in the same kind of `Cell`.
@@ -256,8 +256,12 @@ class _Return(BaseException):
 
 
 class _Exit(BaseException):
-    """`exit`, ending the innermost `LOOP` or `PROG` of the activation, or else its
-    body; the value of what it ends is the last value `Frame.last`."""
+    """`exit`, ending the innermost `LOOP` or `PROG` that is running, through the calls
+    between, or else the whole evaluation. A `LOOP` it ends has the last value
+    `Frame.last`; a `PROG` it ends, and an evaluation, has the value true. This is how
+    Derive 6.10 runs `exit` (observed 2026-12-06): with `g(k) := IF(k > 2, exit, k)`,
+    `g`'s `exit` ends the `LOOP` its caller is running, and `[1, g(3)]` at the prompt
+    is true."""
 
 
 @dataclass(eq=False)
@@ -269,14 +273,10 @@ class Frame:
     assigned (one that is only bound to its argument is in `Environment.bindings`); a
     cell holding `CLEARED` is a local without a value, which reads as the global of its
     name. `last` is the value of the statement completed last, which `exit` leaves a
-    construct with.
-    `loops` and `progs` count the `LOOP`s and `PROG`s running, so that `exit` knows
-    what it ends. `activation` marks a function call, whose body `exit` ends if
-    nothing else; at top level an `exit` outside every construct is just the name.
-    `last` may be a native value, as a local's may (see `Cell`).
-    `through` holds the values given to variables by assignments to the formals
-    standing for them (see `_Evaluator._variable_of_formal`), which the arguments
-    mentioning them see.
+    `LOOP` with. `loops` and `progs` count the `LOOP`s and `PROG`s of this activation
+    running. `activation` marks a function call. `last` may be a native value, as a
+    local's may (see `Cell`). `line` is the line being evaluated, for a top-level
+    evaluation of one (see `_Evaluator._assign`).
     """
 
     formals: frozenset[str] = frozenset()
@@ -653,15 +653,13 @@ def evaluate(node: Node, env: Environment) -> sp.Basic:
 def _unit(evaluator: _Evaluator, node: Node) -> sp.Basic:
     """`node` evaluated as an evaluation of its own: a top-level command, or the value
     of a variable a program is stored in. A `RETURN` ends it with its value, and an
-    `exit` that nothing else ends ends it with the last value."""
-    frame = evaluator.env.frame
-    assert frame is not None
+    `exit` that nothing else ends ends it with the value true (see `_Exit`)."""
     try:
         return sympy_of(evaluator.statement(node))
     except _Return as returned:
         return sympy_of(returned.value)
     except _Exit:
-        return sympy_of(frame.last)
+        return sp.true
 
 
 def released_held(value: sp.Basic, env: Environment) -> sp.Basic:
@@ -962,15 +960,13 @@ class _Evaluator(Converter):
         itself; a local of the running activation has its value; a parameter its
         argument; a global the value this command gave it, or else the session's.
 
-        `exit` ends what is running (see `Frame`), where a program runs; elsewhere it
+        `exit` ends what is running (see `_Exit`), where a program runs; elsewhere it
         is just the name.
         """
         name = str(node.value)
         env = self.env
-        if name == EXIT and env.runs:
-            frame = env.frame
-            if frame is not None and (frame.loops or frame.progs or frame.activation):
-                raise _Exit
+        if name == EXIT and env.runs and env.frame is not None:
+            raise _Exit
         frame = env.frame
         unset = False
         if frame is not None and name not in env.bound:
@@ -1416,9 +1412,10 @@ class _Evaluator(Converter):
     def _program(self, statements: Sequence[Node]) -> sp.Basic:
         """`PROG(s1, ..., sn)`: the statements in order, the value of the last one.
 
-        An `exit` in it ends it with the last value, also inside a `LOOP`: the
-        innermost `PROG` or `LOOP` is what an `exit` ends. LaplaceTransforms' loop over
-        the terms skips the rest of a term's `PROG` so, going on with the next term.
+        An `exit` in it ends it with the value true, also inside a `LOOP`: the
+        innermost `PROG` or `LOOP` is what an `exit` ends (see `_Exit`).
+        LaplaceTransforms' loop over the terms skips the rest of a term's `PROG` so,
+        going on with the next term.
         """
         frame = self.env.frame
         assert frame is not None
@@ -1429,7 +1426,7 @@ class _Evaluator(Converter):
                 value = self.statement(statement)
             return value
         except _Exit:
-            return frame.last
+            return sp.true
         finally:
             frame.progs -= 1
 
@@ -2433,8 +2430,9 @@ class _Evaluator(Converter):
         `left_out` are the positions of the arguments that name what the caller was not
         given (see `_left_out`): their parameters are not given here either.
 
-        The value is the body's, or what a `RETURN` gives; an `exit` that ends nothing
-        in the body ends the body. A function without a body stands, with its omitted
+        The value is the body's, or what a `RETURN` gives. An `exit` that ends nothing
+        in the body ends what the caller is running (see `_Exit`), or the body if the
+        caller runs no program. A function without a body stands, with its omitted
         arguments filled in, defaults evaluated and the rest named by the parameters:
         with `FOO(x, y := 3, z) :=`, `FOO(5)` is `FOO(5, 3, z)`.
         """
@@ -2583,6 +2581,8 @@ class _Evaluator(Converter):
         except _Return as returned:
             value = returned.value
         except _Exit:
+            if self.env.runs:
+                raise
             value = frame.last
         except RecursionError:
             # The calls nested deeper than the stack goes, short of `_NESTING`.
@@ -4495,7 +4495,7 @@ def _program_closure(node: Node, statements: Sequence[Node]) -> Native:
                 value = statement(evaluator)
             return value
         except _Exit:
-            return frame.last
+            return True
         finally:
             frame.progs -= 1
 

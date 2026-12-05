@@ -569,19 +569,31 @@ async def test_a_loop_left_by_exit_has_the_last_value():
     )
 
 
-async def test_exit_ends_the_innermost_loop_or_prog_of_its_activation():
+async def test_exit_ends_the_innermost_loop_or_prog_running():
     await run(
         # A `PROG` inside a `LOOP` is what its `exit` ends; the loop goes on, as
         # LaplaceTransforms' loop over the terms of a sum relies on.
         "> XP(k, r) := PROG(r := 0, LOOP(IF(k = 0, exit), "
         "PROG(r :+ 1, exit, r :+ 100), k :- 1), r + 10)",
         ("XP(3)", "13"),
+        # A `PROG` it ends gives true.
         "> XQ(show) := PROG(IF(NOT show, exit), 7)",
         ("[XQ(true), XQ(false)]", "[7, true]"),
+        "> XW(s, z) := PROG(s := 0, z := exit, LOOP(s := s + 1, z), s)",
+        ("XW()", "true"),
+        # An `exit` in an inner `LOOP` ends that loop only.
+        "> XN(i, j, s) := PROG(s := 0, i := 0, LOOP(i := i + 1, IF(i > 3, exit), "
+        "j := 0, LOOP(j := j + 1, IF(j > 2, exit), s := s + 1)), s)",
+        ("XN()", "6"),
+        # An `exit` in a called function ends what its caller is running.
         "> inner(k) := IF(k > 2, exit, k)",
         "> outer(k, s) := "
         "PROG(s := 0, LOOP(IF(k > 5, exit), s :+ 1, inner(k), k :+ 1), s)",
-        ("outer(0)", "6"),
+        ("outer(0)", "4"),
+        "> leave(k) := exit",
+        "> through(k) := leave(k) + 1",
+        "> left(s) := PROG(s := 0, LOOP(s := s + 1, through(0), s := s + 10), s)",
+        ("left()", "1"),
         "> perm4(i := 1, j := 1, k := 1, l := 1, liste := []) := "
         "PROG(LOOP(IF(i > 4, exit), LOOP(IF(j > 4, exit), IF(i /= j, "
         "LOOP(IF(k > 4, exit), IF(i /= k AND j /= k, LOOP(IF(l > 4, exit), "
@@ -592,8 +604,23 @@ async def test_exit_ends_the_innermost_loop_or_prog_of_its_activation():
     )
 
 
-async def test_exit_outside_every_construct_is_a_name():
-    await run(("[1, exit]", "[1, exit]"))
+async def test_exit_that_nothing_running_ends_makes_the_line_true():
+    await run(
+        "> leave(k) := exit",
+        ("leave(0)", "true"),
+        ("[1, leave(0)]", "true"),
+        ("leave(0) + 1", "true"),
+        ("VECTOR(IF(k > 2, exit, k), k, 1, 5)", "true"),
+        ("[1, exit]", "true"),
+    )
+
+
+async def test_a_loop_whose_exit_ends_a_prog_in_its_body_goes_on():
+    await run(
+        "> spin(s) := PROG(s := 0, LOOP(s := s + 1, PROG(IF(s > 2, exit))), s)",
+        ("spin()", "(error: Step limit exceeded)"),
+        step_limit=1000,
+    )
 
 
 async def test_return_ends_the_activation_from_any_depth():
