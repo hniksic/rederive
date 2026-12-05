@@ -23,6 +23,10 @@ def texts(session):
     return [entry.text for entry in session.entries]
 
 
+def annotations(session):
+    return [entry.annotation for entry in session.entries]
+
+
 def part(session, *route):
     """Highlight a subexpression of the selected entry, by successive steps."""
     for step in route:
@@ -898,14 +902,15 @@ async def test_operators_chain_left_to_right(session):
     assert answer.annotation == "#1+#2*#3"
 
 
-async def test_a_build_taken_with_ctrl_enter_appends_one_entry(session):
+async def test_a_build_taken_with_ctrl_enter_appends_it_and_its_value(session):
     session.author("x^2*y")
     node, name = session.named_target("#1")
     operator = building.operator("+")
     built_node = operator.build(node, node)
     answer = await session.build(built_node, operator.annotate(name, name), True)
-    assert texts(session) == ["x^2*y", "2*x^2*y"]
-    assert answer.annotation == "Simp(#1+#1)"
+    assert texts(session) == ["x^2*y", "x^2*y + x^2*y", "2*x^2*y"]
+    assert annotations(session) == ["User", "#1+#1", "Simp(#1+#1)"]
+    assert answer is session.entries[-1]
 
 
 # -- Calculus -----------------------------------------------------------------
@@ -968,11 +973,16 @@ async def test_a_highlighted_part_is_taken_alone_and_carries_a_quote(session):
     assert answer.annotation == "Dif(#1',x)"
 
 
-async def test_a_calculus_command_taken_with_ctrl_enter_appends_one_entry(session):
+async def test_a_calculus_command_taken_with_ctrl_enter_appends_it_and_its_value(
+    session,
+):
+    """Derive 6 worksheets annotate the value after the command, not after the entry
+    before it: `#7 Int(#1,t)` is followed by `#8 Simp(Int(#1,t))`."""
     session.author("x^2*y")
     answer = await session.calculus("DIF", "Dif", "#1", ("x",), True)
-    assert texts(session) == ["x^2*y", "2*x*y"]
-    assert answer.annotation == "Simp(Dif(#1,x))"
+    assert texts(session) == ["x^2*y", "DIF(x^2*y, x)", "2*x*y"]
+    assert annotations(session) == ["User", "Dif(#1,x)", "Simp(Dif(#1,x))"]
+    assert answer is session.entries[-1]
 
 
 async def test_an_argument_that_does_not_parse_appends_nothing(session):

@@ -1471,16 +1471,16 @@ def test_the_partial_fraction_expansion_of_the_manual():
 
 # -- 4.8 substituting values --------------------------------------------------
 
-def test_substitutions_for_variables_are_made_all_at_once(session):
+async def test_substitutions_for_variables_are_made_all_at_once(session):
     # 4.8 p.85: simultaneous substitution lets two variables swap: `x + 2*y` becomes
     # `y + 2*x`, not the `x + 2*x` that sequential substitution would give. The trees
     # are compared, since the manual prints a typeset form of the same expression.
     session.author("x + 2*y")
-    substituted = session.substitute("#1", {"x": "y", "y": "x"})
+    substituted = await session.substitute("#1", {"x": "y", "y": "x"})
     assert to_sexpr(substituted.node) == to_sexpr(parse("y + 2*x"))
 
 
-def test_substituting_a_subexpression_takes_only_what_matches_it(session):
+async def test_substituting_a_subexpression_takes_only_what_matches_it(session):
     # 4.8 p.86: substituting k for the subexpression t³ in t⁶ + t³ gives `t⁶ + k`, not
     # `k² + k`, because a subexpression is replaced only where it literally appears.
     session.author("t^6 + t^3")
@@ -1488,19 +1488,19 @@ def test_substituting_a_subexpression_takes_only_what_matches_it(session):
     session.move_right()
     session.move_right()
     assert session.highlighted_text == "t^3"
-    assert to_sexpr(session.substitute_part("#1", "k").node) == to_sexpr(
+    assert to_sexpr((await session.substitute_part("#1", "k")).node) == to_sexpr(
         parse("t^6 + k")
     )
 
 
-def test_substituting_a_root_for_a_variable_reaches_what_a_subexpression_cannot(
+async def test_substituting_a_root_for_a_variable_reaches_what_a_subexpression_cannot(
     session,
 ):
     # 4.8 p.86: substituting k^(1/3) for t and simplifying gives `k² + k`. The page
     # prints no intermediate line, and none could be printed flat: `^` associates to
     # the right, so `k^(1/3)^6` would read back as `k^((1/3)^6)`.
     session.author("t^6 + t^3")
-    substituted = session.substitute("#1", {"t": "k^(1/3)"})
+    substituted = await session.substitute("#1", {"t": "k^(1/3)"})
     assert simp(substituted.text) == "k^2 + k"
 
 

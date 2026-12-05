@@ -1477,15 +1477,14 @@ async def test_build_asks_the_same_question_of_an_empty_history(app):
         assert message(app) == "Enter expression"
 
 
-async def test_ctrl_enter_on_done_enters_one_expression(app):
+async def test_ctrl_enter_on_done_enters_the_built_expression_and_its_value(app):
     async with app.run_test() as pilot:
         authored(app, "x^2*y")
         await pilot.press("b", "enter", "+", "enter")
         await pilot.press("ctrl+j")
-        # One entry, not two: the built expression isn't added, and the annotation
-        # records both how it was built and that it was simplified.
-        assert entries(app) == ["x^2*y", "2*x^2*y"]
+        assert entries(app) == ["x^2*y", "x^2*y + x^2*y", "2*x^2*y"]
         assert annotation(app) == "Simp(#1+#1)"
+        assert message(app).startswith("Compute time:")
 
 
 # -- Calculus, whose eight commands ask an expression, a variable, and a line -
@@ -1702,12 +1701,12 @@ async def test_a_blank_expression_line_abandons_the_command(app):
         assert entries(app) == ["x^2*y"]
 
 
-async def test_ctrl_enter_on_the_last_field_enters_one_expression(app):
+async def test_ctrl_enter_on_the_last_field_enters_the_head_and_its_value(app):
     async with app.run_test() as pilot:
         authored(app, "x^2*y")
         await pilot.press("c", "d", "enter", "enter")
         await pilot.press("ctrl+j")
-        assert entries(app) == ["x^2*y", "2*x*y"]
+        assert entries(app) == ["x^2*y", "DIF(x^2*y, x)", "2*x*y"]
         assert annotation(app) == "Simp(Dif(#1,x))"
 
 

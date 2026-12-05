@@ -1090,7 +1090,9 @@ class Session:
         _, target = self._requested(request)
         return engine.equations_in(target)
 
-    def substitute(self, request: str, values: Mapping[str, str]) -> Entry:
+    async def substitute(
+        self, request: str, values: Mapping[str, str], simplified: bool = False
+    ) -> Entry:
         """Append what `request` names with a value written in for each variable.
 
         `values` maps variable names to replacements; a blank one (Enter on the offered
@@ -1098,7 +1100,9 @@ class Session:
         and `x` for `y` swaps them.
 
         Nothing is simplified, by design: `a*x^2 + b*x + c` with 2, 3 and 5 written in
-        becomes `3*2^2 + 5*2 + c`, for the user to inspect before simplifying.
+        becomes `3*2^2 + 5*2 + c`, for the user to inspect before simplifying. With
+        Ctrl-Enter (`simplified`), only the simplified result is appended; see
+        `_substituted`.
 
         Raises `DeriveSyntaxError` and appends nothing if `request` or a value doesn't
         parse.
@@ -1109,9 +1113,11 @@ class Session:
             for name, text in values.items()
             if text.strip()
         ]
-        return self._substituted(target, replacements, entry)
+        return await self._substituted(target, replacements, entry, simplified)
 
-    def substitute_part(self, request: str, value: str) -> Entry:
+    async def substitute_part(
+        self, request: str, value: str, simplified: bool = False
+    ) -> Entry:
         """Append the entry `request` names with the highlighted part replaced.
 
         Every structural match of the part in the entry is replaced: substituting for
@@ -1130,7 +1136,7 @@ class Session:
             if part is None or not value.strip()
             else [(part, parse_expression(value, self.state).node)]
         )
-        return self._substituted(target, replacements, entry)
+        return await self._substituted(target, replacements, entry, simplified)
 
     def substitutes_part(self, request: str) -> bool:
         """Whether a Substitute for what `request` names would replace a part.
@@ -1190,9 +1196,7 @@ class Session:
         `node` is assembled from resolved operands, so its spans index nothing; it is
         written out and read back to give the entry proper spans.
 
-        `simplified` means Ctrl-Enter on the operator menu's `Done`. As in the original,
-        only the simplified expression is appended, with a wrapped annotation like
-        `Simp(#1+#1)`.
+        `simplified` means Ctrl-Enter on the operator menu's `Done`; see `_derived`.
         """
         return await self._derived(node, annotation, simplified)
 
@@ -1231,14 +1235,15 @@ class Session:
 
         Like every command that appends an answer, this empties the unremove buffer.
 
-        With Ctrl-Enter (`simplified`), the built tree is simplified and only the result
-        appended, with an annotation recording both steps: `Simp(Dif(#1,x))` is the
-        evaluated derivative of entry 1.
+        With Ctrl-Enter (`simplified`), the simplified result is appended after it and
+        returned. As in Derive 6, its annotation wraps the command's rather than naming
+        the entry before it: `Simp(Dif(#1,x))` is the evaluated derivative of entry 1.
         """
         self.removed = []
         result = engine.replace(node, (), self.state)
+        entry = self._append(result.text, result.node, annotation)
         if not simplified:
-            return self._append(result.text, result.node, annotation)
+            return entry
         return await self._answered(
             result.node, self.runner.simplify, f"Simp({annotation})"
         )
@@ -1357,21 +1362,30 @@ class Session:
             return None
         return self.selected_node
 
-    def _substituted(
+    async def _substituted(
         self,
         node: Node,
         replacements: Sequence[engine.Replacement],
         entry: Entry | None,
+        simplified: bool = False,
     ) -> Entry:
         """Append `node` with `replacements` written into it, unsimplified.
 
         `entry` is the source, for the annotation; None means text typed at the prompt.
+
+        With Ctrl-Enter (`simplified`), the substituted expression is simplified and only
+        the result appended, annotated `Simp(Sub(#1))`, as in Derive 6.
         """
         # Like every engine command, this empties the unremove buffer.
         self.removed = []
         result = engine.replace(node, replacements, self.state)
         source = AUTHORED if entry is None else f"#{entry.number}"
-        return self._append(result.text, result.node, f"Sub({source})")
+        annotation = f"Sub({source})"
+        if not simplified:
+            return self._append(result.text, result.node, annotation)
+        return await self._answered(
+            result.node, self.runner.simplify, f"Simp({annotation})"
+        )
 
     async def _answered(self, node: Node, run: Command, annotation: str) -> Entry:
         result = await self._ran(lambda context: run(node, context, self.state))

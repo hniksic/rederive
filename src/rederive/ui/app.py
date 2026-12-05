@@ -103,10 +103,12 @@ sequence lives in the handlers rather than in a table:
   holds the head to write, the annotation word, the dialog, and how its answers become
   arguments. They append the head unevaluated, for Simplify.
 
-Build and Calculus handle Ctrl-Enter on their last question themselves. Derive enters
-just one expression, the simplified one, so the command removes the Ctrl-Enter mark and
-simplifies what it built instead of appending it, as `Simp(#1+#1)` and
-`Simp(Dif(#1,x))` show.
+Substitute, Build and Calculus handle Ctrl-Enter on their last question themselves,
+passing it to the session rather than leaving the general path to simplify what they
+entered, as `Simp(#2)`. As the annotations in Derive 6 worksheets show, Calculus enters
+its expression and then the simplified result annotated `Simp(Dif(#1,x))`, and
+Substitute enters only the result, annotated `Simp(Sub(#1))`. Build, which Derive 6
+lacks, follows Calculus.
 
 The `Window` commands work across worksheets. `self.session` is the active window's, so
 other commands deal with a single session; window commands change which one is active
@@ -390,9 +392,9 @@ ABORTED = "Aborted after {elapsed}"
 SIMPLIFYING = "Simplifying"
 APPROXIMATING = "Approximating"
 SOLVING = "Solving"
-#: The name for Build and Calculus commands confirmed with plain Enter. They don't
+#: The name for Substitute, Build and Calculus confirmed with plain Enter. They don't
 #: reach the engine, so this is never shown, but the shared dispatch needs a name.
-BUILDING = "Building"
+WRITING = "Writing"
 #: Shown while a command asks the engine which variables to offer, which is usually
 #: but not always fast.
 READING = "Reading expression"
@@ -3327,33 +3329,11 @@ class RederiveApp(App[None]):
         self._ask_operand(MODE_BUILD_NEXT, BUILD_NEXT_PROMPT)
 
     def _built(self, pending: Building) -> None:
-        """Done: append the built expression and return to the menu.
-
-        Ctrl-Enter simplifies it, which needs the engine; plain Enter appends it as is.
-        Both go through the compute path so the answer arrives in the usual handler.
-        Errors are left to that handler, since every operand was already parsed.
-        """
+        """Done: append the built expression, unsimplified, and return to the menu."""
         assert pending.node is not None
         node, annotation = pending.node, pending.annotation
         self.building = None
-        simplified = self._wanted_simplified()
-        self._compute(
-            SIMPLIFYING if simplified else BUILDING,
-            partial(self.session.build, node, annotation, simplified),
-            self._appended,
-        )
-
-    def _wanted_simplified(self) -> bool:
-        """Whether the command was finished with Ctrl-Enter, clearing the mark.
-
-        Build and Calculus don't use the general path, which appends and then
-        simplifies. Derive enters only the simplified expression, with an annotation
-        recording both steps, so the Ctrl-Enter mark is cleared here.
-        """
-        if self.simplifying is None:
-            return False
-        self.simplifying = None
-        return True
+        self._write(partial(self.session.build, node, annotation))
 
     # -- Calculus ----------------------------------------------------------
 
@@ -3437,28 +3417,22 @@ class RederiveApp(App[None]):
         return pending.command.refuses(values)
 
     def _calculus_answered(self, values: dict[str, str | int]) -> None:
-        """The final dialog is answered: build the expression and append it.
-
-        Plain Enter computes nothing, only wrapping the head around the expression.
-        It still goes through the compute path, which Ctrl-Enter's Simplify needs. An
-        unparsable field is reported by the completion handler, since the dialog is
-        gone by then.
-        """
+        """The final dialog is answered: wrap the head around the expression and append
+        it, computing nothing."""
         pending = self.calculating
         assert pending is not None
         self.calculating = None
         command = pending.command
         arguments = (pending.variable, *command.arguments(values))
-        simplified = self._wanted_simplified()
-        run = partial(
-            self.session.calculus,
-            command.head,
-            command.prefix,
-            pending.request,
-            arguments,
-            simplified,
+        self._write(
+            partial(
+                self.session.calculus,
+                command.head,
+                command.prefix,
+                pending.request,
+                arguments,
+            )
         )
-        self._compute(SIMPLIFYING if simplified else BUILDING, run, self._appended)
 
     # -- soLve -------------------------------------------------------------
     #
@@ -3972,9 +3946,8 @@ class RederiveApp(App[None]):
             if blank:
                 self._end_prompt(done=False)
             else:
-                self._substituted(
-                    lambda: self.session.substitute_part(pending.request, text)
-                )
+                self.substituting = None
+                self._write(partial(self.session.substitute_part, pending.request, text))
             return
         name, *rest = pending.remaining
         pending.values += ((name, text),)
@@ -3982,23 +3955,27 @@ class RederiveApp(App[None]):
         if pending.remaining:
             self._ask_value()
         else:
-            self._substituted(
-                lambda: self.session.substitute(pending.request, dict(pending.values))
+            self.substituting = None
+            self._write(
+                partial(self.session.substitute, pending.request, dict(pending.values))
             )
 
-    def _substituted(self, run: Callable[[], object]) -> None:
-        """Perform the substitution and report how long it took."""
-        self.substituting = None
-        started = time.monotonic()
-        try:
-            run()
-        except DeriveSyntaxError as error:
-            # Nearly unreachable, since every line was parsed when entered; the prompt
-            # may be gone, so just report it.
-            self._end_prompt(str(error))
-            return
-        took = _elapsed(time.monotonic() - started)
-        self._end_prompt(COMPUTE_TIME.format(elapsed=took))
+    def _write(self, run: Callable[[bool], Awaitable[object]]) -> None:
+        """Append what Substitute, Build or Calculus wrote, and end the command.
+
+        `run` is told whether the command was finished with Ctrl-Enter, whose mark is
+        cleared so the general path doesn't simplify again. Plain Enter computes
+        nothing, but goes through the compute path all the same, which Ctrl-Enter
+        needs. An unparsable value is reported by the completion handler, since the
+        prompt may be gone by then.
+        """
+        simplified = self.simplifying is not None
+        self.simplifying = None
+        self._compute(
+            SIMPLIFYING if simplified else WRITING,
+            partial(run, simplified),
+            self._appended,
+        )
 
     # -- Transfer ----------------------------------------------------------
 
