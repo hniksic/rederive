@@ -896,8 +896,8 @@ class _Evaluator(Converter):
 
     def _raw(self, node: Node) -> Any:
         """`node` converted as `_converted` converts it, but a native vector left one:
-        a local's vector, made native, the vector that a vector written out, a call or
-        an assignment passes on, and an element of any of these (see `NativeVector`)."""
+        a local's vector, made native, and the vector that a vector written out, a call
+        or an assignment passes on (see `NativeVector`)."""
         kind = node.kind
         if kind is Kind.NAME:
             return _taken_local(self, str(node.value)) or self._name(node)
@@ -922,10 +922,7 @@ class _Evaluator(Converter):
                 if selected is not None:
                     return self.convert(selected)
             case Kind.SUB:
-                base, index = node.children
-                # The index first, as `Converter._sub` evaluates it.
-                at = self.operand(self.convert(index))
-                return self._taken_element(node, at, self._taken(base))
+                return self._element_taken(node)
             case Kind.VECTOR if not any(c.kind is Kind.ELLIPSIS for c in node.children):
                 return _listed([self._taken(child) for child in node.children])
         return super().convert(node)
@@ -1394,13 +1391,23 @@ class _Evaluator(Converter):
             return self._raw(node)
         return self.convert(node)
 
-    def _taken_element(self, node: Node, at: sp.Basic, whole: Any) -> Any:
-        """`node`, `v SUB i`, of the index `at` and the vector `whole` as `_taken` gives
-        them: an element of a native vector as `_item` gives it."""
+    def _element_taken(self, node: Node, live: bool = False) -> Any:
+        """`node`, `v SUB i`, its index evaluated first, as `Converter._sub` evaluates
+        it, then `v` as `_taken` gives it. An element that is a vector is a copy (see
+        `NativeVector`), unless `live` is given for the base of a subscript, which gives
+        the element of a native vector itself, as `_item` gives it."""
+        base, index = node.children
+        at = self.operand(self.convert(index))
+        if base.kind is Kind.SUB and self.env.depth:
+            whole = self._element_taken(base, live=True)
+        else:
+            whole = self._taken(base)
         if type(whole) is NativeVector and isinstance(at, sp.Integer):
             found = _item(whole, at.p)
             if found is not _NO_VALUE:
-                return found if type(found) is NativeVector else sympy_of(found)
+                if type(found) is NativeVector:
+                    return found if live else found.vector()
+                return sympy_of(found)
         whole = self.operand(sympy_of(whole))
         if isinstance(whole, Vector) and isinstance(at, sp.Integer):
             # An element of a vector at one of its places, as `element` takes it.
@@ -4167,9 +4174,9 @@ def _element_closure(node: Node, live: bool = False) -> Native:
     vector written out (see `_written_element`) is converted, and where values are not
     native, a subscript is taken as `_Evaluator._raw` takes it.
 
-    An element of a local's vector that is a vector is made native (see
-    `NativeVector`); an element of a global's reads as its sympy vector, unless `live`
-    is given for the base of a subscript."""
+    An element that is a vector reads as its sympy vector, a copy (see
+    `NativeVector`), unless `live` is given for the base of a subscript, which reads an
+    element of a local's vector made native."""
     # The index is evaluated first.
     base_node, index_node = node.children
     if base_node.kind is Kind.SUB:
@@ -4197,7 +4204,7 @@ def _element_closure(node: Node, live: bool = False) -> Native:
                         return found
                 found = _item(whole, at)
                 if found is not _NO_VALUE:
-                    if type(found) is NativeVector and found.kept and not live:
+                    if type(found) is NativeVector and not live:
                         return found.vector()
                     return found
         whole = evaluator.operand(sympy_of(whole))

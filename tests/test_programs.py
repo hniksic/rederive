@@ -515,6 +515,19 @@ async def test_two_locals_share_a_vector_one_was_given_by_name():
     )
 
 
+async def test_an_element_taken_from_a_vector_is_a_copy():
+    await run(
+        "> k(a, r) := PROG(a := [[1, 2], [3, 4]], r := a SUB 1, r SUB 1 := 9, a)",
+        ("k()", "[[1, 2], [3, 4]]"),
+        "> k2(a, r) := PROG(a := [[[1, 2]], [3, 4]], r := a SUB 1 SUB 1, "
+        "r SUB 1 := 9, a SUB 1 SUB 1 SUB 2 := 7, [a, r])",
+        ("k2()", "[[[[1, 7]], [3, 4]], [9, 2]]"),
+        "> setfirst(v) := PROG(v SUB 1 := 0, true)",
+        "> k3(a) := PROG(a := [[1, 2], [3, 4]], setfirst(a SUB 2), a)",
+        ("k3()", "[[1, 2], [3, 4]]"),
+    )
+
+
 async def test_a_program_assigns_elements_of_a_global():
     await run(
         "> OMEGA := IDENTITY_MATRIX(2)",

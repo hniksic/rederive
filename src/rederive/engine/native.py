@@ -78,15 +78,16 @@ class NativeVector:
        fft0_v6.dfw, DNL 48 matrixrepl.dfw).
     3. A vector written out is a new vector each time it is evaluated, so a loop that
        starts a pass with `c := [0, 0]` starts it from zeros (DNL 122 bolyai.dfw).
+    4. An element taken from a vector, `A SUB i`, is a copy: writing it leaves `A` as
+       it is. Derive 6.10 copies it (observed 2026-12-06): with `a := [[1, 2], [3,
+       4]]`, `r := a SUB 1` and `r SUB 1 := 9`, `a` stays `[[1, 2], [3, 4]]`.
 
     Where the sources are silent, these are the simplest rules consistent with the
     ones above:
 
-    4. A parameter given a local of the caller holds the caller's vector, and a
+    5. A parameter given a local of the caller holds the caller's vector, and a
        function returns the vector its body ends with, as `IF`, `PROG`, `LOOP` and
        `RETURN` pass on theirs.
-    5. An element of a local's vector, `A SUB i`, taken by a local is that vector's
-       element itself: writing either changes both.
     6. A built-in's result is a new vector that shares nothing with its arguments.
        This departs from Derive on purpose. Derive is built on linked lists, so the
        results of `REST` and `ADJOIN` presumably share structure with their argument,
