@@ -1371,6 +1371,19 @@ TRIGONOMETRY = [
     ("pi/6", "pi/6", Context(angle=Angle.DEGREE)),
     ("ATAN(2)", "ATAN(2)", Context(angle=Angle.DEGREE)),
     ("SIN(2*x)", "2*SIN(x)*COS(x)", Context(trigonometry=Direction.EXPAND)),
+    # A product of expansions reduced by SIN(z)^2 + COS(z)^2 = 1 where that shortens it
+    # multiplied out. Hawaii Figure 8.3 shows Derive's `r^2*COS(t)^2 - r^2/2` for the
+    # first times r^2.
+    ("COS(t + pi/4)*SIN(t + pi/4)", "COS(t)^2 - 1/2",
+     Context(trigonometry=Direction.EXPAND)),
+    ("COS(a + b)*COS(a - b)", "COS(a)^2 + COS(b)^2 - 1",
+     Context(trigonometry=Direction.EXPAND)),
+    ("SIN(a + b)*SIN(a - b)", "COS(b)^2 - COS(a)^2",
+     Context(trigonometry=Direction.EXPAND)),
+    # Multiplied out, nothing reduces, so the product stays.
+    ("COS(x + 1)*SIN(x + 1)", "(COS(1)*COS(x) - SIN(1)*SIN(x))*(SIN(1)*COS(x) + "
+     "COS(1)*SIN(x))", Context(trigonometry=Direction.EXPAND)),
+    ("SIN(3*x)/SIN(x)", "3 - 4*SIN(x)^2", Context(trigonometry=Direction.EXPAND)),
     ("SIN(x)*COS(x)", "SIN(2*x)/2", Context(trigonometry=Direction.COLLECT)),
     ("COS(x)^2", "1 - SIN(x)^2", Context(trigpower=TrigPower.SINES)),
     ("SIN(x)^2", "1 - COS(x)^2", Context(trigpower=TrigPower.COSINES)),

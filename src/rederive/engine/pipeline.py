@@ -4773,11 +4773,27 @@ def _cancelling(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
     """`rewrite`, if the result has fewer terms once multiplied out and is no longer:
     `_fewer_terms` without its test of simplicity, which would also take a rewrite
     that only cancels a quotient sympy leaves standing, as in `(3*SIN(x) -
-    4*SIN(x)^3)/SIN(x)`, and so pick a form in which nothing cancelled."""
+    4*SIN(x)^3)/SIN(x)`, and so pick a form in which nothing cancelled.
+
+    Also taken if, no longer, it is shorter than `expression` with its numerator and
+    denominator multiplied out, which is what `rewrite` gives where it reduces nothing:
+    a product of expanded calls is judged by what the identity does to its terms, not
+    by the multiplying out, so `(SQRT(2)*COS(t)/2 - SQRT(2)*SIN(t)/2)*(SQRT(2)*COS(t)/2
+    + SQRT(2)*SIN(t)/2)` is `COS(t)^2 - 1/2`."""
     candidate = attempt(expression, rewrite)
     if candidate is None or _unchanged(candidate, expression):
         return expression
-    return _with_fewer_terms(candidate, expression)
+    kept = _with_fewer_terms(candidate, expression)
+    if kept is candidate:
+        return candidate
+    try:
+        numerator, denominator = sp.fraction(sp.together(expression))
+        multiplied = sp.expand(numerator) / sp.expand(denominator)
+        shorter = sp.count_ops(candidate) < sp.count_ops(multiplied)
+        short = sp.count_ops(candidate) <= sp.count_ops(expression)
+    except Exception:
+        return expression
+    return candidate if shorter and short else expression
 
 
 def _with_fewer_terms(candidate: sp.Basic, expression: sp.Basic) -> sp.Basic:
