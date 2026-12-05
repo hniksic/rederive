@@ -1205,6 +1205,27 @@ async def test_a_program_called_in_a_definition_being_shown_runs():
     )
 
 
+async def test_a_program_run_in_a_definition_being_shown_keeps_its_effects():
+    """What the program assigns stays, as in any line simplified; a body that is a
+    program is kept, so each call of its function runs it."""
+    await run(
+        "> c(k) := PROG(n := n + 1, k)",
+        "> n := 0",
+        ("s(x) := c(3) + x", "s(x) := x + 3"),
+        ("n", "1"),
+        ("s(1)", "4"),
+        ("n", "1"),
+        ("w(t) := PROG(n := n + 1, t)", "w(t) := PROG(n := n + 1, t)"),
+        ("n", "1"),
+        ("w(5)", "5"),
+        ("n", "2"),
+        # A call that stands keeps nothing.
+        "> Q(m) := PROG(n := 7, LOOP(IF(m = 0, RETURN(1)), m :+ 0))",
+        ("k(s) := Q(s)", "k(s) := Q(s)"),
+        ("n", "2"),
+    )
+
+
 async def test_a_definition_takes_apart_an_expression_in_its_parameters():
     """`TERMS` of a polynomial in a parameter is worked out, the parameter standing for
     itself, as every other part of a body shown is: the coefficients reduced modulo a

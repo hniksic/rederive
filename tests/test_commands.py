@@ -436,11 +436,13 @@ async def test_a_variable_assigned_in_a_body_keeps_its_value(session):
     assert "b" not in session.assignments
 
 
-async def test_a_definition_being_shown_performs_nothing(session):
+async def test_a_definition_being_shown_keeps_what_its_calls_assign(session):
+    """As Derive 6.10 does: simplifying the definition runs the program it calls."""
     session.author("B(u) := (b := u)")
     session.author("G(u) := B(u)")
     await session.simplify("#2")
-    assert session.assignments == {}
+    assert list(session.assignments) == ["b"]
+    assert (await session.simplify("b")).text == "u"
 
 
 async def test_an_exponent_that_is_constant_is_seen_as_such_by_an_integral(session):

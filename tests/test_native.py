@@ -1234,9 +1234,9 @@ RECORDED = {
             "[101, 60, 1]]",
             43,
         ),
-        ("rdd(y) := rd(y) + rd(2)", "rdd(y) := y + 4", 21),
-        ("[rb, rs]", "[[101, 60, 1], 5]", 8),
-        ("PROG(rb SUB 1 := 4, rdd(1), [rb, rs])", "[[4, 60, 1], 5]", 13),
+        ("rdd(y) := rd(y) + rd(2)", "rdd(y) := y + 4", 17),
+        ("[rb, rs]", "[[3, 60, 1], 3]", 8),
+        ("PROG(rb SUB 1 := 4, rdd(1), [rb, rs])", "[[4, 60, 1], 3]", 13),
     ],
     "session variables": [
         (
@@ -1453,10 +1453,9 @@ async def test_a_loop_over_values_stops_at_the_same_step(monkeypatch):
 
 @pytest.mark.parametrize("compiled", [True, False], ids=["compiled", "converted"])
 async def test_a_definition_shown_takes_the_same_steps_every_time(monkeypatch, compiled):
-    """Each call of a program in a definition shown runs in a context of its own, so
-    each works out the value of the global `g` it reads: the steps don't depend on
-    whether the second context happens to be made where the first one was, which runs
-    repeated in one process make likely."""
+    """The calls of a program in a definition shown take the same steps on every run:
+    they don't depend on whether the second call's context happens to be made where the
+    first one's was, which runs repeated in one process make likely."""
     lines = [
         "> g := 1",
         "> mn(a) := PROG(a :+ g, a)",
@@ -1467,7 +1466,7 @@ async def test_a_definition_shown_takes_the_same_steps_every_time(monkeypatch, c
         found = await transcript(monkeypatch, lines, compiled)
         assert found[0][1] == "dd(y) := y + 4"
         counts.add(found[0][2])
-    assert counts == {11}
+    assert counts == {10}
 
 
 async def test_a_top_level_program_stops_at_the_same_step(monkeypatch):

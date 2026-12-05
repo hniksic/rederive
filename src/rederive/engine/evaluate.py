@@ -1943,6 +1943,16 @@ class _Evaluator(Converter):
         if body and programmed(body[0]):
             # Running a program over symbolic parameters need not end, so the body is
             # kept as written, and so is one that assigns or defines.
+            #
+            # Derive 6.10 runs a body that is a program as it simplifies the definition
+            # (observed 2026-12-06): `w(t) := PROG(n := n + 1, t)` simplifies to
+            # `w(t) := t`, adding 1 to `n` once, and later calls of `w` don't count.
+            # Rederive keeps the program, so each call counts. Derive's simplified
+            # definition no longer does what the function was written to do: after it,
+            # `w(5)` leaves `n` as it is, and a body that shows or assigns something on
+            # each call does so once, when it is defined. This departure is the
+            # maintainer's decision, made on 2026-12-06 after reviewing Derive's answer;
+            # don't change it to follow Derive without asking.
             converted = [plain.convert(child) for child in parameters.children]
             return FunDef(
                 sp.Symbol(str(node.value)),
@@ -2554,9 +2564,11 @@ class _Evaluator(Converter):
         - #e^(-2*t)`.
 
         A program over symbolic values need not end, so it runs within a budget of
-        steps (see `_SHOWN_PROGRAM_STEPS`); past it, the call stands. As anywhere in a
-        definition being shown, nothing is performed: what the program assigns,
-        defines or shows is undone once its value is known.
+        steps (see `_SHOWN_PROGRAM_STEPS`); past it, the call stands, and nothing it
+        did stays. A call that ends keeps what it assigned, defined or showed, as it
+        would in any line simplified. So does Derive 6.10 (observed 2026-12-06): with
+        `c(k) := PROG(n := n + 1, k)` and `n := 0`, simplifying `s(x) := c(3) + x`
+        gives `s(x) := x + 3` and leaves `n` 1.
         """
         context = self.context
         store = context.store
@@ -2572,9 +2584,10 @@ class _Evaluator(Converter):
         except StepLimitExceeded:
             if limit is not None and store.steps > limit:
                 raise
+            # The call stands, so nothing it did stays.
+            store.restore(kept)
             return self.opaque(name, values)
         finally:
-            store.restore(kept)
             store.release(kept)
 
     def _body(
