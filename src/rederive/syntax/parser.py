@@ -570,20 +570,40 @@ class Parser:
         beside the function `N`, and `fre*liste` beside a function `FRE`: where the
         function couldn't stand, the spelling is an undeclared variable, its ASCII
         letters in lower case. A setting value (`Expand`), and a spelling whose lower
-        case is itself a function, keep their meaning.
+        case is itself a function, keep their meaning. A power applies the function only
+        to an operand after the exponent, so beside a function `R`, `r^2 x` is `R(x)^2`
+        and `r^2` is the variable squared.
         """
         state = self.lexer.state
         written = token.surface or token.value
         if (
             state.case_mode != CaseMode.INSENSITIVE
             or state.knows_exactly(written)
-            or _is_op(following, "(", "^")
+            or _is_op(following, "(")
+            or (_is_op(following, "^") and self._applied_past(following))
             or self.starts_operand(following)
             or fold(written) in _SETTING_VALUES
         ):
             return False
         lowered = ascii_lower(normalize(written))
         return not state.knows_exactly(lowered) or lowered in state.variables
+
+    def _applied_past(self, caret: Token) -> bool:
+        """Whether an operand follows the exponent after `caret`, for a function power
+        to apply to. The exponent is read only to find its end; what it declares is
+        undone. If it doesn't read, the function power reports the error."""
+        state = self.lexer.state
+        tables = state.tables()
+        scout = Parser(self.lexer, self.entries)
+        scout.pos, scout.bars, scout.formals = caret.end, self.bars, self.formals
+        try:
+            scout.factor()
+            return scout.starts_operand(scout.peek())
+        except DeriveSyntaxError:
+            return True
+        finally:
+            if scout.declarations or scout.assigned:
+                state.restore(tables)
 
     def return_statement(self, name: Token) -> _Parsed:
         """`RETURN u`, whose operand extends to the next comma or closing bracket, so

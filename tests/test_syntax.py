@@ -229,6 +229,22 @@ def test_a_function_named_only_by_folding_case_is_a_variable_where_it_cant_apply
     assert sexpr("fre(x)", state) == "(call FRE x)"
 
 
+def test_a_function_named_by_folding_case_is_a_variable_under_a_power_with_no_operand():
+    # A function power `R^2 x` needs an operand after the exponent. Without one, `r^2`
+    # reads as `r` and `r*2` do, as the variable.
+    state = ParseState()
+    state.declare(FunctionDeclaration("R", ("t",), True))
+    assert sexpr("r", state) == "r"
+    assert sexpr("r*2", state) == "(* r 2)"
+    assert sexpr("r^2", state) == "(^ r 2)"
+    assert sexpr("r^(1/2) = 4", state) == "(rel (^ r (/ 1 2)) = 4)"
+    assert sexpr("[r^2, r]", state) == "(vec (^ r 2) r)"
+    assert sexpr("r^2 x", state) == "(funcpow R 2 x)"
+    # The exact spelling names only the function, which can't stand alone.
+    with pytest.raises(DeriveSyntaxError):
+        parse("R^2", state)
+
+
 def test_a_variable_assigned_is_known_to_the_rest_of_the_line():
     # Undeclared, `S` would read as the variable `s` in the second assignment.
     word = ParseState(input_mode=InputMode.WORD)
