@@ -1036,13 +1036,14 @@ LINEAR_ALGEBRA = [
     # A symmetric matrix has real eigenvalues. This one's characteristic polynomial is a
     # casus irreducibilis, whose three real roots Cardano's formula writes with `#i`;
     # Viete's trigonometric form writes them without it. They come in the order of
-    # Derive's trigonometric formula: for this depressed cubic (`q < 0`) the largest,
-    # the smallest, the middle one.
+    # Derive's trigonometric formula: for this depressed cubic (`q < 0`) the middle,
+    # the largest, the smallest one, about `[-0.54, 2.21, -1.68]` (Derive 6.10,
+    # 2026-12-06).
     (
         "EIGENVALUES([[0,1,1],[1,1,1],[1,1,-1]],z)",
-        "[z = 4*SQRT(3)*COS(ACOS(3*SQRT(3)/8)/3)/3, "
-        "z = -4*SQRT(3)*COS(pi/3 - ACOS(3*SQRT(3)/8)/3)/3, "
-        "z = -4*SQRT(3)*SIN(pi/6 - ACOS(3*SQRT(3)/8)/3)/3]",
+        "[z = -4*SQRT(3)*SIN(pi/6 - ACOS(3*SQRT(3)/8)/3)/3, "
+        "z = 4*SQRT(3)*COS(ACOS(3*SQRT(3)/8)/3)/3, "
+        "z = -4*SQRT(3)*COS(pi/3 - ACOS(3*SQRT(3)/8)/3)/3]",
     ),
     # A characteristic polynomial with a factor that has no radical roots gives the
     # roots of the other factors, and that factor's equation.

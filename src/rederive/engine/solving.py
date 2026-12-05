@@ -5089,6 +5089,10 @@ def _polynomial_roots(
     and which real ones lie in the bounds, is decided exactly (see `_real_intervals`
     and `_side`), so a real root is never written with an imaginary part, nor a
     nonreal one without one, however close the roots lie, and a root at a bound is in.
+
+    Without bounds the roots come in the order `SOLUTIONS` lists the exact ones
+    (`_listed_like_solutions`), with bounds or where those aren't written, in
+    `_ordered` order.
     """
     approximate = any(
         coefficient.has(sp.Float) for coefficient in polynomial.all_coeffs()
@@ -5110,7 +5114,45 @@ def _polynomial_roots(
         if roots is None:
             return None
         found.extend(roots)
+    if bounds is None:
+        listed = _listed_like_solutions(found, square_free)
+        if listed is not None:
+            return listed
     return _ordered(found)
+
+
+def _listed_like_solutions(
+    found: list[sp.Basic], polynomial: sp.Poly
+) -> list[sp.Basic] | None:
+    """The approximate roots `found` of `polynomial` in the order `SOLUTIONS` lists its
+    exact roots, or None where the exact roots aren't all written. Derive's `NSOLUTIONS`
+    without bounds lists them so: `NSOLUTIONS(x^3 - x = 0, x)` is `[0, 1, -1]` (Derive
+    6.10, observed 2026-12-06). Each root found is matched with the nearest exact one,
+    which only picks the order."""
+    try:
+        exact = (
+            _binomial_roots(polynomial)
+            or _cardano_factored(polynomial)
+            or sp.roots(polynomial, trig=True)
+        )
+    except Exception:
+        return None
+    if not exact or sum(exact.values()) != polynomial.degree():
+        return None
+    listed = [row[0] for row in listed_in_order([(root,) for root in exact])]
+    numbers = [_approximately(root) for root in listed]
+    if None in numbers:
+        return None
+    places: dict[int, sp.Basic] = {}
+    for root in found:
+        number = _approximately(root)
+        if number is None:
+            return None
+        place = min(range(len(numbers)), key=lambda index: abs(numbers[index] - number))
+        if place in places:
+            return None
+        places[place] = root
+    return [places[place] for place in sorted(places)]
 
 
 def _exact_polynomial(polynomial: sp.Poly) -> sp.Poly:
@@ -6610,46 +6652,159 @@ def listed_in_order(rows: Sequence[tuple[sp.Basic, ...]]) -> list[tuple[sp.Basic
 
 
 def _value_order(values: Iterable[sp.Basic]) -> list[sp.Basic]:
-    """Values in Derive's order: rational numbers first, by denominator, then by
-    absolute value, the positive before the negative (`[0, 1, -1, 1/2, -2/3]`); then
-    the others, a value next to its partner (the conjugate of a complex number, the
-    other sign of a square root: `SQRT(5) - 1` and `-SQRT(5) - 1`), real ones before
-    complex ones and those before symbolic ones, groups by size, and in a pair the one
-    with the radical or the imaginary part added first.
+    """Values in Derive's order. Derive's order doesn't depend on the order of the
+    factors of a polynomial or on whether it is expanded, so it is a rule on the values:
+
+    1. Rational numbers first: integers by absolute value, the positive before the
+       negative on a tie, then fractions by denominator and then the same way by
+       numerator (`[0, 1, -1, 3, 1/2, -1/2, 1/3]`).
+    2. Then real roots `r + c*d^(1/n)` of an integer `d`, by the radicand `d`, then by
+       the index `n`, then by the size of the coefficient `c`, the positive before the
+       negative, then by the rational part `r` as in 1: `[SQRT(2), SQRT(2) + 3,
+       -SQRT(2), 3 - SQRT(2), 2*SQRT(2)]`, and a cube root of a smaller radicand before
+       a square root, `[2^(1/3), SQRT(5), -SQRT(5)]`. Other real numbers follow, as
+       `_other_reals` says: `SQRT(SQRT(2) + 1)` after `SQRT(5)`.
+    3. Then symbolic values, as `_symbolic_order` says: `[1/2, SQRT(2), -SQRT(2), a]`.
+    4. Then numbers that are not real, after the symbolic ones (`[a, #i, -#i]`). Those
+       with a real part come first, by the size of the real part, the positive one
+       first on a tie, then by the size of the imaginary part; purely imaginary ones
+       follow, by the size of the imaginary part. Of a conjugate pair the one with the
+       positive imaginary part comes first: `[1 + 2*#i, 1 - 2*#i, -1 + #i, -1 - #i, #i,
+       -#i, 2*#i, -2*#i]`.
+
+    The size of an irrational number is approximated, which only picks an order. The
+    order was taken from Derive 6.10's answers (observed 2026-12-05 and 2026-12-06).
+    Where two roots of the same radicand have different indices Derive's order wasn't
+    observed; the smaller index comes first.
+    """
+    rational: list[sp.Basic] = []
+    surds: list[sp.Basic] = []
+    reals: list[sp.Basic] = []
+    nonreal: list[tuple[sp.Basic, complex]] = []
+    symbolic: list[sp.Basic] = []
+    for value in dict.fromkeys(values):
+        if value.is_Rational:
+            rational.append(value)
+            continue
+        number = _approximately(value)
+        if number is None:
+            symbolic.append(value)
+        elif _nonreal(number):
+            nonreal.append((value, number))
+        elif _surd(value) is not None:
+            surds.append(value)
+        else:
+            reals.append(value)
+    rational.sort(key=_rational_rank)
+    surds.sort(key=_surd_rank)
+    nonreal.sort(key=lambda pair: _nonreal_rank(pair[1]))
+    return [
+        *rational,
+        *surds,
+        *_other_reals(reals),
+        *_symbolic_order(symbolic),
+        *(value for value, _ in nonreal),
+    ]
+
+
+def _rational_rank(value: sp.Rational) -> tuple[int, int, bool]:
+    return (value.q, abs(value.p), value.p < 0)
+
+
+def _surd(value: sp.Basic) -> tuple[sp.Rational, sp.Rational, int, int] | None:
+    """`value` as `(r, c, d, n)` where it is `r + c*d^(1/n)`, with `r` and `c` rational,
+    `d` an integer greater than 1 and `n` greater than 1, or None. A power `d^(p/n)`
+    is the root `(d^p)^(1/n)`."""
+    rational, rest = value.as_coeff_Add()
+    coefficient, root = rest.as_coeff_Mul()
+    if not (rational.is_Rational and coefficient.is_Rational):
+        return None
+    if not (root.is_Pow and root.base.is_Integer and root.base > 1):
+        return None
+    exponent = root.exp
+    if not (exponent.is_Rational and 0 < exponent < 1):
+        return None
+    return rational, coefficient, int(root.base) ** int(exponent.p), int(exponent.q)
+
+
+def _surd_rank(value: sp.Basic) -> tuple:
+    rational, coefficient, radicand, index = _surd(value)
+    size = Fraction(abs(coefficient.p), coefficient.q)
+    return (radicand, index, size, coefficient.p < 0, _rational_rank(rational))
+
+
+def _nonreal_rank(number: complex) -> tuple[bool, float, bool, float, bool]:
+    real, imaginary = round(number.real, 9), round(number.imag, 9)
+    return (real == 0, abs(real), real < 0, abs(imaginary), imaginary < 0)
+
+
+def _other_reals(values: list[sp.Basic]) -> list[sp.Basic]:
+    """Real numbers other than rationals and quadratic surds, in order: a value next to
+    its partner (the other sign of a radical: `SQRT(5 + SQRT(5))` and `-SQRT(5 +
+    SQRT(5))`), the one with the radical added first, pairs and single values by size.
 
     Two kinds of roots have an order of their own. Pairs of opposite numbers, the roots
     of a polynomial in `x^2`, come as `_opposites_by_square` says. The three real roots
-    of an irreducible cubic, written with the arc cosine of one number, come as Derive's
+    of an irreducible cubic, written with trigonometric functions, come as Derive's
     trigonometric formula lists them (see `_cubic_order`)."""
-    distinct = list(dict.fromkeys(values))
-    rational = sorted(
-        (value for value in distinct if value.is_Rational),
-        key=lambda value: (value.q, abs(value.p), value.p < 0),
-    )
-    rest = [value for value in distinct if not value.is_Rational]
+    groups = _partnered(values)
+    groups.sort(key=lambda group: round(max(abs(_approximately(v)) for v in group), 9))
+    groups = _opposites_by_square(groups)
+    return _cubic_order([value for group in groups for value in group])
+
+
+def _partnered(values: list[sp.Basic]) -> list[list[sp.Basic]]:
+    """`values` in groups: each value with its partner (`_partners`), the one with the
+    radical added first (`_plus_first`), or alone."""
     groups: list[list[sp.Basic]] = []
     paired: set[int] = set()
-    for index, value in enumerate(rest):
+    for index, value in enumerate(values):
         if index in paired:
             continue
         group = [value]
-        for other in range(index + 1, len(rest)):
-            if other not in paired and _partners(value, rest[other]):
+        for other in range(index + 1, len(values)):
+            if other not in paired and _partners(value, values[other]):
                 paired.add(other)
-                group = _plus_first(value, rest[other])
+                group = _plus_first(value, values[other])
                 break
         groups.append(group)
-    groups.sort(key=_group_rank)
-    groups = _opposites_by_square(groups)
-    ordered = [value for group in groups for value in group]
-    return rational + _cubic_order(ordered)
+    return groups
+
+
+def _symbolic_order(values: list[sp.Basic]) -> list[sp.Basic]:
+    """Symbolic values in Derive's order. Their variables, each list in alphabetical
+    order, are compared name by name, the later name first (`[c, b, a]`, `[b, 2*a]`,
+    `[b, a*b]`, `[b*c, a*c]`, `[b, a + c]`), a list before a longer one it begins. For
+    the same variables the larger coefficient comes later, the positive one first on a
+    tie (`[a, -a, 2*a]`), then the larger constant term first (`[a + 1, a - 1]`). Each
+    value is next to its partner, the one with the radical added first (`[SQRT(b),
+    -SQRT(b), SQRT(a), -SQRT(a)]`). Derive 6.10, observed 2026-12-05 and 2026-12-06.
+    """
+    groups = _partnered(values)
+    groups.sort(key=_symbolic_rank)
+    return [value for group in groups for value in group]
+
+
+def _symbolic_rank(group: list[sp.Basic]) -> tuple:
+    value = group[0]
+    names = sorted(symbol.name for symbol in value.free_symbols)
+    # Each name's characters negated, ended by 0, so that ascending order of the keys
+    # is reverse alphabetical order of the names, `ab` before `a`.
+    variables = tuple(tuple(-ord(letter) for letter in name) + (0,) for name in names)
+    constant, rest = value.as_coeff_Add()
+    coefficient = rest.as_coeff_Mul()[0]
+    size, negative = Fraction(0), False
+    if coefficient.is_Rational:
+        size, negative = Fraction(abs(coefficient.p), coefficient.q), coefficient.p < 0
+    larger = -Fraction(constant.p, constant.q) if constant.is_Rational else Fraction(0)
+    return (variables, size, negative, larger, sp.default_sort_key(value))
 
 
 def _opposites_by_square(groups: list[list[sp.Basic]]) -> list[list[sp.Basic]]:
     """`groups` with the pairs of opposite numbers among them, in the places they hold,
-    in Derive's order: real before imaginary; pairs whose square is rational by the
-    square-free part of the square, the smallest first (`3*SQRT(5)` before `SQRT(10)`,
-    `SQRT(3)` before `SQRT(30)`), then the others by their square, the largest first."""
+    in Derive's order: pairs whose square is rational by the square-free part of the
+    square, the smallest first (`3*SQRT(5)` before `SQRT(10)`, `SQRT(3)` before
+    `SQRT(30)`), then the others by their square, the largest first."""
     keys: dict[int, tuple] = {}
     for index, group in enumerate(groups):
         if len(group) != 2:
@@ -6665,9 +6820,9 @@ def _opposites_by_square(groups: list[list[sp.Basic]]) -> list[list[sp.Basic]]:
             free = abs(sp.Rational(exact.p * exact.q))
             for prime, power in sp.factorint(free).items():
                 free /= prime ** (power - power % 2)
-            keys[index] = (square < 0, 0, float(free))
+            keys[index] = (0, float(free))
         else:
-            keys[index] = (square < 0, 1, -round(square, 9))
+            keys[index] = (1, -round(square, 9))
     if len(keys) < 2:
         return groups
     places = list(keys)
@@ -6682,29 +6837,31 @@ def _cubic_order(values: list[sp.Basic]) -> list[sp.Basic]:
     """`values` with the three real roots of an irreducible cubic among them in the order
     of Derive's trigonometric formula, or unchanged.
 
-    The roots are recognized by their form, the arc cosine of one number in each, as the
-    trigonometric formula writes them. With `t` the roots less their mean, the roots of
-    the depressed cubic `t^3 + p*t + q`, Derive lists the largest, the smallest and the
-    middle one where `q < 0`, and the middle, the smallest and the largest one where
-    `q > 0`: the eigenvalues of `[[1, 0.7, 0.5], [0.7, 1, 0.9], [0.5, 0.9, 1]]` and the
-    solutions of `2*z^3 - z^2 - z + 1/4 = 0`.
+    The roots are recognized by their form: they are the only three values written with
+    trigonometric functions, as the trigonometric formula writes them (`2*COS(2*pi/9)`,
+    or with the arc cosine of a number). With `t^3 + p*t + q` the cubic reduced by
+    `x = t - b/(3*a)`, whose roots are the roots less their mean, Derive lists the
+    middle root first, then the smallest and the largest where `q > 0`, the largest
+    and the smallest where `q < 0`: `x^3 - 3*x + 1` gives `[2*COS(4*pi/9),
+    -2*COS(pi/9), 2*COS(2*pi/9)]`, `x^3 - 3*x - 1` gives `[-2*COS(4*pi/9),
+    2*COS(pi/9), -2*COS(2*pi/9)]`, and so do `x^3 - 6*x + 2`, `x^3 - 6*x - 2`,
+    `x^3 + 3*x^2 - 3`, `2*x^3 - x^2 - x + 1/4` and the eigenvalues of `[[0, 1, 1], [1,
+    1, 1], [1, 1, -1]]` (Derive 6.10, observed 2026-12-06).
     """
-    arcs = [value for value in values if value.has(sp.acos)]
+    arcs = [value for value in values if value.has(*_CUBIC_FORMS)]
     if len(arcs) != 3:
         return values
-    arguments = {call.args[0] for value in arcs for call in value.atoms(sp.acos)}
-    numbers = [_approximately(value) for value in arcs]
-    if len(arguments) != 1 or any(
-        number is None or _nonreal(number) for number in numbers
-    ):
-        return values
-    reals = [number.real for number in numbers]
+    reals = [_approximately(value).real for value in arcs]
     mean = sum(reals) / 3
     q = -math.prod(real - mean for real in reals)
     smallest, middle, largest = sorted(range(3), key=lambda index: reals[index])
-    order = [largest, smallest, middle] if q < 0 else [middle, smallest, largest]
+    order = [middle, smallest, largest] if q > 0 else [middle, largest, smallest]
     cubic = iter(arcs[index] for index in order)
     return [next(cubic) if value in arcs else value for value in values]
+
+
+#: The functions the trigonometric formula writes the roots of a cubic with.
+_CUBIC_FORMS = (sp.cos, sp.sin, sp.acos, sp.asin, sp.atan)
 
 
 def _approximately(value: sp.Basic) -> complex | None:
@@ -6780,11 +6937,3 @@ def _plus_first(one: sp.Basic, other: sp.Basic) -> list[sp.Basic]:
 def _plus_rank(number: complex) -> tuple[float, float]:
     return (-round(number.real, 12), -round(number.imag, 12))
 
-
-def _group_rank(group: list[sp.Basic]) -> tuple:
-    numbers = [_approximately(value) for value in group]
-    if any(number is None for number in numbers):
-        return (3, 0.0, sp.default_sort_key(group[0]))
-    tier = 2 if any(_nonreal(number) for number in numbers) else 1
-    size = max(abs(number) for number in numbers)
-    return (tier, round(size, 9), ())

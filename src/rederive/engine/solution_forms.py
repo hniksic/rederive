@@ -1478,7 +1478,14 @@ def nsolve_head(
     if roots is None:
         return None
     disjuncts = [sp.Eq(symbol, root, evaluate=False) for root in roots]
-    return sp.Or(*disjuncts) if disjuncts else sp.false
+    if not disjuncts:
+        return sp.false
+    if call.bounds is not None:
+        return sp.Or(*disjuncts)
+    # Without bounds NSOLVE writes the roots in the reverse of NSOLUTIONS' order, as
+    # SOLVE does SOLUTIONS': `NSOLVE(x^3 - x = 0, x)` is `x = -1 OR x = 1 OR x = 0`
+    # (Derive 6.10, observed 2026-12-06). With bounds they go along the real line.
+    return InOrderOr(*reversed(disjuncts))
 
 
 def _identity(

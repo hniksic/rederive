@@ -509,7 +509,7 @@ def test_a_family_shared_by_two_others_adds_no_solution():
     of both."""
     text = "SOLUTIONS(x = (a^2 - r^2)*COS(t)/(2*(a*COS(t) - r)), t)"
     assert simp(text) == (
-        "[-ACOS(2*r*x/(2*a*x - a^2 + r^2)), ACOS(2*r*x/(2*a*x - a^2 + r^2))]"
+        "[ACOS(2*r*x/(2*a*x - a^2 + r^2)), -ACOS(2*r*x/(2*a*x - a^2 + r^2))]"
     )
 
 
@@ -1979,16 +1979,129 @@ ORDERED_SOLUTIONS = [
     # Opposite roots by the square-free part of their square.
     ("SOLUTIONS(x^4 - 55*x^2 + 450, x)", "[3*SQRT(5), -3*SQRT(5), SQRT(10), -SQRT(10)]"),
     ("SOLUTIONS(x^4 - 33*x^2 + 90, x)", "[SQRT(3), -SQRT(3), SQRT(30), -SQRT(30)]"),
-    # The three real roots of a cubic as Derive's trigonometric formula lists them: here
-    # the middle, the smallest, the largest one.
+    # Real roots of quadratics by radicand, coefficient, sign, then rational part,
+    # whatever the order of the factors (Derive 6.10, 2026-12-05).
+    (
+        "SOLUTIONS((x^2 - 2)*(x^2 - 6*x + 7), x)",
+        "[SQRT(2), SQRT(2) + 3, -SQRT(2), 3 - SQRT(2)]",
+    ),
+    (
+        "SOLUTIONS((x^2 - 6*x + 7)*(x^2 - 2), x)",
+        "[SQRT(2), SQRT(2) + 3, -SQRT(2), 3 - SQRT(2)]",
+    ),
+    (
+        "SOLUTIONS((x^2 - 3)*(x^2 - 2*x - 2), x)",
+        "[SQRT(3), SQRT(3) + 1, -SQRT(3), 1 - SQRT(3)]",
+    ),
+    (
+        "SOLUTIONS((x^2 - 2*x - 1)*(x^2 - 8), x)",
+        "[SQRT(2) + 1, 1 - SQRT(2), 2*SQRT(2), -2*SQRT(2)]",
+    ),
+    (
+        "SOLUTIONS((x^2 - 12)*(x^2 - 5), x)",
+        "[2*SQRT(3), -2*SQRT(3), SQRT(5), -SQRT(5)]",
+    ),
+    (
+        "SOLUTIONS((x^2 - 2)*(x^2 + 1)*(x^2 - 6*x + 7)*(2*x - 1)*(x + 3), x)",
+        "[-3, 1/2, SQRT(2), SQRT(2) + 3, -SQRT(2), 3 - SQRT(2), #i, -#i]",
+    ),
+    ("SOLUTIONS((2*x - 1)*(x^2 - 2)*(x - a), x)", "[1/2, SQRT(2), -SQRT(2), a]"),
+    # Real roots `r + c*d^(1/n)` by the radicand, whatever the index, before other
+    # reals: nested radicals after them.
+    (
+        "SOLUTIONS((x^2 - 5)*(x^3 - 2), x)",
+        "[2^(1/3), SQRT(5), -SQRT(5), -2^(1/3)/2 + 2^(1/3)*SQRT(3)*#i/2, "
+        "-2^(1/3)/2 - 2^(1/3)*SQRT(3)*#i/2]",
+    ),
+    (
+        "SOLUTIONS((x^2 - 3)*(x^4 - 2), x)",
+        "[2^(1/4), -2^(1/4), SQRT(3), -SQRT(3), 2^(1/4)*#i, -2^(1/4)*#i]",
+    ),
+    (
+        "SOLUTIONS((x^2 - 5)*(x^4 - 2*x^2 - 1), x)",
+        "[SQRT(5), -SQRT(5), SQRT(SQRT(2) + 1), -SQRT(SQRT(2) + 1), SQRT(1 - SQRT(2)), "
+        "-SQRT(1 - SQRT(2))]",
+    ),
+    # Roots `r + c*SQRT(d)` that differ only in the rational part's sign.
+    (
+        "SOLUTIONS((x^2 - 2*x - 1)*(x^2 + 2*x - 1), x)",
+        "[SQRT(2) + 1, SQRT(2) - 1, 1 - SQRT(2), -SQRT(2) - 1]",
+    ),
+    ("SOLUTIONS(x^2 - 2*SQRT(2)*x + 1, x)", "[SQRT(2) + 1, SQRT(2) - 1]"),
+    # Complex roots with a real part by its size, the positive first, then by the size
+    # of the imaginary part; purely imaginary ones last.
+    ("SOLUTIONS((x^2 + 2*x + 5)*(x^2 + 1), x)", "[-1 + 2*#i, -1 - 2*#i, #i, -#i]"),
+    ("SOLUTIONS((x^2 + 1)*(x^2 + 2*x + 2), x)", "[-1 + #i, -1 - #i, #i, -#i]"),
+    (
+        "SOLUTIONS((x^2 + x + 1)*(x^2 + 1), x)",
+        "[-1/2 + SQRT(3)*#i/2, -1/2 - SQRT(3)*#i/2, #i, -#i]",
+    ),
+    (
+        "SOLUTIONS((x^2 - 2*x + 5)*(x^2 + 2*x + 2), x)",
+        "[1 + 2*#i, 1 - 2*#i, -1 + #i, -1 - #i]",
+    ),
+    (
+        "SOLUTIONS((x^2 + 2*x + 2)*(x^2 - 2*x + 2), x)",
+        "[1 + #i, 1 - #i, -1 + #i, -1 - #i]",
+    ),
+    (
+        "SOLUTIONS((x^2 + 2*x + 2)*(x^2 + 2*x + 5), x)",
+        "[-1 + #i, -1 - #i, -1 + 2*#i, -1 - 2*#i]",
+    ),
+    (
+        "SOLUTIONS((x - 1)*(x^2 + 2*x + 2)*(x^2 + 3), x)",
+        "[1, -1 + #i, -1 - #i, SQRT(3)*#i, -SQRT(3)*#i]",
+    ),
+    # Symbolic roots by their variables, compared name by name in alphabetical order,
+    # the later name first; then by the size of the coefficient, the positive first;
+    # then the larger constant first. Nonreal numbers come after them.
+    ("SOLUTIONS((x - a*b)*(x - b), x)", "[b, a*b]"),
+    ("SOLUTIONS((x - a*c)*(x - b*c), x)", "[b*c, a*c]"),
+    ("SOLUTIONS((x - a - c)*(x - b), x)", "[b, a + c]"),
+    ("SOLUTIONS((x - c)*(x - b - c), x)", "[c, b + c]"),
+    ("SOLUTIONS((x - a)*(x + a)*(x - 2*a), x)", "[a, -a, 2*a]"),
+    ("SOLUTIONS((x + 2*a)*(x - a - 1)*(x - a), x)", "[a + 1, a, -2*a]"),
+    ("SOLUTIONS((x^2 + 1)*(x - a), x)", "[a, #i, -#i]"),
+    ("SOLUTIONS((x^2 + 1)*(x^2 - a)*(x - 1), x)", "[1, SQRT(a), -SQRT(a), #i, -#i]"),
+    ("SOLUTIONS((x - a)*(x - b)*(x - c), x)", "[c, b, a]"),
+    ("SOLUTIONS((x - c)*(x - a), x)", "[c, a]"),
+    ("SOLUTIONS((x - a)*(x - b)*(x + 1), x)", "[-1, b, a]"),
+    ("SOLUTIONS((x - 2*a)*(x - b), x)", "[b, 2*a]"),
+    ("SOLUTIONS((x^2 - a)*(x^2 - b), x)", "[SQRT(b), -SQRT(b), SQRT(a), -SQRT(a)]"),
+    ("SOLUTIONS(x^2 - 2*a*x + a^2 - 1, x)", "[a + 1, a - 1]"),
+    ("SOLUTIONS((x - b)*(x - a - 1), x)", "[b, a + 1]"),
+    ("SOLUTIONS((x - a + 2)*(x - a - 3)*(x - a), x)", "[a + 3, a, a - 2]"),
+    # The three real roots of a cubic as Derive's trigonometric formula lists them: the
+    # middle one, then the smallest and the largest where the reduced cubic `t^3 + p*t
+    # + q` has `q > 0`, the largest and the smallest where `q < 0`.
     (
         "SOLUTIONS(2*z^3 - z^2 - z + 1/4 = 0, z)",
         "[1/6 - SQRT(7)*SIN(pi/6 - ACOS(-SQRT(7)/14)/3)/3, "
         "1/6 - SQRT(7)*COS(pi/3 - ACOS(-SQRT(7)/14)/3)/3, "
         "SQRT(7)*COS(ACOS(-SQRT(7)/14)/3)/3 + 1/6]",
     ),
+    (
+        "SOLUTIONS(x^3 - 3*x + 1, x)",
+        "[2*COS(4*pi/9), -2*COS(pi/9), 2*COS(2*pi/9)]",
+    ),
+    (
+        "SOLUTIONS(x^3 - 3*x - 1, x)",
+        "[-2*COS(4*pi/9), 2*COS(pi/9), -2*COS(2*pi/9)]",
+    ),
+    (
+        "SOLUTIONS(x^3 + 3*x^2 - 3, x)",
+        "[-2*COS(4*pi/9) - 1, 2*COS(pi/9) - 1, -2*COS(2*pi/9) - 1]",
+    ),
+    (
+        "SOLVE(x^3 - 3*x + 1 = 0, x)",
+        "x = 2*COS(2*pi/9) OR x = -2*COS(pi/9) OR x = 2*COS(4*pi/9)",
+    ),
     # SOLVE lists them back to front.
     ("SOLVE(x^2 - 4*x + 5, x)", "x = 2 - #i OR x = 2 + #i"),
+    (
+        "SOLVE((x^2 - 2*x - 1)*(x^2 + 2*x - 1) = 0, x)",
+        "x = -SQRT(2) - 1 OR x = 1 - SQRT(2) OR x = SQRT(2) - 1 OR x = SQRT(2) + 1",
+    ),
     (
         "SOLVE(x + 2*x = c + x*x, x)",
         "x = (3 - SQRT(9 - 4*c))/2 OR x = (SQRT(9 - 4*c) + 3)/2",
@@ -2736,6 +2849,23 @@ def test_nsolutions_answers_with_a_vector_of_numbers():
         "-4.417802089", "0.7089010446 + 1.327037430*#i", "0.7089010446 - 1.327037430*#i"
     }
     assert simp("NSOLUTIONS(#e^x + 1 = 0, x)", TEN) == "[]"
+    # Without bounds the roots of a polynomial come in SOLUTIONS' order (Derive 6.10,
+    # 2026-12-06), with bounds in ascending order.
+    assert simp("NSOLUTIONS(x^3 - x = 0, x)") == "[0, 1, -1]"
+    assert simp("NSOLUTIONS(x^3 - x = 0, x, -2, 2)") == "[-1, 0, 1]"
+    assert simp("NSOLUTIONS(x^3 - 1 = 0, x)", TEN) == (
+        "[1, -0.5 + 0.8660254037*#i, -0.5 - 0.8660254037*#i]"
+    )
+    assert simp("NSOLUTIONS((x - 1)^2*(x + 2) = 0, x)") == "[1, -2]"
+    # NSOLVE lists them back to front, as SOLVE does; with bounds in ascending order.
+    assert simp("NSOLVE(x^3 - x = 0, x)") == "x = -1 OR x = 1 OR x = 0"
+    assert simp("NSOLVE(x^3 - x = 0, x, -2, 2)") == "x = -1 OR x = 0 OR x = 1"
+    assert simp("NSOLUTIONS((x^2 - 2)*(x^2 - 6*x + 7), x)", TEN) == (
+        "[1.414213562, 4.414213562, -1.414213562, 1.585786437]"
+    )
+    assert simp("NSOLUTIONS(x^3 - 3*x + 1, x)", TEN) == (
+        "[0.3472963553, -1.879385241, 1.532088886]"
+    )
     assert simp("CEILING(NSOLUTIONS(1 - (5/6)^x = 0.9, x))") == "[13]"
     text = "CEILING(RHS(NSOLVE((6*k + 1)*(12*k + 1)*(18*k + 1) = 1000, k, Real)))"
     assert simp(text) == "1"
