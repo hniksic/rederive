@@ -27,6 +27,7 @@ from rederive.engine.expanding import expanded_expression
 from rederive.engine.fresh import afresh
 from rederive.engine.from_sympy import from_sympy
 from rederive.engine.printer import shadowing_built_ins
+from rederive.engine.solving import minting
 from rederive.engine.approximation import approximated, noting_approximations
 from rederive.engine.pipeline import simplified, top_level_equation
 from rederive.model.expr import Node
@@ -80,12 +81,14 @@ def expanded(
     and reparsing.
     """
     context = context or Context()
-    # A top-level equation keeps its form, so that it is expanded or factored as such.
-    expression = simplified(
-        node,
-        context.with_precision(Precision.EXACT),
-        top=top_level_equation(node),
-    )
+    with minting(context):
+        # A top-level equation keeps its form, so that it is expanded or factored as
+        # such.
+        expression = simplified(
+            node,
+            context.with_precision(Precision.EXACT),
+            top=top_level_equation(node),
+        )
     return expanded_expression(
         expression,
         amount,

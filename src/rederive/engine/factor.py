@@ -30,6 +30,7 @@ from rederive.engine.fresh import afresh
 from rederive.engine.from_sympy import from_sympy
 from rederive.engine.matrix_factoring import MATRIX_AMOUNTS, matrix_product
 from rederive.engine.printer import shadowing_built_ins
+from rederive.engine.solving import minting
 from rederive.engine.approximation import approximated, noting_approximations
 from rederive.engine.pipeline import simplified, top_level_equation
 from rederive.engine.vectors import matrix_of
@@ -101,8 +102,9 @@ def factored(
 def _simplified(node: Node, context: Context) -> sp.Basic:
     """What Factor factors: `node` simplified exactly."""
     # A top-level equation keeps its form, so that it is expanded or factored as such.
-    return simplified(
-        node,
-        context.with_precision(Precision.EXACT),
-        top=top_level_equation(node),
-    )
+    with minting(context):
+        return simplified(
+            node,
+            context.with_precision(Precision.EXACT),
+            top=top_level_equation(node),
+        )

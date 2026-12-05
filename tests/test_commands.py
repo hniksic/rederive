@@ -728,6 +728,27 @@ async def test_the_counter_moves_past_every_value_one_simplification_mints(sessi
     assert (await session.simplify("SOLUTIONS(v = v, v)")).text == "[@4]"
 
 
+async def test_factor_and_expand_mint_a_new_value_for_each_solve(session):
+    session.author("VECTOR(SOLUTIONS(w = w, w), i, 1, 2)")
+    assert (await session.factor("#1")).text == "[[@1], [@2]]"
+    assert (await session.expand("#1")).text == "[[@3], [@4]]"
+    assert (await session.simplify("SOLUTIONS(v = v, v)")).text == "[@5]"
+
+
+async def test_unknowns_made_by_solving_identities_are_distinct_under_every_command(
+    session,
+):
+    """A utility file (the Hawaii coursework's `CURVEFIT`) makes the unknowns of a
+    system from `SOLUTIONS(u = u, u)`; made all alike, the system has no solution."""
+    session.settings.assign("InputMode", "Word")
+    session.author("unk(n) := VECTOR(SOLUTIONS(u = u, u) SUB 1, i, 1, n)")
+    system = "[c SUB 1 + c SUB 2 = 3, c SUB 1 - c SUB 2 = 1]"
+    session.author(f"pair(c) := SOLUTIONS({system}, c)")
+    session.author("pair(unk(2))")
+    for command in (session.simplify, session.factor, session.expand, session.approx):
+        assert (await command("#3")).text == "[[2, 1]]"
+
+
 async def test_solve_mints_no_arbitrary_value(session):
     """An identity solves to `true`, which shows no constant, so none is used up."""
     session.author("SOLVE(z = z, z)")
