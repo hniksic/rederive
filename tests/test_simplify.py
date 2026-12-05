@@ -109,6 +109,12 @@ RATIONAL = [
 RADICALS = [
     ("SQRT(8)", "2*SQRT(2)"),
     ("SQRT(1/12)", "SQRT(3)/6"),
+    # A higher root of a fraction stays one where rationalizing would raise the
+    # denominator to a high power: not `1075000000000^(1/12)/10` (Hawaii 9.5).
+    ("(43/40)^(1/12)", "(43/40)^(1/12)"),
+    ("1.075^(1/12)", "(43/40)^(1/12)"),
+    ("(1/40)^(1/12)", "1/40^(1/12)"),
+    ("(2/3)^(1/4)", "54^(1/4)/3"),
     ("SQRT(4 - 2*SQRT(3))", "SQRT(3) - 1"),
     ("SQRT(2)*SQRT(3)", "SQRT(6)"),
     # A cube root denests when the radicand is the cube of a sum of surds. Sympy

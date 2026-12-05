@@ -321,7 +321,16 @@ def _merged_roots(factors: Sequence[sp.Basic]) -> list[sp.Basic]:
     them. The merged power is built unevaluated so it stays merged. Unlike the
     original, roots aren't merged into a higher order (`2^(2/3)*SQRT(3)` stays) or when
     the result is longer.
+
+    A rational coefficient and roots of integers may instead be written as a root of a
+    fraction (see `_rational_root`).
     """
+    found = _rational_root(factors)
+    return _integer_roots_merged(factors) if found is None else found
+
+
+def _integer_roots_merged(factors: Sequence[sp.Basic]) -> list[sp.Basic]:
+    """`_merged_roots` without roots of fractions."""
     merged = list(factors)
     for positive in (True, False):
         roots = [
@@ -347,6 +356,87 @@ def _merged_roots(factors: Sequence[sp.Basic]) -> list[sp.Basic]:
         merged[first] = root
         merged = [factor for factor in merged if factor not in roots[1:]]
     return merged
+
+
+def _rational_root(factors: Sequence[sp.Basic]) -> list[sp.Basic] | None:
+    """The factors of a product with its rational coefficient and roots of integers
+    written as a number times a root of a fraction, or None where that isn't shorter.
+
+    Sympy rationalizes a root of a fraction: `(43/40)^(1/12)` is
+    `2^(3/4)*43^(1/12)*5^(11/12)/10`, which `_merged_roots` would merge into
+    `1075000000000^(1/12)/10`, a radicand that grows as a power of the denominator. So
+    the number is also tried as `c*r^k` with `r` a fraction: with `c` 1 where the
+    number is a power of a fraction (`(43/40)^(5/12)`), and with each prime's exponent
+    in `r^k` at most half a unit from 0 (`2*(43/40)^(1/12)`). The shortest form is
+    kept, the rationalized one on a tie, so small roots keep that textbook form:
+    `SQRT(6)/3`, `2^(2/3)/2`. Square roots always do.
+    """
+    numbers = [factor for factor in factors if isinstance(factor, sp.Rational)]
+    roots = [factor for factor in factors if _is_integer_root(factor)]
+    if not roots or len(numbers) > 1:
+        return None
+    coefficient = numbers[0] if numbers else sp.Integer(1)
+    degree = max(root.exp.q for root in roots)
+    if (
+        coefficient <= 0
+        or degree <= 2
+        or math.lcm(*(int(root.exp.q) for root in roots)) != degree
+        or any(
+            abs(number) > _FACTORED
+            for number in (coefficient.p, coefficient.q, *(root.base for root in roots))
+        )
+    ):
+        return None
+    # The exponent of each prime in the number raised to `degree`.
+    powers: dict[int, int] = {}
+    for number, scale in [
+        (coefficient.p, degree),
+        (coefficient.q, -degree),
+        *((root.base, root.exp * degree) for root in roots),
+    ]:
+        for prime, exponent in sp.factorint(number).items():
+            powers[prime] = powers.get(prime, 0) + int(exponent * scale)
+    candidates = []
+    common = math.gcd(*powers.values())
+    if 1 < common < degree:
+        radicand = sp.Mul(
+            *(sp.Integer(prime) ** (power // common) for prime, power in powers.items())
+        )
+        candidates.append((sp.Integer(1), radicand, sp.Rational(common, degree)))
+    whole, parts = sp.Integer(1), {}
+    for prime, power in powers.items():
+        times, part = divmod(power, degree)
+        if 2 * part > degree:
+            times, part = times + 1, part - degree
+        whole *= sp.Integer(prime) ** times
+        parts[prime] = part
+    common = math.gcd(degree, *parts.values())
+    radicand = sp.Mul(
+        *(sp.Integer(prime) ** (part // common) for prime, part in parts.items())
+    )
+    candidates.append((whole, radicand, sp.Rational(common, degree)))
+    rest = [factor for factor in factors if factor not in numbers and factor not in roots]
+    best = sp.Mul(*_integer_roots_merged([*numbers, *roots]), evaluate=False)
+    shortest, found = len(sp.sstr(best)), None
+    for whole, radicand, exponent in candidates:
+        if radicand.is_Integer:
+            continue
+        if radicand.p == 1:
+            root = sp.Pow(radicand.q, -exponent, evaluate=False)
+            # Written `1/q^k`.
+            text = "1/" + sp.sstr(sp.Pow(radicand.q, exponent, evaluate=False))
+        else:
+            root = sp.Pow(radicand, exponent, evaluate=False)
+            text = sp.sstr(root)
+        written = [root] if whole == 1 else [whole, root]
+        length = len(text) if whole == 1 else len(sp.sstr(whole)) + 1 + len(text)
+        if length < shortest:
+            shortest, found = length, written
+    return None if found is None else [*found, *rest]
+
+
+#: The largest number `_rational_root` factors.
+_FACTORED = 10**20
 
 
 def _raised(base: sp.Basic, power: sp.Basic) -> sp.Basic:

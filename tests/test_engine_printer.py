@@ -275,17 +275,37 @@ def test_the_variable_of_a_term_outranks_its_head():
         (1 / sp.Integer(12) ** sp.Rational(1, 4), "108^(1/4)/6"),
         # Roots aren't combined into one of higher order than either factor's.
         (sp.Integer(2) ** sp.Rational(2, 3) * sp.sqrt(3), "2^(2/3)*SQRT(3)"),
-        # Nor into one longer than the factors it would replace.
-        (
-            5 / sp.Integer(12) ** sp.Rational(1, 100),
-            "5*2^(49/50)*3^(99/100)/6",
-        ),
+        # Nor into one longer than the factors it would replace: the denominator stays
+        # under the root instead of the 99th power of 12 above it.
+        (5 / sp.Integer(12) ** sp.Rational(1, 100), "5/12^(1/100)"),
         # An integer coefficient stays separate.
         (sp.sqrt(12), "2*SQRT(3)"),
     ],
     ids=str,
 )
 def test_roots_of_integers_in_a_product_are_written_as_one(expression, expected):
+    assert written(expression) == expected
+    assert sp.simplify(reread(expression) - expression) == 0
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        # Rationalized, the radicand would be 43*40^11, merged as 1075000000000^(1/12)/10.
+        (sp.Rational(43, 40) ** sp.Rational(1, 12), "(43/40)^(1/12)"),
+        (sp.Rational(43, 40) ** sp.Rational(5, 12), "(43/40)^(5/12)"),
+        (sp.Rational(40, 43) ** sp.Rational(1, 12), "(40/43)^(1/12)"),
+        (sp.Rational(1, 40) ** sp.Rational(1, 12), "1/40^(1/12)"),
+        (5 * sp.Rational(43, 40) ** sp.Rational(1, 12), "5*(43/40)^(1/12)"),
+        (-x * sp.Rational(43, 40) ** sp.Rational(1, 12), "-(43/40)^(1/12)*x"),
+        # Square roots, and roots a fraction makes no shorter, keep the rationalized form.
+        (sp.sqrt(sp.Rational(43, 40)), "SQRT(430)/20"),
+        (sp.Rational(2, 3) ** sp.Rational(1, 4), "54^(1/4)/3"),
+        (sp.Rational(1, 2) ** sp.Rational(1, 3), "2^(2/3)/2"),
+    ],
+    ids=str,
+)
+def test_a_root_of_a_fraction_is_written_whole_where_shorter(expression, expected):
     assert written(expression) == expected
     assert sp.simplify(reread(expression) - expression) == 0
 
