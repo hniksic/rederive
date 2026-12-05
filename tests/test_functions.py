@@ -262,6 +262,11 @@ DERIVE_6_FUNCTIONS = [
     ("RMS([3, 4, 5; 5, 12, 13])", "[5*SQRT(6)/3, 13*SQRT(6)/3]"),
     ("FIT([x, a*x^2 + b*x + c], [[4, 1], [0, 3], [2, 4]])", "-x^2/2 + 3*x/2 + 3"),
     ("FIT([y, a*y^2 + b*y + c], [[0, 3], [6, 6], [2, 1]])", "3*y^2/8 - 7*y/4 + 3"),
+    # A datum that isn't a scalar leaves the fit standing.
+    (
+        "FIT([x, a*x + b], [[0, {1, 2}], [1, 3]])",
+        "FIT([x, a*x + b], [[0, {1, 2}], [1, 3]])",
+    ),
     ("ERF(z, w)", "ERF(w) - ERF(z)"),
     ("NORMAL(109.8, 105, 7.5)", "ERF(8*SQRT(2)/25)/2 + 1/2"),
     # Elementary functions; `e` is a variable, `#e` the constant.
@@ -562,6 +567,14 @@ ANNUITIES = [
     # Too few or too many arguments: the call stays unevaluated.
     ("PMT(3)", "PMT(3)"),
     ("PMT(1, 2, 3, 4, 5, 6)", "PMT(1, 2, 3, 4, 5, 6)"),
+    # The functions have no meaning on a vector or set, which the formulas would take as
+    # a number: the call stays unevaluated.
+    ("PMT({5, 6}, 2, 3)", "PMT({5, 6}, 2, 3)"),
+    ("PMT(1, 2, [3, 4])", "PMT(1, 2, [3, 4])"),
+    ("PVAL({5, 6}, 2, 3)", "PVAL({5, 6}, 2, 3)"),
+    ("FVAL({5, 6}, 2, 3)", "FVAL({5, 6}, 2, 3)"),
+    ("NPER([5, 6], 2, 3)", "NPER([5, 6], 2, 3)"),
+    ("RATE({5, 6}, 2, 3)", "RATE({5, 6}, 2, 3)"),
     # The rate has no closed form, so it is searched for between bounds, which are part
     # of the answer: without bounds, the original fills in its default [0, 1].
     ("RATE(n, p, v)", "RATE(n, p, v, 0, 0, 0, 1)"),

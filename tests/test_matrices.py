@@ -103,6 +103,8 @@ VECTORS = [
     # A set's elements, as a vector's; there is no extremum of nothing.
     ("[MAX({3, 1, 2}), MIN({3, 1, 2})]", "[3, 1]"),
     ("[MAX([]), MIN({})]", "[MAX([]), MIN({})]"),
+    ("[MAX({1, ..., n}), MIN([1, ..., n])]", "[MAX({1, ..., n}), MIN([1, ..., n])]"),
+    ("MAX({1, 2} UNION {5})", "5"),
     ("[MIN([0.1, 21.3, 5]), MAX([0.1, 21.3, 5])]", "[1/10, 213/10]"),
     ("MAX(#i, 1)", "MAX(#i, 1)"),
     ("[[1, 2], [3, 4]] . [[a], [b]]", "[[a + 2*b], [3*a + 4*b]]"),
@@ -727,7 +729,11 @@ def test_a_vector_is_shaped_by_its_nesting_alone(text, expected):
 
 #: The elementary, special and integer functions apply to each element of a vector, at
 #: every depth, and of a set; several vectors of one length pair up. `EXP` and `SQRT`
-#: of a square matrix are its matrix exponential and square root instead.
+#: of a square matrix are its matrix exponential and square root instead, and `ABS` and
+#: `SIGN` of a vector its length and direction, while of a set they map. Derive 6.01's
+#: revision summary: "Uniformly handle the case when nonscalar arguments (e.g.
+#: equations, vectors, sets) are given to the elementary, special, statistical, integer,
+#: and Calculus functions."
 ELEMENTWISE = [
     ("SIN([0, pi])", "[0, 0]"),
     ("SQRT([4, 9])", "[2, 3]"),
@@ -746,6 +752,33 @@ ELEMENTWISE = [
     ("SIN({0, pi})", "{0}"),
     ("LN({1, #e})", "{0, 1}"),
     ("FLOOR({1/2, 3/2, 7/4})", "{0, 1}"),
+    ("ABS({-1, 2})", "{1, 2}"),
+    ("ABS({-1, 1})", "{1}"),
+    ("SIGN({-1, 2})", "{-1, 1}"),
+    ("ABS({[3, 4]})", "{5}"),
+    # Functions computed by a formula map before the formula sees the collection: a set
+    # never ends up inside its own elements.
+    ("COMB({5, 6}, 2)", "{10, 15}"),
+    ("COMB([5, 6], 2)", "[10, 15]"),
+    ("COMB(5, {1, 2})", "{5, 10}"),
+    ("PERM({5, 6}, 2)", "{20, 30}"),
+    ("PERM([5, 6], 2)", "[20, 30]"),
+    ("NORMAL({0})", "{1/2}"),
+    ("NORMAL([0, 1], 1)", "[1/2 - ERF(SQRT(2)/2)/2, 1/2]"),
+    ("CHI(0, [1/2, 2], 1)", "[1, 0]"),
+    ("CHI(0, {1/2, 2, 3}, 1)", "{0, 1}"),
+    # A set divided by a number is a set when the function sees it.
+    ("ERF({0}/SQRT(2))", "{0}"),
+    ("SIN({x}/2)", "{SIN(x/2)}"),
+    # So is a vector Factor wrote as its content times a vector.
+    ("SIN(FACTOR([2*pi, 4*pi]))", "[0, 0]"),
+    ("ABS(FACTOR([3, 6]))", "3*SQRT(5)"),
+    # Arithmetic on a set that stands is no number to apply a function to, nor is a
+    # collection among the numbers of an aggregate.
+    ("COMB({x} + 1, 2)", "COMB({x} + 1, 2)"),
+    ("MAX({5, 6}, 2)", "MAX({5, 6}, 2)"),
+    ("LCM({5, 6}, 2)", "LCM({5, 6}, 2)"),
+    ("LCM([5, 6], 2)", "LCM([5, 6], 2)"),
     # One collection among several arguments is mapped over, the others fixed.
     ("LOG([8, 4], 2)", "[3, 2]"),
     ("MOD(10, [3, 4])", "[1, 2]"),
@@ -789,7 +822,8 @@ def test_a_vector_of_solutions_is_a_vector_to_generate_over():
 # -- sets ---------------------------------------------------------------------
 
 #: A set keeps each element once, numbers first in ascending order. Elements are
-#: expressions, the same element only when they simplify to the same expression.
+#: expressions, the same element only when they simplify to the same expression (see
+#: `rederive.engine.sets`).
 SETS = [
     ("{a, b, b, c}", "{a, b, c}"),
     ("{x, 1, y, 2/3, -5}", "{-5, 2/3, 1, x, y}"),
@@ -797,7 +831,10 @@ SETS = [
     ("{1, ..., 10}\\{2, 3, 5, 7}", "{1, 4, 6, 8, 9, 10}"),
     ("{1, 2, 3} INTERSECTION {2, 3, 4}", "{2, 3}"),
     ("{1, 2} UNION {3} INTERSECTION {3}", "{1, 2, 3}"),
-    # Elements are expressions, different unless they simplify to the same one.
+    # Elements are expressions, compared by identity rather than by value: different
+    # unless they simplify to the same one. Derive's saved result of `extrem` in the
+    # newsletter worksheet 12/EXTREM_aus_Buch.DFW depends on `{x, y} \ {x}` being `{y}`.
+    ("{x, y}\\{x}", "{y}"),
     ("{1, 2}\\{x}", "{1, 2}"),
     ("{1, 2, x}\\{2, 5}", "{1, x}"),
     ("{a, b} INTERSECTION {c}", "{}"),
@@ -1583,12 +1620,98 @@ STATISTICS = [
     ("VAR([5])", "0"),
     ("VAR(x)", "0"),
     ("STDEV([5])", "0"),
+    # A set is a sample of its elements, as a vector is, each value once.
+    ("AVERAGE({1, 2, 4})", "7/3"),
+    ("AVERAGE({4, 2, 1, 2})", "7/3"),
+    ("RMS({1, 2, 4})", "SQRT(7)"),
+    ("VARIANCE({1, 2, 4})", "7/3"),
+    ("STDEV({1, 2, 4})", "SQRT(21)/3"),
+    ("GCD({6, 10, 15})", "1"),
+    ("LCM({4, 6})", "12"),
+    ("AVERAGE({1, ..., 10})", "11/2"),
+    ("AVERAGE({1, 2} UNION {4})", "7/3"),
+    ("AVERAGE({SQRT(2), 1, #i})", "SQRT(2)/3 + 1/3 + #i/3"),
+    # Elements are distinct as expressions, so a set of three names is a sample of
+    # three, as SUM and DIM count it; one written twice is one element.
+    ("AVERAGE({a, b, c})", "a/3 + b/3 + c/3"),
+    ("AVERAGE({a, b, c}) - SUM({a, b, c})/DIM({a, b, c})", "0"),
+    ("AVERAGE({x + x, 2*x, 1})", "x + 1/2"),
+    ("VARIANCE({x, x + 1, x + 2})", "1"),
+    ("VARIANCE({a, b})", "(a - b)^2/2"),
+    ("GCD({6, a, b})", "GCD(b, GCD(6, a))"),
+    # No sample, or one whose values aren't known yet.
+    ("AVERAGE({})", "AVERAGE({})"),
+    ("AVERAGE({[1, 2], [3, 4]})", "AVERAGE({[1, 2], [3, 4]})"),
+    ("AVERAGE({1, ..., n})", "AVERAGE({1, ..., n})"),
+    ("VARIANCE([1, ..., n])", "VARIANCE([1, ..., n])"),
+    ("VARIANCE(x = 3)", "VARIANCE(x = 3)"),
+    # Several arguments are a sample of scalars: a collection among them is no value of
+    # the sample, and the formula would write it in as a number.
+    ("AVERAGE({5, 6}, 2)", "AVERAGE({5, 6}, 2)"),
+    ("AVERAGE({5, 6} + 1, 2)", "AVERAGE({5, 6} + 1, 2)"),
+    ("VAR({5, 6}, 2, 3)", "VAR({5, 6}, 2, 3)"),
+    ("STDEV([5, 6], 2, 3)", "STDEV([5, 6], 2, 3)"),
+    ("RMS([5, 6], 2)", "RMS([5, 6], 2)"),
+    ("GCD({4, 6}, 2)", "GCD({4, 6}, 2)"),
+    ("AVERAGE([{5, 6}, 2])", "AVERAGE([{5, 6}, 2])"),
+    ("RMS([[1, 2], 3])", "RMS([[1, 2], 3])"),
+    ("AVERAGE([1, 2], [3, 4, 5])", "AVERAGE([1, 2], [3, 4, 5])"),
+    ("AVERAGE([1, 2], 3)", "AVERAGE([1, 2], 3)"),
+    # Several vectors of one length follow the help's definitions with vector
+    # arithmetic: AVERAGE is "the sum of the zi's divided by n", VARIANCE "the sum of the
+    # squares of the difference of zi's and their average divided by n-1", STDEV its
+    # square root, and RMS "the square-root of the sum of the squares of the zi's divided
+    # by n", where a vector's square is its dot product.
+    ("AVERAGE([1, 2], [3, 4])", "[2, 3]"),
+    ("AVERAGE([a, b], [c, d], [e, f])", "[a/3 + c/3 + e/3, b/3 + d/3 + f/3]"),
+    ("VARIANCE([1, 2], [3, 4])", "4"),
+    ("STDEV([1, 2], [3, 4])", "2"),
+    ("RMS([1, 2], [3, 4])", "SQRT(15)"),
+    ("RMS([3, 4], [0, 0])", "5*SQRT(2)/2"),
+    # The average of matrices of one shape is their sum divided by their number. The
+    # other statistics square a matrix or take its square root, which Derive 6 may do
+    # element by element or as a matrix function, an open question: they stand.
+    ("AVERAGE([[1, 2], [3, 4]], [[5, 6], [7, 8]])", "[[3, 4], [5, 6]]"),
+    (
+        "AVERAGE([[1, 2], [3, 4]], [[5, 6, 7], [8, 9, 0]])",
+        "AVERAGE([[1, 2], [3, 4]], [[5, 6, 7], [8, 9, 0]])",
+    ),
+    ("AVERAGE([[1, 2], [3, 4]], [5, 6])", "AVERAGE([[1, 2], [3, 4]], [5, 6])"),
+    (
+        "VARIANCE([[1, 2], [3, 4]], [[5, 6], [7, 8]])",
+        "VARIANCE([[1, 2], [3, 4]], [[5, 6], [7, 8]])",
+    ),
+    (
+        "RMS([[1, 2], [3, 4]], [[5, 6], [7, 8]])",
+        "RMS([[1, 2], [3, 4]], [[5, 6], [7, 8]])",
+    ),
 ]
 
 
 @pytest.mark.parametrize(("text", "expected"), STATISTICS, ids=str)
 def test_statistics(text, expected):
     assert simp(text) == expected
+
+
+#: Variables whose values are collections, not samples of one.
+COLLECTIONS = declared("s :epsilon Set", "v :epsilon Vector")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "AVERAGE(s)",
+        "VARIANCE(s)",
+        "GCD(s)",
+        "AVERAGE(s UNION {1})",
+        "AVERAGE(v)",
+        "STDEV(v + [1, 2])",
+        "MAX(s)",
+        "MIN(v)",
+    ],
+)
+def test_a_statistic_of_a_collection_variable_stands(text):
+    assert simp(text, COLLECTIONS) == text
 
 
 # -- what an expression is made of, and a vector rebuilt ----------------------
@@ -1848,6 +1971,10 @@ DECOMPOSITION = [
     # The manual's gcd example, and gcd of numbers.
     ("POLY_GCD(x^3 + 3*x^2 + 5*x + 6, x^3 + 2*x - 3)", "x^2 + x + 3"),
     ("POLY_GCD(12, 18)", "6"),
+    # A vector or set is no polynomial.
+    ("QUOTIENT(2, {5, 6}, 1)", "QUOTIENT(2, {5, 6}, 1)"),
+    ("REMAINDER(2, [5, 6])", "REMAINDER(2, [5, 6])"),
+    ("POLY_GCD(2, {5, 6})", "POLY_GCD(2, {5, 6})"),
     # Powers whose exponents differ by an integer have a common factor.
     ("POLY_GCD(x^(n + 1), x^n)", "x^n"),
     (

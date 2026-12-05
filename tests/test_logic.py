@@ -98,7 +98,8 @@ def test_a_top_level_equation_keeps_its_form(text, expected):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Set literals are compared by their elements, as simplified expressions.
+        # Set literals are compared by their elements, by identity as simplified
+        # expressions rather than by value (see `rederive.engine.sets`).
         ("{x} = {1}", "false"),
         ("{x} = {y}", "false"),
         ("[{x} = {1}]", "[false]"),

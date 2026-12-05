@@ -13,6 +13,7 @@ import sympy as sp
 from sympy.core.relational import Relational
 from sympy.logic.boolalg import Boolean
 
+from rederive.engine.sets import SetOf
 from rederive.engine.to_sympy import Assign, Declare, FunDef, Logical, Vector
 
 __all__ = ["attempt", "distributed"]
@@ -26,7 +27,7 @@ def distributed(
 ) -> sp.Basic:
     """Apply `leaf` to every scalar in `expression`.
 
-    A relation is rewritten side by side, a vector or matrix element-wise, and a
+    A relation is rewritten side by side, a vector, matrix or set element-wise, and a
     definition on its value only. A logical formula has its relations rewritten, then
     the whole is passed to `logical`, which puts it in a normal form (Expand gives the
     disjunctive one, Factor the conjunctive one); without `logical` it is left as it is.
@@ -46,7 +47,7 @@ def distributed(
     if isinstance(expression, (Assign, FunDef)):
         head, operator, *value = expression.args
         return expression.func(head, operator, *(again(part) for part in value))
-    if isinstance(expression, (Vector, Logical)):
+    if isinstance(expression, (Vector, SetOf, Logical)):
         return expression.func(*(again(argument) for argument in expression.args))
     if isinstance(expression, _CONNECTIVES):
         rebuilt = expression.func(*(again(argument) for argument in expression.args))

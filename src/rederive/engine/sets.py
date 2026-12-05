@@ -7,11 +7,18 @@ with the same elements are the same object: `{a, b, b, c}` and `{c, b, a}` are b
 `{a, b, c}`. The order is numbers first, ascending, then everything else in sympy's
 canonical order.
 
-Elements are expressions, and two elements are one only when they are the same
-expression once simplified: `{x + x, 2*x}` has one element, while `{a, b}` has two and
-`{a, b} INTERSECTION {c}` is `{}`, as in Derive. A variable with a value is compared by
-its value. An operation on an operand that isn't an explicit set, such as an undeclared
-`s` or an ellipsis `{1, ..., n}` that can't be counted, stands as written.
+Elements are expressions, compared by identity once simplified, as `MEMBER?` and
+`IDENTICAL?` compare them, not by the values they may take: `{x + x, 2*x}` has one
+element, while `{a, b}` has two, `{a, b} INTERSECTION {c}` is `{}` and `{x} = {1}` is
+`false`, although `a`, `b` and `c` could be equal and `x` could be 1. Derive does this,
+and Derive programs depend on it, using sets and vectors of variable names as data. The
+newsletter worksheet 12/EXTREM_aus_Buch.DFW removes the variable a boundary is given
+for with `{v1, v2} \\ {v3}`, and Derive's saved result of `extrem(x^2*pi*y,
+9/6=y/(6-x), x, y, x, 0, 6)` has the boundary values only if `{x, y} \\ {x}` is `{y}`.
+Programs such as NonlinearRegression's `GAUSS_NEWTON` likewise select variables with
+`MEMBER?(i_, parm)`. A variable with a value is compared by its value. An operation on
+an operand that isn't an explicit set, such as an undeclared `s` or an ellipsis `{1,
+..., n}` that can't be counted, stands as written.
 
 The operations are heads that evaluate on construction (`SetUnion`, `SetIntersection`,
 `SetDifference` and `SetComplement`), so substituting a value into one that stood
@@ -102,10 +109,11 @@ def equal_sets(left: sp.Basic, right: sp.Basic) -> bool | None:
 
     Two set expressions are equal when they are the same: `(a INTERSECTION b)` = a`
     UNION b`` is `true` by De Morgan's law. Two set literals, their elements simplified,
-    are equal exactly when they have the same elements, compared as expressions (see the
-    module docstring): `{a, b} = {b, a}` is `true`, while `{a, b} = {a, c}` and `{x} =
-    {1}` are `false`. A set that isn't a literal, such as a variable or a complement,
-    is equal to another set only where it is the same one."""
+    are equal exactly when they have the same elements, compared by identity as
+    expressions, not by value (see the module docstring): `{a, b} = {b, a}` is `true`,
+    while `{a, b} = {a, c}` and `{x} = {1}` are `false`. A set that isn't a literal, such
+    as a variable or a complement, is equal to another set only where it is the same
+    one."""
     if not (is_set(left) and is_set(right)):
         return None
     if left == right:

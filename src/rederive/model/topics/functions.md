@@ -260,7 +260,7 @@ NORMAL(0)             1/2
 | Function | Meaning |
 |---|---|
 | `COMB(n, k)`, `PERM(n, k)` | combinations, permutations of n things k at a time |
-| `AVERAGE(...)`, `RMS(...)` | mean, root mean square of the arguments or of a vector's elements |
+| `AVERAGE(...)`, `RMS(...)` | mean, root mean square of the arguments, or of a vector's or set's elements |
 | `VARIANCE(...)`, `STDEV(...)` | variance, standard deviation |
 | `NORMAL(z)`, `NORMAL(z, m, s)` | cumulative normal distribution |
 | `FIT(v, A)` | least squares fit to the rows of the data matrix A; v lists the data variables, then the expression to fit, whose other variables are solved for; `FIT(A)` takes v from the first row of A |

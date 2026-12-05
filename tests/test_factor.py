@@ -401,6 +401,9 @@ def test_simplify_evaluates_a_factor_head(text, expected):
         ),
         ("FACTOR([1, 2, 4, 8, 16], Number)", "[1, 2, 2^2, 2^3, 2^4]"),
         ("VECTOR(FACTOR(k), k, 2005, 2006)", "[5*401, 2*17*59]"),
+        # A set's elements are factored each, as they are expanded.
+        ("FACTOR({x^2 - 1})", "{(x + 1)*(x - 1)}"),
+        ("FACTOR({x^2 - 1, (x + 1)*(x - 1)})", "{(x + 1)*(x - 1)}"),
         # A logical expression factors to its conjunctive normal form.
         ("FACTOR(p OR q AND r)", "(p OR q) AND (p OR r)"),
         ("FACTORS(p OR q AND r)", "[p OR q, p OR r]"),
@@ -413,7 +416,7 @@ def test_simplify_evaluates_a_factor_head(text, expected):
     ],
     ids=str,
 )
-def test_factor_takes_vectors_formulas_and_relations(text, expected):
+def test_factor_takes_vectors_sets_formulas_and_relations(text, expected):
     assert simplify(parse(text), Context()).text == expected
 
 

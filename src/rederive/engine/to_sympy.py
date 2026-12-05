@@ -85,6 +85,8 @@ from rederive.engine.printer import (
 from rederive.engine.reach import POWER_BITS, explodes
 from rederive.engine.sets import (
     MOST_TERMS,
+    ElidedSet,
+    ElidedVector,
     SetComplement,
     SetSymbol,
     SetDifference,
@@ -2204,10 +2206,17 @@ class Converter:
         handler = FUNCTIONS.get(name)
         if handler is None or self._taken_from_library(name):
             return self.opaque(name, args)
-        if name in ELEMENTWISE:
+        if name in SET_ELEMENTWISE:
+            # Arithmetic on a collection is done where it can be, as Factor's `2*[1, 2]`;
+            # where it can't, as for `{1, 2} + 1`, it is no number and the call stands.
+            args = [
+                settled(arg) if _collection_in_arithmetic(arg) else arg for arg in args
+            ]
             spread = self._elementwise(name, list(args))
             if spread is not None:
                 return spread
+            if any(_collection_in_arithmetic(arg) for arg in args):
+                return self.opaque(name, args)
         if (
             name in BINDING_FUNCTIONS
             and len(args) > 1
@@ -2237,9 +2246,11 @@ class Converter:
 
     def _elementwise(self, name: str, args: list[sp.Basic]) -> sp.Basic | None:
         """`name` applied to each element of its vector or set arguments (see
-        `ELEMENTWISE`), None if no argument is one or the function takes a square
-        matrix as a whole. Collections that don't pair up leave the call standing."""
-        places = [i for i, value in enumerate(args) if isinstance(value, (Vector, SetOf))]
+        `ELEMENTWISE` and `SET_ELEMENTWISE`), None if no argument is one or the function
+        takes a square matrix, or a vector, as a whole. Collections that don't pair up
+        leave the call standing."""
+        kinds = (Vector, SetOf) if name in ELEMENTWISE else SetOf
+        places = [i for i, value in enumerate(args) if isinstance(value, kinds)]
         if not places:
             return None
         if name in ("EXP", "SQRT") and len(args) == 1 and _square_matrix(args[0]):
@@ -2812,8 +2823,8 @@ def divided(left: sp.Basic, right: sp.Basic) -> sp.Basic:
     Dividing by a matrix means multiplying by its inverse, which only a square matrix
     has; another matrix keeps the quotient. Dividing by a flat vector is multiplying
     by its inverse `v/(v . v)` (see `power`), so `[0, 2]/[1, 0]` is the dot product 0,
-    which LaplaceTransforms' shift of a power of `t` relies on. A vector divided by a
-    scalar is divided element by element.
+    which LaplaceTransforms' shift of a power of `t` relies on. A vector or set divided
+    by a scalar is divided element by element.
     """
     if _symbolic_matrix(right):
         return _times(left, _matrix_power(right, sp.Integer(-1)))
@@ -2826,6 +2837,8 @@ def divided(left: sp.Basic, right: sp.Basic) -> sp.Basic:
             return Quotient(left, right)
         return _times(left, power(right, sp.Integer(-1)))
     if isinstance(left, Vector) or _vectorial(left):
+        return _times(left, power(right, sp.Integer(-1)))
+    if isinstance(left, SetOf) and not isinstance(right, SetOf):
         return _times(left, power(right, sp.Integer(-1)))
     try:
         return left / right
@@ -3028,6 +3041,21 @@ def _symbolic_matrix(value: sp.Basic) -> bool:
     return isinstance(value, sp.MatrixExpr) and not isinstance(value, sp.MatrixBase)
 
 
+#: The heads of arithmetic, sympy's and those of arithmetic on vectors that stands.
+_ARITHMETIC_HEADS = (sp.Add, sp.Mul, sp.Pow, Added, Quotient, Power)
+
+
+def _collection_in_arithmetic(value: sp.Basic) -> bool:
+    """Whether `value` is arithmetic with a vector or set among its operands, left
+    standing, such as `{1, 2} + 1`. A function of numbers can't take it as a number:
+    `COMB({x} + 1, 2)` written out as a polynomial would put the set inside its own
+    elements."""
+    return isinstance(value, _ARITHMETIC_HEADS) and any(
+        isinstance(operand, (Vector, SetOf)) or _collection_in_arithmetic(operand)
+        for operand in value.args
+    )
+
+
 def _cancelling(factors: Sequence[sp.Basic]) -> bool:
     """Whether these factors include a matrix and its inverse.
 
@@ -3086,11 +3114,18 @@ def _direct(func: Callable[..., sp.Basic]) -> Handler:
 
     Symbolic matrix arguments are refused: sympy would expand `ABS(a)` and `RE(a)` into
     their definitions in terms of `a . CONJ(a)` and the conjugate, which is no
-    simplification and uses heads Derive can't write. Such calls come back as written.
+    simplification and uses heads Derive can't write. So are vectors and sets, and
+    arithmetic on them, which sympy would take as numbers: `MAX({5, 6}, 2)` stands. Such
+    calls come back as written.
     """
 
     def handler(conv: Converter, args: list) -> sp.Basic:
-        if any(_symbolic_matrix(argument) for argument in args):
+        if any(
+            _symbolic_matrix(argument)
+            or isinstance(argument, (Vector, SetOf))
+            or _collection_in_arithmetic(argument)
+            for argument in args
+        ):
             raise TypeError("not a scalar")
         return func(*args)
 
@@ -3101,11 +3136,18 @@ def _extremum(func: Callable[..., sp.Basic]) -> Handler:
     """`MAX` or `MIN`, of its arguments or of the elements of a single vector or set.
 
     `MAX([3, 1, 2])` is 3, and a matrix gives the extremum of each row:
-    `MAX([[1, 2], [3, 4]])` is `[2, 4]`. Of no elements there is none.
+    `MAX([[1, 2], [3, 4]])` is `[2, 4]`. Of no elements there is none. A single
+    argument that is neither a scalar nor a vector or set of known elements, such as a
+    variable declared Set, stands.
     """
     plain = _direct(func)
 
     def handler(conv: Converter, args: list) -> sp.Basic:
+        if len(args) == 1 and is_set(args[0]):
+            args = conv.sets_simplified(args)
+        if len(args) == 1 and not isinstance(args[0], (Vector, SetOf)):
+            if not _one_value(args[0]):
+                raise TypeError("not a collection of known elements")
         if len(args) == 1 and isinstance(args[0], (Vector, SetOf)):
             elements = args[0].args
             if not elements:
@@ -3717,10 +3759,14 @@ def _financial(args: list, count: int) -> list:
     """The arguments of a financial function, with optional ones filled in.
 
     The two optional values default to zero, as does the payment time (end of period).
-    Too few or too many arguments raise, leaving the call inert.
+    Too few or too many arguments raise, leaving the call inert, as does an argument
+    that isn't a scalar: the manual gives the functions no meaning on a vector or set,
+    which the formulas would take as a number, so `PMT({5, 6}, 2, 3)` stands.
     """
     if not 2 <= len(args) <= count:
         raise TypeError("not a financial contract")
+    if not all(_one_value(value) for value in args):
+        raise TypeError("not a number")
     return args + [sp.Integer(0)] * (count - len(args))
 
 
@@ -4383,16 +4429,37 @@ def _with_unit_default(args: list) -> tuple[sp.Basic, sp.Basic]:
     return first, second
 
 
-def _statistic(over: Callable[[list], sp.Basic]) -> Handler:
-    """A statistic of a sample, given in any of three forms.
+def _statistic(over: Callable[[list], sp.Basic], *, linear: bool = False) -> Handler:
+    """A statistic of a sample, given in any of four forms.
 
-    The sample is the arguments, the elements of a single vector, or, for a single
-    matrix, each of its rows (giving a vector of answers).
+    The sample is the arguments, the elements of a single vector or set, or, for a
+    single matrix, each of its rows (giving a vector of answers).
+
+    A set's sample is its elements as the set holds them, each once, as `SUM` and `DIM`
+    count them: `AVERAGE({1, 2, 4, 2})` is 7/3, and `AVERAGE({a, b, c})` is `(a + b +
+    c)/3`, the elements being distinct as expressions (see `sets`).
 
     A single argument that is still an unevaluated call isn't treated as a sample yet:
     the utility files write `RMS(VECTOR(...))`, where the vector is generated only when
     the definition is applied, and treating it as a sample of one would compute `ABS`
-    of an unbuilt vector. Any other single argument is a sample of one.
+    of an unbuilt vector. A single scalar is a sample of one; anything else that isn't
+    a vector or a set of known elements, such as a variable declared Set or Vector, an
+    ellipsis that can't be counted yet or an equation, stands.
+
+    Otherwise every value of a sample is a scalar, or the call stands: the formula
+    would take a vector or set as a number. So `AVERAGE({5, 6}, 2)`, `AVERAGE([{5, 6},
+    2])`, a set of vectors and vectors of different lengths stand. The one exception is
+    several flat vectors of one length, for which the manual's definitions hold with
+    vector arithmetic: AVERAGE is the sum of the values divided by their number, and
+    VARIANCE the sum of the squares of their differences from the average divided by
+    one less, a vector's square being its dot product. So `AVERAGE([1, 2], [3, 4])` is
+    `[2, 3]` and `VARIANCE([1, 2], [3, 4])` is 4.
+
+    A `linear` statistic, AVERAGE, also takes several matrices of one shape, whose sum
+    divided by their number is plain: `AVERAGE([[1, 2], [3, 4]], [[5, 6], [7, 8]])` is
+    `[[3, 4], [5, 6]]`. The others square a matrix or take its square root, and whether
+    Derive 6 does that element by element or as a matrix function is an open question,
+    so with several matrices they stand.
     """
 
     def handler(conv: Converter, args: list) -> sp.Basic:
@@ -4400,19 +4467,52 @@ def _statistic(over: Callable[[list], sp.Basic]) -> Handler:
             (value,) = args
             if isinstance(value, AppliedUndef):
                 raise TypeError("no sample yet")
+            if is_set(value):
+                (value,) = conv.sets_simplified([value])
             if is_matrix(value):
-                return mapped(value, lambda row: over(list(row.args)))
-            if isinstance(value, Vector):
-                values = list(value.args)
-            else:
-                values = args
+                return mapped(value, lambda row: sampled(list(row.args)))
+            if isinstance(value, (Vector, SetOf)):
+                return sampled(list(value.args))
         else:
-            values = args
+            shapes = {_sample_shape(value) for value in args}
+            if len(shapes) == 1 and (shape := shapes.pop()) is not None:
+                if len(shape) == 1 or linear:
+                    return over(args)
+        return sampled(args)
+
+    def sampled(values: list) -> sp.Basic:
+        if not all(_one_value(value) for value in values):
+            raise TypeError("not a sample")
         if not values:
             raise ValueError("no sample")
         return over(values)
 
     return handler
+
+
+def _sample_shape(value: sp.Basic) -> tuple[int, ...] | None:
+    """The shape of `value` as a value of a sample: `(n,)` for a flat vector of `n`
+    scalars, `(m, n)` for a matrix of scalars, None for anything else."""
+    if not isinstance(value, Vector):
+        return None
+    if is_matrix(value):
+        rows = value.args
+        if all(_one_value(element) for row in rows for element in row.args):
+            return (len(rows), len(rows[0].args))
+        return None
+    if all(_one_value(element) for element in value.args):
+        return (len(value.args),)
+    return None
+
+
+def _one_value(value: sp.Basic) -> bool:
+    """Whether `value` is a scalar, not a collection or one still to be formed. A
+    variable under `default :epsilon Nonscalar`, noncommutative, may be a vector."""
+    return (
+        _is_number_type(value)
+        and value.is_commutative is True
+        and not value.has(ElidedVector, ElidedSet)
+    )
 
 
 def _pairwise(handler: Handler) -> Handler:
@@ -4487,8 +4587,8 @@ def _fit(conv: Converter, args: list) -> sp.Basic:
     other rows: `FIT([[x, a*x + b], [0, 1], [1, 3]])` is `2*x + 1`, as in Derive.
     CURV_FIT.MTH fits that way.
 
-    Degenerate cases raise, leaving the call inert: no parameters, rows of the wrong
-    width, too few rows, or a rank-deficient design matrix.
+    Degenerate cases raise, leaving the call inert: no parameters, data that aren't
+    scalars, rows of the wrong width, too few rows, or a rank-deficient design matrix.
     """
     if len(args) == 1:
         labels, *rows = _elements(args[0])
@@ -4506,7 +4606,7 @@ def _fit(conv: Converter, args: list) -> sp.Basic:
     if len(set(variables)) != len(variables):
         raise ValueError("a data variable twice")
     data = matrix_of(_worked_out(data, conv.context))
-    if data is None:
+    if data is None or not all(_one_value(entry) for entry in data):
         raise TypeError("not a data matrix")
     if data.cols != len(variables) + 1:
         raise ValueError("data of the wrong width")
@@ -5769,12 +5869,15 @@ def _divided(args: list) -> tuple[sp.Basic, sp.Basic]:
 
     A quotient that cancels to a polynomial is that polynomial: `REMAINDER(u, (z^17 +
     1)/(z + 1))` divides by `z^16 - z^15 + ... + 1`.
+
+    A vector or set is no polynomial, and with one among the arguments the call stands:
+    `QUOTIENT(2, {5, 6})` would otherwise take the set as a variable.
     """
+    if not all(_one_value(arg) for arg in args):
+        raise TypeError("not polynomials")
     args = [_cancelled_to_polynomial(arg) for arg in args[:2]] + list(args[2:])
     if len(args) == 3:
         numerator, denominator, variable = args
-        if isinstance(variable, Vector) or not isinstance(variable, sp.Expr):
-            raise TypeError("not a variable")
         polynomials = [_rational_polynomial(side, (variable,)) for side in args[:2]]
         if all(polynomial is not None for polynomial in polynomials):
             quotient, remainder = polynomials[0].div(polynomials[1])
@@ -5880,8 +5983,12 @@ def _polynomial_gcd(conv: Converter, args: list) -> sp.Basic:
 
     Powers of one base whose exponents differ by integers are multiples of one
     generator: `POLY_GCD(x^(n + 1), x^n)` is `x^n`, since `x^(n + 1)` is `x*x^n`.
+
+    A vector or set is no polynomial, and with one among the arguments the call stands.
     """
     left, right = args
+    if not (_one_value(left) and _one_value(right)):
+        raise TypeError("not polynomials")
     written, generators = _over_common_powers((left, right))
     if not generators:
         return sp.gcd(left, right)
@@ -7368,8 +7475,9 @@ def _cross_product(left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
 
 def _subset(left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
     """`u SUBSET v` of two explicit sets: whether each element of `u` is one of `v`,
-    compared as simplified expressions, as `MEMBER?` compares them: `{a, b} SUBSET {a,
-    c}` and `{x} SUBSET {1}` are `false`."""
+    compared by identity as simplified expressions, as `MEMBER?` compares them, not by
+    value (see `rederive.engine.sets`): `{a, b} SUBSET {a, c}` and `{x} SUBSET {1}` are
+    `false`."""
     if not (isinstance(left, SetOf) and isinstance(right, SetOf)):
         return None
     return _truth(set(left.args) <= set(right.args))
@@ -9320,10 +9428,10 @@ FUNCTIONS: dict[str, Handler] = {
     **{name: _in_degrees(name) for name in _IN_DEGREES},
     "DILOG": lambda conv, args: Dilog(*args),
     # Per section 6.13 these take arguments like a statistic: any number of values, a
-    # vector, or a matrix whose rows give a vector of answers.
+    # vector or set, or a matrix whose rows give a vector of answers.
     "GCD": _pairwise(_statistic(_gcd_of)),
     "LCM": _pairwise(_statistic(_lcm_of)),
-    "AVERAGE": _statistic(_average),
+    "AVERAGE": _statistic(_average, linear=True),
     "RMS": _statistic(_root_mean_square),
     "VARIANCE": _statistic(_variance),
     "STDEV": _statistic(_standard_deviation),
@@ -9426,15 +9534,22 @@ MAPPED_OVER_EQUATIONS: frozenset[str] = (
 #: `MOD(10, [3, 4])` is `[1, 2]` and `LOG([8, 9], [2, 3])` is `[3, 2]`.
 #:
 #: Functions with a meaning of their own on a vector are not here: `ABS` and `SIGN`
-#: (length and direction), the aggregates `MAX`, `MIN`, `GCD`, ..., and `EXP` and `SQRT`
-#: of a square matrix, which are the matrix exponential and square root.
+#: (length and direction, see `SET_ELEMENTWISE`), the aggregates `MAX`, `MIN`, `GCD`,
+#: ..., and `EXP` and `SQRT` of a square matrix, which are the matrix exponential and
+#: square root.
 ELEMENTWISE: frozenset[str] = (
     frozenset(_TRIGONOMETRIC)
     | frozenset(_INVERSE_TRIGONOMETRIC)
-    | (frozenset(_DIRECT) - {"ABS", "MAX", "MIN", "COMB", "PERM"})
+    | (frozenset(_DIRECT) - {"ABS", "MAX", "MIN"})
     | {"ATAN", "ACOT", "PHASE", "ERF", "LOG", "STEP", "FLOOR", "CEILING", "ROUND"}
+    | {"CHI", "NORMAL"}
     | {"MOD", "MODS", "INVERSE_MOD", "POWER_MOD", "SHIFT", "POLY_MOD", "POLY_MODS"}
     | {"PRIME?", "PRIME", "NEXT_PRIME", "PREVIOUS_PRIME", "RANDOM"}
     | frozenset(_IN_DEGREES)
     | {"DILOG"}
 )
+
+#: Functions applied to each element of an explicit set: those of `ELEMENTWISE`, and
+#: `ABS` and `SIGN`, whose length and direction belong to a vector only, so that
+#: `ABS({-1, 2})` is `{1, 2}`.
+SET_ELEMENTWISE: frozenset[str] = ELEMENTWISE | {"ABS", "SIGN"}
