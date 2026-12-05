@@ -285,7 +285,7 @@ class Frame:
     last: object = sp.nan
     loops: int = 0
     progs: int = 0
-    through: dict[sp.Basic, sp.Basic] = field(default_factory=dict)
+    line: Node | None = None
 
     def has(self, name: str) -> bool:
         """Whether `name` is a local of this activation with a cell of its own."""
@@ -647,7 +647,7 @@ def evaluate(node: Node, env: Environment) -> sp.Basic:
     with _deep():
         if not env.running:
             return _Evaluator(env).convert(node)
-        return _unit(_Evaluator(replace(env, frame=Frame())), node)
+        return _unit(_Evaluator(replace(env, frame=Frame(line=node))), node)
 
 
 def _unit(evaluator: _Evaluator, node: Node) -> sp.Basic:
@@ -985,10 +985,7 @@ class _Evaluator(Converter):
             if argument is not None and argument.value is value:
                 # The value was evaluated with the substitutions made then, so only
                 # those made since apply to it.
-                written = env.written
-                if frame is not None and frame.through:
-                    written = {**written, **frame.through}
-                rewritten = argument.rewritten(written)
+                rewritten = argument.rewritten(env.written)
                 if rewritten is None:
                     return value
                 return argument.at(rewritten, env.writing)
@@ -1581,6 +1578,13 @@ class _Evaluator(Converter):
         refers to the target itself: that value is what the session stored for this
         very assignment, so `a := a + 7` simplifies to `a := a + 7`, not to `a := a +
         14`. The same holds for one made at top level.
+
+        An assignment to a parameter of the running activation assigns the parameter,
+        in a body that is no program as in one: with `m(p, q) := [q := 3, p]`, `m(y +
+        1, y)` is `[3, y + 1]`, and `y` keeps no value. This is Derive 6.10's (observed
+        2026-12-06), in which the newsletter's substitution idiom
+        `SIMPLE_SUBST(expr_, var_, svar_) := PART([var_ := svar_, expr_, var_ :=
+        var_], 2)` doesn't substitute.
         """
         target, *values = node.children
         operator = str(node.value)
@@ -1594,19 +1598,13 @@ class _Evaluator(Converter):
             return self._setting_assigned(
                 name, self._target_symbol(target), operator, values
             )
-        variable = self._variable_of_formal(target)
+        local = self._is_local(name)
         # The target as the assignment is written back, which a local's needs not be.
-        symbol: sp.Basic | None = variable
-        if variable is not None:
-            name = variable.name
-        local = variable is None and self._is_local(name)
-        if symbol is None and not local:
-            symbol = self._target_symbol(target)
+        symbol = None if local else self._target_symbol(target)
         if not values or (
             operator == ":=" and not local and _names_target(values[0], target)
+            and self._clears(node)
         ):
-            if variable is not None:
-                self.env.frame.through.pop(variable, None)
             if symbol is None:
                 symbol = self._target_symbol(target)
             return self._cleared(name, symbol, local)
@@ -1619,39 +1617,21 @@ class _Evaluator(Converter):
             if operator != ":=":
                 value = _updated(operator, self.convert(target), value)
         settled = self._settled(value, top=node is self.env.top)
-        if variable is not None:
-            # Written as an assignment to the formal, it counts as its value, as an
-            # assignment to a local does.
-            self.env.frame.through[variable] = settled
-            self._given(name, symbol, settled, local)
-            return settled
         return self._given(name, symbol, settled, local)
 
-    def _variable_of_formal(self, target: Node) -> sp.Symbol | None:
-        """The variable a formal stands for, where an assignment to the formal assigns
-        that variable: the formal was supplied with a variable's bare name and holds it
-        still. So `SIMPLE_SUBST(expr_, var_, svar_) := PART([var_ := svar_, expr_, var_
-        := var_], 2)`, called with `x` for `var_`, gives `x` the value `svar_` while
-        `expr_` is evaluated, as the formal's use as a binder variable is that variable
-        (see `_binding`). In a `PROG` or `LOOP` a formal is a local like any other, so
-        this is for an assignment in a body that is no program. None for any other
-        target."""
+    def _clears(self, node: Node) -> bool:
+        """Whether the assignment `node` of a global's own name, `x := x`, takes the
+        global's value away, as `x :=` does: where it is the line evaluated, or where
+        the global has no value. Elsewhere it assigns the global its value, as in
+        Derive 6.10 (observed 2026-12-06): `[s := v, v^2 - s, s := s]` is `[s := v,
+        v^2 - v, s := v]`, and leaves `s` the value `v`."""
         frame = self.env.frame
-        name = str(target.value)
-        if (
-            target.kind is not Kind.NAME
-            or frame is None
-            or frame.progs
-            or frame.loops
-            or name not in frame.formals
-            or name in frame.locals
-            or name in self.env.bound
-        ):
-            return None
-        value = self.env.bindings.get(name)
-        if type(value) is not sp.Symbol or value.name in frame.formals:
-            return None
-        return value
+        if frame is not None and frame.line is node and self.env.depth == 0:
+            return True
+        name = variable_key(node.children[0])
+        if assigned(self.context.store, name):
+            return given(self.context.store, name) is CLEARED
+        return self.context.assigned(name) is None
 
     def _setting_assigned(
         self, name: str, symbol: sp.Basic, operator: str, values: Sequence[Node]
@@ -1780,8 +1760,7 @@ class _Evaluator(Converter):
         self, name: str, symbol: sp.Basic, local: bool | None = None
     ) -> sp.Basic:
         """`x :=`: the local or global loses its value (`local` as for `_given`). So
-        does a global assigned its own name, `x := x`, as in Derive: `[x := y, y^2 - x,
-        x := x]` is `[y, y^2 - y, x]`, and leaves `x` a variable."""
+        does a global assigned its own name, `x := x`, where `_clears` says."""
         frame = self.env.frame
         if local is None:
             local = self._is_local(name)
@@ -3833,8 +3812,6 @@ def _taken_local(evaluator: _Evaluator, name: str) -> NativeVector | None:
             return None
         # A substitution changes no vector of native numbers.
         return None if env.written and not value.fixed() else value
-    if frame.through:
-        return None
     value = env.bindings.get(name)
     if env.written or not _shareable(value):
         return None
@@ -3975,10 +3952,9 @@ def _name_closure(node: Node, live: bool = False) -> Native | None:
                     return found
                 cell = frame.locals.get(name)
                 if cell is None:
-                    if not frame.through:
-                        value = env.bindings.get(name)
-                        if value is not None:
-                            return value
+                    value = env.bindings.get(name)
+                    if value is not None:
+                        return value
                 elif cell.raw is not CLEARED:
                     return sympy_of(cell.raw)
             return evaluator._name(node)
@@ -3988,7 +3964,7 @@ def _name_closure(node: Node, live: bool = False) -> Native | None:
             if cell is None:
                 value = env.bindings.get(name)
                 if value is not None:
-                    if not env.written and not env.frame.through:
+                    if not env.written:
                         if type(value) is sp.Integer:
                             return value.p
                         return _taken_local(evaluator, name) or native_of(value)
@@ -4751,8 +4727,6 @@ def _written_in_place(
             whole = cell.raw
             if whole is CLEARED:
                 return _NO_VALUE
-        elif frame.through:
-            return _NO_VALUE
         else:
             whole = env.bindings.get(name)
     else:
@@ -6071,7 +6045,7 @@ def _written_element(node: Node) -> Node | None:
     None. In a line as entered it is selected before anything is evaluated, so the
     other elements are not, as in Derive: `[x := w^2, y^2 - x, x := x] SUB 2` is `y^2 -
     x`. In a function's body, and passed as an argument, a vector is evaluated whole,
-    its elements in order, as statements (see `_variable_of_formal`)."""
+    its elements in order, as statements."""
     base, index = node.children
     if base.kind is not Kind.VECTOR or index.kind is not Kind.NUMBER:
         return None

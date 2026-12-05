@@ -349,35 +349,50 @@ async def test_assign_assigns_the_variable_its_target_evaluates_to():
     )
 
 
-async def test_a_vector_of_assignments_is_evaluated_in_order_and_x_assigned_x_clears():
+async def test_a_vector_of_assignments_is_evaluated_in_order():
     await run(
         "> InputMode := Word",
-        ("[x := y, y^2 - x, x := x]", "[x := y, y^2 - y, x :=]"),
-        ("x", "x"),
+        ("[x := y, y^2 - x, x := x]", "[x := y, y^2 - y, x := y]"),
+        ("x", "y"),
+        ("x := x", "x :="),
         # An element written out is selected before anything is evaluated.
         ("[x := w^2, y^2 - x, x := x] SUB 2", "y^2 - x"),
         ("x", "x"),
     )
 
 
-async def test_an_assignment_to_a_formal_holding_a_variable_assigns_the_variable():
-    """Outside a program a formal supplied with a variable's name stands for it as a
-    target too, and an argument mentioning the variable sees its value: the
-    substitution idiom of the newsletter."""
+async def test_an_assignment_to_a_parameter_assigns_the_parameter():
+    """Outside a program as in one: not the variable the caller passed, which the other
+    arguments don't see either. So the newsletter's substitution idiom doesn't
+    substitute, as in Derive 6.10."""
     await run(
+        "> m(p, q) := [q := 3, p]",
+        ("m(y + 1, y)", "[3, y + 1]"),
+        ("y", "y"),
+        "> T(u, v) := PROG(v := 3, u)",
+        ("T(x + 1, x)", "x + 1"),
         "> InputMode := Word",
         "> PART(v_, n_) := v_ SUB n_",
         "> SIMPLE_SUBST(expr_, var_, svar_) := "
         "PART([var_ := svar_, expr_, var_ := var_], 2)",
-        ("SIMPLE_SUBST(a*x + b, x, z^3)", "a*z^3 + b"),
+        ("SIMPLE_SUBST(a*x + b, x, z^3)", "a*x + b"),
         ("x", "x"),
-        "> S(v_, a_, b_) := [1 + v_ SUB 1, SIMPLE_SUBST(v_ SUB 2, a_ SUB (v_ SUB 1), "
-        "b_ SUB (v_ SUB 1))]",
-        "> S2(expr_, a_, b_) := ITERATE(S(w_, a_, b_), w_, [1, expr_], DIMENSION(a_))",
-        ("S2(x^2 - y*z, [x, y, z], [w^3, a^3, 5])", "[4, w^6 - 5*a^3]"),
-        # In a program a formal is a local like any other.
-        "> T(u, v) := PROG(v := 3, u)",
-        ("T(x + 1, x)", "x + 1"),
+    )
+
+
+async def test_a_global_assigned_its_own_name_keeps_its_value_within_a_line():
+    """`s := s` in an expression assigns `s` its value; as a line of its own, or where
+    `s` has none, it takes the value away."""
+    await run(
+        ("[s := v, v^2 - s, s := s]", "[s := v, v^2 - v, s := v]"),
+        ("s", "v"),
+        ("PROG(s := w, s := s, s)", "w"),
+        ("s", "w"),
+        ("s := s", "s :="),
+        ("s", "s"),
+        ("[t := t]", "[t :=]"),
+        ("PROG(r := 4, r := r, r + 1)", "5"),
+        ("r", "4"),
     )
 
 
