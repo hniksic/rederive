@@ -219,6 +219,15 @@ MANUAL_SPELLINGS = {
 }
 
 
+#: Expected texts in which an `APPROX` call inside an exact answer has its approximation
+#: written in digits, mapped to the reason.
+SHOWN_APPROXIMATIONS = {
+    expected: "an approximation read back is the rational its digits write"
+    for text, expected, _, _ in EVERY_PAIR
+    if "APPROX(" in text and "." in expected
+}
+
+
 #: Expected texts that don't simplify to themselves because Derive's printed spelling
 #: contradicts a rule it follows elsewhere, mapped to the reason. `test_functions.py`
 #: marks the same cases as failing.
@@ -268,7 +277,11 @@ def test_simplifying_an_unheld_answer_again_changes_nothing(text, expected, func
 
 @pytest.mark.parametrize(
     ("text", "expected", "functions"),
-    _marked(EVERY_PAIR, SETTLES_LATER, MANUAL_SPELLINGS | CONFLICTING_SPELLINGS),
+    _marked(
+        EVERY_PAIR,
+        SETTLES_LATER,
+        MANUAL_SPELLINGS | CONFLICTING_SPELLINGS | SHOWN_APPROXIMATIONS,
+    ),
     ids=str,
 )
 def test_an_expected_answer_simplifies_to_itself(text, expected, functions):

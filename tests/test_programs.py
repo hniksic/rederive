@@ -1068,10 +1068,10 @@ async def test_a_parameter_named_after_a_setting_is_a_local_setting():
         ("PrecisionDigits", "10"),
         "> pd(x, d := PrecisionDigits) := d",
         ("[pd(1), pd(1, 30)]", "[10, 30]"),
-        # The value is computed to ten digits; outside, it is the exact number those
-        # digits are, shown as Exact shows it.
+        # The value is computed under Approximate; outside, it is still an
+        # approximation, shown in digits.
         "> ap(x, Precision := Approximate) := SQRT(x)",
-        ("[ap(2), SQRT(2)]", "[131836323/93222358, SQRT(2)]"),
+        ("[ap(2), SQRT(2)]", "[1.414213562, SQRT(2)]"),
     )
 
 
@@ -1462,8 +1462,8 @@ async def test_estimating_pi_shows_the_polygon_it_stops_at():
 
 
 async def test_the_arithmetic_geometric_mean_checks_its_arguments():
-    """An `APPROX` call inside a vector answers a rational, shown by the notation in
-    force; approximated, it shows the digits the original printed, 15.33074234."""
+    """An `APPROX` call inside a vector answers an approximation, shown in the digits
+    the original printed, 15.33074234."""
     session = await run(
         "> InputMode := Word",
         "> agm(x, y, e, a, g, n, q) := PROG(IF(NOT NUMBER?(x) OR NOT NUMBER?(y), "
@@ -1471,8 +1471,8 @@ async def test_the_arithmetic_geometric_mean_checks_its_arguments():
         "LOOP(IF(ABS(q SUB 1 - q SUB 2) < 10^(-e), exit), "
         "a := AVERAGE(q SUB 1, q SUB 2), g := SQRT(q SUB 1*q SUB 2), q := [a, g], "
         "n :+ 1), [APPROX(a), n - 1])",
-        ("agm(27, 7, 3)", "[802733/52361, 3]"),
-        ("agm(12, 7, 10)", "[550531/58995, 4]"),
+        ("agm(27, 7, 3)", "[15.33074234, 3]"),
+        ("agm(12, 7, 10)", "[9.331824730, 4]"),
         ("agm(a, 7, 10)", '"invalid arguments"'),
     )
     assert (await session.approx("agm(27, 7, 3)")).text == "[15.33074234, 3]"

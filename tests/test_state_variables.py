@@ -379,9 +379,9 @@ async def test_approx_forms():
         ),
         ("APPROX(a*(SQRT(21)/24 - 1/8))", "0.06594065395*a"),
         ("APPROX(x, 0)", "APPROX(x, 0)"),
-        ("[APPROX(pi, 6)]", "[355/113]"),
+        ("[APPROX(pi, 6)]", "[3.14159]"),
         "> FOO(x) := APPROX(x, 6)",
-        ("FOO(pi)", "355/113"),
+        ("FOO(pi)", "3.14159"),
     )
 
 

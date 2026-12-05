@@ -60,7 +60,7 @@ root, computed a digit or two past the requested precision. `test_manual`'s
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterator, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from contextlib import contextmanager
 from contextvars import ContextVar
 from decimal import Decimal
@@ -78,6 +78,7 @@ from rederive.engine.vectors import Vector
 __all__ = [
     "GUARD",
     "approximated",
+    "approximation_digits",
     "carried",
     "drawn_fraction",
     "drew_fractions",
@@ -206,7 +207,6 @@ def approximated(expression: sp.Basic, context: Context) -> sp.Basic:
     from one step of a computation to the next; see `carried`.
     """
     digits = context.precision_digits
-    noted = _noted.get()
     match context.precision:
         case Precision.APPROXIMATE:
             # Approximate each number as a whole, then round any remaining rationals
@@ -222,14 +222,12 @@ def approximated(expression: sp.Basic, context: Context) -> sp.Basic:
                 digits,
                 approximate,
             )
-            if noted is not None:
-                noted.update(_fraction(n) for n in _atoms(result, sp.Rational))
+            _note(_atoms(result, sp.Rational), digits)
             return result
         case Precision.MIXED:
             approximate = set()
             result = _approximated(expression, digits, approximate)
-            if noted is not None:
-                noted.update(_fraction(n) for n in approximate if n.is_Rational)
+            _note((n for n in approximate if n.is_Rational), digits)
             return result
     return expression
 
@@ -295,13 +293,10 @@ def _numbers_carried(value: sp.Basic, working: Context) -> sp.Basic:
     if isinstance(value, sp.Rational):
         # What `approximated` makes of a rational, without walking it as an expression.
         result = simplest_rational(value, working.precision_digits)
-        noted = _noted.get()
-        if noted is not None:
-            noted.add(_fraction(result))
+        _note([result], working.precision_digits)
         return result
     if not isinstance(value, sp.Expr) or not value.is_number:
         return value
-    noted = _noted.get()
     token = _noted.set(None)
     try:
         rounded = approximated(value, working)
@@ -309,8 +304,7 @@ def _numbers_carried(value: sp.Basic, working: Context) -> sp.Basic:
         _noted.reset(token)
     if _written_size(value) <= _written_size(rounded):
         return value
-    if noted is not None:
-        noted.update(_fraction(n) for n in _atoms(rounded, sp.Rational))
+    _note(_atoms(rounded, sp.Rational), working.precision_digits)
     return rounded
 
 
@@ -478,17 +472,16 @@ def reapproximated(number: sp.Basic, context: Context) -> sp.Basic:
     if value is None or value[1]:
         return approximated(number, context)
     result = simplest_rational(value[0], digits, cut=False)
-    noted = _noted.get()
-    if noted is not None:
-        noted.add(_fraction(result))
+    _note([result], digits)
     return result
 
 
 P = ParamSpec("P")
 R = TypeVar("R")
 
-#: The approximate numbers produced by the running command, if any.
-_noted: ContextVar[set[Fraction] | None] = ContextVar("noted", default=None)
+#: The approximate numbers produced by the running command, if any, each with the fewest
+#: digits it was made to.
+_noted: ContextVar[dict[Fraction, int] | None] = ContextVar("noted", default=None)
 #: Whether the running command drew a random number in [0, 1) (see `drawn_fraction`).
 _drawn: ContextVar[list[bool] | None] = ContextVar("drawn", default=None)
 
@@ -530,7 +523,7 @@ def _noting() -> Iterator[None]:
     if _noted.get() is not None:
         yield
         return
-    token = _noted.set(set())
+    token = _noted.set({})
     drawn = _drawn.set([False])
     try:
         yield
@@ -543,6 +536,25 @@ def is_approximation(value: Fraction) -> bool:
     """Whether `value` is an approximation produced by the current command."""
     noted = _noted.get()
     return noted is not None and value in noted
+
+
+def approximation_digits(value: Fraction) -> int | None:
+    """The digits the approximation `value` was made to by the current command, the
+    fewest if it was made more than once, or None if it is no approximation."""
+    noted = _noted.get()
+    return None if noted is None else noted.get(value)
+
+
+def _note(numbers: Iterable[sp.Rational], digits: int) -> None:
+    """Record `numbers` as approximations the current command made to `digits`."""
+    noted = _noted.get()
+    if noted is None:
+        return
+    for number in numbers:
+        value = _fraction(number)
+        known = noted.get(value)
+        if known is None or digits < known:
+            noted[value] = digits
 
 
 def _atoms(expression: sp.Basic, kind: type) -> set:

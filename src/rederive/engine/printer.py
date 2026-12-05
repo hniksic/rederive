@@ -48,8 +48,8 @@ from sympy.printing.printer import Printer
 
 from rederive import library
 from rederive.engine import notation
-from rederive.engine.approximation import is_approximation
-from rederive.engine.context import Context, Notation
+from rederive.engine.approximation import approximation_digits, is_approximation
+from rederive.engine.context import Context, Notation, Precision
 from rederive.engine.ordering import main_order
 from rederive.engine.reach import expands_within_reach
 from rederive.model.expr import FOLDING_LEFT, VARIADIC, Kind, Node
@@ -1393,11 +1393,26 @@ class TreePrinter(Printer):
         return _run([*pieces, ("/", under[0][1], under[0][2])])
 
     def _is_ratio(self, value: Fraction) -> bool:
-        """Whether the notation writes `value`, not whole, as a ratio."""
+        """Whether the notation writes `value`, not whole, as a ratio.
+
+        Under Exact, whose notation is Rational, an approximation made by an `APPROX`
+        call inside the expression is written as Mixed notation writes it, in digits
+        unless it is a simple ratio: `[APPROX(SQRT(2)), 1]` is `[1.414213562, 1]`, not
+        `[275807/195025, 1]`, while `[APPROX(1/2), 1/2]` stays `[1/2, 1/2]`, the same
+        value as the exact one beside it. Rational notation chosen at another precision
+        writes every number as a ratio.
+        """
         style = self.context.notation
+        if style is Notation.RATIONAL and self._called_approximation(value):
+            style = Notation.MIXED
         return style is Notation.RATIONAL or (
             style is Notation.MIXED and notation.simple(value)
         )
+
+    def _called_approximation(self, value: Fraction) -> bool:
+        """Whether `value` is an approximation in an answer computed exactly, which an
+        `APPROX` call inside it made."""
+        return self.context.precision is Precision.EXACT and is_approximation(value)
 
     def _keeps_ratio(self, value: Fraction) -> bool:
         """Whether an exact coefficient written as a cut-short decimal is better written
@@ -1514,6 +1529,10 @@ class TreePrinter(Printer):
         style, so `APPROX(100!)` is `9.33262*10^157` rather than 158 digits.
         """
         digits = self.context.notation_digits
+        if self._called_approximation(value):
+            # Only the digits it was made to are its own: `y + APPROX(EI(LN(2)), 6)` is
+            # `y + 1.04516`.
+            digits = min(digits, approximation_digits(value) or digits)
         if self._is_ratio(value):
             base = self.context.input_base
             if value.denominator == 1:

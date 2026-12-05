@@ -162,12 +162,12 @@ def test_approx_takes_the_digits_it_is_given():
 APPROXIMATED = [
     # The function inside a line, not the command: it approximates its argument and
     # leaves the rest of the line alone, in Exact mode too. The result is a rational,
-    # so rational notation shows the ratio the digits stand for.
+    # and computing with it is exact arithmetic on that rational.
     ("1 + APPROX(pi)", "412221/99532"),
-    ("[APPROX(1/3), APPROX(pi)]", "[1/3, 312689/99532]"),
     ("1/2 + APPROX(1/3)", "5/6"),
     ("APPROX(1/2) + x", "x + 1/2"),
     ("2*APPROX(1/2)", "1"),
+    ("[APPROX(1/3), 1/3]", "[1/3, 1/3]"),
     # A whole number needs no decimal digits.
     ("APPROX(2 + 3)", "5"),
     # Nothing to approximate.
@@ -177,6 +177,38 @@ APPROXIMATED = [
 
 @pytest.mark.parametrize(("text", "expected"), APPROXIMATED, ids=str)
 def test_the_approx_function_approximates_where_it_stands(text, expected):
+    assert simp(text) == expected
+
+
+SHOWN_APPROXIMATIONS = [
+    # The approximation itself is shown in digits wherever it stands, as Mixed notation
+    # writes it: a simple ratio stays one. Read back, an answer is the rational its
+    # digits write, as an approX answer is.
+    ("[APPROX(1/3), APPROX(pi)]", "[1/3, 3.141592653]"),
+    ("[APPROX(SQRT(2)), 1]", "[1.414213562, 1]"),
+    ("[[APPROX(SQRT(2)), 1], [1, 2]]", "[[1.414213562, 1], [1, 2]]"),
+    ("{APPROX(SQRT(2)), 1}", "{1, 1.414213562}"),
+    ("APPROX(SQRT(2)) + x", "x + 1.414213562"),
+    ("y*APPROX(SQRT(2))", "1.414213562*y"),
+    ("SIN(APPROX(SQRT(2)))", "SIN(1.414213562)"),
+    ("x = APPROX(SQRT(2))", "x = 1.414213562"),
+    ("[APPROX(100!), 2]", "[9.332621544*10^157, 2]"),
+    # Hawaii's Fig. 8.2.
+    (
+        "VECTOR([APPROX(1 + COS(t)), t], t, 0, pi, pi/2)",
+        "[[2, 0], [1, pi/2], [0, pi]]",
+    ),
+    (
+        "VECTOR([APPROX(1 + COS(t)), t], t, pi/4, pi, pi/2)",
+        "[[1.707106781, pi/4], [0.2928932188, 3*pi/4]]",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), SHOWN_APPROXIMATIONS, ids=str)
+def test_an_approximation_the_approx_function_makes_is_shown_in_digits(
+    text, expected
+):
     assert simp(text) == expected
 
 
@@ -291,7 +323,10 @@ def test_a_line_that_is_an_approx_call_is_approx_of_its_operand(text, expected):
 
 def test_the_approx_function_takes_the_digits_it_is_given():
     # Twelve digits of pi give a nearer rational than six digits' 355/113.
-    assert simp("x + APPROX(pi, 12)") == "x + 5419351/1725033"
+    assert simp("1 + APPROX(pi, 12)") == "7144384/1725033"
+    assert simp("x + APPROX(pi, 12)", replace(Context(), notation_digits=12)) == (
+        "x + 3.14159265358"
+    )
 
 
 def test_a_digit_count_is_the_digits_of_it_that_are_whole():
@@ -342,8 +377,11 @@ def test_a_value_sympy_leaves_open_is_approximated_rather_than_refused(text, exp
 def test_an_approximation_holds_the_digits_it_was_asked_for():
     # The rational behind the digits above, kept as a rational inside a line: more
     # requested digits give a nearer rational, regardless of how many get printed.
-    assert simp("y + APPROX(EI(LN(2)), 6)") == "y + 2615/2502"
-    assert simp("y + APPROX(EI(LN(2)), 15)") == "y + 80302381/76832342"
+    assert simp("1 + APPROX(EI(LN(2)), 6)") == "5117/2502"
+    assert simp("1 + APPROX(EI(LN(2)), 15)") == "157134723/76832342"
+    # Shown, it has only the digits it was made to, and no more than the notation's.
+    assert simp("y + APPROX(EI(LN(2)), 6)") == "y + 1.04516"
+    assert simp("y + APPROX(EI(LN(2)), 15)") == "y + 1.045163780"
 
 
 def test_approx_waits_for_the_value_it_is_asked_to_approximate():
@@ -352,7 +390,7 @@ def test_approx_waits_for_the_value_it_is_asked_to_approximate():
     The integral is evaluated first and `APPROX` sees the result, here a logarithm, so
     an answer approximated from anything else would visibly differ.
     """
-    assert simp("y + APPROX(INT(1/x, x, 1, 2))") == "y + 261740/377611"
+    assert simp("1 + APPROX(INT(1/x, x, 1, 2))") == "639351/377611"
     assert simp("INT(1/x, x, 1, 2)") == "LN(2)"
 
 
