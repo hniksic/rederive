@@ -368,6 +368,29 @@ INFINITE_SUMS = [
 ]
 
 
+#: A factor taken into the cases of a closed form where that makes them agree, so that
+#: the conditional is its else case: Hawaii 9.2 multiplies the geometric sum by `1 - x`
+#: to get `1 - x^(n + 1)`.
+FACTORS_INTO_CASES = [
+    ("SUM(x^k, k, 0, n)", "IF(x = 1, n + 1, (1 - x^(n + 1))/(1 - x))"),
+    ("(1 - x)*SUM(x^k, k, 0, n)", "1 - x^(n + 1)"),
+    ("EXPAND((1 - x)*SUM(x^k, k, 0, n))", "1 - x^(n + 1)"),
+    ("(x - 1)*SUM(x^k, k, 1, n)", "x^(n + 1) - x"),
+    ("(1 - x)^2*SUM(x^k, k, 0, n)", "(1 - x^(n + 1))*(1 - x)"),
+    ("x*SUM(x^k, k, 0, n)", "x*IF(x = 1, n + 1, (1 - x^(n + 1))/(1 - x))"),
+    # The else case is undefined at 1, so the cases don't agree there.
+    (
+        "(1 - x)*SUM(k*x^k, k, 0, n)",
+        "(1 - x)*IF(x = 1, n^2/2 + n/2, x*(n*x*x^n - x^n*(n + 1) + 1)/(x - 1)^2)",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), FACTORS_INTO_CASES, ids=str)
+def test_a_factor_that_makes_the_cases_agree_leaves_the_conditional(text, expected):
+    assert simp(text) == expected
+
+
 @pytest.mark.parametrize(("text", "expected"), INFINITE_SUMS, ids=str)
 def test_an_infinite_sum_is_answered_where_it_converges(text, expected):
     assert simp(text) == expected

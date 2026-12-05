@@ -1454,11 +1454,17 @@ def _cases_under_their_tests(expression: sp.Basic) -> sp.Basic:
     test that holds once the ones before it fail leaves the cases after it out. See
     `_with_fact` for what a test tells. Derive's four-argument `IF` is not a
     `Piecewise`, so its unknown case assumes nothing.
+
+    A case that is what the else case is where it applies is left out (see
+    `_absorbed_cases`), and a product's other factors are taken into its conditional
+    where that leaves a case out: `(1 - x)*IF(x = 1, n + 1, (1 - x^(n + 1))/(1 - x))`,
+    the geometric sum times `1 - x`, is `1 - x^(n + 1)`.
     """
 
     def known(cases: sp.Piecewise) -> sp.Basic:
         failed: list[Relational] = []
         rebuilt = []
+        known_facts = []
         for value, test in cases.args:
             if isinstance(test, Boolean) and not isinstance(test, BooleanAtom):
                 test = _algebra(test)
@@ -1477,16 +1483,72 @@ def _cases_under_their_tests(expression: sp.Basic) -> sp.Basic:
                 if isinstance(asked, BooleanAtom) or pays(asked, test):
                     test = asked
             candidate = value
-            for fact in _facts(test) + failed:
+            facts = _facts(test) + failed
+            for fact in facts:
                 candidate = _with_fact(candidate, fact)
             rebuilt.append((candidate if pays(candidate, value) else value, test))
+            known_facts.append(facts)
             if test is not sp.true:
                 failed += _facts(sp.to_nnf(sp.Not(test)))
-        return sp.Piecewise(*rebuilt)
+        return sp.Piecewise(*_absorbed_cases(rebuilt, known_facts))
+
+    def multiplied(product: sp.Mul) -> sp.Basic:
+        pieces = [factor for factor in product.args if isinstance(factor, sp.Piecewise)]
+        if len(pieces) != 1:
+            return product
+        rest = sp.Mul(*(factor for factor in product.args if factor is not pieces[0]))
+        if rest.has(sp.Piecewise):
+            return product
+        pushed = [
+            (_cancelled_product(rest, value), test) for value, test in pieces[0].args
+        ]
+        candidate = known(sp.Piecewise(*pushed))
+        if isinstance(candidate, sp.Piecewise) and len(candidate.args) == len(pushed):
+            return product
+        return candidate
 
     if not expression.has(sp.Piecewise):
         return expression
+    expression = expression.replace(
+        lambda e: e.is_Mul and any(isinstance(a, sp.Piecewise) for a in e.args),
+        multiplied,
+    )
     return expression.replace(lambda e: isinstance(e, sp.Piecewise), known)
+
+
+def _absorbed_cases(
+    cases: list[tuple[sp.Basic, sp.Basic]], facts: list[list[Relational]]
+) -> list[tuple[sp.Basic, sp.Basic]]:
+    """`cases` without each case before the else case whose value is what the else case
+    is where that case applies: `IF(x = 1, 0, 1 - x^(n + 1))` is `1 - x^(n + 1)`.
+
+    `facts` are those of each case's test and of the failing tests before it (see
+    `_with_fact`). Cases are absorbed from the last one up, so the points of an absorbed
+    case all fall to the else case.
+    """
+    cases = list(cases)
+    while len(cases) > 1 and cases[-1][1] is sp.true:
+        value = cases[-2][0]
+        there = cases[-1][0]
+        for fact in facts[len(cases) - 2]:
+            there = _with_fact(there, fact)
+        try:
+            same = value == there or sp.expand(value - there) == 0
+        except Exception:
+            same = False
+        if not same:
+            break
+        del cases[-2]
+    return cases
+
+
+def _cancelled_product(factor: sp.Basic, value: sp.Basic) -> sp.Basic:
+    """`factor*value` with common factors cancelled, where that is shorter."""
+    product = factor * value
+    cancelled = attempt(product, sp.cancel)
+    if cancelled is None or sp.count_ops(cancelled) >= sp.count_ops(product):
+        return product
+    return cancelled
 
 
 def _facts(test: sp.Basic) -> list[Relational]:

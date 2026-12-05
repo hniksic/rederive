@@ -526,10 +526,10 @@ def test_a_radicand_over_one_denominator_is_taken_apart(text, expected):
         ("INT(IF(x < 0, -x, x), x)", "x*ABS(x)/2"),
         ("INT(IF(x < 0, -x, x), x, -1, 2)", "5/2"),
         ("INT(IF(1 <= t <= 2, COS(t), 0), t, 0, 3)", "SIN(2) - SIN(1)"),
+        # Below 0 both sines are of `u`, so the else case is the 0 of the first.
         (
             "INT(IF(1 <= t AND t <= 2, 1, 0)*COS(t), t, 0, u)",
-            "IF(u < 0, 0, SIN(-ABS(u - 2)/2 + u/2 + 1) - SIN(-ABS(u - 1)/2 + u/2 "
-            "+ 1/2))",
+            "SIN(-ABS(u - 2)/2 + u/2 + 1) - SIN(-ABS(u - 1)/2 + u/2 + 1/2)",
         ),
     ],
 )
