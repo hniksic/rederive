@@ -93,6 +93,12 @@ from rederive.engine.intervals import (
     never_negative,
     settled,
 )
+from rederive.engine.logarithms import (
+    numbers_joined,
+    root_of_rational,
+    small_power,
+    small_rational,
+)
 from rederive.engine.normal import normal_form, over_one_denominator
 from rederive.engine.ordering import ORDER_LIST, main_order
 from rederive.engine.printer import is_written, shadowing_built_ins
@@ -6947,14 +6953,14 @@ def _logs_combined(expression: sp.Basic) -> sp.Basic:
     which sympy keeps outside; a product of several logarithms is hidden whole. The sum
     rule is unaffected: `x*LN(2) + x*LN(3)` is `x*LN(6)`.
 
-    The rational must be small too, numerator and denominator at most `_LOG_POWER`,
-    and the power of a numeric argument it would build at most `_LOG_BITS` bits: a
+    The rational must be small too, numerator and denominator at most `LOG_POWER`,
+    and the power of a numeric argument it would build at most `LOG_BITS` bits: a
     coefficient like `12345678901/98765432109`, as an approximation leaves it, is not
     a power anyone writes, and sympy would spend minutes on its root.
 
     Logarithms of rationals with fractional coefficients are joined first, over the
     common denominator of the coefficients, so that the argument stays rational:
-    `LN(7)/2 - LN(5)/2` is `LN(7/5)/2`, not `LN(SQRT(35)/5)` (see `_numbers_joined`).
+    `LN(7)/2 - LN(5)/2` is `LN(7/5)/2`, not `LN(SQRT(35)/5)` (see `numbers_joined`).
 
     Each sum is combined on its own: the arguments of its logarithms and its terms
     without one are hidden too, so that `logcombine`, which works on the whole tree,
@@ -6969,7 +6975,7 @@ def _logs_combined(expression: sp.Basic) -> sp.Basic:
         node = node.func(*map(combined, node.args))
         if not node.is_Add:
             return node
-        terms, joined = _numbers_joined(sp.Add.make_args(node))
+        terms, joined = numbers_joined(sp.Add.make_args(node))
         if sum(1 for term in terms if _log_term(term)) < 2:
             return sp.Add(*terms, joined)
         hidden: dict[sp.Basic, sp.Dummy] = {}
@@ -6994,7 +7000,7 @@ def _logs_combined(expression: sp.Basic) -> sp.Basic:
             for factor in term.args:
                 if factor == log:
                     factors.append(logarithm(log))
-                elif _small_rational(factor) and _small_power(log.args[0], factor):
+                elif small_rational(factor) and small_power(log.args[0], factor):
                     factors.append(factor)
                 else:
                     factors.append(hide(factor))
@@ -7007,69 +7013,14 @@ def _logs_combined(expression: sp.Basic) -> sp.Basic:
     return combined(expression)
 
 
-def _numbers_joined(terms: Sequence[sp.Basic]) -> tuple[list[sp.Basic], sp.Basic]:
-    """The terms `k*LN(a)` for rational `k` and positive rational `a` joined into one
-    logarithm over the common denominator `q` of the coefficients, `LN(r)/q` with a
-    rational `r`: the other terms, and the joined one or 0.
-
-    `LN(3)/6 - LN(2)/3` is `LN(3/4)/6` and `LN(7)/2 + LN(2)` is `LN(28)/2`. Nothing is
-    joined unless there are two such terms and a fractional coefficient among them,
-    since whole coefficients are powers of the arguments, which the general rule
-    builds. Where `r` is a `q`th power the term is a plain logarithm and stays with
-    the others, for that rule to join.
-    """
-    numbers = {}
-    for term in terms:
-        coefficient, log = term.as_coeff_Mul()
-        argument = log.args[0] if isinstance(log, sp.log) else None
-        if argument is not None and argument.is_Rational and argument.is_positive:
-            numbers[term] = (coefficient, argument)
-    q = lcm(*(coefficient.q for coefficient, _ in numbers.values())) if numbers else 1
-    if len(numbers) < 2 or q == 1 or not all(
-        _small_rational(coefficient) and _small_power(argument, coefficient * q)
-        for coefficient, argument in numbers.values()
-    ):
-        return list(terms), sp.S.Zero
-    rest = [term for term in terms if term not in numbers]
-    value = sp.Mul(*(a ** (k * q) for k, a in numbers.values()))
-    base, exponent = sp.perfect_power(value) or (value, 1)
-    joined = sp.Rational(exponent, q) * sp.log(base)
-    if exponent % q == 0:
-        return [*rest, joined], sp.S.Zero
-    return rest, joined
-
-
 def _roots_out_of_logarithms(expression: sp.Basic) -> sp.Basic:
     """Each logarithm of a root of a rational number as a multiple of the logarithm of
     a rational: `LN(SQRT(210)/15)` is `LN(14/15)/2` and `LN(2*SQRT(7))` is `LN(28)/2`."""
     return expression.replace(
-        lambda e: isinstance(e, sp.log) and _root_of_rational(e.args[0]) is not None,
+        lambda e: isinstance(e, sp.log) and root_of_rational(e.args[0]) is not None,
         _extracted_power,
         simultaneous=False,
     )
-
-
-def _root_of_rational(argument: sp.Basic) -> tuple[sp.Rational, int] | None:
-    """`(r, q)` where `argument` is the `q`th root of the positive rational `r`, for the
-    least `q` above one, or None: a product of rational powers of positive rationals,
-    such as `6^(1/4)*7^(3/4)/7`, the fourth root of 6/7."""
-    if not argument.is_number or argument.is_Rational:
-        return None
-    factors = sp.Mul.make_args(argument)
-    if not all(
-        (factor.is_Rational and factor.is_positive)
-        or (factor.is_Pow and factor.exp.is_Rational and factor.base.is_Rational
-            and factor.base.is_positive)
-        for factor in factors
-    ):
-        return None
-    q = lcm(*(factor.exp.q for factor in factors if factor.is_Pow))
-    if q > _LOG_POWER or not all(
-        _small_power(base, exponent * q)
-        for base, exponent in (factor.as_base_exp() for factor in factors)
-    ):
-        return None
-    return sp.Mul(*(factor**q for factor in factors)), q
 
 
 def _log_arguments_factored(expression: sp.Basic) -> sp.Basic:
@@ -7144,9 +7095,9 @@ def _logs_collected(expression: sp.Basic) -> sp.Basic:
         (argument,) = rest.args
         if (
             coefficient.is_Rational
-            and _small_rational(coefficient)
+            and small_rational(coefficient)
             and (-1 < coefficient <= 1 or argument.is_nonnegative)
-            and _small_power(argument, coefficient)
+            and small_power(argument, coefficient)
         ):
             return sp.log(argument**coefficient)
         return term
@@ -7189,29 +7140,6 @@ def _log_term(term: sp.Basic) -> list[sp.log]:
     if term.is_Mul:
         return [factor for factor in term.args if isinstance(factor, sp.log)]
     return []
-
-
-# SymPy issue, still in 1.15.0rc3: `logcombine(12345678901/98765432109*log(13/20))`
-# exhausts memory, as `Integer._eval_power` takes the root of a rational for a long
-# exponent denominator.
-def _small_rational(number: sp.Basic) -> bool:
-    return bool(number.is_Rational) and max(abs(number.p), number.q) <= _LOG_POWER
-
-
-def _small_power(argument: sp.Basic, power: sp.Rational) -> bool:
-    """Whether `argument^power` is a number of at most `_LOG_BITS` bits, when the
-    argument is a rational."""
-    if not argument.is_Rational:
-        return True
-    bits = max(abs(argument.p), argument.q).bit_length()
-    return bits * abs(power.p) <= _LOG_BITS
-
-
-#: The largest numerator or denominator of a rational the logarithm's power rule takes.
-_LOG_POWER = 1000
-
-#: The largest power of a number, in bits, the logarithm's power rule builds.
-_LOG_BITS = 4096
 
 
 def _logarithmic_powers(expression: sp.Basic) -> sp.Basic:
@@ -7351,7 +7279,7 @@ def _extracted_power(expression: sp.Basic, whatever: bool = False) -> sp.Basic |
     if argument.is_Rational and argument.is_positive:
         power = sp.perfect_power(argument)
         return power[1] * sp.log(power[0]) if power else None
-    root = _root_of_rational(argument)
+    root = root_of_rational(argument)
     if root is not None:
         # A root of a rational: `LN(SQRT(210)/15)` is `LN(14/15)/2`.
         value, q = root

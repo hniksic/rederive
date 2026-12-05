@@ -49,6 +49,7 @@ from rederive.engine import budget
 from rederive.engine.approximation import GUARD, simplest_rational
 from rederive.engine.context import Branch, Context, DomainKind, Precision
 from rederive.engine.enclosure import bounds, proved_ceiling, proved_floor, proved_sign
+from rederive.engine.logarithms import logarithms_joined
 from rederive.engine.matrix_factoring import Samples, somewhere_nonzero, vanishes
 from rederive.engine.normal import normal_form
 from rederive.engine.ordering import main_order
@@ -63,6 +64,7 @@ from rederive.engine.to_sympy import (
     Modulo,
     PlusMinus,
     Vector,
+    arctangent,
 )
 
 __all__ = [
@@ -6413,7 +6415,19 @@ def _absolute(values):
 
 
 def _equated(variable: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic:
-    """`x = value`, with the value in normal form like every answer."""
+    """`x = value`, with the value in normal form like every answer, and, as Simplify
+    writes them, an arctangent that is a rational multiple of pi written as one and
+    logarithms of rationals joined: a root of `SIN(2*x) = COS(3*x)` is `pi/10`, not the
+    arctangent of a nest of radicals, and `LN(72/53)/10` isn't split into the
+    logarithms of primes."""
+    if value.has(sp.atan):
+        value = value.replace(sp.atan, arctangent)
+    if value.has(sp.log):
+        # Multiplied out, so that `-(3*LN(2) + 5*LN(3))/3` is `-LN(1944)/3`.
+        spread = sp.expand_mul(value)
+        joined = logarithms_joined(spread)
+        if joined != spread:
+            value = joined
     return _relation(sp.Eq, variable, normal_form(value, context.order))
 
 

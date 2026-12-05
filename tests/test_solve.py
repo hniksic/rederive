@@ -479,6 +479,31 @@ def test_a_periodic_equation_is_sampled_once_per_family():
     assert sol("COS(x) = 1/2") == ["x = -pi/3", "x = pi/3"]
 
 
+def test_a_root_at_a_rational_angle_is_written_as_that_angle():
+    """Sympy gives four of these as arctangents of nested radicals, such as
+    `ATAN(SQRT(2)*(SQRT(5) - 1)/(2*SQRT(SQRT(5) + 5)))`, which Simplify writes as the
+    `pi/10` it is."""
+    assert sol("SIN(2*x) = COS(3*x)") == [
+        "x = -7*pi/10",
+        "x = -pi/2",
+        "x = -3*pi/10",
+        "x = pi/10",
+        "x = pi/2",
+        "x = 9*pi/10",
+    ]
+    assert sol("COS(2*x) = SIN(3*x)") == [
+        "x = -7*pi/10",
+        "x = -3*pi/10",
+        "x = pi/10",
+        "x = pi/2",
+        "x = 9*pi/10",
+    ]
+    assert sol("TAN(x) = SQRT(6) - SQRT(3) + SQRT(2) - 2") == ["x = pi/24"]
+    assert simp("SOLVE([y = TAN(x), y = 2 - SQRT(3)], [x, y])") == (
+        "[x = pi/12 AND y = 2 - SQRT(3)]"
+    )
+
+
 def test_a_family_shared_by_two_others_adds_no_solution():
     """Sympy also lists where the two families of `COS(t) = c` meet, which are members
     of both."""
@@ -2495,6 +2520,20 @@ def test_a_vector_of_nonlinear_equations_answers_with_a_vector():
     assert elements(
         "SOLVE([x^2 - x*y - y - 113, y^2 - x*y + x = -41], [x, y])"
     ) == {"x = 15 AND y = 7", "x = -61/5 AND y = -16/5"}
+
+
+def test_logarithms_of_rationals_in_an_answer_are_one_logarithm():
+    """As Simplify writes them, and as Derive 6.10 answers `SOLVE(LN(243/64)/3 =
+    -3*LN(2) - c, c)` (DUG lin_frac.dfw). A system's answer is then that of its
+    equation alone (Calculus Concepts Using Derive, Lab 4.5 #7)."""
+    assert simp("SOLVE(LN(243/64)/3 = -3*LN(2) - c, c)") == "c = -LN(1944)/3"
+    assert simp("SOLVE(53*#e^(10*r) = 72, r)") == "r = LN(72/53)/10"
+    assert simp("SOLVE([a = 53, a*#e^(10*r) = 72], [a, r])") == (
+        "[a = 53 AND r = LN(72/53)/10]"
+    )
+    assert simp("SOLVE([a = 64, a*#e^(3*c) = 243], [a, c])") == (
+        "[a = 64 AND c = LN(243/64)/3]"
+    )
 
 
 def test_a_system_in_an_angle_has_a_solution_for_each_family():

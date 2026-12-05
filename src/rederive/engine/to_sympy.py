@@ -156,6 +156,7 @@ __all__ = [
     "Transposed",
     "Vector",
     "added",
+    "arctangent",
     "as_condition",
     "is_simple",
     "simple_constants",
@@ -3902,7 +3903,7 @@ def _atan(conv: Converter, args: list) -> sp.Basic:
         # `+-inf`, infinity of either sign, as a real division by zero gives it: its
         # angle is `pi/2` of that sign, not just some angle between.
         return conv.angle_out(PlusMinus(sp.pi / 2))
-    return conv.angle_out(_arctangent(value))
+    return conv.angle_out(arctangent(value))
 
 
 #: The largest denominator of `r` that `_angle_of_tangent` tries in `r*pi`.
@@ -4001,7 +4002,7 @@ class DegreesBase(sp.Function):
 _INVERSE_ANGLES = (sp.asin, sp.acos, sp.atan, sp.acot, sp.asec, sp.acsc, sp.atan2)
 
 
-def _arctangent(value: sp.Basic) -> sp.Basic:
+def arctangent(value: sp.Basic) -> sp.Basic:
     """`ATAN(z)` in radians, recognizing the tangent of a rational angle (see
     `_angle_of_tangent`)."""
     angle = sp.atan(value)
@@ -4053,7 +4054,7 @@ class Arctan(DegreesBase):
     def radians(cls, *args):
         if len(args) == 2:
             return sp.atan2(*args)
-        return _arctangent(*args)
+        return arctangent(*args)
 
 
 class Arccot(DegreesBase):
@@ -4066,7 +4067,7 @@ class Arccot(DegreesBase):
     def radians(cls, *args):
         if len(args) == 2:
             return sp.atan2(args[1], args[0])
-        return sp.pi / 2 - _arctangent(*args)
+        return sp.pi / 2 - arctangent(*args)
 
 
 class Dilog(sp.Function):
