@@ -2624,12 +2624,52 @@ def _summation(head: sp.Sum) -> sp.Basic:
         value = _reflected(head) or _geometric_series(head) or value
     value = _exponential_integral_series(head, value)
     value = _over_the_counts(head, value)
+    value = _standing_where_not_summed(head, value)
     if isinstance(value, Vector):
         # Each element of a vector sum is its own closed form: `SUM([k, k^2], k, 0, n)`
         # is a vector of the two factored formulas.
         entries = attempt(value, lambda v: v.func(*map(_factored, v.args)))
         return value if entries is None else entries
     return _factored(value)
+
+
+# SymPy limitation, still in 1.15.0rc3: `Sum((-1)**(k + 1)*x**k/k, (k, 1, oo))` is the
+# negation of a `Piecewise` whose cases are negated, the last a sum of other terms.
+def _standing_where_not_summed(head: sp.Sum, value: sp.Basic) -> sp.Basic:
+    """`value`, sympy's closed form of the sum `head`, with the sum as asked standing in
+    each case of a conditional that sympy left a sum in, and a condition on one real
+    variable written as the interval it describes.
+
+    Sympy sums `SUM((-1)^(k + 1)*x^k/k, k, 1, inf)` to the negation of a conditional
+    whose cases are `-LN(x + 1)` and the sum of the negated terms; taken into the
+    conditional, it is `IF(-1 < x <= 1, LN(x + 1), SUM((-1)^(k + 1)*x^k/k, k, 1, inf))`.
+    """
+    if not isinstance(value, (sp.Mul, sp.Piecewise)) or not value.has(sp.Piecewise):
+        return value
+    folded = attempt(value, sp.piecewise_fold)
+    if not isinstance(folded, sp.Piecewise):
+        return value
+    return sp.Piecewise(
+        *(
+            (head if case.has(sp.Sum) else case, _as_an_interval(condition))
+            for case, condition in folded.args
+        )
+    )
+
+
+def _as_an_interval(condition: sp.Basic) -> sp.Basic:
+    """A condition on one real variable as the interval it describes, where it is one:
+    `x /= -1 AND ABS(x) <= 1` is `-1 < x <= 1`. Otherwise the condition as it is."""
+    symbols = condition.free_symbols
+    if len(symbols) != 1 or isinstance(condition, Relational):
+        return condition
+    (symbol,) = symbols
+    if not symbol.is_extended_real:
+        return condition
+    where = attempt(condition, lambda c: c.as_set() & sp.S.Reals)
+    if not isinstance(where, sp.Interval):
+        return condition
+    return attempt(where, lambda w: w.as_relational(symbol)) or condition
 
 
 # SymPy limitation, still in 1.15.0rc3: `Sum((3/4)**k*exp(k*t), (k, 0, oo))` is left

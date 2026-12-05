@@ -1052,12 +1052,8 @@ DECIDED_BY_A_DECLARATION = [
     ("SUM(x^k, k, 0, inf)", "inf", "x :epsilon Real [2, inf)"),
     ("SUM(k*x^k, k, 0, inf)", "inf", "x :epsilon Real (1, inf)"),
     ("SUM(-x^k, k, 0, inf)", "-inf", "x :epsilon Real (1, inf)"),
-    # With alternating signs the sum has no limit to report.
-    (
-        "SUM((-x)^k, k, 0, inf)",
-        "SUM(x^k*(-1)^k, k, 0, inf)",
-        "x :epsilon Real (1, inf)",
-    ),
+    # With alternating signs the sum has no limit to report, and stands as asked.
+    ("SUM((-x)^k, k, 0, inf)", "SUM((-x)^k, k, 0, inf)", "x :epsilon Real (1, inf)"),
     # A declaration that doesn't decide the condition leaves it.
     (
         "SUM(x^k, k, 0, inf)",
@@ -1088,9 +1084,10 @@ def test_a_declaration_decides_the_conditional_an_answer_comes_with(
 
 def test_a_conditional_on_a_condition_already_asked_asks_it_once():
     # The else branch for `y*x^k` is the sum of `x^k`, whose own conditional has
-    # the same condition; it fails wherever the first does, so it isn't repeated.
+    # the same condition; it fails wherever the first does, so it isn't repeated, and
+    # the sum as asked stands there.
     assert simp("SUM(y*x^k, k, 0, inf)") == (
-        "y*IF(ABS(x) < 1, 1/(1 - x), SUM(x^k, k, 0, inf))"
+        "IF(ABS(x) < 1, y/(1 - x), SUM(x^k*y, k, 0, inf))"
     )
 
 

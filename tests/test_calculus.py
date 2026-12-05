@@ -358,6 +358,16 @@ INFINITE_SUMS = [
     ("SUM((-1)^(k+1)/(2*k-1), k, 1, inf)", "pi/4"),
     # `k^2 = k*(k - 1) + k`, and each part sums to `#e`.
     ("SUM(k^2/k!, k, 0, inf)", "2*#e"),
+    # The series of `LN(1 + x)`, in the plain condition of its interval and with the
+    # sum as asked where it diverges (Freese and Stegenga, ch. 9).
+    (
+        "SUM((-1)^(k+1)*x^k/k, k, 1, inf)",
+        "IF(-1 < x <= 1, LN(x + 1), SUM(x^k*(-1)^(k + 1)/k, k, 1, inf))",
+    ),
+    (
+        "SUM(x^k/k, k, 1, inf)",
+        "IF(-1 <= x < 1, -LN(1 - x), SUM(x^k/k, k, 1, inf))",
+    ),
     # Zeta where the series converges, the sum where it may not.
     ("SUM(1/k^p, k, 1, inf)", "IF(p > 1, ZETA(p), SUM(k^(-p), k, 1, inf))"),
     # A rational function with simple rational poles, by the digamma function; a pole
