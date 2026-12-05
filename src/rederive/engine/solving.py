@@ -4347,6 +4347,9 @@ def _nonlinear(
     A constant like `COT(161*pi/900)` is solved for as a parameter: `solve` would try
     to find the number field it lies in, and fail.
     """
+    circled = _on_circles(residuals, chosen, numeric)
+    if circled is not None:
+        return circled
     # SymPy behavior, as documented: solve with real symbols drops the roots it proves
     # non-real and returns those it can't decide: for `[x**5 + x + y, y - 1]` it drops the
     # roots of `x**2 + x + 1` but keeps the non-real ones of `x**3 - x**2 + 1`. Discussed
@@ -4397,6 +4400,262 @@ def _nonlinear(
             for part in remaining
         ],
     )
+
+
+#: The trigonometric functions of an angle in its cosine and sine.
+_IN_COSINE_AND_SINE: dict[type, Callable[[sp.Basic, sp.Basic], sp.Basic]] = {
+    sp.sin: lambda cosine, sine: sine,
+    sp.cos: lambda cosine, sine: cosine,
+    sp.tan: lambda cosine, sine: sine / cosine,
+    sp.cot: lambda cosine, sine: cosine / sine,
+    sp.sec: lambda cosine, sine: 1 / cosine,
+    sp.csc: lambda cosine, sine: 1 / sine,
+}
+
+
+# SymPy limitation, still in 1.15.0rc3: solve inverts a trigonometric function in a
+# system to its principal value only: `solve([y - sin(x), y - cos(x)], [x, y])` is `x =
+# pi/4` without `x = -3*pi/4`, and `[a*cos(b) - 1, a*sin(b) - 1]` loses `a = -sqrt(2)`.
+def _on_circles(
+    residuals: list[sp.Basic], chosen: tuple[sp.Symbol, ...], numeric: bool
+) -> tuple[list[dict[sp.Symbol, sp.Basic]], list[_Unwritten]] | None:
+    """A system in which some chosen variables occur only as angles, solved as the
+    rational system in their cosines and sines, with every solution of it; None where
+    that doesn't apply or the angles can't be written exactly.
+
+    A variable `t` qualifies when every function of it is a trigonometric function of
+    an integer multiple of `k*t` plus a constant, for a number `k`. The multiples are
+    expanded into powers of the cosine `c` and sine `s` of `k*t`, and `c^2 + s^2 = 1`
+    joins the system: each of its solutions has exactly one angle up to a multiple of
+    `2*pi`, the one whose `#e^(#i*k*t)` is `c + #i*s`. That angle in `(-pi, pi]` is the
+    solution's representative, as a periodic equation's family has one near the
+    origin; where the system doesn't change under adding `pi` to the angle, as in
+    `TAN(t)`, two solutions a half turn apart are one family, written in `(-pi/2,
+    pi/2]`. So `[a*COS(b) = 1, a*SIN(b) = 1]` is `a = SQRT(2), b = pi/4` and
+    `a = -SQRT(2), b = -3*pi/4`.
+    """
+    angles: dict[sp.Symbol, tuple[sp.Basic, sp.Dummy, sp.Dummy]] = {}
+    for variable in chosen:
+        calls = {
+            call
+            for residual in residuals
+            for call in residual.atoms(TrigonometricFunction)
+            if call.has(variable)
+        }
+        if not calls:
+            continue
+        step = _angle_step(calls, variable, chosen)
+        if step is None:
+            return None
+        angles[variable] = (step, sp.Dummy("c"), sp.Dummy("s"))
+    if not angles:
+        return None
+    angle = sp.Dummy("angle")
+    replaced: dict[sp.Basic, sp.Basic] = {}
+    for variable, (step, cosine, sine) in angles.items():
+        for call in {
+            call
+            for residual in residuals
+            for call in residual.atoms(TrigonometricFunction)
+            if call.has(variable)
+        }:
+            if type(call) not in _IN_COSINE_AND_SINE:
+                return None
+            argument = call.args[0].xreplace({variable: angle / step})
+            plain = {sp.cos(angle): cosine, sp.sin(angle): sine}
+            try:
+                written = _IN_COSINE_AND_SINE[type(call)](
+                    sp.expand_trig(sp.cos(argument)).xreplace(plain),
+                    sp.expand_trig(sp.sin(argument)).xreplace(plain),
+                )
+            except Exception:
+                return None
+            if written.has(angle):
+                return None
+            replaced[call] = written
+    written = [residual.xreplace(replaced) for residual in residuals]
+    unknowns = tuple(
+        part
+        for variable in chosen
+        for part in (angles[variable][1:] if variable in angles else (variable,))
+    )
+    # A function of the parameters is a constant to the system, solved for as a symbol.
+    # SymPy limitation, still in 1.15.0rc3: solve rewrites `cos(v)**2` into `cos(2*v)`
+    # and divides by `2*sin(v) + cos(v)`, which may be zero, in the solutions of
+    # `[3*t - c*cos(v), 3*s - c*sin(v), -t - 2*s - o, c**2 + o**2 - 1]`.
+    constants = {
+        call: sp.Dummy("constant")
+        for residual in written
+        for call in residual.atoms(sp.Function)
+        if call.free_symbols and not call.has(*unknowns)
+    }
+    back = {stand_in: call for call, stand_in in constants.items()}
+    written = [residual.xreplace(constants) for residual in written]
+    if any(
+        residual.has(*angles) or not residual.is_rational_function(*unknowns)
+        for residual in written
+    ):
+        return None
+    halved = {}
+    for variable, (_, cosine, sine) in angles.items():
+        turned = {cosine: -cosine, sine: -sine}
+        try:
+            halved[variable] = all(
+                sp.cancel(residual.xreplace(turned) - residual) == 0
+                for residual in written
+            )
+        except Exception:
+            return None
+    circles = [cosine**2 + sine**2 - 1 for _, cosine, sine in angles.values()]
+    found = _nonlinear([*written, *circles], unknowns, numeric)
+    if found is None or found[1]:
+        return None
+    stand_ins = {part for _, *parts in angles.values() for part in parts}
+    solutions: list[dict[sp.Symbol, sp.Basic]] = []
+    for mapping in found[0]:
+        if any(value.has(*stand_ins) for value in mapping.values()):
+            return None
+        mapping = {
+            key: _with_signs_bounded(value.xreplace(back))
+            for key, value in mapping.items()
+        }
+        solution = {
+            variable: value for variable, value in mapping.items() if variable in chosen
+        }
+        for variable, (step, cosine, sine) in angles.items():
+            if cosine not in mapping or sine not in mapping:
+                return None
+            turn = _angle(mapping[cosine], mapping[sine], halved[variable])
+            if turn is None:
+                return None
+            solution[variable] = turn / step
+        if solution not in solutions:
+            solutions.append(solution)
+    return solutions, []
+
+
+def _angle_step(
+    calls: set[sp.Basic], variable: sp.Symbol, chosen: tuple[sp.Symbol, ...]
+) -> sp.Basic | None:
+    """The number `k` of which the coefficient of `variable` in every argument of
+    `calls` is an integer multiple, the largest such; None where an argument isn't
+    linear in `variable` with a numeric coefficient, or holds another chosen variable.
+    """
+    slopes = []
+    for call in calls:
+        if len(call.args) != 1:
+            return None
+        (argument,) = call.args
+        slope = argument.diff(variable)
+        if not slope.is_number or slope == 0:
+            return None
+        if (argument - slope * variable).has(*chosen):
+            return None
+        slopes.append(slope)
+    first = slopes[0]
+    ratios = [slope / first for slope in slopes]
+    if not all(ratio.is_Rational for ratio in ratios):
+        return None
+    numerators = math.gcd(*(int(ratio.p) for ratio in ratios))
+    denominators = math.lcm(*(int(ratio.q) for ratio in ratios))
+    return first * sp.Rational(numerators, denominators)
+
+
+def _angle(cosine: sp.Basic, sine: sp.Basic, halved: bool) -> sp.Basic | None:
+    """The angle in `(-pi, pi]` with `cosine` and `sine`, or with `halved` the one in
+    `(-pi/2, pi/2]` a multiple of `pi` from it; None where the signs that place it
+    can't be told exactly.
+
+    With the cosine negative and the sine's sign unknown, the angle is written in
+    `(pi/2, 3*pi/2)`: a member of its family, if not the one nearest the origin.
+    """
+    if _imaginary(cosine) or _imaginary(sine):
+        # The angle whose `#e^(#i*t)` is `c + #i*s`, with its real part in `(-pi, pi]`.
+        return sp.expand_mul(-sp.I * sp.log(cosine + sp.I * sine))
+    across = _angle_sign(cosine)
+    if across is None:
+        return None
+    if across == 0:
+        if halved:
+            return sp.pi / 2
+        up = _angle_sign(sine)
+        return None if not up else up * sp.pi / 2
+    slope = sp.atan(sp.cancel(sine / cosine))
+    if across > 0 or halved:
+        return slope
+    return slope - sp.pi if _angle_sign(sine) == -1 else slope + sp.pi
+
+
+def _angle_sign(value: sp.Basic) -> int | None:
+    """The sign of a real `value`, told exactly, or None: of a number by an enclosure
+    or, for zero, its minimal polynomial; of anything else by sympy's assumptions, with
+    the signs of its sums that `_bounded_sums` tells."""
+    if value.free_symbols:
+        signed = _bounded_sums(value)
+        value = value.xreplace(
+            {part: sign * stand_in for part, (sign, stand_in) in signed.items()}
+        )
+        if value.is_zero:
+            return 0
+        if value.is_extended_positive:
+            return 1
+        if value.is_extended_negative:
+            return -1
+        return None
+    if value.has(sp.I):
+        return None
+    sign = _exact_sign(value)
+    if sign is not None:
+        return sign
+    try:
+        if sp.expand(value) == 0:
+            return 0
+        if value.is_algebraic and sp.minimal_polynomial(value).is_Symbol:
+            return 0
+    except Exception:
+        return None
+    return None
+
+
+def _with_signs_bounded(value: sp.Basic) -> sp.Basic:
+    """`value` with the powers of its sums whose sign `_bounded_sums` tells taken
+    apart as that sign allows: `SQRT(1/(COS(v)^2 + 9))` is `1/SQRT(COS(v)^2 + 9)`."""
+    signed = _bounded_sums(value)
+    if not signed:
+        return value
+    return value.xreplace(
+        {part: sign * stand_in for part, (sign, stand_in) in signed.items()}
+    ).xreplace({stand_in: sign * part for part, (sign, stand_in) in signed.items()})
+
+
+def _bounded_sums(value: sp.Basic) -> dict[sp.Basic, tuple[int, sp.Dummy]]:
+    """The sign, and a positive symbol, for each sum in `value` that is a polynomial
+    with rational coefficients in sines and cosines of real arguments, and whose bounds,
+    with each of those between -1 and 1, exclude zero: `COS(v)^2 + 4*COS(v)*SIN(v) + 9`
+    is at least 5. The bounds are rational, so the comparisons that find them are exact.
+    """
+    signed: dict[sp.Basic, tuple[int, sp.Dummy]] = {}
+    for part in value.atoms(sp.Add):
+        calls = part.atoms(sp.sin, sp.cos)
+        if not calls or not all(call.args[0].is_extended_real for call in calls):
+            continue
+        plain = {call: sp.Dummy() for call in calls}
+        try:
+            polynomial = sp.Poly(part.xreplace(plain), *plain.values())
+            if not polynomial.domain.is_QQ and not polynomial.domain.is_ZZ:
+                continue
+            bounded = polynomial.as_expr().xreplace(
+                {stand_in: sp.AccumBounds(-1, 1) for stand_in in plain.values()}
+            )
+        except Exception:
+            continue
+        if not isinstance(bounded, sp.AccumBounds):
+            continue
+        if bounded.min > 0:
+            signed[part] = (1, sp.Dummy(positive=True))
+        elif bounded.max < 0:
+            signed[part] = (-1, sp.Dummy(positive=True))
+    return signed
 
 
 #: The size, in operations, of a radical root of an eliminating polynomial of degree

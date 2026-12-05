@@ -2497,6 +2497,59 @@ def test_a_vector_of_nonlinear_equations_answers_with_a_vector():
     ) == {"x = 15 AND y = 7", "x = -61/5 AND y = -16/5"}
 
 
+def test_a_system_in_an_angle_has_a_solution_for_each_family():
+    """A solution of a system in the sines and cosines of a variable fixes the angle up
+    to a full turn, and is given with the angle in `(-pi, pi]`, as each family of a
+    periodic equation is given near the origin: `SIN(x) = COS(x)` is `-3*pi/4` and
+    `pi/4`, alone or in a system."""
+    assert elements("SOLVE([a*COS(b) = 1, a*SIN(b) = 1], [a, b])") == {
+        "a = SQRT(2) AND b = pi/4",
+        "a = -SQRT(2) AND b = -3*pi/4",
+    }
+    assert sol("[y = SIN(x), y = COS(x)]", ("x", "y")) == [
+        "x = -3*pi/4 AND y = -SQRT(2)/2",
+        "x = pi/4 AND y = SQRT(2)/2",
+    ]
+    assert sol("[2 - s = SIN(t), s - 1 = -COS(t)]", ("s", "t")) == [
+        "s = 2 AND t = pi",
+        "s = 1 AND t = pi/2",
+    ]
+    # Where two particles collide (Calculus Concepts Using Derive, 8.5 #12): at (0, 3)
+    # for s = t = 2 as well. The angle is `pi*t/2`, so t is in `(-2, 2]`.
+    text = "[16/3 - 8*s/3 = 2*SIN(pi*t/2), 4*s - 5 = -3*COS(pi*t/2)]"
+    assert sol(text, ("s", "t")) == ["s = 2 AND t = 2", "s = 5/4 AND t = 1"]
+    # A multiple of the angle is written in its sine and cosine.
+    assert elements("SOLVE([y = SIN(2*x), y = COS(x)], [x, y])") == {
+        "x = -pi/2 AND y = 0",
+        "x = pi/6 AND y = SQRT(3)/2",
+        "x = pi/2 AND y = 0",
+        "x = 5*pi/6 AND y = -SQRT(3)/2",
+    }
+    # A tangent repeats every half turn, so two solutions half a turn apart are one
+    # family, as `TAN(b) = 1/2` has one.
+    assert simp("SOLVE([a*TAN(b) = 1, a = 2], [a, b])") == "[a = 2 AND b = ATAN(1/2)]"
+    # A non-real sine has a non-real angle, as `SIN(x) = 2` has.
+    assert elements("SOLVE([y = SIN(x), y = 2], [x, y])") == {
+        "x = pi/2 - #i*LN(2 - SQRT(3)) AND y = 2",
+        "x = pi/2 - #i*LN(SQRT(3) + 2) AND y = 2",
+    }
+
+
+def test_a_system_in_an_angle_may_have_parameters():
+    """Derive 6.10 (DUG LagrangeMulti_3.dfw) gives these two, with `u` a turn below
+    the second as well. The cosine of `u` is positive in the first, which places it."""
+    text = (
+        "SOLVE([3*t = COS(u)*COS(v), 3*s = COS(u)*SIN(v), -t - 2*s = SIN(u)], [s, t, u])"
+    )
+    radicand = "-3*COS(v)^2 + 2*SIN(2*v) + 13"
+    assert elements(text) == {
+        f"s = SIN(v)/SQRT({radicand}) AND t = COS(v)/SQRT({radicand})"
+        " AND u = -ATAN((COS(v) + 2*SIN(v))/3)",
+        f"s = -SIN(v)/SQRT({radicand}) AND t = -COS(v)/SQRT({radicand})"
+        " AND u = pi - ATAN((COS(v) + 2*SIN(v))/3)",
+    }
+
+
 # -- SOLUTIONS ------------------------------------------------------------------
 
 
