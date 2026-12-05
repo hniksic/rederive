@@ -733,6 +733,21 @@ SYSTEMS = [
     ("x + y = 3 AND x - y = 1", ("x", "y"), ["x = 2 AND y = 1"]),
     # So is an equation between matrices, here between column vectors.
     ("[[1, 2], [3, 4]] . [[x], [y]] = [[1], [2]]", ("x", "y"), ["x = 0 AND y = 1/2"]),
+    # An element that is several equations adds each to the system.
+    ("[[x, y] = [1, 2], z = 3]", ("x", "y", "z"), ["x = 1 AND y = 2 AND z = 3"]),
+    ("[x = 1 AND y = 2, z = 3]", (), ["x = 1 AND y = 2 AND z = 3"]),
+    ("[x, y] = [1, 2] AND z = 3", ("x", "y", "z"), ["x = 1 AND y = 2 AND z = 3"]),
+    ("[[x = 1, y = 2], [z = 3]]", (), ["x = 1 AND y = 2 AND z = 3"]),
+    # The fixed vector of a Markov chain (ERIC ED355113, p. 12): `s . M = s` with `s :=
+    # [x, y, z]` is three equations, one of them dependent.
+    (
+        "[[x, y, z] . [[1/2, 3/10, 1/5], [3/10, 2/5, 3/10], [1/5, 2/5, 2/5]] = [x, y, z],"
+        " x + y + z = 1]",
+        (),
+        ["x = 24/71 AND y = 26/71 AND z = 21/71"],
+    ),
+    # Anything else beside an equation is no system.
+    ("[x = 1 OR y = 2, z = 3]", ("x", "y", "z"), ["[x = 1 OR y = 2, z = 3] = 0"]),
 ]
 
 
@@ -1095,6 +1110,26 @@ TOTAL = [
 def test_solving_never_raises(text, context):
     bounds = None if context is not APPROXIMATE else (parse("-10"), parse("10"))
     solve(parse(text), context, (), bounds)
+
+
+DISJUNCTIONS = [
+    # What `SOLVE` gives is solved again into one entry per solution, in the order of an
+    # equation's.
+    ("SOLVE(8*x^3 - 9*x^2 = 0, x)", (), ["x = 0", "x = 9/8"]),
+    ("x = 1 OR x^2 = 4", (), ["x = -2", "x = 1", "x = 2"]),
+    ("x = 1 OR x > 3", (), ["x > 3", "x = 1"]),
+    ("(x = 1 AND y = 2) OR (x = 3 AND y = 4)", (), ["x = 1 AND y = 2", "x = 3 AND y = 4"]),
+    # A solution under conditions is a solution under them each.
+    ("(x = -2 OR x = 2) AND a = b", ("x",), ["x = -2 AND a = b", "x = 2 AND a = b"]),
+    # One that holds is every value; one that fails, none.
+    ("x^2 = 4 OR 1 < 2", ("x",), ["x = @1"]),
+    ("SOLVE(x^2 + 1 = 0, x, Real)", ("x",), []),
+]
+
+
+@pytest.mark.parametrize(("text", "variables", "expected"), DISJUNCTIONS, ids=str)
+def test_a_disjunction_is_solved_disjunct_by_disjunct(text, variables, expected):
+    assert sol(text, variables) == expected
 
 
 def test_a_variable_the_expression_does_not_hold_is_solved_by_a_condition_on_the_rest():
@@ -2303,6 +2338,9 @@ LINEAR = [
     ("SOLVE(5*x + 4*y = 60 AND x + 2*y = 18, [x, y])", "x = 8 AND y = 5"),
     ("SOLVE(4*x + y = 8 AND 8*x + 13*y = 48, [x, y])", "x = 14/11 AND y = 32/11"),
     ("SOLVE(0.3*x + 0.25*y = 10 AND 0.4*x + 0.5*y = 16, [x, y])", "x = 20 AND y = 16"),
+    # An equation between vectors in a conjunction is the equations of its elements.
+    ("SOLVE([x, y] = [1, 2] AND z = 3, [x, y, z])", "x = 1 AND y = 2 AND z = 3"),
+    ("SOLVE([[x, y] = [1, 2], z = 3], [x, y, z])", "[x = 1 AND y = 2 AND z = 3]"),
     (
         "SOLVE(a*x + b*y + (a + b) = 0 AND c*x + d*y + (c + d) = 0, [x, y])",
         "x = -1 AND y = -1",

@@ -810,7 +810,11 @@ def test_a_system_is_counted_before_anything_is_computed(session):
     session.author("[[1, 2], [3, 4]]")
     # soLve reads a bare expression `u` in a vector as `u = 0`.
     session.author("[a - 1, b - 2, a*b = 2]")
-    assert [session.equations(f"#{n}") for n in (1, 2, 3, 4)] == [2, 0, 0, 3]
+    # An element written as several equations counts each.
+    session.author("[[x, y] = [1, 2], z = 3]")
+    session.author("[x = 1 AND y = 2, [z = 3]]")
+    session.author("[x = 1 OR y = 2, z = 3]")
+    assert [session.equations(f"#{n}") for n in range(1, 8)] == [2, 0, 0, 3, 3, 3, 0]
 
 
 # -- approX -------------------------------------------------------------------

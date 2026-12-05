@@ -42,6 +42,7 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
+from sympy.logic.boolalg import Boolean, BooleanAtom
 from sympy.simplify.fu import TR1, TR2
 
 from rederive.engine import budget
@@ -310,24 +311,72 @@ def equations_of(expression: sp.Basic) -> tuple[Relational, ...] | None:
     A system is a vector of relations or expressions, an expression meaning `u = 0`, as
     in `EXACT_EIGENVECTOR` in VECTOR.MTH. A matrix is a system of all its elements, so an
     equation between matrices, such as `[[1, 2], [3, 4]] . [[x], [y]] = [[5], [6]]` with
-    column vectors, is the system of the equations between their elements. A vector
-    mixing vectors and other elements, or containing truth values, isn't a system.
+    column vectors, is the system of the equations between their elements. An element
+    that stands for several relations adds each of them: a vector of relations, a
+    conjunction, or an equation between vectors of one length, so that `[[x, y] = [1,
+    2], z = 3]` and `[x = 1 AND y = 2, z = 3]` are the system `[x = 1, y = 2, z = 3]`. A
+    vector holding anything else beside other elements, or truth values, isn't a system.
     """
     elements = _elements(expression)
     if elements and all(isinstance(e, Vector) for e in elements):
         elements = [leaf for e in elements for leaf in _elements(e)]
-    if not elements or not all(_equatable(e) for e in elements):
+    if not elements:
         return None
-    return tuple(
-        e if isinstance(e, Relational) else _relation(sp.Eq, e, sp.Integer(0))
-        for e in elements
+    equations: list[Relational] = []
+    for element in elements:
+        if _equatable(element):
+            equations.append(
+                element
+                if isinstance(element, Relational)
+                else _relation(sp.Eq, element, sp.Integer(0))
+            )
+            continue
+        relations = _relations_in(element)
+        if relations is None:
+            return None
+        equations.extend(relations)
+    return tuple(equations)
+
+
+def _relations_in(element: sp.Basic) -> list[Relational] | None:
+    """The relations an element of a system holds, as `equations_of` reads them, or None
+    if it is not a relation, a vector or conjunction of them, or an equation between
+    vectors of one length."""
+    if isinstance(element, (Vector, sp.And)):
+        parts: Iterable[sp.Basic] = element.args
+    elif _between_vectors(element):
+        if len(element.lhs.args) != len(element.rhs.args):
+            return None
+        parts = [
+            _relation(sp.Eq, one, other)
+            for one, other in zip(element.lhs.args, element.rhs.args, strict=True)
+        ]
+    elif isinstance(element, Relational):
+        return [element]
+    else:
+        return None
+    found: list[Relational] = []
+    for part in parts:
+        relations = _relations_in(part)
+        if relations is None:
+            return None
+        found.extend(relations)
+    return found or None
+
+
+def _between_vectors(element: sp.Basic) -> bool:
+    """Whether `element` is an equation between two vectors."""
+    return (
+        isinstance(element, sp.Equality)
+        and isinstance(element.lhs, Vector)
+        and isinstance(element.rhs, Vector)
     )
 
 
 def _equatable(element: sp.Basic) -> bool:
     """Whether a vector element can be one equation of a system."""
     if isinstance(element, Relational):
-        return True
+        return not _between_vectors(element)
     return isinstance(element, sp.Expr) and not isinstance(element, Vector)
 
 
@@ -354,6 +403,24 @@ def _solutions(
     constants: _Constants,
     real: bool,
 ) -> tuple[sp.Basic, ...]:
+    if isinstance(expression, sp.And) and any(
+        isinstance(operand, sp.Or) for operand in expression.args
+    ):
+        # A solution under conditions, `(x = -2 OR x = 2) AND a = b`, is the
+        # disjunction of the conjunctions it distributes to.
+        expression = sp.to_dnf(expression)
+    if isinstance(expression, sp.Or):
+        return _disjunction(
+            expression, context, variables, bounds, divisors, constants, real
+        )
+    if isinstance(expression, BooleanAtom):
+        return _truth_value(expression, context, variables, bounds, constants)
+    if isinstance(expression, Boolean) and not isinstance(
+        expression, (Relational, sp.And, sp.Symbol)
+    ):
+        # Any other statement, as an implication, has no residual to set to zero: it
+        # stays as it is.
+        return (expression,)
     equations = equations_of(expression)
     if equations is None and isinstance(expression, sp.And):
         equations = equations_of(Vector(*expression.args))
@@ -364,6 +431,63 @@ def _solutions(
     if equations is not None:
         return _system(equations, context, variables, constants, real, bounds)
     return _scalar(expression, context, variables, bounds, divisors, constants, real)
+
+
+def _truth_value(
+    value: BooleanAtom,
+    context: Context,
+    variables: tuple[str, ...],
+    bounds: tuple[sp.Basic, sp.Basic] | None,
+    constants: _Constants,
+) -> tuple[sp.Basic, ...]:
+    """A relation decided `true` or `false`, solved: false has no solutions, and true
+    every value of the variable, in the bounds where they are given. With no variable
+    to solve for, the value is the answer."""
+    chosen = _chosen(value, context, variables, 1)
+    if not chosen:
+        return (value,)
+    if value is sp.false:
+        return ()
+    if bounds is not None and bounds != (-sp.oo, sp.oo):
+        return _everything_within(chosen[0], bounds, context, constants)
+    return (_equated(chosen[0], constants.fresh(), context),)
+
+
+def _disjunction(
+    expression: sp.Or,
+    context: Context,
+    variables: tuple[str, ...],
+    bounds: tuple[sp.Basic, sp.Basic] | None,
+    divisors: tuple[sp.Basic, ...],
+    constants: _Constants,
+    real: bool,
+) -> tuple[sp.Basic, ...]:
+    """A disjunction solved as the solutions of each disjunct, as `SOLVE` writes them:
+    `x = 9/8 OR x = 0` is the entries `x = 0` and `x = 9/8`. Each disjunct is solved
+    for the same variables, chosen for the whole as for the largest of them, and the
+    values of a single variable are listed in the order of an equation's."""
+    disjuncts = sp.Or.make_args(expression)
+    if not variables:
+        count = max(
+            len(sp.And.make_args(disjunct)) if isinstance(disjunct, sp.And) else 1
+            for disjunct in disjuncts
+        )
+        chosen = solution_variables(expression, context, count)
+        variables = tuple(variable.name for variable in chosen)
+    entries: list[sp.Basic] = []
+    for disjunct in disjuncts:
+        for entry in _solutions(
+            disjunct, context, variables, bounds, divisors, constants, real
+        ):
+            if entry not in entries:
+                entries.append(entry)
+    sides = {entry.lhs for entry in entries if isinstance(entry, sp.Equality)}
+    if len(sides) == 1 and all(isinstance(entry, sp.Equality) for entry in entries):
+        (variable,) = sides
+        if isinstance(variable, sp.Symbol):
+            values = _ordered(entry.rhs for entry in entries)
+            return tuple(_equated(variable, value, context) for value in values)
+    return tuple(entries)
 
 
 def _in_parts(

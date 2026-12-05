@@ -175,17 +175,62 @@ def equations_in(node: Node) -> int:
 
     The UI needs this before prompting: a system of E equations in more than E variables
     asks for variables E times, a scalar equation at most once. Like `decomposes` it is
-    syntactic: a system is a vector of relations or expressions as written.
+    syntactic: a system is a vector of relations or expressions as written. An element
+    written as several relations counts each, as `equations_of` reads it: a vector or
+    conjunction of relations, or an equation between vectors, so `[[x, y] = [1, 2], z =
+    3]` is three equations. An equation whose sides are vectors only once computed, as
+    `s . M = s` may be, counts as one.
     """
     if node.kind is not Kind.VECTOR or not node.children:
         return 0
-    if any(child.kind in _NO_EQUATION for child in node.children):
+    count = 0
+    for child in node.children:
+        if child.kind in _NO_EQUATION or _between_vectors(child):
+            relations = _relations_written(child)
+            if not relations:
+                return 0
+            count += relations
+        else:
+            count += 1
+    return count
+
+
+def _relations_written(node: Node) -> int:
+    """How many relations an element of a system is written as, or zero if it is no
+    relation, vector or conjunction of them, or equation between vectors of one
+    length."""
+    if node.kind in (Kind.VECTOR, Kind.AND):
+        parts = [_relations_written(child) for child in node.children]
+        return 0 if not parts or 0 in parts else sum(parts)
+    if _between_vectors(node):
+        return _paired(*node.children)
+    return 1 if node.kind is Kind.REL else 0
+
+
+def _paired(left: Node, right: Node) -> int:
+    """How many equations the vectors `left` and `right` equated element by element are,
+    or zero if their lengths differ."""
+    if len(left.children) != len(right.children) or not left.children:
         return 0
-    return len(node.children)
+    counts = [
+        _paired(one, other) if one.kind is other.kind is Kind.VECTOR else 1
+        for one, other in zip(left.children, right.children, strict=True)
+    ]
+    return 0 if 0 in counts else sum(counts)
 
 
-#: Vector element kinds that can't be an equation of a system. Any other element is a
-#: relation, or an expression `u` read as `u = 0` by `equations_of`.
+def _between_vectors(node: Node) -> bool:
+    """Whether `node` is written as an equation between two vectors."""
+    return (
+        node.kind is Kind.REL
+        and node.value == "="
+        and all(child.kind is Kind.VECTOR for child in node.children)
+    )
+
+
+#: Vector element kinds that can't be one equation of a system; a vector or conjunction
+#: may be several (see `_relations_written`). Any other element is a relation, or an
+#: expression `u` read as `u = 0` by `equations_of`.
 _NO_EQUATION = frozenset(
     {
         Kind.VECTOR,
