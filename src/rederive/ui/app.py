@@ -70,7 +70,7 @@ handler.
 Two things use the band for something other than a menu. Yes/no questions (Quit, and
 the Clear commands that discard expressions) leave the menu up without a highlight,
 with `confirm` holding the action for Y. A demo takes over the band, showing the comment
-for each step, and any key runs the next step.
+for each step, and any key runs the next step; End runs the rest without waiting.
 
 Multi-question commands keep their partial answers in a state object, since each prompt
 is gone when the next appears, and since the questions asked depend on the answers, the
@@ -515,7 +515,7 @@ UNSET = "{count} setting{s} could not be read"
 STATE_FILE = "rederive.ini"
 #: Shown between demo steps. Esc is mentioned because a demo is the only thing that
 #: keeps the screen on its own, and users should know how to leave it early.
-PRESS_ANY_KEY = "Press any key to continue, ESC to stop"
+PRESS_ANY_KEY = "Press any key to continue, END to run to the end, ESC to stop"
 
 #: Shown while downloading one of Derive's demos. It uses the file name rather than
 #: the menu word, since that's what the demo is called afterwards.
@@ -576,8 +576,9 @@ class Demonstration:
 
     A DMO file is a math file whose comments form the script: each expression is
     authored and simplified, with its preceding comment shown on the menu band, and
-    the demo waits for a key between steps. Esc pauses it; `at` lets naming the same
-    file again resume rather than restart it.
+    the demo waits for a key between steps. End runs the remaining steps without
+    waiting, stopping at the last one. Esc pauses it; `at` lets naming the same file
+    again resume rather than restart it.
 
     A plot gallery (`plotting`) is the same, except each step is plotted.
     """
@@ -590,6 +591,8 @@ class Demonstration:
     plotting: bool = False
     #: The input mode the next step is read in, as the steps so far left it.
     input_mode: InputMode = InputMode.WORD
+    #: Whether End was pressed, so that steps run without waiting until the last.
+    running: bool = False
 
     @property
     def done(self) -> bool:
@@ -1985,11 +1988,13 @@ class RederiveApp(App[None]):
             event.prevent_default()
             self._answer_confirm(bool(event.character) and event.character.lower() == "y")
         elif self.mode == MODE_DEMO:
-            # Any key steps the demo; Esc pauses it.
+            # Any key steps the demo; End runs it to the end, and Esc pauses it.
             event.stop()
             event.prevent_default()
             if event.key == "escape":
                 self._suspend_demo()
+            elif event.key == "end":
+                self._run_demo()
             else:
                 self._demo_step()
         elif self.mode in PROMPT_MODES and event.key == "escape":
@@ -4516,6 +4521,9 @@ class RederiveApp(App[None]):
                 self._refuse_file(CANNOT_READ)
                 return
             self.demo = Demonstration(path, steps, plotting=plotting)
+        # A resumed demo waits between steps again, even if End was pressed before it
+        # was paused.
+        self.demo.running = False
         # A demo simplifies each step anyway, so ignore Ctrl-Enter.
         self.simplifying = None
         self._hide_prompt()
@@ -4572,17 +4580,34 @@ class RederiveApp(App[None]):
         drawing = await self._classified(request, None)
         return await self._plot(replace(drawing, demonstrating=True))
 
+    def _run_demo(self) -> None:
+        """Run the remaining steps without waiting between them.
+
+        The demo stops at the last step as usual, so its result, and a gallery's last
+        picture, are shown until the next key ends the demo. Esc aborts the step being
+        computed, pausing the demo there.
+        """
+        assert self.demo is not None
+        self.demo.running = True
+        self._demo_step()
+
     def _demo_ready(self, outcome: Outcome) -> None:
         """Show the step's result and wait for a key.
 
         A refused step (unparsable or unplottable) is skipped. Any other error,
-        notably an abort, pauses the demo at that point.
+        notably an abort, pauses the demo at that point. After End, the next step runs
+        at once unless this was the last.
         """
         if isinstance(outcome.error, (DeriveSyntaxError, PlotError, Unplottable)):
             self._demo_step()
             return
         if outcome.error is not None:
             self._end_demo(_reported(outcome))
+            return
+        demo = self.demo
+        assert demo is not None
+        if demo.running and not demo.done:
+            self._demo_step()
             return
         self.mode = MODE_DEMO
         self.message = PRESS_ANY_KEY

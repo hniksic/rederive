@@ -3610,7 +3610,9 @@ async def test_a_gallery_draws_one_step_at_a_time(app, gallery):
         # The caption replaces the menu band and waits there.
         assert band(app) == [" A spike:"]
         # The message line is a demonstration's, not the Plot command's.
-        assert message(app) == "Press any key to continue, ESC to stop"
+        assert message(app) == (
+            "Press any key to continue, END to run to the end, ESC to stop"
+        )
         request = app.plots.sent[0]
         assert request.label == "#1"
         assert request.kind is PlotKind.CURVE

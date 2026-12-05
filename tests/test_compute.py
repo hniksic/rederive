@@ -334,7 +334,7 @@ async def test_a_demonstration_waits_on_the_step_it_dispatched(app, runner, demo
         assert app.mode == MODE_COMPUTE
         assert entries(app) == ["2 + 3"]
         runner.release()
-        waiting = "Press any key to continue, ESC to stop"
+        waiting = "Press any key to continue, END to run to the end, ESC to stop"
         assert await settle(pilot, lambda: message(app) == waiting)
         assert entries(app) == ["2 + 3", "5"]
 
@@ -355,7 +355,7 @@ async def test_an_abort_ends_the_demonstration_where_it_stands(app, runner, demo
         await pilot.press("enter")
         assert await settle(pilot, runner.running.is_set)
         runner.release()
-        waiting = "Press any key to continue, ESC to stop"
+        waiting = "Press any key to continue, END to run to the end, ESC to stop"
         assert await settle(pilot, lambda: message(app) == waiting)
         assert entries(app) == ["2 + 3", "(x + 1)^2", "(x + 1)^2"]
 
@@ -370,7 +370,7 @@ async def test_a_demonstration_chosen_mid_computation_aborts_it_first(
         await author(pilot, "1+1")
         await simplify(pilot, runner)
         app.demonstrate(demo.name)
-        waiting = "Press any key to continue, ESC to stop"
+        waiting = "Press any key to continue, END to run to the end, ESC to stop"
         assert await settle(pilot, lambda: entries(app) == ["1 + 1", "2 + 3"])
         assert await settle(pilot, runner.running.is_set)
         assert app.mode == MODE_COMPUTE

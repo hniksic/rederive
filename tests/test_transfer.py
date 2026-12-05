@@ -1601,7 +1601,9 @@ async def test_a_demonstration_authors_and_simplifies_a_step_at_a_time(app, demo
         await pilot.press(*demo.name, "enter")
         # The comment replaces the menu band and waits for a key.
         assert band(app) == [" adds two numbers"]
-        assert message(app) == "Press any key to continue, ESC to stop"
+        assert message(app) == (
+            "Press any key to continue, END to run to the end, ESC to stop"
+        )
         assert entries(app) == ["2 + 3", "5"]
         await pilot.press("space")
         assert band(app) == [" and a symbolic one"]
@@ -1610,6 +1612,25 @@ async def test_a_demonstration_authors_and_simplifies_a_step_at_a_time(app, demo
         await pilot.press("space")
         assert band(app)[0].startswith(" COMMAND:")
         assert message(app) == "Enter option"
+
+
+async def test_end_runs_a_demonstration_to_its_last_step(app, tmp_path):
+    path = tmp_path / "three.dmo"
+    path.write_text("; one\n1 + 1\n\n; two\n2 + 2\n\n; bad\n2 +\n\n; three\n3 + 3\n")
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "o", *path.name, "enter")
+        assert band(app) == [" one"]
+        await pilot.press("end")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        # The unparsable step is skipped, and the last waits for a key as usual.
+        assert entries(app) == ["1 + 1", "2", "2 + 2", "4", "3 + 3", "6"]
+        assert band(app) == [" three"]
+        assert message(app) == (
+            "Press any key to continue, END to run to the end, ESC to stop"
+        )
+        await pilot.press("space")
+        assert band(app)[0].startswith(" COMMAND:")
 
 
 async def test_a_modifier_alone_does_not_step_a_demonstration(app, demo):
