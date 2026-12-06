@@ -7,8 +7,8 @@ expectation.
 Almost every value was checked against the original; the rest are quoted from the 3.14
 manual and the 6.1 help. Where the engine deliberately differs, its answer is recorded
 and the case says why; nothing is weakened to make a test pass. The deliberate
-differences are: the order of solutions, which representatives of a periodic family are
-shown, and the last digit of a rounded root.
+differences are: the order of the soLve command's solutions, and the last digit of a
+rounded root.
 """
 
 from __future__ import annotations
@@ -242,18 +242,76 @@ def test_an_abs_of_a_parameter_is_a_nonnegative_constant():
 
 
 #: A power of a positive base is solved as a power of `#e`. Each root of the quadratic
-#: in `b^x` gives a family of complex solutions, represented by the member nearest the
-#: origin.
+#: in `b^x` gives a family of complex solutions, of which three members are listed, as
+#: Derive 6.10 lists them for `2^x = 3`: the principal one and those a turn of
+#: `2*pi*#i` in the exponent either side of it.
 EXPONENTIALS = [
-    ("3^(2*x) - 4*3^x + 3 = 0", ["x = 0", "x = 1"]),
-    ("2^(2*x) - 5*2^x + 4 = 0", ["x = 0", "x = 2"]),
-    ("9^x - 10*3^x + 9 = 0", ["x = 0", "x = 2"]),
-    ("#e^(2*x) - 3*#e^x + 2 = 0", ["x = 0", "x = LN(2)"]),
+    (
+        "3^(2*x) - 4*3^x + 3 = 0",
+        [
+            "x = 0",
+            "x = 1",
+            "x = 1 + 2*#i*pi/LN(3)",
+            "x = 1 - 2*#i*pi/LN(3)",
+            "x = 2*#i*pi/LN(3)",
+            "x = -2*#i*pi/LN(3)",
+        ],
+    ),
+    (
+        "2^(2*x) - 5*2^x + 4 = 0",
+        [
+            "x = 0",
+            "x = 2",
+            "x = 2 + 2*#i*pi/LN(2)",
+            "x = 2 - 2*#i*pi/LN(2)",
+            "x = 2*#i*pi/LN(2)",
+            "x = -2*#i*pi/LN(2)",
+        ],
+    ),
+    (
+        "#e^(2*x) - 3*#e^x + 2 = 0",
+        [
+            "x = 0",
+            "x = LN(2)",
+            "x = LN(2) + 2*#i*pi",
+            "x = LN(2) - 2*#i*pi",
+            "x = 2*#i*pi",
+            "x = -2*#i*pi",
+        ],
+    ),
     # `2^x = -2` holds where `x*LN(2)` is `LN(2) + pi*#i`.
-    ("4^x - 2^(x + 1) - 8 = 0", ["x = 2", "x = 1 + #i*pi/LN(2)"]),
-    ("#e^(2*x) - 2*#e^x - 8 = 0", ["x = LN(4)", "x = LN(2) + #i*pi"]),
-    ("(1/2)^x = 4", ["x = -2"]),
+    (
+        "4^x - 2^(x + 1) - 8 = 0",
+        [
+            "x = 2",
+            "x = 1 + #i*pi/LN(2)",
+            "x = 2 + 2*#i*pi/LN(2)",
+            "x = 1 - #i*pi/LN(2)",
+            "x = 2 - 2*#i*pi/LN(2)",
+            "x = 1 + 3*#i*pi/LN(2)",
+        ],
+    ),
+    (
+        "#e^(2*x) - 2*#e^x - 8 = 0",
+        [
+            "x = LN(4)",
+            "x = LN(2) + #i*pi",
+            "x = LN(4) + 2*#i*pi",
+            "x = LN(2) - #i*pi",
+            "x = LN(4) - 2*#i*pi",
+            "x = LN(2) + 3*#i*pi",
+        ],
+    ),
+    ("(1/2)^x = 4", ["x = -2", "x = -2 + 2*#i*pi/LN(2)", "x = -2 - 2*#i*pi/LN(2)"]),
 ]
+
+
+def test_an_equation_in_powers_of_a_number_has_its_real_solutions_on_the_real_line():
+    """The members of the families of `9^x - 10*3^x + 9 = 0` on the real line are 0 and
+    2, the only solutions in real bounds and over the reals."""
+    assert sol("9^x - 10*3^x + 9 = 0")[:2] == ["x = 0", "x = 2"]
+    assert simp("SOLVE(9^x - 10*3^x + 9 = 0, x, -10, 10)") == "x = 2 OR x = 0"
+    assert simp("SOLVE(9^x - 10*3^x + 9 = 0, x, Real)") == "x = 2 OR x = 0"
 
 
 @pytest.mark.parametrize(("text", "expected"), EXPONENTIALS, ids=str)
@@ -271,9 +329,11 @@ def test_a_polynomial_in_a_function_of_the_variable_is_solved_through_its_roots(
     """`SIN(x)^2 + 1` is zero where `SIN(x)` is `#i` or `-#i`; the factors of the
     product are solved each on its own."""
     answers = sol("(x + 1)*(SIN(x)^2 + 1)^2*COS(3*x)^3 = 0")
-    assert answers[:3] == ["x = -1", "x = -pi/6", "x = pi/6"]
+    assert answers[:4] == ["x = -1", "x = -pi/6", "x = pi/6", "x = pi/2"]
     assert "x = #i*LN(SQRT(2) + 1)" in answers
-    assert len(answers) == 7
+    # Three members of each family: of `COS(3*x) = 0`, and of `SIN(x) = #i` and
+    # `SIN(x) = -#i`.
+    assert len(answers) == 10
 
 
 EQUAL_ARCS = [
@@ -303,12 +363,22 @@ def test_a_solution_is_written_in_its_plainer_spelling():
 
 
 def test_a_logarithm_comes_back_whole():
-    """Derive 4.11: `[y=LN(x)]`. Sympy writes the solution as `LN(ABS(x)) +
-    #i*PHASE(x)`, the same for nonzero `x`, which then defeats integration."""
-    assert sol("#e^y = x", ("y",)) == ["y = LN(x)"]
-    assert simplify(parse("SOLVE(#e^y = x, y)"), EXACT).text == "y = LN(x)"
-    # The modulus is the same for `-x`, whose phase sympy takes.
-    assert simplify(parse("SOLVE(x + #e^(-y) = 0, y)"), EXACT).text == "y = -LN(-x)"
+    """Derive 4.11: `[y=LN(x)]`, which Derive 6.10 lists with the members a turn of
+    `2*pi*#i` either side, as for `#e^a = 2`. Sympy writes the solution as `LN(ABS(x))
+    + #i*PHASE(x)`, the same for nonzero `x`, which then defeats integration."""
+    assert sol("#e^y = x", ("y",)) == [
+        "y = LN(x)",
+        "y = LN(x) + 2*#i*pi",
+        "y = LN(x) - 2*#i*pi",
+    ]
+    assert simplify(parse("SOLVE(#e^y = x, y)"), EXACT).text == (
+        "y = LN(x) - 2*#i*pi OR y = LN(x) + 2*#i*pi OR y = LN(x)"
+    )
+    # The equation is solved as written, through `#e^(-y) = -x`, its members in
+    # Derive 6.10's order.
+    assert simplify(parse("SOLVE(x + #e^(-y) = 0, y)"), EXACT).text == (
+        "y = -LN(-x) - 2*#i*pi OR y = -LN(-x) + 2*#i*pi OR y = -LN(-x)"
+    )
 
 
 def test_a_variable_alone_is_the_equation_that_it_is_zero():
@@ -464,19 +534,155 @@ def test_a_binomial_is_solved_as_one_real_root_times_the_roots_of_unity():
 # -- periodic equations -------------------------------------------------------
 #
 # Neither Derive nor this engine can write `x = 2*pi*n`, so a periodic equation gets a
-# finite sample near the origin. Derive's output is redundant (`COS(x) = 1/2` gives
-# `pi/3`, `-pi/3` and `5*pi/3`, the last two in one family); here each family appears
-# once.
+# finite sample near the origin: three members of the solutions of each equation in a
+# SIN, COS, TAN or exponential, as Derive 6.10 lists them (observed 2026-12-05 and
+# 2026-12-06).
 
 
-def test_a_periodic_equation_is_sampled_once_per_family():
-    # Derive prints `pi/6`, `5*pi/6` and `-7*pi/6`, the third being the second shifted
-    # by a period.
-    assert sol("SIN(x) = 1/2") == ["x = pi/6", "x = 5*pi/6"]
-    # Derive prints `0`, `pi` and `-pi`.
-    assert sol("SIN(x) = 0") == ["x = 0", "x = pi"]
-    # Derive prints `pi/3`, `-pi/3` and `5*pi/3`.
-    assert sol("COS(x) = 1/2") == ["x = -pi/3", "x = pi/3"]
+def test_a_periodic_equation_is_sampled_as_derive_samples_it():
+    assert sol("SIN(x) = 1/2") == ["x = -7*pi/6", "x = pi/6", "x = 5*pi/6"]
+    assert sol("SIN(x) = 0") == ["x = -pi", "x = 0", "x = pi"]
+    assert sol("COS(x) = 1/2") == ["x = -pi/3", "x = pi/3", "x = 5*pi/3"]
+
+
+#: Derive 6.10's answers (observed 2026-12-05 and 2026-12-06), but for writing `#i*pi`
+#: where Derive writes `pi*#i`. SOLVE writes the members by size, larger first, the
+#: negative first on a tie: the reverse of the order of SOLUTIONS.
+PERIODIC_MEMBERS = [
+    ("SOLVE(SIN(x) = 0, x)", "x = -pi OR x = pi OR x = 0"),
+    ("SOLVE(SIN(x) = 1/2, x)", "x = -7*pi/6 OR x = 5*pi/6 OR x = pi/6"),
+    ("SOLVE(SIN(x) = -1/2, x)", "x = 7*pi/6 OR x = -5*pi/6 OR x = -pi/6"),
+    ("SOLVE(SIN(x) = 1, x)", "x = 5*pi/2 OR x = -3*pi/2 OR x = pi/2"),
+    ("SOLVE(SIN(x) = -1, x)", "x = -5*pi/2 OR x = 3*pi/2 OR x = -pi/2"),
+    ("SOLVE(SIN(x) = SQRT(2)/2, x)", "x = -5*pi/4 OR x = 3*pi/4 OR x = pi/4"),
+    ("SOLVE(SIN(2*x) = 1, x)", "x = 5*pi/4 OR x = -3*pi/4 OR x = pi/4"),
+    ("SOLVE(SIN(x) = a, x)", "x = -ASIN(a) - pi OR x = pi - ASIN(a) OR x = ASIN(a)"),
+    (
+        "SOLVE(SIN(x) = 2, x)",
+        "x = -3*pi/2 + #i*LN(SQRT(3) + 2) OR x = pi/2 - #i*LN(SQRT(3) + 2)"
+        " OR x = pi/2 + #i*LN(SQRT(3) + 2)",
+    ),
+    ("SOLVE(COS(x) = 0, x)", "x = 3*pi/2 OR x = -pi/2 OR x = pi/2"),
+    ("SOLVE(COS(x) = 1/2, x)", "x = 5*pi/3 OR x = -pi/3 OR x = pi/3"),
+    ("SOLVE(COS(x) = 1, x)", "x = -2*pi OR x = 2*pi OR x = 0"),
+    ("SOLVE(COS(x) = -1, x)", "x = -3*pi OR x = -pi OR x = pi"),
+    ("SOLVE(COS(x) = a, x)", "x = ACOS(a) OR x = ASIN(a) + 3*pi/2 OR x = -ACOS(a)"),
+    ("SOLVE(COS(2*x) = 0, x)", "x = 3*pi/4 OR x = -pi/4 OR x = pi/4"),
+    ("SOLVE(TAN(x) = 1, x)", "x = 5*pi/4 OR x = -3*pi/4 OR x = pi/4"),
+    ("SOLVE(TAN(x) = 0, x)", "x = -pi OR x = pi OR x = 0"),
+    ("SOLVE(TAN(x) = a, x)", "x = ATAN(a) - pi OR x = ATAN(a) + pi OR x = ATAN(a)"),
+    ("SOLVE(#e^a = 2, a)", "a = LN(2) - 2*#i*pi OR a = LN(2) + 2*#i*pi OR a = LN(2)"),
+    ("SOLVE(#e^x = -1, x)", "x = 3*#i*pi OR x = -#i*pi OR x = #i*pi"),
+    # The members of the shifted angle, ordered as that angle's are.
+    ("SOLVE(SIN(x - 1) = 1/2, x)", "x = 1 - 7*pi/6 OR x = 5*pi/6 + 1 OR x = pi/6 + 1"),
+    # A polynomial in SIN: the members of each of its roots.
+    (
+        "SOLVE(SIN(x)^2 = 1/4, x)",
+        "x = -7*pi/6 OR x = 7*pi/6 OR x = -5*pi/6 OR x = 5*pi/6 OR x = -pi/6"
+        " OR x = pi/6",
+    ),
+    # Derive writes the members of the factors one after the other, `x = 3*pi/2 OR x =
+    # -pi/2 OR x = pi/2 OR x = -pi OR x = pi OR x = 0`; here they are by size.
+    (
+        "SOLVE(SIN(x)*COS(x) = 0, x)",
+        "x = 3*pi/2 OR x = -pi OR x = pi OR x = -pi/2 OR x = pi/2 OR x = 0",
+    ),
+    # Solved as `TAN(x) = 1`.
+    ("SOLVE(SIN(x) = COS(x), x)", "x = 5*pi/4 OR x = -3*pi/4 OR x = pi/4"),
+    (
+        "SOLVE(2^x = 3, x)",
+        "x = LN(3)/LN(2) - 2*#i*pi/LN(2) OR x = LN(3)/LN(2) + 2*#i*pi/LN(2)"
+        " OR x = LN(3)/LN(2)",
+    ),
+    ("SOLUTIONS(SIN(x) = 1/2, x)", "[pi/6, 5*pi/6, -7*pi/6]"),
+    # The rule on other values and functions.
+    ("SOLUTIONS(TAN(x) = 1/3, x)", "[ATAN(1/3), pi + ATAN(1/3), ATAN(1/3) - pi]"),
+    ("SOLVE(SEC(x) = 2, x)", "x = 5*pi/3 OR x = -pi/3 OR x = pi/3"),
+    ("SOLVE(SIN(3*x) = 0, x)", "x = -pi/3 OR x = pi/3 OR x = 0"),
+    ("SOLVE(TAN(x) = #i, x)", "false"),
+    ("SOLVE(COT(x) = 1, x)", "x = 5*pi/4 OR x = -3*pi/4 OR x = pi/4"),
+    ("SOLVE(#e^y = x, y)", "y = LN(x) - 2*#i*pi OR y = LN(x) + 2*#i*pi OR y = LN(x)"),
+    # A turn up in the variable is a turn down in the exponent.
+    (
+        "SOLVE(x + #e^(-y) = 0, y)",
+        "y = -LN(-x) - 2*#i*pi OR y = -LN(-x) + 2*#i*pi OR y = -LN(-x)",
+    ),
+    (
+        "SOLVE(#e^(-x) = 2, x)",
+        "x = -LN(2) - 2*#i*pi OR x = -LN(2) + 2*#i*pi OR x = -LN(2)",
+    ),
+    # A sine and a cosine of one angle beside a constant are one sine.
+    ("SOLVE(SIN(x) + COS(x) = 1, x)", "x = -3*pi/2 OR x = pi/2 OR x = 0"),
+    ("SOLVE(SIN(x) - COS(x) = 1, x)", "x = -pi OR x = pi OR x = pi/2"),
+    ("SOLVE(SIN(2*x) + COS(2*x) = 1, x)", "x = -3*pi/4 OR x = pi/4 OR x = 0"),
+    (
+        "SOLVE(3*SIN(x) + 4*COS(x) = 5, x)",
+        "x = 5*pi/2 - ATAN(4/3) OR x = -ATAN(4/3) - 3*pi/2 OR x = pi/2 - ATAN(4/3)",
+    ),
+    # A coefficient that is a parameter divides the members.
+    ("SOLVE(SIN(k*x) = 1/2, x)", "x = -7*pi/(6*k) OR x = 5*pi/(6*k) OR x = pi/(6*k)"),
+    ("SOLVE(TAN(k*x) = 1, x)", "x = 5*pi/(4*k) OR x = -3*pi/(4*k) OR x = pi/(4*k)"),
+    ("SOLVE(SIN(x/k) = 1/2, x)", "x = -7*pi*k/6 OR x = 5*pi*k/6 OR x = pi*k/6"),
+    # Members where the divisor vanishes are left out, and `inf` is no value.
+    ("SOLVE(SIN(x)/x = 0, x)", "x = -pi OR x = pi"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), PERIODIC_MEMBERS, ids=str)
+def test_a_periodic_equation_has_derive_s_three_members(text, expected):
+    assert simp(text) == expected
+
+
+#: Derive 6.10's answers (observed 2026-12-06), but for writing `#i*pi` where Derive
+#: writes `pi*#i`.
+PERIODIC_SYSTEMS = [
+    (
+        "SOLVE([y = SIN(x), y = COS(x)], [x, y])",
+        "[x = pi/4 AND y = SQRT(2)/2, x = -3*pi/4 AND y = -SQRT(2)/2,"
+        " x = 5*pi/4 AND y = -SQRT(2)/2]",
+    ),
+    (
+        "SOLVE([TAN(x) = 1, y = x], [x, y])",
+        "[x = pi/4 AND y = pi/4, x = -3*pi/4 AND y = -3*pi/4,"
+        " x = 5*pi/4 AND y = 5*pi/4]",
+    ),
+    (
+        "SOLVE([SIN(x)^2 = 1/4, y = 1], [x, y])",
+        "[x = pi/6 AND y = 1, x = -pi/6 AND y = 1, x = 5*pi/6 AND y = 1,"
+        " x = -5*pi/6 AND y = 1, x = 7*pi/6 AND y = 1, x = -7*pi/6 AND y = 1]",
+    ),
+    (
+        "SOLVE([SIN(x) = 1/2, y = x], [x, y])",
+        "[x = pi/6 AND y = pi/6, x = 5*pi/6 AND y = 5*pi/6,"
+        " x = -7*pi/6 AND y = -7*pi/6]",
+    ),
+    (
+        "SOLVE([COS(x) = 0, y = 1], [x, y])",
+        "[x = pi/2 AND y = 1, x = -pi/2 AND y = 1, x = 3*pi/2 AND y = 1]",
+    ),
+    (
+        "SOLVE([#e^x = 2, y = x], [x, y])",
+        "[x = LN(2) AND y = LN(2), x = LN(2) + 2*#i*pi AND y = LN(2) + 2*#i*pi,"
+        " x = LN(2) - 2*#i*pi AND y = LN(2) - 2*#i*pi]",
+    ),
+    # Derive leaves this unsolved; here each member of one equation's families is paired
+    # with each of the other's.
+    (
+        "SOLVE([SIN(x) = 0, COS(y) = 1], [x, y])",
+        "[x = 0 AND y = 0, x = 0 AND y = 2*pi, x = 0 AND y = -2*pi, x = pi AND y = 0,"
+        " x = pi AND y = 2*pi, x = pi AND y = -2*pi, x = -pi AND y = 0,"
+        " x = -pi AND y = 2*pi, x = -pi AND y = -2*pi]",
+    ),
+    (
+        "SOLUTIONS([COS(x) = 1/2, y = 2*x], [x, y])",
+        "[[pi/3, 2*pi/3], [-pi/3, -2*pi/3], [5*pi/3, 10*pi/3]]",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), PERIODIC_SYSTEMS, ids=str)
+def test_a_periodic_system_has_three_members_of_each_family(text, expected):
+    assert simp(text) == expected
 
 
 def test_a_root_at_a_rational_angle_is_written_as_that_angle():
@@ -498,9 +704,14 @@ def test_a_root_at_a_rational_angle_is_written_as_that_angle():
         "x = pi/2",
         "x = 9*pi/10",
     ]
-    assert sol("TAN(x) = SQRT(6) - SQRT(3) + SQRT(2) - 2") == ["x = pi/24"]
+    assert sol("TAN(x) = SQRT(6) - SQRT(3) + SQRT(2) - 2") == [
+        "x = -23*pi/24",
+        "x = pi/24",
+        "x = 25*pi/24",
+    ]
     assert simp("SOLVE([y = TAN(x), y = 2 - SQRT(3)], [x, y])") == (
-        "[x = pi/12 AND y = 2 - SQRT(3)]"
+        "[x = pi/12 AND y = 2 - SQRT(3), x = -11*pi/12 AND y = 2 - SQRT(3),"
+        " x = 13*pi/12 AND y = 2 - SQRT(3)]"
     )
 
 
@@ -509,7 +720,8 @@ def test_a_family_shared_by_two_others_adds_no_solution():
     of both."""
     text = "SOLUTIONS(x = (a^2 - r^2)*COS(t)/(2*(a*COS(t) - r)), t)"
     assert simp(text) == (
-        "[ACOS(2*r*x/(2*a*x - a^2 + r^2)), -ACOS(2*r*x/(2*a*x - a^2 + r^2))]"
+        "[-ACOS(2*r*x/(2*a*x - a^2 + r^2)), ASIN(2*r*x/(2*a*x - a^2 + r^2)) + 3*pi/2,"
+        " ACOS(2*r*x/(2*a*x - a^2 + r^2))]"
     )
 
 
@@ -530,9 +742,19 @@ def test_a_solution_not_known_to_be_inside_the_bounds_is_kept_under_that_conditi
 
 
 def test_a_solution_angle_is_shown_in_whatever_unit_the_angle_setting_says():
-    assert sol("SIN(x) = 1/2", context=DEGREES) == ["x = 30 DEG", "x = 150 DEG"]
-    assert sol("SIN(x) = a", context=DEGREES) == ["x = pi - ASIN(a)", "x = ASIN(a)"]
-    assert simp("SOLVE(TAN(a) = 1, a, Real)", DEGREES) == "a = 45 DEG"
+    assert sol("SIN(x) = 1/2", context=DEGREES) == [
+        "x = -210 DEG",
+        "x = 30 DEG",
+        "x = 150 DEG",
+    ]
+    assert sol("SIN(x) = a", context=DEGREES) == [
+        "x = ASIN(a)",
+        "x = pi - ASIN(a)",
+        "x = -ASIN(a) - pi",
+    ]
+    assert simp("SOLVE(TAN(a) = 1, a, Real)", DEGREES) == (
+        "a = 225 DEG OR a = -135 DEG OR a = 45 DEG"
+    )
 
 
 # -- identities ---------------------------------------------------------------
@@ -760,7 +982,11 @@ EXCLUSIONS = [
     ("(1 - 2*m/r)*r/r = 0", "r", ["r = 2*m"]),
     # The divisor vanishes on a family of its own, which excludes no member of the
     # solution families.
-    ("4/(3*(COS(t) - 1)) + 4 = 0", "t", ["t = -ACOS(2/3)", "t = ACOS(2/3)"]),
+    (
+        "4/(3*(COS(t) - 1)) + 4 = 0",
+        "t",
+        ["t = -ACOS(2/3)", "t = ACOS(2/3)", "t = 3*pi/2 + ASIN(2/3)"],
+    ),
 ]
 
 
@@ -1512,7 +1738,7 @@ def test_the_sides_of_a_factored_answer_are_the_solutions_and_the_conditions():
 
 def test_conditioned_angles_are_shown_in_the_angle_unit():
     assert simp("SOLVE(SIN(x) = 1/2 AND a = b, x)", DEGREES) == (
-        "(x = 150 DEG OR x = 30 DEG) AND a = b"
+        "(x = -210 DEG OR x = 150 DEG OR x = 30 DEG) AND a = b"
     )
 
 
@@ -2364,11 +2590,11 @@ BOUNDED_FAMILIES = [
     ),
     (
         "SOLVE(COS(x) = 1/2, x, -7, 7)",
-        "x = 5*pi/3 OR x = -5*pi/3 OR x = pi/3 OR x = -pi/3",
+        "x = -5*pi/3 OR x = 5*pi/3 OR x = -pi/3 OR x = pi/3",
     ),
     ("SOLVE((x - 5)*SIN(x) = 0, x, 0, 7)", "x = 2*pi OR x = pi OR x = 5 OR x = 0"),
     # The members where the equation is undefined are left out.
-    ("SOLVE(SIN(x)/x = 0, x, -4, 4)", "x = pi OR x = -pi"),
+    ("SOLVE(SIN(x)/x = 0, x, -4, 4)", "x = -pi OR x = pi"),
     # A family with an imaginary step has one real member at most, and one with an
     # imaginary offset none.
     ("SOLVE(EXP(x) = 1, x, -1, 1)", "x = 0"),
@@ -2385,7 +2611,7 @@ BOUNDED_FAMILIES = [
     ("SOLVE(SIN(x) = a, x, 0, 10)", "SIN(x) - a = 0"),
     ("SOLUTIONS(SIN(x) = a, x, 0, 10)", "[]"),
     # Infinite bounds bound nothing, so the family is sampled as without them.
-    ("SOLVE(SIN(x) = 0, x, -inf, inf)", "x = pi OR x = 0"),
+    ("SOLVE(SIN(x) = 0, x, -inf, inf)", "x = -pi OR x = pi OR x = 0"),
     ("SOLVE(SIN(x) > 0, x, 0, 10)", "0 < x < pi OR 2*pi < x < 3*pi"),
     ("SOLVE(SIN(x) >= 0, x, -1, 7)", "0 <= x <= pi OR 2*pi <= x <= 7"),
     ("SOLVE(COS(x) >= 0, x, 0, 10)", "0 <= x <= pi/2 OR 3*pi/2 <= x <= 5*pi/2"),
@@ -2505,7 +2731,7 @@ def test_bounds_list_the_members_of_a_family_in_every_precision_mode(context):
         "x = 9.424777960 OR x = 6.283185307 OR x = 3.141592653 OR x = 0"
     )
     assert simp("SOLVE(SIN(x)/x = 0, x, -4, 4)", context) == (
-        "x = 3.141592653 OR x = -3.141592653"
+        "x = -3.141592653 OR x = 3.141592653"
     )
     # Too many members to list are no reason to search for one of them.
     assert simp("SOLVE(SIN(x) = 0, x, 0, 1000)", context) == "SIN(x) = 0"
@@ -2694,51 +2920,80 @@ def test_logarithms_of_rationals_in_an_answer_are_one_logarithm():
     -3*LN(2) - c, c)` (DUG lin_frac.dfw). A system's answer is then that of its
     equation alone (Calculus Concepts Using Derive, Lab 4.5 #7)."""
     assert simp("SOLVE(LN(243/64)/3 = -3*LN(2) - c, c)") == "c = -LN(1944)/3"
-    assert simp("SOLVE(53*#e^(10*r) = 72, r)") == "r = LN(72/53)/10"
-    assert simp("SOLVE([a = 53, a*#e^(10*r) = 72], [a, r])") == (
-        "[a = 53 AND r = LN(72/53)/10]"
+    assert simp("SOLVE(53*#e^(10*r) = 72, r)") == (
+        "r = LN(72/53)/10 - #i*pi/5 OR r = LN(72/53)/10 + #i*pi/5 OR r = LN(72/53)/10"
     )
-    assert simp("SOLVE([a = 64, a*#e^(3*c) = 243], [a, c])") == (
+    assert simp("SOLVE([a = 53, a*#e^(10*r) = 72], [a, r])") == (
+        "[a = 53 AND r = LN(72/53)/10, a = 53 AND r = LN(72/53)/10 + #i*pi/5,"
+        " a = 53 AND r = LN(72/53)/10 - #i*pi/5]"
+    )
+    assert simp("SOLVE([a = 64, a*#e^(3*c) = 243], [a, c], Real)") == (
         "[a = 64 AND c = LN(243/64)/3]"
     )
 
 
-def test_a_system_in_an_angle_has_a_solution_for_each_family():
+def test_a_system_in_an_angle_has_the_members_of_each_family():
     """A solution of a system in the sines and cosines of a variable fixes the angle up
-    to a full turn, and is given with the angle in `(-pi, pi]`, as each family of a
-    periodic equation is given near the origin: `SIN(x) = COS(x)` is `-3*pi/4` and
-    `pi/4`, alone or in a system."""
+    to a full turn. Two solutions half a turn apart are a family of a TAN, and give its
+    three members, as Derive 6.10 gives `SOLVE([y = SIN(x), y = COS(x)], [x, y])`
+    (observed 2026-12-06); the values of the other variables are those of the solution
+    a member is a whole number of turns from."""
     assert elements("SOLVE([a*COS(b) = 1, a*SIN(b) = 1], [a, b])") == {
         "a = SQRT(2) AND b = pi/4",
         "a = -SQRT(2) AND b = -3*pi/4",
+        "a = -SQRT(2) AND b = 5*pi/4",
     }
-    assert sol("[y = SIN(x), y = COS(x)]", ("x", "y")) == [
-        "x = -3*pi/4 AND y = -SQRT(2)/2",
-        "x = pi/4 AND y = SQRT(2)/2",
-    ]
+    assert simp("SOLVE([y = SIN(x), y = COS(x)], [x, y])") == (
+        "[x = pi/4 AND y = SQRT(2)/2, x = -3*pi/4 AND y = -SQRT(2)/2,"
+        " x = 5*pi/4 AND y = -SQRT(2)/2]"
+    )
+    # A solution with a sine of zero alone has the members of a COS, one with a cosine
+    # of zero those of a SIN.
     assert sol("[2 - s = SIN(t), s - 1 = -COS(t)]", ("s", "t")) == [
         "s = 2 AND t = pi",
+        "s = 2 AND t = -pi",
+        "s = 2 AND t = -3*pi",
         "s = 1 AND t = pi/2",
+        "s = 1 AND t = -3*pi/2",
+        "s = 1 AND t = 5*pi/2",
     ]
     # Where two particles collide (Calculus Concepts Using Derive, 8.5 #12): at (0, 3)
-    # for s = t = 2 as well. The angle is `pi*t/2`, so t is in `(-2, 2]`.
+    # for s = t = 2 as well. The angle is `pi*t/2`.
     text = "[16/3 - 8*s/3 = 2*SIN(pi*t/2), 4*s - 5 = -3*COS(pi*t/2)]"
-    assert sol(text, ("s", "t")) == ["s = 2 AND t = 2", "s = 5/4 AND t = 1"]
-    # A multiple of the angle is written in its sine and cosine.
+    assert sol(text, ("s", "t"))[0::3] == ["s = 2 AND t = 2", "s = 5/4 AND t = 1"]
+    # A multiple of the angle is written in its sine and cosine. Solutions at `t` and
+    # `pi - t` are a family of a SIN.
     assert elements("SOLVE([y = SIN(2*x), y = COS(x)], [x, y])") == {
         "x = -pi/2 AND y = 0",
         "x = pi/6 AND y = SQRT(3)/2",
         "x = pi/2 AND y = 0",
+        "x = 3*pi/2 AND y = 0",
         "x = 5*pi/6 AND y = -SQRT(3)/2",
+        "x = -7*pi/6 AND y = -SQRT(3)/2",
     }
     # A tangent repeats every half turn, so two solutions half a turn apart are one
     # family, as `TAN(b) = 1/2` has one.
-    assert simp("SOLVE([a*TAN(b) = 1, a = 2], [a, b])") == "[a = 2 AND b = ATAN(1/2)]"
-    # A non-real sine has a non-real angle, as `SIN(x) = 2` has.
-    assert elements("SOLVE([y = SIN(x), y = 2], [x, y])") == {
-        "x = pi/2 - #i*LN(2 - SQRT(3)) AND y = 2",
-        "x = pi/2 - #i*LN(SQRT(3) + 2) AND y = 2",
-    }
+    assert simp("SOLVE([a*TAN(b) = 1, a = 2], [a, b])") == (
+        "[a = 2 AND b = ATAN(1/2), a = 2 AND b = pi + ATAN(1/2),"
+        " a = 2 AND b = ATAN(1/2) - pi]"
+    )
+    # A non-real sine has the non-real angles `SIN(x) = 2` has, as in Derive 6.10, each
+    # in the solution with its cosine.
+    assert simp("SOLVE([y = SIN(x), y = 2], [x, y])") == (
+        "[x = pi/2 + #i*LN(SQRT(3) + 2) AND y = 2,"
+        " x = pi/2 - #i*LN(SQRT(3) + 2) AND y = 2,"
+        " x = -3*pi/2 + #i*LN(SQRT(3) + 2) AND y = 2]"
+    )
+    assert simp("SOLVE([z = COS(x), SIN(x) = 2], [x, z])") == (
+        "[x = pi/2 + #i*LN(SQRT(3) + 2) AND z = -SQRT(3)*#i,"
+        " x = pi/2 - #i*LN(SQRT(3) + 2) AND z = SQRT(3)*#i,"
+        " x = -3*pi/2 + #i*LN(SQRT(3) + 2) AND z = -SQRT(3)*#i]"
+    )
+    assert simp("SOLVE([z = SIN(x), COS(x) = 2], [x, z])") == (
+        "[x = 2*pi - #i*LN(SQRT(3) + 2) AND z = -SQRT(3)*#i,"
+        " x = #i*LN(SQRT(3) + 2) AND z = SQRT(3)*#i,"
+        " x = -#i*LN(SQRT(3) + 2) AND z = -SQRT(3)*#i]"
+    )
 
 
 def test_a_system_in_an_angle_may_have_parameters():

@@ -155,6 +155,7 @@ __all__ = [
     "Transposed",
     "Vector",
     "added",
+    "arcs_off_the_line",
     "arctangent",
     "as_condition",
     "is_simple",
@@ -4053,6 +4054,39 @@ def arctangent(value: sp.Basic) -> sp.Basic:
         if known is not None:
             return known
     return angle
+
+
+def arcs_off_the_line(expression: sp.Basic) -> sp.Basic:
+    """Write the arcsine or arccosine of a real number beyond [-1, 1] in rectangular
+    form.
+
+    The values are complex, so like `ACOSH(1/2)` (`#i*pi/3`) and `ATANH(2)`
+    (`LN(3)/2 - #i*pi/2`), `ASIN(2)` becomes `pi/2 - #i*LN(SQRT(3) + 2)`. Principal
+    values follow `-#i*LN(#i*z + SQRT(1 - z^2))` and `pi/2 - ASIN(z)`.
+    """
+    return expression.replace(_is_arc_off_the_line, _arc_rectangle, simultaneous=False)
+
+
+def _is_arc_off_the_line(expression: sp.Basic) -> bool:
+    if not isinstance(expression, (sp.asin, sp.acos)):
+        return False
+    argument = expression.args[0]
+    return bool(
+        argument.is_number
+        and argument.is_extended_real
+        and (sp.Abs(argument) - 1).is_positive
+    )
+
+
+def _arc_rectangle(expression: sp.asin | sp.acos) -> sp.Basic:
+    argument = expression.args[0]
+    size = sp.Abs(argument)
+    logarithm = sp.log(size + sp.sqrt(size**2 - 1))
+    if isinstance(expression, sp.asin):
+        return sp.sign(argument) * (sp.pi / 2 - sp.I * logarithm)
+    if argument.is_positive:
+        return sp.I * logarithm
+    return sp.pi - sp.I * logarithm
 
 
 class Arcsin(DegreesBase):

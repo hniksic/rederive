@@ -129,6 +129,7 @@ from rederive.engine.to_sympy import (
     Subscript,
     Truth,
     ambiguous_products,
+    arcs_off_the_line,
     Vector,
     as_condition,
     authored_conditionals,
@@ -8784,39 +8785,6 @@ def _imaginary_phase(expression: sp.Basic) -> sp.Basic | None:
     return sp.pi * sp.sign(real) / 2
 
 
-def _arcs_off_the_line(expression: sp.Basic) -> sp.Basic:
-    """Write the arcsine or arccosine of a real number beyond [-1, 1] in rectangular
-    form.
-
-    The values are complex, so like `ACOSH(1/2)` (`#i*pi/3`) and `ATANH(2)`
-    (`LN(3)/2 - #i*pi/2`), `ASIN(2)` becomes `pi/2 - #i*LN(SQRT(3) + 2)`. Principal
-    values follow `-#i*LN(#i*z + SQRT(1 - z^2))` and `pi/2 - ASIN(z)`.
-    """
-    return expression.replace(_is_arc_off_the_line, _arc_rectangle, simultaneous=False)
-
-
-def _is_arc_off_the_line(expression: sp.Basic) -> bool:
-    if not isinstance(expression, (sp.asin, sp.acos)):
-        return False
-    argument = expression.args[0]
-    return bool(
-        argument.is_number
-        and argument.is_extended_real
-        and (sp.Abs(argument) - 1).is_positive
-    )
-
-
-def _arc_rectangle(expression: sp.asin | sp.acos) -> sp.Basic:
-    argument = expression.args[0]
-    size = sp.Abs(argument)
-    logarithm = sp.log(size + sp.sqrt(size**2 - 1))
-    if isinstance(expression, sp.asin):
-        return sp.sign(argument) * (sp.pi / 2 - sp.I * logarithm)
-    if argument.is_positive:
-        return sp.I * logarithm
-    return sp.pi - sp.I * logarithm
-
-
 def _complex_constants(expression: sp.Basic) -> sp.Basic:
     """Write numeric powers with complex exponents as their principal values.
 
@@ -9562,7 +9530,7 @@ def _powers_into_exponentials(expression: sp.Basic) -> sp.Basic:
 #: simpler; forced ones always apply, since gating would keep a side that is merely no
 #: longer.
 _IDENTITIES = (
-    _Rule("arcs off the line", _arcs_off_the_line, forced,
+    _Rule("arcs off the line", arcs_off_the_line, forced,
           "ASIN(2) is pi/2 - #i*LN(SQRT(3) + 2): a complex value in rectangular form"),
     _Rule("parts of powers", _parts_of_powers, forced,
           "IM(2^(x + #i*y)) is 2^x*SIN(y*LN(2)): a power of a positive base splits"),

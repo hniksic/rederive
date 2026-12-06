@@ -14,11 +14,13 @@ does (`_rearranged`); this module never raises on parser output.
 `numeric_roots` is `NSOLVE`'s search, also the last resort of Mixed and Approximate
 precision.
 
-Two deliberate differences from the original: periodic equations get one representative
-per family near the origin, without Derive's redundant ones, and solutions come in a
-stable order, reals ascending and then complex ones by angle. Solved `within` bounds, a
-family gives every member in them instead, a periodic inequality every range, and
-relations that must all hold the solutions common to them there.
+A periodic equation gets a finite sample of its families of solutions near the origin:
+three members of the solutions of each equation in a SIN, COS, TAN or exponential, as
+Derive lists them (`_sample`), and one member of any other family. A periodic
+inequality without bounds is left as it is. The entries come in a stable order, reals
+ascending and then complex ones by angle. Solved `within` bounds, a family gives every
+member in them instead, a periodic inequality every range, and relations that must all
+hold the solutions common to them there.
 
 Domains don't filter solutions (manual 5.4); solutions are found over the complexes,
 except that an equation in the `ABS` of a real variable is solved over the reals.
@@ -64,6 +66,7 @@ from rederive.engine.to_sympy import (
     Modulo,
     PlusMinus,
     Vector,
+    arcs_off_the_line,
     arctangent,
 )
 
@@ -1208,7 +1211,16 @@ def _equation(
             found = sp.FiniteSet(
                 *_points_merged([value for value in guarded if value is not None])
             )
-        entries = _entries(found, variable, context, constants, admissible)
+        sample = None
+        if _WITHIN.get() is None and found.has(sp.ImageSet):
+            sample = _sample(residual, variable)
+        elif _WITHIN.get() is None and _one_period(found, residual, variable):
+            # Sympy lists one period's solutions where the coefficient of the variable
+            # is a parameter: `SIN(k*x) = 1/2` gives `pi/(6*k)` and `5*pi/(6*k)`.
+            # They are members of the families the sample stands for, as Derive 6.10
+            # lists them: `-7*pi/(6*k)`, `5*pi/(6*k)` and `pi/(6*k)`.
+            found = sp.FiniteSet(*_sample(residual, variable))
+        entries = _entries(found, variable, context, constants, admissible, sample)
         if entries is not None and not any(_unnamed(entry) for entry in entries):
             return entries
     region = _WITHIN.get()
@@ -3041,23 +3053,29 @@ def _entries(
     context: Context,
     constants: _Constants,
     admissible: Callable[[sp.Basic], bool] = lambda value: True,
+    sample: list[sp.Basic] | None = None,
 ) -> tuple[sp.Basic, ...] | None:
     """A solution set as relations in a stable order, omitting values `admissible`
-    rejects, or None if no finite list of relations describes it.
+    rejects, or None if no finite list of relations describes it. `sample` stands for
+    the set's families of solutions, as `_members` says.
     """
     if _is_everything(found):
         return (_equated(variable, constants.fresh(), context),)
-    values = _members(found)
+    values = _members(found, sample)
     if values is None:
         return _ranges(found, variable, context, constants)
     return _answers(variable, [value for value in values if admissible(value)], context)
 
 
-def _members(found: sp.Set) -> list[sp.Basic] | None:
+def _members(
+    found: sp.Set, sample: list[sp.Basic] | None = None
+) -> list[sp.Basic] | None:
     """The members of a solution set as a finite list, or None.
 
-    Solution families (images of the integers) have no notation, so each contributes
-    one representative near the origin, or `within` bounds its members in them.
+    Solution families (images of the integers) have no notation. `sample`, where given,
+    holds members that stand for all of them (see `_sample`); otherwise each family
+    contributes one representative near the origin, or `within` bounds its members in
+    them.
     """
     if found is sp.S.EmptySet:
         return []
@@ -3073,10 +3091,10 @@ def _members(found: sp.Set) -> list[sp.Basic] | None:
             ):
                 # Part of another piece, whose members stand for it.
                 continue
-            part = _members(piece)
+            part = _members(piece, sample)
             if part is None:
                 return None
-            gathered.extend(part)
+            gathered.extend(value for value in part if value not in gathered)
         if _WITHIN.get() is not None and len(gathered) > _MOST_LISTED:
             return None
         return gathered
@@ -3085,10 +3103,12 @@ def _members(found: sp.Set) -> list[sp.Basic] | None:
         if region is not None:
             region.periodic = True
             return _members_within(found, region.bounds)
+        if sample is not None:
+            return list(sample)
         representative = _representative(found)
         return None if representative is None else [representative]
     if isinstance(found, sp.Complement):
-        return _remaining(*found.args)
+        return _remaining(*found.args, sample=sample)
     return None
 
 
@@ -3097,7 +3117,9 @@ def _core(piece: sp.Set) -> sp.Set:
     return piece.args[0] if isinstance(piece, sp.Complement) else piece
 
 
-def _remaining(inside: sp.Set, excluded: sp.Set) -> list[sp.Basic] | None:
+def _remaining(
+    inside: sp.Set, excluded: sp.Set, sample: list[sp.Basic] | None = None
+) -> list[sp.Basic] | None:
     """The members of `inside` that aren't provably members of `excluded`.
 
     For `SOLVE(1 - 2*m/r = 0, r)` sympy answers `Complement({2*m}, {0})`. Undecidable
@@ -3109,7 +3131,25 @@ def _remaining(inside: sp.Set, excluded: sp.Set) -> list[sp.Basic] | None:
 
     `within` bounds, a family minus numbers is its members in them that are proved not
     to be one of the numbers: `SIN(x)/x = 0` between -4 and 4 is `-pi` and `pi`.
+
+    Families with a `sample` standing for them (see `_sample`) are the sample's members
+    not provably excluded: minus families, as where a divisor vanishes, those not
+    provably in them, so that `1/COS(x) = 2` is `pi/3`, `-pi/3` and `5*pi/3`; minus
+    numbers, those proved not to be one of them, where that is decided for each, so
+    that `SIN(x)/x = 0` is `-pi` and `pi`.
+
+    Derive 6.10 gives `x = ±inf OR x = -pi OR x = pi` for `SOLVE(SIN(x)/x = 0, x)`.
+    Rederive leaves out `x = ±inf`: `inf` is not a value `x` can take, as for
+    `SOLVE(1/x = 0, x)` (see `unsatisfiable`).
     """
+    if sample is not None and _WITHIN.get() is None and inside.has(sp.ImageSet):
+        members = _members(inside, sample)
+        if members is not None and not isinstance(excluded, sp.FiniteSet):
+            return [value for value in members if not _provably_holds(excluded, value)]
+        if members is not None and not excluded.free_symbols:
+            kept = _not_excluded(members, excluded)
+            if kept is not None:
+                return kept
     if (
         _WITHIN.get() is not None
         and isinstance(inside, sp.ImageSet)
@@ -3140,6 +3180,22 @@ def _remaining(inside: sp.Set, excluded: sp.Set) -> list[sp.Basic] | None:
     return [value for value in inside.args if not _provably_holds(excluded, value)]
 
 
+def _not_excluded(members: list[sp.Basic], excluded: sp.Set) -> list[sp.Basic] | None:
+    """The `members` that `excluded` provably doesn't contain, or None if that isn't
+    decided for each of them."""
+    kept = []
+    for value in members:
+        try:
+            held = excluded.contains(value)
+        except Exception:
+            return None
+        if held is sp.false:
+            kept.append(value)
+        elif held is not sp.true:
+            return None
+    return kept
+
+
 def _provably_holds(excluded: sp.Set, value: sp.Basic) -> bool:
     """Whether `excluded` provably contains `value`; only sympy's boolean true counts."""
     try:
@@ -3155,9 +3211,20 @@ _NEARBY = (0, -1, 1, -2, 2)
 
 
 def _representative(family: sp.ImageSet) -> sp.Basic | None:
-    """The member of one solution family nearest the origin, as the original prints it:
-    for `COS(x) = 1/2` that is `-pi/3`, not the index-zero `5*pi/3`. A family that
+    """The member of one solution family nearest the origin, for a family `_sample`
+    gives no members of: for the family `2*n*pi + 3*pi/2` it is `-pi/2`. A family that
     can't be compared numerically is sampled at zero.
+
+    Sympy gives the solutions of `SIN(2*x) = COS(3*x)` as six families with the
+    equation's period `2*pi`, so its answer lists the six solutions of one period:
+    `x = 9*pi/10 OR x = -7*pi/10 OR x = -pi/2 OR x = pi/2 OR x = -3*pi/10 OR x =
+    pi/10`. Derive 6.10 gives `x = -3*pi/10 OR x = pi/10 OR x = -5*pi/2 OR x = 3*pi/2
+    OR x = -pi/2 OR x = pi/2`: three members of each of the families `pi/10 +
+    2*n*pi/5` and `-pi/2 + 2*n*pi`, as `_sample` lists for the equations it knows.
+    Rederive keeps the six: Derive's leave out `9*pi/10` and `-7*pi/10`, two of the
+    five values of the first family in a period, so its answer doesn't give every
+    solution up to a multiple of the period, as its three members of `SIN(x) = 1/2` or
+    `TAN(x) = 1` do.
     """
     members = []
     for index in _NEARBY:
@@ -3168,6 +3235,271 @@ def _representative(family: sp.ImageSet) -> sp.Basic | None:
     if not members:
         return None
     return min(members, key=_distance)
+
+
+#: How many members of the solutions of `F(u) = c` a solve without bounds lists.
+_SAMPLED = 3
+
+#: The functions `F` whose equations `F(u) = c` `_sample` gives members of.
+_SAMPLED_FUNCTIONS = (sp.sin, sp.cos, sp.tan, sp.exp)
+
+
+def _sample(residual: sp.Basic, variable: sp.Symbol) -> list[sp.Basic] | None:
+    """The members that stand for the families of solutions of `residual = 0` in a solve
+    without bounds, as Derive 6.10 lists them (observed 2026-12-05 and 2026-12-06), or
+    None where the equation isn't of a form whose members are known.
+
+    Derive lists three members of the solutions of each equation `F(u) = c`, where `F` is
+    SIN, COS, TAN or the exponential and `u` is linear in the variable; `_sampled_members`
+    says which. An equation is reduced to such equations through the factors of its
+    numerator, each solved on its own (`SIN(x)*COS(x) = 0` gives the members of both),
+    and through a polynomial in one such function, whose roots are found first
+    (`SIN(x)^2 = 1/4` gives those of `SIN(x) = 1/2` and of `SIN(x) = -1/2`). SEC, CSC
+    and COT are written in COS and SIN first. A factor without the variable in a
+    periodic function adds nothing here: its solutions are not families. Each member
+    solves its factor by an identity that holds for every value of `c`, and one where
+    the equation's denominator provably vanishes is dropped.
+
+    Derive 6.10 gives `t = pi*SIGN(a)/2 - ASIN((x - a)/(2*ABS(a))) + 4*pi/3 OR t =
+    pi*SIGN(a)/2 - ASIN((x - a)/(2*ABS(a))) - 2*pi/3 OR t = pi*SIGN(a)/2 + ASIN((x -
+    a)/(2*ABS(a))) + pi/3` for `SOLVE(x = a - a*COS(t) - SQRT(3)*a*SIN(t), t)`.
+    Simplify writes the equation in `SIN(t + pi/6)`, and Rederive gives the members of
+    that equation, `t = -ASIN(1/2 - x/(2*a)) - 7*pi/6 OR t = 5*pi/6 - ASIN(1/2 -
+    x/(2*a)) OR t = ASIN(1/2 - x/(2*a)) - pi/6`. These are Derive's members for `a <
+    0`; for `a > 0` two of Derive's are of one family, `2*pi` apart, so which members
+    it lists depends on the sign of `a`. Rederive's form is simpler, and its members
+    are those of a SIN equation for either sign.
+    """
+    residual = residual.replace(
+        lambda part: isinstance(part, (sp.sec, sp.csc, sp.cot)),
+        lambda part: _IN_COSINE_AND_SINE[type(part)](
+            sp.cos(*part.args), sp.sin(*part.args)
+        ),
+    )
+    whole = None if residual.is_Mul else _factor_members(residual, variable)
+    try:
+        numerator, denominator = sp.fraction(sp.together(residual))
+        factors = [factor for factor, _ in sp.factor_list(numerator)[1]]
+    except Exception:
+        return None
+    if whole is not None:
+        # The equation as written where it is one in a single function: `x + #e^(-y)` is
+        # solved through `#e^(-y) = -x`, not its numerator's `#e^y = -1/x`.
+        factors = []
+    members: list[sp.Basic] = list(whole or [])
+    for factor in factors:
+        if not _in_periodic_function(factor, variable):
+            continue
+        found = _factor_members(factor, variable)
+        if found is None:
+            return None
+        members.extend(value for value in found if value not in members)
+    if denominator.has(variable):
+        members = [
+            value
+            for value in members
+            if _vanishes_at(denominator, variable, value) is not True
+        ]
+    return members
+
+
+def _one_period(found: sp.Set, residual: sp.Basic, variable: sp.Symbol) -> bool:
+    """Whether `found` is a finite list of solutions of `residual = 0`, an equation in a
+    single periodic function that `_sample` gives members of, each solution
+    unconditional. Every solution of such an equation is a member of a family the
+    sample stands for."""
+    if not isinstance(found, sp.FiniteSet) or not found or found.has(sp.Piecewise):
+        return False
+    if residual.is_Mul or not _in_periodic_function(residual, variable):
+        return False
+    return bool(_factor_members(residual, variable)) and bool(
+        _sample(residual, variable)
+    )
+
+
+def _in_periodic_function(expression: sp.Basic, variable: sp.Symbol) -> bool:
+    """Whether `variable` is in a trigonometric function or an exponent in
+    `expression`."""
+    return any(
+        call.has(variable) for call in expression.atoms(TrigonometricFunction, sp.exp)
+    ) or any(
+        power.exp.has(variable) for power in expression.atoms(sp.Pow)
+    )
+
+
+def _factor_members(factor: sp.Basic, variable: sp.Symbol) -> list[sp.Basic] | None:
+    """The members `_sample` gives for one factor of an equation's numerator, or None.
+
+    The factor is a polynomial in one call `F(u)`, or `a*SIN(u) + b*COS(u) + c` solved
+    as one equation in TAN or SIN, as `_sine_and_cosine` says. The variable's
+    coefficient in `u` may be a parameter, by which the members are divided. A power
+    `b^u` of a positive number or a parameter is `#e^(u*LN(b))`.
+    """
+    rewritten = factor.replace(
+        lambda part: (
+            part.is_Pow
+            and part.exp.has(variable)
+            and not part.base.has(variable)
+            and (part.base.is_positive is True or not part.base.is_number)
+        ),
+        lambda part: sp.exp(part.exp * sp.log(part.base)),
+    )
+    calls = {
+        call
+        for call in rewritten.atoms(TrigonometricFunction, sp.exp)
+        if call.has(variable)
+    }
+    if any(not isinstance(call, _SAMPLED_FUNCTIONS) for call in calls) or any(
+        power.exp.has(variable) for power in rewritten.atoms(sp.Pow)
+    ):
+        return None
+    unknown = sp.Dummy("u")
+    if len(calls) == 1:
+        (call,) = calls
+        written = rewritten.xreplace({call: unknown})
+        if written.has(variable):
+            return None
+        polynomial = _polynomial(written, unknown)
+        if polynomial is None or polynomial.degree() < 1:
+            return None
+        roots = _values(written, unknown)
+        if not isinstance(roots, sp.FiniteSet):
+            return None
+        kernels = [(type(call), call.args[0], root) for root in roots.args]
+    else:
+        kernel = _sine_and_cosine(rewritten, calls, variable)
+        if kernel is None:
+            return None
+        kernels = [kernel]
+    members: list[sp.Basic] = []
+    for function, argument, value in kernels:
+        slope = sp.diff(argument, variable)
+        offset = sp.expand(argument - slope * variable)
+        if slope.has(variable) or offset.has(variable) or slope.is_zero is True:
+            return None
+        sampled = _sampled_members(function, value)
+        if function is sp.exp and len(sampled) == 3 and _exact_sign(slope) == -1:
+            # The member a turn up in the variable comes second, as in the exponent:
+            # Derive 6.10 lists `x + #e^(-y) = 0` as `[-LN(-x), -LN(-x) + 2*pi*#i,
+            # -LN(-x) - 2*pi*#i]`.
+            sampled = [sampled[0], sampled[2], sampled[1]]
+        for member in sampled:
+            solution = sp.expand_mul((member - offset) / slope)
+            if solution not in members:
+                members.append(solution)
+    return members
+
+
+def _sine_and_cosine(
+    expression: sp.Basic, calls: set[sp.Basic], variable: sp.Symbol
+) -> tuple[type, sp.Basic, sp.Basic] | None:
+    """`(TAN, u, -b/a)` where `expression` is `a*SIN(u) + b*COS(u)` with `a` nonzero,
+    which vanishes exactly where `TAN(u) = -b/a`: where `COS(u)` is zero, `SIN(u)` is
+    1 or -1. None otherwise.
+
+    With a term `c` free of the variable, and `a` and `b` nonzero real numbers, it is
+    `(SIN, u + p, -c/r)`: with `r = SQRT(a^2 + b^2)` and `p` the angle whose cosine is
+    `a/r` and whose sine is `b/r`, `a*SIN(u) + b*COS(u)` is `r*SIN(u + p)`. So Derive
+    6.10 solves `SIN(x) + COS(x) = 1` as `SIN(x + pi/4) = SQRT(2)/2`, with the members
+    `0`, `pi/2` and `-3*pi/2`."""
+    if len(calls) != 2 or {type(call) for call in calls} != {sp.sin, sp.cos}:
+        return None
+    sine, cosine = sorted(calls, key=lambda call: type(call) is sp.cos)
+    if sine.args != cosine.args:
+        return None
+    s, c = sp.Dummy("s"), sp.Dummy("c")
+    written = expression.xreplace({sine: s, cosine: c})
+    try:
+        polynomial = sp.Poly(written, s, c)
+    except sp.PolynomialError:
+        return None
+    if not set(polynomial.monoms()) <= {(1, 0), (0, 1), (0, 0)}:
+        return None
+    a, b = polynomial.coeff_monomial(s), polynomial.coeff_monomial(c)
+    constant = polynomial.coeff_monomial(1)
+    if (a + b + constant).has(variable) or a.is_zero is not False:
+        return None
+    if constant == 0:
+        return (sp.tan, sine.args[0], -b / a)
+    if not all(part.is_number and part.is_extended_real for part in (a, b)):
+        return None
+    across, up = _exact_sign(a), _exact_sign(b)
+    if not across or not up:
+        return None
+    phase = sp.atan(b / a)
+    if across < 0:
+        phase += up * sp.pi
+    radius = sp.sqrt(a**2 + b**2)
+    return (sp.sin, sine.args[0] + phase, -constant / radius)
+
+
+def _sampled_members(function: type, value: sp.Basic) -> list[sp.Basic]:
+    """The members of the solutions of `function(u) = value` that Derive 6.10 lists
+    (observed 2026-12-05 and 2026-12-06), as `_members_from` the principal value: none
+    where TAN is `#i` or `-#i`, at which it has no value, or the exponential 0."""
+    if function is sp.sin:
+        principal = arcs_off_the_line(sp.asin(value))
+    elif function is sp.cos:
+        principal = arcs_off_the_line(sp.acos(value))
+    elif function is sp.tan:
+        principal = arctangent(value)
+        if principal.has(sp.oo, sp.zoo, sp.nan):
+            return []
+    else:
+        if value.is_zero:
+            return []
+        principal = sp.log(value)
+    return _members_from(function, principal)
+
+
+def _members_from(function: type, principal: sp.Basic) -> list[sp.Basic]:
+    """The members Derive 6.10 lists of the solutions of an equation `function(u) = c`
+    whose principal solution is `a`: the first three distinct values of
+
+    - for SIN, `n*pi + (-1)^n*a` with `n` = 0, 1, -1, 2, -2: `a`, `pi - a`, `-pi - a`,
+      and where `pi - a` is `a`, as for `SIN(u) = 1`, `2*pi + a` (`5*pi/2`);
+    - for COS, `a`, `-a`, `2*pi - a`, `a - 2*pi`, `-2*pi - a`: `COS(u) = 1` gives 0,
+      `2*pi` and `-2*pi`, `COS(u) = -1` gives `pi`, `-pi` and `-3*pi`. Derive writes
+      `2*pi - ACOS(c)` as `ASIN(c) + 3*pi/2`;
+    - for TAN, `a`, `a + pi`, `a - pi`;
+    - for the exponential, `a`, `a + 2*pi*#i`, `a - 2*pi*#i`.
+
+    Two values are the same only where they are proved equal. The members are in the
+    order `SOLUTIONS` lists them where they can't be compared by size (see
+    `_value_order`): `[ASIN(c), pi - ASIN(c), -ASIN(c) - pi]`, `[ATAN(c), ATAN(c) + pi,
+    ATAN(c) - pi]`, and for COS `[-ACOS(c), ASIN(c) + 3*pi/2, ACOS(c)]`.
+    """
+    if function is sp.sin:
+        candidates = [
+            n * sp.pi + sp.S.NegativeOne**n * principal for n in (0, 1, -1, 2, -2)
+        ]
+    elif function is sp.cos:
+        turn = 2 * sp.pi - principal
+        if isinstance(principal, sp.acos):
+            turn = sp.asin(*principal.args) + 3 * sp.pi / 2
+        candidates = [
+            principal,
+            -principal,
+            turn,
+            principal - 2 * sp.pi,
+            -principal - 2 * sp.pi,
+        ]
+    elif function is sp.tan:
+        candidates = [principal, principal + sp.pi, principal - sp.pi]
+    else:
+        turn = 2 * sp.pi * sp.I
+        candidates = [principal, principal + turn, principal - turn]
+    chosen: list[sp.Basic] = []
+    for candidate in candidates:
+        if any(sp.expand(candidate - other).is_zero for other in chosen):
+            continue
+        chosen.append(candidate)
+        if len(chosen) == _SAMPLED:
+            break
+    if function is sp.cos and isinstance(principal, sp.acos) and len(chosen) == 3:
+        # The order Derive lists a symbolic COS's members in.
+        chosen = [chosen[1], chosen[2], chosen[0]]
+    return chosen
 
 
 def _members_within(
@@ -3474,6 +3806,10 @@ def _unequal(
     everywhere, an identity nowhere, and an unsolved one leaves it unsolved. So does a
     periodic one without bounds, whose solutions are families that the members listed
     for an equation only stand for: `SIN(x) /= 0` is not `x /= 0 AND x /= pi`.
+
+    Derive 6.10 gives `x /= -pi AND x /= pi AND x /= 0` for `SOLVE(SIN(x) /= 0, x)`,
+    the equation's three members excluded. Rederive leaves `SIN(x) /= 0` as it is:
+    Derive's answer holds at `x = 2*pi`, where `SIN(x) /= 0` doesn't.
     """
     if _WITHIN.get() is None and _period(relation, variable) is not None:
         return (relation,)
@@ -3868,6 +4204,8 @@ def _system(
         )
     remaining: list[_Unwritten] = []
     if solved is None:
+        solved = _one_at_a_time(residuals, chosen, context, constants, real)
+    if solved is None:
         split = _nonlinear(
             residuals, chosen, numeric=context.precision is not Precision.EXACT
         )
@@ -3911,6 +4249,110 @@ def _system(
             )
         )
     return tuple(answers)
+
+
+def _one_at_a_time(
+    residuals: list[sp.Basic],
+    chosen: tuple[sp.Symbol, ...],
+    context: Context,
+    constants: _Constants,
+    real: bool,
+) -> list[dict[sp.Symbol, sp.Basic]] | None:
+    """The solutions of a system with an equation in one variable that has families of
+    solutions, found by solving an equation in one variable at a time, as a single
+    equation is solved, and the others at each of its solutions; None where the system
+    has no such equation, or isn't solved this way to the end.
+
+    So each family gives the members a single equation gives (see `_sample`), as in
+    Derive 6.10 (observed 2026-12-06): `[TAN(x) = 1, y = x]` is solved for `x` and `y`
+    with `x` `pi/4`, `-3*pi/4` and `5*pi/4`, and `[#e^x = 2, y = x]` with `x` `LN(2)`,
+    `LN(2) + 2*pi*#i` and `LN(2) - 2*pi*#i`. Derive 6.10 leaves `[SIN(x) = 0, COS(y) =
+    1]` unsolved (observed 2026-12-06); here it has the nine solutions that pair the
+    members of each equation's families. That is a correct answer where Derive gives
+    none, as for the other systems Derive leaves unsolved that Rederive solves.
+    """
+    if _WITHIN.get() is not None or not any(
+        _in_periodic_function(residual, variable)
+        for residual in residuals
+        for variable in chosen
+    ):
+        return None
+    angles = [
+        variable
+        for variable in chosen
+        if any(
+            call.has(variable)
+            for residual in residuals
+            for call in residual.atoms(TrigonometricFunction)
+        )
+    ]
+    if len(angles) == 1:
+        # A system in the cosine and sine of one angle gives each family as one equation
+        # in a function of it does (see `_members_on_circle`).
+        circled = _on_circles(residuals, chosen, context.precision is not Precision.EXACT)
+        if circled is not None:
+            return circled[0]
+    return _triangular(residuals, chosen, context, constants, real)
+
+
+def _triangular(
+    residuals: list[sp.Basic],
+    chosen: tuple[sp.Symbol, ...],
+    context: Context,
+    constants: _Constants,
+    real: bool,
+) -> list[dict[sp.Symbol, sp.Basic]] | None:
+    """`_one_at_a_time` without its checks: the equations solved one at a time, the first
+    in one variable alone first. An equation in a periodic function of its variable is
+    solved this way only where it has no parameters and `_sample` gives members of its
+    families."""
+    if not residuals:
+        return None if chosen else [{}]
+    for index, residual in enumerate(residuals):
+        own = [variable for variable in chosen if residual.has(variable)]
+        if len(own) != 1:
+            continue
+        (variable,) = own
+        if _in_periodic_function(residual, variable) and (
+            residual.free_symbols != {variable} or not _sample(residual, variable)
+        ):
+            # Its families of solutions have no members that stand for them, or it has
+            # parameters, and the general solver gives Derive's solutions: the two of the
+            # Reuleaux triangle's `[x = a - a*COS(t) - SQRT(3)*a*SIN(t), y = ...]` (DUG
+            # Newsletter 108), where Simplify writes the first equation in `SIN(t +
+            # pi/6)`, which solved for `t` has three members.
+            return None
+        values = []
+        for entry in _equation(residual, variable, context, None, (), constants, real):
+            if not (
+                isinstance(entry, sp.Equality)
+                and entry.lhs == variable
+                and not entry.rhs.has(*chosen, *constants.minted, sp.Piecewise)
+            ):
+                return None
+            values.append(entry.rhs)
+        rest = residuals[:index] + residuals[index + 1 :]
+        others = tuple(other for other in chosen if other != variable)
+        solutions: list[dict[sp.Symbol, sp.Basic]] = []
+        for value in values:
+            substituted = []
+            for part in rest:
+                part = part.xreplace({variable: value})
+                if part.has(*others):
+                    substituted.append(part)
+                    continue
+                zero = _vanishes_identically(part)
+                if zero is None:
+                    return None
+                if not zero:
+                    break
+            else:
+                found = _triangular(substituted, others, context, constants, real)
+                if found is None:
+                    return None
+                solutions.extend({variable: value, **mapping} for mapping in found)
+        return solutions
+    return None
 
 
 def periodic(expression: sp.Basic, variable: sp.Symbol) -> bool:
@@ -4536,12 +4978,13 @@ def _on_circles(
     an integer multiple of `k*t` plus a constant, for a number `k`. The multiples are
     expanded into powers of the cosine `c` and sine `s` of `k*t`, and `c^2 + s^2 = 1`
     joins the system: each of its solutions has exactly one angle up to a multiple of
-    `2*pi`, the one whose `#e^(#i*k*t)` is `c + #i*s`. That angle in `(-pi, pi]` is the
-    solution's representative, as a periodic equation's family has one near the
-    origin; where the system doesn't change under adding `pi` to the angle, as in
-    `TAN(t)`, two solutions a half turn apart are one family, written in `(-pi/2,
-    pi/2]`. So `[a*COS(b) = 1, a*SIN(b) = 1]` is `a = SQRT(2), b = pi/4` and
-    `a = -SQRT(2), b = -3*pi/4`.
+    `2*pi`, the one whose `#e^(#i*k*t)` is `c + #i*s`. With one such variable, the
+    families of the solutions give the members `_members_on_circle` lists, so
+    `[a*COS(b) = 1, a*SIN(b) = 1]` is `a = SQRT(2), b = pi/4`, `a = -SQRT(2), b =
+    -3*pi/4` and `a = -SQRT(2), b = 5*pi/4`. With several, each angle is the one in
+    `(-pi, pi]`, near the origin, or where the system doesn't change under adding `pi`
+    to the angle, as in `TAN(t)`, the one in `(-pi/2, pi/2]`, two solutions a half turn
+    apart being one family.
     """
     angles: dict[sp.Symbol, tuple[sp.Basic, sp.Dummy, sp.Dummy]] = {}
     for variable in chosen:
@@ -4620,7 +5063,7 @@ def _on_circles(
     if found is None or found[1]:
         return None
     stand_ins = {part for _, *parts in angles.values() for part in parts}
-    solutions: list[dict[sp.Symbol, sp.Basic]] = []
+    points: list[tuple[dict[sp.Symbol, sp.Basic], dict[sp.Symbol, sp.Basic]]] = []
     for mapping in found[0]:
         if any(value.has(*stand_ins) for value in mapping.values()):
             return None
@@ -4628,12 +5071,30 @@ def _on_circles(
             key: _with_signs_bounded(value.xreplace(back))
             for key, value in mapping.items()
         }
+        if any(
+            cosine not in mapping or sine not in mapping
+            for _, cosine, sine in angles.values()
+        ):
+            return None
         solution = {
             variable: value for variable, value in mapping.items() if variable in chosen
         }
+        points.append((solution, mapping))
+    solutions: list[dict[sp.Symbol, sp.Basic]] = []
+    if len(angles) == 1:
+        ((variable, (step, cosine, sine)),) = angles.items()
+        placed = _members_on_circle(
+            [(solution, mapping[cosine], mapping[sine]) for solution, mapping in points]
+        )
+        if placed is None:
+            return None
+        for solution, turn in placed:
+            solution = {**solution, variable: turn / step}
+            if solution not in solutions:
+                solutions.append(solution)
+        return solutions, []
+    for solution, mapping in points:
         for variable, (step, cosine, sine) in angles.items():
-            if cosine not in mapping or sine not in mapping:
-                return None
             turn = _angle(mapping[cosine], mapping[sine], halved[variable])
             if turn is None:
                 return None
@@ -4641,6 +5102,162 @@ def _on_circles(
         if solution not in solutions:
             solutions.append(solution)
     return solutions, []
+
+
+#: How the cosine and sine of the angle of one solution are negated in the other of a
+#: pair that one equation in a function of the angle gives, the function's members
+#: listed by `_members_from`: a half turn apart for TAN, mirrored in the cosine for SIN
+#: (`t` and `pi - t`), and in the sine for COS (`t` and `-t`).
+_PAIRS = ((sp.tan, -1, -1), (sp.sin, -1, 1), (sp.cos, 1, -1))
+
+
+def _members_on_circle(
+    points: list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic, sp.Basic]],
+) -> list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic]] | None:
+    """The solutions of a system in one angle, each the values of the other variables,
+    the cosine and the sine of the angle, as the values of the other variables and the
+    angle of each member listed of their families; None where an angle can't be placed.
+
+    Each family gives the members it gives for a single equation (see `_members_from`), as
+    in Derive 6.10: two solutions half a turn apart are those of a TAN, `[y = SIN(x), y =
+    COS(x)]` giving `pi/4`, `-3*pi/4` and `5*pi/4`; two with angles `t` and `pi - t` those
+    of a SIN, and two with angles `t` and `-t` those of a COS, `[COS(x) = 0, y = 1]`
+    giving `pi/2`, `-pi/2` and `3*pi/2`. A solution with a sine of zero alone is one of a
+    COS, and one with a cosine of zero one of a SIN: `[SIN(x) = 1, y = x]` gives `pi/2`,
+    `-3*pi/2` and `5*pi/2`. The first member is the one in the solution whose angle is the
+    principal value; the others are in the other solution of the pair, a whole number of
+    turns away. A pair with a non-real angle is placed as `_nonreal_family` says. Any
+    other solution, or one with a non-real angle or an angle whose signs can't be told,
+    gives the one member with its angle in `(-pi, pi]`. The values of the other variables
+    are those of the solution a member is in, a whole number of turns from it.
+
+    Derive 6.10 gives `[s = 1 AND t = pi/2, s = 2 AND t = pi, s = 2 AND t = -pi]` for
+    `SOLVE([2 - s = SIN(t), s - 1 = -COS(t)], [s, t])`: one member of the first family
+    and two of the second. Rederive lists three of each, `pi/2`, `-3*pi/2` and `5*pi/2`
+    with `s = 1`, `pi`, `-pi` and `-3*pi` with `s = 2`, as Derive does for the families
+    of `[COS(x) = 0, y = 1]` and of the single equations `SIN(t) = 1` and `COS(t) =
+    -1` that the two solutions satisfy: Derive's own answer gives the two families
+    different numbers of members.
+    """
+    placed: list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic]] = []
+    taken: set[int] = set()
+    for index, (solution, cosine, sine) in enumerate(points):
+        if index in taken:
+            continue
+        taken.add(index)
+        if _imaginary(cosine) or _imaginary(sine):
+            family = _nonreal_family(points, index, taken)
+            if family is not None:
+                partner, members = family
+                taken.add(partner)
+                placed.extend(members)
+                continue
+        turn = _angle(cosine, sine, False)
+        if turn is None:
+            return None
+        across, up = _angle_sign(cosine), _angle_sign(sine)
+        if across is None or up is None:
+            placed.append((solution, turn))
+            continue
+        partner = None
+        for function, along, upward in _PAIRS:
+            partner = next(
+                (
+                    other
+                    for other in range(index + 1, len(points))
+                    if other not in taken
+                    and _same(points[other][1], along * cosine)
+                    and _same(points[other][2], upward * sine)
+                ),
+                None,
+            )
+            if partner is not None:
+                break
+        if partner is None:
+            if across == 0:
+                function = sp.sin
+            elif up == 0:
+                function = sp.cos
+            else:
+                placed.append((solution, turn))
+                continue
+            placed.extend((solution, member) for member in _members_from(function, turn))
+            continue
+        taken.add(partner)
+        other = points[partner][0]
+        principal = {
+            sp.tan: across > 0 or (across == 0 and up > 0),
+            sp.sin: across > 0,
+            sp.cos: up > 0,
+        }[function]
+        if not principal:
+            turn = _angle(points[partner][1], points[partner][2], False)
+            if turn is None:
+                return None
+            solution, other = other, solution
+        first, *rest = _members_from(function, turn)
+        placed.append((solution, first))
+        placed.extend((other, member) for member in rest)
+    return placed
+
+
+def _nonreal_family(
+    points: list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic, sp.Basic]],
+    index: int,
+    taken: set[int],
+) -> tuple[int, list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic]]] | None:
+    """The partner of the solution at `index` in `points`, whose angle isn't real, and
+    the members of their family, where the two are a pair of a SIN or a COS (see
+    `_PAIRS`); None otherwise.
+
+    The members are those of the single equation in that function (see
+    `_sampled_members`), as in Derive 6.10: `[y = SIN(x), y = 2]` gives `x` the members
+    of `SIN(x) = 2`, `pi/2 + #i*LN(SQRT(3) + 2)`, `pi/2 - #i*LN(SQRT(3) + 2)` and
+    `-3*pi/2 + #i*LN(SQRT(3) + 2)`. The principal value of SIN, `ASIN(s)`, has the
+    cosine `SQRT(1 - s^2)` for every `s`, and that of COS, `ACOS(c)`, the sine `SQRT(1
+    - c^2)`, which tells the solution it is in; a member a whole number of turns from
+    it is in the same solution, and the others in its partner.
+    """
+    solution, cosine, sine = points[index]
+    for function, along, upward in _PAIRS:
+        if function is sp.tan:
+            continue
+        partner = next(
+            (
+                other
+                for other in range(index + 1, len(points))
+                if other not in taken
+                and _same(points[other][1], along * cosine)
+                and _same(points[other][2], upward * sine)
+            ),
+            None,
+        )
+        if partner is None:
+            continue
+        other = points[partner][0]
+        if function is sp.sin:
+            value, own, principal = sine, cosine, arcs_off_the_line(sp.asin(sine))
+        else:
+            value, own, principal = cosine, sine, arcs_off_the_line(sp.acos(cosine))
+        companion = sp.sqrt(1 - value**2)
+        if _same(points[partner][2 if function is sp.cos else 1], companion):
+            solution, other = other, solution
+        elif not _same(own, companion):
+            return None
+        members = []
+        for member in _sampled_members(function, value):
+            turns = sp.simplify((member - principal) / (2 * sp.pi))
+            members.append((solution if turns.is_integer else other, member))
+        return partner, members
+    return None
+
+
+def _same(one: sp.Basic, other: sp.Basic) -> bool:
+    """Whether two values are proved equal."""
+    try:
+        return sp.expand(one - other).is_zero is True
+    except Exception:
+        return False
 
 
 def _angle_step(
@@ -6665,7 +7282,8 @@ def _ordered(values: Iterable[sp.Basic]) -> list[sp.Basic]:
 def _rank(value: sp.Basic) -> tuple[int, float, float, object]:
     number = _complex(value)
     if number is None:
-        return (2, 0.0, 0.0, sp.default_sort_key(value))
+        # The members of one family keep the order they are listed in (see `_family`).
+        return (2, 0.0, 0.0, sp.default_sort_key(_family(value) or value))
     if not number.imag:
         return (0, number.real, 0.0, ())
     # Sort by angle from the positive real axis, with the positive-imaginary conjugate
@@ -6848,16 +7466,43 @@ def _nonreal_rank(number: complex) -> tuple[bool, float, bool, float, bool]:
 def _other_reals(values: list[sp.Basic]) -> list[sp.Basic]:
     """Real numbers other than rationals and quadratic surds, in order: a value next to
     its partner (the other sign of a radical: `SQRT(5 + SQRT(5))` and `-SQRT(5 +
-    SQRT(5))`), the one with the radical added first, pairs and single values by size.
+    SQRT(5))`), the one with the radical added first, pairs and single values by size
+    (see `_size`), the positive one first on a tie.
+
+    The members of the families of a periodic equation come by size too, those of all
+    its factors together. Derive 6.10 lists those of `SIN(x)*COS(x) = 0` factor by
+    factor, as `[0, pi, -pi, pi/2, -pi/2, 3*pi/2]` (observed 2026-12-06, written back
+    to front by SOLVE), while it lists those of `SIN(x)^2 = 1/4` by size, as here.
+    Rederive orders by the values, as it does the roots of a polynomial, whose order in
+    Derive doesn't depend on its factors: which factor Derive lists first follows its
+    internal order of factors, which isn't known.
 
     Two kinds of roots have an order of their own. Pairs of opposite numbers, the roots
     of a polynomial in `x^2`, come as `_opposites_by_square` says. The three real roots
     of an irreducible cubic, written with trigonometric functions, come as Derive's
     trigonometric formula lists them (see `_cubic_order`)."""
     groups = _partnered(values)
-    groups.sort(key=lambda group: round(max(abs(_approximately(v)) for v in group), 9))
+    groups.sort(key=lambda group: (max(_size(v) for v in group), _size(group[0])[1]))
     groups = _opposites_by_square(groups)
     return _cubic_order([value for group in groups for value in group])
+
+
+def _size(value: sp.Basic) -> tuple[float, bool]:
+    """The size of a real number by which it is ordered, and whether it is negative.
+
+    A number `r + k*pi`, with `k` a nonzero rational and `r` written without `pi`, is a
+    member of a family of solutions of a periodic equation, and its size is that of
+    `k*pi`: Derive 6.10 lists the solutions of `SIN(x - 1) = 1/2` as `[pi/6 + 1, 5*pi/6
+    + 1, 1 - 7*pi/6]`, though `1 - 7*pi/6` is the nearer to zero (observed 2026-12-06).
+    The size of any other number is its absolute value. Of the same size, the positive
+    one comes first: `[pi, -pi]`.
+    """
+    expanded = sp.expand(value)
+    turns = expanded.coeff(sp.pi)
+    if turns.is_Rational and turns != 0 and not (expanded - turns * sp.pi).has(sp.pi):
+        return (round(abs(float(turns)) * math.pi, 9), bool(turns < 0))
+    number = _approximately(value).real
+    return (round(abs(number), 9), number < 0)
 
 
 def _partnered(values: list[sp.Basic]) -> list[list[sp.Basic]]:
@@ -6885,11 +7530,57 @@ def _symbolic_order(values: list[sp.Basic]) -> list[sp.Basic]:
     the same variables the larger coefficient comes later, the positive one first on a
     tie (`[a, -a, 2*a]`), then the larger constant term first (`[a + 1, a - 1]`). Each
     value is next to its partner, the one with the radical added first (`[SQRT(b),
-    -SQRT(b), SQRT(a), -SQRT(a)]`). Derive 6.10, observed 2026-12-05 and 2026-12-06.
+    -SQRT(b), SQRT(a), -SQRT(a)]`). The members of one family of a periodic equation
+    are together, in the order they are listed in (see `_family`). Derive 6.10,
+    observed 2026-12-05 and 2026-12-06.
     """
-    groups = _partnered(values)
+    families: dict[sp.Basic, list[sp.Basic]] = {}
+    others = []
+    for value in values:
+        family = _family(value)
+        if family is None:
+            others.append(value)
+        else:
+            families.setdefault(family, []).append(value)
+    groups = _partnered(others) + list(families.values())
     groups.sort(key=_symbolic_rank)
     return [value for group in groups for value in group]
+
+
+def _family(value: sp.Basic) -> sp.Basic | None:
+    """What the symbolic members of one family of solutions of a periodic equation share,
+    or None if `value` isn't written as one.
+
+    Such a member is `r*F(c)` plus a number, with `F` an inverse function, ASIN, ACOS,
+    ATAN or LN, and `r` rational: `-ASIN(a) - pi` and `ASIN(a)` are members of the
+    solutions of `SIN(x) = a`. Members of one family have the same `ABS(r)` and `F(c)`,
+    an ACOS taken as the ASIN it complements, and numbers that differ by rational
+    multiples of `pi` and of `pi*#i`. They are listed in the order `_sampled_members`
+    gives them, which is Derive's, as no rule on the values gives it: the members of
+    `TAN(x) = a` are `[ATAN(a), ATAN(a) + pi, ATAN(a) - pi]`, with the largest constant
+    in the middle.
+    """
+    if not value.free_symbols:
+        return None
+    terms = sp.Add.make_args(sp.expand(value))
+    symbolic = [term for term in terms if term.free_symbols]
+    if len(symbolic) != 1:
+        return None
+    ratio, call = symbolic[0].as_coeff_Mul()
+    if not ratio.is_Rational or not isinstance(call, _INVERSES):
+        return None
+    if isinstance(call, sp.acos):
+        call = sp.asin(*call.args)
+    remainder = sp.Add(*(term for term in terms if not term.free_symbols))
+    remainder = sp.expand(remainder - remainder.coeff(sp.pi) * sp.pi)
+    remainder = sp.expand(remainder - remainder.coeff(sp.I * sp.pi) * sp.I * sp.pi)
+    if remainder.has(sp.pi):
+        return None
+    return sp.Tuple(call, abs(ratio), remainder)
+
+
+#: The inverse functions that write the members of a family of solutions.
+_INVERSES = (sp.asin, sp.acos, sp.atan, sp.log)
 
 
 def _symbolic_rank(group: list[sp.Basic]) -> tuple:
@@ -6956,7 +7647,9 @@ def _cubic_order(values: list[sp.Basic]) -> list[sp.Basic]:
     1, 1], [1, 1, -1]]` (Derive 6.10, observed 2026-12-06).
     """
     arcs = [value for value in values if value.has(*_CUBIC_FORMS)]
-    if len(arcs) != 3:
+    if len(arcs) != 3 or not all(value.has(sp.cos, sp.sin) for value in arcs):
+        # The members of a family of solutions, as `ASIN(1/3)` and `pi - ASIN(1/3)`,
+        # are written with inverse functions alone.
         return values
     reals = [_approximately(value).real for value in arcs]
     mean = sum(reals) / 3

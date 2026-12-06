@@ -229,7 +229,7 @@ async def test_degree_mode_shows_an_angle_in_degrees():
         ("pi/6", "pi/6"),
         ("30*deg", "30 DEG"),
         ("~ deg", "0.01745329251"),
-        ("SOLVE(TAN(a) = 1, a, Real)", "a = 45 DEG"),
+        ("SOLVE(TAN(a) = 1, a, Real)", "a = 225 DEG OR a = -135 DEG OR a = 45 DEG"),
         ("ARCSIN(1/2)", "30"),
     )
 

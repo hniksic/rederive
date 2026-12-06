@@ -359,7 +359,9 @@ CALCULUS_CONCEPTS = [
     (
         "lab 3.4",
         "g(t) := sin t + cos t; L DIF(g(t), t) | t",
-        ["t = -3*pi/4", "t = pi/4"],
+        # The book's Derive gives the first two; Derive 6.10 lists three members of the
+        # solutions of `TAN(t) = 1`, as here (observed 2026-12-06).
+        ["t = -3*pi/4", "t = pi/4", "t = 5*pi/4"],
     ),
     ("lab 3.4", "g(t) := sin t + cos t; S g(pi/4)", "SQRT(2)"),
     (
@@ -406,9 +408,19 @@ CALCULUS_CONCEPTS = [
     (
         "lab 4.5",
         "SET PrecisionDigits 6; X SOLVE([a = 5.3, a #e^(10 r) = 7.2], [a, r])",
-        "[a = 5.3 AND r = 0.0306374]",
+        # The book's Derive gives the real solution alone. Derive 6.10 lists three
+        # members of the solutions of `#e^r = c`, a turn of `2*pi*#i` apart, alone or in
+        # a system, as here (observed 2026-12-06).
+        "[a = 5.3 AND r = 0.0306374, a = 5.3 AND r = 0.0306374 + 0.628318*#i,"
+        " a = 5.3 AND r = 0.0306374 - 0.628318*#i]",
     ),
-    ("lab 4.5", "S SOLVE(5.3 #e^(190 r) = 248.7, r)", "r = LN(2487/53)/190"),
+    (
+        "lab 4.5",
+        "S SOLVE(5.3 #e^(190 r) = 248.7, r)",
+        # The book's answer is the last; the others as in the case above.
+        "r = LN(2487/53)/190 - #i*pi/95 OR r = LN(2487/53)/190 + #i*pi/95"
+        " OR r = LN(2487/53)/190",
+    ),
     # Chapter 5, Newton's method
     ("5.2", "NG(x) := x - (x^2+x-1)/(2x+1); S NG(5)", "26/11"),
     (
@@ -456,8 +468,25 @@ CALCULUS_CONCEPTS = [
     ),
     ("lab 6.6", "SET PrecisionDigits 6; X INT(SIN(x^2), x, -1, 1)", "0.620536"),
     # Chapter 7, differential equations
-    ("7.2", "L 1/2 = #e^(-k*t) | t", ["t = LN(2)/k"]),
-    ("lab 7.6", "L 92 = (98.6-64)*#e^(-k*3)+64 | k", ["k = -LN(140/173)/3"]),
+    (
+        "7.2",
+        "L 1/2 = #e^(-k*t) | t",
+        # The book's answer is the first; the members a turn of `2*pi*#i` in the
+        # exponent either side follow, as Derive 6.10 lists three members where the
+        # coefficient is a parameter, as for `SIN(k*x) = 1/2`.
+        ["t = LN(2)/k", "t = (LN(2) - 2*#i*pi)/k", "t = (LN(2) + 2*#i*pi)/k"],
+    ),
+    (
+        "lab 7.6",
+        "L 92 = (98.6-64)*#e^(-k*3)+64 | k",
+        # The book's answer is the first; Derive 6.10 lists the members a turn of
+        # `2*pi*#i` in the exponent either side as well (observed 2026-12-06).
+        [
+            "k = -LN(140/173)/3",
+            "k = -LN(140/173)/3 + 2*#i*pi/3",
+            "k = -LN(140/173)/3 - 2*#i*pi/3",
+        ],
+    ),
     (
         "lab 7.6",
         "k :∈ Real (0, inf); m :∈ Real (0, inf); "
@@ -1410,12 +1439,22 @@ EXPLORING_MATH = [
     ),
     # Chapter 11, Taylor polynomials and trigonometric equations
     ("p. 101", "S TAYLOR(tanx,x,0,7)", "17*x^7/315 + 2*x^5/15 + x^3/3 + x"),
-    # The book's Derive 2 answers the vector [-7*pi/6, pi/6, 5*pi/6].
-    ("p. 106", "S solve(sinx=1/2,x)", "x = 5*pi/6 OR x = pi/6"),
+    # The book's Derive 2 answers the vector [-7*pi/6, pi/6, 5*pi/6], the members
+    # Derive 6.10 lists too, as a disjunction.
+    ("p. 106", "S solve(sinx=1/2,x)", "x = -7*pi/6 OR x = 5*pi/6 OR x = pi/6"),
     (
         "ch. 11",
         "L (sin(x))^2=1/4 | x",
-        ["x = -5*pi/6", "x = -pi/6", "x = pi/6", "x = 5*pi/6"],
+        # Those of `SIN(x) = 1/2` and `SIN(x) = -1/2`, as in Derive 6.10 (observed
+        # 2026-12-06).
+        [
+            "x = -7*pi/6",
+            "x = -5*pi/6",
+            "x = -pi/6",
+            "x = pi/6",
+            "x = 5*pi/6",
+            "x = 7*pi/6",
+        ],
     ),
     (
         "ch. 11",
@@ -1427,7 +1466,9 @@ EXPLORING_MATH = [
             "x = SQRT(30)*SQRT(pi)/6",
         ],
     ),
-    ("p. 108", "L sin(2xdeg)=1/2 | x", ["x = 15", "x = 75"]),
+    # The book gives 15 and 75; Derive 6.10 lists the third member of `SIN(u) = 1/2`,
+    # `-7*pi/6`, as well.
+    ("p. 108", "L sin(2xdeg)=1/2 | x", ["x = -105", "x = 15", "x = 75"]),
     # Chapter 12, declarations
     (
         "p. 110",
