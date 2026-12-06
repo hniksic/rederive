@@ -2643,7 +2643,8 @@ def multiplied(factors: list[sp.Basic]) -> sp.Basic:
     makes `a*b` the matrix product for matrices.
 
     A scalar times a set multiplies each element, and sets multiply as their Cartesian
-    product.
+    product. A set times anything else that isn't a scalar, such as a vector or the
+    power of a set, stands, as in Derive 6.10: `{1, 2}*[3]` and `{1, 2}*{3}^-1`.
     """
     if factors and all(isinstance(factor, sp.Rational) for factor in factors):
         # Sympy's product of numbers is their product.
@@ -2692,14 +2693,18 @@ def _times(left: sp.Basic, right: sp.Basic) -> sp.Basic:
         return left * right
     if _symbolic_matrix(left) or _symbolic_matrix(right):
         return dotted(left, right)
+    if isinstance(left, SetOf) and isinstance(right, SetOf):
+        return cartesian([left, right])
+    if (isinstance(left, SetOf) and _nonscalar(right)) or (
+        isinstance(right, SetOf) and _nonscalar(left)
+    ):
+        return sp.Mul(left, right)
     if isinstance(left, Vector) and isinstance(right, Vector):
         return dotted(left, right)
     if isinstance(left, Vector):
         return mapped(left, lambda element: _times(element, right))
     if isinstance(right, Vector):
         return mapped(right, lambda element: _times(left, element))
-    if isinstance(left, SetOf) and isinstance(right, SetOf):
-        return cartesian([left, right])
     if isinstance(left, SetOf):
         return SetOf(*(_times(element, right) for element in left.args))
     if isinstance(right, SetOf):
@@ -2719,6 +2724,14 @@ def _times(left: sp.Basic, right: sp.Basic) -> sp.Basic:
         return left * right
     except Exception:
         return dotted(left, right)
+
+
+def _nonscalar(value: sp.Basic) -> bool:
+    """Whether `value` is a vector, a set or a matrix, or has one in it, so that a set
+    times it stands: `{1, 2}*[3]` and `{1, 2}/{3}` are not taken element by element."""
+    if is_set(value) or (isinstance(value, sp.Expr) and not value.is_commutative):
+        return True
+    return isinstance(value, sp.Basic) and value.has(Vector, SetOf, sp.MatrixExpr)
 
 
 def _on_sides(
