@@ -1678,36 +1678,25 @@ STATISTICS = [
     ("GCD({4, 6}, 2)", "GCD({4, 6}, 2)"),
     ("AVERAGE([{5, 6}, 2])", "AVERAGE([{5, 6}, 2])"),
     ("RMS([[1, 2], 3])", "RMS([[1, 2], 3])"),
-    ("AVERAGE([1, 2], [3, 4, 5])", "AVERAGE([1, 2], [3, 4, 5])"),
     ("AVERAGE([1, 2], 3)", "AVERAGE([1, 2], 3)"),
-    # Several vectors of one length follow the help's definitions with vector
-    # arithmetic: AVERAGE is "the sum of the zi's divided by n", VARIANCE "the sum of the
-    # squares of the difference of zi's and their average divided by n-1", STDEV its
-    # square root, and RMS "the square-root of the sum of the squares of the zi's divided
-    # by n", where a vector's square is its dot product.
-    ("AVERAGE([1, 2], [3, 4])", "[2, 3]"),
-    ("AVERAGE([a, b], [c, d], [e, f])", "[a/3 + c/3 + e/3, b/3 + d/3 + f/3]"),
-    ("VARIANCE([1, 2], [3, 4])", "4"),
-    ("STDEV([1, 2], [3, 4])", "2"),
-    ("RMS([1, 2], [3, 4])", "SQRT(15)"),
-    ("RMS([3, 4], [0, 0])", "5*SQRT(2)/2"),
-    # The average of matrices of one shape is their sum divided by their number. The
-    # other statistics square a matrix or take its square root, which Derive 6 may do
-    # element by element or as a matrix function, an open question: they stand.
-    ("AVERAGE([[1, 2], [3, 4]], [[5, 6], [7, 8]])", "[[3, 4], [5, 6]]"),
-    (
-        "AVERAGE([[1, 2], [3, 4]], [[5, 6, 7], [8, 9, 0]])",
-        "AVERAGE([[1, 2], [3, 4]], [[5, 6, 7], [8, 9, 0]])",
-    ),
-    ("AVERAGE([[1, 2], [3, 4]], [5, 6])", "AVERAGE([[1, 2], [3, 4]], [5, 6])"),
-    (
-        "VARIANCE([[1, 2], [3, 4]], [[5, 6], [7, 8]])",
-        "VARIANCE([[1, 2], [3, 4]], [[5, 6], [7, 8]])",
-    ),
-    (
-        "RMS([[1, 2], [3, 4]], [[5, 6], [7, 8]])",
-        "RMS([[1, 2], [3, 4]], [[5, 6], [7, 8]])",
-    ),
+    # Several vectors are several samples, and the answer is the vector of their
+    # statistics, a matrix giving the vector of its rows' statistics: so Derive 6.10
+    # answers each of these.
+    ("AVERAGE([1, 2], [3, 4])", "[3/2, 7/2]"),
+    ("AVERAGE([1, 2], [3, 4], [5, 6])", "[3/2, 7/2, 11/2]"),
+    ("AVERAGE([a, b], [c, d], [e])", "[a/2 + b/2, c/2 + d/2, e]"),
+    ("AVERAGE([1, 2], [3, 4, 5])", "[3/2, 4]"),
+    ("VARIANCE([1, 2], [3, 4])", "[1/2, 1/2]"),
+    ("VARIANCE([1, 2], [3])", "[1/2, 0]"),
+    ("STDEV([1, 2], [3, 4])", "[SQRT(2)/2, SQRT(2)/2]"),
+    ("RMS([1, 2], [3, 4])", "[SQRT(10)/2, 5*SQRT(2)/2]"),
+    ("AVERAGE([[1, 2], [3, 4]], [[5, 6], [7, 8]])", "[[3/2, 7/2], [11/2, 15/2]]"),
+    ("VARIANCE([[1, 2], [3, 4]], [[5, 6], [7, 8]])", "[[1/2, 1/2], [1/2, 1/2]]"),
+    ("AVERAGE([[1, 2], [3, 4]], [5, 6])", "[[3/2, 7/2], 11/2]"),
+    ("AVERAGE([[1, 2], [3, 4]], [[5, 6, 7]])", "[[3/2, 7/2], [6]]"),
+    # A sample with no values, or one of vectors, among them leaves the call standing.
+    ("AVERAGE([], [1])", "AVERAGE([], [1])"),
+    ("AVERAGE([[1, 2], [3]], [1])", "AVERAGE([[1, 2], [3]], [1])"),
 ]
 
 

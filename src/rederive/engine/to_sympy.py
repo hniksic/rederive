@@ -4442,11 +4442,14 @@ def _with_unit_default(args: list) -> tuple[sp.Basic, sp.Basic]:
     return first, second
 
 
-def _statistic(over: Callable[[list], sp.Basic], *, linear: bool = False) -> Handler:
+def _statistic(over: Callable[[list], sp.Basic]) -> Handler:
     """A statistic of a sample, given in any of four forms.
 
     The sample is the arguments, the elements of a single vector or set, or, for a
-    single matrix, each of its rows (giving a vector of answers).
+    single matrix, each of its rows (giving a vector of answers). Several vectors are
+    several samples, and the answer is the vector of their statistics, a matrix's being
+    the vector of its rows': `AVERAGE([1, 2], [3, 4])` is `[3/2, 7/2]`, and
+    `AVERAGE([[1, 2], [3, 4]], [5, 6])` is `[[3/2, 7/2], 11/2]`, as in Derive 6.10.
 
     A set's sample is its elements as the set holds them, each once, as `SUM` and `DIM`
     count them: `AVERAGE({1, 2, 4, 2})` is 7/3, and `AVERAGE({a, b, c})` is `(a + b +
@@ -4460,19 +4463,9 @@ def _statistic(over: Callable[[list], sp.Basic], *, linear: bool = False) -> Han
     ellipsis that can't be counted yet or an equation, stands.
 
     Otherwise every value of a sample is a scalar, or the call stands: the formula
-    would take a vector or set as a number. So `AVERAGE({5, 6}, 2)`, `AVERAGE([{5, 6},
-    2])`, a set of vectors and vectors of different lengths stand. The one exception is
-    several flat vectors of one length, for which the manual's definitions hold with
-    vector arithmetic: AVERAGE is the sum of the values divided by their number, and
-    VARIANCE the sum of the squares of their differences from the average divided by
-    one less, a vector's square being its dot product. So `AVERAGE([1, 2], [3, 4])` is
-    `[2, 3]` and `VARIANCE([1, 2], [3, 4])` is 4.
-
-    A `linear` statistic, AVERAGE, also takes several matrices of one shape, whose sum
-    divided by their number is plain: `AVERAGE([[1, 2], [3, 4]], [[5, 6], [7, 8]])` is
-    `[[3, 4], [5, 6]]`. The others square a matrix or take its square root, and whether
-    Derive 6 does that element by element or as a matrix function is an open question,
-    so with several matrices they stand.
+    would take a vector or set as a number. So `AVERAGE({5, 6}, 2)`, `AVERAGE([1, 2],
+    3)` (which Derive 6.10 leaves standing too), `AVERAGE([{5, 6}, 2])` and a set of
+    vectors stand, as does a statistic of several samples one of which has none.
     """
 
     def handler(conv: Converter, args: list) -> sp.Basic:
@@ -4486,11 +4479,8 @@ def _statistic(over: Callable[[list], sp.Basic], *, linear: bool = False) -> Han
                 return mapped(value, lambda row: sampled(list(row.args)))
             if isinstance(value, (Vector, SetOf)):
                 return sampled(list(value.args))
-        else:
-            shapes = {_sample_shape(value) for value in args}
-            if len(shapes) == 1 and (shape := shapes.pop()) is not None:
-                if len(shape) == 1 or linear:
-                    return over(args)
+        elif all(isinstance(value, Vector) for value in args):
+            return Vector(*(handler(conv, [value]) for value in args))
         return sampled(args)
 
     def sampled(values: list) -> sp.Basic:
@@ -4501,21 +4491,6 @@ def _statistic(over: Callable[[list], sp.Basic], *, linear: bool = False) -> Han
         return over(values)
 
     return handler
-
-
-def _sample_shape(value: sp.Basic) -> tuple[int, ...] | None:
-    """The shape of `value` as a value of a sample: `(n,)` for a flat vector of `n`
-    scalars, `(m, n)` for a matrix of scalars, None for anything else."""
-    if not isinstance(value, Vector):
-        return None
-    if is_matrix(value):
-        rows = value.args
-        if all(_one_value(element) for row in rows for element in row.args):
-            return (len(rows), len(rows[0].args))
-        return None
-    if all(_one_value(element) for element in value.args):
-        return (len(value.args),)
-    return None
 
 
 def _one_value(value: sp.Basic) -> bool:
@@ -9506,7 +9481,7 @@ FUNCTIONS: dict[str, Handler] = {
     # vector or set, or a matrix whose rows give a vector of answers.
     "GCD": _pairwise(_statistic(_gcd_of)),
     "LCM": _pairwise(_statistic(_lcm_of)),
-    "AVERAGE": _statistic(_average, linear=True),
+    "AVERAGE": _statistic(_average),
     "RMS": _statistic(_root_mean_square),
     "VARIANCE": _statistic(_variance),
     "STDEV": _statistic(_standard_deviation),
