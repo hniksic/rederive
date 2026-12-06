@@ -1409,6 +1409,67 @@ async def test_a_definition_takes_apart_an_expression_in_its_parameters():
     )
 
 
+async def test_every_or_some_on_a_parameter_stays_the_test_of_an_if():
+    """An `EVERY` or `SOME` whose tests on a parameter are undecided stands, and as an
+    `IF` test it is the test as written, not a number compared with 0, so a call
+    decides it."""
+    await run(
+        "> InputMode := Word",
+        "> L(v) := IF(EVERY(VECTOR?(a_), a_, [v]), 1, 3)",
+        ("Y(m) := L(m)", "Y(m) := IF(EVERY(VECTOR?(a_), a_, [m]), 1, 3)"),
+        ("[Y([1]), Y(5)]", "[1, 3]"),
+        "> K(v) := IF(SOME(VECTOR?(a_), a_, [v, 2]), 1, 3)",
+        ("Z(m) := K(m)", "Z(m) := IF(SOME(VECTOR?(a_), a_, [m, 2]), 1, 3)"),
+        ("[Z([1]), Z(4)]", "[1, 3]"),
+        "> N(v) := IF(EVERY(NUMBER?(a_) AND a_ > 1, a_, [v]), 1, 3)",
+        ("W(m) := N(m)", "W(m) := IF(EVERY(NUMBER?(a_) AND a_ > 1, a_, [m]), 1, 3)"),
+        ("[W(2), W(0), W(x)]", "[1, 3, 3]"),
+        "> P(v) := IF(SOME(VECTOR?(a_) OR a_ > 2, a_, [v]), 1, 3)",
+        ("PP(m) := P(m)", "PP(m) := IF(SOME(VECTOR?(a_) OR a_ > 2, a_, [m]), 1, 3)"),
+        ("[PP([1]), PP(5), PP(1)]", "[1, 1, 3]"),
+        "> R(v) := IF(NOT EVERY(VECTOR?(a_), a_, [v]), 1, 3)",
+        ("RR(m) := R(m)", "RR(m) := IF(NOT EVERY(VECTOR?(a_), a_, [m]), 1, 3)"),
+        ("[RR([1]), RR(2)]", "[3, 1]"),
+        # Tests that are statements are joined, as anywhere.
+        "> G(v) := IF(SOME(v > 2, v, [v]), 1, 3)",
+        ("H(m) := G(m)", "H(m) := IF(m > 2, 1, 3)"),
+    )
+
+
+async def test_a_definition_treats_a_variable_as_what_may_be_a_vector():
+    """A call may supply a parameter with a vector, so a shown definition doesn't take
+    it for a scalar: its transpose stands, and so does `APPEND` of a vector holding
+    it."""
+    await run(
+        ("F(m) := m`", "F(m) := m`"),
+        ("[F([[1, 2]]), F(3)]", "[[[1], [2]], 3]"),
+        "> L(v) := v`",
+        ("G(m) := L(m)", "G(m) := m`"),
+        ("G([[1, 2]])", "[[1], [2]]"),
+        ("H(m) := APPEND([[1, 2], m])", "H(m) := APPEND([[1, 2], m])"),
+        ("[H([3]), H(3)]", "[[1, 2, 3], [1, 2, 3]]"),
+        # Outside a definition a variable is a scalar.
+        ("[x`, APPEND([[1, 2], x])]", "[x, [1, 2, x]]"),
+    )
+
+
+async def test_a_definition_calling_append_columns_on_a_parameter_keeps_its_tests():
+    """`APPEND_COLUMNS` tests `EVERY(VECTOR?(a_), a_, args_)`, transposes its arguments
+    and appends them, none of which is settled before a call supplies the parameter."""
+    await run(
+        (
+            "F(m) := APPEND_COLUMNS([1, 2; 3, 4], m)",
+            "F(m) := IF(EVERY(VECTOR?(a_), a_, [[[1, 2], [3, 4]], m]), "
+            "IF(SOME(MATRIX?(a_), a_, [[[1, 2], [3, 4]], m]), "
+            "APPEND([IF(MATRIX?([[1, 2], [3, 4]]), [[1, 2], [3, 4]]`, "
+            "[[[1, 2], [3, 4]]]), IF(MATRIX?(m), m`, [m])])`, "
+            "APPEND([[[1, 2], [3, 4]], m])), ?)",
+        ),
+        ("[F([5; 6]), F([5, 6])]", "[[[1, 2, 5], [3, 4, 6]], [[1, 2, 5], [3, 4, 6]]]"),
+        ("F(5)", "?"),
+    )
+
+
 async def test_a_binding_over_a_collection_still_to_come_keeps_its_body():
     """The elements may mention any variable the collection does, so nothing in the
     body treats the bound variable as independent of them."""

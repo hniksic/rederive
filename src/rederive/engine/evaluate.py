@@ -945,6 +945,15 @@ class _Evaluator(Converter):
             operand = mapped(operand, _vector_value)
         return super()._transpose(operand)
 
+    def may_be_vector(self, value: sp.Basic) -> bool:
+        """Whether `value`, which is no vector, may yet be one: in a definition being
+        shown, any variable in it may, as a call supplies the parameters (see
+        `_unsettled`). With `L(v) := v``, `F(m) := L(m)` is `F(m) := m``."""
+        return self.env.defining and any(
+            not isinstance(symbol, StringLiteral) and hasattr(symbol, "name")
+            for symbol in _free_symbols(value)
+        )
+
     def over_equations(
         self, build: Callable[[list[sp.Basic]], sp.Basic], operands: list[sp.Basic]
     ) -> sp.Basic | None:

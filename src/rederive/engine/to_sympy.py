@@ -1890,8 +1890,21 @@ class Converter:
             return Transposed(operand) if flipped is None else flipped
         if _symbolic_matrix(operand):
             return sp.Transpose(operand).doit()
+        if self.may_be_vector(operand):
+            return Transposed(operand)
         collapsed = _transposed_scalar(operand)
         return Transposed(operand) if collapsed is None else collapsed
+
+    def may_be_vector(self, value: sp.Basic) -> bool:
+        """Whether `value`, which is no vector, may yet be one: it mentions a parameter
+        of the definition at hand, which a call may supply with a vector. What treats a
+        variable as no vector then stands: `F(m) := m`` isn't `F(m) := m`, and `F(m) :=
+        APPEND([[1, 2], m])` isn't `F(m) := [1, 2, m]`."""
+        return bool(self.parameters) and any(
+            getattr(symbol, "name", "").split(" SUB ")[0] in self.parameters
+            for symbol in getattr(value, "free_symbols", ())
+            if not isinstance(symbol, StringLiteral)
+        )
 
     def _sub(self, node: Node) -> sp.Basic:
         """Element access on a vector, string or integer, a lookup in a set of pairs,
@@ -6998,8 +7011,9 @@ def as_condition(test: sp.Basic) -> sp.Basic:
 
 
 #: Built-ins answering true or false, which may stay a call until their argument is
-#: known.
-_PREDICATES = frozenset({"PRIME", "NUMBER", "PRIME?", *PREDICATES})
+#: known. `EVERY` and `SOME` stand where their tests are no statements yet, as
+#: `EVERY(VECTOR?(a_), a_, [m])` does in a definition with the parameter `m`.
+_PREDICATES = frozenset({"PRIME", "NUMBER", "PRIME?", "EVERY", "SOME", *PREDICATES})
 
 
 def _test(test: sp.Basic) -> sp.Basic:
@@ -7957,7 +7971,8 @@ def _appended(conv: Converter, args: list) -> sp.Basic:
     A single vector appends the elements of its vector elements, keeping the others in
     place, which flattens a matrix, `APPEND([[a, b], [c, d]])` being `[a, b, c, d]`, and
     removes one level of any other vector of vectors. A single vector of anything else
-    is itself.
+    is itself. The call stands while an element may yet be a vector (see
+    `Converter.may_be_vector`).
 
     Strings and integers concatenate instead (see `_joined`): `APPEND("a", 3)` is
     `"a3"`, `APPEND(12, 345)` is `12345`.
@@ -7968,6 +7983,11 @@ def _appended(conv: Converter, args: list) -> sp.Basic:
         return _joined(args)
     if len(args) == 1:
         (vector,) = args
+        if any(
+            not isinstance(element, Vector) and conv.may_be_vector(element)
+            for element in vector.args
+        ):
+            return None
         return Vector(
             *(
                 part
