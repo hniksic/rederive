@@ -70,12 +70,14 @@ from rederive.engine.to_sympy import (
 __all__ = [
     "Outcome",
     "Within",
+    "absorbed_points",
     "arbitrary",
     "between",
     "cofactor",
     "confined",
     "equations_of",
     "listed_in_order",
+    "merged_ranges",
     "numeric_roots",
     "oriented",
     "outcome",
@@ -466,8 +468,9 @@ def _disjunction(
 ) -> tuple[sp.Basic, ...]:
     """A disjunction solved as the solutions of each disjunct, as `SOLVE` writes them:
     `x = 9/8 OR x = 0` is the entries `x = 0` and `x = 9/8`. Each disjunct is solved
-    for the same variables, chosen for the whole as for the largest of them, and the
-    values of a single variable are listed in the order of an equation's."""
+    for the same variables, chosen for the whole as for the largest of them, the
+    values of a single variable are listed in the order of an equation's, and ranges
+    of it that contain or overlap one another are joined (see `merged_ranges`)."""
     disjuncts = sp.Or.make_args(expression)
     if not variables:
         count = max(
@@ -489,7 +492,85 @@ def _disjunction(
         if isinstance(variable, sp.Symbol):
             values = _ordered(entry.rhs for entry in entries)
             return tuple(_equated(variable, value, context) for value in values)
+    if len(variables) == 1:
+        (variable,) = _chosen(expression, context, variables, 1)
+        places = [
+            index
+            for index, entry in enumerate(entries)
+            if not isinstance(entry, sp.Equality) and solved_range(entry, variable)
+        ]
+        merged = merged_ranges([entries[index] for index in places], variable, context)
+        if merged == (sp.true,):
+            return (_equated(variable, constants.fresh(), context),)
+        if merged is not None:
+            rest = [entry for index, entry in enumerate(entries) if index not in places]
+            rest[places[0] : places[0]] = merged
+            return tuple(rest)
     return tuple(entries)
+
+
+def merged_ranges(
+    entries: Sequence[sp.Basic], variable: sp.Symbol, context: Context
+) -> tuple[sp.Basic, ...] | None:
+    """The ranges of `variable` that `entries` say it is in, with each range that
+    contains or overlaps another joined with it, in increasing order, or None if none
+    does or an entry isn't a range with number ends. `true` where they join into every
+    value.
+
+    As in Derive 6.10 (observed 2026-12-05 and 2026-12-06), `x < 1 OR -7 < x < -6` is
+    `x < 1`, `0 < x < 2 OR 1 < x < 3` is `0 < x < 3` and `x < 1 OR x <= 1` is `x <=
+    1`.
+    """
+    if len(entries) < 2:
+        return None
+    regions = [_region(entry, variable) for entry in entries]
+    if any(region is None or region.is_FiniteSet for region in regions):
+        return None
+    joined = sp.Union(*regions)
+    pieces = len(joined.args) if isinstance(joined, sp.Union) else 1
+    if pieces >= len(entries):
+        return None
+    if _is_everything(joined):
+        return (sp.true,)
+    return _ranges(joined, variable, context, _Constants())
+
+
+def absorbed_points(
+    points: Sequence[sp.Basic],
+    entries: Sequence[sp.Basic],
+    variable: sp.Symbol,
+    context: Context,
+) -> tuple[list[sp.Basic], tuple[sp.Basic, ...]] | None:
+    """The values of `variable` in `points` that the ranges `entries` don't take in, and
+    the ranges with the others taken in, or None if they take in none or an entry isn't
+    a range with number ends.
+
+    A point inside a range is part of it, as in Derive 6.10, where `SOLVE(x = 2 OR x >
+    1, x)` is `x > 1`, and a point at the open end of a range closes it: `x = 1 OR x >
+    1` is `x >= 1`.
+    """
+    numbers = [
+        value
+        for value in points
+        if value.is_number and not value.free_symbols and value.is_extended_real
+    ]
+    if not numbers or not entries:
+        return None
+    regions = [_region(entry, variable) for entry in entries]
+    if not all(isinstance(region, sp.Interval) for region in regions):
+        # An inequation `x /= 5` would be written as two ranges.
+        return None
+    joined = sp.Union(*regions, sp.FiniteSet(*numbers))
+    pieces = joined.args if isinstance(joined, sp.Union) else (joined,)
+    left = [value for piece in pieces if piece.is_FiniteSet for value in piece.args]
+    absorbed = [value for value in numbers if value not in left]
+    if not absorbed:
+        return None
+    ranges = sp.Union(*(piece for piece in pieces if not piece.is_FiniteSet))
+    written = _ranges(ranges, variable, context, _Constants())
+    if written is None:
+        return None
+    return [value for value in points if value not in absorbed], written
 
 
 def _in_parts(
@@ -3257,8 +3338,12 @@ def _inequality(
 
     A one-variable problem is solved as a set, giving one chained entry per interval.
     Anything else, such as a symbolic bound, goes to `reduce_inequalities`. A periodic
-    one is solved over one period, `SIN(x) > 0` as `0 < x < pi`, or `within` bounds
-    over each period they meet (`_periods_within`).
+    one is solved `within` bounds over each period they meet (`_periods_within`).
+    Without bounds it is left as it is, as Derive 6.10 leaves `SIN(x) > 0` and `COS(x)
+    > 1/2` (observed 2026-12-05): its solutions are ranges in every period, which no
+    finite answer lists, and those of one period are not the solution set. Where it
+    holds for no value or for every value, it is solved all the same: `SIN(x) > 2` is
+    false and `SIN(x) <= 1` true, as in Derive (observed 2026-12-06).
     """
     if isinstance(relation, sp.Unequality):
         return _unequal(relation, variable, context, constants)
@@ -3277,6 +3362,12 @@ def _inequality(
         except Exception:
             found = None
         region = _WITHIN.get()
+        if region is None and _period(evaluated, variable) is not None:
+            if found is sp.S.EmptySet:
+                return ()
+            if found is not None and _is_everything(found):
+                return (_equated(variable, constants.fresh(), context),)
+            return (relation,)
         if found is not None and region is not None:
             found = _periods_within(found, evaluated, variable, region.bounds)
             if found is None:
@@ -3343,6 +3434,18 @@ def _periods_within(
     return joined
 
 
+def _period(relation: Relational, variable: sp.Symbol) -> sp.Basic | None:
+    """The positive real period of `relation` in `variable`, or None if it has none that
+    sympy finds and proves positive."""
+    try:
+        period = sp.periodicity(relation.lhs - relation.rhs, variable)
+    except Exception:
+        return None
+    if period is None or _exact_sign(period) != 1:
+        return None
+    return period
+
+
 def _shifted(found: sp.Set, amount: sp.Basic) -> sp.Set | None:
     """`found`, a union of intervals and points, moved by `amount`, or None for a set
     of any other kind."""
@@ -3368,8 +3471,12 @@ def _unequal(
 ) -> tuple[sp.Basic, ...]:
     """`u /= v`, solved as every real value but the real solutions of `u = v`:
     `x^2 /= 4` is `x /= -2 AND x /= 2`. An equation without solutions makes it hold
-    everywhere, an identity nowhere, and an unsolved one leaves it unsolved.
+    everywhere, an identity nowhere, and an unsolved one leaves it unsolved. So does a
+    periodic one without bounds, whose solutions are families that the members listed
+    for an equation only stand for: `SIN(x) /= 0` is not `x /= 0 AND x /= pi`.
     """
+    if _WITHIN.get() is None and _period(relation, variable) is not None:
+        return (relation,)
     found = _equation(
         _residual(relation), variable, context, None, (), constants, True
     )

@@ -52,11 +52,13 @@ from rederive.engine.solving import (
     Outcome,
     Within,
     _cancels,
+    absorbed_points,
     arbitrary,
     between,
     cofactor,
     confined,
     listed_in_order,
+    merged_ranges,
     numeric_roots,
     outcome,
     parameter_condition,
@@ -742,6 +744,7 @@ def _solved(
     if call.bounds is not None:
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
+    _joined(found, symbols, context)
     if context.angle is Angle.DEGREE and formula.has(TrigonometricFunction):
         # The angles of a trigonometric equation are shown in degrees.
         _in_degrees(found)
@@ -751,6 +754,45 @@ def _solved(
     if disjuncts == [(sp.true, ())]:
         return sp.true
     return _either(_disjuncts(found, symbols, context, arranged=True))
+
+
+def _joined(found: _Found, symbols: tuple[sp.Symbol, ...], context: Context) -> None:
+    """Join the ranges of the one variable that contain or overlap one another, in the
+    place of the first of them (see `merged_ranges`), and take in the values of it
+    that lie in them or at their open ends (see `absorbed_points`)."""
+    if len(symbols) != 1:
+        return
+    names = [symbols[0].name]
+    places = [
+        index
+        for index, part in enumerate(found.others)
+        if not isinstance(part, _Branch) and _is_interval(part, names)
+    ]
+    merged = merged_ranges(
+        [found.others[index] for index in places], symbols[0], context
+    )
+    if merged is not None:
+        others = [
+            part for index, part in enumerate(found.others) if index not in places
+        ]
+        others[places[0] : places[0]] = merged
+        found.others = others
+        places = list(range(places[0], places[0] + len(merged)))
+    if not places or merged == (sp.true,):
+        return
+    taken = absorbed_points(
+        [row[0] for row in found.rows if len(row) == 1],
+        [found.others[index] for index in places],
+        symbols[0],
+        context,
+    )
+    if taken is None:
+        return
+    left, ranges = taken
+    found.rows = [row for row in found.rows if len(row) != 1 or row[0] in left]
+    others = [part for index, part in enumerate(found.others) if index not in places]
+    others[places[0] : places[0]] = ranges
+    found.others = others
 
 
 def _conjoined(solution: sp.Basic, conditions: tuple[sp.Basic, ...]) -> sp.Basic:

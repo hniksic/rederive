@@ -595,9 +595,63 @@ INEQUALITIES = [
     ("2*x >= 6", ["x >= 3"]),
     # The variable is isolated, not left inside `-3 < x - 2 < 3`.
     ("ABS(x - 2) < 3", ["-1 < x < 5"]),
-    # A periodic inequality is sampled once per family, like a periodic equation.
-    ("SIN(x) > 0", ["0 < x < pi"]),
+    # A periodic inequality without bounds is left as it is, as in Derive 6.10: one
+    # period's ranges are not its solutions.
+    ("SIN(x) > 0", ["SIN(x) > 0"]),
 ]
+
+
+#: Derive 6.10's answers (observed 2026-12-05 and 2026-12-06).
+UNBOUNDED_PERIODIC = [
+    ("SOLVE(SIN(x) > 0, x)", "SIN(x) > 0"),
+    ("SOLVE(COS(x) > 1/2, x)", "COS(x) > 1/2"),
+    ("SOLVE(SIN(x) > 2, x)", "false"),
+    ("SOLVE(SIN(x) <= 1, x)", "true"),
+    # Not in Derive's answers: an inequation is left as it is too.
+    ("SOLVE(SIN(x) /= 0, x)", "SIN(x) /= 0"),
+    ("SOLVE(TAN(x)^2 < 3, x)", "TAN(x)^2 < 3"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), UNBOUNDED_PERIODIC, ids=str)
+def test_a_periodic_inequality_without_bounds_stays_unsolved(text, expected):
+    assert simp(text) == expected
+
+
+#: Derive 6.10's answers (observed 2026-12-05 and 2026-12-06).
+MERGED_RANGES = [
+    ("SOLVE(x > SQRT(2) OR x < 1 OR (x > -7 AND x < -6), x)", "x < 1 OR x > SQRT(2)"),
+    ("SOLVE(x < 1 OR (x > -7 AND x < -6), x)", "x < 1"),
+    ("SOLVE(x^2 < 1 OR x^2 < 4, x)", "-2 < x < 2"),
+    ("SOLVE(x > 1 OR x > 2, x)", "x > 1"),
+    ("SOLVE(x^2 > 4 OR x > 5, x)", "x < -2 OR x > 2"),
+    ("SOLVE((x > 0 AND x < 2) OR (x > 1 AND x < 3), x)", "0 < x < 3"),
+    ("SOLVE(x < 1 OR x <= 1, x)", "x <= 1"),
+    ("SOLVE(x <= 1 OR x > 1, x)", "true"),
+    # Ranges apart stay apart, and so do points.
+    ("SOLVE(x > 3 OR x < 1, x)", "x < 1 OR x > 3"),
+    ("SOLVE(x^2 = 4 OR x > 5 OR x > 6, x)", "x = -2 OR x = 2 OR x > 5"),
+    ("SOLVE(x > 1 OR x > 2 OR a = b, x)", "x > 1 OR a - b = 0"),
+    ("SOLVE(x > 1 OR x > 2, x, 0, 5)", "1 < x <= 5"),
+    # A point inside a range is part of it, and one at its open end closes it.
+    ("SOLVE(x = 2 OR x > 1, x)", "x > 1"),
+    ("SOLVE(x = SQRT(2) OR x > 1, x)", "x > 1"),
+    ("SOLVE(x = 1 OR x > 1, x)", "x >= 1"),
+    ("SOLVE(x^2 = 1 OR x^2 < 1, x)", "-1 <= x <= 1"),
+    ("SOLVE(x = 2 OR x = 0 OR x > 1, x)", "x = 0 OR x > 1"),
+    ("SOLVE(x = 3 OR x /= 5, x)", "x = 3 OR x /= 5"),
+    ("SOLVE(x = a OR x > 1, x)", "x = a OR x > 1"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), MERGED_RANGES, ids=str)
+def test_a_range_inside_or_across_another_is_joined_with_it(text, expected):
+    assert simp(text) == expected
+
+
+def test_the_solve_command_joins_ranges_too():
+    assert sol("x > 1 OR x > 2") == ["x > 1"]
+    assert sol("x^2 < 1 OR x^2 < 4") == ["-2 < x < 2"]
 
 
 @pytest.mark.parametrize(("text", "expected"), INEQUALITIES, ids=str)
