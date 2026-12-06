@@ -9,16 +9,17 @@ canonical order.
 
 Elements are expressions, compared by identity once simplified, as `MEMBER?` and
 `IDENTICAL?` compare them, not by the values they may take: `{x + x, 2*x}` has one
-element, while `{a, b}` has two, `{a, b} INTERSECTION {c}` is `{}` and `{x} = {1}` is
-`false`, although `a`, `b` and `c` could be equal and `x` could be 1. Derive does this,
-and Derive programs depend on it, using sets and vectors of variable names as data. The
-newsletter worksheet 12/EXTREM_aus_Buch.DFW removes the variable a boundary is given
-for with `{v1, v2} \\ {v3}`, and Derive's saved result of `extrem(x^2*pi*y,
-9/6=y/(6-x), x, y, x, 0, 6)` has the boundary values only if `{x, y} \\ {x}` is `{y}`.
-Programs such as NonlinearRegression's `GAUSS_NEWTON` likewise select variables with
-`MEMBER?(i_, parm)`. A variable with a value is compared by its value. An operation on
-an operand that isn't an explicit set, such as an undeclared `s` or an ellipsis `{1,
-..., n}` that can't be counted, stands as written.
+element, while `{a, b}` has two and `{a, b} INTERSECTION {c}` is `{}`, although `a`, `b`
+and `c` could be equal. Derive does this, and Derive programs depend on it, using sets
+and vectors of variable names as data. The newsletter worksheet 12/EXTREM_aus_Buch.DFW
+removes the variable a boundary is given for with `{v1, v2} \\ {v3}`, and Derive's saved
+result of `extrem(x^2*pi*y, 9/6=y/(6-x), x, y, x, 0, 6)` has the boundary values only if
+`{x, y} \\ {x}` is `{y}`. Programs such as NonlinearRegression's `GAUSS_NEWTON` likewise
+select variables with `MEMBER?(i_, parm)`. Equality of two sets is the exception: it
+compares elements by value, as Derive 6.10 does, so `{x} = {1}` is undecided (see
+`equal_sets`). A variable with a value is compared by its value. An operation on an
+operand that isn't an explicit set, such as an undeclared `s` or an ellipsis `{1, ...,
+n}` that can't be counted, stands as written.
 
 The operations are heads that evaluate on construction (`SetUnion`, `SetIntersection`,
 `SetDifference` and `SetComplement`), so substituting a value into one that stood
@@ -38,7 +39,7 @@ once they can.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from fractions import Fraction
 
 import sympy as sp
@@ -104,23 +105,58 @@ def _order(element: sp.Basic) -> tuple:
 # -- equality ----------------------------------------------------------------------
 
 
-def equal_sets(left: sp.Basic, right: sp.Basic) -> bool | None:
+def equal_sets(
+    left: sp.Basic,
+    right: sp.Basic,
+    same: Callable[[sp.Basic, sp.Basic], bool | None],
+) -> bool | None:
     """Whether two sets are equal; None if that isn't known.
 
     Two set expressions are equal when they are the same: `(a INTERSECTION b)` = a`
-    UNION b`` is `true` by De Morgan's law. Two set literals, their elements simplified,
-    are equal exactly when they have the same elements, compared by identity as
-    expressions, not by value (see the module docstring): `{a, b} = {b, a}` is `true`,
-    while `{a, b} = {a, c}` and `{x} = {1}` are `false`. A set that isn't a literal, such
-    as a variable or a complement, is equal to another set only where it is the same
-    one."""
+    UNION b`` is `true` by De Morgan's law. Two set literals are equal when each
+    element of one equals an element of the other, `same` deciding whether two
+    elements are equal (None where it can't): `{1, 2} = {2, 1}` is `true`. They are
+    unequal when an element of one is certainly unequal to every element of the other,
+    as in `{1, 2} = {1, 3}`, or when one has more elements, all certainly distinct,
+    than the other has at all: `{1, 2} = {x}` is `false`. Otherwise the equality is
+    undecided: `{x} = {1}` holds at x = 1, and `{a, b} = {a, c}` where b = c. Unlike
+    `MEMBER?` and the operations below, equality compares elements by value, as Derive
+    does. A set that isn't a literal, such as a variable or a complement, is equal to
+    another set only where it is the same one."""
     if not (is_set(left) and is_set(right)):
         return None
     if left == right:
         return True
     if not (isinstance(left, SetOf) and isinstance(right, SetOf)):
         return None
-    return False
+    verdicts: dict[frozenset[sp.Basic], bool | None] = {}
+
+    def equal(one: sp.Basic, other: sp.Basic) -> bool | None:
+        key = frozenset((one, other))
+        if key not in verdicts:
+            verdicts[key] = True if one == other else same(one, other)
+        return verdicts[key]
+
+    decided = True
+    for these, those in ((left.args, right.args), (right.args, left.args)):
+        for element in these:
+            if element in those:
+                continue
+            found = [equal(element, other) for other in those]
+            if True in found:
+                continue
+            if all(verdict is False for verdict in found):
+                return False
+            decided = False
+    if decided:
+        return True
+    for these, those in ((left.args, right.args), (right.args, left.args)):
+        if len(these) > len(those) and all(
+            equal(one, other) is False
+            for one, other in itertools.combinations(these, 2)
+        ):
+            return False
+    return None
 
 
 def size(collection: SetOf) -> sp.Basic:

@@ -100,19 +100,38 @@ def test_a_top_level_equation_keeps_its_form(text, expected):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Set literals are compared by their elements, by identity as simplified
-        # expressions rather than by value (see `rederive.engine.sets`).
-        ("{x} = {1}", "false"),
-        ("{x} = {y}", "false"),
-        ("[{x} = {1}]", "[false]"),
-        ("IF({x} = {1}, 1, 2)", "2"),
-        ("{x} SUBSET {1}", "false"),
-        ("{1, 2} = {2, 1, 2}", "{1, 2} = {1, 2}"),
+        # Set literals are compared by the values of their elements (see
+        # `rederive.engine.sets.equal_sets`), and an equation of sets is decided at the
+        # top level too, as Derive 6.10 decides them.
+        ("{1, 2} = {2, 1}", "true"),
+        ("{x, 1} = {1, x}", "true"),
+        ("{1} = {1, 1}", "true"),
+        ("{1, 2} = {2, 1, 2}", "true"),
+        ("{1, 2} /= {2, 1}", "false"),
+        ("{x^2 - 1} = {(x - 1)*(x + 1)}", "true"),
+        ("{{1, 2}} = {{2, 1}}", "true"),
+        ("{1, 2} = [1, 2]", "false"),
+        ("{x} = {1}", "{x} = {1}"),
+        ("{x} = {y}", "{x} = {y}"),
+        ("{x, y} = {1, 2}", "{x, y} = {1, 2}"),
+        ("{x, 1} = {1, 2}", "{1, x} = {1, 2}"),
+        ("[{x} = {1}]", "[{x} = {1}]"),
+        ("IF({x} = {1}, 1, 2)", "IF({x} = {1}, 1, 2)"),
+        ("{1, 2} = {1, 3}", "false"),
+        ("{x, x + 1} = {1, 2, 3}", "false"),
         ("{1} = {2}", "false"),
         ("{1, 2} = {x}", "false"),
         ("IF({1, 2} = {x}, 1, 2)", "2"),
+        # `SUBSET` compares elements by identity, as `MEMBER?` does, and as Derive 6.10
+        # gives the first (observed 2026-12-06).
+        ("{x} SUBSET {1}", "false"),
         ("{3} SUBSET {1, 2}", "false"),
         ("{3} SUBSET {1, x}", "false"),
+        # A set is no number: Derive 6.10 gives `false` for the first (observed
+        # 2026-12-06).
+        ("{{1}} = {1}", "false"),
+        ("{{1}} = {x}", "false"),
+        ("{{x}} = {{1}}", "{{x}} = {{1}}"),
         # A set that isn't a literal has unknown elements.
         ("[{x} = s]", "[{x} = s]"),
         # A statement equals true where it holds and false where it fails.

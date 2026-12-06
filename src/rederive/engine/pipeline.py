@@ -676,7 +676,8 @@ def _relation(
     top level: `? = 0` stays and `? /= 0` is `?`, as in Derive 6.10. Otherwise values
     whose kinds decide an equation (`compared`, `equal_sets`) decide it there too, so
     an equation of two vectors is the conjunction of the element equations, which are
-    below the top level and decided: `[1, 2] = [1, 2]` is `true`.
+    below the top level and decided: `[1, 2] = [1, 2]` is `true`. An equation of two
+    sets is decided at the top level too, from the values of their elements.
 
     An ordering is decided only for real sides, since `x < x + 1` means nothing for
     complex `x`. It is decided like an `IF` test, using declared domains. An equation
@@ -685,9 +686,11 @@ def _relation(
     With `decide` off (soLve's pipeline), the sides are simplified and the relation left
     for solving.
 
-    Two sets are equal when they have the same elements, compared as simplified
-    expressions. Two vectors, two strings, and a vector or string and a value of another
-    kind are compared as `compared` says.
+    Two sets are equal when they have the same elements, compared by value (see
+    `equal_sets`), and an equation of sets is decided at the top level too, as Derive
+    decides `{1, 2} = {2, 1}`; where the elements' equality is undecided, as in `{x} =
+    {1}`, the equation stands. Two vectors, two strings, and a vector or string and a
+    value of another kind are compared as `compared` says.
 
     For soLve, two vectors of the same length are equated element by element, as section
     8.5 uses to read off a solved system: `[[x], [y], [z]] = A^-1 . b` gives three
@@ -699,6 +702,7 @@ def _relation(
     if top and expression.func is sp.Eq and (
         left == right
         and not isinstance(left, Vector | BooleanAtom)
+        and not is_set(left)
         or isinstance(left, StringLiteral)
         and isinstance(right, StringLiteral)
     ):
@@ -709,9 +713,11 @@ def _relation(
         # A string declared a vector is a vector variable: `"IRR" = [10, 20]` stands.
         return expression.func(left, right, evaluate=False)
     if decide and expression.func in (sp.Eq, sp.Ne):
-        verdict = equal_sets(left, right)
+        verdict = equal_sets(left, right, lambda one, other: _same(one, other, context))
         if verdict is not None:
             return sp.true if verdict == (expression.func is sp.Eq) else sp.false
+        if isinstance(left, SetOf) and isinstance(right, SetOf):
+            return expression.func(left, right, evaluate=False)
 
         def element(func, one: sp.Basic, other: sp.Basic) -> sp.Basic:
             return _stated(func, one, other, context, decide)
@@ -769,6 +775,31 @@ def _ordered_elementwise(
             return None
         elements.append(element)
     return Vector(*elements)
+
+
+def _same(one: sp.Basic, other: sp.Basic, context: Context) -> bool | None:
+    """Whether two elements of sets are equal for every value of their variables: True
+    or False where that is decided, None where it isn't (see `equal_sets`)."""
+    if one == other:
+        return True
+    verdict = equal_sets(one, other, lambda u, v: _same(u, v, context))
+    if verdict is not None:
+        return verdict
+    if is_set(one) or is_set(other):
+        # A set is no number: `{{1}} = {1}` is false, as in Derive 6.10 (observed
+        # 2026-12-06).
+        number = other if is_set(one) else one
+        if is_set(number) or isinstance(number, Vector):
+            return None
+        return False if _scalar_valued(number, context) else None
+
+    def element(func, u: sp.Basic, v: sp.Basic) -> sp.Basic:
+        return _stated(func, u, v, context, True)
+
+    found = compared(sp.Eq, one, other, element)
+    if found is None and isinstance(one, sp.Expr) and isinstance(other, sp.Expr):
+        found = _stated(sp.Eq, one, other, context, True)
+    return True if found is sp.true else False if found is sp.false else None
 
 
 def _declared_vector_string(sides: tuple[sp.Basic, ...], context: Context) -> bool:
