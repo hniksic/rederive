@@ -18,7 +18,7 @@ constant `@n`. It holds the solutions found: an equation left unsolved and a con
 on the parameters found beside the solutions of an equation are left out, so `[]` says
 that none was found, not that there is none. A value that holds under a condition on
 the parameters is `IF(condition, value)`, and a formula in none of the variables is
-solved by every value where it holds: `SOLUTIONS(a = b, x)` is `[IF(a - b = 0, @1)]`.
+solved by every value where it holds: `SOLUTIONS(a = b, x)` is `[IF(a = b, @1)]`.
 
 `NSOLVE` and `NSOLUTIONS` solve one equation in one variable numerically, in the forms
 of `SOLVE` and `SOLUTIONS`: every root of a polynomial, or one real root of anything
@@ -55,13 +55,13 @@ from rederive.engine.solving import (
     absorbed_points,
     arbitrary,
     between,
-    cofactor,
     confined,
     listed_in_order,
     merged_ranges,
     numeric_roots,
     outcome,
-    parameter_condition,
+    parameter_conditions,
+    parameter_values,
     solved_range,
     unsolved_equation,
     within,
@@ -294,6 +294,148 @@ def _conjunctions(formula: sp.Basic) -> list[list[sp.Basic]] | None:
     return found
 
 
+#: How many conjunctions the values of its conditions may split one into, beyond which
+#: a condition stays as it is.
+_MOST_SPLIT = 64
+
+
+def _conditions_written(
+    conjunctions: list[list[sp.Basic]],
+    symbols: tuple[sp.Symbol, ...],
+    context: Context,
+    decide: Decider,
+) -> list[list[sp.Basic]]:
+    """The conjunctions with their conditions on the parameters, the relations in none
+    of the variables, rewritten, and the values those conditions fix put into the
+    other relations.
+
+    A condition is rearranged as a relation below the top level is (see
+    `pipeline._rearranged`), keeping the form it was written in: `2*a = 2*b` is `a =
+    b`, `2*a > 4` is `a > 2`, and `a^2 = b` and `a*b = 0` stay, as in Derive 6.10
+    (observed 2026-12-05 and 2026-12-06). An equation in one parameter is solved for
+    its values, where they can be listed exactly (see `solving.parameter_values`):
+    `a^2 = 2` is `a = -SQRT(2) OR a = SQRT(2)`, and `#e^a = 2` is `a = LN(2)`; a periodic
+    one is not, though `3*SIN(2*t) = 0` is `SIN(2*t) = 0`. A condition with several
+    values splits its conjunction into one for each, and one that can't hold drops it.
+
+    Derive 6.10 solves `a^2 = 2` so, but leaves `#e^a = 2` as written: `SOLVE(x = 1 OR
+    #e^a = 2, x)` is `#e^a = 2 OR x = 1`. Rederive gives `x = 1 OR a = LN(2)`, the one
+    real value at which `#e^a = 2` holds, as Derive's own `SOLVE(#e^a = 2, a)` finds:
+    a condition in one parameter is solved whatever its function, where Derive's
+    choice of which to solve follows no rule found.
+
+    A condition `a = c`, `c` a number, fixes the parameter, and `c` is put for it in the
+    other relations of the conjunction, as in Derive 6.10 (observed 2026-12-06): `x^2 =
+    a AND a = 4` is solved as `x^2 = 4 AND a = 4`, and `x = a + b AND a = 1 AND b = 2`
+    as `x = 3 AND a = 1 AND b = 2`. A conjunction whose conditions are then false is
+    dropped.
+
+    Derive 6.10 gives `[]` for `SOLUTIONS(x^2 = a AND a = 4, x)` (observed 2026-12-06).
+    Rederive gives `[IF(a = 4, 2), IF(a = 4, -2)]`, as it lists the solutions of
+    `SOLUTIONS(x^2 = 4 AND a = b, x)` under their condition: `[]` is wrong when `a = 4`,
+    and says that no solution was found. That rule is the maintainer's decision, made on
+    2026-12-05 after reviewing Derive's answer for `a = b` (see `_conditional_rows`);
+    Derive's answer for `a = 4` was not reviewed separately.
+    """
+    written: list[list[sp.Basic]] = []
+    for relations in conjunctions:
+        choices: list[list[sp.Basic]] = [[]]
+        for relation in relations:
+            options = (
+                [[relation]]
+                if relation.has(*symbols)
+                else _condition_options(relation, context, decide)
+            )
+            if len(choices) * len(options) > _MOST_SPLIT:
+                options = [[relation]]
+            choices = [chosen + option for chosen in choices for option in options]
+        for chosen in choices:
+            fixed = _fixed_put(chosen, symbols, decide)
+            if fixed is not None and fixed not in written:
+                written.append(fixed)
+    return written
+
+
+def _condition_options(
+    relation: sp.Basic, context: Context, decide: Decider
+) -> list[list[sp.Basic]]:
+    """A condition on the parameters, rewritten as `_conditions_written` says, as the
+    conjunctions of relations it is the disjunction of: `[]` where it can't hold, and
+    `[[]]` where it always does."""
+    try:
+        rewritten = decide(relation)
+    except Exception:
+        return [[relation]]
+    if rewritten is sp.true:
+        return [[]]
+    if rewritten is sp.false:
+        return []
+    options: list[list[sp.Basic]] = []
+    for disjunct in sp.Or.make_args(rewritten):
+        parts = list(sp.And.make_args(disjunct))
+        if not all(isinstance(part, Relational) for part in parts):
+            return [[relation]]
+        if len(parts) == 1 and isinstance(parts[0], sp.Equality):
+            (equation,) = parts
+            symbols = equation.free_symbols
+            if len(symbols) == 1:
+                (parameter,) = symbols
+                if equation.lhs != parameter or equation.rhs.has(parameter):
+                    values = parameter_values(
+                        equation.lhs - equation.rhs, parameter, context
+                    )
+                    if values is not None:
+                        options.extend(
+                            [_equated(parameter, value, context)] for value in values
+                        )
+                        continue
+        options.append(parts)
+    return options
+
+
+def _fixed_put(
+    relations: list[sp.Basic], symbols: tuple[sp.Symbol, ...], decide: Decider
+) -> list[sp.Basic] | None:
+    """A conjunction with the number each condition `a = c` fixes a parameter to put
+    for it in the other relations, or None if a condition is then false."""
+    fixed: dict[sp.Symbol, sp.Basic] = {}
+    fixing = []
+    for relation in relations:
+        if (
+            _fixes(relation)
+            and not relation.has(*symbols)
+            and relation.lhs not in fixed
+        ):
+            fixed[relation.lhs] = relation.rhs
+            fixing.append(relation)
+    if not fixed:
+        return relations
+    put = []
+    for relation in relations:
+        if relation in fixing or not relation.free_symbols & fixed.keys():
+            put.append(relation)
+            continue
+        try:
+            # Built unevaluated: sympy would decide `x^2 = -4` false for a real `x`,
+            # though the equation has the solutions `x = -2*#i` and `x = 2*#i`.
+            replaced = relation.func(
+                *(side.xreplace(fixed) for side in relation.args), evaluate=False
+            )
+            if not replaced.has(*symbols):
+                replaced = decide(replaced)
+        except Exception:
+            put.append(relation)
+            continue
+        if replaced is sp.false:
+            return None
+        if replaced is sp.true:
+            continue
+        if not isinstance(replaced, Relational):
+            replaced = relation
+        put.append(replaced)
+    return put
+
+
 def _named(formula: sp.Basic, context: Context) -> tuple[str, ...]:
     """The variables of `formula` in the variable order, for the one-argument form."""
     names = {
@@ -397,6 +539,12 @@ def _solve_all(
             for condition, truth in zip(conditions, truths, strict=True)
             if truth is not sp.true
         ]
+        if conditions and len(conditions) == len(relations):
+            # Every value is a solution where the conditions hold.
+            found.merge(
+                _Found(others=[_Branch(tuple(conditions), _Found(everything=True))])
+            )
+            continue
         if conditions and len(conditions) < len(relations):
             found.merge(
                 _conditioned(
@@ -442,13 +590,46 @@ def _solve_all(
     places = [
         index for index, part in enumerate(found.others) if isinstance(part, _Branch)
     ]
-    branches = sorted(
-        (found.others[index] for index in places),
-        key=lambda branch: [sp.default_sort_key(c) for c in branch.conditions],
-    )
+    branches = _branch_order([found.others[index] for index in places])
     for index, branch in zip(places, branches, strict=True):
         found.others[index] = branch
     return found
+
+
+
+def _branch_order(branches: list[_Branch]) -> list[_Branch]:
+    """Solutions under conditions in a fixed order, the order of `SOLUTIONS`, which
+    `SOLVE` writes back to front (see `_in_derive_order`). Those under numbers given to
+    the same parameters come first, the numbers in the order of `SOLUTIONS` (see
+    `solving.listed_in_order`), so that `SOLVE(x^2 = a AND a^2 = 4, x)` has the
+    solutions under `a = -2` before those under `a = 2`, as in Derive 6.10 (observed
+    2026-12-06); the rest follow, sorted."""
+    groups: dict[tuple[str, ...], dict[tuple[sp.Basic, ...], _Branch]] = {}
+    rest = []
+    for branch in branches:
+        if all(_fixes(condition) for condition in branch.conditions):
+            names = tuple(condition.lhs.name for condition in branch.conditions)
+            values = tuple(condition.rhs for condition in branch.conditions)
+            groups.setdefault(names, {})[values] = branch
+        else:
+            rest.append(branch)
+    ordered = []
+    for names in sorted(groups):
+        group = groups[names]
+        ordered.extend(group[values] for values in listed_in_order(list(group)))
+    rest.sort(key=lambda branch: [sp.default_sort_key(c) for c in branch.conditions])
+    return ordered + rest
+
+
+def _fixes(condition: sp.Basic) -> bool:
+    """Whether `condition` gives a parameter a number: `a = 4`."""
+    return (
+        isinstance(condition, sp.Equality)
+        and type(condition.lhs) is sp.Symbol
+        and isinstance(condition.rhs, sp.Expr)
+        and not condition.rhs.free_symbols
+        and not condition.rhs.has(sp.nan, sp.zoo, sp.oo, -sp.oo)
+    )
 
 
 def _truth(relation: sp.Basic) -> sp.Basic | None:
@@ -509,13 +690,14 @@ def _single(
         return found
     residual = relation.lhs - relation.rhs
     try:
-        numerator, denominator = sp.fraction(sp.together(residual))
+        numerator = sp.fraction(sp.together(residual))[0]
         coefficient, factors = sp.factor_list(numerator)
     except Exception:
-        denominator, coefficient, factors = sp.S.One, sp.S.One, [(residual, 1)]
+        coefficient, factors = sp.S.One, [(residual, 1)]
     if coefficient.is_zero:
         found.everything = True
         return found
+    conditions = None
     for factor, _ in factors:
         if factor.is_number:
             if factor.is_zero:
@@ -523,10 +705,9 @@ def _single(
             continue
         present = [symbol for symbol in symbols if factor.has(symbol)]
         if not present:
-            rest = cofactor(coefficient, factors, denominator, factor)
-            condition = parameter_condition(factor, rest, context)
-            if condition is not None:
-                found.others.append(condition)
+            if conditions is None:
+                conditions = parameter_conditions(residual, symbols, context, divisors)
+                found.others.extend(conditions)
             continue
         if len(present) > 1:
             found.others.append(unsolved_equation(factor, context))
@@ -747,6 +928,7 @@ def _solved(
     if conjunctions is None:
         return None
     symbols = _symbols(formula, names)
+    conjunctions = _conditions_written(conjunctions, symbols, context, decide)
     with _within(call, symbols) as region:
         found = _solve_all(conjunctions, symbols, context, divisors, call.real, False)
     _polish(found, decide)
@@ -821,6 +1003,17 @@ def _either(disjuncts: list[tuple[sp.Basic, tuple[sp.Basic, ...]]]) -> sp.Basic:
     # `Written` keeps the order of AND and OR (to_sympy.py). This departure is the
     # maintainer's decision, made on 2026-12-05 after reviewing Derive's answer; don't
     # change it to follow Derive without asking.
+    #
+    # Derive 6.10 writes the conditions with each solution: `SOLVE(x^2 = a AND a = 4, x)`
+    # is `(x = -2 AND a = 4) OR (x = 2 AND a = 4)`, and `SOLVE(x^2 > 4 AND a = b, x)`
+    # likewise. Rederive states them once for a run of solutions under the same
+    # conditions, `(x = -2 OR x = 2) AND a = 4`, as it does for `SOLVE(x^2 = 4 AND a > 0,
+    # x)`: the same statement, written shorter, and Derive's form would only repeat the
+    # conditions in the order this departure already keeps. Likewise Derive pairs each
+    # solution with each value of a condition, giving four disjuncts for `SOLVE(x^2 = 4
+    # AND a^2 = 2, x)`, where Rederive writes `(x = -2 OR x = 2) AND a = -SQRT(2) OR (x =
+    # -2 OR x = 2) AND a = SQRT(2)`. This departure is the maintainer's decision, made
+    # after reviewing Derive's answer; don't change it to follow Derive without asking.
     written = []
     for conditions, run in itertools.groupby(disjuncts, key=lambda pair: pair[1]):
         solutions = [solution for solution, _ in run]
@@ -1413,6 +1606,7 @@ def _solutions(
             conjunctions = [[]]
         elif decided is sp.false:
             conjunctions = []
+    conjunctions = _conditions_written(conjunctions, symbols, context, decide)
     with _within(call, symbols) as region:
         found = _solve_all(conjunctions, symbols, context, divisors, call.real, True)
     _polish(found, decide)
@@ -1452,7 +1646,7 @@ def _conditional_rows(
 
     Derive 6.10 gives `[]` for `SOLUTIONS(x^2 = 4 AND a = b, x)` and for `SOLUTIONS(a =
     b, x)` (observed 2026-12-05). Rederive gives `[IF(a = b, 2), IF(a = b, -2)]` and
-    `[IF(a - b = 0, @1)]`. `[]` is wrong when `a = b`: then 2 and -2 solve the first,
+    `[IF(a = b, @1)]`. `[]` is wrong when `a = b`: then 2 and -2 solve the first,
     and every `x` the second. A program testing `DIM(SOLUTIONS(...)) = 0` would
     conclude that there is no solution. This departure is the maintainer's decision,
     made on 2026-12-05 after reviewing Derive's answer; don't change it to follow Derive

@@ -76,7 +76,6 @@ __all__ = [
     "absorbed_points",
     "arbitrary",
     "between",
-    "cofactor",
     "confined",
     "equations_of",
     "listed_in_order",
@@ -84,7 +83,8 @@ __all__ = [
     "numeric_roots",
     "oriented",
     "outcome",
-    "parameter_condition",
+    "parameter_conditions",
+    "parameter_values",
     "periodic",
     "solved_range",
     "solutions",
@@ -765,20 +765,15 @@ def _scalar(
         found = _at_poles(sides, variable, context, constants, real)
         return (expression,) if found is None else found
     residual = _residual(expression)
-    parted = None if bounds is not None else _parameter_factors(residual, variable)
-    if parted is None:
+    reduced = None if bounds is not None else _parameter_factors(residual, variable)
+    if reduced is None:
         return _equation(residual, variable, context, bounds, divisors, constants, real)
-    reduced, factors = parted
     found = _equation(reduced, variable, context, None, divisors, constants, real)
     if any(_is_identity(entry, variable, constants) for entry in found):
         return found
-    conditions = [
-        parameter_condition(factor, rest, context) for factor, rest in factors
-    ]
+    conditions = parameter_conditions(residual, (variable,), context, divisors)
     return found + tuple(
-        condition
-        for condition in dict.fromkeys(conditions)
-        if condition is not None and condition not in found
+        condition for condition in conditions if condition not in found
     )
 
 
@@ -833,18 +828,10 @@ def _at_poles(
     return found
 
 
-def _parameter_factors(
-    residual: sp.Basic, variable: sp.Symbol
-) -> tuple[sp.Basic, list[tuple[sp.Basic, sp.Basic]]] | None:
-    """`residual` without the factors of its numerator free of `variable`, and those
-    factors, each with what multiplies it in `residual`, or None if it has none but
-    numbers.
-
-    Each such factor is a condition on the parameters under which every value solves
-    the equation: `Ieff^2*R*T = Imax^2*R*T/2` holds for any `Ieff` where `R = 0` or `T =
-    0`. A power counts once, and the factors are those of the numerator over the
-    rationals, so a product of parameters is split.
-    """
+def _parameter_factors(residual: sp.Basic, variable: sp.Symbol) -> sp.Basic | None:
+    """`residual` without the factors of its numerator free of `variable`, or None if it
+    has none but numbers. Those factors give the conditions on the parameters (see
+    `parameter_conditions`); the rest is solved for `variable`."""
     if not residual.has(variable) or not residual.free_symbols - {variable}:
         return None
     try:
@@ -852,12 +839,7 @@ def _parameter_factors(
         coefficient, factors = sp.factor_list(numerator)
     except Exception:
         return None
-    free = [
-        (factor, power)
-        for factor, power in factors
-        if not factor.has(variable) and not factor.is_number
-    ]
-    if not free:
+    if all(factor.has(variable) or factor.is_number for factor, _ in factors):
         return None
     kept = sp.Mul(
         *(
@@ -866,13 +848,10 @@ def _parameter_factors(
             if factor.has(variable) or factor.is_number
         )
     )
-    return coefficient * kept / denominator, [
-        (factor, cofactor(coefficient, factors, denominator, factor))
-        for factor, _ in free
-    ]
+    return coefficient * kept / denominator
 
 
-def cofactor(
+def _cofactor(
     coefficient: sp.Basic,
     factors: list[tuple[sp.Basic, int]],
     denominator: sp.Basic,
@@ -880,7 +859,7 @@ def cofactor(
 ) -> sp.Basic:
     """What multiplies the power of `factor` in a residual, the numerator of which
     factors as `coefficient` times `factors`: the rest, which must be defined where the
-    factor's condition holds (see `parameter_condition`)."""
+    factor's condition holds (see `parameter_conditions`)."""
     others = (other**power for other, power in factors if other != factor)
     return coefficient * sp.Mul(*others) / denominator
 
@@ -903,46 +882,239 @@ def _never_zero(value: sp.Basic) -> bool:
     return False
 
 
-def parameter_condition(
-    factor: sp.Basic, rest: sp.Basic, context: Context
-) -> sp.Basic | None:
-    """`factor = 0` as a condition on the parameters under which `factor*rest`, an
-    equation's residual, is zero for every value of the variables. It is solved for the
-    parameter where it is the only one and the factor is linear in it.
+def parameter_conditions(
+    residual: sp.Basic,
+    variables: Iterable[sp.Symbol],
+    context: Context,
+    divisors: Sequence[sp.Basic] = (),
+) -> list[sp.Basic]:
+    """The conditions on the parameters under which `residual`, an equation's, is zero
+    for every value of the `variables`: one or more for each factor of its numerator in
+    none of them. `Ieff^2*R*T = Imax^2*R*T/2` holds for any `Ieff` where `R = 0` or `T =
+    0`. The factors are those of the numerator over the rationals, so a product of
+    parameters is split, and a power counts once.
 
-    None where it provably fails, as a variable declared positive is never 0, nor is a
-    factorial, a gamma function or an exponential, and where `rest` isn't shown to be
-    defined at the factor's zeros (see `_defined_at_zeros`): `a*x/(#e^a - 1)` is 0/0 at
-    `a = 0`, which is no solution, nor made one by the limit there. A condition that
-    holds at only some of its zeros is left out too, as special values of the
-    parameters are elsewhere: `SIN(a)*x/a` gets none, though every `x` solves it where
-    `SIN(a) = 0` except at `a = 0`.
+    Each factor gives its conditions as `_factor_conditions` says. Where the variables'
+    coefficient divides by something that may vanish in a parameter none of these
+    factors holds, solving them would lose the values at which the equation is
+    undefined, so the condition is the coefficient, without its numeric factor,
+    equated to zero: `a*x/(b - 1)` gives `a/(b - 1) = 0`, since at `a = 0` and `b = 1`
+    no `x` solves it, and `a^2*x/(b - 1)` gives `a^2/(b - 1) = 0`, as in Derive 6.10.
+    A divisor that can't vanish loses nothing: `a*x/(b^2 + 1)` gives `a = 0`. A divisor
+    in the parameters of the factors is left to them: `a*b*x/(a - 1)` gives `a = 0` and
+    `b = 0`.
+
+    `divisors` are what the equation divided by as written, which `residual` may no
+    longer show, and they count as its divisors: `a*x/ABS(a)`, `SIGN(a)*x` once
+    simplified, gives no condition, since `SIGN(a)` vanishes only where `ABS(a)` does.
+
+    Derive 6.10 drops the condition where the coefficient has a denominator: `SOLVE(a*x/(a
+    - 1) = 0, x)` is `x = 0`, likewise with `a + 1`, `a^2 + 1` or `a*b` over `a - 1`, and
+    `SOLVE((a - 1)*x/(a - 2) = 0, x)` is `x = 0`. Rederive gives `x = 0 OR a = 0` (and `b
+    = 0`), and `x = 0 OR a = 1`: at `a = 0` the equation is `0 = 0`, which every `x`
+    solves, as Derive's own `SOLVE(a*x = 0, x)` says. This departure is the maintainer's
+    decision, made after reviewing Derive's answer; don't change it to follow Derive
+    without asking.
+
+    Derive 6.10 also gives `x = 0` for `SOLVE(a*x/(#e^a - b) = 0, x)`, whose divisor is
+    in both the factor's parameter and another. Rederive gives `x = 0 OR a/(b - #e^a) =
+    0`, for the same reason: at `a = 0` and `b = 2` the equation is `0 = 0`.
+    """
+    variables = tuple(variables)
+    if not residual.has(*variables) or not residual.free_symbols - set(variables):
+        return []
+    # A divisor's variables are matched by name, which identifies them across Simplify.
+    symbols = {symbol.name: symbol for symbol in residual.free_symbols}
+    written = sp.Mul(
+        *(
+            divisor.xreplace(
+                {
+                    symbol: symbols[symbol.name]
+                    for symbol in divisor.free_symbols
+                    if getattr(symbol, "name", None) in symbols
+                }
+            )
+            for divisor in divisors
+        )
+    )
+    try:
+        numerator, denominator = sp.fraction(sp.together(residual))
+        coefficient, factors = sp.factor_list(numerator)
+        below = sp.factor_list(denominator)[1]
+        below += [
+            (factor, power)
+            for factor, power in sp.factor_list(written)[1]
+            if all(factor != other for other, _ in below)
+        ]
+    except Exception:
+        return []
+    free = [
+        (factor, power)
+        for factor, power in factors
+        if not factor.has(*variables) and not factor.is_number
+    ]
+    vanishing = [
+        (factor, power)
+        for factor, power in below
+        if not factor.has(*variables)
+        and not factor.is_number
+        and _may_vanish(factor, context)
+    ]
+    conditions: list[sp.Basic] = []
+    over = [divisor for divisor, _ in vanishing]
+    for factor, _ in free:
+        rest = _cofactor(coefficient, factors, denominator * written, factor)
+        for condition in _factor_conditions(factor, rest, over, context):
+            if condition not in conditions:
+                conditions.append(condition)
+    if not conditions:
+        return []
+    named = set().union(*(factor.free_symbols for factor, _ in free))
+    if any(not divisor.free_symbols <= named for divisor, _ in vanishing):
+        numerator_part = sp.Mul(
+            *(factor**power for factor, power in free if not _never_zero(factor))
+        )
+        denominator_part = sp.Mul(*(divisor**power for divisor, power in vanishing))
+        return [
+            _relation(
+                sp.Eq,
+                normal_form(numerator_part / denominator_part, context.order),
+                sp.Integer(0),
+            )
+        ]
+    return conditions
+
+
+def _factor_conditions(
+    factor: sp.Basic,
+    rest: sp.Basic,
+    over: list[sp.Basic],
+    context: Context,
+) -> list[sp.Basic]:
+    """The conditions on the parameters that `factor`, a factor of an equation's
+    residual in none of the variables, gives: under each, `factor*rest` is zero for
+    every value of the variables. `over` are the divisors of the residual in none of
+    the variables that may vanish.
+
+    A factor in one parameter is solved for the values of the parameter, real unless it
+    is declared complex, where they can be listed exactly (see `parameter_values`):
+    `(x - 1)*(a^2 - 2)` gives `a = -SQRT(2)` and `a = SQRT(2)`, `(x - 1)*LN(a)` gives `a
+    = 1`, and `a^2 + 1` none, as in Derive 6.10 (observed 2026-12-05). A value at which
+    `rest` is undefined is no solution, nor made one by the limit there: `a*x/(#e^a -
+    1)` is 0/0 at `a = 0`.
+
+    A periodic factor is not solved, and is written as an unsolved equation is:
+    `3*SIN(2*t)` gives `SIN(2*t) = 0`. Where `rest` divides by something in its
+    parameter that may vanish, solving it could lose the values where that is zero, so
+    the condition is the factor over those divisors: `SIN(a)*x/a` gives `SIN(a)/a = 0`,
+    and `COS(a)*x/a` gives `COS(a)/a = 0`, as in Derive 6.10 (observed 2026-12-05),
+    though no zero of `COS(a)` is one of `a`. A factor in one parameter that can't be
+    solved exactly is unsolved too, where `rest` is defined at every value of the
+    parameter.
+
+    A factor in several parameters stays as it is, `a - b = 0`, where `rest` is shown
+    defined at its zeros for most values of the other symbols (see `_defined_at_zeros`).
+
+    None hold where the factor provably has no zero, as a variable declared positive,
+    a factorial, a gamma function or an exponential.
+
+    Derive 6.10 drops the condition `#e^a - 2 = 0` (observed 2026-12-05):
+    `SOLVE((x - 1)*(#e^a - 2) = 0, x)` is `x = 1`, likewise with 3, though its own
+    `SOLVE(#e^a = 2, a)` finds `a = LN(2)`. Rederive gives `x = 1 OR a = LN(2)`: at `a =
+    LN(2)` the equation is `0 = 0`, which every `x` solves. And where the parameter
+    occurs more than once, Derive only rearranges the factor:
+    `SOLVE((x - 1)*(a^2 - 3*a + 2) = 0, x)` is `x = 1 OR a^2 - 3*a = -2`. Rederive solves
+    it exactly, `x = 1 OR a = 1 OR a = 2`, as Derive itself solves `a^2 - 2`. Both
+    departures are the maintainer's decisions, made on 2026-12-05 after reviewing
+    Derive's answers; don't change them to follow Derive without asking.
+
+    Derive 6.10 drops an unsolved periodic factor too: `SOLVE((x - 1)*(2*SIN(a) - 1) =
+    0, x)` is `x = 1`. Rederive gives `x = 1 OR 2*SIN(a) = 1`: at `a = pi/6` every `x`
+    solves the equation.
     """
     if factor.is_zero is False or _never_zero(factor):
+        return []
+    samples = Converter(context).samples
+    parameters = factor.free_symbols
+    if len(parameters) > 1:
+        if not _defined_at_zeros(factor, rest, samples):
+            return []
+        return [_relation(sp.Eq, normal_form(factor, context.order), sp.Integer(0))]
+    (parameter,) = parameters
+    values = parameter_values(factor, parameter, context)
+    if values is not None:
+        return [
+            _equated(parameter, value, context)
+            for value in values
+            if _defined_at(rest, {parameter: value}, samples)
+        ]
+    if not rest.has(parameter) or _defined_everywhere(rest, {parameter}):
+        return [unsolved_equation(factor, context)]
+    dividing = [divisor for divisor in over if divisor.has(parameter)]
+    if dividing and periodic(factor, parameter):
+        quotient = normal_form(factor / sp.Mul(*dividing), context.order)
+        return [_relation(sp.Eq, quotient, sp.Integer(0))]
+    return []
+
+
+def parameter_values(
+    factor: sp.Basic, parameter: sp.Symbol, context: Context
+) -> list[sp.Basic] | None:
+    """The values of `parameter` at which `factor`, in that parameter alone, vanishes, in
+    the order of an equation's solutions, or None where they can't be listed exactly:
+    `factor` is periodic in it (see `periodic`), or an equation is left unsolved. Only
+    real values count for a parameter that is real, as an undeclared one is: `a^3 - 2`
+    vanishes at `2^(1/3)` alone, and `a^2 + 1` nowhere."""
+    if periodic(factor, parameter):
         return None
-    if not _defined_at_zeros(factor, rest, Converter(context).samples):
+    real = parameter.is_extended_real is True
+    try:
+        found = outcome(
+            sp.Eq(factor, 0, evaluate=False),
+            context,
+            (parameter.name,),
+            real=real,
+            commit=False,
+        )
+    except Exception:
         return None
-    parameters = list(factor.free_symbols)
-    if len(parameters) == 1:
-        polynomial = _polynomial(factor, parameters[0])
-        if polynomial is not None and polynomial.degree() == 1:
-            slope, offset = polynomial.all_coeffs()
-            return _equated(parameters[0], -offset / slope, context)
-    return _relation(sp.Eq, normal_form(factor, context.order), sp.Integer(0))
+    values = []
+    for entry in found.entries:
+        if not (isinstance(entry, sp.Equality) and entry.lhs == parameter):
+            return None
+        value = entry.rhs
+        if value.free_symbols or value.has(sp.Piecewise, sp.nan, sp.zoo):
+            return None
+        if real and value.is_extended_real is not True:
+            return None
+        values.append(value)
+    return values
+
+
+def _may_vanish(value: sp.Basic, context: Context) -> bool:
+    """Whether `value`, in the parameters only, is not shown to be nonzero at every value
+    of them: `a^2 + 1` and `#e^a` are nonzero for a real `a`."""
+    if value.is_zero is False or _never_zero(value):
+        return False
+    if len(value.free_symbols) == 1:
+        (parameter,) = value.free_symbols
+        return parameter_values(value, parameter, context) != []
+    return True
 
 
 def _defined_at_zeros(factor: sp.Basic, rest: sp.Basic, samples: Samples) -> bool:
-    """Whether `rest` is shown to be defined at the zeros of `factor`, for most values
-    of the other symbols, as an answer holds for most values of its parameters.
+    """Whether `rest` is shown to be defined at the zeros of `factor`, a factor in
+    several parameters, for most values of the other symbols, as an answer holds for
+    most values of its parameters.
 
-    Zeros that can be listed are substituted: those of a polynomial in one parameter,
-    or the one value a parameter takes where the factor is linear in it. There no
-    divisor of `rest` may be identically zero in the other symbols, and nothing else in
-    it may be undefined: `a*x/(#e^b - #e^a)` has no condition `a - b = 0`, while
-    `a*x/(#e^a - b)` keeps `a = 0`, undefined only where also `b = 1`.
+    Where the factor is linear in a parameter, the value that parameter takes at its
+    zeros is substituted. There no divisor of `rest` may be identically zero in the
+    other symbols, and nothing else in it may be undefined: `x/(#e^b - #e^a)` is
+    undefined at every zero of `a - b`, while `x/(a - c)` is undefined at those zeros
+    only where also `b = c`.
 
-    Otherwise, as for `SIN(a)`, `rest` must be defined at every value of the factor's
-    parameters (see `_defined_everywhere`).
+    Otherwise `rest` must be defined at every value of the factor's parameters (see
+    `_defined_everywhere`).
     """
     parameters = sorted(factor.free_symbols, key=sp.default_sort_key)
     if not rest.has(*parameters):
@@ -956,27 +1128,18 @@ def _defined_at_zeros(factor: sp.Basic, rest: sp.Basic, samples: Samples) -> boo
 def _listed_zeros(
     factor: sp.Basic, parameters: list[sp.Symbol]
 ) -> list[dict[sp.Symbol, sp.Basic]] | None:
-    """The zeros of `factor` as substitutions, or None if they can't be listed exactly.
+    """The zeros of `factor`, in several `parameters`, as substitutions, or None if
+    they can't be listed exactly.
 
-    In several parameters, a factor linear in one of them is zero where that one is a
-    function of the others. Where its slope vanishes too, so would the offset, which
-    they would share as a factor, but the factors are irreducible.
+    A factor linear in one of the parameters is zero where that one is a function of
+    the others. Where its slope vanishes too, so would the offset, which they would
+    share as a factor, but the factors are irreducible.
     """
     for parameter in parameters:
         polynomial = _polynomial(factor, parameter)
-        if polynomial is None or polynomial.degree() < 1:
-            continue
-        if polynomial.degree() == 1:
+        if polynomial is not None and polynomial.degree() == 1:
             slope, offset = polynomial.all_coeffs()
             return [{parameter: -offset / slope}]
-        if len(parameters) == 1:
-            try:
-                found = budget.within(budget.DECIDING, lambda: sp.roots(polynomial))
-            except Exception:
-                return None
-            if found is None or sum(found.values()) != polynomial.degree():
-                return None
-            return [{parameter: root} for root in found]
     return None
 
 

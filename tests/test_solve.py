@@ -853,7 +853,7 @@ MERGED_RANGES = [
     # Ranges apart stay apart, and so do points.
     ("SOLVE(x > 3 OR x < 1, x)", "x < 1 OR x > 3"),
     ("SOLVE(x^2 = 4 OR x > 5 OR x > 6, x)", "x = -2 OR x = 2 OR x > 5"),
-    ("SOLVE(x > 1 OR x > 2 OR a = b, x)", "x > 1 OR a - b = 0"),
+    ("SOLVE(x > 1 OR x > 2 OR a = b, x)", "x > 1 OR a = b"),
     ("SOLVE(x > 1 OR x > 2, x, 0, 5)", "1 < x <= 5"),
     # A point inside a range is part of it, and one at its open end closes it.
     ("SOLVE(x = 2 OR x > 1, x)", "x > 1"),
@@ -1652,7 +1652,7 @@ def test_one_equation_in_several_variables_is_solved_factor_by_factor():
 def test_a_chained_relation_is_the_conjunction_of_its_links():
     # The link without the solve variable is a condition every solution carries.
     text = "SOLVE(2*x*SIN(theta) + 2*y*COS(theta) = 3*SIN(2*theta) = 0, y)"
-    assert simp(text) == "y = 3*SIN(theta) - x*TAN(theta) AND 3*SIN(2*theta) = 0"
+    assert simp(text) == "y = 3*SIN(theta) - x*TAN(theta) AND SIN(2*theta) = 0"
 
 
 def test_a_chain_an_operand_computed_is_the_conjunction_of_its_links():
@@ -1803,8 +1803,8 @@ BOUNDED_EVERYTHING = [
     ("SOLUTIONS(x = x AND a = b, x)", "[IF(a = b, @1)]"),
     ("SOLUTIONS(x = x AND a = b, x, 1, 3)", "SOLUTIONS(a = b, x, 1, 3)"),
     # A condition in none of the variables is solved by every value where it holds.
-    ("SOLVE(a = b, x, 1, 3)", "1 <= x AND x <= 3 AND a - b = 0"),
-    ("SOLVE(a = b OR x = 2, x, 1, 3)", "1 <= x AND x <= 3 AND a - b = 0 OR x = 2"),
+    ("SOLVE(a = b, x, 1, 3)", "1 <= x AND x <= 3 AND a = b"),
+    ("SOLVE(a = b OR x = 2, x, 1, 3)", "1 <= x AND x <= 3 AND a = b OR x = 2"),
 ]
 
 
@@ -1839,12 +1839,12 @@ def test_nsolve_of_a_decided_equation_answers_without_a_search(text, expected):
 #: and a solution under conditions that hold for no value of the parameters is none:
 #: `-SQRT(a)` is never in `[1, 2]`.
 SETTLED_CONDITIONS = [
-    ("SOLVE(a = b, x)", "a - b = 0"),
-    ("SOLUTIONS(a = b, x)", "[IF(a - b = 0, @1)]"),
-    ("SOLUTIONS(a > b, x)", "[IF(a - b > 0, @1)]"),
-    ("SOLUTIONS(a = b, [x, y])", "[[IF(a - b = 0, @1), IF(a - b = 0, @2)]]"),
-    ("SOLUTIONS(a = b OR x = 2, x)", "[2, IF(a - b = 0, @1)]"),
-    ("SOLUTIONS(a = b, x, 1, 1)", "[IF(a - b = 0, 1)]"),
+    ("SOLVE(a = b, x)", "a = b"),
+    ("SOLUTIONS(a = b, x)", "[IF(a = b, @1)]"),
+    ("SOLUTIONS(a > b, x)", "[IF(a > b, @1)]"),
+    ("SOLUTIONS(a = b, [x, y])", "[[IF(a = b, @1), IF(a = b, @2)]]"),
+    ("SOLUTIONS(a = b OR x = 2, x)", "[2, IF(a = b, @1)]"),
+    ("SOLUTIONS(a = b, x, 1, 1)", "[IF(a = b, 1)]"),
     ("SOLUTIONS(1 = 2, x, 1, 3)", "[]"),
     # Every value in the bounds is a solution there, which no vector lists.
     ("SOLUTIONS(a = b, x, 1, 3)", "SOLUTIONS(a = b, x, 1, 3)"),
@@ -2080,7 +2080,7 @@ CONDITIONS = [
         "SOLVE(Ieff^2*R*T = Imax^2*R*T/2, Ieff)",
         {"Ieff = -SQRT(2)*Imax/2", "Ieff = SQRT(2)*Imax/2", "R = 0", "T = 0"},
     ),
-    ("SOLVE((U0/(RI + RL))^2*RL = U0^2/(4*RI), RL)", {"RL = RI", "U0 = 0"}),
+    ("SOLVE((U0/(RI + RL))^2*RL = U0^2/(4*RI), RL)", {"RL = RI", "U0^2/RI = 0"}),
     ("SOLVE(-t*(c*(t + 5) + 10) = t^2 - 5*t, c)", {"c = -1", "t = -5", "t = 0"}),
     ("SOLVE(r*t*(3*b - v)/(3*(v - b)^3), v)", {"v = 3*b", "r = 0", "t = 0"}),
     # Nothing else makes a condition: not a coefficient, nor a denominator.
@@ -2121,6 +2121,91 @@ def test_a_factor_without_the_variable_is_a_condition_on_the_parameters(
     assert disjuncts(text) == expected
 
 
+#: Conditions on the parameters as Derive 6.10 writes them (observed 2026-12-05 and
+#: 2026-12-06), but where noted. A condition the user wrote keeps its form, rearranged
+#: as a relation below the top level is; one in one parameter is solved where its
+#: values can be listed exactly, and a periodic one loses its numeric factor.
+WRITTEN_CONDITIONS = [
+    ("SOLVE(x = 1 OR a = b, x)", "x = 1 OR a = b"),
+    ("SOLVE(x = 1 OR 2*a = 2*b, x)", "x = 1 OR a = b"),
+    ("SOLVE(x = 1 OR 2*a + 4 = 2*b, x)", "x = 1 OR b = a + 2"),
+    ("SOLVE(x = 1 OR a*b = 0, x)", "x = 1 OR a*b = 0"),
+    ("SOLVE(x = 1 OR 2*a > 4, x)", "x = 1 OR a > 2"),
+    ("SOLVE(x = 1 OR a^2 = 2, x)", "x = 1 OR a = -SQRT(2) OR a = SQRT(2)"),
+    ("SOLVE(x = 1 AND 3*a = 0, x)", "x = 1 AND a = 0"),
+    # Solved where Derive only rearranges, as the factors of an equation are.
+    ("SOLVE(x = 1 OR #e^a = 2, x)", "x = 1 OR a = LN(2)"),
+    ("SOLVE(x = 1 OR a^2 - 3*a + 2 = 0, x)", "x = 1 OR a = 1 OR a = 2"),
+    ("SOLVE(x = 1 OR a^2 + 1 = 0, x)", "x = 1"),
+    ("SOLVE(x = 1 AND a^2 + 1 = 0, x)", "false"),
+    ("SOLVE(x = 2*y = 6*SIN(t), x)", "x = 2*y AND y = 3*SIN(t)"),
+    ("SOLVE(x = 1 OR 3*SIN(2*t) = 0, x)", "x = 1 OR SIN(2*t) = 0"),
+    ("SOLVE(x^2 > 4 AND 2*a > 4, x)", "(x < -2 OR x > 2) AND a > 2"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), WRITTEN_CONDITIONS, ids=named)
+def test_a_condition_the_user_wrote_keeps_its_form_or_is_solved(text, expected):
+    assert simp(text) == expected
+
+
+#: Conditions computed from the factors of an equation in none of the variables. A
+#: factor in one parameter is solved for its real values where that can be done
+#: exactly, unlike Derive 6.10 for the last four (observed 2026-12-05).
+FACTOR_CONDITIONS = [
+    ("SOLVE((x - 1)*(a^2 - 2) = 0, x)", "x = 1 OR a = -SQRT(2) OR a = SQRT(2)"),
+    ("SOLVE((x - 1)*(a^3 - 2) = 0, x)", "x = 1 OR a = 2^(1/3)"),
+    ("SOLVE((x - 1)*LN(a) = 0, x)", "x = 1 OR a = 1"),
+    ("SOLVE((x - 1)*(a^2 + 1) = 0, x)", "x = 1"),
+    ("SOLVE((x - 1)*(a^5 + a + 3) = 0, x)", "x = 1 OR a^5 + a = -3"),
+    ("SOLVE((x - 1)*(2*SIN(a) - 1) = 0, x)", "x = 1 OR 2*SIN(a) = 1"),
+    ("SOLVE((x - 1)*(a - b) = 0, x)", "x = 1 OR a - b = 0"),
+    ("SOLVE((x - 1)*(#e^a - 2) = 0, x)", "x = 1 OR a = LN(2)"),
+    ("SOLVE((x - 1)*(#e^a - 3) = 0, x)", "x = 1 OR a = LN(3)"),
+    ("SOLVE((x - 1)*(a^2 - 3*a + 2) = 0, x)", "x = 1 OR a = 1 OR a = 2"),
+    (
+        "SOLVE((x - 1)*(a^2 - 2)*(b - 3), x)",
+        "x = 1 OR a = -SQRT(2) OR a = SQRT(2) OR b = 3",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), FACTOR_CONDITIONS, ids=named)
+def test_a_factor_in_one_parameter_is_solved_for_it(text, expected):
+    assert simp(text) == expected
+
+
+#: A condition that fixes a parameter to a number is put into the other relations, as
+#: in Derive 6.10 (observed 2026-12-06), which writes the condition with each solution
+#: rather than once.
+FIXED_PARAMETERS = [
+    ("SOLVE(x^2 = a AND a = 4, x)", "(x = -2 OR x = 2) AND a = 4"),
+    ("SOLVE(x^2 = a AND a = -4, x)", "(x = -2*#i OR x = 2*#i) AND a = -4"),
+    ("SOLVE(x = a + b AND a = 1 AND b = 2, x)", "x = 3 AND a = 1 AND b = 2"),
+    (
+        "SOLVE(x^2 = a AND a^2 = 4, x)",
+        "(x = -SQRT(2)*#i OR x = SQRT(2)*#i) AND a = -2"
+        " OR (x = -SQRT(2) OR x = SQRT(2)) AND a = 2",
+    ),
+    ("SOLVE(x^2 = a AND 2*a = 8, x)", "(x = -2 OR x = 2) AND a = 4"),
+    (
+        "SOLVE(x^2 = 4 AND a^2 = 2, x)",
+        "(x = -2 OR x = 2) AND a = -SQRT(2) OR (x = -2 OR x = 2) AND a = SQRT(2)",
+    ),
+    ("SOLVE(x > a AND a = 4 AND b > a, x)", "x > 4 AND a = 4 AND b > 4"),
+    ("SOLVE(x^2 = a AND a = 4 AND a > 5, x)", "false"),
+    ("SOLVE([x + y = a, x - y = 2, a = 4], [x, y])", "[x = 3 AND y = 1 AND a = 4]"),
+    # A value that isn't a number fixes nothing.
+    ("SOLVE(x^2 > 4 AND a = b, x)", "(x < -2 OR x > 2) AND a = b"),
+    ("SOLUTIONS(x^2 = a AND a = 4, x)", "[IF(a = 4, 2), IF(a = 4, -2)]"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), FIXED_PARAMETERS, ids=named)
+def test_a_condition_that_fixes_a_parameter_is_substituted(text, expected):
+    assert simp(text) == expected
+
+
 def test_a_condition_that_cannot_hold_is_dropped():
     state = ParseState()
     name, domain = domain_of_node(parse("a :epsilon Real (0, inf)", state))
@@ -2141,7 +2226,7 @@ UNDEFINED_CONDITIONS = [
     ("SOLVE(a*x/(#e^a - 1) = 0, x)", "x = 0"),
     ("SOLVE(a*x/SIN(a) = 0, x)", "x = 0"),
     ("SOLVE(a*(x - 1)/(#e^a - 1) = 0, x)", "x = 1"),
-    ("SOLVE(a*LN(a)*x = 0, x)", "x = 0 OR LN(a) = 0"),
+    ("SOLVE(a*LN(a)*x = 0, x)", "x = 0 OR a = 1"),
     ("SOLVE(a*b*x/(#e^a - 1) = 0, x)", "x = 0 OR b = 0"),
     ("SOLVE((a - b)*x/(#e^a - #e^b) = 0, x)", "x = 0"),
     ("SOLVE((a^2 - 2)*x/(#e^(a^2) - #e^2) = 0, x)", "x = 0"),
@@ -2157,17 +2242,33 @@ UNDEFINED_CONDITIONS = [
         " + 5*k*t*lambda = 0",
     ),
     # Defined where the condition holds: the divisor is -1 there, or vanishes at a
-    # single value of the variable, or, as an answer holds for most values of its
-    # parameters, at a single value of another parameter.
+    # single value of the variable. A zero of the factor where the rest is undefined is
+    # left out.
     ("SOLVE(a*x/(a - 1) = 0, x)", "x = 0 OR a = 0"),
+    ("SOLVE(a*x/(a + 1) = 0, x)", "x = 0 OR a = 0"),
+    ("SOLVE(a*x/(a^2 + 1) = 0, x)", "x = 0 OR a = 0"),
+    ("SOLVE((a - 1)*x/(a - 2) = 0, x)", "x = 0 OR a = 1"),
+    ("SOLVE((a^2 - 1)*x/(a - 1) = 0, x)", "x = 0 OR a = -1"),
     ("SOLVE(a*x/(x - a) = 0, x)", "x = 0 OR a = 0"),
     ("SOLVE(SIN(a)*x/(x - a) = 0, x)", "x = 0 OR SIN(a) = 0"),
-    ("SOLVE(a*x/(#e^a - b) = 0, x)", "x = 0 OR a = 0"),
-    ("SOLVE((a^2 - 2)*x/(a - 1) = 0, x)", "x = 0 OR a^2 - 2 = 0"),
-    # Defined at every zero of `SIN(a)` but `a = 0`: a condition with exceptions is
-    # left out, as are other special values of the parameters.
-    ("SOLVE(SIN(a)*x/a = 0, x)", "x = 0"),
-    ("SOLVE(SIN(a)*x*y/a = 0, [x, y])", "x = 0 OR y = 0"),
+    ("SOLVE((a^2 - 2)*x/(a - 1) = 0, x)", "x = 0 OR a = -SQRT(2) OR a = SQRT(2)"),
+    # A divisor in the parameters of the factors is left to them.
+    ("SOLVE(a*b*x/(a - 1) = 0, x)", "x = 0 OR a = 0 OR b = 0"),
+    # A divisor in another parameter is undefined at some points where a factor
+    # vanishes, so the coefficient stays unsolved, its number left out, as in Derive
+    # 6.10; a divisor that can't vanish doesn't count.
+    ("SOLVE(a*x/(b - 1) = 0, x)", "x = 0 OR a/(b - 1) = 0"),
+    ("SOLVE(a^2*x/(b - 1) = 0, x)", "x = 0 OR a^2/(b - 1) = 0"),
+    ("SOLVE(2*a^2*x/(b - 1)^3 = 0, x)", "x = 0 OR a^2/(b - 1)^3 = 0"),
+    ("SOLVE(a*x/(#e^a - b) = 0, x)", "x = 0 OR a/(b - #e^a) = 0"),
+    ("SOLVE(a*x/(b^2 + 1) = 0, x)", "x = 0 OR a = 0"),
+    # A periodic factor over a divisor in its parameter that may vanish stays the
+    # quotient, as in Derive 6.10, whether or not their zeros meet.
+    ("SOLVE(SIN(a)*x/a = 0, x)", "x = 0 OR SIN(a)/a = 0"),
+    ("SOLVE(COS(a)*x/a = 0, x)", "x = 0 OR COS(a)/a = 0"),
+    ("SOLVE(SIN(a)*x*y/a = 0, [x, y])", "x = 0 OR y = 0 OR SIN(a)/a = 0"),
+    # A coefficient that can't vanish where it is defined gives no condition.
+    ("SOLVE(a*x/ABS(a) = 0, x)", "x = 0"),
     ("SOLVE(SIN(a)*x/(a^2 + 1) = 0, x)", "x = 0 OR SIN(a) = 0"),
 ]
 
@@ -2812,7 +2913,7 @@ LINEAR = [
     ("SOLUTIONS(a = COS(t)^2 + 1 AND a = 2 - SIN(t)^2, a)", "[2 - SIN(t)^2]"),
     ("SOLVE([a = COS(t)^2, a = 2 - SIN(t)^2], a)", "[]"),
     # No equation in the variables: the conditions alone, unless they contradict.
-    ("SOLVE([u = a, u = b], [p, q])", "[a - u = 0 AND b - u = 0]"),
+    ("SOLVE([u = a, u = b], [p, q])", "[u = a AND u = b]"),
     ("SOLVE([u = 1, u = 2], [p, q])", "[]"),
     ("SOLVE([x = k, x = 1 + k, k = m], x)", "[]"),
     (
