@@ -168,6 +168,7 @@ __all__ = [
     "dotted",
     "integer_root",
     "is_conditional",
+    "is_number_test",
     "iterated",
     "multiplied",
     "negated",
@@ -7790,10 +7791,19 @@ def sorted_by(
     """`SORT(v, p, x, y)`: the elements, sorted stably so that an element `u` moves
     ahead of an element `v` before it only where the test `p` at `x = u` and `y = v` is
     true. Raises if a test needed is neither true nor false.
+
+    A test that isn't a statement is read as IF reads one, as the test `p = 0` (see
+    `as_condition`), as in Derive 6.10: `SORT([3, 1, 2], x - 1, x, y)` is `[1, 3, 2]`,
+    and `SORT([3, 1, 2], x - y, x, y)` is `[3, 1, 2]`, no two elements being equal. A
+    vector test raises, as Derive 6.10 leaves `SORT([3, 1, 2], [x < y, x < y], x, y)`
+    unevaluated.
     """
 
     def ahead(u: sp.Basic, v: sp.Basic) -> int:
-        held = _test(test(u, v))
+        tested = test(u, v)
+        if isinstance(tested, Vector):
+            raise TypeError("a vector test")
+        held = _test(as_condition(tested))
         if held is sp.true:
             return -1
         if held is sp.false:
@@ -8081,8 +8091,9 @@ def _some(conv: Converter, args: list) -> sp.Basic:
 
 def _quantified(args: list, deciding: sp.Basic) -> sp.Basic:
     """`EVERY` (`deciding` false) or `SOME` (true): the first value whose test comes
-    out `deciding` decides; with none, the other truth value. Raises where a test is
-    undecided and none decides, leaving the call as written."""
+    out `deciding` decides; with none, the other truth value. A test that comes out a
+    number is passed over (see `is_number_test`). Raises where a test is undecided and
+    none decides, leaving the call as written."""
     body, index, *rest = args
     if type(index) is not sp.Symbol:
         raise TypeError("not a variable")
@@ -8090,6 +8101,8 @@ def _quantified(args: list, deciding: sp.Basic) -> sp.Basic:
     undecided = False
     for value in values:
         held = _test(settled(body.subs(index, value)))
+        if is_number_test(held):
+            continue
         if held is deciding:
             return deciding
         if held is not sp.true and held is not sp.false:
@@ -8097,6 +8110,20 @@ def _quantified(args: list, deciding: sp.Basic) -> sp.Basic:
     if undecided:
         raise ValueError("undecided")
     return sp.Not(deciding)
+
+
+def is_number_test(test: sp.Basic) -> bool:
+    """Whether an `EVERY` or `SOME` test came out a number, real or complex, which
+    counts as neither true nor false: it neither decides the call nor leaves it
+    undecided. `?`, an unknown value, is not one.
+
+    This is what Derive 6.10 does: `EVERY(k - 1, k, [2])` is `true` and `SOME(k - 1,
+    k, [1])` is `false`, so neither 1 nor 0 is a truth value there. It differs from IF,
+    SELECT and SORT, which read a number as the test `u = 0` (see `as_condition`), in
+    Derive as here. Rederive follows Derive in this for compatibility, by the
+    maintainer's decision.
+    """
+    return isinstance(test, sp.Expr) and test.is_number and not test.has(sp.nan)
 
 
 def over_values(chosen: Vector, rest: list) -> sp.Basic:
@@ -8118,12 +8145,18 @@ def chosen_from(
     undecided test drops its element, as in Derive. Without it, an undecided test
     raises.
 
-    A number is read as IF reads one, as the test `u = 0`: `SELECT(k - 1, k, 1, 3)` is
-    `[1]`.
+    A number is read as the test `u = 0`, as IF reads one and as Derive 6.10 reads it
+    here: `SELECT(k - 1, k, [1, 2, 3])` is `[1]`, `SELECT(MOD(k, 2), k, [1, 2, 3, 4])`
+    is `[2, 4]` and `SELECT(0, k, [1, 2, 3])` is `[1, 2, 3]`. So is a vector, as the
+    test that each of its elements holds (see `as_condition`): `SELECT([k > 1, k < 3],
+    k, 1, 3)` is `[2]`, and Derive 6.10 gives `[1]` for `SELECT([k - 1, k - 1], k, [1,
+    2])`. Substitution.mth's `SOLVE_` relies on this to keep the candidates that satisfy
+    every equation of a system.
     """
     chosen = []
     for value in values:
-        held = _test(test(value))
+        held = test(value)
+        held = as_condition(held) if isinstance(held, Vector) else _test(held)
         if isinstance(held, sp.Number) and held.is_real:
             held = sp.true if held == 0 else sp.false
         if held is sp.true:

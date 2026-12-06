@@ -579,6 +579,13 @@ SORTED = [
         "SORT([[1, b], [2, a]], x SUB 2 < y SUB 2, x, y)",
     ),
     ("SORT([2, -2, 1], ABS(x) < ABS(y), x, y)", "[1, 2, -2]"),
+    ("SORT([3, 1, 2], x < y, x, y)", "[1, 2, 3]"),
+    # A number is read as IF reads one, as the test `p = 0`, and a vector test leaves
+    # the call standing, as in Derive 6.10.
+    ("SORT([3, 1, 2], x - 1, x, y)", "[1, 3, 2]"),
+    ("SORT([3, 1, 2], x - y, x, y)", "[3, 1, 2]"),
+    ("SORT([3, 1, 2], [x < y, x < y], x, y)", "SORT([3, 1, 2], [x < y, x < y], x, y)"),
+    ("SORT([3, 1, 2], [x < y, x > y], x, y)", "SORT([3, 1, 2], [x < y, x > y], x, y)"),
     ("SORT(x)", "SORT(x)"),
 ]
 
@@ -1466,12 +1473,21 @@ SELECTED = [
     # relies on this to find a variable among `VARIABLES(u)`.
     ("SELECT(PRIME(k), k, x, x + 2)", "[]"),
     ("SELECT(k = y, k, [x, y])", "[y]"),
-    # A number is read as IF reads one, as the test `u = 0`, so 0 selects.
+    # A number is read as IF reads one, as the test `u = 0`, so 0 selects, as in Derive
+    # 6.10.
     ("SELECT(k - 1, k, 1, 3)", "[1]"),
+    ("SELECT(k - 1, k, [1, 2, 3])", "[1]"),
     ("SELECT(0, k, [1, 2, 3])", "[1, 2, 3]"),
     ("SELECT(MOD(k, 2), k, [1, 2, 3, 4])", "[2, 4]"),
     # A vector of numbers is not a number.
     ("SELECT(k /= 0, k, [0, [1, 1], 0])", "[[1, 1]]"),
+    # A vector is read as IF reads one, as the test that each element holds. SUBST.MTH
+    # relies on this to keep the candidates that satisfy every equation of a system.
+    ("SELECT([k > 1, k < 3], k, 1, 3)", "[2]"),
+    ("SELECT([[k = 1], [k = 1]], k, [1, 2])", "[1]"),
+    ("SELECT([[2 = 6/a], [a - 1 = 2]], a, [0, 3])", "[3]"),
+    ("SELECT([k - 1, k - 1], k, [1, 2])", "[1]"),
+    ("SELECT([k = k, k = k], k, [1, 2])", "[1, 2]"),
 ]
 
 

@@ -155,6 +155,7 @@ from rederive.engine.to_sympy import (
     is_conditional,
     is_plain,
     is_simple,
+    is_number_test,
     is_statement,
     simple_constants,
     iterated,
@@ -3203,7 +3204,8 @@ class _Evaluator(Converter):
         `MAP_LIST` gives the vector of the values, or the set over a set; `MAP` is done
         for the body's effects and gives true. `EVERY` and `SOME` decide the body as an
         `IF` test at each value and stop at the first that decides the answer, false
-        for `EVERY` and true for `SOME`; past the last value the answer is the other
+        for `EVERY` and true for `SOME`, passing over a test that comes out a number
+        (see `to_sympy.is_number_test`); past the last value the answer is the other
         truth value, unless a test was undecided: then it is the undecided tests joined
         (see `_joined_tests`). Where the values aren't known, or an undecided test is
         not a statement, the call stands with the body as written: nothing in it is
@@ -3227,6 +3229,8 @@ class _Evaluator(Converter):
             undecided = []
             for value in values:
                 test = at(value)
+                if is_number_test(test):
+                    continue
                 verdict = self._decided(test)
                 if verdict is deciding:
                     return sp.true if deciding else sp.false
@@ -5148,9 +5152,8 @@ def _joined_tests(name: str, tests: list[sp.Basic]) -> sp.Basic | None:
     without asking.
 
     Derive 6.10 also gives `true` for `EVERY(k*w, k, [1, 2])`, whose tests `w` and
-    `2*w` are not statements. Rederive leaves that call standing. Derive reads such a
-    test as a comparison with zero (see `to_sympy.as_condition`), so at `w = 1` neither
-    test holds and `true` is wrong there as well.
+    `2*w` are not statements. Rederive leaves that call standing: only a test that comes
+    out a number is passed over (see `to_sympy.is_number_test`).
     """
     if not all(is_statement(test) for test in tests):
         return None
@@ -5201,6 +5204,8 @@ def _mapped_closure(node: Node) -> Native | None:
             at = template.at(index, sympy_of(value))
             at.indices = {**outside, variable: value}
             verdict = decide(at, evaluator)
+            if verdict is None:
+                continue
             if verdict is deciding:
                 return deciding
             if type(verdict) is not bool:
@@ -5381,10 +5386,11 @@ def _iterated_closure(node: Node) -> Native | None:
 
 def _body_test_closure(
     body: Node,
-) -> Callable[[_Evaluator, _Evaluator], bool | sp.Basic]:
+) -> Callable[[_Evaluator, _Evaluator], bool | sp.Basic | None]:
     """The body of `EVERY` or `SOME`, evaluated by the first evaluator and decided by
-    the second as `_Evaluator._mapped` decides it at each value: whether it holds, or
-    the test itself if undecided."""
+    the second as `_Evaluator._mapped` decides it at each value: whether it holds, the
+    test itself if undecided, or None if it came out a number, which is passed over
+    (see `to_sympy.is_number_test`)."""
     if body.kind is Kind.REL and _decided_relation(body):
         word = str(body.value)
         holds = _HOLDS[word]
@@ -5405,11 +5411,14 @@ def _body_test_closure(
         return related
     value_of = _native(body)
 
-    def tested(at: _Evaluator, evaluator: _Evaluator) -> bool | sp.Basic:
+    def tested(at: _Evaluator, evaluator: _Evaluator) -> bool | sp.Basic | None:
         value = value_of(at)
         if type(value) is bool:
             return value
-        return _verdict(evaluator, _assigned_value(_value_of(sympy_of(value))))
+        if type(value) in NUMBERS:
+            return None
+        test = _assigned_value(_value_of(sympy_of(value)))
+        return None if is_number_test(test) else _verdict(evaluator, test)
 
     return tested
 

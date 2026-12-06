@@ -1150,6 +1150,17 @@ async def test_every_and_some_stop_at_the_value_that_decides():
         ("SOME(k + w > 0, k, [-1, 1, 0])", "w > 1 OR w > -1 OR w > 0"),
         # A test that isn't a statement may yet be a number, so the call stands.
         ("EVERY(k*w, k, [1, 2])", "EVERY(k*w, k, [1, 2])"),
+        # A test that comes out a number is passed over, neither true nor false, as in
+        # Derive 6.10, unlike an IF test.
+        ("[EVERY(k - 1, k, [1]), EVERY(k - 1, k, [2])]", "[true, true]"),
+        ("[SOME(k - 1, k, [1]), SOME(k - 1, k, [2])]", "[false, false]"),
+        ("[SOME(k - 1, k, [1, 2]), EVERY(k - #i, k, [1, 2])]", "[false, true]"),
+        ("EVERY(IF(k = 2, k > 1, k), k, [1, 2])", "true"),
+        ("SOME(IF(k = 2, k > w, 1 - k), k, [1, 2])", "w < 2"),
+        ("EVERY([k > 0, k < 5], k, [1, 2])", "true"),
+        "> evn(n) := PROG([EVERY(k - 1, k, 1, n), SOME(k - 1, k, 1, n), "
+        "EVERY(k/2, k, n)])",
+        ("evn(3)", "[true, false, true]"),
         "> evp(n) := PROG(EVERY(k > n, k, 1, 2))",
         ("evp(w)", "w < 1"),
         # The values of a range are made as they are reached, not all ahead.
