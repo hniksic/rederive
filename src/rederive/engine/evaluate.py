@@ -156,6 +156,7 @@ from rederive.engine.to_sympy import (
     is_conditional,
     is_plain,
     is_simple,
+    is_statement,
     simple_constants,
     iterated,
     multiplied,
@@ -3126,9 +3127,10 @@ class _Evaluator(Converter):
         for the body's effects and gives true. `EVERY` and `SOME` decide the body as an
         `IF` test at each value and stop at the first that decides the answer, false
         for `EVERY` and true for `SOME`; past the last value the answer is the other
-        truth value, unless a test was undecided. Where the values aren't known, or a
-        test stays undecided, the call stands with the body as written: nothing in it
-        is done.
+        truth value, unless a test was undecided: then it is the undecided tests joined
+        (see `_joined_tests`). Where the values aren't known, or an undecided test is
+        not a statement, the call stands with the body as written: nothing in it is
+        done.
         """
         try:
             if type(index) is not sp.Symbol:
@@ -3145,14 +3147,19 @@ class _Evaluator(Converter):
 
         if name in ("EVERY", "SOME"):
             deciding = name == "SOME"
-            undecided = False
+            undecided = []
             for value in values:
-                verdict = self._decided(at(value))
+                test = at(value)
+                verdict = self._decided(test)
                 if verdict is deciding:
                     return sp.true if deciding else sp.false
-                undecided = undecided or verdict is None
+                if verdict is None:
+                    undecided.append(test)
             if undecided:
-                return self._standing(name, body, index, inner, limits)
+                joined = _joined_tests(name, undecided)
+                if joined is None:
+                    return self._standing(name, body, index, inner, limits)
+                return joined
             return sp.false if deciding else sp.true
         results = [at(value) for value in values]
         if name == "MAP":
@@ -5033,6 +5040,27 @@ def _binding_scope(
     return scope
 
 
+def _joined_tests(name: str, tests: list[sp.Basic]) -> sp.Basic | None:
+    """What `EVERY` (`name`) or `SOME` is when `tests` are left undecided and every other
+    test gave the truth value that doesn't decide it: their conjunction for `EVERY`,
+    their disjunction for `SOME`, which Simplify then simplifies. None if a test is not
+    a statement, such as a variable that may yet be a number: AND and OR are bitwise
+    on integers, so joining such tests could change what they mean.
+
+    `EVERY(j > w, j, [1, 2])` is `1 > w AND 2 > w`, which simplifies to `w < 1`.
+
+    Derive 6.10 gives `true` for that `EVERY` and `false` for `SOME(j > w, j, [1, 2])`
+    (observed 2026-12-05): it takes an undecided test as one that doesn't decide the
+    answer. Rederive gives `w < 1` and `w < 2`. Derive's `true` is wrong for `w = 5`,
+    where neither `1 > w` nor `2 > w` holds, and its `false` is wrong for `w = 0`. This
+    departure is the maintainer's decision, made on 2026-12-05 after reviewing Derive's
+    answer; don't change it to follow Derive without asking.
+    """
+    if not all(is_statement(test) for test in tests):
+        return None
+    return connected("OR" if name == "SOME" else "AND", tests)
+
+
 def _mapped_closure(node: Node) -> Native | None:
     """`EVERY(u, k, ...)` and `SOME(u, k, ...)` over the values of a variable `k`, as
     `_Evaluator._binding` and `_Evaluator._mapped` evaluate them: the body decided
@@ -5071,7 +5099,7 @@ def _mapped_closure(node: Node) -> Native | None:
                 standing = evaluator._standing(name, body, index, inner, written)
                 return native_of(_over(standing, taken))
         outside = evaluator.indices or {}
-        undecided = False
+        undecided = []
         for value in values:
             evaluator.context.step()
             at = template.at(index, sympy_of(value))
@@ -5079,12 +5107,15 @@ def _mapped_closure(node: Node) -> Native | None:
             verdict = decide(at, evaluator)
             if verdict is deciding:
                 return deciding
-            undecided = undecided or verdict is None
+            if type(verdict) is not bool:
+                undecided.append(verdict)
         if undecided:
-            if written is None:
-                written = [_value_of(sympy_of(end)) for end in ends]
-            standing = evaluator._standing(name, body, index, inner, written)
-            return native_of(_over(standing, taken))
+            joined = _joined_tests(name, undecided)
+            if joined is None:
+                if written is None:
+                    written = [_value_of(sympy_of(end)) for end in ends]
+                joined = evaluator._standing(name, body, index, inner, written)
+            return native_of(_over(joined, taken))
         return not deciding
 
     return mapped
@@ -5252,9 +5283,12 @@ def _iterated_closure(node: Node) -> Native | None:
     return iterating
 
 
-def _body_test_closure(body: Node) -> Callable[[_Evaluator, _Evaluator], bool | None]:
+def _body_test_closure(
+    body: Node,
+) -> Callable[[_Evaluator, _Evaluator], bool | sp.Basic]:
     """The body of `EVERY` or `SOME`, evaluated by the first evaluator and decided by
-    the second as `_Evaluator._mapped` decides it at each value."""
+    the second as `_Evaluator._mapped` decides it at each value: whether it holds, or
+    the test itself if undecided."""
     if body.kind is Kind.REL and _decided_relation(body):
         word = str(body.value)
         holds = _HOLDS[word]
@@ -5262,7 +5296,7 @@ def _body_test_closure(body: Node) -> Callable[[_Evaluator, _Evaluator], bool | 
         # The relation as a value, where the body is converted.
         _native(body)
 
-        def related(at: _Evaluator, evaluator: _Evaluator) -> bool | None:
+        def related(at: _Evaluator, evaluator: _Evaluator) -> bool | sp.Basic:
             first = left(at)
             second = right(at)
             if type(first) in NUMBERS and type(second) in NUMBERS:
@@ -5270,18 +5304,24 @@ def _body_test_closure(body: Node) -> Callable[[_Evaluator, _Evaluator], bool | 
             relation = at.related(
                 word, at.sided(sympy_of(first)), at.sided(sympy_of(second))
             )
-            return evaluator._decided(_assigned_value(_value_of(relation)))
+            return _verdict(evaluator, _assigned_value(_value_of(relation)))
 
         return related
     value_of = _native(body)
 
-    def tested(at: _Evaluator, evaluator: _Evaluator) -> bool | None:
+    def tested(at: _Evaluator, evaluator: _Evaluator) -> bool | sp.Basic:
         value = value_of(at)
         if type(value) is bool:
             return value
-        return evaluator._decided(_assigned_value(_value_of(sympy_of(value))))
+        return _verdict(evaluator, _assigned_value(_value_of(sympy_of(value))))
 
     return tested
+
+
+def _verdict(evaluator: _Evaluator, test: sp.Basic) -> bool | sp.Basic:
+    """Whether `test` holds, as `evaluator` decides it, or `test` if undecided."""
+    verdict = evaluator._decided(test)
+    return test if verdict is None else verdict
 
 
 def _modulo(values: list) -> Any:

@@ -1119,8 +1119,17 @@ async def test_every_and_some_stop_at_the_value_that_decides():
         ("SOME(k > 2, k, [1, 2, 3])", "true"),
         ("SOME(k > 5, k, 1, 3)", "false"),
         ("[EVERY(k > 0, k, []), SOME(k > 0, k, [])]", "[true, false]"),
-        ("EVERY(k > w, k, [1, 2])", "EVERY(k > w, k, [1, 2])"),
-        ("SOME(k > w, k, [1, 2])", "SOME(k > w, k, [1, 2])"),
+        # Undecided tests are joined: what is left after the decided ones.
+        ("EVERY(k > w, k, [1, 2])", "w < 1"),
+        ("EVERY(k > w, k, [5, 2])", "w < 2"),
+        ("EVERY(k > w^2, k, [2, -1])", "false"),
+        ("SOME(k = w, k, {1, 2})", "w = 1 OR w = 2"),
+        ("SOME(k > w, k, [1, 2, 3])", "w < 1 OR w < 2 OR w < 3"),
+        ("SOME(k + w > 0, k, [-1, 1, 0])", "w > 1 OR w > -1 OR w > 0"),
+        # A test that isn't a statement may yet be a number, so the call stands.
+        ("EVERY(k*w, k, [1, 2])", "EVERY(k*w, k, [1, 2])"),
+        "> evp(n) := PROG(EVERY(k > n, k, 1, 2))",
+        ("evp(w)", "w < 1"),
         # The values of a range are made as they are reached, not all ahead.
         ("[EVERY(k > k, k, 1, 10^20), SOME(k > 5, k, 10^30)]", "[false, true]"),
         "> evl(n) := PROG([EVERY(k > k, k, 1, n), SOME(k > 5, k, 1, n, 2)])",
