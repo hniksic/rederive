@@ -4531,7 +4531,8 @@ class RederiveApp(App[None]):
         other; `_demo_ready` handles the result.
 
         A step is read as if typed, in the session's input mode (see
-        `Session.reading_file`).
+        `Session.reading_file`), and computed as a line of the demonstration's file, so
+        that a `LOAD` evaluated in it looks beside the file.
         """
         demo = self.demo
         assert demo is not None
@@ -4548,18 +4549,20 @@ class RederiveApp(App[None]):
                 continue
             request = f"#{self.session.entries[-1].number}"
             if demo.plotting:
-                self._compute(
-                    PLOTTING, partial(self._demo_plot, request), self._demo_ready
-                )
+                label, work = PLOTTING, partial(self._demo_plot, request)
             else:
-                self._compute(
-                    SIMPLIFYING,
-                    partial(self.session.simplify, request),
-                    self._demo_ready,
-                )
+                label, work = SIMPLIFYING, partial(self.session.simplify, request)
+            self._compute(
+                label, partial(self._in_demo, demo.path, work), self._demo_ready
+            )
             return
         # Out of steps: the only ending that also closes the plot.
         self._end_demo(finished=True)
+
+    async def _in_demo(self, path: Path, work: Callable[[], Awaitable[object]]) -> object:
+        """Compute a step of the demonstration in `path` as a line of that file."""
+        with self.session.reading_file(path, typed=True):
+            return await work()
 
     async def _demo_plot(self, request: str) -> object:
         """Plot a gallery step.

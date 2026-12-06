@@ -1679,6 +1679,28 @@ async def test_a_demonstration_reads_the_steps_after_an_input_mode_in_it(app, tm
     assert app.session.settings["InputMode"] == "Word"
 
 
+async def test_a_load_a_demonstration_step_simplifies_looks_beside_it(app, tmp_path):
+    """Derive 6's demonstrations load their utility file in an `IF`, which loads only
+    when the step is simplified; then a name the file defines is read as one, though
+    typed in Character mode."""
+    folder = tmp_path / "demos"
+    folder.mkdir()
+    (folder / "Twice.mth").write_text("TWICE(x):=2*x\n")
+    path = folder / "twice.dmo"
+    path.write_text(
+        '; load\nIF(LOAD("Twice.mth"), true, LOAD("..\\Users\\Twice.mth"))\n\n'
+        "; use\nTWICE(3)\n"
+    )
+    async with app.run_test() as pilot:
+        app.demonstrate(str(path))
+        await pilot.pause()
+        await pilot.press("space")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert entries(app)[1:] == ["true", "TWICE(3)", "6"]
+        assert app.session.unfound == []
+
+
 async def test_escape_suspends_a_demonstration_where_it_stands(app, demo):
     async with app.run_test() as pilot:
         await pilot.press("t", "d", "o", *demo.name, "enter")
