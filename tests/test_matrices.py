@@ -2245,9 +2245,9 @@ INTEGERS = [
     ("POLY_MOD(x/7 + 1, 7)", "POLY_MOD(x/7 + 1, 7)"),
     ("POLY_MOD(SIN(x), 5)", "POLY_MOD(SIN(x), 5)"),
     ("POLY_MOD(REMAINDER((x + 1)^7, x^2 + 1, x), 7)", "6*x + 1"),
-    # The equation computed is rearranged as any is that isn't typed at the top level,
-    # as in Derive 6.10.
-    ("POLY_MOD(3*x + 8 = 9, 7)", "x = 1/3"),
+    # An equation of residues keeps its form, as in Derive 6.10.
+    ("POLY_MOD(3*x + 8 = 9, 7)", "3*x + 1 = 2"),
+    ("POLY_MODS(3*x + 12 = 9, 7)", "3*x - 2 = 2"),
     # As MOD(c, 0) is c, modulus 0 only expands; a constant is reduced as MOD does.
     ("POLY_MOD((x + 1)^2/2, 0)", "x^2/2 + x + 1/2"),
     ("[POLY_MOD(6, 4), POLY_MODS(7, 4), POLY_MOD(5, 0)]", "[2, -1, 5]"),

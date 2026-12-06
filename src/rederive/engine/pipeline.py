@@ -312,8 +312,10 @@ def top_level_equation(node: Node) -> bool:
 
 
 #: The calls whose value for an equation argument is the equation of their values for
-#: its sides.
-_MAPPING_CALLS = MAPPED_OVER_EQUATIONS | {"DIF", "INT"}
+#: its sides. POLY_MOD's equation is one of residues, which rearranging over the
+#: rationals would misstate: Derive 6.10 gives `3*x + 1 = 2` for `POLY_MOD(3*x + 8 =
+#: 9, 7)`, where `x = 1/3` is no residue.
+_MAPPING_CALLS = MAPPED_OVER_EQUATIONS | {"DIF", "INT", "POLY_MOD", "POLY_MODS"}
 
 
 def _whole_approximation(
