@@ -448,7 +448,7 @@ async def test_a_demonstration_step_loads_beside_the_demonstration(session, tmp_
         "Outer product",
     ]
     for _, text in steps:
-        with session.reading_file(demo):
+        with session.reading_file(demo, typed=True):
             session.author(text)
     assert session.take_notice() is None
     assert (await session.simplify("#2")).text == "[[3, 4], [6, 8]]"

@@ -458,6 +458,9 @@ class Session:
         #: at 0, so it draws reproducibly until seeded.
         self.random = 0
         self._next_number = 1
+        #: Whether a file is being read, which is lexed in Word mode whatever its lines
+        #: assign to `InputMode`; see `reading_file`.
+        self._reading_file = False
         #: The files being read, innermost last, as one loads another: a `LOAD` looks
         #: beside the innermost first, and loads none of them again.
         self._loading: list[Path] = []
@@ -959,8 +962,14 @@ class Session:
         )
 
     def _settings_changed(self, changed: frozenset[str]) -> None:
-        """Mirror the three settings that affect lexing into the parse state."""
+        """Mirror the three settings that affect lexing into the parse state.
+
+        While a file is read, it is lexed in Word mode whatever its lines assign to
+        `InputMode`; see `reading_file`.
+        """
         for setting in changed & PARSING_SETTINGS:
+            if setting == "InputMode" and self._reading_file:
+                continue
             value = str(self.settings[setting])
             self.state.declare(SettingDeclaration(setting, value))
 
@@ -2089,7 +2098,7 @@ class Session:
         it would have defined. Its settings apply, and a `LOAD` line in it loads its file
         in turn; other expressions, such as a string serving as a caption, are left out.
 
-        The file starts in Word input mode (see `reading_file`), and a line may call a
+        The file is read in Word input mode (see `reading_file`), and a line may call a
         function defined further down (see `_defining_ahead`).
 
         Of a Derive for Windows worksheet, the definitions taken are those its session
@@ -2183,20 +2192,28 @@ class Session:
 
     @contextmanager
     def reading_file(
-        self, path: Path | None = None, mode: InputMode = InputMode.WORD
+        self, path: Path | None = None, typed: bool = False
     ) -> Iterator[None]:
-        """Read what happens inside as a file, starting in input mode `mode`.
+        """Read what happens inside as a file.
 
         `path` is the file read, if any, beside which a `LOAD` in it looks first.
 
-        As in Derive, a file (a utility file, a worksheet, a demo) starts in Word mode
-        whatever the session's mode: SOLVE.MTH uses `xk` as one variable, not `x*k`. A
-        line that assigns `InputMode` sets the mode of the lines after it and of the
-        session. Unless one does, the mode in effect before applies again afterwards.
+        As in Derive 6, a file (a utility file, a worksheet) is read in Word input mode
+        from its first line to its last, whatever the session's mode: SOLVE.MTH uses `xk`
+        as one variable, not `x*k`. A line that assigns `InputMode` sets the session's
+        mode, which applies once the file is read, not to the lines after it. In DOS
+        Derive 4.11 it governs the lines after it; following Derive 6 instead is the
+        maintainer's decision, made on 2026-12-06: Rederive reads Derive 6's files, and
+        Derive 6 misreads a DOS file that relies on the switch as well.
+
+        A demonstration's steps are `typed`: as in Derive, each is read as if typed on
+        the Author line, in the session's mode, which a step that assigns `InputMode`
+        changes for the steps after it.
         """
-        setting = self.settings["InputMode"]
-        before = self.state.input_mode
-        self.state.declare(SettingDeclaration("InputMode", str(mode)))
+        reading = self._reading_file
+        if not typed:
+            self._reading_file = True
+            self.state.declare(SettingDeclaration("InputMode", str(InputMode.WORD)))
         if path is not None:
             self._loading.append(path)
         try:
@@ -2204,8 +2221,10 @@ class Session:
         finally:
             if path is not None:
                 self._loading.pop()
-            if self.settings["InputMode"] == setting:
-                self.state.declare(SettingDeclaration("InputMode", str(before)))
+            self._reading_file = reading
+            if not reading:
+                setting = str(self.settings["InputMode"])
+                self.state.declare(SettingDeclaration("InputMode", setting))
 
     @contextmanager
     def _defining_ahead(self, lines: Iterable[str]) -> Iterator[None]:
@@ -2249,7 +2268,7 @@ class Session:
         As in Derive, a line that doesn't parse is kept as a string, so that it can be
         corrected and entered again, and the rest of the file is read. It keeps its
         number, so the labels and annotations that refer to the lines after it still
-        mean what they meant. The file starts in Word input mode (see `reading_file`),
+        mean what they meant. The file is read in Word input mode (see `reading_file`),
         and a line may call a function defined further down (see `_defining_ahead`).
         """
         self.source = path

@@ -165,13 +165,7 @@ from rederive.model.windows import Window, Windows
 from rederive.plot import PREFIX, UNAVAILABLE, available
 from rederive.plot import protocol as plots
 from rederive.plot.proxy import PlotError, PlotProxy
-from rederive.syntax import (
-    LANGUAGES,
-    DeriveSyntaxError,
-    InputMode,
-    Language,
-    write_expression,
-)
+from rederive.syntax import LANGUAGES, DeriveSyntaxError, Language, write_expression
 from rederive.ui import menu as menus
 from rederive.ui.help import Closed, HelpScreen
 from rederive.ui.menu import ALGEBRA, COLORS, ENTER_OPTION, Menu, MenuCursor
@@ -589,8 +583,6 @@ class Demonstration:
     at: int = 0
     #: Whether a step is drawn rather than simplified.
     plotting: bool = False
-    #: The input mode the next step is read in, as the steps so far left it.
-    input_mode: InputMode = InputMode.WORD
     #: Whether End was pressed, so that steps run without waiting until the last.
     running: bool = False
 
@@ -4538,8 +4530,8 @@ class RederiveApp(App[None]):
         line to correct. The computation is dispatched, so it can be aborted like any
         other; `_demo_ready` handles the result.
 
-        The steps are read as one file, which starts in Word input mode (see
-        `Session.reading_file`), though other commands may run between them.
+        A step is read as if typed, in the session's input mode (see
+        `Session.reading_file`).
         """
         demo = self.demo
         assert demo is not None
@@ -4550,9 +4542,8 @@ class RederiveApp(App[None]):
             _, text = demo.steps[demo.at]
             demo.at += 1
             try:
-                with self.session.reading_file(demo.path, demo.input_mode):
+                with self.session.reading_file(demo.path, typed=True):
                     self.session.author(text)
-                    demo.input_mode = self.session.state.input_mode
             except DeriveSyntaxError:
                 continue
             request = f"#{self.session.entries[-1].number}"

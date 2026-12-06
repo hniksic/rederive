@@ -317,20 +317,26 @@ def test_a_file_is_read_in_word_mode(session, file):
     assert session.author("ab + y1").text == "a*b + y*1"
 
 
-def test_a_file_that_sets_the_input_mode_reads_the_rest_in_it(session, file):
-    """As in Derive 4.11: the setting is the session's afterwards too. The next file
-    starts in Word mode again."""
-    file.write_text("ab\nInputMode := Character\nab\n")
+async def test_a_file_that_sets_the_input_mode_is_still_read_in_word_mode(session, file):
+    """As in Derive 6.10: the whole file is read in Word mode, and the setting is the
+    session's once the file is read."""
+    file.write_text("InputMode:=Character\nv:=cd+1\nab\n")
     session.load(file)
-    assert texts(session) == ["ab", "InputMode := Character", "a*b"]
+    assert texts(session) == ["InputMode := Character", "v := cd + 1", "ab"]
     assert session.settings["InputMode"] == "Character"
     assert session.author("ab").text == "a*b"
-    file.write_text("ab\n")
-    session.merge(file)
-    assert texts(session)[-1] == "ab"
-    file.write_text("InputMode := Word\n")
+    assert (await session.simplify("v")).text == "cd + 1"
+    file.write_text("InputMode := Word\nab\n")
     session.load_utility(file)
-    assert session.author("ab").text == "ab"
+    assert session.settings["InputMode"] == "Word"
+    assert session.author("ef").text == "ef"
+
+
+async def test_a_utility_file_that_sets_the_input_mode_is_read_in_word_mode(session, file):
+    file.write_text("InputMode:=Character\nw:=cd+1\n")
+    session.load_utility(file)
+    assert (await session.simplify("w")).text == "cd + 1"
+    assert session.author("ab").text == "a*b"
 
 
 def test_a_parameter_from_a_utility_file_reads_whole_afterwards(session, file):
@@ -1650,24 +1656,27 @@ def test_a_demonstration_is_read_as_a_math_file_is():
     assert worksheet.steps_of(text) == (("Adding", "x+ y"), ("A caption", "z"), ("", "w"))
 
 
-async def test_a_demonstration_step_is_read_in_word_mode(app, tmp_path):
-    """Like any line read from a file, while the Author line stays in Character mode."""
+async def test_a_demonstration_step_is_read_in_the_sessions_input_mode(app, tmp_path):
+    """As in Derive, a step is read as if typed, unlike a line of a file read by LOAD."""
     path = tmp_path / "words.dmo"
-    path.write_text("; one name\nab + 1\n")
+    path.write_text("; two names\nab + 1\n")
     async with app.run_test() as pilot:
         await pilot.press("t", "d", "o", *path.name, "enter")
-        assert entries(app) == ["ab + 1", "ab + 1"]
+        assert entries(app) == ["a*b + 1", "a*b + 1"]
         await pilot.press("space")
-    assert app.session.author("ab").text == "a*b"
+        app.session.author("InputMode := Word")
+        await pilot.press("t", "d", "o", *path.name, "enter")
+        assert entries(app)[-2:] == ["ab + 1", "ab + 1"]
 
 
 async def test_a_demonstration_reads_the_steps_after_an_input_mode_in_it(app, tmp_path):
-    """As the rest of a file is: the next step is not read in Word mode again."""
+    """The step sets the session's mode, as if typed, which the next step is read in."""
     path = tmp_path / "modes.dmo"
-    path.write_text("InputMode := Character\nab + 1\n")
+    path.write_text("InputMode := Word\nab + 1\n")
     async with app.run_test() as pilot:
         await pilot.press("t", "d", "o", *path.name, "enter", "space")
-        assert entries(app)[-2:] == ["a*b + 1", "a*b + 1"]
+        assert entries(app)[-2:] == ["ab + 1", "ab + 1"]
+    assert app.session.settings["InputMode"] == "Word"
 
 
 async def test_escape_suspends_a_demonstration_where_it_stands(app, demo):
