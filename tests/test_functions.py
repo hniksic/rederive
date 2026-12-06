@@ -332,7 +332,7 @@ DERIVE_6_FUNCTIONS = [
     ("PHASE(-1)", "pi"),
     (
         "RE((x + #i*y)*#e^(x + #i*y) - (u + #i*v))",
-        "x*#e^x*COS(y) - y*#e^x*SIN(y) - u",
+        "#e^x*(x*COS(y) - y*SIN(y)) - u",
     ),
     ("MAX(x, y)", "ABS(x - y)/2 + x/2 + y/2"),
     ("MAX([[1, 5], [7, 2]])", "[5, 7]"),

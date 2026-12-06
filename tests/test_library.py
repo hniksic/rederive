@@ -1317,7 +1317,7 @@ LIBRARY_CASES = [
     (
         "INT_PARTS",
         ("INT_PARTS(x, COS(x), x)", "COS(x) + x*SIN(x)"),
-        ("INT_PARTS(x, #e^x, x)", "x*#e^x - #e^x"),
+        ("INT_PARTS(x, #e^x, x)", "#e^x*(x - 1)"),
         ("INT_PARTS(LN(x), 1, x)", "x*LN(x) - x"),
         ("INT_PARTS(1, #e^x, x)", "#e^x"),
     ),
@@ -1781,11 +1781,11 @@ LIBRARY_CASES = [
         "SEPARABLE",
         (
             "SEPARABLE(-1/x, (1 + y^2)/y, x, y, 3, 2)",
-            "LN(y^2 + 1) = -2*LN(x) + 2*LN(3) + LN(5)",
+            "LN(y^2 + 1) = LN(5) - 2*LN(x/3)",
         ),
         (
             "SEPARABLE(p*p*t*α*#e^(-p*t), 1, t, c, 0, 0)",
-            "c = alpha*(1 - (p*t + 1)*#e^(-p*t))",
+            "c = alpha*(1 - #e^(-p*t)*(p*t + 1))",
         ),
     ),
     (
@@ -1897,7 +1897,7 @@ LIBRARY_CASES = [
     ),
     (
         "BERNOULLI_ODE_GEN",
-        ("BERNOULLI_ODE_GEN(1, #e^x, -1)", "y^2 = c*#e^(-2*x) + 2*#e^x/3"),
+        ("BERNOULLI_ODE_GEN(1, #e^x, -1)", "y^2 = 2*#e^x/3 + c*#e^(-2*x)"),
     ),
     (
         "GEN_HOM",
@@ -1974,12 +1974,11 @@ LIBRARY_CASES = [
         ("DSOLVE2_IV(2/x, -2/x^2, 0, x, 2, 10, 15)", "\"inapplicable\""),
         (
             "DSOLVE2_IV(-4, 8, 0, x, pi/2, 1, -1)",
-            "(3*SIN(2*x)/2 - COS(2*x))*#e^(2*x - pi)",
+            "#e^(2*x - pi)*(3*SIN(2*x)/2 - COS(2*x))",
         ),
         (
             "DSOLVE2_IV(0.25, 6.7, 0, x, 0, 1, 0)",
-            "(COS(SQRT(10695)*x/40) + "
-            "SQRT(10695)*SIN(SQRT(10695)*x/40)/2139)*#e^(-x/8)",
+            "#e^(-x/8)*(COS(SQRT(10695)*x/40) + SQRT(10695)*SIN(SQRT(10695)*x/40)/2139)",
         ),
     ),
     (
@@ -2132,9 +2131,9 @@ LIBRARY_CASES = [
         "LIN2_CCF",
         (
             "LIN2_CCF(-8, 16, 4*(n + 1)^2, n)",
-            "c1*2^(2*n) + c2*n*2^(2*n) + 4*n^2/9 + 40*n/27 + 44/27",
+            "2^(2*n)*(c1 + c2*n) + 4*n^2/9 + 40*n/27 + 44/27",
         ),
-        ("LIN2_CCF(-6, 9, 3^(n + 2), n)", "(c1 + c2*n + n^2/2 - n/2)*3^n"),
+        ("LIN2_CCF(-6, 9, 3^(n + 2), n)", "3^n*(c1 + c2*n + n^2/2 - n/2)"),
         ("LIN2_CCF(6, 9, 10, x, c1, c2)", "2*c*x*(-3)^x + c*(-3)^x + 5/8"),
         ("LIN2_CCF(-3, 2, 0, x, c1, c2)", "c*2^x + 2*c"),
         ("LIN2_CCF(-2, 1, 0, x, c1, c2)", "2*c*x + c"),
@@ -2394,7 +2393,7 @@ LIBRARY_CASES = [
     (
         "BESSEL_I_ASYMP",
         ("BESSEL_I_ASYMP(1/2, z)", "SQRT(2)*#e^z/(2*SQRT(pi)*SQRT(z))"),
-        ("BESSEL_I_ASYMP(0, z)", "SQRT(2)*(1/z + 8)*#e^z/(16*SQRT(pi)*SQRT(z))"),
+        ("BESSEL_I_ASYMP(0, z)", "SQRT(2)*#e^z*(1/z + 8)/(16*SQRT(pi)*SQRT(z))"),
     ),
     (
         "BESSEL_K",
@@ -2403,8 +2402,8 @@ LIBRARY_CASES = [
     ),
     (
         "BESSEL_K_ASYMP",
-        ("BESSEL_K_ASYMP(1/2, z)", "SQRT(2)*SQRT(pi)*SQRT(1/z)*#e^(-z)/2"),
-        ("BESSEL_K_ASYMP(0, z)", "SQRT(2)*SQRT(pi)*(8 - 1/z)*SQRT(1/z)*#e^(-z)/16"),
+        ("BESSEL_K_ASYMP(1/2, z)", "SQRT(2)*SQRT(pi)*#e^(-z)*SQRT(1/z)/2"),
+        ("BESSEL_K_ASYMP(0, z)", "SQRT(2)*SQRT(pi)*#e^(-z)*(8 - 1/z)*SQRT(1/z)/16"),
     ),
     (
         "SPHERICAL_BESSEL_J",
@@ -2514,7 +2513,7 @@ LIBRARY_CASES = [
     ),
     (
         "EN_ASYMP",
-        ("EN_ASYMP(1, z, 1)", "(1 - 1/z)*#e^(-z)/z"),
+        ("EN_ASYMP(1, z, 1)", "#e^(-z)*(1 - 1/z)/z"),
         ("EN_ASYMP(2, z, 0)", "#e^(-z)/z"),
     ),
     (
@@ -2666,7 +2665,7 @@ LIBRARY_CASES = [
     ),
     (
         "WEBER_D",
-        ("WEBER_D(6, x)", "(x^6 - 15*x^4 + 45*x^2 - 15)*#e^(-x^2/4)"),
+        ("WEBER_D(6, x)", "#e^(-x^2/4)*(x^6 - 15*x^4 + 45*x^2 - 15)"),
         ("WEBER_D(0, x)", "#e^(-x^2/4)"),
     ),
     (
@@ -2754,7 +2753,7 @@ LIBRARY_CASES = [
     ),
     (
         "INCOMPLETE_GAMMA_SERIES",
-        ("INCOMPLETE_GAMMA_SERIES(1, w, 2)", "w*(w^2/6 + w/2 + 1)*#e^(-w)"),
+        ("INCOMPLETE_GAMMA_SERIES(1, w, 2)", "w*#e^(-w)*(w^2/6 + w/2 + 1)"),
         ("INCOMPLETE_GAMMA_SERIES(1, w, 0)", "w*#e^(-w)"),
     ),
     (
@@ -2777,7 +2776,7 @@ LIBRARY_CASES = [
     ),
     (
         "POISSON_DISTRIBUTION",
-        ("POISSON_DISTRIBUTION(2, t)", "(t^2/2 + t + 1)*#e^(-t)"),
+        ("POISSON_DISTRIBUTION(2, t)", "#e^(-t)*(t^2/2 + t + 1)"),
         ("POISSON_DISTRIBUTION(0, t)", "#e^(-t)"),
     ),
     (

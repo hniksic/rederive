@@ -249,7 +249,7 @@ async def test_the_app_runs_a_loaded_worksheet_and_the_new_commands_through_the_
         session.author("PROG(DISPLAY(sumfactpow(k^2 + 1, k, y)), 1)")
         app.place_windows()
         await pilot.press("s", "enter")
-        assert (await settled(pilot, app, 5))[-2:] == ['"(y^2 + y + 1)*#e^y"', "1"]
+        assert (await settled(pilot, app, 5))[-2:] == ['"#e^y*(y^2 + y + 1)"', "1"]
         # Calculus tAble, then simplified.
         session.author("x^2")
         app.place_windows()

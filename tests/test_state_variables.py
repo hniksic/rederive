@@ -226,7 +226,7 @@ async def test_degree_mode_shows_an_angle_in_degrees():
         ("ATAN(1)/(1*deg)", "45"),
         ("ATAN(2)", "ATAN(2)"),
         ("PHASE(1 + #i)", "45 DEG"),
-        ("pi/6", "pi/6"),
+        ("pi/6", "30 DEG"),
         ("30*deg", "30 DEG"),
         ("~ deg", "0.01745329251"),
         ("SOLVE(TAN(a) = 1, a, Real)", "a = 225 DEG OR a = -135 DEG OR a = 45 DEG"),

@@ -774,8 +774,8 @@ def test_a_solution_angle_is_shown_in_whatever_unit_the_angle_setting_says():
     ]
     assert sol("SIN(x) = a", context=DEGREES) == [
         "x = ASIN(a)",
-        "x = pi - ASIN(a)",
-        "x = -ASIN(a) - pi",
+        "x = 180 DEG - ASIN(a)",
+        "x = -ASIN(a) - 180 DEG",
     ]
     assert simp("SOLVE(TAN(a) = 1, a, Real)", DEGREES) == (
         "a = 225 DEG OR a = -135 DEG OR a = 45 DEG"
@@ -2266,8 +2266,7 @@ UNDEFINED_CONDITIONS = [
     (
         "SOLVE(c^2*h*(#e^(c*h/(k*t*λ))*(c*h - 5*k*t*λ) + 5*k*t*λ)"
         "/(k*t*λ^7*(#e^(c*h/(k*t*λ)) - 1)^2) = 0, λ)",
-        "c*h*#e^(c*h/(k*t*lambda)) - 5*k*t*lambda*#e^(c*h/(k*t*lambda))"
-        " + 5*k*t*lambda = 0",
+        "#e^(c*h/(k*t*lambda))*(c*h - 5*k*t*lambda) + 5*k*t*lambda = 0",
     ),
     # Defined where the condition holds: the divisor is -1 there, or vanishes at a
     # single value of the variable. A zero of the factor where the rest is undefined is
@@ -2419,8 +2418,8 @@ ORDERED_SOLUTIONS = [
     # reals: nested radicals after them.
     (
         "SOLUTIONS((x^2 - 5)*(x^3 - 2), x)",
-        "[2^(1/3), SQRT(5), -SQRT(5), -2^(1/3)/2 + 2^(1/3)*SQRT(3)*#i/2, "
-        "-2^(1/3)/2 - 2^(1/3)*SQRT(3)*#i/2]",
+        "[2^(1/3), SQRT(5), -SQRT(5), -2^(1/3)/2 + SQRT(3)*2^(1/3)*#i/2, -2^(1/3)/2"
+        " - SQRT(3)*2^(1/3)*#i/2]",
     ),
     (
         "SOLUTIONS((x^2 - 3)*(x^4 - 2), x)",
@@ -3776,7 +3775,7 @@ def test_a_candidate_holds_on_the_side_of_zero_where_its_root_is_written():
     )
     # `LN(x)` is real only where `x > 0`.
     assert simp("SOLUTIONS(-LN(SQRT(x^2 + 4*v) - x) = LN(x) + k, v)") == (
-        "[IF(x > 0, (2*x^2*#e^k + 1)*#e^(-2*k)/(4*x^2))]"
+        "[IF(x > 0, #e^(-2*k)*(2*x^2*#e^k + 1)/(4*x^2))]"
     )
     # The real candidates hold for `x >= 0`, the complex ones, where `v^2 + 1` is a
     # cube root of unity times `ABS(x)^(2/3)`, for `x <= 0`.
@@ -3789,13 +3788,13 @@ def test_a_candidate_holds_on_the_side_of_zero_where_its_root_is_written():
     )
     # At `x = 0` the candidates are undefined, though the equation evaluates to 0.
     assert simp("SOLUTIONS(x - 2/(v^2 + 1)^(3/2) = 0, v)") == (
-        "[IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - 2^(2/3)*SQRT(3)*#i/(-x)^(2/3)"
+        "[IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
-        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - 2^(2/3)*SQRT(3)*#i/(-x)^(2/3)"
+        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
-        "IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + 2^(2/3)*SQRT(3)*#i/(-x)^(2/3)"
+        "IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
-        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + 2^(2/3)*SQRT(3)*#i/(-x)^(2/3)"
+        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
         "IF(x > 0, -SQRT(2^(2/3)/x^(2/3) - 1)), IF(x > 0, SQRT(2^(2/3)/x^(2/3) - 1))]"
     )

@@ -458,7 +458,7 @@ async def test_laplace_transforms(tmp_path):
         "Laplace(SIN(t)/t, t, s)",
     ) == [
         "32*(3*s^2 - 18*s + 11)/(s^2 - 6*s + 25)^3",
-        "2*(2*s^2 + 2*s + 1)*#e^(-2*s)/s^3",
+        "2*#e^(-2*s)*(2*s^2 + 2*s + 1)/s^3",
         "s/(s^2 + 4)",
         "1/(s + 1)^2",
         "pi/2 - ATAN(s)",
@@ -485,7 +485,7 @@ async def test_inverse_laplace_transforms(tmp_path):
         "InvLaplace(1/(s^2 + 3*s + 2), s, t)",
         "InvLaplace(s/(s^2 + 4), s, t)",
     ) == [
-        "4*t^2*SIN(4*t)*#e^(3*t)",
+        "4*t^2*#e^(3*t)*SIN(4*t)",
         "t^2*SIGN(t - 2)/2 + t^2/2",
         "#e^(-t) - #e^(-2*t)",
         "COS(2*t)",
@@ -501,7 +501,7 @@ async def test_an_inverse_transform_stores_what_simplifying_again_leaves(
     session = loaded(tmp_path, "LaplaceTransforms", LAPLACE)
     assert await answers(
         session, "InvLaplace(32*(3*s^2 - 18*s + 11)/(s^2 - 6*s + 25)^3, s, t)"
-    ) == ["4*t^2*SIN(4*t)*#e^(3*t)"]
+    ) == ["4*t^2*#e^(3*t)*SIN(4*t)"]
     assert changed == []
 
 

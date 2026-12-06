@@ -55,7 +55,50 @@ def antiderivative(head: sp.Basic, value: sp.Basic, tabled: bool = False) -> sp.
         value = _shorter_by_the_manual_rules(head, value, integrand, variable)
     value = _without_constants(single_case(value, integrand, variable), variable)
     value = _with_matching_logarithms(continuous(value, variable), variable)
-    return forced(value, lambda v: _with_a_factored_rational_part(v, integrand, variable))
+    value = forced(
+        value, lambda v: _with_a_factored_rational_part(v, integrand, variable)
+    )
+    return forced(value, _with_arc_tangents_factored)
+
+
+def _with_arc_tangents_factored(value: sp.Basic) -> sp.Basic:
+    """`value` with the numeric content of each arc tangent's argument in front where it
+    is a rational times the square root of an integer and leaves a sum with rational
+    coefficients, as Derive 6.10 writes the argument (observed 2026-12-05):
+    `ATAN(SQRT(3)*(2*x - 1)/3)`, not `ATAN(2*SQRT(3)*x/3 - SQRT(3)/3)`. A rational
+    content is left in the sum, which sympy would multiply back in: `ATAN(x/2 + 1/2)`.
+    """
+
+    def factored(call: sp.Basic) -> sp.Basic:
+        (argument,) = call.args
+        content = sp.factor_terms(argument)
+        rest = content.as_coeff_Mul()[1]
+        if not rest.is_Mul:
+            return call
+        roots = [factor for factor in rest.args if factor.is_number]
+        sums = [factor for factor in rest.args if factor.is_Add]
+        if (
+            len(roots) != 1
+            or not _square_root_of_an_integer(roots[0])
+            or len(sums) != 1
+            or not all(_rational_coefficient(term) for term in sums[0].args)
+        ):
+            return call
+        return call.func(content)
+
+    return value.replace(
+        lambda e: isinstance(e, sp.atan) and e.args[0].is_Add, factored
+    )
+
+
+def _rational_coefficient(term: sp.Basic) -> bool:
+    """Whether every numeric factor of `term` is rational."""
+    return all(f.is_Rational for f in sp.Mul.make_args(term) if f.is_number)
+
+
+def _square_root_of_an_integer(number: sp.Basic) -> bool:
+    """Whether `number` is `SQRT(k)` for an integer `k`."""
+    return number.is_Pow and number.exp == sp.S.Half and number.base.is_Integer
 
 
 #: The 6.11 integrals with a logarithmic singularity at zero, mapped to the logarithm of

@@ -149,7 +149,7 @@ def test_an_integrand_stays_inside_its_integral():
     would give a different expression."""
     text = "INT(t^(a-1)*((1-t)^(b-a-1)*#e^(t*z) - 1), t, 0, 1/2)"
     assert exp(text, variables=["z"]) == (
-        "INT(t^(a - 1)*((1 - t)^(-a + b - 1)*#e^(t*z) - 1), t, 0, 1/2)"
+        "INT(t^(a - 1)*(#e^(t*z)*(1 - t)^(-a + b - 1) - 1), t, 0, 1/2)"
     )
 
 

@@ -15,9 +15,11 @@ and a matrix product nested to the right as the original does: `a . (b . (c . d)
 
 Operand order follows the context's order list. A sum puts calls first, then terms by
 variable and descending degree, with constants last: `2*x^2 - 3*a*x + 5*y^3`. A product
-puts the number first, then constants, variables, powers of sums and calls: `(x + 2)*(x
-- 2)*(x + 1)^2`. A two-term sum is swapped to avoid a leading minus (`y - x`), a longer
-one isn't.
+puts the number first, then constants, variables, exponentials, powers of sums and
+calls: `(x + 2)*(x - 2)*(x + 1)^2`, `#e^x*(x + 1)*SIN(x)`. A two-term sum is swapped to
+avoid a leading minus (`y - x`), a longer one isn't. Terms sharing an exponential are
+written with it taken out, `#e^x*(x + 1)`, and under `Angle := Degree` a multiple of pi
+is written in degrees, `x + 180 DEG`.
 
 Inert heads are printed by class name (`_print_PlusMinus`), so this module needn't
 import them.
@@ -49,7 +51,7 @@ from sympy.printing.printer import Printer
 from rederive import library
 from rederive.engine import notation
 from rederive.engine.approximation import approximation_digits, is_approximation
-from rederive.engine.context import Context, Notation, Precision
+from rederive.engine.context import Angle, Context, Notation, Precision
 from rederive.engine.ordering import main_order
 from rederive.engine.reach import expands_within_reach
 from rederive.model.expr import FOLDING_LEFT, VARIADIC, Kind, Node
@@ -234,8 +236,55 @@ _AFTER_EVERY_KERNEL = (_NOTHING,)
 def term_order(terms: Sequence[sp.Basic], order: Sequence[str]) -> list[sp.Basic]:
     """The terms of a sum, in the original's order. The sort is stable, so terms the order
     list doesn't distinguish keep sympy's order, which makes printing a fixed point.
+
+    Terms led by calls of one head, variable and power then run by their arguments
+    where `_argument_rank` ranks them, the others keeping their places.
     """
-    return sorted(terms, key=lambda term: _term_key(term, order))
+    keyed = sorted(((_term_key(term, order), term) for term in terms), key=lambda p: p[0])
+    ordered = [term for _, term in keyed]
+    leading = [key[0] for key, _ in keyed]
+    start = 0
+    while start < len(ordered):
+        end = start + 1
+        while (
+            end < len(ordered)
+            and leading[start][0] == _CALLED
+            and leading[end][:4] == leading[start][:4]
+        ):
+            end += 1
+        ranks = {
+            place: rank
+            for place in range(start, end)
+            if (rank := _argument_rank(ordered[place], leading[place], order)) is not None
+        }
+        moved = [ordered[place] for place in sorted(ranks, key=ranks.__getitem__)]
+        for place, term in zip(ranks, moved, strict=True):
+            ordered[place] = term
+        start = end
+    return ordered
+
+
+def _argument_rank(
+    term: sp.Basic, kernel: tuple, order: Sequence[str]
+) -> Fraction | None:
+    """A sort key for a term led by the call `kernel` keys, by the call's argument, as
+    Derive 6.10 orders them (observed 2026-12-05 and 2026-12-06): a logarithm of a
+    polynomial by its degree in its main variable, `LN(x^2 - x + 1)/6 + LN(x + 1)/3`, and
+    an exponential by the number in its exponent, `#e^(2*x) + #e^x`, each highest first.
+    None for any other term."""
+    for factor in sp.Mul.make_args(term):
+        if factor.is_Number or _kernel_key(factor, order) != kernel:
+            continue
+        _, call, _, head = _kernel_parts(factor)
+        if head == "LN" and call.args:
+            found = _polynomial_key(call.args[0], order)[0]
+            return -Fraction(found[1]) if len(found) > 1 else None
+        if head == _EXPONENTIAL and call.args:
+            number = call.args[0].as_coeff_Mul()[0]
+            if number.is_Rational:
+                return -Fraction(int(number.p), int(number.q))
+        return None
+    return None
 
 
 def _term_key(term: sp.Basic, order: Sequence[str]) -> tuple:
@@ -279,7 +328,7 @@ def _kernel_key(factor: sp.Basic, order: Sequence[str]) -> tuple:
     A call comes first regardless of its variable (`SIN(y) + x`); other kernels compare
     by variable, then a power of a sum precedes the bare variable (`SQRT(x + 1) + x`),
     and powers run by descending degree. A sum in a denominator contributes no
-    variable.
+    variable. Calls of one variable run by `_HEAD_ORDER`.
     """
     if factor is sp.I:
         return (_IMAGINARY,)
@@ -289,6 +338,9 @@ def _kernel_key(factor: sp.Basic, order: Sequence[str]) -> tuple:
     place, within = _variable_key(base, order)
     if kind == _A_CALLED_KERNEL:
         return (_CALLED, (place, within), _degree(exponent), _head_key(head))
+    if kind == _A_NAMED_KERNEL and exponent.free_symbols & base.free_symbols:
+        # A power of the variable to an exponent in it, `x^x`, sorts among the calls.
+        return (_CALLED, (place, within), _degree(sp.S.One), _head_key(_SELF_POWER))
     if kind == _A_BRACKET_KERNEL:
         if _under_the_bar(exponent):
             return (_UNDER, _degree(exponent))
@@ -298,9 +350,10 @@ def _kernel_key(factor: sp.Basic, order: Sequence[str]) -> tuple:
 
 
 #: Sort positions for a product's factors, leftmost first: the numeric coefficient,
-#: other constants, plain variables, powers of sums, and calls, as in `2*pi*r^2` and
-#: `x*SQRT(x + 1)`. The kind decides before the variable does.
-_A_NUMBER, _A_CONSTANT, _A_VARIABLE, _A_POWER, _A_CALL = range(5)
+#: other constants, plain variables, exponentials, powers of sums, and calls, as in
+#: `2*pi*r^2`, `x*SQRT(x + 1)` and `#e^x*(x + 1)*SIN(x)`. The kind decides before the
+#: variable does.
+_A_NUMBER, _A_CONSTANT, _A_VARIABLE, _A_EXPONENTIAL, _A_POWER, _A_CALL = range(6)
 
 
 def _is_integer_root(factor: sp.Basic) -> bool:
@@ -452,8 +505,31 @@ def factor_order(factors: Sequence[sp.Basic], order: Sequence[str]) -> list[sp.B
 
     Variables compare as in a sum, but kinds of factor run the other way (calls last),
     and calls of one variable are reversed: `SIN(x)*COS(x)` versus `COS(x) + SIN(x)`.
+
+    Constants keep sympy's order, except that roots of a lower order come before roots
+    of a higher one, as in Derive 6.10's `SQRT(3)*2^(1/3)` (observed 2026-12-05).
     """
-    return sorted(factors, key=lambda factor: _factor_key(factor, order))
+    ordered = sorted(factors, key=lambda factor: _factor_key(factor, order))
+    places = [i for i, factor in enumerate(ordered) if _root_order(factor)]
+    for place, factor in zip(
+        places, sorted((ordered[i] for i in places), key=_root_order), strict=True
+    ):
+        ordered[place] = factor
+    return ordered
+
+
+def _root_order(factor: sp.Basic) -> int:
+    """The order of a root of a positive constant, 2 for `SQRT(3)` and 3 for `(SQRT(2) +
+    1)^(1/3)`, or 0 for any other factor."""
+    if (
+        isinstance(factor, sp.Pow)
+        and not factor.free_symbols
+        and factor.base.is_positive
+        and factor.exp.is_Rational
+        and not factor.exp.is_Integer
+    ):
+        return int(factor.exp.q)
+    return 0
 
 
 def _factor_key(factor: sp.Basic, order: Sequence[str]) -> tuple:
@@ -468,8 +544,15 @@ def _factor_key(factor: sp.Basic, order: Sequence[str]) -> tuple:
     if kind == _A_CONSTANT_KERNEL:
         return (_A_CONSTANT,)
     place, within = _factor_variable_key(base, order)
+    if _is_exponential(factor):
+        # Derive 6.10 writes an exponential before the other factors but variables:
+        # `#e^x*(x + 1)*SIN(x)`, `2^x*(x + 1)` (observed 2026-12-05 and 2026-12-06).
+        return (_A_EXPONENTIAL, (place, within), _head_key(head))
     if kind == _A_CALLED_KERNEL:
-        return (_A_CALL, (place, within), _Reversed(_head_key(head)))
+        # A power of a constant that isn't an exponential, `(-1)^k`, keeps the place
+        # sympy's class name gives it.
+        head = "POW" if head == _RAISED else head
+        return (_A_CALL, (place, within), _Reversed(_head_key(head, _PRODUCT_HEADS)))
     if kind == _A_BRACKET_KERNEL:
         return (_A_POWER, (place, within), _shape_key(base, exponent, order))
     return (_A_VARIABLE, (place, within))
@@ -483,14 +566,41 @@ def _factor_variable_key(operand: sp.Basic, order: Sequence[str]) -> tuple:
     return ((1, within), (0, within), (2, within))[place]
 
 
-#: The order of calls of one variable in a sum (reversed in a product), determined
-#: pairwise from the original; it isn't alphabetical. Only these eight are verified;
-#: other heads sort after them alphabetically as a placeholder.
-_HEAD_ORDER = ("#e^", "ABS", "ASIN", "ATAN", "LN", "COS", "TAN", "SIN")
-
 #: The name `_kernel_parts` gives the exponential, which sympy holds as a power of
 #: `#e` but the original treats as an ordinary call.
 _EXPONENTIAL = "#e^"
+
+#: The name `_kernel_parts` gives a power of a constant to an exponent with a variable,
+#: `2^x`, which sorts like the exponential. No head is spelled so.
+_RAISED = "2^x"
+
+#: The name `_kernel_key` gives a power of a variable to an exponent in it, `x^x`.
+_SELF_POWER = "^"
+
+#: The order of calls of one variable in a sum (reversed in a product), determined
+#: pairwise from the original; it isn't alphabetical. Derive 6.10 orders ABS, SIGN,
+#: FLOOR, ACOS, ASIN, ATAN, `x^x`, `2^x`, `#e^x`, LN, COS, TAN and SIN so (observed
+#: 2026-12-05); other heads sort after them alphabetically as a placeholder.
+_HEAD_ORDER = (
+    "ABS",
+    "SIGN",
+    "FLOOR",
+    "ACOS",
+    "ASIN",
+    "ATAN",
+    _SELF_POWER,
+    _RAISED,
+    _EXPONENTIAL,
+    "LN",
+    "COS",
+    "TAN",
+    "SIN",
+)
+
+#: The order of calls of one variable in a product, reversed: only these are verified
+#: against the original, and the heads `_HEAD_ORDER` adds sort after them, as before
+#: it listed them.
+_PRODUCT_HEADS = ("ABS", "ASIN", "ATAN", "LN", "COS", "TAN", "SIN")
 
 
 #: The four kinds of kernel. Sums and products order them differently, so the names
@@ -522,6 +632,8 @@ def _kernel_parts(factor: sp.Basic) -> tuple[str, sp.Basic, sp.Basic, str]:
         return _A_BRACKET_KERNEL, base, exponent, ""
     if isinstance(base, (sp.Symbol, sp.MatrixSymbol)):
         return _A_NAMED_KERNEL, base, exponent, ""
+    if isinstance(base, sp.Pow) and not base.base.free_symbols:
+        return _A_CALLED_KERNEL, base, exponent, _RAISED
     return _A_CALLED_KERNEL, base, exponent, _head_name(base)
 
 
@@ -534,10 +646,12 @@ def _head_name(base: sp.Basic) -> str:
     return type(base).__name__.upper()
 
 
-def _head_key(name: str) -> tuple:
-    """The sort key of a function head among the heads of its variable."""
-    if name in _HEAD_ORDER:
-        return (0, _HEAD_ORDER.index(name), "")
+def _head_key(name: str, order: tuple[str, ...] | None = None) -> tuple:
+    """The sort key of a function head among the heads of its variable, by `order`,
+    `_HEAD_ORDER` unless given."""
+    order = _HEAD_ORDER if order is None else order
+    if name in order:
+        return (0, order.index(name), "")
     return (1, 0, name)
 
 
@@ -978,6 +1092,138 @@ def _contents_in_front(
     return tops, bottoms
 
 
+#: The heads whose operands are written in degrees where they are, under `Angle :=
+#: Degree`: sums, products, relations, truth values and collections, by class and,
+#: for the inert heads, by class name. A product's denominator is not (see
+#: `TreePrinter._radians`).
+_DEGREES_PASS = frozenset({"Vector", "SetOf", "ElidedVector", "ElidedSet"})
+_DEGREES_CLASSES = (
+    sp.Add,
+    sp.Mul,
+    Relational,
+    sp.And,
+    sp.Or,
+    sp.Not,
+    sp.Xor,
+    sp.Tuple,
+    sp.MatrixBase,
+    tuple,
+    list,
+)
+
+
+def _passes_degrees(expr: object) -> bool:
+    """Whether an operand of `expr` stands where a multiple of pi is written in degrees:
+    not in a power, nor in a function's arguments (see `TreePrinter._angled`)."""
+    return isinstance(expr, _DEGREES_CLASSES) or type(expr).__name__ in _DEGREES_PASS
+
+
+def _is_exponential(factor: sp.Basic) -> bool:
+    """Whether `factor` is an exponential, `#e^u` or a positive constant to a power with
+    a variable, `2^x`."""
+    if isinstance(factor, sp.exp):
+        return bool(factor.free_symbols)
+    return (
+        isinstance(factor, sp.Pow)
+        and not factor.base.free_symbols
+        and bool(factor.base.is_positive)
+        and bool(factor.exp.free_symbols)
+    )
+
+
+def _is_polynomial(total: sp.Expr) -> bool:
+    """Whether a sum is a polynomial in its variables."""
+    try:
+        return bool(total.is_polynomial(*total.free_symbols))
+    except Exception:
+        return False
+
+
+def _exponentials_taken_out(total: sp.Add) -> sp.Basic:
+    """A sum with each exponential factor shared by two or more terms taken out of them,
+    as Derive 6.10 writes it: `x*#e^x + #e^x` is `#e^x*(x + 1)`, `#e^x*SIN(x)/2 -
+    #e^x*COS(x)/2` is `#e^x*(SIN(x)/2 - COS(x)/2)`, and `x*#e^x + #e^(2*x) + #e^x` is
+    `#e^(2*x) + #e^x*(x + 1)` (observed 2026-12-05 and 2026-12-06). A numeric factor
+    common to a polynomial left in the bracket stays in front, as in a product (see
+    `_spread_beside_exponential`): `#e^x*(x + 1)/2`.
+
+    The value is unchanged: what is returned is a sum built unevaluated, for writing
+    only, and the sum itself if no factor is shared.
+    """
+    if not isinstance(total, sp.Add):
+        return total
+    groups: dict[sp.Basic, list[sp.Basic]] = {}
+    for term in total.args:
+        shared = [f for f in sp.Mul.make_args(term) if _is_exponential(f)]
+        if shared:
+            groups.setdefault(sp.Mul(*shared), []).append(term)
+    taken = {key: terms for key, terms in groups.items() if len(terms) > 1}
+    if not taken:
+        return total
+    terms = []
+    done = set()
+    for term in total.args:
+        for key, members in taken.items():
+            if term in members:
+                if key not in done:
+                    done.add(key)
+                    terms.append(_taken_out(key, members))
+                break
+        else:
+            terms.append(term)
+    if len(terms) == 1:
+        return terms[0]
+    return sp.Add(*terms, evaluate=False)
+
+
+def _taken_out(factor: sp.Basic, terms: list[sp.Basic]) -> sp.Basic:
+    """The sum of `terms` as `factor` times the sum of their cofactors."""
+    cofactors = sp.Add(*(term / factor for term in terms))
+    # The sign of a bracket of negated terms goes in front: `-#e^x*(x + 1)`.
+    sign = -1 if _all_negated(cofactors) else 1
+    cofactors *= sign
+    if isinstance(cofactors, sp.Add) and _is_polynomial(cofactors):
+        content, primitive = cofactors.as_content_primitive()
+        if content.is_Rational and content != 1:
+            return sp.Mul(sign * content, factor, primitive)
+    return sp.Mul(sign, factor, cofactors)
+
+
+def _spread_beside_exponential(product: sp.Mul) -> sp.Basic | None:
+    """A product of a number, an exponential and a sum of terms that are numbers times
+    calls, with the number multiplied into the sum, or None for any other product.
+
+    Derive 6.10 writes `INT(#e^x*SIN(x), x)` as `#e^x*(SIN(x)/2 - COS(x)/2)` but
+    `(x^2 + 1)*#e^x/2` as it is, and `(x + 1)*SIN(x)/2` too (observed 2026-12-05).
+    """
+    coefficient, rest = product.as_coeff_Mul()
+    if not coefficient.is_Rational or coefficient in (1, -1):
+        return None
+    factors = sp.Mul.make_args(rest)
+    sums = [factor for factor in factors if isinstance(factor, sp.Add)]
+    if (
+        len(sums) != 1
+        or not any(map(_is_exponential, factors))
+        or not all(map(_of_calls, sums[0].args))
+    ):
+        return None
+    others = [factor for factor in factors if factor is not sums[0]]
+    spread = sp.Add(*(abs(coefficient) * term for term in sums[0].args))
+    sign = -1 if coefficient < 0 else 1
+    return sp.Mul(sign, *others, spread)
+
+
+def _of_calls(term: sp.Basic) -> bool:
+    """Whether `term` is a number times calls and their powers, as `SIN(x)^2*COS(x)/2`
+    is and `x*SIN(x)` isn't."""
+    calls = [factor for factor in sp.Mul.make_args(term) if not factor.is_Number]
+    return bool(calls) and all(
+        isinstance(factor, sp.exp)
+        or (isinstance(factor.as_base_exp()[0], sp.Function) and factor.free_symbols)
+        for factor in calls
+    )
+
+
 def _integral(total: sp.Add) -> bool:
     return all(term.as_coeff_Mul()[0].is_Integer for term in total.args)
 
@@ -1188,6 +1434,8 @@ class TreePrinter(Printer):
         self.context = context or Context()
         self.authored = authored or {}
         self._unspelling = False
+        # Whether a multiple of pi printed here is written in degrees (see `_angled`).
+        self._degrees = self.context.angle is Angle.DEGREE
 
     def doprint(self, expr) -> Node:
         return self._print(expr)
@@ -1204,7 +1452,61 @@ class TreePrinter(Printer):
                 return written
         if isinstance(expr, sp.Set):
             return self._unspelled(expr)
-        return super()._print(expr, **kwargs)
+        here = self._degrees
+        angle = self._angled(expr, here)
+        if angle is not None:
+            return angle
+        self._degrees = here and _passes_degrees(expr)
+        try:
+            return super()._print(expr, **kwargs)
+        finally:
+            self._degrees = here
+
+    @contextmanager
+    def _radians(self) -> Iterator[None]:
+        """Within: no multiple of pi is written in degrees, as in a denominator."""
+        here, self._degrees = self._degrees, False
+        try:
+            yield
+        finally:
+            self._degrees = here
+
+    def _angled(self, expr, degrees: bool) -> Node | None:
+        """`expr` written in degrees, if it is a product with the degree `deg` as a
+        factor, or with `degrees` a rational multiple of pi or a product with one as a
+        factor; or else None. `degrees` says whether pi is written in degrees here.
+
+        Derive 6.10 writes every `pi` as `180 DEG` under Degree: `pi/2` is `90 DEG`,
+        `x + pi` is `x + 180 DEG`, `pi*x` is `x*180 DEG`, `pi*#i` is `#i*180 DEG`
+        (observed 2026-12-06). It does so in a power, a denominator and a function's
+        argument too, `pi^2` as `180 DEG^2`, which reads as `180*DEG^2`; there pi is
+        left as it is, which `_passes_degrees` and `_radians` see to. A product with
+        `deg`, as such an answer reads back, is written the same way: `COS(x)*1 DEG`.
+        """
+        if degrees and expr is sp.pi:
+            return self._angle(sp.Integer(180))
+        if not isinstance(expr, sp.Mul):
+            return None
+        unit = next((f for f in expr.args if getattr(f, "degree_unit", False)), None)
+        if unit is not None:
+            turn = 1
+        elif degrees and sp.pi in expr.args:
+            unit, turn = sp.pi, 180
+        else:
+            return None
+        coefficient, rest = expr.as_coeff_Mul()
+        others = rest / unit
+        angle = self._angle(turn * abs(coefficient))
+        if others == 1:
+            return _signed("-", angle) if coefficient < 0 else angle
+        with self._radians():
+            return self._divided(-others if coefficient < 0 else others, angle)
+
+    def _angle(self, degrees: sp.Rational) -> Node:
+        """`degrees DEG`, the angle of that many degrees, its sign in front."""
+        number = self._print(abs(degrees))
+        angle = _node(Kind.POSTOP, (number,), "DEG")
+        return _signed("-", angle) if degrees < 0 else angle
 
     def emptyPrinter(self, expr) -> Node:
         """An expression the notation has no form for, as for a head without a name."""
@@ -1279,7 +1581,12 @@ class TreePrinter(Printer):
         return _leads_with_minus(self._print(term))
 
     def _print_Add(self, expr) -> Node:
-        """A sum, its terms in order, each later one's minus sign its sign in the run."""
+        """A sum, its terms in order, each later one's minus sign its sign in the run.
+
+        Terms that share an exponential factor are written as one, the factor taken
+        out (see `_exponentials_taken_out`).
+        """
+        expr = _exponentials_taken_out(expr)
         level = precedence(expr)
         terms = [
             (*self._fenced(term, level, strict=True), term.is_Add)
@@ -1343,25 +1650,19 @@ class TreePrinter(Printer):
         """A product, in order-list order.
 
         In a decimal style, a rational coefficient goes in front as a number (`x/4` is
-        `0.25·x`). Under Decimal, an exact coefficient that the decimal would cut short
-        keeps its ratio where the ratio is no longer than the decimal (`x/3`, but
-        `0.948699·x` for 10541/11111 at six digits), so a short exact factor is shown as
-        computed. An unevaluated product, like `Factor`'s `2*3^2*5*3607*3803`, is
-        written as it is.
+        `0.25·x`), even where the decimal cuts it short: under Decimal `x/3` is
+        `0.333333·x` and `1/(3·x)` is `0.333333/x`, as in Derive 6.10. An unevaluated
+        product, like `Factor`'s `2*3^2*5*3607*3803`, is written as it is.
         """
         if _unevaluated(expr):
             return self._as_written(expr)
+        spread = _spread_beside_exponential(expr)
+        if spread is not None:
+            return self._divided(spread)
         coefficient, rest = expr.as_coeff_Mul()
-        if getattr(rest, "degree_unit", False) and coefficient.is_Rational:
-            # An angle in degrees, written with the postfix operator: `30 DEG`.
-            number = self._print(coefficient)
-            if coefficient.q == 1 and number.kind is Kind.UNOP:
-                inner = _node(Kind.POSTOP, number.children, "DEG")
-                return _signed(str(number.value), inner)
-            return _node(Kind.POSTOP, (number,), "DEG")
         if isinstance(coefficient, sp.Rational) and coefficient.q != 1:
             value = Fraction(coefficient.p, coefficient.q)
-            if not self._is_ratio(value) and not self._keeps_ratio(value):
+            if not self._is_ratio(value):
                 return self._beside(self._number(value), rest)
         return self._divided(expr)
 
@@ -1396,11 +1697,12 @@ class TreePrinter(Printer):
         if not below:
             return _run(pieces)
         under = []
-        if len(below) > 1 and below[0].could_extract_minus_sign():
-            under.append(("", self._print(below.pop(0)), False))
-        for factor in below:
-            node, fenced = self._fenced(factor, level)
-            under.append(("*" if under else "", node, fenced))
+        with self._radians():
+            if len(below) > 1 and below[0].could_extract_minus_sign():
+                under.append(("", self._print(below.pop(0)), False))
+            for factor in below:
+                node, fenced = self._fenced(factor, level)
+                under.append(("*" if under else "", node, fenced))
         if len(under) > 1:
             return _run([*pieces, ("/", _run(under), True)])
         return _run([*pieces, ("/", under[0][1], under[0][2])])
@@ -1427,21 +1729,9 @@ class TreePrinter(Printer):
         `APPROX` call inside it made."""
         return self.context.precision is Precision.EXACT and is_approximation(value)
 
-    def _keeps_ratio(self, value: Fraction) -> bool:
-        """Whether an exact coefficient written as a cut-short decimal is better written
-        as its ratio, which is not longer. Only Decimal writes whole numbers in full, as
-        a ratio needs.
-        """
-        if self.context.notation is not Notation.DECIMAL or is_approximation(value):
-            return False
-        written = notation.decimal(value, self.context.notation_digits)
-        if notation.value_of(written) == value:
-            return False
-        ratio = len(str(value.numerator)) + 1 + len(str(value.denominator))
-        return ratio <= len(written)
-
-    def _divided(self, expr) -> Node:
-        """A product with its denominator determined as `_print_Pow` determines one.
+    def _divided(self, expr, last: Node | None = None) -> Node:
+        """A product with its denominator determined as `_print_Pow` determines one,
+        and `last`, if given, written as its last factor above the bar.
 
         Sympy's product printer puts every negatively signed exponent below the bar,
         but `_print_Pow` does so only for numeric exponents (`1/k^2`, but `2^(-m)`), so
@@ -1485,17 +1775,21 @@ class TreePrinter(Printer):
         pieces = [
             ("*" if index else "", *self._fenced(part, level))
             for index, part in enumerate(above)
-        ] or [("", _numeral("1"), False)]
-        if len(below) == 1:
-            pieces.append(("/", *self._fenced(below[0], level)))
-        elif below:
-            # One denominator, as sympy writes it: `a/(x*y)`, not `a/x/y`, which
-            # would display as a nested fraction.
-            under = [
-                ("*" if index else "", *self._fenced(part, level))
-                for index, part in enumerate(below)
-            ]
-            pieces.append(("/", _run(under), True))
+        ]
+        if last is not None:
+            pieces.append(("*" if pieces else "", last, False))
+        pieces = pieces or [("", _numeral("1"), False)]
+        with self._radians():
+            if len(below) == 1:
+                pieces.append(("/", *self._fenced(below[0], level)))
+            elif below:
+                # One denominator, as sympy writes it: `a/(x*y)`, not `a/x/y`, which
+                # would display as a nested fraction.
+                under = [
+                    ("*" if index else "", *self._fenced(part, level))
+                    for index, part in enumerate(below)
+                ]
+                pieces.append(("/", _run(under), True))
         if negative:
             first, *rest = pieces
             pieces = [("", _signed("-", _run([first])), False), *rest]
@@ -1523,15 +1817,16 @@ class TreePrinter(Printer):
         level = PRECEDENCE["Mul"]
         pieces = [("", written, False)]
         pieces += [("*", *self._fenced(factor, level)) for factor in above]
-        if len(below) == 1:
-            pieces.append(("/", *self._fenced(below[0], level)))
-        elif below:
-            # One denominator, as sympy writes it: `a/(x*y)`, not `a/x/y`.
-            under = [
-                ("*" if index else "", *self._fenced(factor, level))
-                for index, factor in enumerate(below)
-            ]
-            pieces.append(("/", _run(under), True))
+        with self._radians():
+            if len(below) == 1:
+                pieces.append(("/", *self._fenced(below[0], level)))
+            elif below:
+                # One denominator, as sympy writes it: `a/(x*y)`, not `a/x/y`.
+                under = [
+                    ("*" if index else "", *self._fenced(factor, level))
+                    for index, factor in enumerate(below)
+                ]
+                pieces.append(("/", _run(under), True))
         return _run(pieces)
 
     def _number(self, value: Fraction) -> Node:

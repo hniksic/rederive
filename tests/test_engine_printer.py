@@ -274,7 +274,7 @@ def test_the_variable_of_a_term_outranks_its_head():
         # Sympy rationalizes the denominator, as the original does.
         (1 / sp.Integer(12) ** sp.Rational(1, 4), "108^(1/4)/6"),
         # Roots aren't combined into one of higher order than either factor's.
-        (sp.Integer(2) ** sp.Rational(2, 3) * sp.sqrt(3), "2^(2/3)*SQRT(3)"),
+        (sp.Integer(2) ** sp.Rational(2, 3) * sp.sqrt(3), "SQRT(3)*2^(2/3)"),
         # Nor into one longer than the factors it would replace: the denominator stays
         # under the root instead of the 99th power of 12 above it.
         (5 / sp.Integer(12) ** sp.Rational(1, 100), "5/12^(1/100)"),

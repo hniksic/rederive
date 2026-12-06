@@ -7668,6 +7668,76 @@ def _logs_combined(expression: sp.Basic) -> sp.Basic:
     return combined(expression)
 
 
+def _positive_logs_merged(expression: sp.Basic) -> sp.Basic:
+    """Each logarithm of a positive argument in a sum merged into another logarithm,
+    as Derive 6.10 merges them (observed 2026-12-05 and 2026-12-06): `LN(x^2 + 1) -
+    LN(x)` is `-LN(x/(x^2 + 1))`, `2*LN(x^2 + 1) - LN(x)` is `-LN(x/(x^2 + 1)^2)`.
+
+    `LN(u) + k*LN(p)` is `LN(u*p^k)` and `-LN(u) + k*LN(p)` is `-LN(u/p^k)` for a
+    positive `p` and an integer `k`, whatever `u` is: multiplying by a positive number
+    keeps the argument of `u`, so the principal logarithms add up. A fractional `k` is
+    left outside, where it would put a root in the argument: `LN(x + 1) + LN(6)/2`. So
+    is a number beside a logarithm of a sum, which sympy would multiply into the sum:
+    `LN(x + 1) - LN(2)`. Two logarithms that may both have negative arguments aren't
+    merged: `LN(x + 1) + LN(x^3 + 1)` stays. The positive ones go into the logarithm
+    whose argument has the highest degree, which is written first: `LN(x + 1) + LN(x^3
+    + 1) + LN(x^2 + 1)` is `LN((x^2 + 1)*(x^3 + 1)) + LN(x + 1)`.
+    """
+    if not expression.has(sp.log):
+        return expression
+
+    def logarithm(term: sp.Basic) -> tuple[sp.Rational, sp.Basic] | None:
+        coefficient, rest = term.as_coeff_Mul()
+        if isinstance(rest, sp.log) and len(rest.args) == 1 and coefficient.is_Rational:
+            return coefficient, rest.args[0]
+        return None
+
+    def degree(argument: sp.Basic) -> int:
+        try:
+            return sp.Poly(argument, *argument.free_symbols).total_degree()
+        except Exception:
+            return 0
+
+    def merged(total: sp.Basic) -> sp.Basic:
+        positive, targets, others = [], [], []
+        for term in total.args:
+            found = logarithm(term)
+            if found is None:
+                others.append(term)
+                continue
+            coefficient, argument = found
+            if (
+                argument.is_positive
+                and coefficient.is_Integer
+                and small_power(argument, coefficient)
+            ):
+                positive.append(found)
+            elif coefficient in (1, -1):
+                targets.append(found)
+            else:
+                others.append(term)
+        if not positive or not targets:
+            return total
+        target = max(targets, key=lambda found: degree(found[1]))
+        sign, argument = target
+        if argument.is_Add:
+            numbers = [found for found in positive if found[1].is_Rational]
+            others += [power * sp.log(part) for power, part in numbers]
+            positive = [found for found in positive if found not in numbers]
+            if not positive:
+                return total
+        targets.remove(target)
+        argument = sp.Mul(
+            argument, *(part ** (power / sign) for power, part in positive)
+        )
+        rest = (sign * sp.log(part) for sign, part in targets)
+        return sp.Add(*others, *rest, sign * sp.log(argument))
+
+    return expression.replace(
+        lambda e: e.is_Add and sum(1 for t in e.args if t.has(sp.log)) >= 2, merged
+    )
+
+
 def _roots_out_of_logarithms(expression: sp.Basic) -> sp.Basic:
     """Each logarithm of a root of a rational number as a multiple of the logarithm of
     a rational: `LN(SQRT(210)/15)` is `LN(14/15)/2` and `LN(2*SQRT(7))` is `LN(28)/2`."""
@@ -9725,6 +9795,10 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
             _Rule("roots out of logarithms", _roots_out_of_logarithms, forced,
                   "LN(SQRT(210)/15) is LN(14/15)/2: a root of a rational out of a "
                   "logarithm"),
+            _Rule("positive logarithms merged", _nonnegatively(_positive_logs_merged),
+                  forced,
+                  "LN(x^2 + 1) - LN(x) is -LN(x/(x^2 + 1)): a logarithm of a positive "
+                  "argument merged into another"),
             _Rule("logcombine", _nonnegatively(_logs_combined), _gated,
                   "logarithms added into one, where it is shorter"),
         ),

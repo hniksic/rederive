@@ -57,8 +57,8 @@ AMOUNTS = [
     ("x^2/4 + 3", TRIVIAL, "(x^2 + 12)/4"),
     # Exponentials are content as powers of variables are, with the least exponent in
     # each term of the exponents taken out. ODE.MTH's `BARE` relies on it.
-    ("a*#e^(2*t) - #e^(2*t - b)", TRIVIAL, "(a*#e^b - 1)*#e^(2*t - b)"),
-    ("a*#e^(x - y) + c*#e^(x + y)", TRIVIAL, "(c*#e^(2*y) + a)*#e^(x - y)"),
+    ("a*#e^(2*t) - #e^(2*t - b)", TRIVIAL, "#e^(2*t - b)*(a*#e^b - 1)"),
+    ("a*#e^(x - y) + c*#e^(x + y)", TRIVIAL, "#e^(x - y)*(c*#e^(2*y) + a)"),
     ("#e^(x + 1) - 1", TRIVIAL, "#e^(x + 1) - 1"),
     # Squarefree also splits off perfect powers, and stops there.
     ("2*x^3 - 12*x^2 + 18*x", SQUAREFREE, "2*x*(x - 3)^2"),

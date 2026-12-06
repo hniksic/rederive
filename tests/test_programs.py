@@ -1199,7 +1199,7 @@ async def test_residues_at_roots_a_program_finds_are_taken_at_the_roots():
         "v :+ LIM((s - r SUB k)*F*#e^(s*t), s, r SUB k), k :+ 1))",
         (
             "ilt(1/(s^2 + 0.1*s + 9), s, t)",
-            "0.3333796392*SIN(2.999583304*t)*#e^(-0.05*t)",
+            "0.3333796392*#e^(-0.05*t)*SIN(2.999583304*t)",
         ),
     )
 

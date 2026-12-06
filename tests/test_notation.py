@@ -206,11 +206,19 @@ CASES = [
         "1.23456*10^8",
         "1.23456*10^8",
     ),
-    # Numeric coefficients are written in the style too, but Decimal keeps a short
-    # ratio that a decimal would cut short.
+    # Numeric coefficients are written in the style too, under Decimal even where the
+    # decimal cuts them short, as in Derive 6.10.
     (x / 4, "x/4", "0.25*x", "x/4", "0.25*x"),
-    (x / 3, "x/3", "x/3", "x/3", "0.333333*x"),
-    (sp.sin(x) / 7, "SIN(x)/7", "SIN(x)/7", "SIN(x)/7", "0.142857*SIN(x)"),
+    (x / 3, "x/3", "0.333333*x", "x/3", "0.333333*x"),
+    (sp.sin(x) / 7, "SIN(x)/7", "0.142857*SIN(x)", "SIN(x)/7", "0.142857*SIN(x)"),
+    (1 / (3 * x), "1/(3*x)", "0.333333/x", "1/(3*x)", "0.333333/x"),
+    (
+        sp.sqrt(465) / 15,
+        "SQRT(465)/15",
+        "0.0666666*SQRT(465)",
+        "SQRT(465)/15",
+        "0.0666666*SQRT(465)",
+    ),
     (
         sp.Rational(10541, 11111) * x,
         "10541*x/11111",
@@ -238,7 +246,6 @@ def test_the_printer_writes_each_style(
 @pytest.mark.parametrize(
     ("expression", "expected"),
     [
-        (x / 3, "x/3"),
         (c * x, "0.948699*x"),
         (c * x / y, "0.948699*x/y"),
         (c * sp.sqrt(2) / (x * y), "0.948699*SQRT(2)/(x*y)"),

@@ -145,7 +145,7 @@ async def test_sumfact_a_program_saved_with_blank_separated_products(session, tm
     assert "RETURN(#e^x*s)" in body(session, "sumfactpow")
     assert "s :+ a*x^n" in body(session, "sumfactpow")
     assert await simplified(session, "sumfactpow(k^2 + 1, k, y)") == (
-        "(y^2 + y + 1)*#e^y"
+        "#e^y*(y^2 + y + 1)"
     )
 
 

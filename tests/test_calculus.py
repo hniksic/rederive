@@ -889,7 +889,7 @@ def test_a_sum_of_logarithms_is_the_logarithm_of_the_product(text, expected):
         ("SUM(COMB(n, k), k, 0, n)", "2^n"),
         ("SUM(COMB(n, k), k, 1, n)", "2^n - 1"),
         ("SUM(k*COMB(n, k), k, 0, n)", "n*2^(n - 1)"),
-        ("SUM(k^2*COMB(n, k), k, 0, n)", "n*(n + 1)*2^(n - 2)"),
+        ("SUM(k^2*COMB(n, k), k, 0, n)", "n*2^(n - 2)*(n + 1)"),
         ("SUM(COMB(2*n, k), k, 0, 2*n)", "2^(2*n)"),
         # Sympy adds a condition on `ABS(x)`, but the binomial theorem needs none.
         ("SUM(COMB(n, k)*x^k, k, 0, n)", "(x + 1)^n"),

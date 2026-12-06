@@ -369,7 +369,7 @@ CALCULUS_CONCEPTS = [
         "SET Trigonometry Expand; S a sin(t + b)",
         "a*(COS(b)*SIN(t) + SIN(b)*COS(t))",
     ),
-    ("lab 3.4", "S DIF(#e^(-a x^2), x, 2)", "2*a*(2*a*x^2 - 1)*#e^(-a*x^2)"),
+    ("lab 3.4", "S DIF(#e^(-a x^2), x, 2)", "2*a*#e^(-a*x^2)*(2*a*x^2 - 1)"),
     (
         "lab 3.4",
         "SET PrecisionDigits 6; X SOLVE(LN(x) = x^(1/4), x, 1, 10)",
@@ -806,7 +806,7 @@ CALCULUS_CONCEPTS_WITH_ADD_UTIL = [
     (
         "7.3",
         "S DE(k,k/p,t,r,0,1/q)",
-        "r = (q*#e^(k*t) + p - q)*#e^(-k*t)/(p*q)",
+        "r = #e^(-k*t)*(q*#e^(k*t) + p - q)/(p*q)",
     ),
     (
         "lab 7.6",
@@ -826,13 +826,13 @@ CALCULUS_CONCEPTS_WITH_ADD_UTIL = [
     (
         "12.2",
         "S DE2(1, 4, t, 0, 2, 0)",
-        "(2*COS(SQRT(15)*t/2) + 2*SQRT(15)*SIN(SQRT(15)*t/2)/15)*#e^(-t/2)",
+        "#e^(-t/2)*(2*COS(SQRT(15)*t/2) + 2*SQRT(15)*SIN(SQRT(15)*t/2)/15)",
     ),
     # The book writes the phase as 2*ATAN(SQRT(15)/5), the same angle.
     (
         "12.2",
         "SET Trigonometry Collect; S DE2(1, 4, t, 0, 2, 0)",
-        "8*SQRT(15)*SIN(SQRT(15)*t/2 + ATAN(SQRT(15)))*#e^(-t/2)/15",
+        "8*SQRT(15)*#e^(-t/2)*SIN(SQRT(15)*t/2 + ATAN(SQRT(15)))/15",
     ),
     (
         "12.2",

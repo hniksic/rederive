@@ -271,6 +271,12 @@ def test_sort_compares_approximated_elements():
         # An approximate whole number with more digits than the precision is
         # shortened too.
         ("APPROX(123456789)", "1.23456789*10^8"),
+        # Zeros stand for digits of the value that follow, so a value whose digits
+        # end is shown without them, as Derive 6.10 writes the first and the last two.
+        ("APPROX(123456789/1000)", "1.23456789*10^5"),
+        ("APPROX(10^12)", "10^12"),
+        ("APPROX(5/17)", "0.2941176470"),
+        ("APPROX(PVAL(5%/12, 24, -200, 1000, 1))", "3672.749170"),
         # A moderate magnitude is written plainly.
         ("APPROX(1234)", "1234"),
         ("APPROX(0.000123)", "0.000123"),

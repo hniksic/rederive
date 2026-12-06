@@ -11,7 +11,8 @@ Three rules, all from Derive, hold across styles:
   zeros are free: `1/300000` is `0.00000333333`.
 * Truncation neither pads nor strips. A tenth to six digits is `0.1` because the
   expansion ends there, while `0.10000000000000001` is `0.100000`: the zeros stand for
-  digits that follow.
+  digits that follow. That holds for an approximation too, which keeps the value's
+  digits (see `approximation.simplest_rational`).
 * Scientific notation is only for extreme magnitudes. Numbers from a ten-thousandth up
   to (not including) ten thousand are plain decimals, so `1234.56` is not `1.23456·10³`.
 

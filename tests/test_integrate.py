@@ -71,8 +71,7 @@ def test_a_quadratic_with_parametric_coefficients_is_integrated_by_its_square(
         # No case for `a = 0`: the pole at `a^2` is only in the constant.
         (
             "INT(x/(SIN(a*x) + 1), x)",
-            "-(LN(1/(COS(a*x) + 1)) - 2*LN(TAN(a*x/2) + 1) + a*x*COT(a*x/2 + pi/4)"
-            " + LN(2))/a^2",
+            "-(LN(2/(COS(a*x) + 1)) - 2*LN(TAN(a*x/2) + 1) + a*x*COT(a*x/2 + pi/4))/a^2",
         ),
     ],
 )
@@ -204,7 +203,7 @@ def test_a_rational_function_of_exponentials_is_integrated_over_one(text, expect
     "text, expected",
     [
         ("INT(x^(n - 1)/(1 + x^(2*n)), x)", "ATAN(x^n)/n"),
-        ("INT(x^(2*n - 1)*#e^(x^n), x)", "(x^n - 1)*#e^(x^n)/n"),
+        ("INT(x^(2*n - 1)*#e^(x^n), x)", "#e^(x^n)*(x^n - 1)/n"),
         (
             "INT(TANH(a*x)^n/COSH(a*x)^2, x)",
             "(((#e^(a*x) - #e^(-a*x))/(#e^(a*x) + #e^(-a*x)))^(n + 1) - 1)/(a*(n + 1))",
@@ -401,8 +400,8 @@ def test_an_integral_a_rewrite_leaves_behind_is_evaluated_too():
 def test_partial_fractions_over_a_sine_leave_only_the_nonelementary_part_standing():
     # The unevaluated integral is a separate term, not put over the common denominator.
     assert simp("INT(x/((SIN(a*x) + 1)*SIN(a*x)), x)") == (
-        "INT(x/SIN(a*x), x) + (LN(1/(COS(a*x) + 1)) - 2*LN(TAN(a*x/2) + 1)"
-        " + a*x*COT(a*x/2 + pi/4) + LN(2))/a^2"
+        "INT(x/SIN(a*x), x) + (LN(2/(COS(a*x) + 1)) - 2*LN(TAN(a*x/2) + 1)"
+        " + a*x*COT(a*x/2 + pi/4))/a^2"
     )
 
 
@@ -436,21 +435,21 @@ def test_an_integral_is_tried_again_once_its_integrand_simplifies(text, expected
         # Products of exponentials are combined, as LAPLACE in INT_APPS.MTH needs.
         (
             "INT(#e^(-a*t)*#e^(-s*t)*SIN(t), t)",
-            "-(COS(t) + a*SIN(t) + s*SIN(t))*#e^(-a*t)/(a^2*#e^(s*t) + 2*a*s*#e^(s*t)"
-            " + s^2*#e^(s*t) + #e^(s*t))",
+            "-#e^(-a*t)*(COS(t) + a*SIN(t) + s*SIN(t))/(#e^(s*t)*(a^2 + 2*a*s + s^2"
+            " + 1))",
         ),
         # The tables' rule for an exponential times a wave, with irrational slopes.
         (
             "INT(COS(x)*#e^((1 - SQRT(13))*x/2), x)",
-            "(SQRT(13) + 9)*((1 - SQRT(13))*COS(x) + 2*SIN(x))"
-            "*#e^((1 - SQRT(13))*x/2)/68",
+            "(SQRT(13) + 9)*#e^((1 - SQRT(13))*x/2)*((1 - SQRT(13))*COS(x)"
+            " + 2*SIN(x))/68",
         ),
         # A transcendental factor times a sum is integrated term by term.
         (
             "INT((2*x^2 - COS(x))*#e^((1 - SQRT(13))*x/2), x)",
-            "((108*SQRT(13) + 54)*COS(x) - (27*SQRT(13) + 243)*SIN(x) - (306*SQRT(13) "
-            "+ 306)*x^2 - (204*SQRT(13) + 1428)*x - 272*SQRT(13) - 680)"
-            "*#e^((1 - SQRT(13))*x/2)/918",
+            "#e^((1 - SQRT(13))*x/2)*((108*SQRT(13) + 54)*COS(x) - (27*SQRT(13)"
+            " + 243)*SIN(x) - (306*SQRT(13) + 306)*x^2 - (204*SQRT(13) + 1428)*x"
+            " - 272*SQRT(13) - 680)/918",
         ),
         # A root of a reciprocal is the reciprocal of the root where it is real.
         ("INT(SQRT(1/(1 - y^2)), y)", "ASIN(y)"),
@@ -554,12 +553,12 @@ def test_a_hemisphere_of_positive_radius():
         # at the jumps too, where `SIGN(COS(phi))` would be `+-1`.
         (
             "INT(ABS(COS(t)), t, 0, phi)",
-            "(-1)^FLOOR(phi/pi + 1/2)*SIN(phi) + 2*FLOOR(phi/pi + 1/2)",
+            "2*FLOOR(phi/pi + 1/2) + (-1)^FLOOR(phi/pi + 1/2)*SIN(phi)",
         ),
         # At a jump the steps are read on either side of the end.
         (
             "INT(ABS(SIN(t)), t, 0, b)",
-            "(-1)^(FLOOR(b/pi) + 1)*COS(b) + 2*FLOOR(b/pi) + 1",
+            "2*FLOOR(b/pi) + (-1)^(FLOOR(b/pi) + 1)*COS(b) + 1",
         ),
         # `ELLIPTIC_F(phi, 1)` diverges past `pi/2`, and the steps can't be crossed.
         ("INT(1/ABS(COS(t)), t, 0, phi)", "INT(1/ABS(COS(t)), t, 0, phi)"),
@@ -711,8 +710,8 @@ def test_an_antiderivative_holds_wherever_the_integrand_is_real(text, expected):
         ),
         (
             "INT(1/(x^3 + 1)^2, x)",
-            "2*SQRT(3)*ATAN(2*SQRT(3)*x/3 - SQRT(3)/3)/9 + 2*LN(x + 1)/9 - LN(x^2 - x + "
-            "1)/9 + x/(3*(x^3 + 1))",
+            "2*SQRT(3)*ATAN(SQRT(3)*(2*x - 1)/3)/9 - LN(x^2 - x + 1)/9 + 2*LN(x + 1)/9"
+            " + x/(3*(x^3 + 1))",
         ),
         ("INT(x^2/(x^3 + 1)^2, x)", "-1/(3*(x^3 + 1))"),
         ("INT(x^2/(x^3 + 1)^3, x)", "-1/(6*(x^3 + 1)^2)"),
@@ -739,7 +738,7 @@ def test_an_antiderivative_holds_wherever_the_integrand_is_real(text, expected):
         # A number times a single factor is multiplied out, which is how it reads back.
         (
             "INT((2*x^2 + 2*x + 13)/((x - 2)*(x^2 + 1)^2), x)",
-            "-4*ATAN(x) + LN(x - 2) - LN(x^2 + 1)/2 + (3 - 4*x)/(2*(x^2 + 1))",
+            "-4*ATAN(x) - LN(x^2 + 1)/2 + LN(x - 2) + (3 - 4*x)/(2*(x^2 + 1))",
         ),
         # The constant is chosen to make the rational part vanish at zero, when that
         # shortens its numerator.
@@ -1017,20 +1016,19 @@ def test_an_antiderivative_is_written_in_radicals_where_the_roots_are_known():
     of `pi/7`, the seventh roots of unity.
     """
     assert simp("INT(1/(x^6 + 16), x)") == (
-        "2^(2/3)*ATAN(2^(1/3)*x/2)/48 + 2^(2/3)*ATAN(2^(1/3)*x - SQRT(3))/96 "
-        "+ 2^(2/3)*ATAN(2^(1/3)*x + SQRT(3))/96 "
-        "- 2^(2/3)*SQRT(3)*LN(x^2 - 2^(2/3)*SQRT(3)*x + 2*2^(1/3))/192 "
-        "+ 2^(2/3)*SQRT(3)*LN(x^2 + 2^(2/3)*SQRT(3)*x + 2*2^(1/3))/192"
+        "2^(2/3)*ATAN(2^(1/3)*x/2)/48 + 2^(2/3)*ATAN(2^(1/3)*x - SQRT(3))/96"
+        " + 2^(2/3)*ATAN(2^(1/3)*x + SQRT(3))/96 - SQRT(3)*2^(2/3)*LN(x^2"
+        " - SQRT(3)*2^(2/3)*x + 2*2^(1/3))/192 + SQRT(3)*2^(2/3)*LN(x^2"
+        " + SQRT(3)*2^(2/3)*x + 2*2^(1/3))/192"
     )
     assert simp("INT(1/(x^5 + 16), x)") == (
-        "-2^(3/10)*SQRT(5 - SQRT(5))*ATAN(-2^(7/10)*x/SQRT(5 - SQRT(5)) "
-        "+ SQRT(10)/(2*SQRT(5 - SQRT(5))) + SQRT(2)/(2*SQRT(5 - SQRT(5))))/80 "
-        "+ 2^(3/10)*SQRT(SQRT(5) + 5)*ATAN(2^(7/10)*x/SQRT(SQRT(5) + 5) "
-        "+ SQRT(10)/(2*SQRT(SQRT(5) + 5)) - SQRT(2)/(2*SQRT(SQRT(5) + 5)))/80 "
-        "+ (2^(4/5)*SQRT(5) - 2^(4/5))*LN(x^2 + (2^(4/5)*SQRT(5) - 2^(4/5))*x/2 "
-        "+ 2*2^(3/5))/320 + 2^(4/5)*LN(x + 2^(4/5))/80 "
-        "- (2^(4/5)*SQRT(5) + 2^(4/5))*LN(x^2 - (2^(4/5)*SQRT(5) + 2^(4/5))*x/2 "
-        "+ 2*2^(3/5))/320"
+        "-SQRT(5 - SQRT(5))*2^(3/10)*ATAN(-2^(7/10)*x/SQRT(5 - SQRT(5))"
+        " + SQRT(10)/(2*SQRT(5 - SQRT(5))) + SQRT(2)/(2*SQRT(5 - SQRT(5))))/80"
+        " + SQRT(SQRT(5) + 5)*2^(3/10)*ATAN(2^(7/10)*x/SQRT(SQRT(5) + 5)"
+        " + SQRT(10)/(2*SQRT(SQRT(5) + 5)) - SQRT(2)/(2*SQRT(SQRT(5) + 5)))/80"
+        " + (SQRT(5)*2^(4/5) - 2^(4/5))*LN(x^2 + (SQRT(5)*2^(4/5) - 2^(4/5))*x/2"
+        " + 2*2^(3/5))/320 - (SQRT(5)*2^(4/5) + 2^(4/5))*LN(x^2 - (SQRT(5)*2^(4/5)"
+        " + 2^(4/5))*x/2 + 2*2^(3/5))/320 + 2^(4/5)*LN(x + 2^(4/5))/80"
     )
     assert simp("INT(1/(x^7 + 1), x)") == (
         "2*COS(pi/14)*ATAN(x/COS(pi/14) - TAN(pi/14))/7 "
@@ -1208,9 +1206,9 @@ def test_an_antiderivative_over_cardano_roots_keeps_its_sum_and_comes_back_at_on
         "ROOT_SUM(23*t^3 + t - 1, t, t*LN(x + 46*t^2/25 + 69*t/25 - 7/25))"
     )
     assert simp("INT(1/(x^5 + x + 1), x)") == (
-        "5*SQRT(3)*ATAN(2*SQRT(3)*x/3 + SQRT(3)/3)/21 - LN(x^2 + x + 1)/14 "
-        "+ ROOT_SUM(161*t^3 - 23*t^2 - 12*t - 1, t, t*LN(x - 216384*t^4/625 "
-        "+ 54096*t^3/625 - 3284*t^2/625 + 5941*t/625 + 256/625))"
+        "5*SQRT(3)*ATAN(SQRT(3)*(2*x + 1)/3)/21 - LN(x^2 + x + 1)/14 + ROOT_SUM(161*t^3"
+        " - 23*t^2 - 12*t - 1, t, t*LN(x - 216384*t^4/625 + 54096*t^3/625"
+        " - 3284*t^2/625 + 5941*t/625 + 256/625))"
     )
 
 
@@ -1411,8 +1409,8 @@ SINGULAR_INTEGRALS = [
     # from the left at `a = 2`.
     (
         "INT(#e^(1/(x - a)), x, 0, 2)",
-        "IF(0 <= a < 2, inf, IF(a = 2, 2*#e^(-1/2) + EI(-1/2), (2 - a)*#e^(1/(2 - a)) "
-        "+ a*#e^(-1/a) + EI(-1/a) - EI(1/(2 - a))))",
+        "IF(0 <= a < 2, inf, IF(a = 2, 2*#e^(-1/2) + EI(-1/2), #e^(1/(2 - a))*(2 - a)"
+        " + a*#e^(-1/a) + EI(-1/a) - EI(1/(2 - a))))",
     ),
     # An integrable pole keeps a finite value across, and an answer that holds on every
     # side stands.
@@ -1504,7 +1502,7 @@ PARAMETRIC_INTEGRALS = [
     # For nonpositive `a` it diverges by oscillation and stays unevaluated.
     (
         "INT(#e^(-a*x)*SIN(x), x, 0, inf)",
-        "IF(a > 0, 1/(a^2 + 1), INT(SIN(x)*#e^(-a*x), x, 0, inf))",
+        "IF(a > 0, 1/(a^2 + 1), INT(#e^(-a*x)*SIN(x), x, 0, inf))",
     ),
 ]
 
@@ -1767,7 +1765,7 @@ STEP_ANTIDERIVATIVES = [
     # no answer, since a split near the origin would be wrong away from it.
     ("INT(ABS(SIN(x) - 1/2), x)", "INT(ABS(SIN(x) - 1/2), x)"),
     ("INT(ABS(SIN(x^2)), x)", "INT(ABS(SIN(x^2)), x)"),
-    ("INT(#e^x*ABS(SIN(x)), x)", "INT(ABS(SIN(x))*#e^x, x)"),
+    ("INT(#e^x*ABS(SIN(x)), x)", "INT(#e^x*ABS(SIN(x)), x)"),
     ("INT(ABS(SIN(a*x)), x)", "INT(ABS(SIN(a*x)), x)"),
 ]
 
@@ -1953,7 +1951,7 @@ def test_a_real_integral_over_a_positive_parameter_is_real():
 def test_a_parameter_dividing_the_integrand_makes_no_case():
     """At `c = 0` the integrand `x*#e^x/c` is undefined, so sympy's case for it is
     dropped. ODENTH.MTH's DSOLVE3 integrates such quotients of its constant `c3`."""
-    assert simp("INT(x*#e^x/c, x)") == "(x - 1)*#e^x/c"
+    assert simp("INT(x*#e^x/c, x)") == "#e^x*(x - 1)/c"
     assert simp("INT(x*#e^(-x)/c, x, 0, 1)") == "(#e - 2)*#e^(-1)/c"
 
 

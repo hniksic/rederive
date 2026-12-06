@@ -131,13 +131,7 @@ def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
     sign = -1 if value < 0 else 1
     value = abs(value)
     tolerance = value * Fraction(1, 10 ** (digits + 1))
-    unit = _TEN ** (exponent(value) - digits + 1)
-    if exponent(value) < _SHOWN_WHOLE and unit > _TENTH:
-        # A number below 10^4 is shown with all its integer digits and one after the
-        # point, however few digits are asked for, so that digit must be its own:
-        # 365.92... to three digits shows as 365.9.
-        unit = _TENTH
-    shown = value // unit * unit
+    shown = _shown(value, digits)
     low, high = value - tolerance, value + tolerance
     if cut:
         low = max(low, shown)
@@ -149,6 +143,17 @@ def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
     nearest = Fraction(round(value * denominator), denominator)
     inside = low <= nearest <= high
     return sign * (nearest if inside else simplest_here)
+
+
+def _shown(value: Fraction, digits: int) -> Fraction:
+    """The positive `value` truncated to the digits it is shown with."""
+    unit = _TEN ** (exponent(value) - digits + 1)
+    if exponent(value) < _SHOWN_WHOLE and unit > _TENTH:
+        # A number below 10^4 is shown with all its integer digits and one after the
+        # point, however few digits are asked for, so that digit must be its own:
+        # 365.92... to three digits shows as 365.9.
+        unit = _TENTH
+    return value // unit * unit
 
 
 def _simplest_between(low: Fraction, high: Fraction) -> Fraction:
@@ -227,7 +232,10 @@ def approximated(expression: sp.Basic, context: Context) -> sp.Basic:
         case Precision.MIXED:
             approximate = set()
             result = _approximated(expression, digits, approximate)
-            _note((n for n in approximate if n.is_Rational), digits)
+            # A complex approximation is noted by its parts, as the printer writes them.
+            _note(
+                (part for n in approximate for part in _atoms(n, sp.Rational)), digits
+            )
             return result
     return expression
 
@@ -292,7 +300,7 @@ def _numbers_carried(value: sp.Basic, working: Context) -> sp.Basic:
         return _vector_carried(value, working)
     if isinstance(value, sp.Rational):
         # What `approximated` makes of a rational, without walking it as an expression.
-        result = simplest_rational(value, working.precision_digits)
+        result = simplest_rational(value, working.precision_digits, exact=True)
         _note([result], working.precision_digits)
         return result
     if not isinstance(value, sp.Expr) or not value.is_number:
@@ -593,7 +601,9 @@ def _rounded(
 
     def walk(part: sp.Basic) -> sp.Basic:
         if isinstance(part, sp.Rational | sp.Float):
-            return part if part in approximate else simplest_rational(part, digits)
+            if part in approximate:
+                return part
+            return simplest_rational(part, digits, exact=isinstance(part, sp.Rational))
         if not isinstance(part, sp.Basic) or not part.args:
             return part
         args = tuple(walk(arg) for arg in part.args)
@@ -627,7 +637,9 @@ def _elementwise(
     return None
 
 
-def simplest_rational(number: sp.Basic, digits: int, cut: bool = True) -> sp.Rational:
+def simplest_rational(
+    number: sp.Basic, digits: int, cut: bool = True, exact: bool = False
+) -> sp.Rational:
     """`simplest` for a sympy rational, or a float produced by evaluation.
 
     A float is read as its decimal digits, not its stored binary fraction, which
@@ -635,12 +647,25 @@ def simplest_rational(number: sp.Basic, digits: int, cut: bool = True) -> sp.Rat
     showing `1.0000000000e+100` but stored as `10^100 - 1.73*10^87`. Both are within
     tolerance, and choosing the nearest candidate to the stored value would keep the
     binary error in a number later used exactly.
+
+    An `exact` rational is the value approximated itself, not an evaluation of one. If
+    its digits end within those shown, it is its own approximation, shown as it is,
+    without zeros standing for digits it doesn't have: Derive 6.10 gives
+    `1.23456789*10^5` for `APPROX(123456789/1000)`, while it gives `0.2941176470` for
+    `APPROX(5/17)`, whose digits go on. A simpler rational within the tolerance would
+    show digits of its own past the value's last one. An evaluation's digits may end
+    only because its precision does, as `SQRT(10^200 + 1) - 10^100` evaluates to
+    `5.0000...*10^-101`, so it gets no such exception.
     """
     if isinstance(number, sp.Float):
         value = Fraction(Decimal(str(number)))
         return sp.Rational(simplest(value, digits, cut))
     rational = sp.Rational(number)
     numerator, denominator = int(rational.p), int(rational.q)
+    if exact and numerator:
+        magnitude = Fraction(abs(numerator), denominator)
+        if _shown(magnitude, digits) == magnitude:
+            return rational
     if numerator.bit_length() + denominator.bit_length() <= _REMEMBERED_BITS:
         return sp.Rational(*_simplest_ratio(numerator, denominator, digits, cut))
     value = _shortened(numerator, denominator, digits)

@@ -55,6 +55,7 @@ from rederive.engine.context import (
     Branch,
     Definition,
     Direction,
+    Notation,
     Precision,
     TrigPower,
 )
@@ -642,7 +643,7 @@ def test_a_quotient_in_exponentials_of_one_exponent_cancels(text, expected):
 OVER_SINES = [
     ("(#e^(#i*x) - #e^(-#i*x))/(2*#i)", "SIN(x)"),
     ("(a - #i*b)*#e^(#i*x)/2 + (a + #i*b)*#e^(-#i*x)/2", "a*COS(x) + b*SIN(x)"),
-    ("#e^((-1 + #i)*x)/2 + #e^((-1 - #i)*x)/2", "COS(x)*#e^(-x)"),
+    ("#e^((-1 + #i)*x)/2 + #e^((-1 - #i)*x)/2", "#e^(-x)*COS(x)"),
     ("(#e^(2*#i*x) - 1)/(#e^(2*#i*x) + 1)", "#i*TAN(x)"),
     (
         "(a*#e^(#i*y) - b)*#e^(-#i*x*y)/(#e^(#i*y) - #e^(-#i*y))"
@@ -1299,11 +1300,11 @@ TRIGONOMETRY = [
     ("ASEC(x) + ACSC(x)", "pi/2", None),
     ("2*ASIN(x) + 2*ACOS(x)", "pi", None),
     ("ASIN(x) + ACOS(x) + y", "y + pi/2", None),
-    ("ASIN(x) + ACOS(x)", "pi/2", Context(angle=Angle.DEGREE)),
+    ("ASIN(x) + ACOS(x)", "90 DEG", Context(angle=Angle.DEGREE)),
     ("ACOT(t) + ATAN(t)", "pi/2", None),
     ("ATAN(t) + ACOT(t) + y", "y + pi/2", None),
     ("2*ACOT(t) + 2*ATAN(t)", "pi", None),
-    ("ACOT(t) + ATAN(t)", "pi/2", Context(angle=Angle.DEGREE)),
+    ("ACOT(t) + ATAN(t)", "90 DEG", Context(angle=Angle.DEGREE)),
     ("ACOT(t) + ATAN(t)", "pi/2", declared("t :epsilon Real (-inf, 0)")),
     ("ACOT(-1)", "3*pi/4", None),
     ("ACOT(-1)", "135 DEG", Context(angle=Angle.DEGREE)),
@@ -1333,8 +1334,8 @@ TRIGONOMETRY = [
     # common angle. (An integer factor is `SIN(6*x)/SIN(3*x)` above.)
     ("1/(1 + TAN(a)*TAN(a/2))", "COS(a)", None),
     # The angle mode affects only how an angle is shown: trigonometric functions take
-    # radians in either mode, and an inverse function whose value is a rational
-    # multiple of pi answers in degrees. Calculus is unaffected.
+    # radians in either mode, and a rational multiple of pi is written in degrees.
+    # Calculus is unaffected.
     ("SIN(45)", "SIN(45)", Context(angle=Angle.DEGREE)),
     ("ASIN(1/2)", "30 DEG", Context(angle=Angle.DEGREE)),
     ("SIN(2*x)", "SIN(2*x)", Context(angle=Angle.DEGREE)),
@@ -1342,12 +1343,12 @@ TRIGONOMETRY = [
     ("ASIN(x)", "ASIN(x)", Context(angle=Angle.DEGREE)),
     ("ATAN(y, x)", "ATAN(y, x)", Context(angle=Angle.DEGREE)),
     ("DIF(SIN(x), x)", "COS(x)", Context(angle=Angle.DEGREE)),
-    ("pi*COS(x)/180", "pi*COS(x)/180", Context(angle=Angle.DEGREE)),
+    ("pi*COS(x)/180", "COS(x)*1 DEG", Context(angle=Angle.DEGREE)),
     ("INT(SIN(x), x)", "-COS(x)", Context(angle=Angle.DEGREE)),
     ("INT(1/(1 + x^2), x)", "ATAN(x)", Context(angle=Angle.DEGREE)),
     (
         "ASIN(SIN(x))",
-        "(x - pi*FLOOR(x/pi + 1/2))*(-1)^FLOOR(x/pi + 1/2)",
+        "(x - FLOOR(x/pi + 1/2)*180 DEG)*(-1)^FLOOR(x/pi + 1/2)",
         Context(angle=Angle.DEGREE),
     ),
     ("APPROX(SIN(x) + ASIN(y))", "SIN(x) + ASIN(y)", Context(angle=Angle.DEGREE)),
@@ -1366,7 +1367,7 @@ TRIGONOMETRY = [
     ("45 deg", "45 DEG", Context(angle=Angle.DEGREE)),
     ("90 deg - pi/2", "0", Context(angle=Angle.DEGREE)),
     ("ATAN(1)/(1 deg)", "45", Context(angle=Angle.DEGREE)),
-    ("pi/6", "pi/6", Context(angle=Angle.DEGREE)),
+    ("pi/6", "30 DEG", Context(angle=Angle.DEGREE)),
     ("ATAN(2)", "ATAN(2)", Context(angle=Angle.DEGREE)),
     ("SIN(2*x)", "2*SIN(x)*COS(x)", Context(trigonometry=Direction.EXPAND)),
     # A product of expansions reduced by SIN(z)^2 + COS(z)^2 = 1 where that shortens it
@@ -1519,7 +1520,7 @@ ARC_TANGENT_SUMS = [
     ("ATAN(2) + ATAN(3) + ATAN(1/7)", "3*pi/4 + ATAN(1/7)", None),
     ("ATAN(1/2) + ATAN(1/3) + x", "x + pi/4", None),
     ("y*ATAN(1/2) + y*ATAN(1/3)", "pi*y/4", None),
-    ("ATAN(1/2) + ATAN(1/3)", "pi/4", Context(angle=Angle.DEGREE)),
+    ("ATAN(1/2) + ATAN(1/3)", "45 DEG", Context(angle=Angle.DEGREE)),
     # Otherwise a sum becomes one arctangent only if its argument is no larger than
     # the ones it replaces.
     ("ATAN(1/3) + ATAN(1/7)", "ATAN(1/2)", None),
@@ -2949,9 +2950,9 @@ def test_a_heading_heads_its_column_only_while_it_is_a_heading():
 #: multiplied out, the content of a numerator taken out of the sums inside its terms,
 #: and a logarithm split off where a coefficient multiplied it.
 SETTLED_AT_ONCE = [
-    ("(-6144*t*#e^(3*t) + 1536*#e^(3*t))*#e^(-4*t)", "(1536 - 6144*t)*#e^(-t)"),
-    ("1536*(1 - 4*t)*#e^(-t)", "(1536 - 6144*t)*#e^(-t)"),
-    ("6*t*#e^(-t) + 3*#e^(-t)", "(6*t + 3)*#e^(-t)"),
+    ("(-6144*t*#e^(3*t) + 1536*#e^(3*t))*#e^(-4*t)", "#e^(-t)*(1536 - 6144*t)"),
+    ("1536*(1 - 4*t)*#e^(-t)", "#e^(-t)*(1536 - 6144*t)"),
+    ("6*t*#e^(-t) + 3*#e^(-t)", "#e^(-t)*(6*t + 3)"),
     ("x^3*SIGN(3 - x)/3 - 9*SIGN(3 - x)", "(x^3/3 - 9)*SIGN(3 - x)"),
     ("INT(x^2*SIGN(3 - x), x)", "(x^3/3 - 9)*SIGN(3 - x)"),
     ("(SIN(a) + 2)^3/3 - 8/3", "SIN(a)^3/3 + 2*SIN(a)^2 + 4*SIN(a)"),
@@ -3134,3 +3135,122 @@ def test_undefined_and_command_answers_in_tests(text, expected):
 )
 def test_identities_that_hold_for_every_value(text, expected):
     assert simp(text) == expected
+
+
+# -- the forms Derive 6.10 writes --------------------------------------------
+
+DEGREES = Context(angle=Angle.DEGREE)
+DECIMAL = Context(notation=Notation.DECIMAL)
+
+#: Answers written as Derive 6.10 writes them (observed 2026-12-05 and 2026-12-06),
+#: each rule with a variant or two of its own.
+DERIVE_FORMS = [
+    # An exponential factor comes before the other factors but variables.
+    ("INT(x*#e^x, x)", "#e^x*(x - 1)", None),
+    ("DIF(#e^x*SIN(x), x)", "#e^x*(COS(x) + SIN(x))", None),
+    ("#e^(2*x)*(x + 1)/3", "#e^(2*x)*(x + 1)/3", None),
+    ("(x + 1)*2^x", "2^x*(x + 1)", None),
+    ("#e^(-x)*(x + 1)", "#e^(-x)*(x + 1)", None),
+    ("SIN(x)*(x + 1)*#e^x", "#e^x*(x + 1)*SIN(x)", None),
+    ("LN(x)*#e^x", "#e^x*LN(x)", None),
+    ("x*#e^x", "x*#e^x", None),
+    # A common exponential factor is taken out of a sum, a number left in front of a
+    # polynomial and put into a sum of other terms.
+    ("x*#e^x + #e^x", "#e^x*(x + 1)", None),
+    ("x*2^x + 2^x", "2^x*(x + 1)", None),
+    ("SIN(x)*#e^x + #e^x", "#e^x*(SIN(x) + 1)", None),
+    ("#e^x*SIN(x)/2 - #e^x*COS(x)/2", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
+    ("(SIN(x) - COS(x))*#e^x/2", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
+    ("INT(#e^x*SIN(x), x)", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
+    ("INT(#e^x*COS(x), x)", "#e^x*(COS(x)/2 + SIN(x)/2)", None),
+    ("(x^2 + 1)*#e^x/2", "#e^x*(x^2 + 1)/2", None),
+    ("x*#e^x/2 + #e^x/2", "#e^x*(x + 1)/2", None),
+    ("y - x*#e^(-y) - #e^(-y)", "y - #e^(-y)*(x + 1)", None),
+    ("#e^x*(x + 1) + #e^(2*x)", "#e^(2*x) + #e^x*(x + 1)", None),
+    ("(x + 1)*SIN(x)/2", "(x + 1)*SIN(x)/2", None),
+    ("(x + 1)*LN(x)", "(x + 1)*LN(x)", None),
+    # The order of calls of one variable in a sum.
+    ("x + ATAN(x) + LN(x) + SIN(x) + #e^x", "ATAN(x) + #e^x + LN(x) + SIN(x) + x", None),
+    ("x + COS(x) + #e^x + ABS(x)", "ABS(x) + #e^x + COS(x) + x", None),
+    (
+        "x + TAN(x) + ASIN(x) + ACOS(x) + SINH(x) + COSH(x) + SIGN(x) + 2^x + x^x",
+        "SIGN(x) + x^x + 2^x + #e^x + TAN(x) + x + pi/2",
+        None,
+    ),
+    ("SIGN(x) + ATAN(x) + ABS(x)", "(x + 1)*SIGN(x) + ATAN(x)", None),
+    ("FLOOR(x) + SIGN(x)", "SIGN(x) + FLOOR(x)", None),
+    ("FLOOR(y) + ACOS(y)", "FLOOR(y) + ACOS(y)", None),
+    ("FLOOR(x) + #e^x", "FLOOR(x) + #e^x", None),
+    ("ASIN(x) + ACOS(2*x) + ATAN(x) + x", "ACOS(2*x) + ASIN(x) + ATAN(x) + x", None),
+    # A logarithm of a positive argument is merged into another, of the highest degree.
+    (
+        "LN(x + 1) + LN(x^3 + 1) + LN(x^2 + 1)",
+        "LN((x^2 + 1)*(x^3 + 1)) + LN(x + 1)",
+        None,
+    ),
+    ("LN(x^2 + 1) - LN(x)", "-LN(x/(x^2 + 1))", None),
+    ("2*LN(x^2 + 1) - LN(x)", "-LN(x/(x^2 + 1)^2)", None),
+    ("LN(x^2 + 1) + LN(x)", "LN(x*(x^2 + 1))", None),
+    ("LN(y) - LN(y^4 + 1)", "LN(y/(y^4 + 1))", None),
+    ("LN(x + 1) - LN(x - 1)", "LN(x + 1) - LN(x - 1)", None),
+    # Smaller forms: the arc tangent's numeric content in front, a square root before
+    # a cube root, a square root taken into Cardano's cube roots.
+    (
+        "INT(1/(x^3 + 1), x)",
+        "SQRT(3)*ATAN(SQRT(3)*(2*x - 1)/3)/3 - LN(x^2 - x + 1)/6 + LN(x + 1)/3",
+        None,
+    ),
+    (
+        "INT(1/(x^3 - 1), x)",
+        "-SQRT(3)*ATAN(SQRT(3)*(2*x + 1)/3)/3 - LN(x^2 + x + 1)/6 + LN(x - 1)/3",
+        None,
+    ),
+    ("INT(1/(x^2 + x + 1), x)", "2*SQRT(3)*ATAN(SQRT(3)*(2*x + 1)/3)/3", None),
+    (
+        "SOLUTIONS((x^3 - 2)*(x - 1), x)",
+        "[1, 2^(1/3), -2^(1/3)/2 + SQRT(3)*2^(1/3)*#i/2, -2^(1/3)/2"
+        " - SQRT(3)*2^(1/3)*#i/2]",
+        None,
+    ),
+    ("3^(1/3)*SQRT(2)*x", "SQRT(2)*3^(1/3)*x", None),
+    ("2*3^(1/3)", "2*3^(1/3)", None),
+    ("SQRT(3)*(SQRT(2) + 1)^(1/3)", "SQRT(3)*(SQRT(2) + 1)^(1/3)", None),
+    # Under Degree, a multiple of pi is written in degrees, except in a power, a
+    # denominator or a function's argument.
+    ("ASIN(x) + ACOS(x)", "90 DEG", DEGREES),
+    ("ATAN(1/2) + ATAN(1/3)", "45 DEG", DEGREES),
+    ("pi", "180 DEG", DEGREES),
+    ("2*pi", "360 DEG", DEGREES),
+    ("x + pi", "x + 180 DEG", DEGREES),
+    ("x - pi/2", "x - 90 DEG", DEGREES),
+    ("pi/7", "(180/7) DEG", DEGREES),
+    ("pi*x", "x*180 DEG", DEGREES),
+    ("pi*#i", "#i*180 DEG", DEGREES),
+    ("pi/(2*x)", "90 DEG/x", DEGREES),
+    ("[pi, x = pi/3]", "[180 DEG, x = 60 DEG]", DEGREES),
+    ("pi^2", "pi^2", DEGREES),
+    ("x/pi", "x/pi", DEGREES),
+    ("SQRT(pi)", "SQRT(pi)", DEGREES),
+    ("IF(x > 0, pi, 0)", "IF(x > 0, pi, 0)", DEGREES),
+    ("APPROX(pi)", "3.141592653", DEGREES),
+    # Under Decimal, a rational coefficient is a decimal, cut short or not.
+    ("SQRT(465)/15", "0.06666666666*SQRT(465)", DECIMAL),
+    ("10541/11111*x", "0.9486994869*x", DECIMAL),
+    ("x/3", "0.3333333333*x", DECIMAL),
+    ("1/(3*x)", "0.3333333333/x", DECIMAL),
+    ("SQRT(2.5)", "0.5*SQRT(10)", DECIMAL),
+]
+
+
+@pytest.mark.parametrize(("text", "expected", "context"), DERIVE_FORMS, ids=str)
+def test_an_answer_is_written_as_derive_writes_it(text, expected, context):
+    assert simp(text, context) == expected
+
+
+def test_the_complex_roots_of_a_cubic_have_the_square_root_inside_the_cube_roots():
+    answer = simp("SOLVE(x^3 + x + 1 = 0, x)")
+    assert "#i*((4*SQRT(31) + 12*SQRT(3))^(1/3)/4 + (4*SQRT(31) - 12*SQRT(3))^(1/3)/4)" in (
+        answer
+    )
+    # Without a cube to take out of the radicand, the square root stays outside.
+    assert "SQRT(3)*#i*((4*SQRT(5) + 4)^(1/3)" in simp("SOLUTIONS(x^3 + 3*x - 1, x)")

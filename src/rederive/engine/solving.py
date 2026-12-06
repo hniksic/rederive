@@ -2309,8 +2309,49 @@ def _cardano_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
     numerator = math.gcd(0, *(k.p for k in coefficients))
     content = sp.Rational(numerator, sp.ilcm(1, *(k.q for k in coefficients)))
     difference = sp.Add(*(term / content for term in terms))
-    spread = content / 2 * sp.sqrt(3) * sp.I * difference
+    taken = _taken_into_cube_roots(sp.sqrt(3) / 2, terms)
+    if taken is None:
+        spread = content / 2 * sp.sqrt(3) * sp.I * difference
+    else:
+        spread = sp.I * taken
     return {shift + u + v: 1, mean + spread: 1, mean - spread: 1}
+
+
+def _taken_into_cube_roots(
+    factor: sp.Basic, terms: tuple[sp.Basic, ...]
+) -> sp.Basic | None:
+    """The sum of `terms`, each a rational times a real cube root of a sum, times
+    `factor`, a rational times `SQRT(3)`, with the square root taken into each cube root
+    and the cube in each new radicand taken out; or None if a term has another form, or
+    a radicand has no cube to take out.
+
+    Derive 6.10 writes the imaginary part of the complex roots of `x^3 + x + 1` as
+    `(4*SQRT(31) - 12*SQRT(3))^(1/3)/4 + (4*SQRT(31) + 12*SQRT(3))^(1/3)/4` (observed
+    2026-12-05), where `_cardano_roots` would have `SQRT(3)*((12*SQRT(93) + 108)^(1/3) +
+    (12*SQRT(93) - 108)^(1/3))/12`: `SQRT(3)*r^(1/3)` is `(3*SQRT(3)*r)^(1/3)`, and here
+    27 comes out of the new radicand. Without a cube to take out, the square root stays
+    outside, as Derive 6.10 keeps `SQRT(3)*(SQRT(2) + 1)^(1/3)` (observed 2026-12-06).
+    """
+    rational, surd = factor.as_coeff_Mul()
+    if surd != sp.sqrt(3):
+        return None
+    taken = []
+    for term in terms:
+        coefficient, root = term.as_coeff_Mul()
+        if not (root.is_Pow and root.exp == sp.Rational(1, 3) and root.base.is_Add):
+            return None
+        radicand = sp.expand(3 * sp.sqrt(3) * root.base)
+        numbers = [part.as_coeff_Mul()[0] for part in sp.Add.make_args(radicand)]
+        if not all(number.is_Integer for number in numbers):
+            return None
+        cube = 1
+        for prime, power in sp.factorint(math.gcd(*map(int, numbers))).items():
+            cube *= prime ** (power // 3)
+        if cube == 1:
+            return None
+        inside = sp.expand(radicand / cube**3)
+        taken.append(coefficient * cube * sp.Pow(inside, sp.Rational(1, 3)))
+    return rational * sp.Add(*taken)
 
 
 def _real_cube_root(value: sp.Basic) -> sp.Basic | None:
