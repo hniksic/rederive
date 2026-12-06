@@ -34,6 +34,7 @@ Transfer Demo runs Derive's demonstrations of arithmetic, algebra, calculus and 
 | Enter | run the highlighted option |
 | a letter | run the option that shows it as a capital: l for soLve |
 | Esc | leave a submenu, or abandon a command |
+| F2 | edit the highlighted expression, or the highlighted part of it, in place |
 | Ctrl-Z | undo the last command that changed a worksheet or the settings, in any window |
 | Ctrl-Y | redo what Ctrl-Z undid |
 

@@ -34,6 +34,12 @@ Mac, where Ctrl-Up is Mission Control) move the highlight on every line; the F1 
 lists them. At the command menu, where Up and Down already move the highlight, Ctrl-Up
 and Ctrl-Down scroll the pane instead, like the wheel. Tab indents.
 
+F2 at the command menu edits the highlighted expression in place, as Derive 6 for
+Windows does, or only the highlighted part of it: the Author line comes up holding its
+text, and Enter puts the line in its place (see `Session.edit`). What is edited is fixed
+when the edit starts and stays marked, while the highlight moves on as under the Author
+line, to copy from other expressions. Ctrl-F2 flips the overlays of a window.
+
 Ctrl-Enter is Enter followed by simplifying the entered expression, on every line that
 enters an expression. Terminals without the extended keyboard protocol send Ctrl-J for
 it.
@@ -103,12 +109,13 @@ sequence lives in the handlers rather than in a table:
   holds the head to write, the annotation word, the dialog, and how its answers become
   arguments. They append the head unevaluated, for Simplify.
 
-Substitute, Build and Calculus handle Ctrl-Enter on their last question themselves,
-passing it to the session rather than leaving the general path to simplify what they
-entered, as `Simp(#2)`. As the annotations in Derive 6 worksheets show, Calculus enters
-its expression and then the simplified result annotated `Simp(Dif(#1,x))`, and
-Substitute enters only the result, annotated `Simp(Sub(#1))`. Build, which Derive 6
-lacks, follows Calculus.
+Substitute, Build, Calculus and the edit line handle Ctrl-Enter on their last question
+themselves, passing it to the session rather than leaving the general path to simplify
+what they entered, as `Simp(#2)`. As the annotations in Derive 6 worksheets show,
+Calculus enters its expression and then the simplified result annotated
+`Simp(Dif(#1,x))`, and Substitute enters only the result, annotated `Simp(Sub(#1))`.
+Build, which Derive 6 lacks, follows Calculus. The edit line puts the simplified line in
+place of what it edits, as Derive 6's Simplify button there does.
 
 The `Window` commands work across worksheets. `self.session` is the active window's, so
 other commands deal with a single session; window commands change which one is active
@@ -186,6 +193,8 @@ from rederive.ui.widgets import (
 
 MODE_MENU = "menu"
 MODE_AUTHOR = "author"
+#: The line editing an expression in place, which F2 opens on the Author line.
+MODE_EDIT = "edit"
 MODE_SIMPLIFY = "simplify"
 MODE_APPROX = "approx"
 #: Prompt band modes while Factor or Expand is asking.
@@ -228,6 +237,7 @@ MENU_MODES = (MODE_MENU,)
 #: Modes in which the prompt band is shown and has the keys.
 PROMPT_MODES = (
     MODE_AUTHOR,
+    MODE_EDIT,
     MODE_SIMPLIFY,
     MODE_APPROX,
     MODE_ASKING,
@@ -260,6 +270,9 @@ SETTLED_MODES = (MODE_ASKING_VARIABLE,)
 
 #: Prompt lines under which the highlight can be moved: all the others.
 WALKED_MODES = tuple(mode for mode in PROMPT_MODES if mode not in SETTLED_MODES)
+
+#: Prompt lines on the Author line, which grows to several rows.
+AUTHOR_LINES = (MODE_AUTHOR, MODE_EDIT)
 
 #: Prompt lines that start out with the highlighted expression's label, and follow the
 #: highlight as it moves, as long as the offered label is still selected (typing takes
@@ -298,7 +311,9 @@ ENTERING_MODES = (
 #: Lines collecting something else (a variable, file name, label number, annotation)
 #: always keep the left/right keys, regardless of the arrow key setting.
 EXPRESSION_LINES = (
-    tuple(mode for mode in ENTERING_MODES if mode != MODE_FILE) + LABELLED_MODES
+    tuple(mode for mode in ENTERING_MODES if mode != MODE_FILE)
+    + LABELLED_MODES
+    + (MODE_EDIT,)
 )
 
 #: Keys reported on their own that only modify or lock other keys.
@@ -354,6 +369,11 @@ ENTER_TO_DERIVE = "Enter expression"
 ABANDON_PROMPT = "Abandon expressions (Y/N)?"
 DEFAULTS_PROMPT = "Restore factory defaults (Y/N)?"
 AUTHOR_PROMPT = " AUTHOR expression: "
+EDIT_PROMPT = " EDIT expression: "
+#: The message line while an expression is edited, as Derive 6 words it.
+EDITING = "Editing expression #{number}; press Esc to cancel"
+#: How undo names an edit, which has no menu word.
+EDIT_COMMAND = "Edit"
 SIMPLIFY_PROMPT = " SIMPLIFY expression: "
 APPROX_PROMPT = " APPROX expression: "
 JUMP_PROMPT = " JUMP to: "
@@ -1128,17 +1148,23 @@ class RederiveApp(App[None]):
         # documents copy and paste instead.
         Binding("f3", "insert_highlighted(0)", "Insert", priority=True, show=False),
         Binding("f4", "insert_highlighted(1)", "Insert ()", priority=True, show=False),
-        # F1 and F2 step to the next window and the next overlay. They only apply at the
-        # command menu, since on input lines Derive uses F1 for help.
+        # F1 steps to the next window, and Ctrl-F2 to the next overlay. They only apply
+        # at the command menu, since on input lines Derive uses F1 for help.
         Binding("f1", "window_step(1)", "Next window", priority=True, show=False),
         Binding(
             "shift+f1", "window_step(-1)", "Previous window", priority=True, show=False
         ),
         # On an input line F1 is help instead; `check_action` picks the binding.
         Binding("f1", "help", "Help", priority=True, show=False),
-        Binding("f2", "window_flip(1)", "Next overlay", priority=True, show=False),
+        # F2 edits the highlighted expression in place, as in Derive 6 for Windows.
+        Binding("f2", "edit", "Edit", priority=True, show=False),
+        Binding("ctrl+f2", "window_flip(1)", "Next overlay", priority=True, show=False),
         Binding(
-            "shift+f2", "window_flip(-1)", "Previous overlay", priority=True, show=False
+            "ctrl+shift+f2",
+            "window_flip(-1)",
+            "Previous overlay",
+            priority=True,
+            show=False,
         ),
         # F6 toggles whether left/right keys go to the line or the highlight; Ins
         # toggles insert/overwrite. Derive also used Ctrl-V for Ins, but here it pastes.
@@ -1292,6 +1318,8 @@ class RederiveApp(App[None]):
         self.entering: Entering | None = None
         #: The entry `Manage Annotate` is annotating, once chosen.
         self.annotating: int | None = None
+        #: The expression the edit line is editing, while it is up.
+        self.editing: sessions.Editing | None = None
         #: The defaults for the next Declare Matrix and Declare vectoR: the last size
         #: entered. As in Derive, matrices start at three by three and vectors with no
         #: default.
@@ -1485,7 +1513,9 @@ class RederiveApp(App[None]):
             # The prompt chooses its own selection: the label number without the `#`.
             PromptLine(kills, id="prompt-input", select_on_focus=False),
             AuthorText(
-                kills, lambda text: self.session.unfinished(text), id="prompt-text"
+                kills,
+                lambda text: self.session.unfinished(text, self.editing),
+                id="prompt-text",
             ),
             id="prompt-band",
         )
@@ -1569,6 +1599,7 @@ class RederiveApp(App[None]):
                     session.selected,
                     session.selection_rect(),
                     rect.width,
+                    self._edited_in(session),
                 )
         for window in [window for window in self.panes if window not in areas]:
             spare = self.panes.pop(window)
@@ -1576,6 +1607,12 @@ class RederiveApp(App[None]):
             self.spare.append(spare)
         self.query_one(Frame).refresh()
         self.query_one(MenuRule).refresh()
+
+    def _edited_in(self, session: Session) -> tuple[int, sessions.Rect] | None:
+        """Where the expression being edited is drawn in `session`, if it is there."""
+        if self.editing is None or session is not self.session:
+            return None
+        return session.edit_rect(self.editing)
 
     def _opening_screen(self) -> bool:
         """Whether the screen is still as the program started, for the opening notice.
@@ -1904,7 +1941,8 @@ class RederiveApp(App[None]):
         - Completion list keys apply only while the list is open; otherwise Up and Down
           move through the history as on other lines.
         - Ctrl-Z and Ctrl-Y apply only at the command menu, as window switching does, so
-          that nothing is undone under a half-answered question.
+          that nothing is undone under a half-answered question. So does F2, which edits
+          the highlighted expression.
 
         During a computation no bindings apply; Esc is handled with the unbound keys.
         """
@@ -1926,7 +1964,7 @@ class RederiveApp(App[None]):
         if action == "help":
             # As in Derive, F1 is help on a line and the next window elsewhere.
             return self.mode in PROMPT_MODES
-        if action.startswith("window_") or action in ("undo", "redo"):
+        if action.startswith("window_") or action in ("undo", "redo", "edit"):
             # Only at the command menu, not even in a Window submenu, so windows never
             # switch under a half-answered question.
             return self.mode == MODE_MENU and len(self.stack) == 1
@@ -2364,6 +2402,9 @@ class RederiveApp(App[None]):
         The manual documents it only for vectors and matrices, but Derive accepts it on
         every line that enters an expression. Elsewhere it acts as Enter.
         """
+        if self.mode == MODE_EDIT:
+            self._edit(self._line.value, simplified=True)
+            return
         if self.mode in ENTERING_MODES or self._enters_expression():
             self.simplifying = tuple(self.session.entries)
         if self.mode == MODE_MENU:
@@ -2595,7 +2636,7 @@ class RederiveApp(App[None]):
         lines = text.splitlines()
         if not any(lines):
             return
-        if self.mode == MODE_AUTHOR:
+        if self.mode in AUTHOR_LINES:
             self._write_on_line("\n".join(lines))
             return
         self._take_offered_label()
@@ -2612,11 +2653,8 @@ class RederiveApp(App[None]):
         line = self._line
         opening = "(" if fenced else ""
         if isinstance(line, AuthorText):
-            # A line just shown has no size until the next layout, so its width is
-            # worked out from the screen's.
-            columns = line.columns or self.size.width - len(AUTHOR_PROMPT) - 1
             text = self.session.highlighted_layout(
-                max(columns, MIN_LAYOUT_COLUMNS), line.before_cursor + opening
+                self._author_columns(), line.before_cursor + opening
             )
         else:
             text = self.session.highlighted_text
@@ -2651,10 +2689,20 @@ class RederiveApp(App[None]):
         author = self.query_one(AuthorText)
         return author if author.display else self.query_one("#prompt-input", PromptLine)
 
+    def _author_columns(self) -> int:
+        """The width the Author line lays text out to.
+
+        A line just shown has no size until the next layout, so its width is worked out
+        from the screen's.
+        """
+        line = self.query_one(AuthorText)
+        label = EDIT_PROMPT if self.mode == MODE_EDIT else AUTHOR_PROMPT
+        return max(line.columns or self.size.width - len(label) - 1, MIN_LAYOUT_COLUMNS)
+
     @property
     def _several_rows(self) -> bool:
         """Whether the Author line is up with more than one row."""
-        return self.mode == MODE_AUTHOR and self.query_one(AuthorText).rows > 1
+        return self.mode in AUTHOR_LINES and self.query_one(AuthorText).rows > 1
 
     def action_walk(self, movement: str) -> None:
         """Ctrl-Up and Ctrl-Down: move the highlight under a line, whatever its rows."""
@@ -2894,7 +2942,7 @@ class RederiveApp(App[None]):
         self.query_one("#fields").display = False
         self.query_one("#prompt-band").display = True
         self.query_one("#prompt-label", Static).update(label)
-        author = mode == MODE_AUTHOR
+        author = mode in AUTHOR_LINES
         self.query_one(AuthorText).display = author
         self.query_one(PromptLine).display = not author
         line = self._line
@@ -5033,7 +5081,8 @@ class RederiveApp(App[None]):
         self.refresh_screen()
 
     def action_window_flip(self, direction: int) -> None:
-        """F2 and Shift-F2: show the next or previous overlay of this window."""
+        """Ctrl-F2 and Ctrl-Shift-F2: show the next or previous overlay of this
+        window."""
         self.windows.active.flip(direction)
         self.refresh_screen()
 
@@ -5163,6 +5212,8 @@ class RederiveApp(App[None]):
             self._substitute_expression(value)
         elif self.mode == MODE_SUBSTITUTE_VALUE:
             self._substitute_value(value)
+        elif self.mode == MODE_EDIT:
+            self._edit(value)
         else:
             self._author(value)
 
@@ -5201,6 +5252,60 @@ class RederiveApp(App[None]):
             self._refused(error)
             return
         self._end_prompt(self.session.take_notice() or ENTER_OPTION)
+
+    def action_edit(self) -> None:
+        """F2: edit the highlighted expression in place, or the highlighted part of it.
+
+        The edit line is the Author line, holding the text of what is edited, which
+        stays marked while the highlight moves on to find text to copy. Enter replaces
+        it by the line, Ctrl-Enter by the line simplified, and Esc leaves it as it was.
+        """
+        try:
+            editing = self.session.start_edit()
+        except sessions.Uneditable as refusal:
+            self._beep()
+            self._set_message(str(refusal))
+            return
+        self.history.begin(self.session, EDIT_COMMAND)
+        self.editing = editing
+        number = editing.entry.number
+        self._prompt(MODE_EDIT, EDIT_PROMPT, "", EDITING.format(number=number))
+        self._line.value = self.session.edit_layout(editing, self._author_columns())
+        self.refresh_screen()
+
+    def _edit(self, text: str, simplified: bool = False) -> None:
+        """Replace the expression being edited by the line, or with `simplified`, by
+        the line simplified.
+
+        An empty line leaves it as it was, like Esc, and so does Enter on the text as
+        offered. An unparsable line stays up to be corrected, as on the Author line.
+        """
+        editing = self.editing
+        assert editing is not None
+        if not text.strip():
+            self._end_prompt(done=False)
+            return
+        try:
+            if self.session.shows_value(text, editing):
+                run = partial(self.session.edit_shown, editing, text)
+            elif simplified:
+                run = partial(self.session.edit_simplified, editing, text)
+            else:
+                self.session.edit(editing, text)
+                self._end_prompt(self.session.take_notice() or ENTER_OPTION)
+                return
+        except DeriveSyntaxError as error:
+            self._refused(error)
+            return
+        self._compute(SIMPLIFYING, run, partial(self._edited, editing))
+
+    def _edited(self, editing: sessions.Editing, outcome: Outcome) -> None:
+        """Report the edit, or refuse an unparsable line while nothing is changed."""
+        unchanged = any(item is editing.entry for item in self.session.entries)
+        if isinstance(outcome.error, DeriveSyntaxError) and unchanged:
+            self._refused(outcome.error)
+            return
+        self._end_prompt(_reported(outcome))
 
     def _simplify(self, request: str) -> None:
         """Simplify what the line asks for."""
@@ -5267,6 +5372,7 @@ class RederiveApp(App[None]):
         self.defining = None
         self.entering = None
         self.annotating = None
+        self.editing = None
         self._hide_prompt()
         if done:
             del self.stack[1:]

@@ -345,8 +345,9 @@ class _Rows(Widget):
         the marked style over it."""
         cells = [plain] * len(line)
         for begin, end, style in spans:
-            if begin < len(line):
-                cells[begin:end] = [plain + style] * (min(end, len(line)) - begin)
+            # Spans may overlap, as a string's does the mark of an edited expression,
+            # so each adds its style to what is there.
+            cells[begin:end] = [cell + style for cell in cells[begin:end]]
         if mark is not None:
             begin, end = mark
             marked = Style.parse(self._marked)
@@ -542,10 +543,15 @@ class WorkArea(VerticalScroll):
         selected: int | None,
         rect: tuple[int, int, int, int] | None,
         width: int | None = None,
+        edited: tuple[int, Rect] | None = None,
     ) -> None:
         """Paint `entries`, the one at `selected` highlighted where `rect` says, or if it
         is prose, by a bar in its margin. Prose is wrapped to `width`, the pane's by
-        default."""
+        default.
+
+        `edited` is the entry being edited and the rectangle of what is edited in it,
+        which is marked as Derive 6 hatches it, underlined, under the highlight, which
+        may be elsewhere."""
         styles = self.app.palette.styles
         width = max(1, width or self.size.width or WIDTH)
         marked_note = selected is not None and isinstance(entries[selected], Note)
@@ -589,6 +595,14 @@ class WorkArea(VerticalScroll):
                 lines.extend(_painted(entry, shift))
         self._drawn = list(zip(starts, indents, heights, strict=True))
         self._shifted = selected
+        if edited is not None:
+            index, area = edited
+            shift = self.shift if index == selected else 0
+            hatched = Style.parse(styles["edited"])
+            for row, (begin, end) in _marks(
+                starts[index], indents[index], area, shift
+            ).items():
+                spans.setdefault(row, []).append((begin, end, hatched))
         marks = None
         if selected is not None and rect is not None and not marked_note:
             marks = _marks(starts[selected], indents[selected], rect, self.shift)

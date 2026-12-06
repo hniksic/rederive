@@ -129,6 +129,9 @@ class Palette:
             "selection": self.inverse("work-foreground", over="work-background"),
             "text": self.color("text"),
             "string": self.color("string"),
+            # The expression being edited, as Derive 6 hatches it. An attribute, like
+            # the pointed word's, so that it shows under the highlight too.
+            "edited": "underline",
             "frame": self.color("frame"),
             "option": self.color("option"),
             "option-highlight": self.inverse("option", over="menu-background"),

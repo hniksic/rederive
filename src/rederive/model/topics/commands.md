@@ -68,7 +68,8 @@ The same can be typed: `x :epsilon Real (0, inf)` declares x positive.
 | Key | Action |
 |---|---|
 | F1, Shift-F1 | switch to the next, the previous window; while typing a line, F1 is this help |
-| F2, Shift-F2 | show the next, the previous of the worksheets opened over this window |
+| F2 | edit the highlighted expression in place, or only the highlighted part of it |
+| Ctrl-F2, Ctrl-Shift-F2 | show the next, the previous of the worksheets opened over this window |
 | Esc | abandon the question being asked; stop a running computation |
 
 ## Files and demos

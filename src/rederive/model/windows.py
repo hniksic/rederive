@@ -93,7 +93,7 @@ class Window:
         return len(self.overlays) > 1
 
     def flip(self, step: int = 1) -> bool:
-        """Bring the next overlay to the top, as F2 does.
+        """Bring the next overlay to the top, as Ctrl-F2 does.
 
         Return False if there's only one; the original silently does nothing.
         """

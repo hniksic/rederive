@@ -353,7 +353,7 @@ async def test_open_overlays_a_window_that_flip_brings_back(app):
         # Still one window and no frame: the overlay shares both.
         assert len(app.windows.windows) == 1
         assert work_area(app) == []
-        await pilot.press("f2")
+        await pilot.press("ctrl+f2")
         assert work_area(app) == ["#1:  x"]
 
 

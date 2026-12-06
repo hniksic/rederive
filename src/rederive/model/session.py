@@ -25,7 +25,8 @@ authors it, as the original does, so there is only one path into the symbol tabl
 
 Renders are never remade. Changing the times operator or display format affects only
 later expressions; entries already on screen keep the look they had when entered, as in
-the original.
+the original. An entry edited in place (see `edit`) is entered anew, and is drawn as
+one entered now.
 
 Entries leave the history only through `remove`, which keeps them in `removed` for
 `unremove`. Any engine command empties that buffer; `move_block` only rearranges, so it
@@ -95,7 +96,7 @@ from rederive.syntax import (
     written,
 )
 from rederive.syntax.layout import laid_out
-from rederive.syntax.names import SETTINGS, YIELDING_FUNCTIONS
+from rederive.syntax.names import PRIME_MARK, SETTINGS, YIELDING_FUNCTIONS
 from rederive.syntax.state import NameBinding
 
 #: A route into an entry's selection tree: indices into `Region.children`,
@@ -146,6 +147,17 @@ Command = Callable[[Node, "engine.Context", ParseState], Awaitable["engine.Resul
 class Unfactored(Exception):
     """Factor was asked for a matrix amount and made no product of matrices; the message
     says why. Nothing was appended, and nothing the command's programs did was done."""
+
+
+class Uneditable(Exception):
+    """What is highlighted can't be edited in place; the message says why."""
+
+
+#: Why an edit can't start: nothing is highlighted, prose is, or the expression's text
+#: reads as something else under the current settings (see `Session._reading`).
+NOTHING_TO_EDIT = "No expression to edit"
+PROSE_UNEDITABLE = "Text can't be edited"
+UNREADABLE_ENTRY = "Expression #{number} reads differently under the current settings"
 
 
 class Runner(Protocol):
@@ -436,6 +448,47 @@ class Note:
 #: What the history holds: expressions, numbered, and prose, which is not.
 Item = Entry | Note
 
+
+@dataclass(frozen=True)
+class Editing:
+    """An expression being edited in place: an entry, or the part of it highlighted
+    when the edit started.
+
+    The target is fixed then. The highlight moves on while the line is typed, so that
+    other expressions can be copied onto it, and the edit still replaces what it
+    started on.
+
+    `path` leads to the part through the entry's tree, as indices of children; it is
+    empty for the whole entry. Splicing keeps the edited text one operand where the part
+    was, so the same path leads to it in the edited entry.
+
+    `state` is what the line is read under: the session's, or a copy that reads the
+    entry's text back as the entry (see `Session._reading`).
+    """
+
+    entry: Entry
+    route: Route
+    path: tuple[int, ...]
+    state: ParseState = field(compare=False, repr=False)
+
+    @property
+    def whole(self) -> bool:
+        return not self.path
+
+    @property
+    def part(self) -> Node:
+        """The subexpression being edited, as the entry shows it."""
+        return _at(self.entry.node, self.path)
+
+    @property
+    def text(self) -> str:
+        """The text the line starts with, sliced from the entry's own."""
+        if self.whole:
+            return self.entry.text
+        part = self.part
+        return self.entry.text[part.start : part.end]
+
+
 #: The width a pane is taken to have where none is given, as for paging in a test.
 WIDTH = 80
 
@@ -631,15 +684,21 @@ class Session:
         result, exact = self._authored(text)
         return self._append(result.source.text, result.node, AUTHORED, exact)
 
-    def _authored(self, text: str) -> tuple[ParseResult, Node | None]:
+    def _authored(
+        self, text: str, state: ParseState | None = None
+    ) -> tuple[ParseResult, Node | None]:
         """Parse `text` as an author line, and apply what the line declares.
 
         This is all of authoring except the append, shared so that a line with a trailing
-        `=` declares and defines exactly what it would without it. It also returns the
-        line's exact value (see `_entering`).
+        `=` declares and defines exactly what it would without it, and an edited line
+        what it would as a new one. It also returns the line's exact value (see
+        `_entering`).
+
+        `state` reads the line in place of the session's own, as an edited line is read
+        (see `Editing`); what the line declares goes to the session's.
         """
-        result, exact = self._entering(text)
-        result = self._redrawn(result)
+        result, exact = self._entering(text, state)
+        result = self._redrawn(result, state)
         performed = _on_input(result.node, result.declarations)
         self._refuse_invalid_settings(result.node)
         for declaration in performed:
@@ -650,17 +709,22 @@ class Session:
             self.notice = str(report)
         return result, exact
 
-    def _parse(self, text: str, shown: bool = False) -> ParseResult:
+    def _parse(
+        self, text: str, shown: bool = False, state: ParseState | None = None
+    ) -> ParseResult:
         """`text` parsed, each `#3` in it replaced by expression 3: its exact value, or
-        with `shown`, what it shows (see `Entry.exact`)."""
+        with `shown`, what it shows (see `Entry.exact`). `state` reads it in place of
+        the session's own."""
 
         def entries(number: int) -> Node | None:
             entry = self.numbered(number)
             return None if entry is None else entry.node if shown else entry.value
 
-        return parse_expression(text, self.state, entries)
+        return parse_expression(text, self.state if state is None else state, entries)
 
-    def _entering(self, text: str) -> tuple[ParseResult, Node | None]:
+    def _entering(
+        self, text: str, state: ParseState | None = None
+    ) -> tuple[ParseResult, Node | None]:
         """`text` parsed as a line to enter, and its exact value, or None if that is the
         same.
 
@@ -668,8 +732,8 @@ class Session:
         their exact values: in Decimal notation, `3*#3` where #3 shows `0.333333` shows
         `3*0.333333`, and simplifies to 1.
         """
-        exact = self._parse(text).node
-        shown = self._parse(text, shown=True)
+        exact = self._parse(text, state=state).node
+        shown = self._parse(text, shown=True, state=state)
         return shown, None if _same_tree(shown.node, exact) else exact
 
     def _refuse_invalid_settings(self, node: Node) -> None:
@@ -707,31 +771,36 @@ class Session:
                     value.start, "value", message=f"Invalid value for {setting}"
                 )
 
-    def shows_value(self, text: str) -> bool:
-        """Whether `text` is an author line typed with a trailing `=`.
+    def shows_value(self, text: str, editing: Editing | None = None) -> bool:
+        """Whether `text` is an author line typed with a trailing `=`, or with
+        `editing`, a whole expression edited to one.
 
         Parsing is cheap, so the app asks this to decide whether entering the line is a
         plain append or a computation to run as a separate task.
 
         Raises `DeriveSyntaxError` if `text` doesn't parse, as entering it would.
         """
-        return parse_expression(text, self.state).node.kind is Kind.SHOWVALUE
+        if editing is not None and not editing.whole:
+            return False
+        state = self.state if editing is None else editing.state
+        return parse_expression(text, state).node.kind is Kind.SHOWVALUE
 
-    def unfinished(self, text: str) -> bool:
+    def unfinished(self, text: str, editing: Editing | None = None) -> bool:
         """Whether `text` is the start of an expression, still to be continued.
 
         It is if parsing runs out of input: an unclosed bracket, a trailing operator.
         A trailing `:=` is too, although it parses as a definition with no value, since
         a laid-out definition continues on the next row. A mistake before the end, or a
         blank line, is not unfinished, since typing more can't fix it. The author line
-        uses this to continue on a new row rather than refuse the line.
+        uses this to continue on a new row rather than refuse the line, and so does the
+        line `editing` an expression, which reads it as the edit does.
         """
         if not text.strip():
             return False
         if text.rstrip().endswith(":="):
             return True
         try:
-            parse_expression(text, self.state)
+            parse_expression(text, self.state if editing is None else editing.state)
         except DeriveSyntaxError as error:
             return error.offset >= len(text)
         return False
@@ -751,9 +820,17 @@ class Session:
 
         Raises `DeriveSyntaxError` and appends nothing if the line doesn't parse.
         """
-        result, exact = self._authored(text)
+        line, node, exact = await self._valued(text)
+        return self._append(line, node, AUTHORED, exact)
+
+    async def _valued(
+        self, text: str, state: ParseState | None = None
+    ) -> tuple[str, Node, Node | None]:
+        """The line `show_value` enters for `text`, read under `state` (by default the
+        session's): its text, its tree and its exact value."""
+        result, exact = self._authored(text, state)
         if result.node.kind is not Kind.SHOWVALUE:
-            return self._append(result.source.text, result.node, AUTHORED, exact)
+            return result.source.text, result.node, exact
         shown = result.node.children[0]
         computed = shown if exact is None else exact.children[0]
         answer = await self._ran(
@@ -763,14 +840,16 @@ class Session:
         if exact is not None or answer.value is not None:
             value = answer.node if answer.value is None else answer.value
             exact = self._equated(computed, value)[1]
-        return self._append(line, node, AUTHORED, exact)
+        return line, node, exact
 
     def _equated(self, shown: Node, value: Node) -> tuple[str, Node]:
         """`shown = value` as one expression, its text and its tree, the tree's spans
         indexing the text, which highlighting requires."""
         return written(Node(Kind.REL, 0, 0, (shown, value), "="))
 
-    def _redrawn(self, result: ParseResult) -> ParseResult:
+    def _redrawn(
+        self, result: ParseResult, state: ParseState | None = None
+    ) -> ParseResult:
         """`result` written back out from its tree and read again.
 
         As in the original, the worksheet shows the expression rather than the typed line:
@@ -783,10 +862,13 @@ class Session:
 
         Reparsing uses the state from before the line's declarations are applied, or
         `InputBase := 16` would come back as twenty-two. If the round trip changes the
-        tree, the typed line is kept, since faithfulness beats tidiness.
+        tree, the typed line is kept, since faithfulness beats tidiness. `state` reads it
+        in place of the session's own, as it read the line.
         """
         try:
-            written = parse_expression(write_expression(result.node), self.state)
+            written = parse_expression(
+                write_expression(result.node), self.state if state is None else state
+            )
         except DeriveSyntaxError:
             return result
         return written if _same_tree(written.node, result.node) else result
@@ -1456,6 +1538,11 @@ class Session:
         )
 
     async def _answered(self, node: Node, run: Command, annotation: str) -> Entry:
+        result = await self._answer(node, run)
+        return self._append(result.text, result.node, annotation, result.value)
+
+    async def _answer(self, node: Node, run: Command) -> engine.Result:
+        """Run `run` on `node`, and make a definition it simplifies with its answer."""
         result = await self._ran(lambda context: run(node, context, self.state))
         answer = result.exact
         if (
@@ -1466,19 +1553,27 @@ class Session:
             # A definition simplified is made with the simplified body, as an
             # assignment simplified stores the simplified value.
             self._defined(answer)
-        return self._append(result.text, result.node, annotation, result.value)
+        return result
 
     async def _answered_part(self, entry: Entry, run: Command, prefix: str) -> Entry:
         """`entry` again, with the highlighted part of it transformed.
 
-        The answer is spliced into the entry's text and the whole line reparsed, so the
-        new entry's spans index its text.
+        The answer is spliced into the entry's text and the whole line read again, as
+        the entry reads (see `_reading`), so the new entry's spans index its text. An
+        entry that reads as something else under every state tried has the answer put in
+        its tree instead, which is written out whole.
         """
         part = self.selected_node
         assert part is not None
         result = await self._ran(lambda context: run(part, context, self.state))
-        text, node = self._spliced(entry, part, result.text)
-        return self._append(text, node, f"{prefix}(#{entry.number}')")
+        annotation = f"{prefix}(#{entry.number}')"
+        state = self._reading(entry, result.node)
+        path = _path_to(entry.node, part)
+        if state is None and path is not None:
+            text, node = written(_replaced(entry.node, path, result.node))
+        else:
+            text, node = self._spliced(entry, part, result.text, state)
+        return self._append(text, node, annotation)
 
     async def _ran(
         self, run: Callable[[engine.Context], Awaitable[engine.Result]]
@@ -1557,23 +1652,277 @@ class Session:
         notice, self.notice = self.notice, None
         return notice
 
-    def _spliced(self, entry: Entry, part: Node, fragment: str) -> tuple[str, Node]:
-        """`entry`'s text with `fragment` written where `part` stands, and read back.
+    def _spliced(
+        self, entry: Entry, part: Node, fragment: str, state: ParseState | None = None
+    ) -> tuple[str, Node]:
+        """`entry`'s text with `fragment` written where `part` stands, and read back
+        under `state`, by default the session's (see `_splice`)."""
+        text = self._splice(entry, part, fragment, state)
+        return text, parse_expression(text, self.state if state is None else state).node
+
+    def _splice(
+        self, entry: Entry, part: Node, fragment: str, state: ParseState | None = None
+    ) -> str:
+        """`entry`'s text with `fragment` written where `part` stands, as read under
+        `state`, by default the session's.
 
         Missing parentheses would change the meaning, so the parenthesized splice is the
         fallback. Extra ones are harmless but end up in saved files, and the slot often
         has parentheses already: the highlighted sum in `(5*x - 3*x + 1)^7` sits inside a
         pair the line keeps. So the bare splice is used whenever it parses to the same
-        expression, checked by parsing rather than guessed from precedence.
+        expression, checked by parsing rather than guessed from precedence. Either way
+        the fragment is one operand where the part was, in the tree as in the text.
+
+        `fragment` may name entries, `#3`, which are read as a typed line reads them.
+
+        Some parts can't be parenthesized, as the interval of a domain declaration, and
+        are spliced bare.
+
+        Raises `DeriveSyntaxError` if neither splice parses, with the offset in the
+        parenthesized one.
         """
         fenced = entry.text[: part.start] + f"({fragment})" + entry.text[part.end :]
-        node = parse_expression(fenced, self.state).node
         bare = entry.text[: part.start] + fragment + entry.text[part.end :]
         try:
-            plain = parse_expression(bare, self.state).node
+            node = self._parse(fenced, shown=True, state=state).node
+        except DeriveSyntaxError as error:
+            try:
+                self._parse(bare, shown=True, state=state)
+            except DeriveSyntaxError:
+                raise error from None
+            return bare
+        try:
+            plain = self._parse(bare, shown=True, state=state).node
         except DeriveSyntaxError:
-            return fenced, node
-        return (bare, plain) if same_expression(plain, node) else (fenced, node)
+            return fenced
+        return bare if same_expression(plain, node) else fenced
+
+    # -- editing -----------------------------------------------------------
+    #
+    # An expression is edited in place, as in Derive 6: the highlighted entry, or only
+    # the highlighted part of it, is replaced by what the user types. The entry keeps
+    # its label and its place, takes a render with the display settings now in force,
+    # and is the user's from then on, annotated `User`. Its line is entered as if typed
+    # on a new line at that moment: an edited `a := 3` assigns a its new value, for
+    # the lines authored afterwards, and the expressions after it are not computed
+    # again, as an entry removed leaves what it defined in effect.
+
+    def start_edit(self) -> Editing:
+        """Start editing the highlighted expression, or the highlighted part of it.
+
+        The head of a definition is edited with the definition.
+
+        Raises `Uneditable` when nothing is highlighted, or prose is, and when the
+        entry's text no longer reads as the entry (see `_reading`): offering it would
+        offer another expression.
+        """
+        entry = self.selected_entry
+        if entry is None:
+            note = self.selected_note
+            raise Uneditable(NOTHING_TO_EDIT if note is None else PROSE_UNEDITABLE)
+        path: tuple[int, ...] | None = ()
+        route = self.route
+        part = self.selected_node
+        if route and part is not None and part.kind is Kind.PARAMS:
+            # The head of a definition is no expression of its own, and is edited with
+            # the definition.
+            route = ()
+        elif route:
+            path = None if part is None else _path_to(entry.node, part)
+        state = self._reading(entry)
+        if path is None or state is None:
+            raise Uneditable(UNREADABLE_ENTRY.format(number=entry.number))
+        return Editing(entry, route, path, state)
+
+    def edit_rect(self, editing: Editing) -> tuple[int, Rect] | None:
+        """Where what `editing` edits is drawn: the entry's index, and the rectangle in
+        its render, as `selection_rect` gives it; None once the entry is gone."""
+        for index, item in enumerate(self.entries):
+            if item is editing.entry:
+                region = item.layout.at(editing.route)
+                return None if region is None else (index, region.rect)
+        return None
+
+    def edit_layout(self, editing: Editing, width: int, before: str = "") -> str:
+        """The text `editing` starts with, laid out on rows to fit `width` (see
+        `highlighted_layout`)."""
+        return laid_out(editing.entry.text, editing.part, width, before)
+
+    def edit(self, editing: Editing, text: str) -> Entry | None:
+        """Replace what `editing` edits by `text`, and select the entry.
+
+        Returns the edited entry, or None when `text` reads as what it replaces, which
+        leaves the entry as it was, its annotation and its exact value (see
+        `Entry.exact`) included: an entry shown in decimals would otherwise become the
+        decimals shown. The unremove buffer is kept, as authoring keeps it.
+
+        Raises `DeriveSyntaxError` and changes nothing if `text` doesn't read, with the
+        offset in `text`.
+        """
+        line = self._edited_line(editing, text)
+        if line is None:
+            return None
+        result, exact = self._authored(line, editing.state)
+        return self._replace(editing.entry, result.source.text, result.node, exact)
+
+    async def edit_shown(self, editing: Editing, text: str) -> Entry:
+        """Replace the expression `editing` edits by `text`, whose trailing `=` asks
+        for its value beside it, as `show_value` enters it."""
+        return self._replace(editing.entry, *await self._valued(text, editing.state))
+
+    async def edit_simplified(self, editing: Editing, text: str) -> Entry:
+        """Replace what `editing` edits by `text` simplified, and select the entry.
+
+        This is Derive 6's Simplify button in the edit line, and Ctrl-Enter's
+        counterpart on the Author line, which enters a line and then simplifies it. So
+        the line is entered first, as `edit` enters it, defining what it defines, and
+        then the edited part is simplified and put in its place, or the whole entry
+        replaced by its simplified form. A part is put in as a part `Simplify` puts it
+        in, and the line entered again. An abort leaves the line entered unsimplified,
+        as the Author line leaves it. Unchanged text is simplified all the same.
+
+        Like every engine command, this empties the unremove buffer.
+        """
+        edited = self.edit(editing, text)
+        entry = editing.entry if edited is None else edited
+        self.removed = []
+        if editing.whole:
+            result = await self._answer(entry.value, self.runner.simplify)
+            return self._replace(entry, result.text, result.node, result.value)
+        # An edited part is computed with the exact values of the entries it names. An
+        # unchanged one is computed as shown, as `Simplify` computes a part.
+        tree = entry.node if edited is None else entry.value
+        part = _at(tree, editing.path)
+        result = await self._ran(
+            lambda context: self.runner.simplify(part, context, self.state)
+        )
+        state = self._reading(entry, result.node) or editing.state
+        line = self._splice(entry, _at(entry.node, editing.path), result.text, state)
+        authored, exact = self._authored(line, state)
+        return self._replace(entry, authored.source.text, authored.node, exact)
+
+    def _edited_line(self, editing: Editing, text: str) -> str | None:
+        """The entry's line with `text` in place of what `editing` edits, or None if it
+        reads as the entry did.
+
+        Raises `DeriveSyntaxError` if the line doesn't read, with the offset in `text`.
+        """
+        if editing.whole:
+            node = self._parse(text, shown=True, state=editing.state).node
+            return None if _same_tree(node, editing.entry.node) else text
+        part = editing.part
+        try:
+            line = self._splice(editing.entry, part, text, editing.state)
+            node = self._parse(line, shown=True, state=editing.state).node
+        except DeriveSyntaxError as error:
+            # The parenthesized splice is the one that failed, `text` starting a
+            # character past the part's start. An error outside `text`, in a line that
+            # reads without it, is put at its end.
+            at = max(0, min(error.offset - part.start - 1, len(text)))
+            raise DeriveSyntaxError(at, error.expected, message=error.message) from error
+        return None if _same_tree(node, editing.entry.node) else line
+
+    def _replace(self, entry: Entry, text: str, node: Node, exact: Node | None) -> Entry:
+        """Put the user's `text` in place of `entry`, under its label, and select it.
+
+        Raises `KeyError` when `entry` is no longer in the history.
+        """
+        index = next((at for at, item in enumerate(self.entries) if item is entry), None)
+        if index is None:
+            raise KeyError(entry.number)
+        edited = replace(
+            entry,
+            text=text,
+            node=node,
+            layout=render(node, self.options),
+            annotation=AUTHORED,
+            exact=exact,
+        )
+        self._minted(text)
+        self.entries[index] = edited
+        self.selected = index
+        self.route = ()
+        return edited
+
+    def _reading(self, entry: Entry, *more: Node) -> ParseState | None:
+        """A parse state that reads `entry`'s text back as `entry`, or None if none
+        that this tries does.
+
+        The text was written under the state the entry was made in, which the lines
+        since may have changed. In Word mode `foo*bar` is two names, and in Character
+        mode six letters; under `CaseMode := Sensitive` `R + r` is two names, and
+        otherwise r twice; a function cleared since is called no longer. Read under the
+        current state, text offered for editing or spliced into would then come back as
+        another expression. So the names of the entry, and of `more` that is to be
+        spliced into it, are declared on a copy of the state as what they are in it,
+        as the user may declare them. First the variables whose spelling alone reads as
+        something else, as a name of several letters does in Character mode, are
+        declared variables. Failing that, so are all the variables the state doesn't
+        know, and the names used as variables that it knows as functions, and the
+        functions called that it doesn't know are declared functions.
+
+        No declaration helps a numeral written in another input base, which then reads
+        as another number.
+        """
+        if self._reads_back(entry, self.state):
+            return self.state
+        trees = (entry.node, *more)
+        heads = {
+            id(node.children[0])
+            for tree in trees
+            for node in _subtrees(tree)
+            if node.kind in (Kind.CALL, Kind.APPLY, Kind.FUNCPOW)
+        }
+        called = {
+            str(node.value).rstrip(PRIME_MARK)
+            for tree in trees
+            for node in _subtrees(tree)
+            if node.kind is Kind.NAME and id(node) in heads
+        }
+        variables = {
+            str(node.value)
+            for tree in trees
+            for node in _subtrees(tree)
+            if node.kind is Kind.NAME and id(node) not in heads
+        }
+        known = {name: self.state.resolve(name) for name in variables | called}
+        unknown = sorted(name for name in variables if known[name] is None)
+        misread = [name for name in unknown if not self._reads_as(name)]
+        uncalled = sorted(
+            name for name in called if known[name] is None or not known[name].is_function
+        )
+        functions = sorted(
+            name
+            for name in variables
+            if known[name] is not None and known[name].is_function
+        )
+        attempts = (
+            [VariableDeclaration(name) for name in misread],
+            [VariableDeclaration(name) for name in unknown + functions]
+            + [FunctionDeclaration(name) for name in uncalled],
+        )
+        for declarations in attempts:
+            state = _copied(self.state)
+            for declaration in declarations:
+                state.declare(declaration)
+            if self._reads_back(entry, state):
+                return state
+        return None
+
+    def _reads_back(self, entry: Entry, state: ParseState) -> bool:
+        """Whether `entry`'s text reads as `entry` under `state`."""
+        try:
+            return _same_tree(parse_expression(entry.text, state).node, entry.node)
+        except UNREADABLE:
+            return False
+
+    def _reads_as(self, name: str) -> bool:
+        """Whether `name` alone reads as that name."""
+        try:
+            node = parse_expression(name, self.state).node
+        except UNREADABLE:
+            return False
+        return node.kind is Kind.NAME and node.value == name
 
     # -- declaring ---------------------------------------------------------
     #
@@ -3419,6 +3768,53 @@ def _shape(node: Node) -> tuple:
         children = (Node(Kind.NAME, 0, 0, (), "ABS"), *children)
     surface = node.surface if kind is Kind.NUMBER else None
     return (kind, node.value, surface, tuple(_shape(child) for child in children))
+
+
+def _path_to(root: Node, part: Node) -> tuple[int, ...] | None:
+    """The indices of children that lead from `root` to `part`, or None if it isn't
+    in `root`'s tree.
+
+    A highlighted part is found as itself, else as the node of its kind spanning the
+    same text.
+    """
+    for same in (
+        lambda node: node is part,
+        lambda node: (
+            (node.kind, node.start, node.end) == (part.kind, part.start, part.end)
+        ),
+    ):
+        path = _path_where(root, same)
+        if path is not None:
+            return path
+    return None
+
+
+def _path_where(node: Node, found: Callable[[Node], bool]) -> tuple[int, ...] | None:
+    """The path from `node` to the first node, outermost first, that is `found`."""
+    if found(node):
+        return ()
+    for index, child in enumerate(node.children):
+        path = _path_where(child, found)
+        if path is not None:
+            return (index, *path)
+    return None
+
+
+def _at(root: Node, path: tuple[int, ...]) -> Node:
+    """The node `path` leads to from `root`."""
+    for index in path:
+        root = root.children[index]
+    return root
+
+
+def _replaced(root: Node, path: tuple[int, ...], part: Node) -> Node:
+    """`root` with `part` in place of the node `path` leads to."""
+    if not path:
+        return part
+    first, *rest = path
+    children = list(root.children)
+    children[first] = _replaced(children[first], tuple(rest), part)
+    return replace(root, children=tuple(children))
 
 
 def _subtrees(node: Node) -> Iterator[Node]:
