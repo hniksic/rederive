@@ -2397,6 +2397,17 @@ LIBRARY_CASES = [
         ("BESSEL_I(0, 0)", "1"),
         ("APPROX(BESSEL_I(0, 1))", "1.266065877"),
         ("APPROX(BESSEL_I(1, 1))", "0.5651591039"),
+        # Half an odd integer as the order gives a closed form, with `1/SQRT(z)`, which
+        # unlike `SQRT(1/z)` holds for a negative `z` too.
+        ("BESSEL_I(1/2, z)", "SQRT(2)*(#e^z - #e^(-z))/(2*SQRT(pi)*SQRT(z))"),
+        ("BESSEL_I(-1/2, z)", "SQRT(2)*(#e^z + #e^(-z))/(2*SQRT(pi)*SQRT(z))"),
+        (
+            "BESSEL_I(3/2, z)",
+            "-SQRT(2)*(#e^z - #e^(-z) - z*(#e^z + #e^(-z)))/(2*SQRT(pi)*z^(3/2))",
+        ),
+        ("BESSEL_I(1/2, -2)", "(#i*#e^4 - #i)*#e^(-2)/(2*SQRT(pi))"),
+        ("APPROX(BESSEL_I(5/2, -3))", "1.515339446*#i"),
+        ("BESSEL_I(1/2, 0)", "0"),
     ),
     (
         "BESSEL_I_SERIES",
@@ -2414,6 +2425,9 @@ LIBRARY_CASES = [
         "BESSEL_K",
         ("APPROX(BESSEL_K(0, 1))", "0.4210244382"),
         ("APPROX(BESSEL_K(1/2, 1))", "0.4610685044"),
+        ("BESSEL_K(1/2, z)", "SQRT(2)*SQRT(pi)*#e^(-z)/(2*SQRT(z))"),
+        ("BESSEL_K(-3/2, z)", "SQRT(2)*SQRT(pi)*#e^(-z)*(z + 1)/(2*z^(3/2))"),
+        ("BESSEL_K(1/2, -2)", "-#i*SQRT(pi)*#e^2/2"),
     ),
     (
         "BESSEL_K_ASYMP",

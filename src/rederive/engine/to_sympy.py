@@ -9571,6 +9571,69 @@ def _special(function: type[sp.Function], count: int) -> Handler:
     return handler
 
 
+def _half_integer_bessel(
+    modified_first_kind: bool, value: sp.Basic, order: int
+) -> sp.Basic:
+    """`BESSEL_I(n + 1/2, z)` if `modified_first_kind`, otherwise `BESSEL_K(n + 1/2, z)`,
+    of an integer `n`, in closed form.
+
+    The series of `BESSEL_I` gives `SQRT(2/pi)*SINH(z)/SQRT(z)` at order 1/2 and
+    `SQRT(2/pi)*COSH(z)/SQRT(z)` at order -1/2, and `BESSEL_K(±1/2, z)`, which is
+    `pi/2*(BESSEL_I(-1/2, z) - BESSEL_I(1/2, z))`, is `SQRT(pi/2)*#e^(-z)/SQRT(z)`.
+    These hold for every nonzero complex `z` with the principal square root, the
+    negative reals included, where `SQRT(2/(pi*z))` would have the wrong sign. The
+    recurrences `I(v - 1) - I(v + 1) = 2*v/z*I(v)` and `K(v + 1) - K(v - 1) =
+    2*v/z*K(v)` reach the other orders, and `K(-v) = K(v)`."""
+    z = sp.Dummy("z")
+    if modified_first_kind:
+        lower = sp.sqrt(2 / sp.pi) * sp.cosh(z) / sp.sqrt(z)
+        upper = sp.sqrt(2 / sp.pi) * sp.sinh(z) / sp.sqrt(z)
+        sign = -1
+    else:
+        lower = upper = sp.sqrt(sp.pi / 2) * sp.exp(-z) / sp.sqrt(z)
+        sign = 1
+    # `lower` and `upper` are the orders `v - 1` and `v` as `v` moves from 1/2.
+    if order >= 0:
+        for step in range(order):
+            v = sp.Rational(2 * step + 1, 2)
+            lower, upper = upper, lower + sign * 2 * v / z * upper
+        result = upper
+    else:
+        for step in range(-order - 1):
+            v = sp.Rational(-2 * step - 1, 2)
+            upper, lower = lower, upper - sign * 2 * v / z * lower
+        result = lower
+    return sp.together(result).subs(z, value)
+
+
+def _modified_bessel(modified_first_kind: bool) -> Handler:
+    """`BESSEL_I(v, z)` or `BESSEL_K(v, z)`, in closed form where `v` is half an odd
+    integer, up to 23/2 in size, beyond which the forms are long and slow to simplify
+    (see `_half_integer_bessel`); otherwise as sympy has it. At `z = 0` and an infinite
+    `z` sympy gives the value; for a `z` that may be 0, the closed form of an order
+    above 0 is undefined there, a removable point, as `SIN(x)/x` is. SymPy's
+    `expand_func` (1.14 and 1.15) reduces such orders only to 1/2 and -1/2, and leaves
+    those unevaluated."""
+    special = _special(sp.besseli if modified_first_kind else sp.besselk, 2)
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        if len(args) == 2:
+            order, value = (_point(each) for each in args)
+            if (
+                isinstance(order, sp.Rational)
+                and order.q == 2
+                and abs(order) < 12
+                and not value.is_zero
+                and not value.is_infinite
+            ):
+                return _half_integer_bessel(
+                    modified_first_kind, value, int(order - sp.S.Half)
+                )
+        return special(conv, args)
+
+    return handler
+
+
 _elliptic_f = _special(sp.elliptic_f, 2)
 
 
@@ -9746,8 +9809,8 @@ _COMPUTED: dict[str, Handler] = {
         lambda n, a, x: sp.laguerre_poly(n, x, a), parameters=1
     ),
     "JACOBI_P": _polynomial(sp.jacobi_poly, parameters=2),
-    "BESSEL_I": _special(sp.besseli, 2),
-    "BESSEL_K": _special(sp.besselk, 2),
+    "BESSEL_I": _modified_bessel(modified_first_kind=True),
+    "BESSEL_K": _modified_bessel(modified_first_kind=False),
     "ELLIPTIC_F": _elliptic_f_at_one,
     "ELLIPTIC_E": _elliptic_e_at_one,
     "EN": _exponential_integral_of_order,
