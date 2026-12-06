@@ -155,7 +155,7 @@ characters, and on an integer, as a vector of digits: `"Rederive" SUB 3` is `"d"
 
 | Function | Meaning |
 |---|---|
-| `STRING(u)` | a name or number as text; otherwise the vector of u's top operator and its operands: `STRING(x + y)` is `["+", x, y]` |
+| `STRING(u)` | a name or nonnegative number as text; otherwise the vector of u's top operator and its operands: `STRING(x + y)` is `["+", x, y]` |
 | `NAME_TO_CODES(s)` | the character codes: `NAME_TO_CODES("ab")` is `[97, 98]` |
 | `CODES_TO_NAME(v)` | the string with the codes in v |
 

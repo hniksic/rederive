@@ -224,9 +224,11 @@ STRINGS = [
     ("STRING(3.14159)", '["/", 314159, 100000]'),
     ("STRING(-3.14159)", '["-", 314159/100000]'),
     ("APPROX(STRING(3.14159))", '"3.14159"'),
-    # A negative decimal is its text with the sign, like a negative integer.
-    ("APPROX(STRING(-3.14159))", '"-3.14159"'),
-    ('APPROX(APPEND("p=", STRING(-1/8)))', '"p=-0.125"'),
+    # A negative number is the negation of its absolute value, whatever kind of
+    # number it is, as in Derive 6.10.
+    ("APPROX(STRING(-3.14159))", '["-", 3.14159]'),
+    ("APPROX(STRING(-0.001846))", '["-", 0.001846]'),
+    ('APPROX(APPEND("p=", STRING(1/8)))', '"p=0.125"'),
     (
         "APPROX(STRING(COS(pi/257)), 100)",
         '"0.99992528666973255521280535914555624069162982964292120118813770997100714752'
@@ -234,9 +236,10 @@ STRINGS = [
     ),
     ('APPEND("d", STRING(5))', '"d5"'),
     ('APPEND("d", STRING(12))', '"d12"'),
-    # A negative integer is its numeral with the sign, as NAME_TO_CODES reads it.
-    ("STRING(-14)", '"-14"'),
-    ('APPEND("x = ", STRING(-7))', '"x = -7"'),
+    ("STRING(-14)", '["-", 14]'),
+    ("STRING(-2/3)", '["-", 2/3]'),
+    ("STRING([-1, 2])", '[["-", 1], "2"]'),
+    ('APPEND("x = ", STRING(7))', '"x = 7"'),
     ("REVERSE(STRING(1000))", '"0001"'),
     ("STRING(-z)", '["-", z]'),
     ("STRING(-2*x^3)", '["-", 2*x^3]'),

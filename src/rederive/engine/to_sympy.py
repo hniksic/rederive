@@ -5186,13 +5186,15 @@ def _shown_number(value: sp.Rational, context: Context) -> str | None:
 
 
 def _string(conv: Converter, args: list) -> sp.Basic:
-    """`STRING(u)`: `u` simplified, as text where it is a name, a constant or an
-    integer (in the output base) or a decimal as shown, a negative one after a minus
-    sign, as `NAME_TO_CODES` reads it; and otherwise
-    the vector of the name of its operator or function and its operands (see
-    `string_parts`): `STRING(x + y - z)` is `["+", x, y, -z]`. It distributes over the
-    elements of vectors and sets. An assignment or definition leaves it standing.
-    Under Approximate precision a number is the decimal it is shown as."""
+    """`STRING(u)`: `u` simplified, as text where it is a name, a constant or a
+    nonnegative integer (in the output base) or decimal as shown; and otherwise the
+    vector of the name of its operator or function and its operands (see
+    `string_parts`): `STRING(x + y - z)` is `["+", x, y, -z]`. A negative number is
+    the negation of its absolute value, whatever kind of number it is, as in Derive
+    6.10: `STRING(-14)` is `["-", 14]`, as `STRING(-2/3)` is `["-", 2/3]`. It
+    distributes over the elements of vectors and sets. An assignment or definition
+    leaves it standing. Under Approximate precision a number is the decimal it is
+    shown as."""
     return _string_of(conv, _numeric(conv, _formed(conv, _one(args))))
 
 
@@ -5208,12 +5210,14 @@ def _string_of(conv: Converter, value: sp.Basic) -> sp.Basic:
         return strings
     if isinstance(value, (Assign, FunDef, Declare)):
         raise TypeError("not a value")
+    if isinstance(value, sp.Rational) and value < 0:
+        return Vector(StringLiteral("-"), -value)
     if isinstance(value, sp.Integer):
         return StringLiteral(numeral_in_base(int(value), _digit_base(conv.context)))
     if isinstance(value, sp.Rational):
-        shown = _shown_number(abs(value), conv.context)
+        shown = _shown_number(value, conv.context)
         if shown is not None:
-            return StringLiteral(shown if value > 0 else "-" + shown)
+            return StringLiteral(shown)
     if isinstance(value, (sp.Symbol, sp.MatrixSymbol, BooleanAtom)) or value in (
         sp.nan,
         sp.oo,
