@@ -119,10 +119,10 @@ VECTORS = [
     # A vector index selects one element for each index, so selecting from a matrix
     # gives a matrix; one index out of range keeps the access unevaluated.
     ("[[2, 3, 5], [7, 1, 4]] SUB [2, 1]", "[[7, 1, 4], [2, 3, 5]]"),
-    ("[[2, 3, 5], [7, 1, 4]] SUB [2, 3]", "ELEMENT([[2, 3, 5], [7, 1, 4]], [2, 3])"),
+    ("[[2, 3, 5], [7, 1, 4]] SUB [2, 3]", "[[2, 3, 5], [7, 1, 4]] SUB [2, 3]"),
     (
         "ELEMENT([[2, 3, 5], [7, 1, 4]], [2, 3])",
-        "ELEMENT([[2, 3, 5], [7, 1, 4]], [2, 3])",
+        "[[2, 3, 5], [7, 1, 4]] SUB [2, 3]",
     ),
     ("[[2, 3, 5], [7, 1, 4]] SUB [2]", "[[7, 1, 4]]"),
     # A vector of matrices stays one rather than being flattened into a 2x4. It has two
@@ -140,7 +140,7 @@ VECTORS = [
     # a valid index later still has it.
     (
         "[[[1, 2], [3, 4]], [[5, 6], [7, 8]]] SUB 4",
-        "ELEMENT([[[1, 2], [3, 4]], [[5, 6], [7, 8]]], 4)",
+        "[[[1, 2], [3, 4]], [[5, 6], [7, 8]]] SUB 4",
     ),
     ("VECTOR([[[1, 2], [3, 4]], [[5, 6], [7, 8]]] SUB i SUB 1 SUB 2, i, 2)", "[2, 6]"),
     # More indices than dimensions keep the access unevaluated.
@@ -199,19 +199,23 @@ VECTORS = [
     # Dividing by a flat vector multiplies by its inverse `v/(v . v)`.
     ("[1, 2]/[3, 4]", "11/25"),
     ("2/[1, 2]", "[2/5, 4/5]"),
-    ("[[1, 2], [3, 4]]/[1, 2]", "[[1, 2], [3, 4]]/[1, 2]"),
+    # A matrix divided by a flat vector divides each row, as in Derive 6.10.
+    ("[[1, 2], [3, 4]]/[1, 2]", "[1, 11/5]"),
+    ("[[1, 2], [3, 4]]/[3, 4]", "[11/25, 1]"),
+    ("[3, 4]/[[1, 2], [3, 4]]", "[0, 1]"),
     ("[[1, 2], [3, 4]]/[[1, 2], [3, 5]]", "[[1, 0], [-3, 2]]"),
     ("[1, 2]/[[1, 2], [3, 4]]", "[1, 0]"),
     ("[[1, 2], [3, 4]]/[[1, 2], [2, 4]]", "[[1, 2], [3, 4]] . [[1, 2], [2, 4]]^-1"),
     ("CROSS([1, 2], [1, 2, 3])", "CROSS([1, 2], [1, 2, 3])"),
-    # An element of the empty vector is undefined, as Derive gives `[] SUB 1`, and a
-    # relation with it is too, as `? /= 0` is `?` in Derive 6.10. Past the end of
-    # another vector the access stands.
-    ("ELEMENT([1, 2], 3)", "ELEMENT([1, 2], 3)"),
-    ("[] SUB 1", "?"),
-    ("[] SUB -1", "?"),
-    ("11 /= [] SUB 1", "?"),
-    ("[] SUB 0", "ELEMENT([], 0)"),
+    # Past the end of a vector, the empty one included, the access stands, as in
+    # Derive 6.10, which writes it with SUB.
+    ("ELEMENT([1, 2], 3)", "[1, 2] SUB 3"),
+    ("[a, b] SUB 3", "[a, b] SUB 3"),
+    ("[a, b, c] SUB 4/2", "[a, b, c] SUB 4/2"),
+    ("[] SUB 1", "[] SUB 1"),
+    ("[] SUB -1", "[] SUB (-1)"),
+    ("[] SUB 0", "[] SUB 0"),
+    ("ELEMENT([[1, 2]], 1, 3)", "ELEMENT([[1, 2]], 1, 3)"),
     # Anything not declared nonscalar is a scalar (8.5), so `.` between scalars is a
     # product. MATRIX.DMO's vector algebra step.
     ("a . b", "a*b"),
@@ -261,6 +265,11 @@ PARTS = [
     ("[1, 2] DOTPRODUCT [3, 4]", "11"),
     ("[1, 2] DOTPRODUCT [1, 2, 3]", "[1, 2] DOTPRODUCT [1, 2, 3]"),
     ("[[1, 2]] DOTPRODUCT [[1, 2]]", "[[1, 2]] DOTPRODUCT [[1, 2]]"),
+    # With a matrix on either side it is the matrix product, as in Derive 6.10.
+    ("[[1, 2], [3, 4]] DOTPRODUCT [1, 1]", "[3, 7]"),
+    ("[1, 1] DOTPRODUCT [[1, 2], [3, 4]]", "[4, 6]"),
+    ("[[1, 2], [3, 4]] DOTPRODUCT [[1, 0], [0, 1]]", "[[1, 2], [3, 4]]"),
+    ("[[1, 2], [3, 4]] DOTPRODUCT [1, 1, 1]", "[[1, 2], [3, 4]] DOTPRODUCT [1, 1, 1]"),
     ("[a, b, c] CROSSPRODUCT [d, e, f]", "[b*f - c*e, c*d - a*f, a*e - b*d]"),
     ("[a, b] CROSSPRODUCT [c, d]", "a*d - b*c"),
     ("[a, b, c] CROSSPRODUCT [d, e]", "[a, b, c] CROSSPRODUCT [d, e]"),
@@ -292,12 +301,12 @@ INDEXING = [
     ("ELEMENT([[a, b], [c, d]])", "[[a, b], [c, d]]"),
     ("DIMENSION(ELEMENT([[a, b, c], [d, e, f], [g, h, i]]))", "3"),
     ("ELEMENT(x)", "x"),
-    ("[a, b, c] SUB 0", "ELEMENT([a, b, c], 0)"),
-    ("[a, b, c] SUB 4", "ELEMENT([a, b, c], 4)"),
-    ("[a, b, c] SUB (-4)", "ELEMENT([a, b, c], -4)"),
-    ("[a, b, c] SUB [1, 4]", "ELEMENT([a, b, c], [1, 4])"),
-    ("[a, b, c] SUB (3/2)", "ELEMENT([a, b, c], 3/2)"),
-    ("[a, b, c] SUB k", "ELEMENT([a, b, c], k)"),
+    ("[a, b, c] SUB 0", "[a, b, c] SUB 0"),
+    ("[a, b, c] SUB 4", "[a, b, c] SUB 4"),
+    ("[a, b, c] SUB (-4)", "[a, b, c] SUB (-4)"),
+    ("[a, b, c] SUB [1, 4]", "[a, b, c] SUB [1, 4]"),
+    ("[a, b, c] SUB (3/2)", "[a, b, c] SUB (3/2)"),
+    ("[a, b, c] SUB k", "[a, b, c] SUB k"),
     ("VECTOR([a, b, c] SUB k, k, 3)", "[a, b, c]"),
     ("[a, b, c] SUB []", "[]"),
     ("[a, b, c] SUB [3, 3, 1]", "[c, c, a]"),
@@ -371,7 +380,7 @@ MANIPULATION = [
     ("REST([a, b, c], 5)", "[]"),
     ("REST([a, b, c], -3)", "[]"),
     ("REST([a], 1)", "[]"),
-    ("FIRST([])", "?"),
+    ("FIRST([])", "FIRST([])"),
     ("REST([])", "[]"),
     ("REST([], 2)", "[]"),
     ("REST({})", "{}"),
@@ -439,7 +448,8 @@ MANIPULATION = [
     # An index past the end designates no element, and nothing is deleted.
     ("DELETE([a, b, c], 4)", "[a, b, c]"),
     ("DELETE([a, b, c], -4)", "[a, b, c]"),
-    ("DELETE([a, b, c], 0)", "DELETE([a, b, c], 0)"),
+    ("DELETE([a, b, c], 0)", "[a, b, c]"),
+    ("DELETE([a, b, c], -1)", "[a, b]"),
     ("DELETE([a, b, c], [1, 5])", "[b, c]"),
     ("DELETE(x, 1)", "DELETE(x, 1)"),
     ("DELETE_ELEMENT([a, b, c], 2)", "[a, c]"),

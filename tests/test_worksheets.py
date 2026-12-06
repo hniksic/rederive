@@ -523,9 +523,7 @@ async def test_extremum_prob2_a_load_entered_and_sorted_definitions(session, tmp
     assert not session.load(sheet.write(tmp_path / "extremum_prob2.dfw"))
     names = "DER_2ND EXTREM EXTRVAL EXTR_DEC EXTR_ONE EXTR_TWO F_ONE".split()
     assert set(names) <= set(session.functions)
-    assert await simplified(session, "#1") == (
-        'LOAD("D:\\DfD\\DNL\\DNL93\\MTH12\\MaxMin_ut.mth")'
-    )
+    assert await simplified(session, "#1") == "false"
     assert session.take_notice() == "MaxMin_ut.mth could not be found"
     assert set(names) <= set(session.functions)
 
@@ -803,9 +801,7 @@ async def test_bessel_b_new_a_load_of_an_installation_path(session, tmp_path):
     assert not session.load(sheet.write(tmp_path / "BESSEL_B_new.dfw"))
     assert {"ALPHA", "α", "PASO"} <= set(session.functions)
     assert {"L_", "l_", "NMAX", "nmax"} <= set(session.state.variables)
-    assert await simplified(session, "#1") == (
-        'LOAD("C:\\Programme\\TI Education\\Derive 6\\Math\\BesselFunctions.mth")'
-    )
+    assert await simplified(session, "#1") == "false"
     assert session.take_notice() == "BesselFunctions.mth could not be found"
     math_file(tmp_path / "BesselFunctions.mth", "PASO(L_,z):=L_")
     assert await simplified(session, "#1") == "true"

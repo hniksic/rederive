@@ -1695,6 +1695,15 @@ class TreePrinter(Printer):
         name = spelling(expr)
         if name is None:
             return self._unspelled(expr)
+        if (
+            name == "ELEMENT"
+            and len(expr.args) == 2
+            and type(expr.args[0]).__name__ == "Vector"
+        ):
+            # An access to a vector that stands is written with `SUB`, as Derive 6.10
+            # writes it: `[a, b] SUB 3`. Of a variable, `x SUB 1` would read as a
+            # subscripted name.
+            return self._print_Subscript(expr)
         return _call(name, self._arguments(expr.args))
 
     def _print_Suspended(self, expr) -> Node:

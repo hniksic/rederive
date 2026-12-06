@@ -173,7 +173,7 @@ async def test_a_file_name_is_not_translated(session, tmp_path):
     math_file(tmp_path / "Math" / "NumberTheoryFunctions.mth", "NTH_PRIME(n):=n+1000")
     session.author('LOAD("D:\\DERIVE\\NUMBER.MTH")')
     assert session.take_notice() == "NUMBER.MTH could not be found"
-    assert (await session.simplify("#1")).text == 'LOAD("D:\\DERIVE\\NUMBER.MTH")'
+    assert (await session.simplify("#1")).text == "false"
     assert session.take_notice() == "NUMBER.MTH could not be found"
 
 

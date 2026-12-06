@@ -299,6 +299,11 @@ DERIVE_6_FUNCTIONS = [
     ("ARCTAN(-1, -1)", "-135"),
     ("ARCCOT(-1)", "135"),
     ("ARCCOT(1, -1)", "-45"),
+    # With two arguments, the angle in degrees whatever it is, as in Derive 6.10.
+    ("ARCTAN(2, 1)", "180*ATAN(2)/pi"),
+    ("ARCCOT(1, 2)", "180*ATAN(2)/pi"),
+    ("ARCTAN(y, x)", "180*ATAN(y, x)/pi"),
+    ("ARCTAN(2)", "ARCTAN(2)"),
     ("ARCSEC(2)", "60"),
     ("ARCCSC(2)", "30"),
     ("ARCCOS(-SQRT(6)/3)", "ARCCOS(-SQRT(6)/3)"),
@@ -320,6 +325,9 @@ DERIVE_6_FUNCTIONS = [
     ("ABS([1, 2])", "SQRT(5)"),
     ("CONJ(x + #i*y)", "x - #i*y"),
     ("CONJ([1 + #i, 2 - #i])", "[1 - #i, 2 + #i]"),
+    # A second argument is ignored, as in Derive 6.10.
+    ("CONJ(2 + 3*#i, 0)", "2 - 3*#i"),
+    ("CONJ(2 + 3*#i, 1)", "2 - 3*#i"),
     ("IM([#i, 2 + 3*#i])", "[1, 3]"),
     ("PHASE(-1)", "pi"),
     (

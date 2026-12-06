@@ -74,7 +74,7 @@ The parameters d and k serve as locals.
 | `ASSIGN(v, u)` | assign u to the variable that v holds: after `v := z`, `ASSIGN(v, 7)` sets z |
 | `DISPLAY(u)` | add u to the worksheet as a line of text |
 | `WRITE(u)` | show u on the message line while the program runs |
-| `LOAD("file")` | read a file of definitions, as Transfer Load Utility does |
+| `LOAD("file")` | read a file of definitions, as Transfer Load Utility does; false if there is no such file |
 
 ## Repeating over values
 

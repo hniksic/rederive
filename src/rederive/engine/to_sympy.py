@@ -2806,15 +2806,16 @@ def divided(left: sp.Basic, right: sp.Basic) -> sp.Basic:
     Dividing by a matrix means multiplying by its inverse, which only a square matrix
     has; another matrix keeps the quotient. Dividing by a flat vector is multiplying
     by its inverse `v/(v . v)` (see `power`), so `[0, 2]/[1, 0]` is the dot product 0,
-    which LaplaceTransforms' shift of a power of `t` relies on. A vector or set divided
-    by a scalar is divided element by element.
+    which LaplaceTransforms' shift of a power of `t` relies on, and a matrix divided by
+    a flat vector divides each row, as in Derive 6.10: `[[1, 2], [3, 4]]/[3, 4]` is
+    `[11/25, 1]`. A vector or set divided by a scalar is divided element by element.
     """
     if _symbolic_matrix(right):
         return _times(left, _matrix_power(right, sp.Integer(-1)))
     if isinstance(right, Vector):
         matrix = matrix_of(right)
         flat = right.args and not any(isinstance(e, Vector) for e in right.args)
-        if flat and not (isinstance(left, Vector) and is_matrix(left)):
+        if flat:
             return _times(left, power(right, sp.Integer(-1)))
         if matrix is None or not matrix.is_square:
             return Quotient(left, right)
@@ -3556,6 +3557,12 @@ def _ln(value: sp.Basic) -> sp.Basic:
     return sp.log(value)
 
 
+def _conjugate(value: sp.Basic, *ignored: sp.Basic) -> sp.Basic:
+    """`CONJ(z)`, the complex conjugate. Arguments after the first are ignored, as Derive
+    6.10 ignores them: `CONJ(2 + 3*#i, 0)` and `CONJ(2 + 3*#i, 1)` are `2 - 3*#i`."""
+    return sp.conjugate(value)
+
+
 #: Functions that map directly to a sympy function.
 _DIRECT: dict[str, Callable[..., sp.Basic]] = {
     "SQRT": sp.sqrt,
@@ -3569,7 +3576,7 @@ _DIRECT: dict[str, Callable[..., sp.Basic]] = {
     "PERM": sp.ff,
     "RE": sp.re,
     "IM": sp.im,
-    "CONJ": sp.conjugate,
+    "CONJ": _conjugate,
     "ERFC": sp.erfc,
     "ZETA": lambda *args: _zeta(*args),
     "SINH": sp.sinh,
@@ -3996,7 +4003,10 @@ class DegreesBase(sp.Function):
 
     Where the inverse in radians has a value free of inverse trigonometric functions
     (`ASIN(1/2)` is `pi/6`), the call is that value in degrees (30). Otherwise it
-    stands as this head, `ARCCOS(-SQRT(6)/3)`, and approximates to degrees.
+    stands as this head, `ARCCOS(-SQRT(6)/3)`, and approximates to degrees. With two
+    arguments, `ARCTAN(y, x)` and `ARCCOT(x, y)` are always the angle in radians in
+    degrees, as Derive 6.10 gives `ARCTAN(2, 1)` as `180*ATAN(1/3)/pi + 45`, which is
+    `180*ATAN(2)/pi`.
     """
 
     @classmethod
@@ -4010,7 +4020,7 @@ class DegreesBase(sp.Function):
             angle = cls.radians(*args)
         except Exception:
             return None
-        if angle.has(*_INVERSE_ANGLES):
+        if angle.has(*_INVERSE_ANGLES) and len(args) == 1:
             return None
         return 180 * angle / sp.pi
 
@@ -7260,8 +7270,8 @@ def _dimension(conv: Converter, args: list) -> sp.Basic:
 
 
 def _first(conv: Converter, args: list) -> sp.Basic:
-    """`FIRST(v)`: the first element of a sequence, or of a set in its order. The first
-    element of an empty vector is undefined, as `[] SUB 1` is."""
+    """`FIRST(v)`: the first element of a sequence, or of a set in its order. That of an
+    empty vector stands, as `[] SUB 1` does, as in Derive 6.10."""
     value = _one(args)
     if is_set(value):
         (value,) = conv.sets_simplified([value])
@@ -7269,7 +7279,7 @@ def _first(conv: Converter, args: list) -> sp.Basic:
         return value.args[0]
     if isinstance(value, Vector):
         if not value.size():
-            return sp.nan
+            raise ValueError("empty")
         return value.item(0)
     sequence = _as_sequence_of(value)
     if not sequence.items:
@@ -7373,7 +7383,7 @@ def _element_at(value: sp.Basic, index: sp.Basic) -> sp.Basic | None:
     if sequence is None:
         return None
     if sequence.kind == "vector":
-        return _picked(value, index, beyond=True)
+        return _picked(value, index)
     count = len(sequence.items)
     if isinstance(index, Vector):
         places = [place_of(each, count) for each in index.args]
@@ -7421,15 +7431,14 @@ def place_of(index: sp.Basic, count: int) -> int | None:
     return None
 
 
-def _picked(value: sp.Basic, index: sp.Basic, beyond: bool = False) -> sp.Basic | None:
+def _picked(value: sp.Basic, index: sp.Basic) -> sp.Basic | None:
     """`value SUB index` as Derive 6 indexes: an integer counts from the left, or from
     the right if negative, and a vector of indices selects one element for each, so a
     matrix of indices gives a matrix. None if `value` isn't a vector or an index isn't
     one of its positions.
 
-    With `beyond`, an element of the empty vector, at a single integer index other
-    than 0, is `?`, as Derive gives `[] SUB 1`. Beyond the end of any other vector the
-    access stands: Derive's Bezier programs multiply `p SUB (n + 1)` by 0 at `j = n`.
+    Beyond the end of a vector, the empty one included, the access stands, as in Derive
+    6.10: Derive's Bezier programs multiply `p SUB (n + 1)` by 0 at `j = n`.
     """
     if isinstance(index, Vector):
         picked = [_picked(value, each) for each in index.args]
@@ -7439,8 +7448,6 @@ def _picked(value: sp.Basic, index: sp.Basic, beyond: bool = False) -> sp.Basic 
     if not isinstance(value, Vector):
         return None
     place = place_of(index, value.size())
-    if beyond and not value.size() and isinstance(index, sp.Integer) and index != 0:
-        return sp.nan
     return None if place is None else value.item(place)
 
 
@@ -7466,14 +7473,19 @@ def _rows(value: sp.Basic, index: sp.Basic, columns: bool) -> sp.Basic | None:
 
 def _dot_product(left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
     """`u DOTPRODUCT v`, the sum of each element of `u` times the conjugate of `v`'s, for
-    two vectors of one length whose elements aren't vectors."""
+    two vectors of one length whose elements aren't vectors. With a matrix on either
+    side it is the matrix product `u . v` (see `dotted`), as in Derive 6.10:
+    `[[1, 2], [3, 4]] DOTPRODUCT [1, 1]` is `[3, 7]` and `[1, 1] DOTPRODUCT [[1, 2],
+    [3, 4]]` is `[4, 6]`. None where the shapes don't conform."""
     if not (isinstance(left, Vector) and isinstance(right, Vector)):
         return None
+    if any(
+        isinstance(element, Vector) for side in (left, right) for element in side.args
+    ):
+        return _vector_product(left, right)
     if len(left.args) != len(right.args):
         return None
     pairs = list(zip(left.args, right.args, strict=True))
-    if any(isinstance(element, Vector) for pair in pairs for element in pair):
-        return None
     return sp.Add(*(sp.expand(u * sp.conjugate(v)) for u, v in pairs))
 
 
@@ -7506,11 +7518,11 @@ def _deleted(conv: Converter, args: list) -> sp.Basic:
     A matrix's elements are its rows, so this deletes a row. VECTOR.MTH's `MINOR`
     relies on this: delete a row, transpose, delete a row again, transpose back.
 
-    `n` defaults to 1, as for the other element functions. An index past either end
-    designates no element, so nothing is deleted: the Josephus program of the newsletter
-    deletes element `DIM(v)` of a vector one shorter, and Derive's recorded `jo(41, 3)`
-    is 31, the survivor, only so. A zero, fractional or symbolic index leaves the call
-    standing.
+    `n` defaults to 1, as for the other element functions. An index 0 or past either
+    end designates no element, so nothing is deleted: the Josephus program of the
+    newsletter deletes element `DIM(v)` of a vector one shorter, and Derive's recorded
+    `jo(41, 3)` is 31, the survivor, only so. A fractional or symbolic index leaves the
+    call standing.
     """
     target, *rest = args
     if len(rest) > 1:
@@ -7522,7 +7534,7 @@ def _deleted(conv: Converter, args: list) -> sp.Basic:
     indices = tuple(
         each
         for each in indices
-        if not (isinstance(each, sp.Integer) and abs(int(each)) > count)
+        if not (isinstance(each, sp.Integer) and not 0 < abs(int(each)) <= count)
     )
     places = {place_of(each, count) for each in indices}
     if None in places:

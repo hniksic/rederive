@@ -935,7 +935,7 @@ MANIPULATION = [
     ("[[2, 3, 5], [7, 1, 4]] SUB 2 SUB 3", "4"),
     # The manual reads an index vector as a path, `SUB 2 SUB 3`. Derive 6 reads it as a
     # selection of rows, which this follows, so with no third row the access stands.
-    ("[[2, 3, 5], [7, 1, 4]] SUB [2, 3]", "ELEMENT([[2, 3, 5], [7, 1, 4]], [2, 3])"),
+    ("[[2, 3, 5], [7, 1, 4]] SUB [2, 3]", "[[2, 3, 5], [7, 1, 4]] SUB [2, 3]"),
     ("ELEMENT([a, b, c], 2)", "b"),
     ("ELEMENT([[2, 3, 5], [7, 1, 4]], 2, 3)", "4"),
     ("APPEND([a, b], [c, d], [e, f])", "[a, b, c, d, e, f]"),

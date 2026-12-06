@@ -1475,16 +1475,16 @@ class _Evaluator(Converter):
 
     def _load(self, argument: Node) -> sp.Basic:
         """`LOAD(s)`: true once the session has loaded the file the string `s` names,
-        and the call standing if it found none. The engine reads no files: a file the
-        session hasn't looked for yet ends the command (see `FileNeeded`). Anything but
-        a string leaves the call standing."""
+        and false if it found none, as in Derive 6.10. The engine reads no files: a file
+        the session hasn't looked for yet ends the command (see `FileNeeded`). Anything
+        but a string leaves the call standing."""
         value = _assigned_value(_value_of(self.convert(argument)))
         if not isinstance(value, StringLiteral):
             return self.opaque("LOAD", [value])
         found = self.context.loads.get(value.name)
         if found is None:
             raise FileNeeded(value.name)
-        return sp.true if found else self.opaque("LOAD", [value])
+        return sp.true if found else sp.false
 
     def _returned(self, operand: Node) -> sp.Basic:
         """`RETURN u`: the activation ends with the value of `u`."""
@@ -5485,14 +5485,15 @@ def _count(values: list) -> Any:
 
 
 def _first(values: list) -> Any:
-    """`FIRST(v)` of a native vector: `?` for an empty one, and a vector as the sympy
-    one, which shares nothing (see `NativeVector`)."""
+    """`FIRST(v)` of a nonempty native vector, a vector as the sympy one, which shares
+    nothing (see `NativeVector`). That of an empty one is left to the conversion,
+    where it stands."""
     if len(values) != 1 or type(values[0]) is not NativeVector:
         return None
     (vector,) = values
     items = vector.made.args if vector.items is None else vector.items
     if not items:
-        return sp.nan
+        return None
     first = native_of(items[0])
     return first.vector() if type(first) is NativeVector else first
 

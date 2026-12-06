@@ -1605,7 +1605,7 @@ async def test_load_loads_a_utility_file(util1):
     session = await run(
         ('LOAD("util1.mth")', "true"),
         ("SQ1(4)", "16"),
-        ('LOAD("no_such_file.mth")', 'LOAD("no_such_file.mth")'),
+        ('LOAD("no_such_file.mth")', "false"),
         "> ldr(f) := PROG(LOAD(f), SQ1(5))",
         ('ldr("util1.mth")', "25"),
         ("LOAD(3)", "LOAD(3)"),
@@ -1623,9 +1623,7 @@ async def test_load_in_a_program_loads_before_the_statements_after_it(util1):
 
 async def test_a_missing_file_is_named_on_the_message_line(util1):
     session = Session()
-    assert (await session.simplify('LOAD("C:\\nowhere\\nothing.mth")')).text == (
-        'LOAD("C:\\nowhere\\nothing.mth")'
-    )
+    assert (await session.simplify('LOAD("C:\\nowhere\\nothing.mth")')).text == "false"
     assert session.take_notice() == "nothing.mth could not be found"
 
 

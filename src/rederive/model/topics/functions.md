@@ -162,7 +162,7 @@ into an integer give ?: `"Rederive" SUB 3` is `"d"`, and `REVERSE(123)` is 321.
 | Function | Meaning |
 |---|---|
 | `IDENTITY_MATRIX(n)` | the n by n identity matrix |
-| `DOTPRODUCT` | `u DOTPRODUCT v`, or `u • v`: dot product with the elements of v conjugated |
+| `DOTPRODUCT` | `u DOTPRODUCT v`, or `u • v`: dot product with the elements of v conjugated; with a matrix, the matrix product |
 | `CROSS(u, v)`, `CROSSPRODUCT` | cross product of three-element vectors, also written `u CROSSPRODUCT v` |
 | `ROW`, `COL` | `m ROW i`, `m COL j`: row i, column j; for a vector of indices, the matrix of those rows or columns |
 | `DET(m)`, `TRACE(m)`, `RANK(m)` | determinant, trace, rank |

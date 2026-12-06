@@ -2559,10 +2559,10 @@ def test_a_recursive_calls_argument_is_evaluated_once():
 
 def test_a_derivative_in_an_element_not_yet_known_stands():
     # Taken in the unevaluated element it would be 0, the derivative of a constant.
-    assert simp("DIF(a*b, [a, b] SUB k)") == "DIF(a*b, ELEMENT([a, b], k))"
+    assert simp("DIF(a*b, [a, b] SUB k)") == "DIF(a*b, [a, b] SUB k)"
     assert simp("DIF(a*b, [a, b] SUB 2)") == "a"
     context = defining(G=("u, v", "DIF(u, v)"))
-    assert simp("G(a*b, [a, b] SUB k)", context) == "DIF(a*b, ELEMENT([a, b], k))"
+    assert simp("G(a*b, [a, b] SUB k)", context) == "DIF(a*b, [a, b] SUB k)"
 
 
 @pytest.mark.parametrize(
