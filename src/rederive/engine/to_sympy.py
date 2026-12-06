@@ -9523,6 +9523,47 @@ def _special(function: type[sp.Function], count: int) -> Handler:
     return handler
 
 
+_elliptic_f = _special(sp.elliptic_f, 2)
+
+
+def _elliptic_f_at_one(conv: Converter, args: list) -> sp.Basic:
+    """`ELLIPTIC_F(φ, m)`, in closed form at `m = 1` for a number `φ` between `-π/2` and
+    `π/2`: the integrand is then `SEC(t)`, whose integral is `LN(SEC(φ) + TAN(φ))`. The
+    integral diverges at `±π/2` and beyond, and for a symbolic `φ` the bound is not
+    known, so there the call stands. SymPy (1.14 and 1.15) leaves `elliptic_f(φ, 1)`
+    unevaluated."""
+    if len(args) == 2:
+        angle, parameter = (_point(each) for each in args)
+        if (
+            parameter == 1
+            and angle.is_number
+            and angle.is_real
+            and proved_sign(sp.pi / 2 - angle) == 1
+            and proved_sign(sp.pi / 2 + angle) == 1
+        ):
+            return sp.log(sp.sec(angle) + sp.tan(angle))
+    return _elliptic_f(conv, args)
+
+
+_elliptic_e = _special(sp.elliptic_e, 2)
+
+
+def _elliptic_e_at_one(conv: Converter, args: list) -> sp.Basic:
+    """`ELLIPTIC_E(φ, m)`, in closed form at `m = 1` for a real `φ`. The integrand is then
+    `|COS(t)|`, whose integral over the period centered on `n*π` is 2, so with `n` the
+    integer nearest to `φ/π`, halves rounded up, the value is `2*n + SIN(φ - n*π)`. That
+    holds where `COS(φ)` is zero too, unlike Derive's `2*n + SIN(φ)*SIGN(COS(φ))`, which
+    is off by 1 there. For a complex `φ` the integrand is no absolute value, and the call
+    stands. SymPy (1.14 and 1.15) evaluates `elliptic_e(φ, 1)` only at multiples of
+    `π/2`."""
+    if len(args) == 2:
+        angle, parameter = (_point(each) for each in args)
+        if parameter == 1 and angle.is_real:
+            nearest = sp.floor(angle / sp.pi + sp.S.Half)
+            return 2 * nearest + sp.sin(angle - nearest * sp.pi)
+    return _elliptic_e(conv, args)
+
+
 def _rectangular(value: sp.Basic) -> sp.ImmutableMatrix:
     """`value` as a matrix of expressions, refused if it is none."""
     matrix = matrix_of(value)
@@ -9649,8 +9690,8 @@ _COMPUTED: dict[str, Handler] = {
     "JACOBI_P": _polynomial(sp.jacobi_poly, parameters=2),
     "BESSEL_I": _special(sp.besseli, 2),
     "BESSEL_K": _special(sp.besselk, 2),
-    "ELLIPTIC_F": _special(sp.elliptic_f, 2),
-    "ELLIPTIC_E": _special(sp.elliptic_e, 2),
+    "ELLIPTIC_F": _elliptic_f_at_one,
+    "ELLIPTIC_E": _elliptic_e_at_one,
     "EN": _special(sp.expint, 2),
     "FRESNEL_SIN": _special(sp.fresnels, 1),
     "FRESNEL_COS": _special(sp.fresnelc, 1),
