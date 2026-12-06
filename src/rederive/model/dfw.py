@@ -49,10 +49,12 @@ from __future__ import annotations
 import errno
 import re
 import struct
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar
 
+from rederive.model import prose
 from rederive.syntax.names import SETTINGS
 from rederive.syntax.source import unescaped
 
@@ -243,9 +245,9 @@ class Expression:
 
 @dataclass(frozen=True)
 class Text:
-    """A text object, as its paragraphs of plain text."""
+    """A text object, as its styled paragraphs."""
 
-    paragraphs: tuple[str, ...]
+    prose: prose.Prose
 
 
 @dataclass(frozen=True)
@@ -461,13 +463,15 @@ class _Archive:
         self.dword()
         return Expression(number, annotation, self.text(self.string()))
 
-    def _text(self) -> Text:
+    def _text(self) -> Text | None:
+        """A text object, or None for one that holds no text."""
         self.rectangle()
         self.byte()
         stored = self.string()
         if isinstance(stored, bytes):
             stored = stored.decode("cp1252", "replace")
-        return Text(rtf_paragraphs(stored))
+        found = rtf_prose(stored)
+        return None if found is None else Text(found)
 
     def _embedded(self) -> None:
         self.rectangle()
@@ -574,19 +578,21 @@ _RTF_TOKEN = re.compile(
 #: Groups whose content is not text.
 _RTF_HIDDEN = frozenset(
     """
-    fonttbl colortbl stylesheet info pict object header footer headerl headerr
-    footerl footerr listtable listoverridetable rsidtbl generator xmlnstbl themedata
-    latentstyles datastore filetbl revtbl
+    stylesheet info pict object header footer headerl headerr footerl footerr
+    listtable listoverridetable rsidtbl generator xmlnstbl themedata latentstyles
+    datastore filetbl revtbl
     """.split()
 )
 
-#: Control words that stand for characters.
+#: Control words that end a paragraph.
+_RTF_PARAGRAPH = frozenset("par sect page row".split())
+
+#: Control words that stand for characters: a tab, and a line break within the
+#: paragraph.
 _RTF_CHARACTERS = {
-    "par": "\n",
     "line": "\n",
-    "sect": "\n",
-    "page": "\n",
-    "tab": " ",
+    "tab": "\t",
+    "cell": "\t",
     "emdash": "\u2014",
     "endash": "\u2013",
     "bullet": "\u2022",
@@ -597,83 +603,453 @@ _RTF_CHARACTERS = {
 }
 
 #: Control symbols that stand for characters; others, such as the optional hyphen `\-`,
-#: stand for none. A backslash before a line break is a paragraph mark.
-_RTF_SYMBOLS = {
-    "\\": "\\",
-    "{": "{",
-    "}": "}",
-    "~": " ",
-    "_": "-",
-    "\n": "\n",
-    "\r": "\n",
+#: stand for none. A backslash before a line break is a paragraph mark, handled apart.
+_RTF_SYMBOLS = {"\\": "\\", "{": "{", "}": "}", "~": " ", "_": "-"}
+
+#: The control words that underline.
+_RTF_UNDERLINES = frozenset(
+    "ul uld uldash uldashd uldashdd uldb ulhwave ulldash ulth ulthd ulthdash "
+    "ulthdashd ulthdashdd ulthldash ululdbwave ulw ulwave".split()
+)
+
+#: The code page of each font character set; the others use the document's.
+_RTF_CHARSETS = {
+    128: "cp932",
+    129: "cp949",
+    134: "cp936",
+    136: "cp950",
+    161: "cp1253",
+    162: "cp1254",
+    163: "cp1258",
+    177: "cp1255",
+    178: "cp1256",
+    186: "cp1257",
+    204: "cp1251",
+    222: "cp874",
+    238: "cp1250",
+    255: "cp437",
 }
 
+#: The Symbol font's characters, where they differ from ASCII and code page 1252: Greek
+#: for Latin letters, and mathematical signs above.
+_SYMBOL_FONT = dict(
+    zip(
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+        "ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖαβχδεφγηιϕκλμνοπθρστυϖωξψζ",
+        strict=True,
+    )
+) | {
+    0x22: "∀",
+    0x24: "∃",
+    0x27: "∋",
+    0x2A: "∗",
+    0x2D: "−",
+    0x40: "≅",
+    0x5E: "⊥",
+    0xA1: "ϒ",
+    0xA2: "′",
+    0xA3: "≤",
+    0xA5: "∞",
+    0xA6: "ƒ",
+    0xAB: "↔",
+    0xAC: "←",
+    0xAD: "↑",
+    0xAE: "→",
+    0xAF: "↓",
+    0xB0: "°",
+    0xB1: "±",
+    0xB2: "″",
+    0xB3: "≥",
+    0xB4: "×",
+    0xB5: "∝",
+    0xB6: "∂",
+    0xB7: "•",
+    0xB8: "÷",
+    0xB9: "≠",
+    0xBA: "≡",
+    0xBB: "≈",
+    0xBC: "…",
+    0xC5: "⊕",
+    0xC6: "∅",
+    0xC7: "∩",
+    0xC8: "∪",
+    0xC9: "⊃",
+    0xCA: "⊇",
+    0xCB: "⊄",
+    0xCC: "⊂",
+    0xCD: "⊆",
+    0xCE: "∈",
+    0xCF: "∉",
+    0xD0: "∠",
+    0xD1: "∇",
+    0xD5: "∏",
+    0xD6: "√",
+    0xD7: "⋅",
+    0xD8: "¬",
+    0xD9: "∧",
+    0xDA: "∨",
+    0xDB: "⇔",
+    0xDC: "⇐",
+    0xDD: "⇑",
+    0xDE: "⇒",
+    0xDF: "⇓",
+    0xE5: "∑",
+    0xF2: "∫",
+}
 
-def rtf_paragraphs(document: str) -> tuple[str, ...]:
-    """The text of an RTF document as its non-empty paragraphs, each on one line.
+#: Derive's own characters for its constants and functions, which version 5's font and
+#: version 6 write in the Private Use Area, as prose shows them; the control characters
+#: and those that take no room, which prose drops, as a row of text has no use for them;
+#: and DEL, which prose shows as the glyph code page 437 has for it, rather than as the
+#: start of the escape a math file reads it as.
+_PROSE_GLYPHS = str.maketrans(
+    {
+        **{chr(code): None for code in range(0x20) if chr(code) not in "\t\n"},
+        "\x7f": "⌂",
+        "\u00ad": None,
+        "\u200b": None,
+        "\u200c": None,
+        "\u200d": None,
+        "\ufeff": None,
+        "\ue7c0": "e",
+        "\ue7c1": "i",
+        "\ue7c2": "π",
+        "\ue7c3": "γ",
+        "\ue7c4": "Γ",
+        "\ue7c5": "ζ",
+    }
+)
+
+#: Twips in a tab stop, Derive's half inch, unless the document says otherwise.
+_TAB_STOP = 720
+
+
+@dataclass(frozen=True)
+class _Characters:
+    """The character formatting in effect: font, size in half points, color index."""
+
+    bold: bool = False
+    italic: bool = False
+    underline: bool = False
+    script: prose.Script = prose.Script.NONE
+    color: int = 0
+    size: int = 24
+    font: int = 0
+
+
+@dataclass(frozen=True)
+class _Group:
+    """What an RTF group holds: its formatting, where its text goes and how many
+    fallback characters follow a `\\uN`. `destination` is `text`, `hidden`, `fonttbl`,
+    `colortbl` or `pntext`, the numbering a list item shows."""
+
+    characters: _Characters
+    destination: str = "text"
+    fallback: int = 1
+
+
+class _RtfReader:
+    """The state of reading one RTF document; see `rtf_prose`."""
+
+    def __init__(self) -> None:
+        self.codepage = "cp1252"
+        self.default_font = 0
+        #: How each font decodes a byte: its code page, or a table of its own.
+        self.fonts: dict[int, str | dict[int, str]] = {}
+        self.colors: list[str | None] = []
+        self.tab_stop = _TAB_STOP
+        #: The font table entry being read: its number, character set and name.
+        self.entry: list = [0, 0, ""]
+        self.color: dict[str, int] = {}
+        #: The paragraph being read: its formatting, its runs and its numbering.
+        self.align = prose.Align.LEFT
+        self.left = 0
+        self.first = 0
+        self.bullet = False
+        self.runs: list[tuple[str, _Characters]] = []
+        self.numbering: list[str] = []
+        #: The bytes given as `\\'hh` not yet decoded, and the group they were in.
+        self.pending = bytearray()
+        self.pending_group: _Group | None = None
+        self.paragraphs: list[
+            tuple[list[tuple[str, _Characters]], prose.Align, int, int, bool, str]
+        ] = []
+
+    def read(self, document: str) -> prose.Prose | None:
+        groups = [_Group(_Characters())]
+        skipping = 0
+        at_group_start = False
+        for token in _RTF_TOKEN.finditer(document):
+            word, argument, hexadecimal, symbol, brace, plain = token.groups()
+            group = groups[-1]
+            if hexadecimal is None:
+                self._flush()
+            if brace == "{":
+                groups.append(group)
+                at_group_start = True
+                continue
+            if brace == "}":
+                if len(groups) > 1:
+                    groups.pop()
+                at_group_start = False
+                continue
+            starting, at_group_start = at_group_start, False
+            if symbol == "*" and starting:
+                groups[-1] = replace(group, destination="hidden")
+                continue
+            if word is not None:
+                number = None if argument is None else int(argument)
+                if word == "pnlvlblt":
+                    self.bullet = True
+                elif word in ("fonttbl", "colortbl", "pntext"):
+                    groups[-1] = replace(group, destination=word)
+                elif word in _RTF_HIDDEN:
+                    groups[-1] = replace(group, destination="hidden")
+                elif group.destination == "fonttbl":
+                    self._font_entry(word, number)
+                elif group.destination == "colortbl":
+                    if word in ("red", "green", "blue") and number is not None:
+                        self.color[word] = number
+                elif group.destination != "hidden":
+                    if word == "uc" and number is not None:
+                        groups[-1] = replace(group, fallback=max(0, number))
+                    elif word == "u" and number is not None:
+                        self._text(chr(number % 0x10000), group)
+                        skipping = group.fallback
+                    elif word in _RTF_CHARACTERS:
+                        self._text(_RTF_CHARACTERS[word], group)
+                        skipping = 0
+                    elif word in _RTF_PARAGRAPH:
+                        self._paragraph()
+                        skipping = 0
+                    else:
+                        characters = self._formatted(word, number, group.characters)
+                        groups[-1] = replace(group, characters=characters)
+                continue
+            if group.destination == "hidden":
+                continue
+            if hexadecimal is not None:
+                if skipping:
+                    skipping -= 1
+                    continue
+                if self.pending_group != group:
+                    self._flush()
+                self.pending.append(int(hexadecimal, 16))
+                self.pending_group = group
+            elif symbol is not None:
+                if symbol in "\r\n":
+                    self._paragraph()
+                elif group.destination in ("text", "pntext"):
+                    self._text(_RTF_SYMBOLS.get(symbol, ""), group)
+            elif plain is not None:
+                if group.destination == "fonttbl":
+                    self._font_name(plain)
+                elif group.destination == "colortbl":
+                    for _ in range(plain.count(";")):
+                        self._color()
+                else:
+                    if skipping:
+                        dropped = min(skipping, len(plain))
+                        plain = plain[dropped:]
+                        skipping -= dropped
+                    table = self.fonts.get(group.characters.font)
+                    if isinstance(table, dict):
+                        plain = "".join(table.get(ord(each), each) for each in plain)
+                    self._text(plain, group)
+        self._flush()
+        if self.runs:
+            self._paragraph()
+        return self._prose()
+
+    def _font_entry(self, word: str, number: int | None) -> None:
+        if word == "f" and number is not None:
+            self.entry = [number, 0, ""]
+        elif word == "fcharset" and number is not None:
+            self.entry[1] = number
+
+    def _font_name(self, text: str) -> None:
+        """Take the text of a font table entry: its name, ended by a semicolon."""
+        name, ended, _ = text.partition(";")
+        self.entry[2] += name
+        if not ended:
+            return
+        number, charset, written = self.entry
+        written = written.strip()
+        if written == "Symbol":
+            self.fonts[number] = _SYMBOL_FONT
+        elif written.startswith("DfW5"):
+            self.fonts[number] = DERIVE_CHARACTERS
+        else:
+            self.fonts[number] = _RTF_CHARSETS.get(charset, "")
+        self.entry = [number, 0, ""]
+
+    def _color(self) -> None:
+        """Take a color table entry, ended by a semicolon: black and the default, which
+        has no components, are no color."""
+        red, green, blue = (self.color.get(name, 0) for name in ("red", "green", "blue"))
+        self.colors.append(
+            f"#{red:02x}{green:02x}{blue:02x}" if red or green or blue else None
+        )
+        self.color = {}
+
+    def _formatted(
+        self, word: str, number: int | None, characters: _Characters
+    ) -> _Characters:
+        """`characters` as control `word` leaves them, after doing what else it does."""
+        on = number is None or number != 0
+        match word:
+            case "ansicpg" if number is not None:
+                self.codepage = _codepage(number, self.codepage)
+            case "deff" if number is not None:
+                self.default_font = number
+                return replace(characters, font=number)
+            case "deftab" if number:
+                self.tab_stop = number
+            case "pard":
+                self.align, self.left, self.first = prose.Align.LEFT, 0, 0
+                self.bullet = False
+            case "ql" | "qj":
+                self.align = prose.Align.LEFT
+            case "qc":
+                self.align = prose.Align.CENTER
+            case "qr":
+                self.align = prose.Align.RIGHT
+            case "li" if number is not None:
+                self.left = number
+            case "fi" if number is not None:
+                self.first = number
+            case "plain":
+                return _Characters(font=self.default_font)
+            case "b":
+                return replace(characters, bold=on)
+            case "i":
+                return replace(characters, italic=on)
+            case "ulnone":
+                return replace(characters, underline=False)
+            case _ if word in _RTF_UNDERLINES:
+                return replace(characters, underline=on)
+            case "super":
+                return replace(characters, script=prose.Script.SUPER)
+            case "sub":
+                return replace(characters, script=prose.Script.SUB)
+            case "nosupersub":
+                return replace(characters, script=prose.Script.NONE)
+            case "up" | "dn":
+                raised = prose.Script.SUPER if word == "up" else prose.Script.SUB
+                return replace(characters, script=raised if on else prose.Script.NONE)
+            case "cf" if number is not None:
+                return replace(characters, color=number)
+            case "fs" if number is not None:
+                return replace(characters, size=number)
+            case "f" if number is not None:
+                return replace(characters, font=number)
+        return characters
+
+    def _flush(self) -> None:
+        """Take the bytes given as `\\'hh` so far, as the characters they stand for in
+        their group's font. They are decoded together, as a character of a font for
+        Chinese, Japanese or Korean takes two."""
+        if not self.pending or self.pending_group is None:
+            return
+        group = self.pending_group
+        how = self.fonts.get(group.characters.font) or self.codepage
+        if isinstance(how, dict):
+            text = "".join(
+                how.get(code) or bytes([code]).decode(self.codepage, "replace")
+                for code in self.pending
+            )
+        else:
+            text = bytes(self.pending).decode(how, "replace")
+        self.pending = bytearray()
+        self._text(text, group)
+
+    def _text(self, text: str, group: _Group) -> None:
+        if not text:
+            return
+        if group.destination == "pntext":
+            self.numbering.append(text)
+        elif group.destination == "text":
+            self.runs.append((text, group.characters))
+
+    def _paragraph(self) -> None:
+        """End the paragraph being read."""
+        self.paragraphs.append(
+            (
+                self.runs,
+                self.align,
+                self.left,
+                self.first,
+                self.bullet,
+                "".join(self.numbering),
+            )
+        )
+        self.runs = []
+        self.numbering = []
+
+    def _prose(self) -> prose.Prose | None:
+        """The paragraphs read, styled: a size is only larger than the body's, the size
+        most of the text has."""
+        sizes: Counter[int] = Counter()
+        for runs, *_ in self.paragraphs:
+            for text, characters in runs:
+                sizes[characters.size] += len(text.strip())
+        body = sizes.most_common(1)[0][0] if sizes else 24
+        paragraphs = []
+        for runs, align, left, first, bullet, numbering in self.paragraphs:
+            styled = [prose.Run(numbering)] if numbering and not bullet else []
+            styled.extend(
+                prose.Run(text.translate(_PROSE_GLYPHS), self._style(characters, body))
+                for text, characters in runs
+            )
+            while styled and not styled[-1].text.rstrip(" "):
+                styled.pop()
+            if styled:
+                styled[-1] = prose.Run(styled[-1].text.rstrip(" "), styled[-1].style)
+            # The first line starts at the stop at or before where it starts, so that the
+            # number or bullet hanging in front of the text stays in front of it.
+            indent = _stops(left, self.tab_stop)
+            start = min(indent, max(0, (left + first) // self.tab_stop))
+            paragraphs.append(
+                prose.Paragraph(
+                    prose.joined(styled), align, indent, indent - start, bullet
+                )
+            )
+        return prose.trimmed(paragraphs)
+
+    def _style(self, characters: _Characters, body: int) -> prose.Style:
+        color = (
+            self.colors[characters.color]
+            if 0 <= characters.color < len(self.colors)
+            else None
+        )
+        return prose.Style(
+            bold=characters.bold,
+            italic=characters.italic,
+            underline=characters.underline,
+            script=characters.script,
+            color=color,
+            larger=characters.size > body,
+        )
+
+
+def _stops(twips: int, stop: int) -> int:
+    """`twips` in tab stops of `stop` twips, to the nearest, a half rounding up, and no
+    fewer than none."""
+    return max(0, (2 * twips + stop) // (2 * stop))
+
+
+def rtf_prose(document: str) -> prose.Prose | None:
+    """The text of an RTF document as styled paragraphs, or None if it has no text.
 
     This is as much of RTF as a word processor's text needs: groups that hold no text
-    (the font table, pictures) are left out, `\\'hh` is a byte in the document's code
-    page, and `\\uN` is a character followed by `\\ucN` fallback characters to skip.
-    Formatting is dropped.
+    (the font table, pictures) are left out, `\\'hh` is a byte in the code page of the
+    font's character set (the Symbol font and Derive 5's own have their own codes), and
+    `\\uN` is a character followed by `\\ucN` fallback characters to skip. Of the
+    formatting, what `prose.Style` and `prose.Paragraph` hold is kept, the sizes only as
+    larger than the body text; a bullet item's bullet is a property of its paragraph,
+    and another item's numbering is text. Empty paragraphs at either end are dropped.
     """
-    codepage = "cp1252"
-    output: list[str] = []
-    #: For each open group: whether it is hidden, and the fallback count in it.
-    groups: list[tuple[bool, int]] = [(False, 1)]
-    hidden, fallback = groups[-1]
-    skipping = 0
-    at_group_start = False
-    for token in _RTF_TOKEN.finditer(document):
-        word, argument, hexadecimal, symbol, brace, plain = token.groups()
-        if brace == "{":
-            groups.append((hidden, fallback))
-            at_group_start = True
-            continue
-        if brace == "}":
-            if len(groups) > 1:
-                groups.pop()
-            hidden, fallback = groups[-1]
-            at_group_start = False
-            continue
-        starting, at_group_start = at_group_start, False
-        if word is not None or symbol == "*":
-            if starting and (symbol == "*" or word in _RTF_HIDDEN):
-                hidden = True
-                groups[-1] = (hidden, fallback)
-                continue
-            if word in _RTF_HIDDEN:
-                hidden = True
-                groups[-1] = (hidden, fallback)
-            elif word == "ansicpg" and argument is not None:
-                codepage = _codepage(int(argument), codepage)
-            elif word == "uc" and argument is not None:
-                fallback = max(0, int(argument))
-                groups[-1] = (hidden, fallback)
-            elif word == "u" and argument is not None and not hidden:
-                output.append(chr(int(argument) % 0x10000))
-                skipping = fallback
-            elif word in _RTF_CHARACTERS and not hidden:
-                output.append(_RTF_CHARACTERS[word])
-                skipping = 0
-            continue
-        if hidden:
-            continue
-        if hexadecimal is not None:
-            if skipping:
-                skipping -= 1
-            else:
-                output.append(bytes([int(hexadecimal, 16)]).decode(codepage, "replace"))
-        elif symbol is not None:
-            output.append(_RTF_SYMBOLS.get(symbol, ""))
-        elif plain is not None:
-            if skipping:
-                dropped = min(skipping, len(plain))
-                plain = plain[dropped:]
-                skipping -= dropped
-            output.append(plain)
-    lines = "".join(output).split("\n")
-    return tuple(" ".join(line.split()) for line in lines if line.strip())
+    return _RtfReader().read(document)
 
 
 def _codepage(number: int, current: str) -> str:

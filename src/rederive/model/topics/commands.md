@@ -49,9 +49,9 @@ The same can be typed: `x :epsilon Real (0, inf)` declares x positive.
 | Command | What it does |
 |---|---|
 | Jump | move the highlight to a numbered expression |
-| Remove | take a block of expressions out of the worksheet |
-| Unremove | put back the last block Remove took out, asking where |
-| moVe | move a block of expressions elsewhere in the worksheet |
+| Remove | take a block of expressions out of the worksheet, or the highlighted text |
+| Unremove | put back the last block Remove took out, asking where, or before the highlighted text |
+| moVe | move a block of expressions elsewhere in the worksheet, or the highlighted text |
 | Manage Renumber | number the expressions again from one |
 | Manage Annotate | attach a note to an expression, shown on the status line |
 | Help | this help |

@@ -11,8 +11,8 @@ from dfwsheet import MODERN, OLD, Sheet
 from screen import entries, message
 
 from rederive.__main__ import Usage, named, read
-from rederive.model import dfw, worksheet
-from rederive.model.session import Session
+from rederive.model import dfw, prose, worksheet
+from rederive.model.session import Entry, Note, Session
 from rederive.syntax import (
     InputMode,
     ParseState,
@@ -56,11 +56,28 @@ def file(tmp_path):
 
 
 def texts(session):
-    return [entry.text for entry in session.entries]
+    """Each entry's text: an expression's, or prose's paragraphs in a tuple, as a math
+    file writes them."""
+    return [
+        tuple(prose.markup(each) for each in entry.prose.paragraphs)
+        if isinstance(entry, Note)
+        else entry.text
+        for entry in session.entries
+    ]
+
+
+def labels(session):
+    """Each expression's label, and None for prose."""
+    return [
+        entry.number if isinstance(entry, Entry) else None for entry in session.entries
+    ]
 
 
 def annotations(session):
-    return [entry.annotation for entry in session.entries]
+    return [
+        entry.annotation if isinstance(entry, Entry) else None
+        for entry in session.entries
+    ]
 
 
 RTF = (
@@ -90,25 +107,35 @@ def test_a_localized_or_one_line_simplification_counts_as_typed(session, file):
     assert texts(session) == ["a", "2 + 3 = 5", "b"]
 
 
-def test_text_becomes_a_string_per_paragraph(session, file):
+def test_text_becomes_one_entry_without_a_number(session, file):
     Sheet().text(RTF).expression("x").write(file)
     session.load(file)
-    assert texts(session) == ['"First paragraph."', '"Second, with ä and α."', "x"]
+    assert texts(session) == [("First <b>paragraph</b>.", "Second, with ä and α."), "x"]
+    assert labels(session) == [None, 1]
 
 
-def test_a_quote_in_text_does_not_end_the_string(session, file):
+def test_a_quote_in_text_is_kept(session, file):
     Sheet().text(r'{\rtf1 He said "yes".\par}').write(file)
     session.load(file)
-    assert texts(session) == ["\"He said 'yes'.\""]
+    assert session.entries[0].prose.text == 'He said "yes".'
 
 
-def test_an_annotation_label_follows_the_expression_past_the_text(session, file):
-    """Text takes numbers here, so `#1` in the file is entry 2 once loaded."""
+def test_an_expression_keeps_its_number_and_annotation_past_the_text(session, file):
+    """Text takes no number, in Derive as here, so `#1` names the same expression in
+    the worksheet and once it is loaded."""
     sheet = Sheet().text(r"{\rtf1 Title\par}").expression("x^2")
+    sheet.text(r"{\rtf1 Then\par}").text(r"{\rtf1 More\par}")
     sheet.expression("2*x", "Dif(#1,x)").write(file)
     session.load(file)
-    assert texts(session) == ['"Title"', "x^2", "2*x"]
-    assert annotations(session)[2] == "Dif(#2,x)"
+    assert texts(session) == [("Title",), "x^2", ("Then",), ("More",), "2*x"]
+    assert labels(session) == [None, 1, None, None, 2]
+    assert annotations(session)[4] == "Dif(#1,x)"
+
+
+def test_a_text_object_without_text_is_left_out(session, file):
+    Sheet().text(r"{\rtf1\par\par}").expression("x").write(file)
+    session.load(file)
+    assert texts(session) == ["x"]
 
 
 def test_merging_numbers_the_worksheet_after_what_is_there(session, file):
@@ -129,13 +156,13 @@ def test_a_utf16_annotation_and_expression_are_read(session, file):
 def test_utf16_text_is_read(session, file):
     Sheet().text(RTF, wide=True).write(file)
     session.load(file)
-    assert texts(session)[1] == '"Second, with ä and α."'
+    assert texts(session)[0][1] == "Second, with ä and α."
 
 
 def test_a_rule_is_text_too(session, file):
     Sheet().text(r"{\rtf1 Ruled\par}", kind="CRuleObj").write(file)
     session.load(file)
-    assert texts(session) == ['"Ruled"']
+    assert texts(session) == [("Ruled",)]
 
 
 def test_derive_6_characters_in_an_expression_are_read(session, file):
@@ -196,7 +223,7 @@ def test_plots_and_embedded_objects_are_left_out_and_counted(session, file):
     sheet = Sheet().expression("a").plot().embedded().expression("b")
     sheet.text(r"{\rtf1 After\par}").plot().expression("c").write(file)
     assert str(session.load(file)) == "2 plots and 1 embedded object not loaded"
-    assert texts(session) == ["a", "b", '"After"', "c"]
+    assert texts(session) == ["a", "b", ("After",), "c"]
 
 
 def test_the_worksheet_is_saved_as_a_math_file(session, file):
@@ -498,13 +525,120 @@ async def test_transfer_load_reports_a_damaged_worksheet(file, monkeypatch):
 # -- pieces ----------------------------------------------------------------
 
 
-def test_rtf_keeps_the_text_and_drops_the_rest():
-    assert dfw.rtf_paragraphs(RTF) == ("First paragraph.", "Second, with ä and α.")
+def paragraphs(document):
+    """The paragraphs of an RTF document, in the HTML subset of a math file."""
+    found = dfw.rtf_prose(document)
+    return None if found is None else [prose.markup(each) for each in found.paragraphs]
+
+
+def rtf(body, head=""):
+    """An RTF document with a font table and a color table of red and black."""
+    return (
+        r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fswiss Arial;}"
+        r"{\f1\fnil\fcharset2 Symbol;}{\f2\fmodern\fcharset161 Derive Unicode;}"
+        r"{\f3\fmodern\fcharset2 DfW5 Printer;}}"
+        r"{\colortbl ;\red255\green0\blue0;\red0\green0\blue0;}"
+        rf"{head}\viewkind4\uc1\pard\f0\fs24 {body}}}"
+    )
+
+
+def test_rtf_keeps_the_text_and_its_styles():
+    assert paragraphs(RTF) == ["First <b>paragraph</b>.", "Second, with ä and α."]
 
 
 def test_rtf_skips_hidden_groups_and_reads_escaped_symbols():
     document = r"{\rtf1{\*\generator Msftedit;}a\{b\}\\c\~d\-e\par\par{\pict 0101}f}"
-    assert dfw.rtf_paragraphs(document) == (r"a{b}\c de", "f")
+    assert paragraphs(document) == [r"a{b}\c de", "", "f"]
+
+
+def test_rtf_styles_bold_italic_underline_and_scripts():
+    body = r"\b B\b0  \i I\i0  \ul U\ulnone  x\super 2\nosupersub  a\dn10 k\up0 .\par"
+    assert paragraphs(rtf(body)) == [
+        "<b>B</b> <i>I</i> <u>U</u> x<sup>2</sup> a<sub>k</sub>."
+    ]
+
+
+def test_rtf_colors_text_but_not_black():
+    body = r"\cf1 red \cf2 black \cf0 default\par"
+    assert paragraphs(rtf(body)) == ["<font color=#ff0000>red </font>black default"]
+
+
+def test_rtf_marks_text_larger_than_the_body():
+    """The body is the size most of the text has; a heading is larger than it."""
+    body = r"\fs28\b Heading\b0\par\fs20 The text of the body.\par\fs16 Small.\par"
+    assert paragraphs(rtf(body)) == [
+        "<b><font size=+1>Heading</font></b>",
+        "The text of the body.",
+        "Small.",
+    ]
+
+
+def test_rtf_keeps_tabs_line_breaks_and_blank_lines_between_paragraphs():
+    body = r"\par\par a\tab b\line c  \par\par\par d\par\par"
+    assert paragraphs(rtf(body)) == ["a&Tab;b<br>c", "", "", "d"]
+
+
+def test_rtf_aligns_and_indents_paragraphs():
+    body = (
+        r"\qc Centered\par\pard\qr Right\par"
+        r"\pard\fi-360\li1440\tx1440 o\tab Item\par\pard\li720 Indented\par\pard Left\par"
+    )
+    assert paragraphs(rtf(body)) == [
+        "<p align=center>Centered",
+        "<p align=right>Right",
+        "<p indent=2 hang=1>o&Tab;Item",
+        "<p indent=1>Indented",
+        "Left",
+    ]
+
+
+def test_rtf_measures_indents_in_the_document_s_tab_stops():
+    assert paragraphs(rtf(r"\li1440 Text\par", head=r"\deftab1440")) == [
+        "<p indent=1>Text"
+    ]
+
+
+def test_rtf_bullets_are_items_and_other_numbering_is_text():
+    bullet = r"{\pntext\f1\'B7\tab}{\*\pn\pnlvlblt\pnf1\pnindent0{\pntxtb\'B7}}"
+    number = r"{\pntext\f0 1.\tab}{\*\pn\pnlvlbody\pnf0\pnindent0\pnstart1\pndec}"
+    body = (
+        rf"\pard{bullet}\fi-720\li720 One\par{bullet}Two\par"
+        rf"\pard{number}\fi-720\li720 First\par\pard After\par"
+    )
+    assert paragraphs(rtf(body)) == [
+        "<p indent=1 hang=1><li>One",
+        "<p indent=1 hang=1><li>Two",
+        "<p indent=1 hang=1>1.&Tab;First",
+        "After",
+    ]
+
+
+def test_rtf_reads_bytes_in_the_code_page_of_the_font():
+    """Greek in a Greek font, Symbol's Greek and signs, and Derive 5's own font, whose
+    pi is Derive's constant."""
+    body = r"\f2\'e8\f0  \f1 a\'a3\f0  \f3\'b9\'8b\f0  \'e4\par"
+    assert paragraphs(rtf(body)) == ["θ α≤ π√ ä"]
+
+
+def test_rtf_reads_a_double_byte_character_whole():
+    head = r"{\fonttbl{\f0 Arial;}{\f1\fcharset128 Derive Unicode;}}"
+    document = r"{\rtf1\ansi\deff0" + head + r"r\f1\'81\'8d\f0  = f(r)\par}"
+    assert paragraphs(document) == ["r″ = f(r)"]
+
+
+def test_rtf_skips_the_fallback_of_a_unicode_character():
+    assert paragraphs(rtf(r"\u8804?\uc2\u8805\'3e=\par")) == ["≤≥"]
+
+
+def test_rtf_drops_control_characters_and_shows_del_as_a_glyph():
+    """Derive 6's help text quotes its own escape, DEL and four hex digits, which a
+    math file would read back as the character it stands for."""
+    assert paragraphs(rtf(r"a\'01b \'7f2211\par")) == ["ab ⌂2211"]
+
+
+def test_rtf_without_text_is_none():
+    assert dfw.rtf_prose(rtf(r"\par  \par\tab")) is None
+    assert dfw.rtf_prose(r"{\rtf1}") is None
 
 
 @pytest.mark.parametrize(

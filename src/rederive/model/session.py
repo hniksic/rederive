@@ -60,6 +60,7 @@ from typing import Any, Protocol
 
 from rederive import platform
 from rederive.display import DisplayOptions, Layout, Region, render
+from rederive.display.prose import MARGIN, ProseLayout, lay_out
 
 # Only the client half of the engine is imported, under the name `engine`, so that an
 # accidental `engine.simplify` fails to resolve. The one place that needs the computing
@@ -68,6 +69,7 @@ from rederive.engine import client as engine
 from rederive.engine.replacing import same_expression
 from rederive.model import data, dfw, markdown, state, worksheet
 from rederive.model.expr import VARIADIC, Kind, Node, parameter_names, variable_key
+from rederive.model.prose import Paragraph, Prose
 from rederive.model.settings import DEFAULTS, FIELDS, PLOT_PREFERENCES, Settings
 from rederive.model.undo import Snapshot
 from rederive.syntax import (
@@ -395,6 +397,48 @@ class Entry:
     def height(self) -> int:
         return self.layout.height
 
+    def rows(self, width: int) -> int:
+        """How many rows the entry takes on a pane `width` columns wide."""
+        return self.layout.height
+
+
+@dataclass(frozen=True)
+class Note:
+    """An entry of prose: a text object of a Derive for Windows worksheet, or the text
+    a math file holds as one.
+
+    It has no number, as in Derive, so the expressions around it are numbered as if it
+    weren't there, and no expression can name it. Nor does it have an annotation or a
+    tree: no command computes with it. It is selected as a whole, and Remove, moVe and
+    Unremove take it along with the expressions around it.
+
+    Prose wraps, so how it looks depends on the width of the pane: `layout` lays it out
+    for one, in from its left edge by `MARGIN`, and keeps the layout for the next time.
+    """
+
+    prose: Prose
+    _layouts: dict[int, ProseLayout] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+
+    def layout(self, width: int) -> ProseLayout:
+        """The note on a pane `width` columns wide, past its margin."""
+        laid = self._layouts.get(width)
+        if laid is None:
+            laid = self._layouts[width] = lay_out(self.prose, max(1, width - MARGIN))
+        return laid
+
+    def rows(self, width: int) -> int:
+        """How many rows the note takes on a pane `width` columns wide."""
+        return self.layout(width).height
+
+
+#: What the history holds: expressions, numbered, and prose, which is not.
+Item = Entry | Note
+
+#: The width a pane is taken to have where none is given, as for paging in a test.
+WIDTH = 80
+
 
 class Session:
     """The expression history plus the selection cursor over it.
@@ -429,7 +473,7 @@ class Session:
             (STEP_LIMIT if runner is None else None) if step_limit == -1 else step_limit
         )
         self.state = ParseState()
-        self.entries: list[Entry] = []
+        self.entries: list[Item] = []
         self.selected: int | None = None
         self.route: Route = ()
         #: The operand last selected under each node of the explored expression, keyed
@@ -444,7 +488,7 @@ class Session:
         #: in it still looks beside it.
         self.source: Path | None = None
         #: What the last Remove took out, for an Unremove to put back.
-        self.removed: list[Entry] = []
+        self.removed: list[Item] = []
         #: What the lines so far have defined, for the engine to substitute.
         self.assignments: dict[str, Node] = {}
         self.functions: dict[str, engine.Definition] = {}
@@ -1708,19 +1752,28 @@ class Session:
         Labels don't correspond to positions after removing and unremoving, so they are
         looked up.
         """
-        return next((entry for entry in self.entries if entry.number == number), None)
+        return next(
+            (
+                entry
+                for entry in self.entries
+                if isinstance(entry, Entry) and entry.number == number
+            ),
+            None,
+        )
 
     def remove(self, first: int, last: int) -> int:
         """Take out the block `first` and `last` delimit, and say how many went.
 
         The labels delimit a physically contiguous block, which needn't be numerically
         contiguous, since unremove can put entries out of order. Either end may come
-        first; the same label twice removes one entry.
+        first; the same label twice removes one entry. Prose within the block goes with
+        it.
 
         The removed entries replace the unremove buffer. Labels are not reused and
-        nothing is renumbered, except that emptying the history restarts labels at 1, as
-        in the original (a restored entry whose label was taken since gets a fresh one).
-        Definitions made by the removed lines remain in effect.
+        nothing is renumbered, except that taking out the last expression restarts
+        labels at 1, as emptying the history does in the original (a restored entry
+        whose label was taken since gets a fresh one). Definitions made by the removed
+        lines remain in effect.
 
         The selection moves to the entry now in the block's place, or to the last entry
         if the block was at the end.
@@ -1729,11 +1782,22 @@ class Session:
         """
         start = self._index_of(first)
         stop = self._index_of(last)
-        if start > stop:
-            start, stop = stop, start
+        return self._remove_span(min(start, stop), max(start, stop))
+
+    def remove_highlighted(self) -> int:
+        """Take out the highlighted entry, as `remove` does, and say how many went.
+
+        This is how prose, which has no label, is removed on its own.
+        """
+        if self.selected is None:
+            return 0
+        return self._remove_span(self.selected, self.selected)
+
+    def _remove_span(self, start: int, stop: int) -> int:
+        """Take out the entries from index `start` to `stop`; see `remove`."""
         self.removed = self.entries[start : stop + 1]
         del self.entries[start : stop + 1]
-        if not self.entries:
+        if not any(isinstance(entry, Entry) for entry in self.entries):
             self._next_number = 1
         self.selected = min(start, len(self.entries) - 1) if self.entries else None
         self.route = ()
@@ -1755,29 +1819,45 @@ class Session:
         Raises `KeyError` when `before` names no entry.
         """
         at = len(self.entries) if before is None else self._index_of(before)
-        taken = {entry.number for entry in self.entries}
+        return self._unremove_at(at, before is None)
+
+    def unremove_highlighted(self) -> int:
+        """Put the removed expressions back before the highlighted entry, as `unremove`
+        does, and say how many came.
+
+        This is how they go before prose, which has no label to name.
+        """
+        if self.selected is None:
+            return self.unremove()
+        return self._unremove_at(self.selected, False)
+
+    def _unremove_at(self, at: int, at_end: bool) -> int:
+        """Put the removed expressions back at index `at`; see `unremove`."""
+        taken = {entry.number for entry in self.entries if isinstance(entry, Entry)}
         restored = [self._relabelled(entry, taken) for entry in self.removed]
         self.entries[at:at] = restored
         self._next_number = max(self._next_number, max(taken, default=0) + 1)
         following = at + len(restored)
-        self.selected = following if before is not None else following - 1
+        self.selected = following - 1 if at_end else following
         self.route = ()
         return len(restored)
 
     def _index_of(self, number: int) -> int:
         """The index of the entry labelled `number`."""
         for index, entry in enumerate(self.entries):
-            if entry.number == number:
+            if isinstance(entry, Entry) and entry.number == number:
                 return index
         raise KeyError(number)
 
-    def _relabelled(self, entry: Entry, taken: set[int]) -> Entry:
+    def _relabelled(self, entry: Item, taken: set[int]) -> Item:
         """`entry` under its own label, or under a fresh one when that is taken.
 
         `taken` holds labels in use, including ones restored so far, and gains the label
         assigned. After an emptied history restarts from 1, a fresh label can itself be
-        taken, so taken ones are skipped.
+        taken, so taken ones are skipped. Prose has no label to keep.
         """
+        if isinstance(entry, Note):
+            return entry
         if entry.number in taken:
             while self._next_number in taken:
                 self._next_number += 1
@@ -1807,8 +1887,23 @@ class Session:
         """
         start = self._index_of(first)
         stop = self._index_of(last)
-        if start > stop:
-            start, stop = stop, start
+        return self._move_span(before, min(start, stop), max(start, stop))
+
+    def move_highlighted(self, before: int | None) -> int:
+        """Put the highlighted entry in front of `before`, as `move_block` does, and say
+        how many entries moved.
+
+        This is how prose, which has no label, is moved on its own.
+
+        Raises `KeyError` when `before` names no entry.
+        """
+        if self.selected is None:
+            return 0
+        return self._move_span(before, self.selected, self.selected)
+
+    def _move_span(self, before: int | None, start: int, stop: int) -> int:
+        """Put the entries from index `start` to `stop` in front of `before`; see
+        `move_block`."""
         at = len(self.entries) if before is None else self._index_of(before)
         if start <= at <= stop:
             return 0
@@ -1831,27 +1926,31 @@ class Session:
         are preceded by the # character".
 
         Renders are kept, and the selection stays put, since relabeling changes no
-        expression's shape.
+        expression's shape. Prose has no label, and keeps none.
 
         The next authored entry is numbered one past the new last label.
         """
-        if not self.entries:
+        numbered = [entry for entry in self.entries if isinstance(entry, Entry)]
+        if not numbered:
             return
         moved = {
             entry.number: number
-            for number, entry in enumerate(self.entries, start=1)
+            for number, entry in enumerate(numbered, start=1)
             if entry.number != number
         }
-        self._next_number = len(self.entries) + 1
+        self._next_number = len(numbered) + 1
         if not moved:
             return
+        labels = iter(range(1, len(numbered) + 1))
         self.entries = [
-            replace(
+            entry
+            if isinstance(entry, Note)
+            else replace(
                 entry,
-                number=number,
+                number=next(labels),
                 annotation=_rewrite_annotation(entry.annotation, moved.get),
             )
-            for number, entry in enumerate(self.entries, start=1)
+            for entry in self.entries
         ]
 
     def annotate(self, number: int, annotation: str) -> None:
@@ -1864,9 +1963,9 @@ class Session:
         Raises `KeyError` when `number` names no entry.
         """
         index = self._index_of(number)
-        self.entries[index] = replace(
-            self.entries[index], annotation=annotation.strip()
-        )
+        entry = self.entries[index]
+        assert isinstance(entry, Entry)
+        self.entries[index] = replace(entry, annotation=annotation.strip())
 
     def _assigned_order(self, value: str) -> tuple[str, ...] | None:
         """The order list `VariableOrder := value` assigns, or None if `value` is not
@@ -1907,7 +2006,7 @@ class Session:
         `Transfer Save Options` settings.
 
         Entries are written from their trees, so `x (x + 1)` is saved as `x*(x+1)`, as in
-        the original.
+        the original. Prose is written as `worksheet` describes.
         """
         records = self._records(first, last)
         platform.current().storage().write(path, self._file_text(records))
@@ -1915,7 +2014,7 @@ class Session:
         if self._unsaved_objects:
             self._unsaved_objects = False
             self.notice = UNSAVED_OBJECTS
-        return len(records)
+        return len(list(self._block(first, last)))
 
     def written(self, first: int | None = None, last: int | None = None) -> str:
         """The file `save` would write, without writing it anywhere.
@@ -1926,11 +2025,17 @@ class Session:
         return self._file_text(self._records(first, last))
 
     def _records(self, first: int | None, last: int | None) -> list[worksheet.Record]:
-        """The history as a file's records: an expression each, with its note."""
-        return [
-            worksheet.Record(write_expression(entry.node), self._noted(entry))
-            for entry in self._block(first, last)
-        ]
+        """The history as a file's records: an expression each, with its note, and a
+        paragraph of prose each."""
+        records: list[worksheet.Record] = []
+        for entry in self._block(first, last):
+            if isinstance(entry, Note):
+                records.extend(worksheet.text_records(entry.prose))
+            else:
+                records.append(
+                    worksheet.Record(write_expression(entry.node), self._noted(entry))
+                )
+        return records
 
     def _file_text(self, records: Iterable[worksheet.Record]) -> str:
         """Records as a math file, laid out the way the save settings ask for.
@@ -1960,14 +2065,33 @@ class Session:
             records.append(worksheet.Record(f"{setting} := {value}"))
         return records
 
-    def _block(self, first: int | None, last: int | None) -> Iterator[Entry]:
-        """The entries a save writes: the label numbers `first` to `last`."""
-        return (
-            entry
-            for entry in self.entries
-            if (first is None or entry.number >= first)
-            and (last is None or entry.number <= last)
-        )
+    def _block(self, first: int | None, last: int | None) -> Iterator[Item]:
+        """The entries a save writes: the label numbers `first` to `last`.
+
+        Prose goes with the expression after it, which it usually introduces, or with
+        the one before it at the end of the history.
+        """
+        if first is None and last is None:
+            yield from self.entries
+            return
+        owners: list[Entry | None] = []
+        owner: Entry | None = None
+        for entry in reversed(self.entries):
+            if isinstance(entry, Entry):
+                owner = entry
+            owners.append(owner)
+        owners.reverse()
+        owner = None
+        for entry, after in zip(self.entries, owners, strict=True):
+            if isinstance(entry, Entry):
+                owner = entry
+            label = entry if isinstance(entry, Entry) else after or owner
+            if label is None:
+                continue
+            if (first is None or label.number >= first) and (
+                last is None or label.number <= last
+            ):
+                yield entry
 
     @staticmethod
     def _noted(entry: Entry) -> str | None:
@@ -1985,17 +2109,23 @@ class Session:
 
         The same records as `save`, in another notation. Range and the annotation option
         apply, but line length doesn't, since no target language minds long lines.
-        Annotations go after the language's comment marker.
+        Annotations go after the language's comment marker, and so does prose, a line of
+        it each.
         """
         entries = list(self._block(first, last))
+        comment = f"{language.comment} "
         text = worksheet.write(
             [
-                worksheet.Record(write_source(entry.node, language), self._noted(entry))
+                worksheet.Record(_commented(entry.prose, comment))
+                if isinstance(entry, Note)
+                else worksheet.Record(
+                    write_source(entry.node, language), self._noted(entry)
+                )
                 for entry in entries
             ],
             length=None,
             annotations=self.settings["SaveAnnotation"] == "Save",
-            comment=f"{language.comment} ",
+            comment=comment,
         )
         platform.current().storage().write(path, text)
         self.file = path
@@ -2007,13 +2137,20 @@ class Session:
         """Write the history to `path` as a Markdown document, and say how many went.
 
         The same entries as `save`, each typeset in LaTeX as the screen draws it, with
-        its number; see `markdown`. Range and the annotation option apply.
+        its number, and prose as Markdown text; see `markdown`. Range and the annotation
+        option apply.
         """
         entries = list(self._block(first, last))
         annotations = self.settings["SaveAnnotation"] == "Save"
         text = markdown.write(
             (
-                (entry.number, self._noted(entry) if annotations else None, entry.node)
+                entry.prose
+                if isinstance(entry, Note)
+                else (
+                    entry.number,
+                    self._noted(entry) if annotations else None,
+                    entry.node,
+                )
                 for entry in entries
             ),
             self.options,
@@ -2269,6 +2406,10 @@ class Session:
         number, so the labels and annotations that refer to the lines after it still
         mean what they meant. The file is read in Word input mode (see `reading_file`),
         and a line may call a function defined further down (see `_defining_ahead`).
+
+        The paragraphs of a text, strings annotated as `worksheet` describes, are one
+        entry of prose, which takes no number. A string annotated otherwise, or not at
+        all, is an expression, as a caption in Derive's own files is.
         """
         self.source = path
         if isinstance(contents, dfw.Worksheet):
@@ -2285,9 +2426,26 @@ class Session:
         lines = {
             start: source.text[start:stop].strip() for start, stop in source_lines(source)
         }
+        #: The text being read, as the paragraphs of the entry that holds it.
+        text: list[Paragraph] | None = None
         with self.reading_file(path), self._defining_ahead(lines.values()):
             for start, line in lines.items():
-                annotation = _annotation(source.annotations.get(start, AUTHORED))
+                written = source.annotations.get(start, AUTHORED)
+                paragraph = (
+                    worksheet.paragraph_in(line)
+                    if written in (worksheet.TEXT, worksheet.MORE_TEXT)
+                    else None
+                )
+                if paragraph is not None:
+                    if text is not None and written == worksheet.MORE_TEXT:
+                        text.append(paragraph)
+                        self.entries[-1] = Note(Prose(tuple(text)))
+                    else:
+                        text = [paragraph]
+                        self._note(Prose(tuple(text)))
+                    continue
+                text = None
+                annotation = _annotation(written)
                 try:
                     result = self._entered(line, annotation, rename, loads=True)
                 except UNREADABLE:
@@ -2308,10 +2466,10 @@ class Session:
 
         The state block is read first (`_restore`), so that the expressions parse knowing
         the names and settings in effect when they were written. Its expressions are then
-        read like a math file's, and each text object becomes a string per paragraph, as
-        a math file writes prose. A label in an annotation names an expression of the
-        worksheet by its number there, which differs from the number it gets here once
-        the text takes numbers too.
+        read like a math file's, and each text object becomes an entry of prose, which
+        takes no number, as in Derive. A label in an annotation names an expression of
+        the worksheet by its number there, which is the number it gets here when the
+        worksheet is loaded, and not when it is merged into a history.
 
         The state block is the session as it was saved, after everything shown was
         entered, so it has the last word, as when the original opens a worksheet: it is
@@ -2329,8 +2487,7 @@ class Session:
             restored = self._restore(sheet.state)
             for found in sheet.objects:
                 if isinstance(found, dfw.Text):
-                    for paragraph in found.paragraphs:
-                        self._kept(paragraph, AUTHORED)
+                    self._note(found.prose)
                     continue
                 annotation = AUTHORED if found.typed else found.annotation
                 renamed[found.number] = self._next_number
@@ -2497,6 +2654,14 @@ class Session:
         self.domains.pop(name, None)
         self.state.rebind(NameBinding(name, None, None))
 
+    def _note(self, text: Prose) -> Note:
+        """Append `text` as an entry of prose, and select it."""
+        note = Note(text)
+        self.entries.append(note)
+        self.selected = len(self.entries) - 1
+        self.route = ()
+        return note
+
     def _kept(self, text: str, annotation: str, rename: Rename | None = None) -> Entry:
         """Append a line of a file that can't be read as a string holding its text.
 
@@ -2578,10 +2743,23 @@ class Session:
     # -- selection ---------------------------------------------------------
 
     @property
-    def selected_entry(self) -> Entry | None:
+    def selected_item(self) -> Item | None:
+        """The highlighted entry, expression or prose, or None when nothing is."""
         if self.selected is None:
             return None
         return self.entries[self.selected]
+
+    @property
+    def selected_entry(self) -> Entry | None:
+        """The highlighted expression, or None when nothing is, or prose."""
+        item = self.selected_item
+        return item if isinstance(item, Entry) else None
+
+    @property
+    def selected_note(self) -> Note | None:
+        """The highlighted prose, or None when nothing is, or an expression."""
+        item = self.selected_item
+        return item if isinstance(item, Note) else None
 
     @property
     def selected_region(self) -> Region | None:
@@ -2696,11 +2874,12 @@ class Session:
         (the `+` belongs to the sum, not to either term) goes back out to it.
 
         A cell no subexpression covers, including the label, selects the whole entry.
+        Prose is only ever selected whole.
         """
         if not 0 <= index < len(self.entries):
             return False
         entry = self.entries[index]
-        if index != self.selected:
+        if index != self.selected or isinstance(entry, Note):
             return self.select_entry(index)
         pointed = entry.layout.route_at(row, column)
         if pointed is None:
@@ -2732,14 +2911,16 @@ class Session:
         out of order.
 
         Jumping to the already selected entry keeps the highlighted subexpression; any
-        other entry is selected whole.
+        other entry is selected whole. Prose has no label, and is never jumped to.
         """
-        above = [
-            index for index, entry in enumerate(self.entries) if entry.number >= number
-        ]
+        above = {
+            index: entry.number
+            for index, entry in enumerate(self.entries)
+            if isinstance(entry, Entry) and entry.number >= number
+        }
         if not above:
             return False
-        index = min(above, key=lambda index: self.entries[index].number)
+        index = min(above, key=above.__getitem__)
         if index != self.selected:
             self.select_entry(index)
         return True
@@ -2799,7 +2980,7 @@ class Session:
 
     def move_first_sibling(self) -> bool:
         """The first operand at this depth, or the first entry from a whole one."""
-        if self.selected_entry is None:
+        if self.selected is None:
             return False
         if not self.route:
             return self.move_first_entry()
@@ -2810,7 +2991,7 @@ class Session:
 
     def move_last_sibling(self) -> bool:
         """The last operand at this depth, or the last entry from a whole one."""
-        if self.selected_entry is None:
+        if self.selected is None:
             return False
         if not self.route:
             return self.move_last_entry()
@@ -2826,30 +3007,31 @@ class Session:
     def move_last_entry(self) -> bool:
         return self.select_entry(len(self.entries) - 1)
 
-    def move_page_up(self, rows: int) -> bool:
-        """Select the expression at the top of a pane of `rows`.
+    def move_page_up(self, rows: int, width: int = WIDTH) -> bool:
+        """Select the expression at the top of a pane of `rows` by `width`.
 
         A page is measured in rows, not entries, since tall expressions fill a pane
         faster. An expression too tall to share the pane is a page of its own, so the
-        highlight still moves by one entry.
+        highlight still moves by one entry. Prose takes the rows it is wrapped on in a
+        pane of that width.
         """
         if self.selected is None:
             return False
-        first, _ = self._pane(rows)
+        first, _ = self._pane(rows, width)
         return self._page_to(first if first < self.selected else self.selected - 1)
 
-    def move_page_down(self, rows: int) -> bool:
-        """Select the expression at the bottom of a pane of `rows`.
+    def move_page_down(self, rows: int, width: int = WIDTH) -> bool:
+        """Select the expression at the bottom of a pane of `rows` by `width`.
 
         If the highlight is already there, the pane scrolls to the farthest entry that
         still fits on screen together with the current one.
         """
         if self.selected is None:
             return False
-        _, last = self._pane(rows)
+        _, last = self._pane(rows, width)
         if last > self.selected:
             return self._page_to(last)
-        return self._page_to(self._paneful_below(rows))
+        return self._page_to(self._paneful_below(rows, width))
 
     def _page_to(self, index: int) -> bool:
         """Select entry `index` whole, unless the page had nowhere to go.
@@ -2863,40 +3045,42 @@ class Session:
             return False
         return self.select_entry(index)
 
-    def _pane(self, rows: int) -> tuple[int, int]:
-        """The first and last entries a pane of `rows` holds.
+    def _pane(self, rows: int, width: int) -> tuple[int, int]:
+        """The first and last entries a pane of `rows` by `width` holds.
 
         As in the original, the selected expression is at the bottom with as much
         history above it as fits. When the top of the history is reached, the rest of the
         pane is filled downward, leaving the highlight above the bottom edge.
         """
         assert self.selected is not None
+        entries = self.entries
         first = last = self.selected
-        used = self.entries[first].height
-        while first > 0 and used + 1 + self.entries[first - 1].height <= rows:
+        used = entries[first].rows(width)
+        while first > 0 and used + 1 + entries[first - 1].rows(width) <= rows:
             first -= 1
-            used += 1 + self.entries[first].height
+            used += 1 + entries[first].rows(width)
         if first == 0:
-            while last + 1 < len(self.entries) and (
-                used + 1 + self.entries[last + 1].height <= rows
+            while last + 1 < len(entries) and (
+                used + 1 + entries[last + 1].rows(width) <= rows
             ):
                 last += 1
-                used += 1 + self.entries[last].height
+                used += 1 + entries[last].rows(width)
         return first, last
 
-    def _paneful_below(self, rows: int) -> int:
+    def _paneful_below(self, rows: int, width: int) -> int:
         """The farthest entry below the selected one that fits on the pane with it.
 
         At least the next entry, whatever its height, so paging never gets stuck.
         """
         assert self.selected is not None
+        entries = self.entries
         index = self.selected
-        used = self.entries[index].height
-        while index + 1 < len(self.entries) and (
-            index == self.selected or used + 1 + self.entries[index + 1].height <= rows
+        used = entries[index].rows(width)
+        while index + 1 < len(entries) and (
+            index == self.selected or used + 1 + entries[index + 1].rows(width) <= rows
         ):
             index += 1
-            used += 1 + self.entries[index].height
+            used += 1 + entries[index].rows(width)
         return index
 
 
@@ -2946,6 +3130,15 @@ def _bound_text(node: Node) -> str:
     if node.kind is Kind.NAME and str(node.value) == _INFINITE:
         return INFINITY
     return write_expression(node)
+
+
+def _commented(text: Prose, comment: str) -> str:
+    """`text` as lines of comment, a line of it each, without its styles."""
+    lines = []
+    for paragraph in text.paragraphs:
+        for line in paragraph.text.split("\n"):
+            lines.append(f"{comment}{line.expandtabs()}".rstrip())
+    return "\n".join(lines)
 
 
 def _rewrite_annotation(annotation: str, rename: Rename) -> str:

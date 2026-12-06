@@ -4,9 +4,10 @@ Code outside this package imports only the names re-exported here. The package d
 import the UI or the settings; callers pass options as plain data. It only renders: it
 neither parses nor computes, so `2/4` typesets as 2 over 4, never as `1/2`.
 
-There is no width limit or wrapping, because reflowing would break the guarantee the UI
-relies on: each subexpression occupies one rectangle, which `Layout.at` returns for any
-path into the selection tree. The pane clips and scrolls instead.
+An expression has no width limit or wrapping, because reflowing would break the
+guarantee the UI relies on: each subexpression occupies one rectangle, which `Layout.at`
+returns for any path into the selection tree. The pane clips and scrolls instead. Prose,
+which has no parts to select, is wrapped to the pane; see `rederive.display.prose`.
 
 The selection tree lists the subexpressions the cursor can reach, in order. It follows
 how the expression is drawn rather than how it was parsed: `a + b + c` offers three

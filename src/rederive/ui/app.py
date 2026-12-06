@@ -438,6 +438,11 @@ TRACED_POINT = "Trace point"
 COPIED = "Copied the highlighted expression"
 #: Confirmation of Ctrl-C copying selected text from the input line.
 COPIED_TEXT = "Copied the selected text"
+COPIED_PROSE = "Copied the highlighted text"
+
+#: What the status line says of highlighted prose, where it shows where an expression
+#: came from.
+PROSE = "Text"
 #: Confirmation of Ctrl-X.
 CUT_TEXT = "Cut the selected text"
 #: Shown by Ctrl-X with no selection on the line. Cutting only applies to the line, not
@@ -1309,7 +1314,7 @@ class RederiveApp(App[None]):
         self.asked: Dialog | None = None
         #: The history when Ctrl-Enter was pressed, or None. Entries the command adds
         #: after it are simplified when the command is done.
-        self.simplifying: tuple[sessions.Entry, ...] | None = None
+        self.simplifying: tuple[sessions.Item, ...] | None = None
         #: The help on screen, or None.
         self.helping: Helping | None = None
         #: Where Help opens: the page last read, or the first page.
@@ -1559,7 +1564,12 @@ class RederiveApp(App[None]):
                 )
             else:
                 session = window.session
-                pane.show(session.entries, session.selected, session.selection_rect())
+                pane.show(
+                    session.entries,
+                    session.selected,
+                    session.selection_rect(),
+                    rect.width,
+                )
         for window in [window for window in self.panes if window not in areas]:
             spare = self.panes.pop(window)
             spare.display = False
@@ -1612,10 +1622,11 @@ class RederiveApp(App[None]):
         self.query_one(MessageLine).show(self.message)
         # The highlighted entry's annotation, and the name (not path) of the file the
         # session last read or wrote; the file prompt offers the full path.
-        entry = self.session.selected_entry
+        entry = self.session.selected_item
         file = self.session.file
         self.query_one(StatusLine).show(
-            "" if entry is None else entry.annotation,
+            PROSE if isinstance(entry, sessions.Note)
+            else "" if entry is None else entry.annotation,
             "" if file is None else file.name,
             self._flags(),
             f"{self.TITLE} {self.windows.kind}",
@@ -2454,14 +2465,15 @@ class RederiveApp(App[None]):
         """Replace the label on the prompt line with the highlighted entry's.
 
         Only while the line is as the command prefilled it. Moving the cursor, typing,
-        or selecting text makes the line the user's, and it is then left alone.
+        or selecting text makes the line the user's, and it is then left alone. Prose
+        has no label, so highlighting it leaves the line naming nothing.
         """
-        entry = self.session.selected_entry
+        item = self.session.selected_item
         line = self.query_one("#prompt-input", Input)
-        if entry is None or self.offering != (line.value, line.selection):
+        if item is None or self.offering != (line.value, line.selection):
             return
         start, end = sorted(line.selection)
-        number = str(entry.number)
+        number = str(item.number) if isinstance(item, sessions.Entry) else ""
         line.value = f"{line.value[:start]}{number}{line.value[end:]}"
         line.selection = Selection(start, start + len(number))
         # The relabeled line still counts as the command's offering.
@@ -2512,7 +2524,8 @@ class RederiveApp(App[None]):
         Without a user selection, it copies the highlighted expression or subexpression
         as linear text, which can be typed back in, laid out on rows as on the Author
         line (see `layout`). A label prefilled on the line doesn't count as a selection,
-        so under a line one can move the highlight and copy.
+        so under a line one can move the highlight and copy. Highlighted prose is copied
+        as its text, a line per paragraph.
 
         The text goes to the system clipboard (see `copy_to_clipboard`). Since that
         gives no feedback, the message line confirms the copy.
@@ -2521,6 +2534,11 @@ class RederiveApp(App[None]):
         if marked is not None:
             self.copy_to_clipboard(marked)
             self._set_message(COPIED_TEXT)
+            return
+        note = self.session.selected_note
+        if note is not None:
+            self.copy_to_clipboard(note.prose.text)
+            self._set_message(COPIED_PROSE)
             return
         text = self.session.highlighted_layout(CLIPBOARD_COLUMNS)
         if text is None:
@@ -2661,11 +2679,12 @@ class RederiveApp(App[None]):
     def _move_selection(self, movement: str) -> bool:
         """Move the highlight, returning whether it moved.
 
-        Page movements are sized by the pane height.
+        Page movements are sized by the pane, whose width decides how prose wraps.
         """
         if movement in PAGE_MOVES:
             rows = max(1, self.work_area.size.height)
-            return getattr(self.session, f"move_{movement}")(rows)
+            width = max(1, self.work_area.size.width)
+            return getattr(self.session, f"move_{movement}")(rows, width)
         return getattr(self.session, f"move_{movement}")()
 
     def _walk_history(self, editor: DialogEditor, movement: str) -> None:
@@ -2837,14 +2856,22 @@ class RederiveApp(App[None]):
         """Ask which expression to approximate, offering the highlighted one."""
         self._ask_expression(MODE_APPROX, APPROX_PROMPT)
 
+    def _offered_label(self) -> str:
+        """The label a line asking for an expression offers: the highlighted one's, or
+        when prose is highlighted, a bare `#`, which names nothing until the highlight
+        moves to an expression."""
+        entry = self.session.selected_entry
+        if entry is not None:
+            return f"#{entry.number}"
+        return "#" if self.session.selected_note is not None else ""
+
     def _ask_expression(self, mode: str, label: str) -> None:
         """Show the expression line shared by Simplify and approX.
 
         It offers the highlighted expression's label. approX takes its precision from
         the settings, so the two commands differ only in what they run.
         """
-        entry = self.session.selected_entry
-        offered = "" if entry is None else f"#{entry.number}"
+        offered = self._offered_label()
         self._prompt(mode, label, offered, ENTER_TO_DERIVE, keep=1)
 
     def _prompt(
@@ -2988,8 +3015,14 @@ class RederiveApp(App[None]):
     def _command_remove(self) -> None:
         """Ask which block of expressions to remove, offering the highlighted one.
 
-        With an empty history it just beeps, as in Derive.
+        With an empty history it just beeps, as in Derive. Highlighted prose, which has
+        no label to offer, is removed without a question; a block of expressions takes
+        the prose within it along.
         """
+        if self.session.selected_note is not None:
+            self.session.remove_highlighted()
+            self._return_to_menu(ENTER_OPTION)
+            return
         entry = self.session.selected_entry
         if entry is None:
             self._beep()
@@ -3007,14 +3040,15 @@ class RederiveApp(App[None]):
         """Restore the last removal, asking where if there is a choice.
 
         An empty buffer is reported on the message line. With an empty history there's
-        no choice, so the expressions are restored directly.
+        no choice, so the expressions are restored directly, as they are before
+        highlighted prose, which has no label to offer.
         """
         if not self.session.removed:
             self._set_message(BUFFER_EMPTY)
             return
         entry = self.session.selected_entry
         if entry is None:
-            self.session.unremove()
+            self.session.unremove_highlighted()
             self._return_to_menu(ENTER_OPTION)
             return
         self._ask(menus.unremove_before(entry.number), self._unremove, self._one_label)
@@ -3032,13 +3066,40 @@ class RederiveApp(App[None]):
     def _command_move(self) -> None:
         """Ask which block to move and where.
 
-        With an empty history it just beeps, as in Derive.
+        With an empty history it just beeps, as in Derive. Highlighted prose, which has
+        no label, is moved alone, and only where to is asked, offering the label of the
+        next expression, where it already is.
         """
+        if self.session.selected_note is not None:
+            following = self._label_below()
+            self._ask(
+                menus.move_note(menus.END if following is None else following),
+                self._move_note,
+                self._move_note_label,
+            )
+            return
         entry = self.session.selected_entry
         if entry is None:
             self._beep()
             return
         self._ask(menus.move_block(entry.number), self._move, self._move_labels)
+
+    def _label_below(self) -> int | None:
+        """The label of the first expression below the highlight, or None if none is."""
+        selected = self.session.selected
+        assert selected is not None
+        for entry in self.session.entries[selected + 1 :]:
+            if isinstance(entry, sessions.Entry):
+                return entry.number
+        return None
+
+    def _move_note_label(self, values: dict[str, str | int]) -> str | None:
+        return self._names_nothing(values, "MoveBefore")
+
+    def _move_note(self, values: dict[str, str | int]) -> None:
+        before = values["MoveBefore"]
+        self.session.move_highlighted(None if before == menus.END else int(before))
+        self._return_to_menu(ENTER_OPTION)
 
     def _move_labels(self, values: dict[str, str | int]) -> str | None:
         return self._names_nothing(values, "MoveBefore", "MoveFirst", "MoveLast")
@@ -3057,8 +3118,7 @@ class RederiveApp(App[None]):
     def _command_asking(self, command: Command) -> None:
         """Ask which expression to work on, offering the highlighted one."""
         self.asking = Asking(command)
-        entry = self.session.selected_entry
-        offered = "" if entry is None else f"#{entry.number}"
+        offered = self._offered_label()
         self._prompt(
             MODE_ASKING,
             EXPRESSION_PROMPT.format(word=command.word),
@@ -3243,8 +3303,7 @@ class RederiveApp(App[None]):
         The arrow keys change the label to another expression, and F6 allows selecting
         a subexpression, so operands usually need no typing.
         """
-        entry = self.session.selected_entry
-        offered = "" if entry is None else f"#{entry.number}"
+        offered = self._offered_label()
         self._prompt(mode, label, offered, ENTER_TO_DERIVE, keep=1)
 
     def _build_operand(self, text: str) -> None:
@@ -3337,8 +3396,7 @@ class RederiveApp(App[None]):
     def _command_calculus(self, command: Calculus) -> None:
         """Ask which expression to work on, offering the highlighted one."""
         self.calculating = Calculating(command)
-        entry = self.session.selected_entry
-        offered = "" if entry is None else f"#{entry.number}"
+        offered = self._offered_label()
         self._prompt(
             MODE_CALCULUS,
             CALCULUS_PROMPT.format(word=command.word),
@@ -3440,8 +3498,7 @@ class RederiveApp(App[None]):
     def _command_solve(self) -> None:
         """Ask which expression to solve, offering the highlighted one."""
         self.solving = Solving()
-        entry = self.session.selected_entry
-        offered = "" if entry is None else f"#{entry.number}"
+        offered = self._offered_label()
         self._prompt(MODE_SOLVE, SOLVE_PROMPT, offered, ENTER_TO_DERIVE, keep=1)
 
     def _solve_expression(self, request: str) -> None:
@@ -3804,10 +3861,13 @@ class RederiveApp(App[None]):
     def _command_annotate(self) -> None:
         """Ask which expression to annotate, offering the highlighted one.
 
-        With an empty history it does nothing.
+        With an empty history it does nothing, and prose, which has no annotation, it
+        beeps at.
         """
         entry = self.session.selected_entry
         if entry is None:
+            if self.session.selected_note is not None:
+                self._beep()
             self._done_with_menu()
             return
         self._ask(menus.annotate_entry(entry.number), self._annotating, self._annotated)
@@ -3859,8 +3919,7 @@ class RederiveApp(App[None]):
     def _command_substitute(self) -> None:
         """Ask which expression to substitute into, offering the highlighted one."""
         self.substituting = Substituting()
-        entry = self.session.selected_entry
-        offered = "" if entry is None else f"#{entry.number}"
+        offered = self._offered_label()
         self._prompt(
             MODE_SUBSTITUTE, SUBSTITUTE_PROMPT, offered, ENTER_TO_DERIVE, keep=1
         )
@@ -4024,7 +4083,11 @@ class RederiveApp(App[None]):
             self.block = (None, None)
             self._ask_file(label, command, suffix)
             return
-        numbers = [entry.number for entry in self.session.entries]
+        numbers = [
+            entry.number
+            for entry in self.session.entries
+            if isinstance(entry, sessions.Entry)
+        ] or [1]
         self._ask(
             menus.save_block(numbers[0], numbers[-1]),
             partial(self._chose_block, label, command, suffix),
@@ -5223,7 +5286,11 @@ class RederiveApp(App[None]):
         if before is None:
             return []
         known = {id(entry) for entry in before}
-        return [entry for entry in self.session.entries if id(entry) not in known]
+        return [
+            entry
+            for entry in self.session.entries
+            if id(entry) not in known and isinstance(entry, sessions.Entry)
+        ]
 
     async def _simplify_entered(self, entered: list[sessions.Entry]) -> None:
         """Simplify each entry in turn.

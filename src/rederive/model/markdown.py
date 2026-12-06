@@ -13,8 +13,10 @@ of its own:
     \\frac{1}{3}
     $$
 
-A string standing alone, which is what the text of a Derive for Windows worksheet loads
-as, is a paragraph of text instead of a formula.
+A string standing alone is a paragraph of text instead of a formula. So is each
+paragraph of prose, the text of a Derive for Windows worksheet, which has no number: in
+bold and italics where it has them, a bullet item as an item of a list, and a line
+break as one. The rest of its styling, and its layout, is left out.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from collections.abc import Iterable
 
 from rederive.display import DisplayOptions, write_latex
 from rederive.model.expr import Kind, Node
+from rederive.model.prose import Paragraph, Prose
 
 SUFFIX = ".md"
 
@@ -36,11 +39,18 @@ _LEADING = re.compile(r"^(\d*)([-+=.)])(?=\s|$)")
 
 
 def write(
-    entries: Iterable[tuple[int, str | None, Node]], options: DisplayOptions
+    entries: Iterable[tuple[int, str | None, Node] | Prose], options: DisplayOptions
 ) -> str:
-    """The document for `entries`, each a number, an annotation or None, and a tree."""
+    """The document for `entries`, each a number, an annotation or None, and a tree, or
+    prose."""
     paragraphs: list[str] = []
-    for number, annotation, node in entries:
+    for entry in entries:
+        if isinstance(entry, Prose):
+            paragraphs.extend(
+                _paragraph(each) for each in entry.paragraphs if each.text.strip()
+            )
+            continue
+        number, annotation, node = entry
         paragraphs.append(rf"**\#{number}:**")
         if annotation is not None:
             paragraphs.append(escaped(annotation))
@@ -55,3 +65,28 @@ def escaped(text: str) -> str:
     """`text` as a paragraph that Markdown shows as it is."""
     text = _MARKUP.sub(r"\\\1", " ".join(text.split()))
     return _LEADING.sub(r"\1\\\2", text)
+
+
+def _paragraph(paragraph: Paragraph) -> str:
+    """A paragraph of prose in Markdown: a line of the paragraph per line, ended by a
+    backslash where another follows, and its bold and italic text marked."""
+    lines: list[list[str]] = [[]]
+    for run in paragraph.runs:
+        for at, line in enumerate(run.text.split("\n")):
+            if at:
+                lines.append([])
+            core = " ".join(line.split())
+            if not core:
+                lines[-1].append(" " if line else "")
+                continue
+            marker = ("**" if run.style.bold else "") + ("*" if run.style.italic else "")
+            text = _MARKUP.sub(r"\\\1", core)
+            lead = " " if line[0].isspace() else ""
+            trail = " " if line[-1].isspace() else ""
+            lines[-1].append(f"{lead}{marker}{text}{marker[::-1]}{trail}")
+    written = [" ".join("".join(line).split()) for line in lines]
+    written = [line for line in written if line]
+    if written:
+        written[0] = _LEADING.sub(r"\1\\\2", written[0])
+    bullet = "- " if paragraph.bullet else ""
+    return bullet + "\\\n".join(written)

@@ -46,7 +46,7 @@ from typing import Any
 from rederive import platform
 from rederive.engine.client import ORDER_LIST
 from rederive.model import dfw, worksheet
-from rederive.model.session import Session
+from rederive.model.session import Entry, Session
 from rederive.model.settings import DEFAULTS
 from rederive.model.undo import History
 from rederive.platform.web import WebStorage, received
@@ -301,7 +301,7 @@ class Files:
             report = self._session.merge(path)
         except OSError:
             return UNREADABLE_LINK
-        count = len(self._session.entries)
+        count = sum(isinstance(entry, Entry) for entry in self._session.entries)
         opening = FROM_LINK.format(count=count, s="" if count == 1 else "s")
         return opening if not report else f"{opening}; {report}"
 

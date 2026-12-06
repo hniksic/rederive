@@ -12,7 +12,7 @@ import pytest
 from dfwsheet import OLD, Sheet, derive5, rtf
 
 from rederive.engine.client import DomainKind
-from rederive.model.session import Session
+from rederive.model.session import Entry, Note, Session
 from rederive.syntax import write_expression
 
 #: Derive 6's settings, saved at the end of every version 6 state block.
@@ -54,11 +54,21 @@ def session():
 
 
 def texts(session):
-    return [entry.text for entry in session.entries]
+    """Each entry's text: an expression's, or the paragraphs of prose in a tuple."""
+    return [
+        tuple(each.text for each in entry.prose.paragraphs)
+        if isinstance(entry, Note)
+        else entry.text
+        for entry in session.entries
+    ]
 
 
 def annotations(session):
-    return [entry.annotation for entry in session.entries]
+    """Each expression's annotation, and None for prose."""
+    return [
+        entry.annotation if isinstance(entry, Entry) else None
+        for entry in session.entries
+    ]
 
 
 def body(session, name):
@@ -168,7 +178,7 @@ def test_plots_text_objects_and_where_the_cross_was(session, tmp_path):
     assert str(report) == "1 plot not loaded"
     assert len(session.entries) == 3
     assert texts(session)[0] == (
-        "\"Settings #1 are frozen, one double click will 'defrost' it:\""
+        'Settings #1 are frozen, one double click will "defrost" it:',
     )
     assert not session.assignments and not session.state.variables
 
@@ -381,8 +391,10 @@ def test_scheuer2_a_solve_pair_and_boolean_results(session, tmp_path):
     assert not session.load(sheet.write(tmp_path / "scheuer2.dfw"))
     assert len(session.entries) == 8
     assert annotations(session)[2:4] == ["Solve(#2,RL)", "Simp(Solve(#2,RL))"]
-    strings = [entry.number for entry in session.entries if entry.text.startswith('"')]
-    assert strings == [5, 7]
+    notes = [at for at, entry in enumerate(session.entries) if isinstance(entry, Note)]
+    assert notes == [4, 6]
+    numbers = [entry.number for entry in session.entries if isinstance(entry, Entry)]
+    assert numbers == [1, 2, 3, 4, 5, 6]
     found = names_in(session.entries[1].node) | names_in(session.entries[5].node)
     assert {"RL", "U0", "PLmax"} <= found
     assert all(entry.node.kind.name != "STRING" for entry in session.entries[:4])
@@ -482,8 +494,8 @@ async def test_compl_int_values_only_the_state_has(session, tmp_path):
     sheet.expression("f(x)+f(0+pi/2-x)=1", "User=Simp(User)")
     assert not session.load(sheet.write(tmp_path / "compl_int.dfw"))
     assert await simplified(session, "[a, b]") == "[0, pi/2]"
-    assert texts(session)[2:7] == [f'"{paragraph}"' for paragraph in paragraphs]
-    assert annotations(session)[7] == "Step(#1)"
+    assert texts(session)[2] == paragraphs
+    assert annotations(session)[3] == "Step(#1)"
 
 
 async def test_extremum_prob2_a_load_entered_and_sorted_definitions(session, tmp_path):
@@ -687,7 +699,7 @@ async def test_col_pade_a_compressed_state_with_a_program(session, tmp_path):
     sheet.expression("DisplayFormat:=Compressed")
     sheet.expression("PADE(d,2)")
     assert not session.load(sheet.write(tmp_path / "COL_PADE.dfw"))
-    assert annotations(session)[4] == "Simp(#19)"
+    assert annotations(session)[3] == "Simp(#19)"
     assert await simplified(session, "PADE(1/(1 - x), x, 0, 2, 0)") == "x^2 + x + 1"
     assert await simplified(session, "[DIM(d), DIM(d SUB 1)]") == "[5, 2]"
 

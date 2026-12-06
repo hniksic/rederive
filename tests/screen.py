@@ -156,4 +156,8 @@ def listing_title(app):
 
 
 def entries(app):
-    return [entry.text for entry in app.session.entries]
+    """Each entry's text: an expression's, or the text of prose."""
+    return [
+        entry.prose.text if hasattr(entry, "prose") else entry.text
+        for entry in app.session.entries
+    ]

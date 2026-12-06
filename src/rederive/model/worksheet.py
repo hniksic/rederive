@@ -6,11 +6,17 @@ Rederive's own format, deliberately similar to the original's:
   rather than as typed;
 * a `;` line holds the annotation of the expression below it, so that, e.g., a
   Simplify result keeps its origin;
+* prose, the text of a Derive for Windows worksheet, as a string per paragraph, in the
+  HTML subset of `rederive.model.prose`. The first paragraph of a text is annotated
+  `;Text` and each following one `;Text+`, whether or not the annotations are saved,
+  so that a text reads back as the one entry it was. Derive reads such a file too,
+  showing each paragraph as a string;
 * a line exceeding the line length is continued with a trailing `~`.
 
-Blank lines are ignored; one is written between records for readability. There is
-no header or version, so files can be edited and diffed as text, and the original's
-`.MTH` utility files are already in this format.
+Blank lines are ignored; one is written between records for readability, though not
+between the paragraphs of a text. There is no header or version, so files can be
+edited and diffed as text, and the original's `.MTH` utility files are already in this
+format.
 
 `Source.from_file` in the syntax package reads the text: it joins continuations,
 expands escapes, and pairs each expression with its annotation. This module decodes
@@ -34,6 +40,7 @@ from pathlib import Path
 
 from rederive import platform
 from rederive.model import dfw
+from rederive.model.prose import Paragraph, Prose, markup, paragraph_of
 from rederive.syntax import Source, source_lines
 from rederive.syntax.source import COMMENT
 
@@ -56,6 +63,10 @@ CONTINUATION = "~"
 #: galleries use this for captions, e.g. `"A spike:"` above the expression.
 QUOTE = '"'
 
+#: The annotations of the first paragraph of a text and of each one after it.
+TEXT = "Text"
+MORE_TEXT = "Text+"
+
 #: The default line length, and the minimum: room for one character and the `~`.
 LINE_LENGTH = 79
 MINIMUM_LENGTH = 2
@@ -66,11 +77,13 @@ class Record:
     """One expression of a file, with its annotation.
 
     No annotation (None, the usual case for authored lines) isn't written; an empty one
-    is a bare `;`.
+    is a bare `;`. A paragraph of prose is `prose`, whose annotation says so and is
+    written whatever the annotation setting.
     """
 
     text: str
     annotation: str | None = None
+    prose: bool = False
 
 
 def write(
@@ -79,7 +92,8 @@ def write(
     annotations: bool = True,
     comment: str = COMMENT,
 ) -> str:
-    """The file text for `records`, one record per paragraph.
+    """The file text for `records`, one record per paragraph, but for the paragraphs of
+    one text.
 
     `comment` is the annotation prefix, and `length` None disables continuation.
     Both exist for the source files written by `Transfer Save C` and similar,
@@ -87,11 +101,25 @@ def write(
     """
     lines: list[str] = []
     for record in records:
-        if annotations and record.annotation is not None:
+        if lines and not (record.prose and record.annotation == MORE_TEXT):
+            lines.append("")
+        if record.annotation is not None and (annotations or record.prose):
             lines.append((comment + record.annotation).rstrip())
         lines.extend([record.text] if length is None else _continued(record.text, length))
-        lines.append("")
-    return "\n".join(lines)
+    return "\n".join([*lines, ""]) if lines else ""
+
+
+def text_records(text: Prose) -> list[Record]:
+    """The records of a text: a string per paragraph, in the HTML subset."""
+    return [
+        Record(f"{QUOTE}{markup(paragraph)}{QUOTE}", MORE_TEXT if at else TEXT, True)
+        for at, paragraph in enumerate(text.paragraphs)
+    ]
+
+
+def paragraph_in(line: str) -> Paragraph | None:
+    """The paragraph of prose a line of a file holds, if it is a single string."""
+    return paragraph_of(line[1:-1]) if _captioning(line) else None
 
 
 def _continued(text: str, length: int) -> list[str]:

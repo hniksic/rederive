@@ -40,7 +40,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from rederive.model.session import Entry, Route, Session
+    from rederive.model.session import Item, Route, Session
     from rederive.syntax import ParseState
 
 #: How many steps each stack keeps; past that, the oldest is forgotten.
@@ -55,8 +55,8 @@ class Snapshot:
     `settings` holds every setting but the plot preferences.
     """
 
-    entries: tuple[Entry, ...]
-    removed: tuple[Entry, ...]
+    entries: tuple[Item, ...]
+    removed: tuple[Item, ...]
     state: ParseState
     assignments: Mapping[str, Any]
     functions: Mapping[str, Any]

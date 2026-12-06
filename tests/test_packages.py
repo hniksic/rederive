@@ -47,6 +47,7 @@ CLIENT_SIDE = [
     "rederive.engine.client",
     "rederive.engine.policy",
     "rederive.memory",
+    "rederive.model.prose",
     "rederive.model.session",
     "rederive.model.undo",
     "rederive.platform",

@@ -30,7 +30,9 @@ from textual.widgets.text_area import Edit, EditResult, Location
 
 from rederive import memory
 from rederive.display.glyphs import ITALIC
-from rederive.model.session import Entry, Rect
+from rederive.model import prose
+from rederive.display.prose import MARGIN
+from rederive.model.session import WIDTH, Entry, Item, Note, Rect
 from rederive.model.settings import (
     ChoiceField,
     DialogEditor,
@@ -168,11 +170,23 @@ def _captioned(item: Item) -> bool:
     return isinstance(item, str) or bool(item.label)
 
 
+#: The styled runs of each row that has them, by row: a start and end column, and the
+#: style. Rows of prose have them.
+Spans = dict[int, list[tuple[int, int, Style]]]
+
+
 def _label(entry: Entry) -> str:
     return f"#{entry.number}:"
 
 
-def _indent(entry: Entry) -> int:
+#: What marks highlighted prose, on each of its rows, in the margin left of it.
+_BAR = "▌"
+
+
+def _indent(entry: Item) -> int:
+    """The column the entry starts at: past its label, or past the margin for prose."""
+    if isinstance(entry, Note):
+        return MARGIN
     return max(_LABEL_WIDTH, len(_label(entry)) + 1)
 
 
@@ -226,10 +240,12 @@ class _Rows(Widget):
 
     A worksheet can have thousands of rows while a pane shows a few dozen, and moving
     the highlight should cost only what's visible. So rows are plain strings with at
-    most one inverted run each, and the height is simply their count.
+    most one inverted run each, and the height is simply their count. A row of prose
+    has its styled runs too.
 
-    The rows' `ITALIC` glyphs are drawn as their letters in italics. The letter takes the
-    glyph's one cell, so columns are the same either way.
+    The `ITALIC` glyphs of a row of expressions are drawn as their letters in italics.
+    The letter takes the glyph's one cell, so columns are the same either way. Prose
+    has no such glyphs: an `ê` in it is a letter.
     """
 
     def __init__(self, **arguments: Any) -> None:
@@ -238,6 +254,7 @@ class _Rows(Widget):
         self._plain = ""
         self._marked = ""
         self._marks: dict[int, tuple[int, int]] = {}
+        self._spans: Spans = {}
 
     def paint(
         self,
@@ -245,27 +262,38 @@ class _Rows(Widget):
         plain: str,
         marked: str = "",
         marks: dict[int, tuple[int, int]] | None = None,
+        spans: Spans | None = None,
     ) -> None:
-        """Show `lines` in style `plain`, with the `marks` runs in `marked`."""
+        """Show `lines` in style `plain`, with the `marks` runs in `marked`, and the
+        `spans` of the rows that have them in their own styles."""
         relaid = len(lines) != len(self._lines)
         self._lines, self._plain, self._marked = lines, plain, marked
         self._marks = marks or {}
+        self._spans = spans or {}
         self.refresh(layout=relaid)
 
     @property
     def content(self) -> Text:
-        """The rows as a single text, with marked runs and constants styled."""
-        joined = "\n".join(self._lines)
-        text = Text(joined.translate(_LETTERS), style=self._plain, no_wrap=True)
-        start = 0
+        """The rows as a single text, with marked runs, prose and constants styled."""
+        text = Text(style=self._plain, no_wrap=True)
         for row, line in enumerate(self._lines):
+            start = len(text)
+            if row:
+                text.append("\n")
+                start += 1
+            spans = self._spans.get(row)
+            if spans is None:
+                text.append(line.translate(_LETTERS))
+                for glyph in _GLYPH.finditer(line):
+                    text.stylize(_CONSTANT, start + glyph.start(), start + glyph.end())
+            else:
+                text.append(line)
+                for begin, end, style in spans:
+                    text.stylize(style, start + begin, start + min(end, len(line)))
             mark = self._marks.get(row)
             if mark is not None:
                 begin, end = mark
                 text.stylize(self._marked, start + begin, start + min(end, len(line)))
-            for glyph in _GLYPH.finditer(line):
-                text.stylize(_CONSTANT, start + glyph.start(), start + glyph.end())
-            start += len(line) + 1
         return text
 
     def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
@@ -278,6 +306,9 @@ class _Rows(Widget):
         line = self._lines[y]
         plain = base + Style.parse(self._plain)
         mark = self._marks.get(y)
+        spans = self._spans.get(y)
+        if spans is not None:
+            return Strip(self._styled(line, plain, spans, mark))
         if mark is None:
             return _italicized(Strip([Segment(line, plain)]))
         begin, end = mark
@@ -285,6 +316,31 @@ class _Rows(Widget):
         pieces = [(line[:begin], plain), (line[begin:end], marked), (line[end:], plain)]
         segments = [Segment(piece, style) for piece, style in pieces if piece]
         return _italicized(Strip(segments))
+
+    def _styled(
+        self,
+        line: str,
+        plain: Style,
+        spans: list[tuple[int, int, Style]],
+        mark: tuple[int, int] | None,
+    ) -> list[Segment]:
+        """A row of prose as segments: each span in its style, and the marked run in
+        the marked style over it."""
+        cells = [plain] * len(line)
+        for begin, end, style in spans:
+            if begin < len(line):
+                cells[begin:end] = [plain + style] * (min(end, len(line)) - begin)
+        if mark is not None:
+            begin, end = mark
+            marked = Style.parse(self._marked)
+            cells[begin:end] = [style + marked for style in cells[begin:end]]
+        segments = []
+        start = 0
+        for at in range(1, len(line) + 1):
+            if at == len(line) or cells[at] != cells[start]:
+                segments.append(Segment(line[start:at], cells[start]))
+                start = at
+        return segments
 
 
 def _italicized(strip: Strip) -> Strip:
@@ -400,9 +456,14 @@ class WorkArea(VerticalScroll):
     Each entry is painted as its rendered lines with a label on the left, separated by
     a blank line, stacking upward from the bottom of the pane.
 
-    Nothing wraps: a render wider than the pane is clipped at the right edge until
+    No expression wraps: a render wider than the pane is clipped at the right edge until
     Ctrl-Right scrolls it into view. This preserves the guarantee the selection relies
     on, one rectangle per subexpression.
+
+    Prose has no label and does wrap, to the width of the pane less a margin, in its own
+    styles and colors (see `Palette.nearest`). Highlighted, it is not inverted but
+    marked, as Derive for Windows marks a text object, by a bar in the highlight's color
+    down its margin, so nothing moves as the highlight does.
 
     As in Derive, horizontal scrolling moves only the selected entry, so the others stay
     aligned with their labels. Ctrl-Right and Ctrl-Left scroll manually, and moving the
@@ -441,7 +502,10 @@ class WorkArea(VerticalScroll):
         #: The selected entry, its start row, the selection and the pane size when the
         #: selection was last scrolled into view, so that a pane scrolled by hand stays
         #: put until one of them changes.
-        self._revealed: tuple[Entry, int, Rect | None, Size] | None = None
+        self._revealed: tuple[Item, int, Rect | None, Size] | None = None
+        #: The terminal style of each style of prose drawn, for the colors it was drawn
+        #: in.
+        self._styles: dict[tuple[prose.Style, str, str], Style] = {}
 
     def reset(self) -> None:
         """Reset scroll and layout state, for reuse in a new window."""
@@ -456,36 +520,60 @@ class WorkArea(VerticalScroll):
 
     def show(
         self,
-        entries: list[Entry],
+        entries: list[Item],
         selected: int | None,
         rect: tuple[int, int, int, int] | None,
+        width: int | None = None,
     ) -> None:
+        """Paint `entries`, the one at `selected` highlighted where `rect` says, or if it
+        is prose, by a bar in its margin. Prose is wrapped to `width`, the pane's by
+        default."""
         styles = self.app.palette.styles
-        self._follow(entries, selected, rect)
+        width = max(1, width or self.size.width or WIDTH)
+        marked_note = selected is not None and isinstance(entries[selected], Note)
+        if marked_note:
+            note = entries[selected]
+            assert isinstance(note, Note)
+            laid = note.layout(width)
+            rect = (0, 0, laid.height, laid.width)
+        self._follow(entries, selected, rect, width)
+        bar = Style(color=self.app.palette.dimmed("work-foreground"))
         lines: list[str] = []
-        # Each entry's start line and start column.
+        spans: Spans = {}
+        # Each entry's start line, start column and height.
         starts: list[int] = []
         indents: list[int] = []
+        heights: list[int] = []
         for index, entry in enumerate(entries):
             if index:
                 lines.append("")
             starts.append(len(lines))
             indents.append(_indent(entry))
-            lines.extend(_painted(entry, self.shift if index == selected else 0))
-        self._drawn = [
-            (start, indent, entries[index].height)
-            for index, (start, indent) in enumerate(zip(starts, indents, strict=True))
-        ]
+            heights.append(entry.rows(width))
+            if isinstance(entry, Note):
+                laid = entry.layout(width)
+                margin = (_BAR if index == selected else "").ljust(MARGIN)
+                for line, runs in zip(laid.lines, laid.spans, strict=True):
+                    spans[len(lines)] = [
+                        (MARGIN + span.start, MARGIN + span.end, self._style(span.style))
+                        for span in runs
+                    ]
+                    if index == selected:
+                        spans[len(lines)].append((0, len(_BAR), bar))
+                    lines.append(margin + line.ljust(laid.width))
+            else:
+                lines.extend(_painted(entry, self.shift if index == selected else 0))
+        self._drawn = list(zip(starts, indents, heights, strict=True))
         self._shifted = selected
         marks = None
-        if selected is not None and rect is not None:
+        if selected is not None and rect is not None and not marked_note:
             marks = _marks(starts[selected], indents[selected], rect, self.shift)
-        self.content.paint(lines, styles["work"], styles["selection"], marks)
+        self.content.paint(lines, styles["work"], styles["selection"], marks, spans)
         if selected is None:
             self._revealing = self._revealed = None
             return
         entry = entries[selected]
-        top, _, height, _ = rect if rect is not None else (0, 0, entry.height, 0)
+        top, _, height, _ = rect if rect is not None else (0, 0, heights[selected], 0)
         at = (entry, starts[selected], rect, self.size)
         last = self._revealed
         if last is not None and last[0] is entry and last[1:] == at[1:]:
@@ -493,6 +581,21 @@ class WorkArea(VerticalScroll):
         self._revealed = at
         self._revealing = Region(0, starts[selected] + top, 1, height)
         self.call_after_refresh(self._reveal)
+
+    def _style(self, style: prose.Style) -> Style:
+        """How prose of `style` is drawn: its color as the palette has it, and larger
+        text in bold."""
+        palette = self.app.palette
+        key = (style, palette.color("text"), palette.color("work-background"))
+        drawn = self._styles.get(key)
+        if drawn is None:
+            drawn = self._styles[key] = Style(
+                color=palette.nearest(style.color),
+                bold=style.bold or style.larger,
+                italic=style.italic,
+                underline=style.underline,
+            )
+        return drawn
 
     def _reveal(self) -> None:
         """Scroll the selection into view, once the layout has room for it.
@@ -569,9 +672,10 @@ class WorkArea(VerticalScroll):
 
     def _follow(
         self,
-        entries: list[Entry],
+        entries: list[Item],
         selected: int | None,
         rect: tuple[int, int, int, int] | None,
+        width: int,
     ) -> None:
         """Update the scroll state and bring a moved highlight into view.
 
@@ -586,7 +690,8 @@ class WorkArea(VerticalScroll):
             self.shift, self._widest, self._indent = 0, 0, _LABEL_WIDTH
             return
         entry = entries[selected]
-        self._widest, self._indent = entry.layout.width, _indent(entry)
+        laid = entry.layout(width) if isinstance(entry, Note) else entry.layout
+        self._widest, self._indent = laid.width, _indent(entry)
         # Until the pane has a size, leave the selection unfollowed rather than follow
         # it wrongly.
         if rect is None or not self.size.width:

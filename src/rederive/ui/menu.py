@@ -621,6 +621,29 @@ def move_block(number: int) -> settings.Dialog:
     )
 
 
+def move_note(before: int | str) -> settings.Dialog:
+    """The dialog asking where to moVe highlighted prose, which has no label to name it
+    by: the label of the entry to put it before, or `end`."""
+    return settings.Dialog(
+        "MOVE:",
+        (
+            (
+                settings.NumberField(
+                    "Before",
+                    ENTER_LABEL_OR_END,
+                    "MoveBefore",
+                    before,
+                    minimum=1,
+                    recorded=False,
+                    word=END,
+                ),
+            ),
+        ),
+        stored=False,
+        tracks_selection=True,
+    )
+
+
 def annotate_entry(number: int) -> settings.Dialog:
     """The dialog asking which expression `Manage Annotate` annotates.
 
