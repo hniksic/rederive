@@ -2143,6 +2143,15 @@ LIBRARY_CASES = [
         ("LIN2_CCF(6, 9, 10, x, c1, c2)", "2*c*x*(-3)^x + c*(-3)^x + 5/8"),
         ("LIN2_CCF(-3, 2, 0, x, c1, c2)", "c*2^x + 2*c"),
         ("LIN2_CCF(-2, 1, 0, x, c1, c2)", "2*c*x + c"),
+        ("LIN2_CCF(-3, 2, n, n, a, b)", "a*2^n + b - n^2/2 - n/2 - 1"),
+        ("LIN2_CCF(1, 1, 3, n, a, b)", "b*COS(2*pi*n/3) + a*SIN(2*pi*n/3) + 1"),
+        # Derive 6.10 also leaves these sums standing.
+        (
+            "LIN2_CCF(1, 1, n, n, a, b)",
+            "SUM(-2*SQRT(3)*n*COS(pi*(2*n/3 + 1/6))/3, n)*COS(2*pi*n/3) + "
+            "b*COS(2*pi*n/3) + SUM(-2*SQRT(3)*n*SIN(pi*(2*n/3 + 1/6))/3, n)*"
+            "SIN(2*pi*n/3) + a*SIN(2*pi*n/3)",
+        ),
     ),
     (
         "LIN2_CCF_BV",

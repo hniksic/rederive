@@ -3279,6 +3279,9 @@ def _reflected(head: sp.Sum) -> sp.Basic | None:
     if not (length.is_integer and length.is_nonnegative):
         return None
     reflected = sp.Sum(head.function.subs(index, low + high - index), head.limits[0])
+    # The reflected summand may have terms the summand had as one: see `_reindexed`.
+    if not _searchable(reflected):
+        return None
     value = attempt(reflected, lambda s: s.doit(deep=False))
     if value is None or value.has(sp.Sum):
         return None
@@ -3310,6 +3313,13 @@ def _reindexed(head: sp.Sum) -> sp.Basic | None:
     (shift,) = shifts
     term = head.function.subs(index, index - shift)
     moved = sp.Sum(term, (index, low + shift, high + shift))
+    # SymPy issue, still in 1.15.0rc3: shifting `k*w(k)` gives `(k - c)*w(k - c)`, which
+    # sympy splits into two terms and then searches for a telescope (see
+    # `_trigonometric_terms`). With a trigonometric `w` that may never return: the
+    # summand `LIN2_CCF(1, 1, n, n, a, b)` sums, with its index shifted, ran for minutes
+    # without returning.
+    if not _searchable(moved):
+        return None
     value = attempt(moved, lambda s: s.doit(deep=False))
     if value is None or value.has(sp.Sum):
         return None

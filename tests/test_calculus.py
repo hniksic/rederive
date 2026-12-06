@@ -823,6 +823,17 @@ def test_trigonometric_terms_are_not_searched_for_a_telescope(text, expected):
     assert simp(text) == expected
 
 
+def test_a_shifted_index_is_not_searched_for_a_telescope():
+    """Shifting the index of `k*w(k + 1)` gives `(k - 1)*w(k)`, which sympy splits in
+    two and searches for a telescope like a two-term summand. The summand, before its
+    denominator is seen to be the constant `COS(pi/6)`, is the one `LIN2_CCF(1, 1, n,
+    n, a, b)` sums; it ran for minutes. The sum is tried again in normal form."""
+    assert simp(
+        "SUM(k*COS(pi*(2*k/3 + 2/3))/(SIN(pi*(2*k/3 + 2/3))*SIN(2*pi*(k + 1)/3 + pi/6)"
+        " + COS(pi*(2*k/3 + 2/3))*COS(2*pi*(k + 1)/3 + pi/6)), k)"
+    ) == "SUM(-2*SQRT(3)*k*SIN(pi*(2*k/3 + 1/6))/3, k)"
+
+
 @pytest.mark.parametrize(
     "text, expected",
     [
