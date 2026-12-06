@@ -150,8 +150,8 @@ VECTOR(u, [x, y], [a, c], [b, d])
 | `SORT(v)` | ascending: numbers, then variables and strings by name, then other expressions; `SORT(v, p, x, y)` orders by the test p: x goes before y where p holds |
 
 A matrix is a vector of its rows. These functions also work on a string, as a vector of
-characters, and on an integer, as a vector of digits: `"Rederive" SUB 3` is `"d"`, and
-`REVERSE(123)` is 321.
+characters, and on an integer, as a vector of digits, except that INSERT and REPLACE
+into an integer give ?: `"Rederive" SUB 3` is `"d"`, and `REVERSE(123)` is 321.
 
 | Function | Meaning |
 |---|---|

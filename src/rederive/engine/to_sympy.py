@@ -7227,20 +7227,19 @@ def _joined(values: Sequence[sp.Basic]) -> sp.Basic:
 def _splicing(value: sp.Basic, target: sp.Basic) -> tuple[_Sequence, tuple]:
     """`target` as a sequence, and the items `value` puts into it.
 
-    In a vector `value` is one element. In a string or integer it contributes all its
-    characters or digits, and if either is a string, both are read as text (see
-    `_joined`). Raises if `value` can't go into `target`."""
+    In a vector `value` is one element. In a string it contributes all its characters,
+    an integer `value` its digits as text (see `_text`): `INSERT(5, "123", 2)` is
+    `"1523"`. Raises if `value` can't go into `target`, or `target` is no vector or
+    string."""
     sequence = _as_sequence_of(target)
     if sequence.kind == "vector":
         return sequence, (value,)
-    if sequence.kind == "string" or isinstance(value, StringLiteral):
-        inserted = _text(value)
-        if inserted is None:
-            raise TypeError("not a string")
-        return _as_sequence_of(StringLiteral(_text(target))), tuple(inserted)
-    if not isinstance(value, sp.Integer):
-        raise TypeError("not an integer")
-    return sequence, tuple(str(abs(int(value))))
+    if sequence.kind != "string":
+        raise TypeError("not a vector or string")
+    inserted = _text(value)
+    if inserted is None:
+        raise TypeError("not a string")
+    return sequence, tuple(inserted)
 
 
 def _dimension(conv: Converter, args: list) -> sp.Basic:
@@ -7537,8 +7536,9 @@ def _replaced(conv: Converter, args: list) -> sp.Basic:
     counting from the right if `n` is negative.
 
     New value first, then the sequence, as in the manual and `INSERT`. `n` defaults to
-    1. A string or integer `u` replaces one character or digit by all of its own (see
-    `_splicing`). An integer `n` that designates no element (0, or past either end)
+    1. A string or integer `u` replaces one character of a string by all of its own
+    (see `_splicing`). An integer `v` is `?`, as for `INSERT`. An integer `n` that
+    designates no element (0, or past either end)
     replaces nothing, as `DELETE` deletes nothing there: a program walking a row index
     down past the first row leaves the matrix as it is. A fractional or symbolic `n`
     leaves the call standing.
@@ -7546,6 +7546,8 @@ def _replaced(conv: Converter, args: list) -> sp.Basic:
     value, target, *rest = args
     if len(rest) > 1:
         raise TypeError("too many arguments")
+    if isinstance(target, sp.Integer):
+        return sp.nan
     sequence, items = _splicing(value, target)
     index = rest[0] if rest else sp.Integer(1)
     place = place_of(index, len(sequence.items))
@@ -7563,10 +7565,15 @@ def _inserted(conv: Converter, args: list) -> sp.Basic:
     Arguments are ordered as for `REPLACE`, and `n` defaults to 1. One past the end
     appends: `INSERT(d, [a, b, c], 4)` is `[a, b, c, d]`. So does 0, the end of the
     count from the right, where -1 inserts before the last element.
+
+    An integer `v` is `?`, as in Derive 6.10: an integer is no sequence of digits to
+    insert into, though `DIM` and `REVERSE` count and reverse its digits.
     """
     value, target, *rest = args
     if len(rest) > 1:
         raise TypeError("too many arguments")
+    if isinstance(target, sp.Integer):
+        return sp.nan
     sequence, items = _splicing(value, target)
     index = rest[0] if rest else sp.Integer(1)
     count = len(sequence.items)
