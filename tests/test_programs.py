@@ -1001,19 +1001,26 @@ async def test_iterates_runs_until_a_value_repeats_any_earlier_one():
     )
 
 
-async def test_an_iterate_undefined_at_its_values_comes_from_the_simplified_body():
-    """A divided difference is 0/0 where the iterates have converged; simplified with
-    the variable symbolic, as Derive simplifies the body, it is a polynomial."""
+async def test_an_iterate_is_the_body_at_the_previous_one_then_simplified():
+    """The body is not simplified with its variable symbolic first, as Derive 6.10
+    doesn't: `(x^2 - 1)/(x - 1)` is `x + 1` only where `x` isn't 1, so at 1 the iterate
+    is undefined, and so is every one after it. A divided difference is likewise 0/0
+    where the iterates have converged."""
     await run(
+        ("ITERATES((x^2 - 1)/(x - 1), x, 1, 2)", "[1, ?, ?]"),
+        ("ITERATE((x^2 - 1)/(x - 1), x, 1, 1)", "?"),
+        ("ITERATES((x^2 - 1)/(x - 1), x, 2, 2)", "[2, 3, 4]"),
+        ("ITERATES(SIN(x)/x, x, 0, 1)", "[0, ?]"),
+        ("ITERATES(x/x, x, 0, 2)", "[0, ?, ?]"),
         (
             "ITERATES([m SUB 2, (m SUB 2^3 - m SUB 1^3)/(m SUB 2 - m SUB 1)], m, "
             "[10, 10], 1)",
-            "[[10, 10], [10, 300]]",
+            "[[10, 10], [10, ?]]",
         ),
         (
             "ITERATES([ELEMENT(m, 2), (ELEMENT(m, 2)^3 - ELEMENT(m, 1)^3)/"
             "(ELEMENT(m, 2) - ELEMENT(m, 1))], m, [10, 10], 1)",
-            "[[10, 10], [10, 300]]",
+            "[[10, 10], [10, ?]]",
         ),
     )
 

@@ -266,7 +266,10 @@ def test_subst_diff_of_a_declared_function_is_the_difference_of_its_calls():
         ("PRODUCT(k, k, 5, 3, 2)", "1"),
         ("PRODUCT(k*x, k, 7, 1, 2)", "1/(15*x^2)"),
         ("SUM(k, k, 7, 3, 2/3)", "-25"),
+        ("SUM(k, k, 5, 2, 2)", "-3"),
+        ("SUM(k, k, 1, 2, 1/2)", "9/2"),
         ("SUM(x^i, i, 0, 6, 2)", "x^6 + x^4 + x^2 + 1"),
+        # A step of 0 never passes the upper end; Derive 6.10 gives 0 (see `_stepped`).
         ("SUM(k, k, 1, 3, 0)", "SUM(k, k, 1, 3, 0)"),
         ("SUM(k, k, 1, 3, s)", "SUM(k, k, 1, 3, s)"),
         # With a symbolic end, a step of 1 is the four-argument form, and another step

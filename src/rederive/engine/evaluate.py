@@ -565,53 +565,6 @@ def _put_back(value: sp.Basic, held: Mapping[str, sp.Basic]) -> sp.Basic:
         return value
 
 
-def _with_elements(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.Basic:
-    """`value` with the values `written` for its variables, a vector's elements for the
-    subscripted variable `m SUB k` and for `ELEMENT(m, k)` (k a number) where the
-    variable `m` takes a vector."""
-    replaced: dict[sp.Basic, sp.Basic] = dict(written)
-    for call in value.atoms(sp.Function):
-        if type(call).__name__ != "ELEMENT" or len(call.args) != 2:
-            continue
-        vector, place = written.get(call.args[0]), call.args[1]
-        if isinstance(vector, Vector) and place.is_Integer and place > 0:
-            replaced[call] = _element_or_undefined(vector, int(place))
-    for symbol in value.free_symbols:
-        base, _, index = getattr(symbol, "name", "").partition(" SUB ")
-        if not index.isdigit() or int(index) < 1:
-            continue
-        for variable, vector in written.items():
-            if isinstance(vector, Vector) and getattr(variable, "name", None) == base:
-                replaced[symbol] = _element_or_undefined(vector, int(index))
-    return value.xreplace(replaced)
-
-
-def _fills(value: sp.Basic, filled: sp.Basic) -> bool:
-    """Whether `filled` is `value` with only its undefined parts given values: equal
-    wherever `value` is defined, element by element in vectors."""
-    if not _undefined_in(value):
-        return value == filled
-    if isinstance(value, Vector):
-        return (
-            isinstance(filled, Vector)
-            and len(value.args) == len(filled.args)
-            and all(_fills(one, other) for one, other in zip(value.args, filled.args))
-        )
-    return True
-
-
-def _element_or_undefined(vector: Vector, place: int) -> sp.Basic:
-    return vector.args[place - 1] if place <= len(vector.args) else sp.nan
-
-
-def _undefined_in(value: sp.Basic) -> bool:
-    """Whether `value` is undefined or holds an undefined part."""
-    try:
-        return isinstance(value, sp.Basic) and value.has(sp.nan, sp.zoo)
-    except Exception:
-        return False
-
-
 def _assigned_names(node: Node) -> set[str]:
     """The names the assignments in `node` assign, wherever they are in it."""
     found = set()
@@ -3048,17 +3001,6 @@ class _Evaluator(Converter):
                 start, *count = limits
                 if uncounted:
                     count = []
-                symbolic: list[sp.Basic | None] = []
-
-                def following(values: Sequence[sp.Basic]) -> sp.Basic:
-                    value = at(*values)
-                    if _undefined_in(value):
-                        filled = self._through_symbolic(
-                            body, index, inner, values, symbolic
-                        )
-                        if filled is not None and _fills(self._settled(value), filled):
-                            value = filled
-                    return value
 
                 return iterated(
                     name,
@@ -3066,9 +3008,13 @@ class _Evaluator(Converter):
                     index,
                     start,
                     count,
-                    # Each iterate is simplified, as Derive simplifies it, so that an
-                    # iterate equal to an earlier one is recognized as such.
-                    lambda _, values: self._settled(self._iterate(following(values))),
+                    # Each iterate is the body with the previous one put in, then
+                    # simplified, as Derive simplifies it, so that an iterate equal to
+                    # an earlier one is recognized as such. The body is not simplified
+                    # first: a rewrite that holds only for a symbolic variable, such as
+                    # `(x^2 - 1)/(x - 1) = x + 1`, would give the iterate a value where
+                    # the body has none.
+                    lambda _, values: self._settled(self._iterate(at(*values))),
                 )
             if type(index) is not sp.Symbol:
                 return None
@@ -3096,49 +3042,6 @@ class _Evaluator(Converter):
             return over_values(chosen, limits)
         except Exception:
             return None
-
-    def _through_symbolic(
-        self,
-        body: Node,
-        index: sp.Basic,
-        inner: Environment,
-        values: Sequence[sp.Basic],
-        symbolic: list[sp.Basic | None],
-    ) -> sp.Basic | None:
-        """The iterate at `values` from the body simplified with its variable symbolic,
-        as Derive simplifies it before iterating, for where the body evaluated at
-        `values` is undefined: a divided difference `(F(x2) - F(x1))/(x2 - x1)` is a
-        polynomial in `x1` and `x2`, defined where the iterates have converged and `x1 =
-        x2`. None if that gives no defined value.
-
-        `symbolic` caches the simplified body, computed once within a budget of work; a
-        body that assigns or draws is not evaluated so.
-        """
-        if not symbolic:
-            general = None
-            if not (_assigned_names(body) or _draws(body)):
-                try:
-                    general = within(
-                        budget.REWRITING,
-                        lambda: self._settled(self.within(inner).convert(body)),
-                    )
-                except Exception:
-                    general = None
-            symbolic.append(general)
-        general = symbolic[0]
-        if general is None:
-            return None
-        variables = list(index.args) if isinstance(index, Vector) else [index]
-        try:
-            written = _with_elements(
-                general, dict(zip(variables, values, strict=True))
-            )
-            value = self._settled(written)
-        except Exception:
-            return None
-        if _undefined_in(value) or written.free_symbols & set(variables):
-            return None
-        return value
 
     def _iterate(self, value: sp.Basic) -> sp.Basic:
         """`value`, the next iterate of an `ITERATE` or `ITERATES`.
@@ -5241,7 +5144,6 @@ def _iterated_closure(node: Node) -> Native | None:
             return native_of(made)
         current = native_of(written[0])
         iterates = [current]
-        symbolic: list[sp.Basic | None] = []
         outside = evaluator.indices or {}
         try:
             for _ in range(count):
@@ -5250,17 +5152,9 @@ def _iterated_closure(node: Node) -> Native | None:
                 at.indices = {**outside, variable: current}
                 value = following(at)
                 if type(value) not in SCALARS:
-                    # As `_counted` makes an iterate: simplified, and where undefined,
-                    # from the body simplified with its variable symbolic.
+                    # As `_counted` makes an iterate: the body at the previous one,
+                    # simplified.
                     value = _assigned_value(sympy_of(value))
-                    if _undefined_in(value):
-                        filled = evaluator._through_symbolic(
-                            body, index, inner, [sympy_of(current)], symbolic
-                        )
-                        if filled is not None and _fills(
-                            evaluator._settled(value), filled
-                        ):
-                            value = filled
                     value = native_of(evaluator._settled(evaluator._iterate(value)))
                 current = value
                 if sequence:

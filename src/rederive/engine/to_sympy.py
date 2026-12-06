@@ -6337,6 +6337,10 @@ def _stepped(
     a fresh variable `j` from 0 to `FLOOR((n - m)/s)`, with `k` written as `m + s*j`,
     which follows the same convention, as sympy's does. A zero or symbolic step leaves
     the call standing.
+
+    Derive 6.10 gives 0 for `SUM(k, k, 1, 3, 0)` (observed 2026-12-06). Rederive leaves
+    it standing: with a step of 0 the index stays at 1 and never passes 3, so the terms
+    never end: 1 + 1 + 1 + ... has no finite sum, let alone 0.
     """
     expression, index, low, high, step = args
     if type(index) is not sp.Symbol or not step.is_number or step.is_zero is not False:
