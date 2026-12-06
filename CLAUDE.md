@@ -50,3 +50,6 @@ terminal UIO over over a SymPy-based engine. Python 3.14+, managed with `uv`.
   test may reject a candidate or pick what to try, provided the result is then proved
   exactly. Numbers are computed where the user asked for them: approximation, numeric
   solving, plotting.
+- When working around a sympy bug (e.g. where sympy behaves contrary to docs, or takes
+  too long to execute something, etc.) note so, as well as whether the next unreleased
+  version of sympy (currently 1.15-x) fixed the issue.
