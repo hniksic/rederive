@@ -58,13 +58,13 @@ def math_file(path, *lines):
 # -- the texts ----------------------------------------------------------------------
 
 
-def test_the_library_has_351_definitions_two_of_them_variables_and_49_computed():
-    assert len(library.DEFINED) == 351
+def test_the_library_has_370_definitions_two_of_them_variables_and_49_computed():
+    assert len(library.DEFINED) == 370
     assert library.VARIABLES == {"default1", "random_sign"}
     assert len(library.COMPUTED) == 49
     assert not library.DEFINED & library.COMPUTED
     assert library.COMPUTED <= library.FUNCTIONS
-    assert len(library.GROUPS) == 400
+    assert len(library.GROUPS) == 419
     assert len(set(library.GROUPS.values())) == 23
 
 
@@ -1290,6 +1290,12 @@ LIBRARY_CASES = [
         ("CHEBYSHEV_T_SERIES(x^2, x, 0, 2, 0, 2)", "3/2"),
         ("CHEBYSHEV_T_SERIES(x^3, x, -1, 1, 1, 3)", "3*x/4"),
         ("CHEBYSHEV_T_SERIES(EXP(x), x, -1, 1, 3, 2)", "\"k must be <= n\""),
+    ),
+    (
+        "CHEBYSHEV_T_LIST",
+        ("CHEBYSHEV_T_LIST(4, x)", "[1, x, 2*x^2 - 1, 4*x^3 - 3*x]"),
+        ("CHEBYSHEV_T_LIST(5, 1/2)", "[1, 1/2, -1/2, -1, -1/2]"),
+        ("CHEBYSHEV_T_LIST(7, x) = CHEBYCHEV_T_LIST(7, x)", "true"),
     ),
     # -- MiscellaneousFunctions --------------------------------------------------------
     (
@@ -2727,6 +2733,95 @@ LIBRARY_CASES = [
         ("GEGENBAUER_C_LIST(5, 2, x) SUB 5", "80*x^4 - 48*x^2 + 3"),
         ("GEGENBAUER_C_LIST(3, a, x)", "[1, 2*a*x, a*(2*x^2*(a + 1) - 1)]"),
         ("GEGENBAUER_C_LIST(2, 1, x)", "[1, 2*x]"),
+    ),
+    # Each family's squared norm is the integral of the square of one of its polynomials
+    # against its weight, over its interval.
+    (
+        "CHEBYCHEV_T_WEIGHT",
+        ("CHEBYCHEV_T_WEIGHT(x)", "1/SQRT(1 - x^2)"),
+        ("INT(CHEBYCHEV_T(0, x)^2*CHEBYCHEV_T_WEIGHT(x), x, -1, 1)", "pi"),
+        ("INT(CHEBYCHEV_T(2, x)^2*CHEBYCHEV_T_WEIGHT(x), x, -1, 1)", "pi/2"),
+    ),
+    (
+        "CHEBYCHEV_T_SQUARED_NORM",
+        ("CHEBYCHEV_T_SQUARED_NORM(0)", "pi"),
+        ("CHEBYCHEV_T_SQUARED_NORM(2)", "pi/2"),
+    ),
+    (
+        "CHEBYCHEV_U_WEIGHT",
+        ("CHEBYCHEV_U_WEIGHT(x)", "SQRT(1 - x^2)"),
+        ("INT(CHEBYCHEV_U(2, x)^2*CHEBYCHEV_U_WEIGHT(x), x, -1, 1)", "pi/2"),
+    ),
+    ("CHEBYCHEV_U_SQUARED_NORM", ("CHEBYCHEV_U_SQUARED_NORM(2)", "pi/2")),
+    (
+        "LEGENDRE_P_WEIGHT",
+        ("LEGENDRE_P_WEIGHT(x)", "1"),
+        ("INT(LEGENDRE_P(3, x)^2*LEGENDRE_P_WEIGHT(x), x, -1, 1)", "2/7"),
+    ),
+    (
+        "LEGENDRE_P_SQUARED_NORM",
+        ("LEGENDRE_P_SQUARED_NORM(3)", "2/7"),
+        ("LEGENDRE_P_SQUARED_NORM(0)", "2"),
+    ),
+    (
+        "HERMITE_H_WEIGHT",
+        ("HERMITE_H_WEIGHT(x)", "#e^(-x^2)"),
+        ("INT(HERMITE_H(2, x)^2*HERMITE_H_WEIGHT(x), x, -inf, inf)", "8*SQRT(pi)"),
+    ),
+    (
+        "HERMITE_H_SQUARED_NORM",
+        ("HERMITE_H_SQUARED_NORM(2)", "8*SQRT(pi)"),
+        ("HERMITE_H_SQUARED_NORM(n)", "SQRT(pi)*2^n*n!"),
+    ),
+    (
+        "HERMITE_HE_WEIGHT",
+        ("HERMITE_HE_WEIGHT(x)", "#e^(-x^2/2)"),
+        (
+            "INT(HERMITE_HE(3, x)^2*HERMITE_HE_WEIGHT(x), x, -inf, inf)",
+            "6*SQRT(2)*SQRT(pi)",
+        ),
+    ),
+    ("HERMITE_HE_SQUARED_NORM", ("HERMITE_HE_SQUARED_NORM(3)", "6*SQRT(2)*SQRT(pi)")),
+    (
+        "LAGUERRE_L_WEIGHT",
+        ("LAGUERRE_L_WEIGHT(x)", "#e^(-x)"),
+        ("INT(LAGUERRE_L(3, x)^2*LAGUERRE_L_WEIGHT(x), x, 0, inf)", "1"),
+    ),
+    ("LAGUERRE_L_SQUARED_NORM", ("LAGUERRE_L_SQUARED_NORM(3)", "1")),
+    (
+        "GENERALIZED_LAGUERRE_WEIGHT",
+        ("GENERALIZED_LAGUERRE_WEIGHT(2, x)", "x^2*#e^(-x)"),
+        (
+            "INT(GENERALIZED_LAGUERRE(2, 2, x)^2*GENERALIZED_LAGUERRE_WEIGHT(2, x), x, 0, "
+            "inf)",
+            "12",
+        ),
+    ),
+    (
+        "GENERALIZED_LAGUERRE_SQUARED_NORM",
+        ("GENERALIZED_LAGUERRE_SQUARED_NORM(2, 2)", "12"),
+        ("GENERALIZED_LAGUERRE_SQUARED_NORM(1/2, 2)", "15*SQRT(pi)/16"),
+    ),
+    (
+        "JACOBI_P_WEIGHT",
+        ("JACOBI_P_WEIGHT(a, b, x)", "(x + 1)^b*(1 - x)^a"),
+        ("INT(JACOBI_P(2, 2, 1, x)^2*JACOBI_P_WEIGHT(2, 1, x), x, -1, 1)", "6/5"),
+    ),
+    (
+        "JACOBI_P_SQUARED_NORM",
+        ("JACOBI_P_SQUARED_NORM(2, 1, 2)", "6/5"),
+        ("JACOBI_P_SQUARED_NORM(1, 2, 3)", "16/15"),
+    ),
+    (
+        "GEGENBAUER_C_WEIGHT",
+        ("GEGENBAUER_C_WEIGHT(a, x)", "(1 - x^2)^(a - 1/2)"),
+        ("INT(GEGENBAUER_C(2, 3/2, x)^2*GEGENBAUER_C_WEIGHT(3/2, x), x, -1, 1)", "24/7"),
+        ("INT(GEGENBAUER_C(3, 2, x)^2*GEGENBAUER_C_WEIGHT(2, x), x, -1, 1)", "3*pi"),
+    ),
+    (
+        "GEGENBAUER_C_SQUARED_NORM",
+        ("GEGENBAUER_C_SQUARED_NORM(3/2, 2)", "24/7"),
+        ("GEGENBAUER_C_SQUARED_NORM(2, 3)", "3*pi"),
     ),
     # -- ProbabilityFunctions ----------------------------------------------------------
     (

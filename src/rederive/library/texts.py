@@ -43,7 +43,8 @@ Where the texts of each group come from:
 - RationalApproximation: Recovered from published Derive User Group newsletter
   worksheets (https://www.austromath.at/dug/): the saved state of 1 Derive 6 worksheet,
   for example 08/COL_PADE.dfw. Written for Rederive from the Derive 6.1 online help:
-  CHEBYSHEV_T_SERIES.
+  CHEBYSHEV_T_SERIES. Written for Rederive, as the list CHEBYCHEV_T_LIST gives under
+  Derive 6's other spelling: CHEBYSHEV_T_LIST.
 - MiscellaneousFunctions: Recovered from published Derive User Group newsletter
   worksheets (https://www.austromath.at/dug/): the saved state of 22 Derive 6
   worksheets, for example 103/Hill_new.dfw; INT_PARTS from the Derive 6.00 copy,
@@ -79,7 +80,8 @@ Where the texts of each group come from:
 - EllipticIntegrals: The Derive for DOS 4.11 file ELLIPTIC.MTH, from the Derive for DOS
   distributions published on the Internet Archive
   (https://archive.org/details/derive-for-dos-v-4,
-  https://archive.org/details/derive314cas).
+  https://archive.org/details/derive314cas). The helpers of EIF carry Derive 6's names,
+  EIF_AUX1 to EIF_AUX9.
 - ExponentialIntegrals: Recovered from published Derive User Group newsletter worksheets
   (https://www.austromath.at/dug/): the saved state of 10 Derive 6 worksheets, for
   example 108/GlockenspielSum4.dfw.
@@ -94,7 +96,13 @@ Where the texts of each group come from:
 - OrthogonalPolynomials: The Derive for DOS 4.11 file ORTH_POL.MTH, from the Derive for
   DOS distributions published on the Internet Archive
   (https://archive.org/details/derive-for-dos-v-4,
-  https://archive.org/details/derive314cas).
+  https://archive.org/details/derive314cas). Written for Rederive from the standard
+  formulas, under the names and parameters Derive 6 gives them: CHEBYCHEV_T_WEIGHT,
+  CHEBYCHEV_T_SQUARED_NORM, CHEBYCHEV_U_WEIGHT, CHEBYCHEV_U_SQUARED_NORM,
+  LEGENDRE_P_WEIGHT, LEGENDRE_P_SQUARED_NORM, HERMITE_H_WEIGHT, HERMITE_H_SQUARED_NORM,
+  HERMITE_HE_WEIGHT, HERMITE_HE_SQUARED_NORM, LAGUERRE_L_WEIGHT, LAGUERRE_L_SQUARED_NORM,
+  GENERALIZED_LAGUERRE_WEIGHT, GENERALIZED_LAGUERRE_SQUARED_NORM, JACOBI_P_WEIGHT,
+  JACOBI_P_SQUARED_NORM, GEGENBAUER_C_WEIGHT, GEGENBAUER_C_SQUARED_NORM.
 - ProbabilityFunctions: Recovered from published Derive User Group newsletter worksheets
   (https://www.austromath.at/dug/): the saved state of 16 Derive 6 worksheets, for
   example 10/kozubik.dfw.
@@ -343,6 +351,7 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "j_)/2)*IF(j_ = 0, 1/2, 1), 0), m_, j_, n), j_, 0, k), t_, (2*x - a - "
             "b)/(b - a)), Rational)))"
         ),
+        "CHEBYSHEV_T_LIST(n, x) := RECURRENCE(2*x*v_ SUB 1 - v_ SUB 2, v_, [x, 1], n)",
     ),
     "MiscellaneousFunctions": (
         "RATIO_TEST(t, n):=LIM(ABS(LIM(t, n, n + 1)/t), n, inf)",
@@ -1098,16 +1107,19 @@ TEXTS: dict[str, tuple[str, ...]] = {
         ),
         "JACOBI_AM(u,m,n):=(JACOBI_AUX(u,JACOBI_AGM(m,n),n)) SUB 1",
         "KI(m,n):=pi/(2*(JACOBI_AGM(m,n)) SUB (n+1) SUB 1)",
-        "RF1(v,lambda):=[(v SUB 1+lambda)/4,(v SUB 2+lambda)/4,(v SUB 3+lambda)/4]",
-        "RF2(v):=SQRT(v SUB 2*v SUB 3)+SQRT(v SUB 1*v SUB 3)+SQRT(v SUB 1*v SUB 2)",
-        "RF3(x,y,z,n):=ITERATE(RF1(v_,RF2(v_)),v_,[x,y,z],n)",
-        "RF4(ave,v):=[1,1,1]-v/ave",
-        "RF5(v):=[v SUB 1*v SUB 2-v SUB 3*v SUB 3,v SUB 1*v SUB 2*v SUB 3]",
-        "RF6(v,ave):=(1+(v SUB 1/24-1/10-3*v SUB 2/44)*v SUB 1+v SUB 2/14)/SQRT(ave)",
-        "RF7(v,ave):=RF6(RF5(RF4(ave,v)),ave)",
-        "RF8(v):=RF7(v,AVERAGE(v))",
-        "RF9(x,y,z,n):=RF8(RF3(x,y,z,n))",
-        "EIF(phi,m,n):=SIN(phi)*RF9(COS(phi)^2,1-m*SIN(phi)^2,1,n)",
+        "EIF_AUX1(v,lambda):=[(v SUB 1+lambda)/4,(v SUB 2+lambda)/4,(v SUB 3+lambda)/4]",
+        "EIF_AUX2(v):=SQRT(v SUB 2*v SUB 3)+SQRT(v SUB 1*v SUB 3)+SQRT(v SUB 1*v SUB 2)",
+        "EIF_AUX3(x,y,z,n):=ITERATE(EIF_AUX1(v_,EIF_AUX2(v_)),v_,[x,y,z],n)",
+        "EIF_AUX4(ave,v):=[1,1,1]-v/ave",
+        "EIF_AUX5(v):=[v SUB 1*v SUB 2-v SUB 3*v SUB 3,v SUB 1*v SUB 2*v SUB 3]",
+        (
+            "EIF_AUX6(v,ave):=(1+(v SUB 1/24-1/10-3*v SUB 2/44)*v SUB 1+v SUB "
+            "2/14)/SQRT(ave)"
+        ),
+        "EIF_AUX7(v,ave):=EIF_AUX6(EIF_AUX5(EIF_AUX4(ave,v)),ave)",
+        "EIF_AUX8(v):=EIF_AUX7(v,AVERAGE(v))",
+        "EIF_AUX9(x,y,z,n):=EIF_AUX8(EIF_AUX3(x,y,z,n))",
+        "EIF(phi,m,n):=SIN(phi)*EIF_AUX9(COS(phi)^2,1-m*SIN(phi)^2,1,n)",
     ),
     "ExponentialIntegrals": (
         "LI(x, m):=EI(LN(x), m)",
@@ -1210,6 +1222,30 @@ TEXTS: dict[str, tuple[str, ...]] = {
         (
             "GEGENBAUER_C_LIST(n,a,x):=RECURRENCE((2*x*(a+DIMENSION(v_)-1)*v_ SUB "
             "1-(2*a+DIMENSION(v_)-2)*v_ SUB 2)/DIMENSION(v_),v_,[2*a*x,1],n)"
+        ),
+        "CHEBYCHEV_T_WEIGHT(x) := 1/SQRT(1 - x^2)",
+        "CHEBYCHEV_T_SQUARED_NORM(n) := IF(n = 0, pi, pi/2)",
+        "CHEBYCHEV_U_WEIGHT(x) := SQRT(1 - x^2)",
+        "CHEBYCHEV_U_SQUARED_NORM(n) := pi/2",
+        "LEGENDRE_P_WEIGHT(x) := 1",
+        "LEGENDRE_P_SQUARED_NORM(n) := 2/(2*n + 1)",
+        "HERMITE_H_WEIGHT(x) := #e^(-x^2)",
+        "HERMITE_H_SQUARED_NORM(n) := 2^n*n!*SQRT(pi)",
+        "HERMITE_HE_WEIGHT(x) := #e^(-x^2/2)",
+        "HERMITE_HE_SQUARED_NORM(n) := n!*SQRT(2*pi)",
+        "LAGUERRE_L_WEIGHT(x) := #e^(-x)",
+        "LAGUERRE_L_SQUARED_NORM(n) := 1",
+        "GENERALIZED_LAGUERRE_WEIGHT(a, x) := x^a*#e^(-x)",
+        "GENERALIZED_LAGUERRE_SQUARED_NORM(a, n) := (n + a)!/n!",
+        "JACOBI_P_WEIGHT(a, b, x) := (1 - x)^a*(1 + x)^b",
+        (
+            "JACOBI_P_SQUARED_NORM(a, b, n) := 2^(a + b + 1)*(n + a)!*(n + b)!/((2*n + "
+            "a + b + 1)*n!*(n + a + b)!)"
+        ),
+        "GEGENBAUER_C_WEIGHT(a, x) := (1 - x^2)^(a - 1/2)",
+        (
+            "GEGENBAUER_C_SQUARED_NORM(a, n) := pi*2^(1 - 2*a)*(n + 2*a - 1)!/(n!*(n + "
+            "a)*((a - 1)!)^2)"
         ),
     ),
     "ProbabilityFunctions": (
