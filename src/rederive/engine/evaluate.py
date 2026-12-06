@@ -260,9 +260,8 @@ class _Exit(BaseException):
     """`exit`, ending the innermost `LOOP` or `PROG` that is running, through the calls
     between, or else the whole evaluation. A `LOOP` it ends has the last value
     `Frame.last`; a `PROG` it ends, and an evaluation, has the value true. This is how
-    Derive 6.10 runs `exit` (observed 2026-12-06): with `g(k) := IF(k > 2, exit, k)`,
-    `g`'s `exit` ends the `LOOP` its caller is running, and `[1, g(3)]` at the prompt
-    is true."""
+    Derive 6.10 runs `exit`: with `g(k) := IF(k > 2, exit, k)`, `g`'s `exit` ends the
+    `LOOP` its caller is running, and `[1, g(3)]` at the prompt is true."""
 
 
 @dataclass(eq=False)
@@ -1579,18 +1578,16 @@ class _Evaluator(Converter):
         14`. The same holds for one made at top level.
 
         Derive 6.10, after `a := 3` and `a := a + 7`, writes the second as `a := a + 14`
-        and gives `a + 14` for `a` (observed 2026-12-06): it substitutes the new
-        definition into itself once more. Rederive gives `a := a + 7` and `a + 7`, what
-        was typed; the 14 is an artifact. This departure is the maintainer's decision,
-        made on 2026-12-06 after reviewing Derive's answer; don't change it to follow
-        Derive without asking.
+        and gives `a + 14` for `a`: it substitutes the new definition into itself once
+        more. Rederive gives `a := a + 7` and `a + 7`, what was typed; the 14 is an
+        artifact. This departure is the maintainer's decision, made after reviewing
+        Derive's answer; don't change it to follow Derive without asking.
 
         An assignment to a parameter of the running activation assigns the parameter,
         in a body that is no program as in one: with `m(p, q) := [q := 3, p]`, `m(y +
-        1, y)` is `[3, y + 1]`, and `y` keeps no value. This is Derive 6.10's (observed
-        2026-12-06), in which the newsletter's substitution idiom
-        `SIMPLE_SUBST(expr_, var_, svar_) := PART([var_ := svar_, expr_, var_ :=
-        var_], 2)` doesn't substitute.
+        1, y)` is `[3, y + 1]`, and `y` keeps no value. This is Derive 6.10's, in which
+        the newsletter's substitution idiom `SIMPLE_SUBST(expr_, var_, svar_) :=
+        PART([var_ := svar_, expr_, var_ := var_], 2)` doesn't substitute.
         """
         target, *values = node.children
         operator = str(node.value)
@@ -1631,14 +1628,14 @@ class _Evaluator(Converter):
         """Whether the assignment `node` of a global's own name, `x := x`, takes the
         global's value away, as `x :=` does: where it is the line evaluated, or where
         the global has no value. Elsewhere it assigns the global its value, as in
-        Derive 6.10 (observed 2026-12-06): `[s := v, v^2 - s, s := s]` is `[s := v,
-        v^2 - v, s := v]`, and leaves `s` the value `v`.
+        Derive 6.10: `[s := v, v^2 - s, s := s]` is `[s := v, v^2 - v, s := v]`, and
+        leaves `s` the value `v`.
 
-        Derive 6.10 writes `[s := s, s + 1]`, with `s` without a value, as it was typed
-        (observed 2026-12-06). Rederive writes `[s :=, s + 1]`, as it writes the line
-        `x := x`: both leave the variable without a value, in Derive too (`s` is then
-        `s`), and Rederive writes every assignment that does so as `x :=`, which shows
-        the effect, where `s := s` reads as a variable defined as itself."""
+        Derive 6.10 writes `[s := s, s + 1]`, with `s` without a value, as it was typed.
+        Rederive writes `[s :=, s + 1]`, as it writes the line `x := x`: both leave the
+        variable without a value, in Derive too (`s` is then `s`), and Rederive writes
+        every assignment that does so as `x :=`, which shows the effect, where `s := s`
+        reads as a variable defined as itself."""
         frame = self.env.frame
         if frame is not None and frame.line is node and self.env.depth == 0:
             return True
@@ -1938,15 +1935,14 @@ class _Evaluator(Converter):
             # Running a program over symbolic parameters need not end, so the body is
             # kept as written, and so is one that assigns or defines.
             #
-            # Derive 6.10 runs a body that is a program as it simplifies the definition
-            # (observed 2026-12-06): `w(t) := PROG(n := n + 1, t)` simplifies to
-            # `w(t) := t`, adding 1 to `n` once, and later calls of `w` don't count.
-            # Rederive keeps the program, so each call counts. Derive's simplified
-            # definition no longer does what the function was written to do: after it,
-            # `w(5)` leaves `n` as it is, and a body that shows or assigns something on
-            # each call does so once, when it is defined. This departure is the
-            # maintainer's decision, made on 2026-12-06 after reviewing Derive's answer;
-            # don't change it to follow Derive without asking.
+            # Derive 6.10 runs a body that is a program as it simplifies the definition:
+            # `w(t) := PROG(n := n + 1, t)` simplifies to `w(t) := t`, adding 1 to `n`
+            # once, and later calls of `w` don't count. Rederive keeps the program, so
+            # each call counts. Derive's simplified definition no longer does what the
+            # function was written to do: after it, `w(5)` leaves `n` as it is, and a body
+            # that shows or assigns something on each call does so once, when it is
+            # defined. This departure is the maintainer's decision, made after reviewing
+            # Derive's answer; don't change it to follow Derive without asking.
             converted = [plain.convert(child) for child in parameters.children]
             return FunDef(
                 sp.Symbol(str(node.value)),
@@ -2657,9 +2653,9 @@ class _Evaluator(Converter):
         A program over symbolic values need not end, so it runs within a budget of
         steps (see `_SHOWN_PROGRAM_STEPS`); past it, the call stands, and nothing it
         did stays. A call that ends keeps what it assigned, defined or showed, as it
-        would in any line simplified. So does Derive 6.10 (observed 2026-12-06): with
-        `c(k) := PROG(n := n + 1, k)` and `n := 0`, simplifying `s(x) := c(3) + x`
-        gives `s(x) := x + 3` and leaves `n` 1.
+        would in any line simplified. So does Derive 6.10: with `c(k) := PROG(n := n + 1,
+        k)` and `n := 0`, simplifying `s(x) := c(3) + x` gives `s(x) := x + 3` and leaves
+        `n` 1.
         """
         context = self.context
         store = context.store
@@ -3352,12 +3348,11 @@ class _Evaluator(Converter):
         it may yet become a number, so the call is left as written.
 
         Derive 6.10 gives 0 for `ITERATE(x^2, x, 0, n)` and `[1, -1, 1]` for
-        `ITERATES(-x, x, 1, n)` with `n` a variable (observed 2026-12-06): it iterates
-        until a value repeats, as if the count were omitted. Rederive leaves both as
-        written. Derive's reading makes `NTH_PRIME(n)` run forever, which Derive 6.10
-        does, and a count the user wrote may be given a value later. This departure is
-        the maintainer's decision, made on 2026-12-06 after reviewing Derive's answer;
-        don't change it to follow Derive without asking.
+        `ITERATES(-x, x, 1, n)` with `n` a variable: it iterates until a value repeats, as
+        if the count were omitted. Rederive leaves both as written. Derive's reading makes
+        `NTH_PRIME(n)` run forever, which Derive 6.10 does, and a count the user wrote may
+        be given a value later. This departure is the maintainer's decision, made after
+        reviewing Derive's answer; don't change it to follow Derive without asking.
         """
         if name not in ("ITERATE", "ITERATES") or len(rest) != 2 or len(limits) != 2:
             return False
@@ -3457,13 +3452,12 @@ class _Evaluator(Converter):
         did kept, as `fact(m)` with `IF(m = 0, RETURN 1)` does for a symbolic m rather
         than recurse without end.
 
-        Derive 6.10 gives 1 for `s(t)` with `s(x) := PROG(IF(x > 0, RETURN 0), 1)`
-        (observed 2026-12-05): an undecided IF runs neither branch, and the program
-        goes on. Rederive leaves `s(t)` standing: Derive's 1 is wrong for `t > 0`, where
-        `s(t)` is 0. An undecided equation is passed over in both, which library
-        programs rely on. This departure is the maintainer's decision, made on
-        2026-12-05 after reviewing Derive's answer; don't change it to follow Derive
-        without asking.
+        Derive 6.10 gives 1 for `s(t)` with `s(x) := PROG(IF(x > 0, RETURN 0), 1)`: an
+        undecided IF runs neither branch, and the program goes on. Rederive leaves `s(t)`
+        standing: Derive's 1 is wrong for `t > 0`, where `s(t)` is 0. An undecided
+        equation is passed over in both, which library programs rely on. This departure is
+        the maintainer's decision, made after reviewing Derive's answer; don't change it
+        to follow Derive without asking.
         """
         return self._chosen(node, arguments, self._tested(arguments[0]), statement)
 
@@ -3973,9 +3967,9 @@ def _arranged(name: str, taken: list, made: Vector) -> Any:
     So a vector that `APPEND([a], ...)`, `ADJOIN(a, ...)`, `INSERT(a, ...)`,
     `REVERSE`, `SORT` or `REST` makes an element of its result is the vector itself,
     as it is an element of a vector written out, `[a]`, and the result shows a later
-    `a SUB 1 := 9`, as in Derive 6.10 (observed 2026-12-06). Which element of the
-    arguments each element of `made` is comes from the built-in's arrangement, and
-    `made` is kept as it is unless each element is the value of that one.
+    `a SUB 1 := 9`, as in Derive 6.10. Which element of the arguments each element of
+    `made` is comes from the built-in's arrangement, and `made` is kept as it is unless
+    each element is the value of that one.
     """
     items = _arrangement(name, taken, made)
     if (
@@ -5146,12 +5140,12 @@ def _joined_tests(name: str, tests: list[sp.Basic]) -> sp.Basic | None:
 
     `EVERY(j > w, j, [1, 2])` is `1 > w AND 2 > w`, which simplifies to `w < 1`.
 
-    Derive 6.10 gives `true` for that `EVERY` and `false` for `SOME(j > w, j, [1, 2])`
-    (observed 2026-12-05): it takes an undecided test as one that doesn't decide the
-    answer. Rederive gives `w < 1` and `w < 2`. Derive's `true` is wrong for `w = 5`,
-    where neither `1 > w` nor `2 > w` holds, and its `false` is wrong for `w = 0`. This
-    departure is the maintainer's decision, made on 2026-12-05 after reviewing Derive's
-    answer; don't change it to follow Derive without asking.
+    Derive 6.10 gives `true` for that `EVERY` and `false` for `SOME(j > w, j, [1, 2])`: it
+    takes an undecided test as one that doesn't decide the answer. Rederive gives `w < 1`
+    and `w < 2`. Derive's `true` is wrong for `w = 5`, where neither `1 > w` nor `2 > w`
+    holds, and its `false` is wrong for `w = 0`. This departure is the maintainer's
+    decision, made after reviewing Derive's answer; don't change it to follow Derive
+    without asking.
     """
     if not all(is_statement(test) for test in tests):
         return None
@@ -5953,11 +5947,10 @@ def _transform_where_it_converges(value: sp.Basic, arguments: list[sp.Basic]) ->
     for `s > 0`, rather than the conditional the integral alone gives for an `s` of any
     sign. A condition of another shape, or none, leaves the integral's value as it is.
 
-    Derive 6.10 gives `INT(#e^(-s*t)*SIN(t), t, 0, inf)` for `LAPLACE(SIN(t), t, s)`
-    (observed 2026-12-06): its utility only writes out the integral. Rederive gives
-    `1/(s^2 + 1)`, the transform as it is used, valid where it converges. This
-    departure is the maintainer's decision, made on 2026-12-06 after reviewing Derive's
-    answer; don't change it to follow Derive without asking.
+    Derive 6.10 gives `INT(#e^(-s*t)*SIN(t), t, 0, inf)` for `LAPLACE(SIN(t), t, s)`: its
+    utility only writes out the integral. Rederive gives `1/(s^2 + 1)`, the transform as
+    it is used, valid where it converges. This departure is the maintainer's decision,
+    made after reviewing Derive's answer; don't change it to follow Derive without asking.
     """
     if len(arguments) != 3 or type(arguments[2]) is not sp.Symbol:
         return value

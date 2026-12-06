@@ -1208,7 +1208,7 @@ LIMITS_BY_SUBSTITUTION = [
     ("LIM(x/x^3, x, 0)", "inf"),
     # A relation is substituted into on both sides, as in Derive 3.14 (D), whatever
     # the point (Derive 4.11 gives false at a numeric one). The equation computed is
-    # then rearranged, as Derive 6.10 gives `y = 3` for the first (observed 2026-12-06).
+    # then rearranged, as Derive 6.10 gives `y = 3` for the first.
     ("LIM(x + 1 = y, x, 2)", "y = 3"),
     ("LIM(x + 1 = y, x, a)", "a = y - 1"),
     ("LIM(x + 1 = y, x, 2*x)", "x = y/2 - 1/2"),

@@ -1760,7 +1760,7 @@ LIBRARY_CASES = [
     ),
     # -- FirstOrderODEs ----------------------------------------------------------------
     # An equation a function computes is rearranged as one below the top level is:
-    # Derive 6.10 gives `x^2*y + y = 1` for the first (observed 2026-12-06).
+    # Derive 6.10 gives `x^2*y + y = 1` for the first.
     (
         "DSOLVE1",
         ("DSOLVE1(2*x*y, 1 + x^2, x, y, 0, 1)", "x^2*y + y = 1"),

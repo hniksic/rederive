@@ -284,12 +284,12 @@ def _conditions_written(
 
     A condition is rearranged as a relation below the top level is (see
     `pipeline._rearranged`), keeping the form it was written in: `2*a = 2*b` is `a =
-    b`, `2*a > 4` is `a > 2`, and `a^2 = b` and `a*b = 0` stay, as in Derive 6.10
-    (observed 2026-12-05 and 2026-12-06). An equation in one parameter is solved for
-    its values, where they can be listed exactly (see `solving.parameter_values`):
-    `a^2 = 2` is `a = -SQRT(2) OR a = SQRT(2)`, and `#e^a = 2` is `a = LN(2)`; a periodic
-    one is not, though `3*SIN(2*t) = 0` is `SIN(2*t) = 0`. A condition with several
-    values splits its conjunction into one for each, and one that can't hold drops it.
+    b`, `2*a > 4` is `a > 2`, and `a^2 = b` and `a*b = 0` stay, as in Derive 6.10. An
+    equation in one parameter is solved for its values, where they can be listed exactly
+    (see `solving.parameter_values`): `a^2 = 2` is `a = -SQRT(2) OR a = SQRT(2)`, and
+    `#e^a = 2` is `a = LN(2)`; a periodic one is not, though `3*SIN(2*t) = 0` is `SIN(2*t)
+    = 0`. A condition with several values splits its conjunction into one for each, and
+    one that can't hold drops it.
 
     Derive 6.10 solves `a^2 = 2` so, but leaves `#e^a = 2` as written: `SOLVE(x = 1 OR
     #e^a = 2, x)` is `#e^a = 2 OR x = 1`. Rederive gives `x = 1 OR a = LN(2)`, the one
@@ -298,17 +298,16 @@ def _conditions_written(
     choice of which to solve follows no rule found.
 
     A condition `a = c`, `c` a number, fixes the parameter, and `c` is put for it in the
-    other relations of the conjunction, as in Derive 6.10 (observed 2026-12-06): `x^2 =
-    a AND a = 4` is solved as `x^2 = 4 AND a = 4`, and `x = a + b AND a = 1 AND b = 2`
-    as `x = 3 AND a = 1 AND b = 2`. A conjunction whose conditions are then false is
-    dropped.
+    other relations of the conjunction, as in Derive 6.10: `x^2 = a AND a = 4` is solved
+    as `x^2 = 4 AND a = 4`, and `x = a + b AND a = 1 AND b = 2` as `x = 3 AND a = 1 AND b
+    = 2`. A conjunction whose conditions are then false is dropped.
 
-    Derive 6.10 gives `[]` for `SOLUTIONS(x^2 = a AND a = 4, x)` (observed 2026-12-06).
-    Rederive gives `[IF(a = 4, 2), IF(a = 4, -2)]`, as it lists the solutions of
-    `SOLUTIONS(x^2 = 4 AND a = b, x)` under their condition: `[]` is wrong when `a = 4`,
-    and says that no solution was found. That rule is the maintainer's decision, made on
-    2026-12-05 after reviewing Derive's answer for `a = b` (see `_conditional_rows`);
-    Derive's answer for `a = 4` was not reviewed separately.
+    Derive 6.10 gives `[]` for `SOLUTIONS(x^2 = a AND a = 4, x)`. Rederive gives `[IF(a =
+    4, 2), IF(a = 4, -2)]`, as it lists the solutions of `SOLUTIONS(x^2 = 4 AND a = b, x)`
+    under their condition: `[]` is wrong when `a = 4`, and says that no solution was
+    found. That rule is the maintainer's decision, made after reviewing Derive's answer
+    for `a = b` (see `_conditional_rows`); Derive's answer for `a = 4` was not reviewed
+    separately.
     """
     written: list[list[sp.Basic]] = []
     for relations in conjunctions:
@@ -575,8 +574,8 @@ def _branch_order(branches: list[_Branch]) -> list[_Branch]:
     `SOLVE` writes back to front (see `_in_derive_order`). Those under numbers given to
     the same parameters come first, the numbers in the order of `SOLUTIONS` (see
     `solving.listed_in_order`), so that `SOLVE(x^2 = a AND a^2 = 4, x)` has the
-    solutions under `a = -2` before those under `a = 2`, as in Derive 6.10 (observed
-    2026-12-06); the rest follow, sorted."""
+    solutions under `a = -2` before those under `a = 2`, as in Derive 6.10; the rest
+    follow, sorted."""
     groups: dict[tuple[str, ...], dict[tuple[sp.Basic, ...], _Branch]] = {}
     rest = []
     for branch in branches:
@@ -969,13 +968,12 @@ def _conjoined(solution: sp.Basic, conditions: tuple[sp.Basic, ...]) -> sp.Basic
 def _either(disjuncts: list[tuple[sp.Basic, tuple[sp.Basic, ...]]]) -> sp.Basic:
     """The disjunction of the solutions, in their order, each run of solutions under the
     same conditions written with the conditions once: `(x = -2 OR x = 2) AND a = b`."""
-    # Derive 6.10 sorts the relations of this disjunction (observed 2026-12-05):
-    # `SOLVE(x^2 > 4 OR a = b, x)` is `a = b OR x < -2 OR x > 2`, its equations before
-    # its orderings and other left sides before `x`. Rederive keeps the solutions in
-    # their order, with their conditions after them, for the reasons given where
-    # `Written` keeps the order of AND and OR (to_sympy.py). This departure is the
-    # maintainer's decision, made on 2026-12-05 after reviewing Derive's answer; don't
-    # change it to follow Derive without asking.
+    # Derive 6.10 sorts the relations of this disjunction: `SOLVE(x^2 > 4 OR a = b, x)` is
+    # `a = b OR x < -2 OR x > 2`, its equations before its orderings and other left sides
+    # before `x`. Rederive keeps the solutions in their order, with their conditions after
+    # them, for the reasons given where `Written` keeps the order of AND and OR
+    # (to_sympy.py). This departure is the maintainer's decision, made after reviewing
+    # Derive's answer; don't change it to follow Derive without asking.
     #
     # Derive 6.10 writes the conditions with each solution: `SOLVE(x^2 = a AND a = 4, x)`
     # is `(x = -2 AND a = 4) OR (x = 2 AND a = 4)`, and `SOLVE(x^2 > 4 AND a = b, x)`
@@ -1397,13 +1395,12 @@ def _bounded(
     interval numerically, as `NSOLVE` would, unless the solve in `region` left it
     unsolved for having more solutions there than it lists.
 
-    Derive 6.10 gives `x = -2 OR x = 2` for `SOLVE(x^2 = 4, x, 0, 10)` (observed
-    2026-12-05): in Exact mode it ignores the bounds. Rederive gives `x = 2`, the
-    solutions within the bounds asked for, proved inside exactly; -2 is not in `[0,
-    10]`. With several variables the call stands (see `_read`), since Derive's help
-    doesn't say which variable the bounds belong to. This departure is the maintainer's
-    decision, made on 2026-12-05 after reviewing Derive's answer; don't change it to
-    follow Derive without asking.
+    Derive 6.10 gives `x = -2 OR x = 2` for `SOLVE(x^2 = 4, x, 0, 10)`: in Exact mode it
+    ignores the bounds. Rederive gives `x = 2`, the solutions within the bounds asked for,
+    proved inside exactly; -2 is not in `[0, 10]`. With several variables the call stands
+    (see `_read`), since Derive's help doesn't say which variable the bounds belong to.
+    This departure is the maintainer's decision, made after reviewing Derive's answer;
+    don't change it to follow Derive without asking.
     """
     low, high = bounds
     kept = _Found(minted=found.minted)
@@ -1586,12 +1583,11 @@ def _solutions(
     if call.bounds is not None:
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
-    # Derive 6.10 gives `[]` for `SOLUTIONS(x^2 < 4, x)` (observed 2026-12-05) and for
-    # `SOLUTIONS(x^2 /= 4, x)` (observed 2026-12-06). Rederive leaves each call as
-    # written: their solutions are intervals, which no vector of values lists, and `[]`
-    # would say that there is no solution, though every `x` between -2 and 2 is one.
-    # This departure is the maintainer's decision, made on 2026-12-05 and 2026-12-06
-    # after reviewing Derive's answers; don't change it to follow Derive without asking.
+    # Derive 6.10 gives `[]` for `SOLUTIONS(x^2 < 4, x)` and for `SOLUTIONS(x^2 /= 4, x)`.
+    # Rederive leaves each call as written: their solutions are intervals, which no vector
+    # of values lists, and `[]` would say that there is no solution, though every `x`
+    # between -2 and 2 is one. This departure is the maintainer's decision, made after
+    # reviewing Derive's answers; don't change it to follow Derive without asking.
     if found.intervals:
         return None
     if found.everything:
@@ -1618,12 +1614,11 @@ def _conditional_rows(
     them: `[IF(a = b, @1)]`.
 
     Derive 6.10 gives `[]` for `SOLUTIONS(x^2 = 4 AND a = b, x)` and for `SOLUTIONS(a =
-    b, x)` (observed 2026-12-05). Rederive gives `[IF(a = b, 2), IF(a = b, -2)]` and
-    `[IF(a = b, @1)]`. `[]` is wrong when `a = b`: then 2 and -2 solve the first,
-    and every `x` the second. A program testing `DIM(SOLUTIONS(...)) = 0` would
-    conclude that there is no solution. This departure is the maintainer's decision,
-    made on 2026-12-05 after reviewing Derive's answer; don't change it to follow Derive
-    without asking.
+    b, x)`. Rederive gives `[IF(a = b, 2), IF(a = b, -2)]` and `[IF(a = b, @1)]`. `[]` is
+    wrong when `a = b`: then 2 and -2 solve the first, and every `x` the second. A program
+    testing `DIM(SOLUTIONS(...)) = 0` would conclude that there is no solution. This
+    departure is the maintainer's decision, made after reviewing Derive's answer; don't
+    change it to follow Derive without asking.
     """
     if not isinstance(part, _Branch):
         row = _conditional_row(part, symbols)
@@ -1732,7 +1727,7 @@ def nsolve_head(
         return sp.Or(*disjuncts)
     # Without bounds NSOLVE writes the roots in the reverse of NSOLUTIONS' order, as
     # SOLVE does SOLUTIONS': `NSOLVE(x^3 - x = 0, x)` is `x = -1 OR x = 1 OR x = 0`
-    # (Derive 6.10, observed 2026-12-06). With bounds they go along the real line.
+    # (Derive 6.10). With bounds they go along the real line.
     return InOrderOr(*reversed(disjuncts))
 
 

@@ -72,8 +72,8 @@ def test_a_relation_that_decides_is_decided_and_one_that_does_not_stands():
         ("FACTOR(a = a - x)", "a = a - x"),
         ("APPROX(2 = 2)", "true"),
         # An equation of vectors is the conjunction of the element equations, which are
-        # below the top level, as in Derive 6.10 (observed 2026-12-06). An equation of
-        # strings stays, as `2 = 2` does.
+        # below the top level, as in Derive 6.10. An equation of strings stays, as `2 = 2`
+        # does.
         ("[1, 2] = [1, 2]", "true"),
         ("[[-3], [-3]] = [[-3], [-3]]", "true"),
         ('"a" = "a"', '"a" = "a"'),
@@ -123,12 +123,11 @@ def test_a_top_level_equation_keeps_its_form(text, expected):
         ("{1, 2} = {x}", "false"),
         ("IF({1, 2} = {x}, 1, 2)", "2"),
         # `SUBSET` compares elements by identity, as `MEMBER?` does, and as Derive 6.10
-        # gives the first (observed 2026-12-06).
+        # gives the first.
         ("{x} SUBSET {1}", "false"),
         ("{3} SUBSET {1, 2}", "false"),
         ("{3} SUBSET {1, x}", "false"),
-        # A set is no number: Derive 6.10 gives `false` for the first (observed
-        # 2026-12-06).
+        # A set is no number: Derive 6.10 gives `false` for the first.
         ("{{1}} = {1}", "false"),
         ("{{1}} = {x}", "false"),
         ("{{x}} = {{1}}", "{{x}} = {{1}}"),
@@ -143,7 +142,7 @@ def test_a_top_level_equation_keeps_its_form(text, expected):
         ("[(x > 1) = false]", "[x <= 1]"),
         ("(2 > 1) = true", "true"),
         # A variable is a number (an undeclared variable is real), so it equals no
-        # truth value, as in Derive 6.10 (observed 2026-12-06).
+        # truth value, as in Derive 6.10.
         ("a = true", "false"),
     ],
     ids=str,
@@ -296,7 +295,7 @@ def test_the_system_of_section_eight_five_is_solved_by_inverting_its_matrix():
         ('"a" < "b"', '"a" < "b"'),
         # The unknown equals itself and no string or vector. It may be any number, so
         # beside a number the relation is `?`, but for an equation at the top level,
-        # which stays, as in Derive 6.10 (observed 2026-12-06).
+        # which stays, as in Derive 6.10.
         ("[? = ?]", "[true]"),
         ("? = 3", "? = 3"),
         ("[? = 3]", "[?]"),
@@ -414,9 +413,9 @@ def test_a_conjunction_it_cannot_solve_keeps_its_shape():
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Derive 6.10's answers (observed 2026-12-05). A number alone on the left goes
-        # to the right, number terms on the left move right, and the left side is
-        # divided by its numeric content, turning an ordering for a negative one.
+        # Derive 6.10's answers. A number alone on the left goes to the right, number
+        # terms on the left move right, and the left side is divided by its numeric
+        # content, turning an ordering for a negative one.
         ("2*x + 3 < 5", "x < 1"),
         ("x/2 > 3", "x > 6"),
         ("-x < 2", "x > -2"),
@@ -482,7 +481,7 @@ def test_simplify_puts_constants_on_the_right_and_solves_for_a_lone_variable(
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Derive 6.10's answers to the edge cases of the rule (observed 2026-12-06).
+        # Derive 6.10's answers to the edge cases of the rule.
         ("SQRT(2)*x < 2", "x < SQRT(2)"),
         ("[x^2 = -4]", "[false]"),
         ("x^2 < -1", "false"),
@@ -504,9 +503,9 @@ def test_the_rule_at_its_edges_as_derive_answers(text, expected):
 @pytest.mark.parametrize(
     "text",
     [
-        # Derive 6.10 leaves these unchanged too (observed 2026-12-05): an equation at
-        # the top level, a left side with several variables or one twice, a symbolic
-        # factor of unknown sign, and an exponential, which is not inverted.
+        # Derive 6.10 leaves these unchanged too: an equation at the top level, a left
+        # side with several variables or one twice, a symbolic factor of unknown sign, and
+        # an exponential, which is not inverted.
         "x + 2 = 5",
         "[a*x = b]",
         "a < x",
@@ -534,7 +533,7 @@ def test_a_relation_simplify_cannot_rearrange_stays(text):
     ("text", "expected"),
     [
         # Below the top level, so rearranged by the same rules; Derive 6.10 keeps
-        # `a^2 = b` in SOLVE's answer (observed 2026-12-05).
+        # `a^2 = b` in SOLVE's answer.
         ("x = 1 OR a^2 = b", "x = 1 OR a^2 = b"),
         ("x = 1 OR b = a^2", "x = 1 OR b = a^2"),
         ("x > 1 AND 2*a + 4 = 2*b", "x > 1 AND a = b - 2"),
@@ -706,9 +705,8 @@ def test_an_ordering_of_vectors_as_a_test_compares_their_elements(text, expected
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Derive 6.10's answers (observed 2026-12-06). An equation between vectors is
-        # the conjunction of its elements' equations, which are below the top level and
-        # so decided.
+        # Derive 6.10's answers. An equation between vectors is the conjunction of its
+        # elements' equations, which are below the top level and so decided.
         ("[[-3], [-3]] = [[-3], [-3]]", "true"),
         ("[1, 2] = [1, 2]", "true"),
         ("[a, b] = [c, d]", "a = c AND b = d"),
@@ -743,8 +741,8 @@ def test_equations_and_orderings_between_vectors_go_element_by_element(text, exp
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Derive 6.10's answers (observed 2026-12-06). A statement equal to `true` is
-        # the statement and equal to `false` its negation; `/=` the other way round.
+        # Derive 6.10's answers. A statement equal to `true` is the statement and equal to
+        # `false` its negation; `/=` the other way round.
         ("(x > 1) = true", "x > 1"),
         ("(x > 1) = false", "x <= 1"),
         ("(x = 1) = true", "x = 1"),
@@ -767,7 +765,7 @@ def test_a_relation_compared_with_a_truth_value(text, expected):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Derive 6.10's answers (observed 2026-12-06).
+        # Derive 6.10's answers.
         ("(x > 1) = (x > 1)", "true"),
         ("true = true", "true"),
         ("x /= true", "true"),
@@ -789,8 +787,8 @@ def test_truth_values_vectors_and_the_unknown_in_relations(text, expected):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Derive 6.10's answers (observed 2026-12-06). The negation of a statement is
-        # simplified as any statement is.
+        # Derive 6.10's answers. The negation of a statement is simplified as any
+        # statement is.
         ("(x AND y) = false", "NOT x OR NOT y"),
         ("(x OR NOT y) /= true", "NOT x AND y"),
         # `?` beside a variable decides nothing.
@@ -814,9 +812,8 @@ def test_a_vector_variable_and_a_vector_may_be_ordered():
 
 async def test_an_equation_computed_is_rearranged_and_one_typed_is_not():
     """Derive 6.10 keeps the equation typed as the whole expression, and rearranges
-    one that is the answer only once computed, or that a program stores (observed
-    2026-12-06): the rule "equations below the top level" reads the top level as what
-    was typed."""
+    one that is the answer only once computed, or that a program stores: the rule
+    "equations below the top level" reads the top level as what was typed."""
     session = Session()
     for line in (
         "F(u) := u",
@@ -849,8 +846,8 @@ async def test_an_equation_computed_is_rearranged_and_one_typed_is_not():
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Derive 6.10's answers (observed 2026-12-06). The left side is divided by the
-        # sign of its leading term as a sum is written, `x` before `y` and `a`.
+        # Derive 6.10's answers. The left side is divided by the sign of its leading term
+        # as a sum is written, `x` before `y` and `a`.
         ("y - x > 2", "x - y < -2"),
         ("-x + y < 3", "x - y > -3"),
         ("a - x <= 1", "x - a >= -1"),
@@ -877,8 +874,8 @@ def test_relations_rearranged_as_derive_answers(text, expected):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Derive 6.10's answers under Branch := Real (observed 2026-12-06): an odd root
-        # is real for every real number, and is undone over all of them.
+        # Derive 6.10's answers under Branch := Real: an odd root is real for every real
+        # number, and is undone over all of them.
         ("x^(1/3) < 2", "x < 8"),
         ("[x^(1/3) = -2]", "[x = -8]"),
         # Variants: a power of the root, its reciprocal, and roots beside others.
@@ -1013,7 +1010,7 @@ UNTOUCHED_CONDITIONALS = [
     # Nor is operand order changed or a coefficient distributed.
     ("IF(x > 0, b*a, 400 + 15*(x - 40))", "IF(x > 0, b*a, 400 + 15*(x - 40))"),
     # The test is simplified, its constant put on the right, as Derive 6.10 gives
-    # `IF(x < 2, a, b)` for `IF(2*x < 4, a, b)` (observed 2026-12-06).
+    # `IF(x < 2, a, b)` for `IF(2*x < 4, a, b)`.
     ("IF(40 >= h, 1, 2)", "IF(h <= 40, 1, 2)"),
     # A decided conditional's chosen arm is simplified normally; only an undecided one
     # is shown as written.

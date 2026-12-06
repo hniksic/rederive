@@ -33,12 +33,11 @@ def distributed(
     disjunctive one, Factor the conjunctive one); without `logical` it is left as it is.
 
     Derive 6.10 gives `{x^2 - 1}` for `FACTOR({x^2 - 1})`, `(x^2 - 1)*[1]` for
-    `FACTOR([x^2 - 1])` and `{(x + 1)^2}` for `EXPAND({(x + 1)^2})` (observed
-    2026-12-05). Rederive factors or expands each element: `{(x + 1)*(x - 1)}`, `[(x +
-    1)*(x - 1)]` and `{x^2 + 2*x + 1}`. Leaving the elements of a set alone, and taking
-    a vector's only element out as its content, is a limitation of Derive's. This
-    departure is the maintainer's decision, made on 2026-12-05 after reviewing Derive's
-    answer; don't change it to follow Derive without asking.
+    `FACTOR([x^2 - 1])` and `{(x + 1)^2}` for `EXPAND({(x + 1)^2})`. Rederive factors or
+    expands each element: `{(x + 1)*(x - 1)}`, `[(x + 1)*(x - 1)]` and `{x^2 + 2*x + 1}`.
+    Leaving the elements of a set alone, and taking a vector's only element out as its
+    content, is a limitation of Derive's. This departure is the maintainer's decision,
+    made after reviewing Derive's answer; don't change it to follow Derive without asking.
     """
 
     def again(part: sp.Basic) -> sp.Basic:

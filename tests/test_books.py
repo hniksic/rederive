@@ -360,7 +360,7 @@ CALCULUS_CONCEPTS = [
         "lab 3.4",
         "g(t) := sin t + cos t; L DIF(g(t), t) | t",
         # The book's Derive gives the first two; Derive 6.10 lists three members of the
-        # solutions of `TAN(t) = 1`, as here (observed 2026-12-06).
+        # solutions of `TAN(t) = 1`, as here.
         ["t = -3*pi/4", "t = pi/4", "t = 5*pi/4"],
     ),
     ("lab 3.4", "g(t) := sin t + cos t; S g(pi/4)", "SQRT(2)"),
@@ -410,7 +410,7 @@ CALCULUS_CONCEPTS = [
         "SET PrecisionDigits 6; X SOLVE([a = 5.3, a #e^(10 r) = 7.2], [a, r])",
         # The book's Derive gives the real solution alone. Derive 6.10 lists three
         # members of the solutions of `#e^r = c`, a turn of `2*pi*#i` apart, alone or in
-        # a system, as here (observed 2026-12-06).
+        # a system, as here.
         "[a = 5.3 AND r = 0.0306374, a = 5.3 AND r = 0.0306374 + 0.628318*#i,"
         " a = 5.3 AND r = 0.0306374 - 0.628318*#i]",
     ),
@@ -480,7 +480,7 @@ CALCULUS_CONCEPTS = [
         "lab 7.6",
         "L 92 = (98.6-64)*#e^(-k*3)+64 | k",
         # The book's answer is the first; Derive 6.10 lists the members a turn of
-        # `2*pi*#i` in the exponent either side as well (observed 2026-12-06).
+        # `2*pi*#i` in the exponent either side as well.
         [
             "k = -LN(140/173)/3",
             "k = -LN(140/173)/3 + 2*#i*pi/3",
@@ -509,7 +509,7 @@ CALCULUS_CONCEPTS = [
         "Fig. 8.3",
         "S SUBST(SUBST(r^2*COS(t)^2 - r^2/2 = 1, r, SQRT(x^2+y^2)), t, ATAN(y/x))",
         # The book prints `x^2/2 - y^2/2 = 1`. Derive 6.10 rearranges an equation that
-        # is the answer only once computed (observed 2026-12-06), as SUBST's is here.
+        # is the answer only once computed, as SUBST's is here.
         "x^2 - y^2 = 2",
     ),
     (
@@ -1445,8 +1445,7 @@ EXPLORING_MATH = [
     (
         "ch. 11",
         "L (sin(x))^2=1/4 | x",
-        # Those of `SIN(x) = 1/2` and `SIN(x) = -1/2`, as in Derive 6.10 (observed
-        # 2026-12-06).
+        # Those of `SIN(x) = 1/2` and `SIN(x) = -1/2`, as in Derive 6.10.
         [
             "x = -7*pi/6",
             "x = -5*pi/6",

@@ -677,11 +677,10 @@ def beyond_convergence(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     an oscillating integrand diverges to no signed infinity.
 
     Derive 6.10 leaves `INT(#e^(-s*t), t, 0, inf)` and `INT(SIN(t)*#e^(-s*t), t, 0,
-    inf)` standing (observed 2026-12-06). Rederive gives `IF(s > 0, 1/s, inf)` and
-    `IF(s > 0, 1/(s^2 + 1), INT(#e^(-s*t)*SIN(t), t, 0, inf))`, the value case by case,
-    which is right for every value of `s`. This departure is the maintainer's decision,
-    made on 2026-12-06 after reviewing Derive's answer; don't change it to follow Derive
-    without asking.
+    inf)` standing. Rederive gives `IF(s > 0, 1/s, inf)` and `IF(s > 0, 1/(s^2 + 1),
+    INT(#e^(-s*t)*SIN(t), t, 0, inf))`, the value case by case, which is right for every
+    value of `s`. This departure is the maintainer's decision, made after reviewing
+    Derive's answer; don't change it to follow Derive without asking.
     """
     if len(head.limits) != 1 or len(head.limits[0]) != 3:
         return None

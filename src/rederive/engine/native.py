@@ -75,41 +75,37 @@ class NativeVector:
     2. Reading a global gives a copy, and an element assignment to one changes its
        stored value. Variables of a program run at the prompt are globals. Derive User
        Group worksheets show this (DNL 52 fft0_v6.dfw, DNL 48 matrixrepl.dfw), and so
-       does Derive 6.10 (observed 2026-12-06): at the prompt, `PROG(c := [1, 2], d :=
-       c, c SUB 1 := 9, d)` is `[1, 2]`.
+       does Derive 6.10: at the prompt, `PROG(c := [1, 2], d := c, c SUB 1 := 9, d)` is
+       `[1, 2]`.
     3. A global given a local's vector holds that vector, and sees writes to it:
        with `m(t) := PROG(t := [1, 2], g := t, t SUB 1 := 9, g)`, `m()` and then `g`
-       are `[9, 2]` in Derive 6.10 (observed 2026-12-06). An element assignment to
-       the global writes that vector, and the local sees it: with `r(t) := PROG(t :=
-       [1, 2], z := t, z SUB 1 := 9, t)`, `r()` is `[9, 2]` in Derive 6.10 (observed
-       2026-12-06).
+       are `[9, 2]` in Derive 6.10. An element assignment to the global writes that
+       vector, and the local sees it: with `r(t) := PROG(t := [1, 2], z := t, z SUB 1 :=
+       9, t)`, `r()` is `[9, 2]` in Derive 6.10.
     4. A vector written out is a new vector each time it is evaluated, so a loop that
        starts a pass with `c := [0, 0]` starts it from zeros (DNL 122 bolyai.dfw).
     5. An element taken from a vector, `A SUB i`, is a copy: writing it leaves `A` as
-       it is. Derive 6.10 copies it (observed 2026-12-06): with `a := [[1, 2], [3,
-       4]]`, `r := a SUB 1` and `r SUB 1 := 9`, `a` stays `[[1, 2], [3, 4]]`.
+       it is. Derive 6.10 copies it: with `a := [[1, 2], [3, 4]]`, `r := a SUB 1` and `r
+       SUB 1 := 9`, `a` stays `[[1, 2], [3, 4]]`.
     6. A built-in's result is a new vector. One that makes a vector an element of its
-       result holds that vector itself, as a written `[a]` does: in Derive 6.10
-       (observed 2026-12-06), the results of `APPEND([a], ...)`, `ADJOIN(a, ...)`,
-       `REVERSE([a, [3]])`, `SORT([[3], a])`, `SORT([[3], a], x SUB 1 < y SUB 1, x,
-       y)` and `INSERT(a, [[3]], 1)` show a later `a SUB 1 := 9`. Rederive holds them
-       so in the results of `APPEND`, `ADJOIN`, `INSERT`, `REVERSE`, `SORT` and `REST`
-       (see `_arranged` in evaluate.py).
-       Any other built-in's result, as `VECTOR(a, k, 1, 2)`, `FIRST(a)` or `a + 0`,
-       holds values of its own.
+       result holds that vector itself, as a written `[a]` does: in Derive 6.10, the
+       results of `APPEND([a], ...)`, `ADJOIN(a, ...)`, `REVERSE([a, [3]])`, `SORT([[3],
+       a])`, `SORT([[3], a], x SUB 1 < y SUB 1, x, y)` and `INSERT(a, [[3]], 1)` show a
+       later `a SUB 1 := 9`. Rederive holds them so in the results of `APPEND`, `ADJOIN`,
+       `INSERT`, `REVERSE`, `SORT` and `REST` (see `_arranged` in evaluate.py). Any other
+       built-in's result, as `VECTOR(a, k, 1, 2)`, `FIRST(a)` or `a + 0`, holds values of
+       its own.
     7. Operands are evaluated left to right on the vectors as they are: in
-       `APPEND(t, PROG(t SUB 1 := 9, [0]))`, `APPEND` sees the 9, as in Derive 6.10
-       (observed 2026-12-06).
+       `APPEND(t, PROG(t SUB 1 := 9, [0]))`, `APPEND` sees the 9, as in Derive 6.10.
 
-    Derive 6.10 shares more than rule 6 says (observed 2026-12-06): the results of
-    `ADJOIN` and `REST` share their argument's elements, as Derive keeps a vector as a
-    linked list. With `c(t, v) := PROG(t := [1, 2], v := ADJOIN(0, t), t SUB 1 := 9,
-    v)`, `c()` is `[0, 9, 2]`, and with `d(t, v) := PROG(t := [1, 2], v := REST(t), v
-    SUB 1 := 9, t)`, `d()` is `[1, 9]`. Rederive gives `[0, 1, 2]` and `[1, 2]`: it
-    keeps a vector as an array, for indexing in constant time, and following Derive
-    would mean a different representation, whose element reads walk the list. This
-    departure is the maintainer's decision, made on 2026-12-06 after reviewing
-    Derive's answer; don't change it to follow Derive without asking.
+    Derive 6.10 shares more than rule 6 says: the results of `ADJOIN` and `REST` share
+    their argument's elements, as Derive keeps a vector as a linked list. With `c(t, v) :=
+    PROG(t := [1, 2], v := ADJOIN(0, t), t SUB 1 := 9, v)`, `c()` is `[0, 9, 2]`, and with
+    `d(t, v) := PROG(t := [1, 2], v := REST(t), v SUB 1 := 9, t)`, `d()` is `[1, 9]`.
+    Rederive gives `[0, 1, 2]` and `[1, 2]`: it keeps a vector as an array, for indexing
+    in constant time, and following Derive would mean a different representation, whose
+    element reads walk the list. This departure is the maintainer's decision, made after
+    reviewing Derive's answer; don't change it to follow Derive without asking.
 
     Where the sources are silent, a parameter given a local of the caller holds the
     caller's vector, and a function returns the vector its body ends with, as `IF`,

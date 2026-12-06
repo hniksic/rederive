@@ -95,14 +95,13 @@ def is_set(value: object) -> bool:
 def _canonical(elements: Iterable[sp.Basic]) -> tuple[sp.Basic, ...]:
     # Derive 6.10 keeps elements that are equal for every value of their variables in
     # the order they were given: `{x^2 - 1, (x - 1)*(x + 1)}` is `{x^2 - 1, (x + 1)*(x -
-    # 1)}` (observed 2026-12-05), and `{(x - 1)*(x + 1), x^2 - 1}` is `{(x + 1)*(x - 1),
-    # x^2 - 1}` (observed 2026-12-06). Rederive sorts them like any other elements, so
-    # both are `{(x + 1)*(x - 1), x^2 - 1}`. The two mean the same set, and following
-    # Derive would mean deciding, each time a set is built, which elements are equal for
-    # every value, a symbolic zero test that needs the session's declarations and can be
-    # costly. The departure is the maintainer's decision, a standing instruction made on
-    # 2026-12-05 to drop display-only changes that are hard to make; don't change it to
-    # follow Derive without asking.
+    # 1)}`, and `{(x - 1)*(x + 1), x^2 - 1}` is `{(x + 1)*(x - 1), x^2 - 1}`. Rederive
+    # sorts them like any other elements, so both are `{(x + 1)*(x - 1), x^2 - 1}`. The
+    # two mean the same set, and following Derive would mean deciding, each time a set is
+    # built, which elements are equal for every value, a symbolic zero test that needs the
+    # session's declarations and can be costly. The departure is the maintainer's
+    # decision, a standing instruction to drop display-only changes that are hard to make;
+    # don't change it to follow Derive without asking.
     return tuple(sorted(dict.fromkeys(elements), key=_order))
 
 

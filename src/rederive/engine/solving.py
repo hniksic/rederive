@@ -522,9 +522,8 @@ def merged_ranges(
     does or an entry isn't a range with number ends. `true` where they join into every
     value.
 
-    As in Derive 6.10 (observed 2026-12-05 and 2026-12-06), `x < 1 OR -7 < x < -6` is
-    `x < 1`, `0 < x < 2 OR 1 < x < 3` is `0 < x < 3` and `x < 1 OR x <= 1` is `x <=
-    1`.
+    As in Derive 6.10, `x < 1 OR -7 < x < -6` is `x < 1`, `0 < x < 2 OR 1 < x < 3` is `0 <
+    x < 3` and `x < 1 OR x <= 1` is `x <= 1`.
     """
     if len(entries) < 2:
         return None
@@ -794,12 +793,11 @@ def unsatisfiable(relation: sp.Basic) -> bool:
 
     Derive 6.10 gives `a = 3*pi/4 OR a = -pi/4 OR a = pi/4` for `SOLVE(TAN(2*a) = inf,
     a)`, the same with `a = -3*pi/4` for `SOLVE(TAN(2*a) = 1/0, a)`, and `x = ±inf` for
-    `SOLVE(x^2 = inf, x)` and for `SOLVE(1/x = 0, x)` (observed 2026-12-06). Rederive
-    gives `false` for each (for `1/x = 0` because its numerator has no zero): TAN has
-    no value at its poles, and `inf` is not a value `x` can take. Derive's first two
-    answers disagree with each other. This departure is the maintainer's decision, made
-    on 2026-12-06 after reviewing Derive's answer; don't change it to follow Derive
-    without asking.
+    `SOLVE(x^2 = inf, x)` and for `SOLVE(1/x = 0, x)`. Rederive gives `false` for each
+    (for `1/x = 0` because its numerator has no zero): TAN has no value at its poles, and
+    `inf` is not a value `x` can take. Derive's first two answers disagree with each
+    other. This departure is the maintainer's decision, made after reviewing Derive's
+    answer; don't change it to follow Derive without asking.
     """
     if not isinstance(relation, sp.Equality):
         return False
@@ -986,18 +984,16 @@ def _factor_conditions(
     A factor in one parameter is solved for the values of the parameter, real unless it
     is declared complex, where they can be listed exactly (see `parameter_values`):
     `(x - 1)*(a^2 - 2)` gives `a = -SQRT(2)` and `a = SQRT(2)`, `(x - 1)*LN(a)` gives `a
-    = 1`, and `a^2 + 1` none, as in Derive 6.10 (observed 2026-12-05). A value at which
-    `rest` is undefined is no solution, nor made one by the limit there: `a*x/(#e^a -
-    1)` is 0/0 at `a = 0`.
+    = 1`, and `a^2 + 1` none, as in Derive 6.10. A value at which `rest` is undefined is
+    no solution, nor made one by the limit there: `a*x/(#e^a - 1)` is 0/0 at `a = 0`.
 
     A periodic factor is not solved, and is written as an unsolved equation is:
     `3*SIN(2*t)` gives `SIN(2*t) = 0`. Where `rest` divides by something in its
     parameter that may vanish, solving it could lose the values where that is zero, so
     the condition is the factor over those divisors: `SIN(a)*x/a` gives `SIN(a)/a = 0`,
-    and `COS(a)*x/a` gives `COS(a)/a = 0`, as in Derive 6.10 (observed 2026-12-05),
-    though no zero of `COS(a)` is one of `a`. A factor in one parameter that can't be
-    solved exactly is unsolved too, where `rest` is defined at every value of the
-    parameter.
+    and `COS(a)*x/a` gives `COS(a)/a = 0`, as in Derive 6.10, though no zero of `COS(a)`
+    is one of `a`. A factor in one parameter that can't be solved exactly is unsolved too,
+    where `rest` is defined at every value of the parameter.
 
     A factor in several parameters stays as it is, `a - b = 0`, where `rest` is shown
     defined at its zeros for most values of the other symbols (see `_defined_at_zeros`).
@@ -1005,14 +1001,13 @@ def _factor_conditions(
     None hold where the factor provably has no zero, as a variable declared positive,
     a factorial, a gamma function or an exponential.
 
-    Derive 6.10 drops the condition `#e^a - 2 = 0` (observed 2026-12-05):
-    `SOLVE((x - 1)*(#e^a - 2) = 0, x)` is `x = 1`, likewise with 3, though its own
-    `SOLVE(#e^a = 2, a)` finds `a = LN(2)`. Rederive gives `x = 1 OR a = LN(2)`: at `a =
-    LN(2)` the equation is `0 = 0`, which every `x` solves. And where the parameter
-    occurs more than once, Derive only rearranges the factor:
-    `SOLVE((x - 1)*(a^2 - 3*a + 2) = 0, x)` is `x = 1 OR a^2 - 3*a = -2`. Rederive solves
-    it exactly, `x = 1 OR a = 1 OR a = 2`, as Derive itself solves `a^2 - 2`. Both
-    departures are the maintainer's decisions, made on 2026-12-05 after reviewing
+    Derive 6.10 drops the condition `#e^a - 2 = 0`: `SOLVE((x - 1)*(#e^a - 2) = 0, x)` is
+    `x = 1`, likewise with 3, though its own `SOLVE(#e^a = 2, a)` finds `a = LN(2)`.
+    Rederive gives `x = 1 OR a = LN(2)`: at `a = LN(2)` the equation is `0 = 0`, which
+    every `x` solves. And where the parameter occurs more than once, Derive only
+    rearranges the factor: `SOLVE((x - 1)*(a^2 - 3*a + 2) = 0, x)` is `x = 1 OR a^2 - 3*a
+    = -2`. Rederive solves it exactly, `x = 1 OR a = 1 OR a = 2`, as Derive itself solves
+    `a^2 - 2`. Both departures are the maintainer's decisions, made after reviewing
     Derive's answers; don't change them to follow Derive without asking.
 
     Derive 6.10 drops an unsolved periodic factor too: `SOLVE((x - 1)*(2*SIN(a) - 1) =
@@ -2326,11 +2321,11 @@ def _taken_into_cube_roots(
     a radicand has no cube to take out.
 
     Derive 6.10 writes the imaginary part of the complex roots of `x^3 + x + 1` as
-    `(4*SQRT(31) - 12*SQRT(3))^(1/3)/4 + (4*SQRT(31) + 12*SQRT(3))^(1/3)/4` (observed
-    2026-12-05), where `_cardano_roots` would have `SQRT(3)*((12*SQRT(93) + 108)^(1/3) +
-    (12*SQRT(93) - 108)^(1/3))/12`: `SQRT(3)*r^(1/3)` is `(3*SQRT(3)*r)^(1/3)`, and here
-    27 comes out of the new radicand. Without a cube to take out, the square root stays
-    outside, as Derive 6.10 keeps `SQRT(3)*(SQRT(2) + 1)^(1/3)` (observed 2026-12-06).
+    `(4*SQRT(31) - 12*SQRT(3))^(1/3)/4 + (4*SQRT(31) + 12*SQRT(3))^(1/3)/4`, where
+    `_cardano_roots` would have `SQRT(3)*((12*SQRT(93) + 108)^(1/3) + (12*SQRT(93) -
+    108)^(1/3))/12`: `SQRT(3)*r^(1/3)` is `(3*SQRT(3)*r)^(1/3)`, and here 27 comes out of
+    the new radicand. Without a cube to take out, the square root stays outside, as Derive
+    6.10 keeps `SQRT(3)*(SQRT(2) + 1)^(1/3)`.
     """
     rational, surd = factor.as_coeff_Mul()
     if surd != sp.sqrt(3):
@@ -3437,8 +3432,8 @@ _SAMPLED_FUNCTIONS = (sp.sin, sp.cos, sp.tan, sp.exp)
 
 def _sample(residual: sp.Basic, variable: sp.Symbol) -> list[sp.Basic] | None:
     """The members that stand for the families of solutions of `residual = 0` in a solve
-    without bounds, as Derive 6.10 lists them (observed 2026-12-05 and 2026-12-06), or
-    None where the equation isn't of a form whose members are known.
+    without bounds, as Derive 6.10 lists them, or None where the equation isn't of a form
+    whose members are known.
 
     Derive lists three members of the solutions of each equation `F(u) = c`, where `F` is
     SIN, COS, TAN or the exponential and `u` is linear in the variable; `_sampled_members`
@@ -3625,9 +3620,9 @@ def _sine_and_cosine(
 
 
 def _sampled_members(function: type, value: sp.Basic) -> list[sp.Basic]:
-    """The members of the solutions of `function(u) = value` that Derive 6.10 lists
-    (observed 2026-12-05 and 2026-12-06), as `_members_from` the principal value: none
-    where TAN is `#i` or `-#i`, at which it has no value, or the exponential 0."""
+    """The members of the solutions of `function(u) = value` that Derive 6.10 lists, as
+    `_members_from` the principal value: none where TAN is `#i` or `-#i`, at which it has
+    no value, or the exponential 0."""
     if function is sp.sin:
         principal = arcs_off_the_line(sp.asin(value))
     elif function is sp.cos:
@@ -3863,10 +3858,10 @@ def _inequality(
     Anything else, such as a symbolic bound, goes to `reduce_inequalities`. A periodic
     one is solved `within` bounds over each period they meet (`_periods_within`).
     Without bounds it is left as it is, as Derive 6.10 leaves `SIN(x) > 0` and `COS(x)
-    > 1/2` (observed 2026-12-05): its solutions are ranges in every period, which no
-    finite answer lists, and those of one period are not the solution set. Where it
-    holds for no value or for every value, it is solved all the same: `SIN(x) > 2` is
-    false and `SIN(x) <= 1` true, as in Derive (observed 2026-12-06).
+    > 1/2`: its solutions are ranges in every period, which no finite answer lists, and
+    those of one period are not the solution set. Where it holds for no value or for every
+    value, it is solved all the same: `SIN(x) > 2` is false and `SIN(x) <= 1` true, as in
+    Derive.
     """
     if isinstance(relation, sp.Unequality):
         return _unequal(relation, variable, context, constants)
@@ -4324,11 +4319,11 @@ def _system(
         # = 0]` solved for `y` is `y = 3*SIN(t)/COS(t) AND SIN(2*t) = 0`. One that is
         # false has none.
         #
-        # Derive 6.10 gives `[]` for `SOLVE([x + y = 1, a = 0], [x, y])` (observed
-        # 2026-12-06). Rederive gives `[x + y = 1 AND a = 0]`: `[]` is wrong when `a =
-        # 0`, where every point of the line `x + y = 1` is a solution. This departure is
-        # the maintainer's decision, made on 2026-12-06 after reviewing Derive's answer;
-        # don't change it to follow Derive without asking.
+        # Derive 6.10 gives `[]` for `SOLVE([x + y = 1, a = 0], [x, y])`. Rederive gives
+        # `[x + y = 1 AND a = 0]`: `[]` is wrong when `a = 0`, where every point of the
+        # line `x + y = 1` is a solution. This departure is the maintainer's decision,
+        # made after reviewing Derive's answer; don't change it to follow Derive without
+        # asking.
         kept = []
         rearranged: list[sp.Basic] = []
         for equation, residual in zip(equations, residuals, strict=True):
@@ -4378,13 +4373,13 @@ def _system(
         #
         # Derive 6.10 gives `false` for `SOLVE(x + y = 1 AND 2*x + 2*y = k, [x, y])` and
         # `[]` for its SOLUTIONS, and leaves `SOLVE(x = a AND x = b, x)` unsolved with
-        # `[]` for its SOLUTIONS (observed 2026-12-06). Rederive gives `x + y = 1 AND k =
-        # 2` and `[[IF(k = 2, @1), IF(k = 2, 1 - @1)]]`, and `x = a AND a - b = 0` and
-        # `[IF(a - b = 0, a)]`. At `k = 2` every point of the line `x + y = 1` is a
-        # solution, and at `a = b` so is `x = a`, so `false` and `[]` are wrong there,
-        # and the second system is solved where Derive gives no answer. This departure
-        # is the maintainer's decision, made on 2026-12-06 after reviewing Derive's
-        # answer; don't change it to follow Derive without asking.
+        # `[]` for its SOLUTIONS. Rederive gives `x + y = 1 AND k = 2` and `[[IF(k = 2,
+        # @1), IF(k = 2, 1 - @1)]]`, and `x = a AND a - b = 0` and `[IF(a - b = 0, a)]`.
+        # At `k = 2` every point of the line `x + y = 1` is a solution, and at `a = b` so
+        # is `x = a`, so `false` and `[]` are wrong there, and the second system is solved
+        # where Derive gives no answer. This departure is the maintainer's decision, made
+        # after reviewing Derive's answer; don't change it to follow Derive without
+        # asking.
         dependent = _dependent_conditions(residuals, chosen)
         if dependent is None:
             return _unsolvable(joined, context)
@@ -4471,12 +4466,12 @@ def _one_at_a_time(
     has no such equation, or isn't solved this way to the end.
 
     So each family gives the members a single equation gives (see `_sample`), as in
-    Derive 6.10 (observed 2026-12-06): `[TAN(x) = 1, y = x]` is solved for `x` and `y`
-    with `x` `pi/4`, `-3*pi/4` and `5*pi/4`, and `[#e^x = 2, y = x]` with `x` `LN(2)`,
-    `LN(2) + 2*pi*#i` and `LN(2) - 2*pi*#i`. Derive 6.10 leaves `[SIN(x) = 0, COS(y) =
-    1]` unsolved (observed 2026-12-06); here it has the nine solutions that pair the
-    members of each equation's families. That is a correct answer where Derive gives
-    none, as for the other systems Derive leaves unsolved that Rederive solves.
+    Derive 6.10: `[TAN(x) = 1, y = x]` is solved for `x` and `y` with `x` `pi/4`,
+    `-3*pi/4` and `5*pi/4`, and `[#e^x = 2, y = x]` with `x` `LN(2)`, `LN(2) + 2*pi*#i`
+    and `LN(2) - 2*pi*#i`. Derive 6.10 leaves `[SIN(x) = 0, COS(y) = 1]` unsolved; here it
+    has the nine solutions that pair the members of each equation's families. That is a
+    correct answer where Derive gives none, as for the other systems Derive leaves
+    unsolved that Rederive solves.
     """
     if _WITHIN.get() is not None or not any(
         _in_periodic_function(residual, variable)
@@ -5028,11 +5023,11 @@ def _inequalities(
     list of solutions describes: it is left unsolved, and so is one with a periodic
     relation, which `reduce_inequalities` solves in one period only.
 
-    Derive 6.10 gives `x = pi` for `SOLVE(SIN(x) = 0 AND x > 1, x)` (observed
-    2026-12-05). Rederive leaves it unsolved, as `SIN(x) = 0 AND x - 1 > 0`: `x = pi`
-    leaves out `2*pi`, `3*pi` and every later multiple of `pi`, which satisfy both
-    relations as well. This departure is the maintainer's decision, made on 2026-12-05
-    after reviewing Derive's answer; don't change it to follow Derive without asking.
+    Derive 6.10 gives `x = pi` for `SOLVE(SIN(x) = 0 AND x > 1, x)`. Rederive leaves it
+    unsolved, as `SIN(x) = 0 AND x - 1 > 0`: `x = pi` leaves out `2*pi`, `3*pi` and every
+    later multiple of `pi`, which satisfy both relations as well. This departure is the
+    maintainer's decision, made after reviewing Derive's answer; don't change it to follow
+    Derive without asking.
     """
     joined = Vector(*relations)
     if len(chosen) != 1:
@@ -5199,12 +5194,11 @@ def _on_circles(
     to the angle, as in `TAN(t)`, the one in `(-pi/2, pi/2]`, two solutions a half turn
     apart being one family.
 
-    Derive 6.10 leaves `SOLVE([a*COS(b) = 1, a*SIN(b) = 1], [a, b])` unsolved (observed
-    2026-12-06). Rederive gives the three solutions above, `a = SQRT(2) AND b = pi/4, a
-    = -SQRT(2) AND b = -3*pi/4, a = -SQRT(2) AND b = 5*pi/4`: a correct answer, each
-    solution checkable by substitution, where Derive gives none. This departure is the
-    maintainer's decision, made on 2026-12-06 after reviewing Derive's answer; don't
-    change it to follow Derive without asking.
+    Derive 6.10 leaves `SOLVE([a*COS(b) = 1, a*SIN(b) = 1], [a, b])` unsolved. Rederive
+    gives the three solutions above, `a = SQRT(2) AND b = pi/4, a = -SQRT(2) AND b =
+    -3*pi/4, a = -SQRT(2) AND b = 5*pi/4`: a correct answer, each solution checkable by
+    substitution, where Derive gives none. This departure is the maintainer's decision,
+    made after reviewing Derive's answer; don't change it to follow Derive without asking.
     """
     angles: dict[sp.Symbol, tuple[sp.Basic, sp.Dummy, sp.Dummy]] = {}
     for variable in chosen:
@@ -5886,18 +5880,18 @@ def numeric_roots(
     Which root is ours. Derive doesn't document its choice, and its answers follow no
     rule found: Derive 6.10 gives `x = 0` for `NSOLVE(3*x*COS(x) - SIN(x) = 0, x)`, `x =
     7.811334475` with the bounds 1 and 10, the last of the three roots between them, and
-    `x = -3.665191456`, which is `-7*pi/6`, for `NSOLVE(SIN(x) = 1/2, x)` (observed
-    2026-12-06). Rederive gives the leftmost root found, which is at least the same
-    every time: -7.811334475, 1.324194449 and -9.948376736 for those three.
+    `x = -3.665191456`, which is `-7*pi/6`, for `NSOLVE(SIN(x) = 1/2, x)`. Rederive gives
+    the leftmost root found, which is at least the same every time: -7.811334475,
+    1.324194449 and -9.948376736 for those three.
 
     Derive 6.10 gives one root for a polynomial with bounds as well: `x = 0` for
-    `NSOLVE(x^3 - x = 0, x, -2, 2)` and `[0]` for its NSOLUTIONS (observed 2026-12-06).
-    Rederive gives all three roots, -1, 0 and 1: every root within the bounds, that list
-    being complete, where Derive picks one.
+    `NSOLVE(x^3 - x = 0, x, -2, 2)` and `[0]` for its NSOLUTIONS. Rederive gives all three
+    roots, -1, 0 and 1: every root within the bounds, that list being complete, where
+    Derive picks one.
 
-    Both departures are the maintainer's decision, made on 2026-12-06 after reviewing
-    Derive's answers; don't change them to follow Derive without asking. The doubling
-    window is the one the Derive 3 manual describes for Mixed mode.
+    Both departures are the maintainer's decision, made after reviewing Derive's answers;
+    don't change them to follow Derive without asking. The doubling window is the one the
+    Derive 3 manual describes for Mixed mode.
     """
     polynomial = _number_polynomial(residual, variable)
     if polynomial is not None:
@@ -6080,8 +6074,8 @@ def _listed_like_solutions(
     """The approximate roots `found` of `polynomial` in the order `SOLUTIONS` lists its
     exact roots, or None where the exact roots aren't all written. Derive's `NSOLUTIONS`
     without bounds lists them so: `NSOLUTIONS(x^3 - x = 0, x)` is `[0, 1, -1]` (Derive
-    6.10, observed 2026-12-06). Each root found is matched with the nearest exact one,
-    which only picks the order."""
+    6.10). Each root found is matched with the nearest exact one, which only picks the
+    order."""
     try:
         exact = (
             _binomial_roots(polynomial)
@@ -7627,9 +7621,8 @@ def _value_order(values: Iterable[sp.Basic]) -> list[sp.Basic]:
        -#i, 2*#i, -2*#i]`.
 
     The size of an irrational number is approximated, which only picks an order. The
-    order was taken from Derive 6.10's answers (observed 2026-12-05 and 2026-12-06).
-    Where two roots of the same radicand have different indices Derive's order wasn't
-    observed; the smaller index comes first.
+    order was taken from Derive 6.10's answers. Where two roots of the same radicand have
+    different indices Derive's order wasn't observed; the smaller index comes first.
     """
     rational: list[sp.Basic] = []
     surds: list[sp.Basic] = []
@@ -7700,11 +7693,11 @@ def _other_reals(values: list[sp.Basic]) -> list[sp.Basic]:
 
     The members of the families of a periodic equation come by size too, those of all
     its factors together. Derive 6.10 lists those of `SIN(x)*COS(x) = 0` factor by
-    factor, as `[0, pi, -pi, pi/2, -pi/2, 3*pi/2]` (observed 2026-12-06, written back
-    to front by SOLVE), while it lists those of `SIN(x)^2 = 1/4` by size, as here.
-    Rederive orders by the values, as it does the roots of a polynomial, whose order in
-    Derive doesn't depend on its factors: which factor Derive lists first follows its
-    internal order of factors, which isn't known.
+    factor, as `[0, pi, -pi, pi/2, -pi/2, 3*pi/2]` (written back to front by SOLVE), while
+    it lists those of `SIN(x)^2 = 1/4` by size, as here. Rederive orders by the values, as
+    it does the roots of a polynomial, whose order in Derive doesn't depend on its
+    factors: which factor Derive lists first follows its internal order of factors, which
+    isn't known.
 
     Two kinds of roots have an order of their own. Pairs of opposite numbers, the roots
     of a polynomial in `x^2`, come as `_opposites_by_square` says. The three real roots
@@ -7722,9 +7715,9 @@ def _size(value: sp.Basic) -> tuple[float, bool]:
     A number `r + k*pi`, with `k` a nonzero rational and `r` written without `pi`, is a
     member of a family of solutions of a periodic equation, and its size is that of
     `k*pi`: Derive 6.10 lists the solutions of `SIN(x - 1) = 1/2` as `[pi/6 + 1, 5*pi/6
-    + 1, 1 - 7*pi/6]`, though `1 - 7*pi/6` is the nearer to zero (observed 2026-12-06).
-    The size of any other number is its absolute value. Of the same size, the positive
-    one comes first: `[pi, -pi]`.
+    + 1, 1 - 7*pi/6]`, though `1 - 7*pi/6` is the nearer to zero. The size of any other
+    number is its absolute value. Of the same size, the positive one comes first: `[pi,
+    -pi]`.
     """
     expanded = sp.expand(value)
     turns = expanded.coeff(sp.pi)
@@ -7760,8 +7753,8 @@ def _symbolic_order(values: list[sp.Basic]) -> list[sp.Basic]:
     tie (`[a, -a, 2*a]`), then the larger constant term first (`[a + 1, a - 1]`). Each
     value is next to its partner, the one with the radical added first (`[SQRT(b),
     -SQRT(b), SQRT(a), -SQRT(a)]`). The members of one family of a periodic equation
-    are together, in the order they are listed in (see `_family`). Derive 6.10,
-    observed 2026-12-05 and 2026-12-06.
+    are together, in the order they are listed in (see `_family`). The order is Derive
+    6.10's.
     """
     families: dict[sp.Basic, list[sp.Basic]] = {}
     others = []
@@ -7873,7 +7866,7 @@ def _cubic_order(values: list[sp.Basic]) -> list[sp.Basic]:
     -2*COS(pi/9), 2*COS(2*pi/9)]`, `x^3 - 3*x - 1` gives `[-2*COS(4*pi/9),
     2*COS(pi/9), -2*COS(2*pi/9)]`, and so do `x^3 - 6*x + 2`, `x^3 - 6*x - 2`,
     `x^3 + 3*x^2 - 3`, `2*x^3 - x^2 - x + 1/4` and the eigenvalues of `[[0, 1, 1], [1,
-    1, 1], [1, 1, -1]]` (Derive 6.10, observed 2026-12-06).
+    1, 1], [1, 1, -1]]` (Derive 6.10).
     """
     arcs = [value for value in values if value.has(*_CUBIC_FORMS)]
     if len(arcs) != 3 or not all(value.has(sp.cos, sp.sin) for value in arcs):

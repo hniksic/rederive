@@ -590,12 +590,11 @@ class Parser:
         and `r^2` is the variable squared.
 
         Derive 6.10 reports a syntax error for `r` and `r^2` after `R(t) := t^2`, and for
-        `ITERATES(N(n), n, 2, 3)` after `N(x) := x^2` (observed 2026-12-06): the
-        lowercase name is the function. Rederive gives `r`, `r^2` and `[2, 4, 16, 256]`:
-        reading the name as the variable where no operand follows is more useful than
-        an error. Both read `r + 1` as `R(+1)`, which is 1. This departure is the
-        maintainer's decision, made on 2026-12-06 after reviewing Derive's answer; don't
-        change it to follow Derive without asking.
+        `ITERATES(N(n), n, 2, 3)` after `N(x) := x^2`: the lowercase name is the function.
+        Rederive gives `r`, `r^2` and `[2, 4, 16, 256]`: reading the name as the variable
+        where no operand follows is more useful than an error. Both read `r + 1` as
+        `R(+1)`, which is 1. This departure is the maintainer's decision, made after
+        reviewing Derive's answer; don't change it to follow Derive without asking.
         """
         state = self.lexer.state
         written = token.surface or token.value
@@ -675,11 +674,10 @@ class Parser:
         it is a call, of a function defined later or never.
 
         Derive 6.10 reports a syntax error for `q(x, y)` with `q` undefined, and skips
-        the line `s := h(x, y)` of a loaded file (observed 2026-12-06). Rederive gives
-        `q(x, y)`, and `s` is `h(x, y)`: an undefined function of two arguments is
-        useful, and no line of a file is lost. This departure is the maintainer's
-        decision, made on 2026-12-06 after reviewing Derive's answer; don't change it to
-        follow Derive without asking.
+        the line `s := h(x, y)` of a loaded file. Rederive gives `q(x, y)`, and `s` is
+        `h(x, y)`: an undefined function of two arguments is useful, and no line of a file
+        is lost. This departure is the maintainer's decision, made after reviewing
+        Derive's answer; don't change it to follow Derive without asking.
         """
         count = self.lexer.count_arguments(opening.start)
         if count is None or count == 1:
@@ -1248,14 +1246,13 @@ class Parser:
     def _any_branch(self) -> _Parsed | None:
         """`Any` as the whole value of `Branch`, in any case spelling and input mode.
 
-        Derive 6.10 has no branch `Any`: as observed in a Derive 6.10 session on
-        2026-12-06, it reads `any`, `Any` and `ANY` as letters everywhere, `a*n*y` in
-        Character mode, and refuses `Branch := Any`, leaving `Branch` at `Principal`.
-        DOS Derive has the branch, and its files assign it, so Rederive keeps it and reads
-        the word here, the only place it is one; anywhere else it is letters, as in
-        Derive 6. Keeping the branch is the maintainer's decision, made on 2026-12-06
-        after reviewing Derive 6's answer; don't remove it to follow Derive without
-        asking.
+        Derive 6.10 has no branch `Any`: as observed in a Derive 6.10 session, it reads
+        `any`, `Any` and `ANY` as letters everywhere, `a*n*y` in Character mode, and
+        refuses `Branch := Any`, leaving `Branch` at `Principal`. DOS Derive has the
+        branch, and its files assign it, so Rederive keeps it and reads the word here, the
+        only place it is one; anywhere else it is letters, as in Derive 6. Keeping the
+        branch is the maintainer's decision, made after reviewing Derive 6's answer; don't
+        remove it to follow Derive without asking.
         """
         lexer = self.lexer
         start = lexer.skip_space(self.pos)

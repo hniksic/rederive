@@ -82,7 +82,7 @@ def test_an_ordering_with_an_undefined_side_is_undecided_in_every_precision():
     """The unknown may be any value, so an ordering with it is `?` under Approximate as
     it is exactly: a constant has no inverse, and the test stands. Derive 6.10 gives 3
     for `IF(? > 0, 1, 2, 3)` and `IF(ABS(?) >= 0, 1, 2, 3)`, and `?` for `ABS(?) >= 0`,
-    under Approximate (observed 2026-12-06)."""
+    under Approximate."""
     written = "IF(ABS(ITERATE(-7, x, 0, -1)) >= 0, 1, 2)"
     assert simp(written, APPROXIMATE) == written
     assert simp(written) == written

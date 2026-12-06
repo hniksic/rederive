@@ -2202,8 +2202,8 @@ class Session:
         as one variable, not `x*k`. A line that assigns `InputMode` sets the session's
         mode, which applies once the file is read, not to the lines after it. In DOS
         Derive 4.11 it governs the lines after it; following Derive 6 instead is the
-        maintainer's decision, made on 2026-12-06: Rederive reads Derive 6's files, and
-        Derive 6 misreads a DOS file that relies on the switch as well.
+        maintainer's decision: Rederive reads Derive 6's files, and Derive 6 misreads a
+        DOS file that relies on the switch as well.
 
         A demonstration's steps are `typed`: as in Derive, each is read as if typed on
         the Author line, in the session's mode, which a step that assigns `InputMode`

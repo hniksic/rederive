@@ -535,8 +535,7 @@ def test_a_binomial_is_solved_as_one_real_root_times_the_roots_of_unity():
 #
 # Neither Derive nor this engine can write `x = 2*pi*n`, so a periodic equation gets a
 # finite sample near the origin: three members of the solutions of each equation in a
-# SIN, COS, TAN or exponential, as Derive 6.10 lists them (observed 2026-12-05 and
-# 2026-12-06).
+# SIN, COS, TAN or exponential, as Derive 6.10 lists them.
 
 
 def test_a_periodic_equation_is_sampled_as_derive_samples_it():
@@ -545,9 +544,9 @@ def test_a_periodic_equation_is_sampled_as_derive_samples_it():
     assert sol("COS(x) = 1/2") == ["x = -pi/3", "x = pi/3", "x = 5*pi/3"]
 
 
-#: Derive 6.10's answers (observed 2026-12-05 and 2026-12-06), but for writing `#i*pi`
-#: where Derive writes `pi*#i`. SOLVE writes the members by size, larger first, the
-#: negative first on a tie: the reverse of the order of SOLUTIONS.
+#: Derive 6.10's answers, but for writing `#i*pi` where Derive writes `pi*#i`. SOLVE
+#: writes the members by size, larger first, the negative first on a tie: the reverse of
+#: the order of SOLUTIONS.
 PERIODIC_MEMBERS = [
     ("SOLVE(SIN(x) = 0, x)", "x = -pi OR x = pi OR x = 0"),
     ("SOLVE(SIN(x) = 1/2, x)", "x = -7*pi/6 OR x = 5*pi/6 OR x = pi/6"),
@@ -633,8 +632,7 @@ def test_a_periodic_equation_has_derive_s_three_members(text, expected):
     assert simp(text) == expected
 
 
-#: Derive 6.10's answers (observed 2026-12-06), but for writing `#i*pi` where Derive
-#: writes `pi*#i`.
+#: Derive 6.10's answers, but for writing `#i*pi` where Derive writes `pi*#i`.
 PERIODIC_SYSTEMS = [
     (
         "SOLVE([y = SIN(x), y = COS(x)], [x, y])",
@@ -848,7 +846,7 @@ INEQUALITIES = [
 ]
 
 
-#: Derive 6.10's answers (observed 2026-12-05 and 2026-12-06).
+#: Derive 6.10's answers.
 UNBOUNDED_PERIODIC = [
     ("SOLVE(SIN(x) > 0, x)", "SIN(x) > 0"),
     ("SOLVE(COS(x) > 1/2, x)", "COS(x) > 1/2"),
@@ -865,7 +863,7 @@ def test_a_periodic_inequality_without_bounds_stays_unsolved(text, expected):
     assert simp(text) == expected
 
 
-#: Derive 6.10's answers (observed 2026-12-05 and 2026-12-06).
+#: Derive 6.10's answers.
 MERGED_RANGES = [
     ("SOLVE(x > SQRT(2) OR x < 1 OR (x > -7 AND x < -6), x)", "x < 1 OR x > SQRT(2)"),
     ("SOLVE(x < 1 OR (x > -7 AND x < -6), x)", "x < 1"),
@@ -2146,10 +2144,10 @@ def test_a_factor_without_the_variable_is_a_condition_on_the_parameters(
     assert disjuncts(text) == expected
 
 
-#: Conditions on the parameters as Derive 6.10 writes them (observed 2026-12-05 and
-#: 2026-12-06), but where noted. A condition the user wrote keeps its form, rearranged
-#: as a relation below the top level is; one in one parameter is solved where its
-#: values can be listed exactly, and a periodic one loses its numeric factor.
+#: Conditions on the parameters as Derive 6.10 writes them, but where noted. A condition
+#: the user wrote keeps its form, rearranged as a relation below the top level is; one in
+#: one parameter is solved where its values can be listed exactly, and a periodic one
+#: loses its numeric factor.
 WRITTEN_CONDITIONS = [
     ("SOLVE(x = 1 OR a = b, x)", "x = 1 OR a = b"),
     ("SOLVE(x = 1 OR 2*a = 2*b, x)", "x = 1 OR a = b"),
@@ -2179,7 +2177,7 @@ def test_a_condition_the_user_wrote_keeps_its_form_or_is_solved(text, expected):
 
 #: Conditions computed from the factors of an equation in none of the variables. A
 #: factor in one parameter is solved for its real values where that can be done
-#: exactly, unlike Derive 6.10 for the last four (observed 2026-12-05).
+#: exactly, unlike Derive 6.10 for the last four.
 FACTOR_CONDITIONS = [
     ("SOLVE((x - 1)*(a^2 - 2) = 0, x)", "x = 1 OR a = -SQRT(2) OR a = SQRT(2)"),
     ("SOLVE((x - 1)*(a^3 - 2) = 0, x)", "x = 1 OR a = 2^(1/3)"),
@@ -2204,8 +2202,7 @@ def test_a_factor_in_one_parameter_is_solved_for_it(text, expected):
 
 
 #: A condition that fixes a parameter to a number is put into the other relations, as
-#: in Derive 6.10 (observed 2026-12-06), which writes the condition with each solution
-#: rather than once.
+#: in Derive 6.10, which writes the condition with each solution rather than once.
 FIXED_PARAMETERS = [
     ("SOLVE(x^2 = a AND a = 4, x)", "(x = -2 OR x = 2) AND a = 4"),
     ("SOLVE(x^2 = a AND a = -4, x)", "(x = -2*#i OR x = 2*#i) AND a = -4"),
@@ -2388,7 +2385,7 @@ ORDERED_SOLUTIONS = [
     ("SOLUTIONS(x^4 - 55*x^2 + 450, x)", "[3*SQRT(5), -3*SQRT(5), SQRT(10), -SQRT(10)]"),
     ("SOLUTIONS(x^4 - 33*x^2 + 90, x)", "[SQRT(3), -SQRT(3), SQRT(30), -SQRT(30)]"),
     # Real roots of quadratics by radicand, coefficient, sign, then rational part,
-    # whatever the order of the factors (Derive 6.10, 2026-12-05).
+    # whatever the order of the factors (Derive 6.10).
     (
         "SOLUTIONS((x^2 - 2)*(x^2 - 6*x + 7), x)",
         "[SQRT(2), SQRT(2) + 3, -SQRT(2), 3 - SQRT(2)]",
@@ -3063,9 +3060,9 @@ def test_logarithms_of_rationals_in_an_answer_are_one_logarithm():
 def test_a_system_in_an_angle_has_the_members_of_each_family():
     """A solution of a system in the sines and cosines of a variable fixes the angle up
     to a full turn. Two solutions half a turn apart are a family of a TAN, and give its
-    three members, as Derive 6.10 gives `SOLVE([y = SIN(x), y = COS(x)], [x, y])`
-    (observed 2026-12-06); the values of the other variables are those of the solution
-    a member is a whole number of turns from."""
+    three members, as Derive 6.10 gives `SOLVE([y = SIN(x), y = COS(x)], [x, y])`; the
+    values of the other variables are those of the solution a member is a whole number of
+    turns from."""
     assert elements("SOLVE([a*COS(b) = 1, a*SIN(b) = 1], [a, b])") == {
         "a = SQRT(2) AND b = pi/4",
         "a = -SQRT(2) AND b = -3*pi/4",
@@ -3286,8 +3283,8 @@ def test_nsolutions_answers_with_a_vector_of_numbers():
         "-4.417802089", "0.7089010446 + 1.327037430*#i", "0.7089010446 - 1.327037430*#i"
     }
     assert simp("NSOLUTIONS(#e^x + 1 = 0, x)", TEN) == "[]"
-    # Without bounds the roots of a polynomial come in SOLUTIONS' order (Derive 6.10,
-    # 2026-12-06), with bounds in ascending order.
+    # Without bounds the roots of a polynomial come in SOLUTIONS' order (Derive 6.10),
+    # with bounds in ascending order.
     assert simp("NSOLUTIONS(x^3 - x = 0, x)") == "[0, 1, -1]"
     assert simp("NSOLUTIONS(x^3 - x = 0, x, -2, 2)") == "[-1, 0, 1]"
     assert simp("NSOLUTIONS(x^3 - 1 = 0, x)", TEN) == (

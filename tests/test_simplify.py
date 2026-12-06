@@ -3142,8 +3142,7 @@ def test_identities_that_hold_for_every_value(text, expected):
 DEGREES = Context(angle=Angle.DEGREE)
 DECIMAL = Context(notation=Notation.DECIMAL)
 
-#: Answers written as Derive 6.10 writes them (observed 2026-12-05 and 2026-12-06),
-#: each rule with a variant or two of its own.
+#: Answers written as Derive 6.10 writes them, each rule with a variant or two of its own.
 DERIVE_FORMS = [
     # An exponential factor comes before the other factors but variables.
     ("INT(x*#e^x, x)", "#e^x*(x - 1)", None),

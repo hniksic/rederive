@@ -492,8 +492,8 @@ def _argument(value: sp.Basic, context: Context, top: bool = False) -> sp.Basic:
 
     `top` keeps an equation `value` is with its sides simplified, as the value of a
     top-level assignment (see `top_level_equation`). Otherwise an equation `value` is
-    rearranged as any below the top level is, as in Derive 6.10 (observed
-    2026-12-06): a program that assigns `e := 2*x + 3 = 5` finds `LHS(e)` to be `x`.
+    rearranged as any below the top level is, as in Derive 6.10: a program that assigns `e
+    := 2*x + 3 = 5` finds `LHS(e)` to be `x`.
     """
     try:
         heads = value.atoms(*_HELD)
@@ -729,8 +729,7 @@ def _relation(
                 isinstance(side, BooleanAtom) for side in (left, right)
             ):
                 # The statement or its negation, simplified as a statement is: `(x AND
-                # y) = false` is `NOT x OR NOT y`, as in Derive 6.10 (observed
-                # 2026-12-06).
+                # y) = false` is `NOT x OR NOT y`, as in Derive 6.10.
                 return _transform(found, context, decide)
             return found
     spread = _spread(expression.func, left, right, context, decide)
@@ -745,8 +744,7 @@ def _relation(
             for one, other in ((left, right), (right, left))
         ):
             # A vector and a number aren't ordered: `[1, 2] < 3` is `?`, and so is `[1,
-            # 2] < x`, an undeclared variable being real, as in Derive 6.10 (observed
-            # 2026-12-06).
+            # 2] < x`, an undeclared variable being real, as in Derive 6.10.
             return sp.nan
     if isinstance(left, Vector) or isinstance(right, Vector):
         return expression.func(left, right, evaluate=False)
@@ -787,8 +785,7 @@ def _same(one: sp.Basic, other: sp.Basic, context: Context) -> bool | None:
     if verdict is not None:
         return verdict
     if is_set(one) or is_set(other):
-        # A set is no number: `{{1}} = {1}` is false, as in Derive 6.10 (observed
-        # 2026-12-06).
+        # A set is no number: `{{1}} = {1}` is false, as in Derive 6.10.
         number = other if is_set(one) else one
         if is_set(number) or isinstance(number, Vector):
             return None
@@ -879,19 +876,18 @@ def compared(
             # `(n AND d) = 0` stands.
             #
             # Derive 6.10 gives `false` for `(n AND d) = 0`, and so 2 for `IF((n AND d)
-            # = 0, 1, 2, 3)` and for `IF((12 AND d) = 0, 1, 2, 3)` (observed
-            # 2026-12-06). Rederive leaves the relation standing, and the conditionals
-            # are 3: for integers AND is bitwise, and `12 AND 1` is 0, so the relation
-            # holds for `d = 1`. This departure is the maintainer's decision, made on
-            # 2026-12-06 after reviewing Derive's answer; don't change it to follow
-            # Derive without asking.
+            # = 0, 1, 2, 3)` and for `IF((12 AND d) = 0, 1, 2, 3)`. Rederive leaves the
+            # relation standing, and the conditionals are 3: for integers AND is bitwise,
+            # and `12 AND 1` is 0, so the relation holds for `d = 1`. This departure is
+            # the maintainer's decision, made after reviewing Derive's answer; don't
+            # change it to follow Derive without asking.
             #
-            # Derive 6.10 gives `x = 1` for `(x = 1) = 1` (observed 2026-12-06), as if
-            # 1 were `true`. Rederive gives `false`. Derive's own tests read a number
-            # `u` as the test `u = 0` (`IF(1, a, b)` is `b`, `IF(0, a, b)` is `a`), so by
-            # its own reading 1 is the opposite of `true`; and Derive writes the input
-            # back as the chain `x = 1 = 1`, which suggests the answer comes from
-            # reading it as one. A statement is no number, so it equals 1 for no `x`.
+            # Derive 6.10 gives `x = 1` for `(x = 1) = 1`, as if 1 were `true`. Rederive
+            # gives `false`. Derive's own tests read a number `u` as the test `u = 0`
+            # (`IF(1, a, b)` is `b`, `IF(0, a, b)` is `a`), so by its own reading 1 is the
+            # opposite of `true`; and Derive writes the input back as the chain `x = 1 =
+            # 1`, which suggests the answer comes from reading it as one. A statement is
+            # no number, so it equals 1 for no `x`.
             return verdict(False)
         if not isinstance(one, BooleanAtom):
             continue
@@ -1033,8 +1029,8 @@ def _rearranged(relation: Relational, context: Context) -> sp.Basic:
        for a negative number, the content taking the sign of the leading term in the
        order a sum is written in (see `printer.term_order`): `2*x + 4*y < 6` is `x + 2*y
        < 3`, `-2*x >= 4` is `x <= -2`, and `y - x > 2` is `x - y < -2`, as in Derive
-       6.10 (observed 2026-12-06). It is never divided by a symbolic factor, whose
-       sign is unknown: `a*x > a` stays.
+       6.10. It is never divided by a symbolic factor, whose sign is unknown: `a*x > a`
+       stays.
     4. If the left side is then one variable occurring once, under operations that can
        be undone, and the right side a number, the relation is solved for the variable
        (see `_solved_alone`): `x^2 + 3 < 5` is `-SQRT(2) < x < SQRT(2)`.
@@ -1042,13 +1038,12 @@ def _rearranged(relation: Relational, context: Context) -> sp.Basic:
     Only a relation a caller decides comes here, so an equation that is the answer
     (see `top_level_equation`) keeps its form: `x + 2 = 5` stays, `[x + 2 = 5]` is `[x
     = 3]`. An equation that is the whole answer only once computed is rearranged, as
-    in Derive 6.10 (observed 2026-12-06): with `F(u) := u`, `F(x + 2 = 5)` is `x = 3`,
-    and `DSOLVE1(2*x*y, 1 + x^2, x, y, 0, 1)` is `x^2*y + y = 1`. So is an equation a
-    program stores. The relation of a solving call that stands keeps its form (see
-    `_keeping_form`). The test of a conditional is
-    rearranged, as in Derive 6.10: `IF(2*x < 4, a, b)` is `IF(x < 2, a, b)`. Each step
-    gives a relation that holds for the same values as the one before, an ordering
-    holding only where both its sides are real.
+    in Derive 6.10: with `F(u) := u`, `F(x + 2 = 5)` is `x = 3`, and `DSOLVE1(2*x*y, 1 +
+    x^2, x, y, 0, 1)` is `x^2*y + y = 1`. So is an equation a program stores. The relation
+    of a solving call that stands keeps its form (see `_keeping_form`). The test of a
+    conditional is rearranged, as in Derive 6.10: `IF(2*x < 4, a, b)` is `IF(x < 2, a,
+    b)`. Each step gives a relation that holds for the same values as the one before, an
+    ordering holding only where both its sides are real.
     """
     if not isinstance(relation, Relational) or _keeping_form.get():
         return relation
@@ -1168,10 +1163,10 @@ def _solved_set(
 
     Under Real a fractional power with an odd denominator is the real root, which is
     real for every real base: `x^(1/3) < 2` is `x < 8` and `x^(1/3) = -2` is `x = -8`,
-    as in Derive 6.10 (observed 2026-12-06). The outermost such power `u^(p/q)` is
-    taken as `t^p` for the real root `t` of `u`, and the relation is solved for `t`;
-    since `t` runs once over the reals as `u = t^q` does, the values of `u` are those
-    of `t` raised to `q`, ends and points alike, and `u` is solved for in turn.
+    as in Derive 6.10. The outermost such power `u^(p/q)` is taken as `t^p` for the real
+    root `t` of `u`, and the relation is solved for `t`; since `t` runs once over the
+    reals as `u = t^q` does, the values of `u` are those of `t` raised to `q`, ends and
+    points alike, and `u` is solved for in turn.
     """
     # SymPy issue, still in 1.15.0rc3: for a real `x`, `solveset` reads `x**(1/3)` as
     # the real cube root, but not `x**(-1/3)` (`x**(-1/3) < 2` is `Interval.open(1/8,
@@ -1512,8 +1507,7 @@ def _fixed_decided(expression: sp.Basic, context: Context, decide: bool) -> sp.B
     A conjunct `x = c`, `c` a number, fixes `x`, and the conjunction holds only where
     the other members hold at `c`: `LN(x) = 1 AND SIN(x) = 0` is `x = #e AND SIN(#e) =
     0`, which is false. A member that holds at `c` drops out; one that stays undecided
-    is kept at `c`, as in Derive 6.10 (observed 2026-12-06): `x = 2 AND y > x` is `x =
-    2 AND y > 2`.
+    is kept at `c`, as in Derive 6.10: `x = 2 AND y > x` is `x = 2 AND y > 2`.
     """
     if not decide or not isinstance(expression, sp.And):
         return expression
@@ -1835,16 +1829,16 @@ def _simplified_fully(expression: sp.Basic, context: Context, decide: bool) -> s
     # becoming a common denominator: `x^2/6 + x/2` comes back as authored.
     #
     # Derive 6.10 keeps a sum divided by a number as one quotient: `(x + 1)/2` and
-    # `(a + b + c)/3` stay, `(x + 1)/2 - 1` is `(x - 1)/2` (observed 2026-12-05), while
-    # `x/2 + 1/2` and `a/3 + b/3 + c/3` also stay as typed. Rederive writes the first
-    # two `x/2 + 1/2` and `a/3 + b/3 + c/3`. Sympy multiplies a number into a sum as it
-    # builds the product, so `(x + 1)/2` and `x/2 + 1/2` are one expression by the time
-    # anything here sees it, and the printer can't tell them apart. Telling them apart
-    # would mean holding the quotient unevaluated through every step of evaluation and
-    # simplification, each of which rebuilds it with sympy's evaluation. The departure
-    # follows the maintainer's standing instruction (2026-12-05) to drop a display-only
-    # change that means fighting sympy's canonical forms; the difficulty is the
-    # rationale. Don't change it to follow Derive without asking.
+    # `(a + b + c)/3` stay, `(x + 1)/2 - 1` is `(x - 1)/2`, while `x/2 + 1/2` and `a/3 +
+    # b/3 + c/3` also stay as typed. Rederive writes the first two `x/2 + 1/2` and `a/3 +
+    # b/3 + c/3`. Sympy multiplies a number into a sum as it builds the product, so `(x +
+    # 1)/2` and `x/2 + 1/2` are one expression by the time anything here sees it, and the
+    # printer can't tell them apart. Telling them apart would mean holding the quotient
+    # unevaluated through every step of evaluation and simplification, each of which
+    # rebuilds it with sympy's evaluation. The departure follows the maintainer's standing
+    # instruction to drop a display-only change that means fighting sympy's canonical
+    # forms; the difficulty is the rationale. Don't change it to follow Derive without
+    # asking.
     expression = normal_form(expression, context.order, over_numbers=False)
     expression, beyond = _held_past_reach(expression)
     expression = _spelled(expression, context)
@@ -4419,11 +4413,11 @@ def _limit_by_the_sign_of_a_parameter(asked: sp.Limit) -> sp.Basic | None:
     Otherwise, if the limit at `a = 0` is found too, the three make a conditional:
     `LIM(#e^(-a*x), x, inf)` is `IF(a > 0, 0, IF(a < 0, inf, 1))`.
 
-    Derive 6.10 gives `?` for `LIM(#e^(-k*t), t, inf)` and `LIM(x^a, x, inf)`
-    (observed 2026-12-06). Rederive gives `IF(k > 0, 0, IF(k < 0, inf, 1))` and `IF(a >
-    0, inf, IF(a < 0, 0, 1))`, which are right for every value of the parameter. This
-    departure is the maintainer's decision, made on 2026-12-06 after reviewing Derive's
-    answer; don't change it to follow Derive without asking.
+    Derive 6.10 gives `?` for `LIM(#e^(-k*t), t, inf)` and `LIM(x^a, x, inf)`. Rederive
+    gives `IF(k > 0, 0, IF(k < 0, inf, 1))` and `IF(a > 0, inf, IF(a < 0, 0, 1))`, which
+    are right for every value of the parameter. This departure is the maintainer's
+    decision, made after reviewing Derive's answer; don't change it to follow Derive
+    without asking.
     """
     expression, variable, point = asked.args[:3]
     parameters = asked.free_symbols
@@ -4631,11 +4625,10 @@ def _commanded(
     `Commanded` so later steps don't rewrite it, while an enclosing call like
     `RHS(SOLVE(x^2 = 4, x))` sees its value.
 
-    Derive 6.10 gives `3*(x = -1 OR x = 1)` for `3*FACTOR(x^2 - 1 = 0)` (observed
-    2026-12-06): it solves the equation it is given, as one below the top level, before
-    factoring, so nothing is left to factor and the 3 multiplies a truth value.
-    Rederive factors the equation it is asked to factor, giving `(x + 1)*(x - 1) = 0`,
-    which holds for the same values of `x`.
+    Derive 6.10 gives `3*(x = -1 OR x = 1)` for `3*FACTOR(x^2 - 1 = 0)`: it solves the
+    equation it is given, as one below the top level, before factoring, so nothing is left
+    to factor and the 3 multiplies a truth value. Rederive factors the equation it is
+    asked to factor, giving `(x + 1)*(x - 1) = 0`, which holds for the same values of `x`.
 
     `divisors` are what the `SOLVE` equation divides by as written, which the simplified
     operand may no longer show.
@@ -4915,14 +4908,13 @@ def _as_arc_cosh(argument: sp.Basic) -> sp.Basic:
     `LN(SQRT(3) + 2)` rather than `LN((SQRT(3) + 1)^2/2)`.
 
     Derive 6.10 gives `-pi*#i/3` for `ACOSH(1/2)`, `-LN(SQRT(3) + 2) - pi*#i` for
-    `ACOSH(-2)` and `LN(-x - 1)/2 - LN(x - 1)/2` for `ATANH(x)` (observed 2026-12-05).
-    Rederive gives `#i*pi/3`, `LN(SQRT(3) + 2) + #i*pi` and `LN(x + 1)/2 - LN(1 - x)/2`,
-    the standard principal branch, with `ATANH` as sympy rewrites it in logarithms.
-    Derive's program contradicts its own help (InverseHyperbolicFunctions: "ACOSH(z)
-    simplifies to 2·LN(√(z - 1) + √(z + 1)) - LN(2)"), which at `z = 1/2` gives
-    `#i*pi/3`; Rederive follows the help. This departure is the maintainer's decision,
-    made on 2026-12-05 after reviewing Derive's answer; don't change it to follow Derive
-    without asking.
+    `ACOSH(-2)` and `LN(-x - 1)/2 - LN(x - 1)/2` for `ATANH(x)`. Rederive gives `#i*pi/3`,
+    `LN(SQRT(3) + 2) + #i*pi` and `LN(x + 1)/2 - LN(1 - x)/2`, the standard principal
+    branch, with `ATANH` as sympy rewrites it in logarithms. Derive's program contradicts
+    its own help (InverseHyperbolicFunctions: "ACOSH(z) simplifies to 2·LN(√(z - 1) + √(z
+    + 1)) - LN(2)"), which at `z = 1/2` gives `#i*pi/3`; Rederive follows the help. This
+    departure is the maintainer's decision, made after reviewing Derive's answer; don't
+    change it to follow Derive without asking.
     """
     if argument.is_number:
         return sp.acosh(argument)
@@ -7670,8 +7662,8 @@ def _logs_combined(expression: sp.Basic) -> sp.Basic:
 
 def _positive_logs_merged(expression: sp.Basic) -> sp.Basic:
     """Each logarithm of a positive argument in a sum merged into another logarithm,
-    as Derive 6.10 merges them (observed 2026-12-05 and 2026-12-06): `LN(x^2 + 1) -
-    LN(x)` is `-LN(x/(x^2 + 1))`, `2*LN(x^2 + 1) - LN(x)` is `-LN(x/(x^2 + 1)^2)`.
+    as Derive 6.10 merges them: `LN(x^2 + 1) - LN(x)` is `-LN(x/(x^2 + 1))`, `2*LN(x^2 +
+    1) - LN(x)` is `-LN(x/(x^2 + 1)^2)`.
 
     `LN(u) + k*LN(p)` is `LN(u*p^k)` and `-LN(u) + k*LN(p)` is `-LN(u/p^k)` for a
     positive `p` and an integer `k`, whatever `u` is: multiplying by a positive number

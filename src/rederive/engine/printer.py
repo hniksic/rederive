@@ -268,10 +268,9 @@ def _argument_rank(
     term: sp.Basic, kernel: tuple, order: Sequence[str]
 ) -> Fraction | None:
     """A sort key for a term led by the call `kernel` keys, by the call's argument, as
-    Derive 6.10 orders them (observed 2026-12-05 and 2026-12-06): a logarithm of a
-    polynomial by its degree in its main variable, `LN(x^2 - x + 1)/6 + LN(x + 1)/3`, and
-    an exponential by the number in its exponent, `#e^(2*x) + #e^x`, each highest first.
-    None for any other term."""
+    Derive 6.10 orders them: a logarithm of a polynomial by its degree in its main
+    variable, `LN(x^2 - x + 1)/6 + LN(x + 1)/3`, and an exponential by the number in its
+    exponent, `#e^(2*x) + #e^x`, each highest first. None for any other term."""
     for factor in sp.Mul.make_args(term):
         if factor.is_Number or _kernel_key(factor, order) != kernel:
             continue
@@ -507,7 +506,7 @@ def factor_order(factors: Sequence[sp.Basic], order: Sequence[str]) -> list[sp.B
     and calls of one variable are reversed: `SIN(x)*COS(x)` versus `COS(x) + SIN(x)`.
 
     Constants keep sympy's order, except that roots of a lower order come before roots
-    of a higher one, as in Derive 6.10's `SQRT(3)*2^(1/3)` (observed 2026-12-05).
+    of a higher one, as in Derive 6.10's `SQRT(3)*2^(1/3)`.
     """
     ordered = sorted(factors, key=lambda factor: _factor_key(factor, order))
     places = [i for i, factor in enumerate(ordered) if _root_order(factor)]
@@ -546,7 +545,7 @@ def _factor_key(factor: sp.Basic, order: Sequence[str]) -> tuple:
     place, within = _factor_variable_key(base, order)
     if _is_exponential(factor):
         # Derive 6.10 writes an exponential before the other factors but variables:
-        # `#e^x*(x + 1)*SIN(x)`, `2^x*(x + 1)` (observed 2026-12-05 and 2026-12-06).
+        # `#e^x*(x + 1)*SIN(x)`, `2^x*(x + 1)`.
         return (_A_EXPONENTIAL, (place, within), _head_key(head))
     if kind == _A_CALLED_KERNEL:
         # A power of a constant that isn't an exponential, `(-1)^k`, keeps the place
@@ -579,8 +578,8 @@ _SELF_POWER = "^"
 
 #: The order of calls of one variable in a sum (reversed in a product), determined
 #: pairwise from the original; it isn't alphabetical. Derive 6.10 orders ABS, SIGN,
-#: FLOOR, ACOS, ASIN, ATAN, `x^x`, `2^x`, `#e^x`, LN, COS, TAN and SIN so (observed
-#: 2026-12-05); other heads sort after them alphabetically as a placeholder.
+#: FLOOR, ACOS, ASIN, ATAN, `x^x`, `2^x`, `#e^x`, LN, COS, TAN and SIN so; other heads
+#: sort after them alphabetically as a placeholder.
 _HEAD_ORDER = (
     "ABS",
     "SIGN",
@@ -1143,9 +1142,8 @@ def _exponentials_taken_out(total: sp.Add) -> sp.Basic:
     """A sum with each exponential factor shared by two or more terms taken out of them,
     as Derive 6.10 writes it: `x*#e^x + #e^x` is `#e^x*(x + 1)`, `#e^x*SIN(x)/2 -
     #e^x*COS(x)/2` is `#e^x*(SIN(x)/2 - COS(x)/2)`, and `x*#e^x + #e^(2*x) + #e^x` is
-    `#e^(2*x) + #e^x*(x + 1)` (observed 2026-12-05 and 2026-12-06). A numeric factor
-    common to a polynomial left in the bracket stays in front, as in a product (see
-    `_spread_beside_exponential`): `#e^x*(x + 1)/2`.
+    `#e^(2*x) + #e^x*(x + 1)`. A numeric factor common to a polynomial left in the bracket
+    stays in front, as in a product (see `_spread_beside_exponential`): `#e^x*(x + 1)/2`.
 
     The value is unchanged: what is returned is a sum built unevaluated, for writing
     only, and the sum itself if no factor is shared.
@@ -1194,7 +1192,7 @@ def _spread_beside_exponential(product: sp.Mul) -> sp.Basic | None:
     calls, with the number multiplied into the sum, or None for any other product.
 
     Derive 6.10 writes `INT(#e^x*SIN(x), x)` as `#e^x*(SIN(x)/2 - COS(x)/2)` but
-    `(x^2 + 1)*#e^x/2` as it is, and `(x + 1)*SIN(x)/2` too (observed 2026-12-05).
+    `(x^2 + 1)*#e^x/2` as it is, and `(x + 1)*SIN(x)/2` too.
     """
     coefficient, rest = product.as_coeff_Mul()
     if not coefficient.is_Rational or coefficient in (1, -1):
@@ -1477,11 +1475,11 @@ class TreePrinter(Printer):
         factor; or else None. `degrees` says whether pi is written in degrees here.
 
         Derive 6.10 writes every `pi` as `180 DEG` under Degree: `pi/2` is `90 DEG`,
-        `x + pi` is `x + 180 DEG`, `pi*x` is `x*180 DEG`, `pi*#i` is `#i*180 DEG`
-        (observed 2026-12-06). It does so in a power, a denominator and a function's
-        argument too, `pi^2` as `180 DEG^2`, which reads as `180*DEG^2`; there pi is
-        left as it is, which `_passes_degrees` and `_radians` see to. A product with
-        `deg`, as such an answer reads back, is written the same way: `COS(x)*1 DEG`.
+        `x + pi` is `x + 180 DEG`, `pi*x` is `x*180 DEG`, `pi*#i` is `#i*180 DEG`. It does
+        so in a power, a denominator and a function's argument too, `pi^2` as `180 DEG^2`,
+        which reads as `180*DEG^2`; there pi is left as it is, which `_passes_degrees` and
+        `_radians` see to. A product with `deg`, as such an answer reads back, is written
+        the same way: `COS(x)*1 DEG`.
         """
         if degrees and expr is sp.pi:
             return self._angle(sp.Integer(180))
@@ -1553,8 +1551,8 @@ class TreePrinter(Printer):
         terms = term_order(super()._as_ordered_terms(expr, order), self.context.order)
         terms.sort(key=lambda term: type(term).__name__ != "Vector")
         # Set literals take their places among the terms with the fewer elements first,
-        # as in Derive 6.10 (observed 2026-12-05 and 2026-12-06): `{1, 2} + {3}` is `{3}
-        # + {1, 2}` and `{1, 2, 3} + {4, 5}` is `{4, 5} + {1, 2, 3}`.
+        # as in Derive 6.10: `{1, 2} + {3}` is `{3} + {1, 2}` and `{1, 2, 3} + {4, 5}` is
+        # `{4, 5} + {1, 2, 3}`.
         places = [i for i, term in enumerate(terms) if type(term).__name__ == "SetOf"]
         for place, term in zip(
             places,

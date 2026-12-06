@@ -740,8 +740,7 @@ NESTING = [
     ("[[[1, 2]] = [[1, 2]]]", "[true]"),
     ("[[1, 2]] = [1, 2]", "false"),
     ("[[] = []]", "[true]"),
-    # An equation is a truth value, which is no number, as in Derive 6.10 (observed
-    # 2026-12-06).
+    # An equation is a truth value, which is no number, as in Derive 6.10.
     ("[x = 1, y = 2] = [1, 2]", "false"),
 ]
 
@@ -899,8 +898,7 @@ SETS = [
     ("{1, 2}*x", "{x, 2*x}"),
     ("{1, 2}/3", "{1/3, 2/3}"),
     ("{1, 2} + 1", "{1, 2} + 1"),
-    # Sets in a sum are written with the fewer elements first, as in Derive 6.10
-    # (observed 2026-12-05 and 2026-12-06).
+    # Sets in a sum are written with the fewer elements first, as in Derive 6.10.
     ("{1, 2} + {3}", "{3} + {1, 2}"),
     ("{1, 2, 3} + {4, 5}", "{4, 5} + {1, 2, 3}"),
     ("{4} + {1, 2}", "{4} + {1, 2}"),
@@ -1087,8 +1085,7 @@ LINEAR_ALGEBRA = [
     # casus irreducibilis, whose three real roots Cardano's formula writes with `#i`;
     # Viete's trigonometric form writes them without it. They come in the order of
     # Derive's trigonometric formula: for this depressed cubic (`q < 0`) the middle,
-    # the largest, the smallest one, about `[-0.54, 2.21, -1.68]` (Derive 6.10,
-    # 2026-12-06).
+    # the largest, the smallest one, about `[-0.54, 2.21, -1.68]` (Derive 6.10).
     (
         "EIGENVALUES([[0,1,1],[1,1,1],[1,1,-1]],z)",
         "[z = -4*SQRT(3)*SIN(pi/6 - ACOS(3*SQRT(3)/8)/3)/3, "
@@ -2249,7 +2246,7 @@ INTEGERS = [
     ("POLY_MOD(SIN(x), 5)", "POLY_MOD(SIN(x), 5)"),
     ("POLY_MOD(REMAINDER((x + 1)^7, x^2 + 1, x), 7)", "6*x + 1"),
     # The equation computed is rearranged as any is that isn't typed at the top level,
-    # as in Derive 6.10 (observed 2026-12-06).
+    # as in Derive 6.10.
     ("POLY_MOD(3*x + 8 = 9, 7)", "x = 1/3"),
     # As MOD(c, 0) is c, modulus 0 only expands; a constant is reduced as MOD does.
     ("POLY_MOD((x + 1)^2/2, 0)", "x^2/2 + x + 1/2"),
