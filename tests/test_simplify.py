@@ -1320,9 +1320,23 @@ TRIGONOMETRY = [
     ("ASIN(x/SQRT(x^2 + 1))", "ATAN(x)", None),
     ("ASIN(-x/SQRT(x^2 + 1))", "-ATAN(x)", None),
     ("ASIN((x + 1)/SQRT(x^2 + 2*x + 2))", "ATAN(x + 1)", None),
-    ("ATAN(x/SQRT(1 - x^2))", "ASIN(x)", None),
     ("ASIN(x/SQRT(x^2 + 1))", "ASIN(x/SQRT(x^2 + 1))", COMPLEX_X),
     ("ATAN(x/SQRT(1 - x^2))", "ATAN(x/SQRT(1 - x^2))", COMPLEX_X),
+    # The arc tangent is an arc sine only where `1 - x^2` is not negative: at `x = 2` it
+    # is `-pi/2 - #i*LN(SQRT(3) + 2)`, a half turn from `ASIN(2)`. At `x = 1` and `x =
+    # -1` the arc tangent is undefined.
+    ("ATAN(x/SQRT(1 - x^2))", "ASIN(x)", declared("x :epsilon Real (-1, 1)")),
+    ("ATAN(x/SQRT(1 - x^2))", "ASIN(x)", declared("x :epsilon Real [-1, 1]")),
+    ("ATAN(COS(t)/SQRT(1 - COS(t)^2))", "ASIN(COS(t))", None),
+    ("ATAN(x/SQRT(1 - x^2))", "ASIN(x)", declared("x :epsilon Real (0, 1)")),
+    ("ATAN(x/SQRT(1 - x^2))", "ATAN(x/SQRT(1 - x^2))", None),
+    ("ATAN(x/SQRT(1 - x^2)) - ASIN(x)", "ATAN(x/SQRT(1 - x^2)) - ASIN(x)", None),
+    (
+        "ATAN(x/SQRT(1 - x^2))",
+        "ATAN(x/SQRT(1 - x^2))",
+        declared("x :epsilon Real (0, inf)"),
+    ),
+    ("ATAN(2/SQRT(1 - 2^2))", "-pi/2 - #i*LN(4*SQRT(3) + 7)/2", None),
     # The angle of a point on a circle about the origin is an arc of the other
     # coordinate over the radius, as in Trigonometry.dmo. `ATAN(y, x)` is
     # `-#i*LN((x + #i*y)/SQRT(x^2 + y^2))`, so this holds for every complex value, also
@@ -1416,6 +1430,13 @@ TRIGONOMETRY = [
 @pytest.mark.parametrize(("text", "expected", "context"), TRIGONOMETRY, ids=str)
 def test_trigonometry(text, expected, context):
     assert simp(text, context) == expected
+
+
+def test_an_arc_tangent_over_the_root_of_a_negative_radicand_is_no_arc_sine():
+    """At `x = 2`, `ATAN(x/SQRT(1 - x^2))` is a half turn below `ASIN(x)`, so their
+    difference stays undecided for a real `x` and is `-pi` there."""
+    assert simp("ATAN(x/SQRT(1 - x^2)) - ASIN(x)") != "0"
+    assert simp("APPROX(ATAN(2/SQRT(1 - 2^2)) - ASIN(2))") == "-3.141592653"
 
 
 def test_a_sum_that_is_zero_by_the_pythagorean_identity_is_zero_however_large():
@@ -2722,7 +2743,10 @@ DEMO_TRIGONOMETRY = [
     ("ASIN (-1/2)", "-pi/6"),
     ("ACOS (- 1 / SQRT 2)", "3*pi/4"),
     ("ASIN (x/SQRT(x^2 + 1))", "ATAN(x)"),
-    ("ATAN (x/SQRT(1-x^2))", "ASIN(x)"),
+    # TRIG.DMO answers `ASIN(x)`, which is wrong where `ABS(x) > 1`: at `x = 2` the arc
+    # tangent is `ATAN(-2*#i/SQRT(3))`, `-pi/2 - #i*LN(SQRT(3) + 2)`, a half turn from
+    # `ASIN(2)`. So unlike Derive, the arc stays for a real `x` not declared in [-1, 1].
+    ("ATAN (x/SQRT(1-x^2))", "ATAN(x/SQRT(1 - x^2))"),
     ("ASEC (1/x)", "ACOS(x)"),
 ]
 

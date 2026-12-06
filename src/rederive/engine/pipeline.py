@@ -7092,24 +7092,28 @@ def _real_where_defined(argument: sp.Basic) -> bool:
     )
 
 
-def _simpler_arcs(expression: sp.Basic) -> sp.Basic:
+def _simpler_arcs(expression: sp.Basic, context: Context) -> sp.Basic:
     """Rewrite arcs in terms of a shorter argument where possible."""
     return expression.replace(
-        lambda e: _shorter_arc(e) is not None,
-        lambda e: _shorter_arc(e),
+        lambda e: _shorter_arc(e, context) is not None,
+        lambda e: _shorter_arc(e, context),
         simultaneous=False,
     )
 
 
-def _shorter_arc(expression: sp.Basic) -> sp.Basic | None:
+def _shorter_arc(expression: sp.Basic, context: Context) -> sp.Basic | None:
     """This arc rewritten using a simpler side of its triangle, or None.
 
     A right triangle with legs `u` and `1` has hypotenuse `SQRT(u^2 + 1)`, so
     `ASIN(u/SQRT(u^2 + 1))` is `ATAN(u)`, and likewise `ATAN(u/SQRT(1 - u^2))` is
     `ASIN(u)`.
 
-    Both hold only for real `u` (for complex `u` the root's branch cut makes them
-    differ by a period), so arguments not known to be real are left alone.
+    Both need a real `u` (for complex `u` the root's branch cut makes them differ by a
+    period), so arguments not known to be real are left alone. The first then holds
+    for every `u`, its root being positive. The second needs `1 - u^2` not negative, as
+    the declared intervals may settle (where it is 0, `u` is 1 or -1 and the arc
+    tangent is undefined): at `u = 2` the arc tangent is `ATAN(-2*#i/SQRT(3))`, which
+    is `-pi/2 - #i*LN(SQRT(3) + 2)`, while `ASIN(2)` is `pi/2 - #i*LN(SQRT(3) + 2)`.
     """
     if isinstance(expression, sp.atan2):
         return _arc_of_angle(*expression.args)
@@ -7124,7 +7128,9 @@ def _shorter_arc(expression: sp.Basic) -> sp.Basic | None:
     if isinstance(expression, sp.asin) and _vanishes(square - leg**2 - 1):
         return sp.atan(leg)
     if isinstance(expression, sp.atan) and _vanishes(square + leg**2 - 1):
-        return sp.asin(leg)
+        real = sp.Ge(square, 0)
+        if real is sp.true or decided(real, context) is True:
+            return sp.asin(leg)
     return None
 
 
@@ -9412,6 +9418,8 @@ def _applied(
             rewrite = _any_extracted_powers
         elif rewrite is _collected_powers or rewrite is _collected_by_pieces:
             rewrite = partial(rewrite, order=context.order)
+        elif rewrite is _simpler_arcs:
+            rewrite = partial(rewrite, context=context)
         expression = _within_budget(expression, rule.kept, rewrite, rule.work)
     return expression
 
