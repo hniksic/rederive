@@ -695,6 +695,21 @@ class WrittenOr(InOrderOr):
 _KEEPING_ORDER = {sp.And: Written, sp.Or: WrittenOr}
 
 
+# Derive 6.10 sorts the relations of AND and OR, in Simplify and in SOLVE's answers alike
+# (observed 2026-12-05): by operator (`=`, `/=`, `<`, `<=`, `>`, `>=`), then by left side
+# (functions before variables, variables in VariableOrder, then the others
+# alphabetically), so `SIN(x) = 0 AND COS(x) = 1` becomes `COS(x) = 1 AND SIN(x) = 0`
+# and `x > 0 OR y = 1` becomes `y = 1 OR x > 0`. Rederive keeps the relations in the
+# order they were written, as `Written` and `WrittenOr` do. The order doesn't change
+# what an answer means, and nothing reads it: programs that depend on the order of
+# solutions use SOLUTIONS, whose order follows Derive. Keeping the order the user typed
+# is friendlier than reordering it. And Derive's order of left sides rests on its order
+# of terms, which is only partly known, so an imitation would still differ in cases
+# nobody checked. Derive's third key, for the same left side the value of larger
+# absolute size first and the negative one on a tie, is kept: a polynomial's solutions
+# and the members of a periodic equation are written in that order. This departure is
+# the maintainer's decision, made on 2026-12-05 after reviewing Derive's answer; don't
+# change it to follow Derive without asking.
 def in_written_order(head: type, operands: Sequence[sp.Basic]) -> sp.Basic:
     """The conjunction or disjunction (`head` is `sp.And` or `sp.Or`) of `operands`, in
     their order if sympy makes nothing else of them.

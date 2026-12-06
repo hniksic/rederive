@@ -763,6 +763,13 @@ def _conjoined(solution: sp.Basic, conditions: tuple[sp.Basic, ...]) -> sp.Basic
 def _either(disjuncts: list[tuple[sp.Basic, tuple[sp.Basic, ...]]]) -> sp.Basic:
     """The disjunction of the solutions, in their order, each run of solutions under the
     same conditions written with the conditions once: `(x = -2 OR x = 2) AND a = b`."""
+    # Derive 6.10 sorts the relations of this disjunction (observed 2026-12-05):
+    # `SOLVE(x^2 > 4 OR a = b, x)` is `a = b OR x < -2 OR x > 2`, its equations before
+    # its orderings and other left sides before `x`. Rederive keeps the solutions in
+    # their order, with their conditions after them, for the reasons given where
+    # `Written` keeps the order of AND and OR (to_sympy.py). This departure is the
+    # maintainer's decision, made on 2026-12-05 after reviewing Derive's answer; don't
+    # change it to follow Derive without asking.
     written = []
     for conditions, run in itertools.groupby(disjuncts, key=lambda pair: pair[1]):
         solutions = [solution for solution, _ in run]
