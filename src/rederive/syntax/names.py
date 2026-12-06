@@ -185,16 +185,20 @@ SETTINGS: frozenset[str] = PARSING_SETTINGS | frozenset(
 )
 
 # Keyword values of settings. They are reserved because they appear on the left of `:=`
-# and as bare keyword arguments, as in `FACTOR(w, Rational, y2)`.
+# and as bare keyword arguments, as in `FACTOR(w, Rational, y2)`. The `Branch` value
+# `Any` is not one of them: it is a word only on the right of `Branch :=`, where the
+# parser reads it (`Parser._any_branch`).
 SETTING_VALUES: frozenset[str] = frozenset(
     """
     Character Word Insensitive Sensitive LineEdit Subexpression Binary Octal
     Decimal Hexadecimal Exact Approximate Mixed Rational Scientific Normal
     Compressed Asterisk Dot Implicit Degree Radian Auto Collect Expand Sines
-    Cosines Principal Real Any Integer Complex Nonscalar Trivial Squarefree
+    Cosines Principal Real Integer Complex Nonscalar Trivial Squarefree
     Radical Turing Schmidt
     """.split()
 )
+BRANCH = "Branch"
+ANY = "Any"
 
 # Older spellings of setting values, which read as the value in both case modes and are
 # reserved like it. DOS Derive wrote the Radical amount in an expression as its menu

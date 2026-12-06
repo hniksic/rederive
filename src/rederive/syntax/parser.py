@@ -908,6 +908,13 @@ class Parser:
             written = token.surface or token.value
             written = _SETTING_VALUES.get(fold(written), written)
             right = _Parsed.of(Node(Kind.NAME, token.start, token.end, (), written))
+        elif (
+            not update
+            and lhs.kind is Kind.NAME
+            and self._setting_named(lhs) == names.BRANCH
+            and (branch := self._any_branch()) is not None
+        ):
+            right = branch
         elif not self._ends_assignment(token):
             right = self.assignment()
         elif update:
@@ -1191,14 +1198,9 @@ class Parser:
         setting takes; `angle := 30` and `angle :=` are variables.
         """
         name = str(lhs.value)
-        state = self.lexer.state
-        if (
-            name in names.SETTINGS
-            or state.case_mode != CaseMode.INSENSITIVE
-            or state.is_declared(name)
-        ):
+        if name in names.SETTINGS:
             return lhs
-        setting = _SETTINGS.get(fold(name))
+        setting = self._setting_named(lhs)
         if setting is None or right is None:
             return lhs
         choices = names.SETTING_CHOICES.get(setting, frozenset())
@@ -1215,6 +1217,43 @@ class Parser:
             return lhs
         surface = lhs.surface or name
         return Node(Kind.NAME, lhs.start, lhs.end, (), setting, surface)
+
+    def _setting_named(self, lhs: Node) -> str | None:
+        """The setting `lhs` names: a setting's own name, or under `CaseMode :=
+        Insensitive` another case spelling of one that names no declared name, which
+        `_setting_line` takes for the setting if the value is one the setting takes."""
+        name = str(lhs.value)
+        if name in names.SETTINGS:
+            return name
+        state = self.lexer.state
+        if state.case_mode != CaseMode.INSENSITIVE or state.is_declared(name):
+            return None
+        return _SETTINGS.get(fold(name))
+
+    def _any_branch(self) -> _Parsed | None:
+        """`Any` as the whole value of `Branch`, in any case spelling and input mode.
+
+        Derive 6.10 has no branch `Any`: as observed in a Derive 6.10 session on
+        2026-12-06, it reads `any`, `Any` and `ANY` as letters everywhere, `a*n*y` in
+        Character mode, and refuses `Branch := Any`, leaving `Branch` at `Principal`.
+        DOS Derive has the branch, and its files assign it, so Rederive keeps it and reads
+        the word here, the only place it is one; anywhere else it is letters, as in
+        Derive 6. Keeping the branch is the maintainer's decision, made on 2026-12-06
+        after reviewing Derive 6's answer; don't remove it to follow Derive without
+        asking.
+        """
+        lexer = self.lexer
+        start = lexer.skip_space(self.pos)
+        if start >= lexer.limit or not is_letter(lexer.text[start]):
+            return None
+        run = lexer.name_run_at(start)
+        if fold(run.value) != fold(names.ANY) or not self._ends_assignment(
+            lexer.token_at(run.end)
+        ):
+            return None
+        self.pos = run.end
+        surface = None if run.value == names.ANY else run.value
+        return _Parsed.of(Node(Kind.NAME, run.start, run.end, (), names.ANY, surface))
 
     def _declare(self, declaration: Declaration) -> None:
         """Register `declaration` in the state immediately, and report it.

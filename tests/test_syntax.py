@@ -844,6 +844,16 @@ _WORD = {"input_mode": InputMode.WORD}
         (["inputmode:=word"], {}, "(:= InputMode Word)"),
         (["inputmode:=word", "velocity time"], {}, "(juxt velocity time)"),
         (["angle:=30", "angle+1"], {}, "(+ angle 1)"),
+        # Derive 6 has no branch `Any`: the word is letters except as `Branch`'s value,
+        # which DOS Derive's files assign. Other setting words are words everywhere.
+        (["any+Any+ANY"], {}, "(+ (juxt a n y) (juxt a n y) (juxt a n y))"),
+        (["Any+1"], _WORD, "(+ any 1)"),
+        (["dot+1"], {}, "(+ Dot 1)"),
+        (["Branch:=Any"], {}, "(:= Branch Any)"),
+        (["Branch := any"], {}, "(:= Branch Any)"),
+        (["branch:=ANY"], _WORD, "(:= Branch Any)"),
+        (["[Branch:=Any,x:=any]"], {}, "(vec (:= Branch Any) (:= x (juxt a n y)))"),
+        (["Branch:=any+1"], {}, "(:= Branch (+ (juxt a n y) 1))"),
         # Old names Derive 6 accepts: some are read as the new name, some kept.
         (["DIMENSION(v)"], {}, "(call DIM v)"),
         (["dim(n):=DIMENSION(n)"], {}, "(fundef dim (params n) (call DIM n))"),
