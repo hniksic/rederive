@@ -44,8 +44,10 @@ class Result:
     `node`'s spans index `text`.
 
     `value` is the exact answer, which differs from `node` only where a number is shown
-    as something other than its ratio: one third *shown* as `0.333333` is still one
-    third. The worksheet saves and draws `node`; the next command computes with `value`.
+    as something other than its ratio: one third *shown* as `0.3333333333` is still one
+    third. A worksheet entry holds only `node`, since an entry is what it shows (see
+    `model.session.Entry`). `value` serves what is not an entry: a definition made by
+    a program or by simplifying one, and the expression a plot draws.
 
     `performed` is what the command's programs did to the session on the way, for the
     session to do after it: an `ASSIGN` tree for each global assigned or cleared (with

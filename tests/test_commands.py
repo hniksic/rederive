@@ -136,16 +136,16 @@ async def test_substitute_reaches_into_what_a_reference_named(session):
     assert (await session.substitute("#2", {"x": "5"})).text == "5^2 + 3 + y"
 
 
-async def test_a_reference_to_a_decimal_answer_keeps_its_exact_value(session):
-    """The line shows the decimals, but computes with the third they stand for, as in
-    DOS Derive, where `3*#3` shows `3·0.333333` and simplifies to 1."""
+async def test_a_reference_to_a_decimal_answer_is_the_decimals(session):
+    """The line shows the decimals and computes with them, as Derive 6 does: `3*#3`
+    shows `3·0.3333333333` and simplifies to `0.9999999999`."""
     session.author("Notation := Decimal")
     session.author("1/3")
     await session.simplify("#2")
     session.author("3*#3")
     assert texts(session)[-1] == "3*0.3333333333"
-    assert (await session.simplify("#4")).text == "1"
-    assert (await session.simplify("3*#3")).text == "1"
+    assert (await session.simplify("#4")).text == "0.9999999999"
+    assert (await session.simplify("3*#3")).text == "0.9999999999"
 
 
 # -- the author line's trailing `=` -------------------------------------------

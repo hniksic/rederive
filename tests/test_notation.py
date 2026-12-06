@@ -363,23 +363,31 @@ async def test_approx_answers_in_scientific_whatever_the_style(
     assert session.settings["Notation"] == style
 
 
-async def test_the_value_behind_the_answer_is_the_exact_one() -> None:
-    """A decimal style affects display only; the stored value stays exact.
+async def test_an_answer_shown_in_decimals_is_the_decimals(tmp_path) -> None:
+    """A decimal style shows a number to so many digits, and the digits shown are the
+    value, as in Derive 6: three times a third shown as `0.3333333333` is
+    `0.9999999999`, for an answer simplified as for one approximated.
 
-    Matches the original: the third is still a third, whatever digits are shown.
+    So the worksheet computes the same after it is saved and read back, since the file
+    holds only what is shown.
     """
     session = Session()
     session.author("Notation := Decimal")
     session.author("1/3")
-    answer = await session.simplify("#2")
-    assert answer.text == "0.3333333333"
-    session.author(f"3 * #{answer.number}")
-    assert (await session.simplify(f"#{answer.number + 1}")).text == "1"
-    session.author(f"#{answer.number} - 1/3")
-    assert (await session.simplify(f"#{answer.number + 3}")).text == "0"
-    # Under Rational notation it shows as the exact ratio.
+    simplified = await session.simplify("#2")
+    approximated = await session.approx("#2")
+    assert simplified.text == approximated.text == "0.3333333333"
+    for answer in (simplified, approximated):
+        assert (await session.simplify(f"3*#{answer.number}")).text == "0.9999999999"
+    path = tmp_path / "third.mth"
+    session.save(path)
+    again = Session()
+    again.load(path)
+    assert (await again.simplify("3*#3")).text == "0.9999999999"
+    # Under Rational notation it shows the ratio of the digits.
     session.author("Notation := Rational")
-    assert (await session.simplify(f"#{answer.number}")).text == "1/3"
+    third = await session.simplify(f"#{simplified.number}")
+    assert third.text == "3333333333/10000000000"
 
 
 async def test_an_answer_keeps_the_style_it_was_worked_out_in() -> None:

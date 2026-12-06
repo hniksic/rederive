@@ -159,11 +159,9 @@ def test_a_part_that_does_not_read_is_refused_where_it_stops(session):
 
 
 async def test_the_text_offered_entered_again_changes_nothing(session):
-    """An entry shown in decimals keeps its exact value, which the decimals shown
-    would lose."""
+    """Enter on the text offered leaves the entry as it was, its annotation included."""
     authored(session, "Notation := Decimal", "1/3")
     answer = await session.simplify("#2")
-    assert answer.exact is not None
     edit = editing(session, 3)
     assert session.edit(edit, edit.text) is None
     assert session.entries[2] is answer
@@ -176,7 +174,7 @@ async def test_a_changed_entry_is_what_was_typed(session):
     authored(session, "Notation := Decimal", "1/3")
     await session.simplify("#2")
     edited = session.edit(editing(session, 3), "0.5")
-    assert edited.exact is None and edited.annotation == "User"
+    assert edited.text == "0.5" and edited.annotation == "User"
 
 
 async def test_simplified_the_edit_replaces_the_entry_by_the_answer(session):
