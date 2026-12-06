@@ -108,19 +108,32 @@ def _continued(text: str, length: int) -> list[str]:
 
 
 def decoded(raw: bytes) -> str:
-    """Decode a math file as UTF-8, falling back to code page 437.
+    """Decode a math file as UTF-8, falling back to code page 1252 or 437.
 
     Rederive writes UTF-8; Derive for DOS and Derive 5 wrote code page 437, which
-    matters only for non-ASCII glyphs such as Greek names. Code page 437 decodes any
-    byte, so decoding never fails. A byte order mark is dropped.
+    matters only for non-ASCII glyphs such as Greek names. A byte order mark is dropped.
 
-    Derive 6 writes a character beyond ASCII as an escape, `\x7f2211` for `∑`. Escapes
-    are left for `Source.from_file`, since a line break may fall inside one.
+    Derive 6 writes Windows code page 1252, and a character beyond it as an escape,
+    `\x7f2211` for `∑`. Escapes are left for `Source.from_file`, since a line break may
+    fall inside one. Derive for DOS never wrote a DEL, so a file holding one is Derive
+    6's and is read as code page 1252: its `3·x` holds byte 0xB7, the middle dot that
+    Derive 6 shows and reads as multiplication.
+
+    Without an escape the two code pages can't be told apart, and code page 437 is
+    taken, except for byte 0xB7: there it is a box-drawing corner, `╖`, which means
+    nothing in an expression, so the byte is read as Derive 6's middle dot. Code page
+    437 decodes any byte, so decoding never fails.
     """
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return raw.decode("cp437")
+        pass
+    if b"\x7f" in raw:
+        try:
+            return raw.decode("cp1252")
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("cp437").replace("╖", "·")
 
 
 def text_of(path: Path) -> str:

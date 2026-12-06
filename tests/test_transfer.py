@@ -447,6 +447,17 @@ def test_escapes_and_a_byte_order_mark_are_read(session, file):
     assert texts(session) == ["fläche := pi*r^2"]
 
 
+def test_a_derive_6_file_s_middle_dot_is_multiplication(session, file):
+    """Derive 6 writes code page 1252, where 0xB7 is the middle dot; a file with an
+    escape is Derive 6's, and without one the byte is still the dot, not `╖`."""
+    file.write_bytes(b"3\xb7x + \x7fe7c2\xb7\xe4\r\n")
+    assert not session.load(file)
+    assert texts(session) == ["3*x + pi*ä"]
+    file.write_bytes(b"3\xb7x + \xe0\r\n")
+    assert not session.load(file)
+    assert texts(session) == ["3*x + alpha"]
+
+
 def test_a_greek_letter_of_code_page_437_is_part_of_a_name(session, file):
     file.write_bytes(b"z\xe0:=1\r\n")
     assert not session.load(file)
