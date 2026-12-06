@@ -1,7 +1,7 @@
-"""Approximate numbers: the simplest rational the precision allows.
+"""Approximate numbers: a short rational for the value at the precision.
 
 Derive's approximate arithmetic is exact arithmetic on approximate numbers, each a
-*rational*: the simplest one representing the value to the requested precision. π to
+*rational*, one representing the value to the requested precision. π to
 six digits is 355/113, which `Notation := Rational` shows; an approximate answer is an
 exact value, just different from the one it approximates.
 
@@ -41,19 +41,25 @@ keeps substituted values close enough for cancellations to stay meaningful.
 Each number is the largest numeric subexpression: in `x*SQRT(2) + pi` these are
 `SQRT(2)` and `pi`, and in `x + SQRT(3) - SQRT(2)` the difference of the roots.
 
-The simplest rational within the tolerance is found by walking the continued fractions
-of the interval's ends: each shared whole part is the next term, until an integer
-falls between them. π gives 355/113 not because the tolerance is coarse but because
-355/113 is an unusually good approximation for its denominator.
+The rational is the first continued-fraction convergent of the value inside the
+tolerance, except where a computed value's convergent would end its digits early (see
+`simplest`). Convergents are the best approximations for their size: π gives 355/113
+not because the tolerance is coarse but because 355/113 is an unusually good
+approximation for its denominator.
 
-Derive's behavior can be checked directly: under Rational notation with NotationDigits
-at 32 it prints approximations as ratios. That confirms this tolerance wherever its
-value is accurate: π at three to nine digits gives 333/106, 355/113, 103993/33102,
-208341/66317, each the first convergent within 10^-(digits + 1). Where it isn't, no
-tolerance would match: its SQRT(10001) at six digits is 180109/1801, though 20001/200
-is simpler and two hundred times nearer, and SQRT(2) at three digits is 379/268,
-though 239/169 is simpler and three times nearer. That is the error of its own square
-root, computed a digit or two past the requested precision. `test_manual`'s
+Derive's answers can be seen as ratios: `VECTOR(APPROX(u, d), u, [...])` under
+Rational notation prints them so. All 228 it gave for exact rationals at 1 to 30
+digits were convergents of the value, which is why convergents are used here, but which
+convergent it picks isn't reproduced. Albert Rich (DERIVE Newsletter #54, p.7)
+describes muLISP's rounding as the closest rational whose numerator and denominator
+have at most 4*CEILING(5*digits + 6, 6) bits between them, integers and reciprocals
+exempt. Derive's choices cluster around that size, but no budget reproduces them, nor
+any tolerance: of two consecutive convergents of the same bit lengths it may keep the
+farther one, 583/4827 for 16171814/133895929 at six digits, and it may show a digit
+the value doesn't have, `3.141592652` for `APPROX(3.141592653, 10)`. So Rederive's
+rational agrees with Derive's to the precision, not digit for digit. Derive's
+irrationals add the error of its own evaluation: its SQRT(10001) at six digits is
+180109/1801, though 20001/200 is a convergent two hundred times nearer. `test_manual`'s
 `NOT_YET_HELD` records which manual pages this affects.
 """
 
@@ -109,7 +115,8 @@ _TENTH = Fraction(1, 10)
 
 
 def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
-    """The simplest rational representing `value` at `digits` of precision.
+    """The rational representing `value` at `digits` of precision: the first of its
+    convergents within the tolerance.
 
     The result must show the value's own digits, truncated as numbers are shown, or
     rounded. The tolerance alone would allow a simpler rational just below, so typing
@@ -117,13 +124,28 @@ def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
     the tolerance with its lower end raised to the value's truncation, which always
     contains the value. The upper end stays: the tolerance is below a tenth of the last
     digit, so it reaches the next digit only from a value that rounds up to it. There
-    the simplest rational decides, as in Derive: `4.99999` to two digits is 5 and
-    `APPROX(0.12399, 3)` is `0.124`, while π to twelve digits is 5419351/1725033,
-    `3.14159265358`. Keeping below the next digit would make the first two `4.995` and
-    `0.123989`, digits the value has at no precision.
+    the first convergent inside decides: `4.99999` to two digits is 5, as in Derive
+    (WUNDER1.MTH, DERIVE User Group Newsletter #22), and `APPROX(0.12399, 3)` is
+    `0.124`, while π to twelve digits is 5419351/1725033, `3.14159265358`. Keeping
+    below the next digit would make the first two `4.995` and `0.123989`, digits the
+    value has at no precision. Derive 6.10 does give `0.123` for the second, from
+    46/371; see the module docstring for why its choice isn't followed.
 
     With `cut` false the whole tolerance is searched, for values computed from
     approximate numbers whose digits aren't meaningful; see `reapproximated`.
+
+    A rational whose digits end within those shown would pass for exact, while the
+    value's digits are taken to go on: `simplest_rational` keeps an exact one whose
+    digits end, and an evaluation's may end only because its precision does. So a
+    convergent that ends early, as 10^-30 does for `SQRT(10^-60 + 10^-100)`, gives way
+    to the simplest rational within the tolerance if that one doesn't end:
+    1/(10^30 - 10^19 + 10^8), shown as `1.000000000*10^-30`, as in Derive 6.10. A
+    short decimal that is itself the simplest stays: `SQRT(1/4 - 10^-40)` is 0.5, also
+    as in Derive. Whether a short decimal is a convergent depends on the magnitude, as
+    the tolerance is relative: 0.5 is one of every value near it, but 5*10^-16 isn't
+    one of 499999999999/10^27, whose first convergent at ten digits is
+    1/(2*10^15 + 4000), shown as `4.999999999*10^-16`. Derive 6.10 gives the same
+    rational.
     """
     if not value:
         return Fraction(0)
@@ -134,14 +156,20 @@ def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
     low, high = value - tolerance, value + tolerance
     if cut:
         low = max(low, shown)
-    simplest_here = _simplest_between(low, high)
-    # Simplest fixes only the denominator: if the interval holds several rationals
-    # over it, pick the nearest. For `10^7*pi` the interval holds six integers, and
-    # 31415929 is the right one.
-    denominator = simplest_here.denominator
+    found = _first_convergent_between(value, low, high)
+    if _shown(found, digits) == found:
+        other = _simplest_between(low, high)
+        if _shown(other, digits) != other:
+            found = other
+    # The interval may hold several rationals over the same denominator; pick the
+    # nearest. For an integer this is the value's rounding: `10^7*355/113` lies
+    # between six integers, and 31415929 is the right one. A convergent with a larger
+    # denominator is already the nearest over it; `inside` guards the rational that
+    # stands in for one.
+    denominator = found.denominator
     nearest = Fraction(round(value * denominator), denominator)
     inside = low <= nearest <= high
-    return sign * (nearest if inside else simplest_here)
+    return sign * (nearest if inside else found)
 
 
 def _shown(value: Fraction, digits: int) -> Fraction:
@@ -153,6 +181,37 @@ def _shown(value: Fraction, digits: int) -> Fraction:
         # 365.92... to three digits shows as 365.9.
         unit = _TENTH
     return value // unit * unit
+
+
+def _first_convergent_between(value: Fraction, low: Fraction, high: Fraction) -> Fraction:
+    """The first continued-fraction convergent of the positive `value` between `low`
+    and `high`, inclusive, an interval that must contain `value`.
+
+    Convergents are the best approximations for their size, so the first one inside is
+    the simplest of them. Derive's approximations are always convergents: in 228
+    measured answers of Derive 6.10, none was a semiconvergent, which the simplest
+    rational in the interval often is. π to one digit is 22/7 in Derive, while the
+    simplest rational showing `3.1` is 19/6.
+
+    The convergents are built from the integer steps of Euclid's algorithm on the
+    value's numerator and denominator; the last one is the value itself, which is
+    inside.
+    """
+    top, bottom = value.numerator, value.denominator
+    previous_numerator, numerator = 0, 1
+    previous_denominator, denominator = 1, 0
+    while bottom:
+        whole, rest = divmod(top, bottom)
+        previous_numerator, numerator = numerator, whole * numerator + previous_numerator
+        previous_denominator, denominator = (
+            denominator,
+            whole * denominator + previous_denominator,
+        )
+        convergent = Fraction(numerator, denominator)
+        if low <= convergent <= high:
+            return convergent
+        top, bottom = bottom, rest
+    return value
 
 
 def _simplest_between(low: Fraction, high: Fraction) -> Fraction:
@@ -405,11 +464,11 @@ def rescaled(expression: sp.Basic, digits: int) -> sp.Basic:
     or a sum above the line does and there is a sum below. Rescaling is exact: each
     long sum above the line, and each sum below, is divided by the coefficient of its
     leading term (making a denominator monic), the coefficient takes the difference,
-    and a lone long sum above the line takes the coefficient in. A fit of `(a*x^2 +
-    b*x + c)/(x + d)` comes out in that shape, with its four numbers. Short numbers
-    keep the normal form, CURV_FIT's included, and so does a single long number:
-    `1/(123456789012345*x + 1)` keeps its denominator. Only the form changes, so the
-    numbers are still approximated from the exact value.
+    and a lone sum above the line takes the coefficient in if either is long. A fit
+    of `(a*x^2 + b*x + c)/(x + d)` comes out in that shape, with its four numbers.
+    Short numbers keep the normal form, CURV_FIT's included, and so does a single long
+    number: `1/(123456789012345*x + 1)` keeps its denominator. Only the form changes,
+    so the numbers are still approximated from the exact value.
     """
 
     def rescale(product: sp.Mul) -> sp.Basic:
@@ -434,7 +493,8 @@ def rescaled(expression: sp.Basic, digits: int) -> sp.Basic:
                 continue
             factors[index] = sp.Add(*(term / lead for term in base.args)) ** exponent
             coefficient *= lead**exponent
-        if coefficient != 1 and len(long_above) == 1 == len(above):
+        lone = len(above) == 1 and (long_above or _long(coefficient, digits))
+        if coefficient != 1 and lone:
             base = factors[above[0]]
             if base.is_Add:
                 factors[above[0]] = sp.Add(*(coefficient * term for term in base.args))
@@ -567,7 +627,8 @@ def _evalf(expression: sp.Basic, digits: int) -> sp.Basic:
 def _rounded(
     expression: sp.Basic, digits: int, approximate: Set[sp.Rational] = frozenset()
 ) -> sp.Basic:
-    """Every number in `expression` replaced by the simplest rational at this precision.
+    """Every number in `expression` replaced by its rational at this precision (see
+    `simplest`).
 
     So `2*y*3` gives `6*y` in every precision mode, and an approximate answer is an
     exact value that `Notation := Rational` can write in full.
@@ -678,7 +739,7 @@ def _shortened(numerator: int, denominator: int, digits: int) -> Fraction:
     """`numerator/denominator`, or a nearby rational with fewer digits.
 
     A rational with hundreds of thousands of digits (`(1 + 10^-5)^10^5` computed
-    exactly) makes each step of finding the simplest rational take seconds, though
+    exactly) makes each step of finding its convergents take seconds, though
     nearly all its digits are far below the tolerance. They are dropped, leaving a
     binary fraction within `10^-(digits + SHORTENED)` of the value (relatively, and
     absolutely for large values), indistinguishable at a tolerance of `10^-(digits +

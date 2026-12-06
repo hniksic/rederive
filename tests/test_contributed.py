@@ -531,7 +531,7 @@ async def test_a_gauss_newton_fit(tmp_path):
         '[["Gauss_Newton Method"], [" "], ["Convergence criteria met!"], [" "], '
         '[[["Parm", "Value", "STD", "t(16)", "Prob(t)"], '
         "[a, -2.3028183, 0.032845861, -70.109847, 1], "
-        "[b, 0.012628143, 0.00094182436, 13.408172, 2.0290257*10^-10], "
+        "[b, 0.012628143, 0.00094182436, 13.408172, 2.0290247*10^-10], "
         "[c, 407.10605, 60.663197, 6.7109231, 2.5009143*10^-6]]]"
     )
 
@@ -545,8 +545,8 @@ async def test_the_confidence_interval_of_a_prediction(tmp_path):
         "GAUSS_NEWTON(p = c*#e^(b*(y - 1790)) + a, [a, b, c], [10, 0.03, 20], pop)",
         "Predicted_Values([2010])",
     )
-    assert "[b, 0.01152664956, 0.0006609969888, 17.43827848, " in report
-    assert report.endswith("[p = 3.235913573*10^-8*#e^(0.01152664956*y) - 31.28072367]]")
+    assert "[b, 0.01152664956, 0.0006609969887, 17.43827848, " in report
+    assert report.endswith("[p = 3.235913574*10^-8*#e^(0.01152664956*y) - 31.28072367]]")
     # Derive 6: 323.68166 and 360.21787, and 322.46847 and 361.43106 for Y0.
     assert predicted == (
         '[["95% Confidence Interval"], [[["Value", 341.94977, " "], '

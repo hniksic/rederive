@@ -3341,10 +3341,10 @@ def test_nsolve_gives_a_nonreal_root_its_imaginary_part_however_small():
     """The real roots are counted exactly, so a root that isn't one keeps its
     imaginary part, to the digits shown: a polynomial of degree 4 has four roots."""
     assert disjuncts("NSOLVE((x^2 - 2)^2 + 10^-60 = 0, x)", TEN) == {
-        "x = -1.414213562 - 3.535533906*10^-31*#i",
-        "x = -1.414213562 + 3.535533906*10^-31*#i",
-        "x = 1.414213562 - 3.535533906*10^-31*#i",
-        "x = 1.414213562 + 3.535533906*10^-31*#i",
+        "x = -1.414213562 - 3.535533905*10^-31*#i",
+        "x = -1.414213562 + 3.535533905*10^-31*#i",
+        "x = 1.414213562 - 3.535533905*10^-31*#i",
+        "x = 1.414213562 + 3.535533905*10^-31*#i",
     }
     assert disjuncts("NSOLVE(x^2 - 2*x + 1 + 10^-40 = 0, x)", TEN) == {
         "x = 1 - 1.000000000*10^-20*#i", "x = 1 + 1.000000000*10^-20*#i"
@@ -3494,7 +3494,7 @@ def test_a_system_whose_radical_roots_are_huge_is_solved_in_numbers():
     )
     text = f"(SOLUTIONS({lagrange}, [x1, y1, x2, y2, l, u], Real)) COL [1, 2, 3, 4]"
     assert elements(text, context) == {
-        "[1.9516, -0.21860, -9.3881, 4.8622]",
+        "[1.9516, -0.21860, -9.3880, 4.8622]",
         "[-1.7254, 0.50570, -7.5427, 7.3257]",
         "[-1.7254, 0.50570, 1.5427, -3.3257]",
         "[1.9516, -0.21860, 3.3880, -0.86222]",

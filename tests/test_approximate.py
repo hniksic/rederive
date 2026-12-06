@@ -153,7 +153,7 @@ def test_a_typed_decimal_keeps_its_digits(text, expected):
 def test_a_decimal_that_rounds_up_becomes_its_rounding(
     text, precision, notation, expected
 ):
-    """Near the next digit, the simplest rational within tolerance is that digit, which
+    """Near the next digit, the first convergent within tolerance is that digit, which
     is the value's rounding: `4.99999` to two digits is 5, not `4.995`, which has digits
     the value has at no precision, shown when NotationDigits exceeds PrecisionDigits."""
     context = replace(
@@ -264,7 +264,7 @@ def test_sort_compares_approximated_elements():
         ("APPROX(EXP(100))", "2.688117141*10^43"),
         ("APPROX(EXP(-100))", "3.720075976*10^-44"),
         ("APPROX(100!)", "9.332621544*10^157"),
-        ("APPROX(LN(1 + 10^(-15)))", "1.000000000*10^-15"),
+        ("APPROX(LN(1 + 10^(-15)))", "9.999999999*10^-16"),
         ("APPROX(SQRT(2)*10^20)", "1.414213562*10^20"),
         ("APPROX(10^(-7))", "10^-7"),
         ("APPROX(2^100)*x", "1.267650600*10^30*x"),
@@ -408,8 +408,8 @@ def test_approx_waits_for_the_value_it_is_asked_to_approximate():
 
 
 def test_a_number_that_needs_no_digits_does_not_get_any():
-    # Derive's approximate numbers are the simplest rationals accurate to the
-    # precision, so an integer approximates to itself.
+    # Derive's approximate numbers are rationals accurate to the precision, and an
+    # integer approximates to itself.
     assert simp("2 + 3", APPROXIMATE) == "5"
     assert simp("2*y*3", APPROXIMATE) == "6*y"
     assert simp("SQRT(4)", APPROXIMATE) == "2"
@@ -492,8 +492,10 @@ EXACT_DIGITS = [
     # than the result shows.
     ("#e^(pi*SQRT(163))", "2.625374126*10^17"),
     # The 1 would swallow the 10^-15 before the logarithm is taken. The value is
-    # 9.9999999999999999950*10^-16, which rounds up.
-    ("LN(1 + 10^(-15))", "1.000000000*10^-15"),
+    # 9.9999999999999995*10^-16, evaluated to fifteen digits as 9.99999999999999*10^-16,
+    # whose first convergent within tolerance, 1/(10^15 + 1), shows it truncated. From
+    # more digits it would be 1/(10^15 - 9999), shown as `1.000000000*10^-15`.
+    ("LN(1 + 10^(-15))", "9.999999999*10^-16"),
     # Both powers would overflow before they are divided.
     ("2^(10^20)/2^(10^20)", "1"),
     # Powers too big to compute exactly, of a base working precision would round to 1:
@@ -846,9 +848,9 @@ def test_an_approximate_rational_function_is_written_at_the_scale_of_its_value()
         "(1.557407724*x^2 - 6.114815449*x - 0.1148154493)"
         "/(x^2 + 2.672223173*x - 6.672223173)"
     )
-    # The coefficient of x is 3*TAN(1) - 2, 2.67222317396..., shown truncated above
-    # and rounded here, each from the digits carried to its own computation.
-    assert simp(f"DENOMINATOR({pade})", context) == "x^2 + 2.672223174*x - 6.672223173"
+    # The coefficient of x is 3*TAN(1) - 2, 2.67222317396..., shown truncated here as
+    # above.
+    assert simp(f"DENOMINATOR({pade})", context) == "x^2 + 2.672223173*x - 6.672223173"
 
 
 @pytest.mark.parametrize(
@@ -877,7 +879,7 @@ def test_solve_inside_approx_searches_numerically():
 def test_an_integral_over_an_infinite_range_of_a_vanishing_integrand():
     # BESSEL.MTH's integral for BESSEL_K(1, 1.3), which is 0.3725474956... Quadrature
     # samples the integrand so far out that `#e^-x` there can't be computed. The
-    # simplest rational within tolerance is 186938/501783, shown as 0.3725474956.
+    # first convergent within tolerance is 186938/501783, shown as 0.3725474956.
     t = sp.Symbol("t")
     integral = sp.Integral(
         sp.exp(-sp.Rational(13, 10) * sp.cosh(t)) * sp.cosh(t), (t, 0, sp.oo)

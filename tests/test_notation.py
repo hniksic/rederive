@@ -164,9 +164,10 @@ def test_an_approximation_shows_what_it_approximates(
 def test_one_digit_of_an_irrational_is_a_coarse_ratio() -> None:
     """One digit still gets a guard digit, so the answer is not as coarse as 3.
 
-    The original gives 22/7, which is closer; both show pi to one digit.
+    It is 22/7, as in the original: the first convergent within the tolerance, though
+    19/6, a semiconvergent, also shows pi to one digit.
     """
-    assert simplest(Fraction(PI), 1) == Fraction(19, 6)
+    assert simplest(Fraction(PI), 1) == Fraction(22, 7)
 
 
 # -- what Mixed calls simple -------------------------------------------------

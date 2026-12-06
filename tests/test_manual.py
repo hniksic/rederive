@@ -172,24 +172,23 @@ NOT_YET_HELD = {
     # In the original an approximate number is also a rational, visible under Rational
     # notation with NotationDigits at 32. At six digits it gives pi as 355/113, SQRT(3)
     # as 5042/2911, SQRT(10001) as 180109/1801 and SQRT(2) as 4756/3363; at three
-    # digits SQRT(2) is 379/268. The last three show that the answer isn't a function
-    # of the value: 20001/200 is simpler than 180109/1801 and 200 times closer to
-    # SQRT(10001), 239/169 is simpler than 379/268 and three times closer to SQRT(2),
-    # and 4756/3363 isn't a best approximation of SQRT(2) at all, but the mediant of
-    # two. These digits reflect errors in the original's square root, which computes a
-    # digit or two past the requested precision and rounds an already-wrong value.
-    # Where the original's value is accurate, this engine's tolerance is confirmed: its
-    # pi goes 333/106, 355/113, 103993/33102, 208341/66317 over three to nine digits,
-    # exactly the first convergent within 10^-(digits + 1).
+    # digits SQRT(2) is 379/268. The last three aren't convergents of the root, as its
+    # rounding of an exact rational always is: 20001/200 is a convergent of SQRT(10001)
+    # 200 times closer than 180109/1801, and 4756/3363 is the mediant of two convergents
+    # of SQRT(2). They are convergents of the original's own value of the root, which
+    # is off by a digit or two past the requested precision.
     #
-    # Rounding an exact rational, with no computation error, confirms this. The two
-    # fractions of 3.8 p.46 give 81379/55 and 553211/374 at six digits; `simplest`
-    # already gives the first, but no single tolerance gives both (81379/55 needs at
-    # least 4.25e-8 relative, 553211/374 under 7.5e-9). So the original isn't seeking
-    # the simplest rational within a tolerance either. The case below depends on that
-    # unknown rule, and the original doesn't match the page either: it reapproximates
-    # 1.73205 to 1.73205, as this engine does, and reapproximating its own SQRT(3)
-    # gives 1.732050841 (from 5042/2911). The page's 1.732050657 is neither.
+    # Nor does the original round to a tolerance. The two fractions of 3.8 p.46 give
+    # 81379/55 and 553211/374 at six digits, and 16171814/133895929 gives 583/4827,
+    # though the next convergent, 676/5597, has the same bit lengths and is 4.5 times
+    # closer. Its rule, per DERIVE Newsletter #54, is the closest rational within a
+    # budget of bits for numerator and denominator together, but no budget reproduces
+    # all its choices (see `approximation`'s module docstring). This engine takes the
+    # first convergent within its tolerance, so its rational agrees with the original's
+    # to the precision. The case below depends on the original's rule, and the original
+    # doesn't match the page either: it reapproximates 1.73205 to 1.73205, as this
+    # engine does, and reapproximating its own SQRT(3) gives 1.732050841 (from
+    # 5042/2911). The page's 1.732050657 is neither.
     "test_reapproximating_an_approximation_keeps_its_error",
     # The determinant is multiplied out where the original leaves it factored, then
     # written in terms of the main variable, `a` (none of `a`, `b`, `w` is on the order

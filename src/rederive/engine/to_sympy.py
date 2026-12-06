@@ -3933,9 +3933,11 @@ def _fraction_drawn(context: Context) -> sp.Rational:
     of a fraction, the first the most significant, as many as the working precision's
     bits need (see `_working_bits`), and its leading bits are approximated as `APPROX`
     approximates a rational. Derive's answer is what its own `APPROX` gives for those
-    bits, a rational of about twelve digits at the default precision; Rederive's
-    `APPROX` doesn't choose the same rational, but one agreeing with it to the
-    precision."""
+    bits, a rational of about twelve digits at the default precision. Both are
+    convergents of the bits, but Derive's rounding picks its convergent by a rule
+    Rederive's doesn't reproduce (see `approximation`), so the two agree to the
+    precision rather than in their rationals: 1806909/5317964 in Derive for the first
+    draw, a shorter convergent here."""
     bits = _working_bits(context.precision_digits)
     steps = -(-bits // 32)
     drawn = 0
@@ -4702,7 +4704,7 @@ def _fit(conv: Converter, args: list) -> sp.Basic:
     as a value handed on to the next step (see `approximation.carried`): solved from
     approximate data it is exact only in name, a ratio of integers hundreds of digits
     long, and FIT_.MTH fits again with weights computed from it. Exact data still give
-    their exact solution, which the rounding keeps, since the simplest rational within
+    their exact solution, which the rounding keeps, since the first convergent within
     the tolerance of a ratio of small integers is that ratio.
 
     With one argument, the label vector is the matrix's first row and the data its

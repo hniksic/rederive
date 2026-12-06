@@ -6492,7 +6492,7 @@ def _key(root) -> tuple:
 
 
 def _rounded(value, context: Context) -> sp.Rational:
-    """An mpmath real as the simplest rational with the digits shown."""
+    """An mpmath real as the rational with the digits shown (see `simplest_rational`)."""
     number = sp.Float(str(value), mpmath.mp.dps)
     return simplest_rational(number, context.precision_digits)
 
@@ -6554,8 +6554,8 @@ def _unbounded(
 
 
 def _approximate(root: sp.Basic, context: Context) -> sp.Basic:
-    """A root as the simplest rational with its digits, like every approximate number, so
-    it prints like one: `-1.16730` at six digits, truncated.
+    """A root as the rational with its digits, like every approximate number, so it
+    prints like one: `-1.16730` at six digits, truncated.
     """
     digits = context.precision_digits
     return simplest_rational(root.evalf(digits + GUARD), digits)
