@@ -358,10 +358,25 @@ def arith():
     return catalogue.named("ARITH.DMO")
 
 
-def test_the_first_source_to_answer_is_the_one_the_file_comes_off(
+def test_the_file_comes_off_the_preferred_source_even_when_it_answers_last(
     monkeypatch, arith
 ):
-    """Both sources are asked at once, so a slow one costs nothing if the other is up."""
+    """The versions' scripts differ, so which one is shown must not depend on timing."""
+    first, second = arith.urls
+    held = {first: SCRIPT, second: b"; another version\r\n2 + 3\r\n\x1a"}
+    monkeypatch.setattr(fetch, "urlopen", serving(held, slow=[first]))
+    assert fetch.fetched(arith) == SCRIPT
+
+
+def test_the_preferred_source_is_derive_4():
+    """Derive 4's scripts are the later version, so they are the ones shown."""
+    assert "derive-for-dos-v-4" in catalogue.named("ARITH.DMO").urls[0]
+
+
+def test_a_source_that_refuses_slowly_is_passed_over_for_one_that_does_not(
+    monkeypatch, arith
+):
+    """Both sources are asked at once, so the second answer is in when the first fails."""
     first, second = arith.urls
     monkeypatch.setattr(fetch, "urlopen", serving({second: SCRIPT}, slow=[first]))
     assert fetch.fetched(arith) == SCRIPT

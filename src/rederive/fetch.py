@@ -1,14 +1,15 @@
 """Download the original's demonstrations on the desktop.
 
 The counterpart of `web/demos.js`: query all of a demonstration's URLs at once and take
-the first answer, falling back to the whole diskette image when the archive's extractor
-is down. Unlike the browser, the desktop needs no CORS relay and no handwritten zip
-reader; it fetches the image directly and opens it with `zipfile`.
+the most preferred answer, falling back to the whole diskette image when the archive's
+extractor is down. Unlike the browser, the desktop needs no CORS relay and no handwritten
+zip reader; it fetches the image directly and opens it with `zipfile`.
 
 This only runs when a demonstration is requested and not already on disk.
 
-Requests are raced so a stalled source doesn't delay one that answers, and they run in
-daemon threads with timeouts so a stalled source can't block quitting either.
+Requests run at once so a failed source doesn't add its wait to the next one's, and
+they run in daemon threads with timeouts so a stalled source can't block quitting
+either.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ def fetched(demo: Demo, keep: Callable[[str, bytes], None] | None = None) -> byt
     they are passed to `keep` so they never need to be fetched again.
     """
     try:
-        return _raced(demo.urls)
+        return _preferred(demo.urls)
     except OSError as refused:
         try:
             return _unpacked(demo.file, keep)
@@ -59,19 +60,23 @@ def fetched(demo: Demo, keep: Callable[[str, bytes], None] | None = None) -> byt
             raise refused from None
 
 
-def _raced(urls: tuple[str, ...]) -> bytes:
-    """Return the first successful response from `urls`, or raise the first error.
+def _preferred(urls: tuple[str, ...]) -> bytes:
+    """Return the answer of the first of `urls` that succeeds, or raise the first error.
 
-    The URLs are queried in parallel so that slow servers' waits don't add up. Threads
-    that lose the race finish into a queue nobody reads.
+    The order of `urls` decides which answer is used, not the order the answers arrive
+    in. They are all queried in parallel, so by the time one has failed the next has
+    usually answered. Threads whose answers aren't needed finish into queues nobody
+    reads.
     """
-    answers: queue.Queue[tuple[bytes | None, OSError | None]] = queue.Queue()
+    answers: list[queue.Queue[tuple[bytes | None, OSError | None]]] = []
     for url in urls:
-        thread = threading.Thread(target=_answering, args=(url, answers), daemon=True)
+        answer: queue.Queue[tuple[bytes | None, OSError | None]] = queue.Queue()
+        thread = threading.Thread(target=_answering, args=(url, answer), daemon=True)
         thread.start()
+        answers.append(answer)
     refused: OSError | None = None
-    for _ in urls:
-        got, trouble = answers.get()
+    for answer in answers:
+        got, trouble = answer.get()
         if got is not None:
             return got
         assert trouble is not None

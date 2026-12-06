@@ -19,8 +19,10 @@
 //
 // **Two roads, and the second one exists for a reason that has been seen to
 // happen.** Ordinarily a demonstration is one file of a few kilobytes, which
-// the archive's extractor takes out of one of two archived copies; both are
-// asked at once and the first answer wins. Both depend on that extractor, which
+// the archive's extractor takes out of one of two archived copies. Both are
+// asked at once, but Derive 4's answer is the one used and 3.14's only stands
+// in when it fails, since the two versions' scripts differ and a page should
+// show the same one every time. Both depend on that extractor, which
 // has been seen to fail (another item's answered only 503), so when both
 // refuse, the whole diskette is fetched instead and opened here. That download
 // is three hundred kilobytes against one, which is why it is the second road
@@ -54,6 +56,12 @@ const RELAYS = [
   'https://api.codetabs.com/v1/proxy?quest={url}',
   'https://corsproxy-8uo5.onrender.com/?url={url}',
 ];
+
+// How long the archive may take with one file before the next copy is used
+// instead. Without it a copy that never answers would hold the other one back
+// for good, since only its failure lets the next answer through. The relays
+// get no such limit: they are the last road, and a slow one only means a wait.
+const PATIENCE = 10000;
 
 // What a demonstration file may be before it is taken for one, and what the
 // whole diskette may be. A relay that answers with its own error page answers
@@ -144,7 +152,7 @@ async function chose(demo) {
     try {
       bytes = await fetched(demo);
     } catch (error) {
-      said(`${demo.file} could not be downloaded: ${reason(error)}`);
+      said(`${demo.file} could not be downloaded: ${error}`);
       return;
     }
   }
@@ -172,23 +180,17 @@ export async function brought(file) {
       ? undefined
       : handlers.demos.find((entry) => entry.file === file);
   if (demo === undefined) throw new Error(`${file} is not on the menu here`);
-  try {
-    return await fetched(demo);
-  } catch (error) {
-    // One sentence rather than the pile `Promise.any` throws: what is on the
-    // other side of this is a message line with room for one.
-    const first = reason(error);
-    throw new Error(first && first.message ? first.message : String(first));
-  }
+  return await fetched(demo);
 }
 
-// The file: out of whichever image answers first, or out of the whole diskette
-// when neither will. Both images are asked at once rather than in turn, since
-// the slow case is a server thinking and asking one after the other would add
-// the waits together.
+// The file: out of the first image on the list that gives it, or out of the
+// whole diskette when neither will. Both images are asked at once rather than
+// in turn, since the slow case is a server thinking and asking one after the
+// other would add the waits together.
 async function fetched(demo) {
+  const asked = demo.urls.map((url) => got(url, LARGEST_FILE, PATIENCE));
   try {
-    return await Promise.any(demo.urls.map((url) => got(url, LARGEST_FILE)));
+    return await preferred(asked);
   } catch (refused) {
     said(`The archive will not open ${demo.file}; fetching the whole diskette...`);
     try {
@@ -218,8 +220,27 @@ async function unpacked(file) {
   return wanted;
 }
 
-async function got(url, largest) {
-  const response = await fetch(url);
+// The first of `asked` to succeed, in the order given rather than the order
+// they settle in; the first failure if none does.
+async function preferred(asked) {
+  // An answer that is not waited for may still fail, and a failure with no one
+  // listening is reported to the console as an error.
+  for (const answer of asked) answer.catch(() => {});
+  let refused = null;
+  for (const answer of asked) {
+    try {
+      return await answer;
+    } catch (error) {
+      refused ??= error;
+    }
+  }
+  throw refused;
+}
+
+async function got(url, largest, patience) {
+  const signal =
+    patience === undefined ? undefined : AbortSignal.timeout(patience);
+  const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`the server said ${response.status}`);
   // Bytes rather than text: these are DOS files, and which of the two
   // encodings one is written in is a question Python already answers.
@@ -287,11 +308,4 @@ async function inflated(body) {
     .stream()
     .pipeThrough(new DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-// What went wrong, in one clause. `Promise.any` reports every failure at once,
-// and the first of them is as much as a message line has room to say.
-function reason(error) {
-  const failures = error.errors;
-  return failures !== undefined && failures.length ? failures[0] : error;
 }
