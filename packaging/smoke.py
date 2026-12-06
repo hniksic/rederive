@@ -85,13 +85,15 @@ EXPANSION = "21·x"
 #: own check; a build without integrals would pass the expansion check.
 #:
 #: Expected fragments were read off a real screen. Answers are typeset in 2D, so only
-#: answers that fit on a single line are used (`#e` draws as `ê`; a fraction would
-#: span three lines).
+#: answers that fit on a single line are used (a fraction would span three lines).
+#: `#e` draws as an italic `e`, and the italics are lost with the escape sequences, so
+#: its fragment takes in the label of the line it lands on: the expansion is #1 and #2,
+#: and each computation adds two lines.
 COMPUTATIONS = (
     ("INT(1/(1 + x^2), x)", "ATAN(x)", "integrals"),
     ("SOLVE(x^2 - 4, x)", "x = -2 OR x = 2", "solving"),
     ("EIGENVALUES([[2, 0], [0, 3]])", "[2, 3]", "matrices"),
-    ("LIM((1 + 1/n)^n, n, inf)", "ê", "limits"),
+    ("LIM((1 + 1/n)^n, n, inf)", "#10: e", "limits"),
 )
 
 #: Prompts for Author and Simplify.
