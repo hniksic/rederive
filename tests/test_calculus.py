@@ -1090,6 +1090,10 @@ LIMITS_OF_SUMS_AND_PRODUCTS = [
     ("LIM(SUM(1/k, k, 1, n) - LN(n + 1), n, inf)", "euler_gamma"),
     ("LIM(SUM(1/k, k, 1, n)/LN(n), n, inf)", "1"),
     ("LIM(SUM(1/k, k, 1, n), n, inf)", "inf"),
+    # An index displaced by an integer is shifted to stand alone: these are `H(b)` and
+    # `H(n + 3) - 3/2`.
+    ("LIM(SUM(1/(k + 1), k, 0, b - 1) - LN(b), b, inf)", "euler_gamma"),
+    ("LIM(SUM(1/(k + 3), k, 0, n) - LN(n), n, inf)", "euler_gamma - 3/2"),
     # A side given for an infinite point changes nothing.
     ("LIM(SUM(1/k^2, k, 1, n), n, inf, -1)", "pi^2/6"),
     # The partial products are ratios of factorials of complex arguments, and their

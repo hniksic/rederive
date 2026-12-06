@@ -3170,7 +3170,7 @@ def _summation(head: sp.Sum) -> sp.Basic:
     if _counted(head):
         return value
     if isinstance(value, sp.Sum):
-        value = _reflected(head) or _geometric_series(head) or value
+        value = _reflected(head) or _reindexed(head) or _geometric_series(head) or value
     value = _exponential_integral_series(head, value)
     value = _over_the_counts(head, value)
     value = _standing_where_not_summed(head, value)
@@ -3266,6 +3266,37 @@ def _reflected(head: sp.Sum) -> sp.Basic | None:
         return None
     reflected = sp.Sum(head.function.subs(index, low + high - index), head.limits[0])
     value = attempt(reflected, lambda s: s.doit(deep=False))
+    if value is None or value.has(sp.Sum):
+        return None
+    return value
+
+
+# SymPy limitation, still in 1.15.0rc3: `Sum(1/(k + 1), (k, 0, n))` is left unevaluated,
+# though `Sum(1/k, (k, 1, n + 1))` is `harmonic(n + 1)`.
+def _reindexed(head: sp.Sum) -> sp.Basic | None:
+    """The sum's closed form with its index shifted to stand alone where it is
+    displaced by an integer, or None if that has none.
+
+    `SUM(1/(k + 1), k, 0, b - 1)` is `SUM(1/k, k, 1, b)`, the harmonic number `H(b)`,
+    which sympy recognizes only in that form. The index must appear displaced by one
+    integer only, as `k + c`; the shift `k -> k - c` with the bounds moved by `c` is an
+    identity for any integer `c`.
+    """
+    if len(head.limits) != 1 or len(head.limits[0]) != 3:
+        return None
+    index, low, high = head.limits[0]
+    shifts = set()
+    for part in sp.preorder_traversal(head.function):
+        if isinstance(part, sp.Add) and part.has(index):
+            constant, rest = part.as_independent(index, as_Add=True)
+            if rest == index and constant.is_Integer:
+                shifts.add(constant)
+    if len(shifts) != 1:
+        return None
+    (shift,) = shifts
+    term = head.function.subs(index, index - shift)
+    moved = sp.Sum(term, (index, low + shift, high + shift))
+    value = attempt(moved, lambda s: s.doit(deep=False))
     if value is None or value.has(sp.Sum):
         return None
     return value
@@ -4487,6 +4518,8 @@ def _closed_forms(expression: sp.Basic) -> sp.Basic:
         if not _searchable(head):
             return head
         value = attempt(head, lambda h: h.doit(deep=False))
+        if isinstance(value, sp.Sum):
+            value = _reindexed(head) or value
         return head if value is None else value
 
     if not expression.has(sp.Sum, sp.Product):
