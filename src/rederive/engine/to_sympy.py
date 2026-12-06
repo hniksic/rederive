@@ -2098,12 +2098,17 @@ class Converter:
         `F(x) := DIF(x^3, x)` is `F(x) := 3*x^2`. The variable of a binding around the
         call may capture it too, being whatever that binding supplies: in `P(u, m, x)
         := SUM(VECTOR(LIM(u_, x, 1), u_, TERMS(u)))` the limit stays a call.
+
+        A `Dummy` variable is none of these, whatever its name: the evaluator makes one
+        for a variable of its own, as for `F'(a)`, which no call supplies.
         """
         if not self.parameters:
             return False
         variables = list(variable.args) if isinstance(variable, Vector) else [variable]
         bound = {
-            getattr(each, "name", "").split(" SUB ")[0] for each in variables
+            getattr(each, "name", "").split(" SUB ")[0]
+            for each in variables
+            if not isinstance(each, sp.Dummy)
         } & self.parameters
         if not bound:
             return False

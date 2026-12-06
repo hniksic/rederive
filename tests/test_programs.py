@@ -1309,6 +1309,22 @@ async def test_a_program_run_in_a_definition_being_shown_keeps_its_effects():
     )
 
 
+async def test_a_prime_in_a_definition_is_the_derivative_at_its_point():
+    """`f'(a)` is the derivative of `f` at `a` in a body as at the prompt: the variable
+    it differentiates in is its own, though named as `f`'s parameter, so a parameter of
+    the same name doesn't keep the limit at the point standing."""
+    await run(
+        "> f(x) := x^2 - 5*x + 7",
+        (
+            "t(x, a) := f'(a)*(x - a) + f(a)",
+            "t(x, a) := x*(2*a - 5) - a^2 + 7",
+        ),
+        ("w(x, a) := f'(x + a)", "w(x, a) := 2*x + 2*a - 5"),
+        "> g(y, x) := y*x^2",
+        ("h(x, a) := g'(a, x)", "h(x, a) := x^2"),
+    )
+
+
 async def test_a_definition_takes_apart_an_expression_in_its_parameters():
     """`TERMS` of a polynomial in a parameter is worked out, the parameter standing for
     itself, as every other part of a body shown is: the coefficients reduced modulo a
