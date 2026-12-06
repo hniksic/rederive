@@ -1004,7 +1004,8 @@ async def test_iterates_runs_until_a_value_repeats_any_earlier_one():
 async def test_an_argument_given_a_vector_by_the_body_is_evaluated_as_written():
     """`18*b + [5, -22]` was simplified with `b` a number, to `[18*b + 5, 18*b - 22]`;
     with a vector for `b` it is `18*[-2, 9] + [5, -22]`, not that vector of vectors. A
-    number for `b` is put into the simplified value."""
+    number for `b` is put into the simplified value, where a number added to a vector
+    stands."""
     await run(
         "> d(r, b) := ITERATE(b, r, [-2, 9], 1)",
         ("d(b, 18*b + [5, -22])", "[-31, 140]"),
@@ -1014,7 +1015,7 @@ async def test_an_argument_given_a_vector_by_the_body_is_evaluated_as_written():
         ("o(c)", "[-31, 140]"),
         ("o(b)", "[-31, 140]"),
         "> e(r, b) := ITERATE(b, r, 3, 1)",
-        ("e(b, 18*b + [5, -22])", "[59, 32]"),
+        ("e(b, 18*b + [5, -22])", "[5, -22] + 54"),
         "> v(r, b) := VECTOR(b, r, [[1, 2], [3, 4]])",
         ("v(b, b + [10, 20])", "[[11, 22], [13, 24]]"),
     )
@@ -1155,7 +1156,7 @@ async def test_only_the_statements_after_a_setting_feel_it():
         "s := RATIONAL?(SQRT(x) - 1), Precision := Exact, [t, s])",
         ("tr(2)", "[false, true]"),
         "> bits(n) := PROG(OutputBase := Binary, n := NAME_TO_CODES(STRING(n)), "
-        "OutputBase := Decimal, n - 48)",
+        "OutputBase := Decimal, VECTOR(c - 48, c, n))",
         ("bits(10)", "[1, 0, 1, 0]"),
     )
 

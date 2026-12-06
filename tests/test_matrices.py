@@ -161,8 +161,8 @@ VECTORS = [
     ("[1, 2] + [3, 4] + [1, 2, 3]", "[4, 6] + [1, 2, 3]"),
     ("x + 1 + [1, 2] + [1, 2, 3]", "x + 1 + [1, 2] + [1, 2, 3]"),
     # Only the outer lengths matter, as in Derive (D): the elements are added by the
-    # same rule, so a row plus a scalar is added element by element.
-    ("[[1, 2], [3, 4]] + [1, 2]", "[[2, 3], [5, 6]]"),
+    # same rule, so a row plus a scalar stands.
+    ("[[1, 2], [3, 4]] + [1, 2]", "[[1, 2] + 1, [3, 4] + 2]"),
     (
         "[[1, 2], [3, 4]] + [[1, 2, 3], [4, 5, 6]]",
         "[[1, 2] + [1, 2, 3], [3, 4] + [4, 5, 6]]",
@@ -171,7 +171,6 @@ VECTORS = [
     ("([1, 2] + [1, 2, 3]) + [1, 1]", "[2, 3] + [1, 2, 3]"),
     ("[1, 2] + [1, 2, 3] - ([1, 2] + [1, 2, 3])", "[0, 0] + [0, 0, 0]"),
     ("DET([1, 2] + [1, 2, 3])", "DET([1, 2] + [1, 2, 3])"),
-    ("[1, 2] + 5", "[6, 7]"),
     # A scalar added to a square matrix is a multiple of the identity, so a polynomial
     # in a matrix has its constant term: Cayley-Hamilton gives the zero matrix, and
     # `A - lambda` is the matrix whose determinant is the characteristic polynomial.
@@ -180,9 +179,15 @@ VECTORS = [
     ("VECTOR([k, k^2], k, 1, 2) - 1", "[[0, 1], [2, 3]]"),
     ("[[1, -2], [2, 3]]^2 - 4*[[1, -2], [2, 3]] + 7", "[[0, 0], [0, 0]]"),
     ("DET([[1, 2], [3, 4]] - x)", "x^2 - 5*x - 2"),
-    # Any other shape has the scalar added to each element.
-    ("[[1, 2], [3, 4], [5, 6]] + 7", "[[8, 9], [10, 11], [12, 13]]"),
-    ("[[1, [2, 3]], 4] + 1", "[[2, [3, 4]], 5]"),
+    # Any other vector plus a scalar stands, as in Derive 6.10.
+    ("[1, 2] + 5", "[1, 2] + 5"),
+    ("[1, 2] + 5 - 5", "[1, 2]"),
+    ("[[1, 2], [3, 4], [5, 6]] + 7", "[[1, 2], [3, 4], [5, 6]] + 7"),
+    ("[[1, [2, 3]], 4] + 1", "[[1, [2, 3]], 4] + 1"),
+    ("[[1, 2], [3, 4], [5, 6]] + x", "[[1, 2], [3, 4], [5, 6]] + x"),
+    ("7 + [1, 2] + x", "[1, 2] + x + 7"),
+    ("[1, 2] + 7 + [3, 4]", "[4, 6] + 7"),
+    ("[] + 7", "[] + 7"),
     # Like `FLOOR`, the remainder of a vector is taken element by element.
     ("MOD([[7, 11], [3, 8]], 2)", "[[1, 1], [1, 0]]"),
     # Only square matrices have powers and inverses to divide by.
@@ -696,11 +701,12 @@ NESTING = [
     ("[[u, a], [v, b], [w, c, d, e]]`", "[[u, v, w], [a, b, c], [d], [e]]"),
     # A vector mixing rows and other elements has no transpose.
     ("[[1, 2], 3]`", "[[1, 2], 3]`"),
-    # Derive 6 applies elementary functions and adds a scalar element by element,
-    # where DOS Derive left both standing.
+    # Derive 6 applies elementary functions element by element, where DOS Derive left
+    # them standing. A scalar added to a vector that isn't a square matrix stands in
+    # both.
     ("SIN([1, 2])", "[SIN(1), SIN(2)]"),
-    ("[1, 2] + 2", "[3, 4]"),
-    ("[[1, 2, 3]] - 1", "[[0, 1, 2]]"),
+    ("[1, 2] + 2", "[1, 2] + 2"),
+    ("[[1, 2, 3]] - 1", "[[1, 2, 3]] - 1"),
     # A square matrix plus a scalar adds it on the diagonal.
     ("[[1, 2], [3, 4]] + 7", "[[8, 2], [3, 11]]"),
     # The elements of a vector sum or product are combined as vectors where they are.
@@ -1709,7 +1715,7 @@ COLLECTIONS = declared("s :epsilon Set", "v :epsilon Vector")
         "GCD(s)",
         "AVERAGE(s UNION {1})",
         "AVERAGE(v)",
-        "STDEV(v + [1, 2])",
+        "STDEV([1, 2] + v)",
         "MAX(s)",
         "MIN(v)",
     ],

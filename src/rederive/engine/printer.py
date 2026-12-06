@@ -1244,9 +1244,11 @@ class TreePrinter(Printer):
         leading minus.
 
         `SQRT(3) - 1`, not `-1 + SQRT(3)`, but `-x^2 + 2*x - 1` keeps its order, as in
-        the original. A complex number like `-2 + 2*#i` isn't swapped.
+        the original. A complex number like `-2 + 2*#i` isn't swapped. A vector that a
+        scalar is added to comes first, as in Derive: `[1, 2] + x`.
         """
         terms = term_order(super()._as_ordered_terms(expr, order), self.context.order)
+        terms.sort(key=lambda term: type(term).__name__ != "Vector")
         if len(terms) == 2 and self._minus_first(terms[0]):
             if not self._minus_first(terms[1]) and not terms[1].has(sp.I):
                 return [terms[1], terms[0]]

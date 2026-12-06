@@ -824,6 +824,8 @@ async def test_an_equation_computed_is_rearranged_and_one_typed_is_not():
         # does, though it holds for no `x`.
         ("[x + #i = 0]", "[x = -#i]"),
         ("[x + #i = x]", "[x = x - #i]"),
+        # A vector beside scalars is written first.
+        ("[1, 2] + x + 7", "[1, 2] + x + 7"),
     ],
     ids=str,
 )

@@ -2456,10 +2456,11 @@ def added(terms: list[sp.Basic]) -> sp.Basic:
     together too. A square matrix plus a scalar `c` is the matrix plus `c` times the
     identity, so a polynomial in a matrix has its constant term: `[[1, 2], [3, 4]] + 7`
     is `[[8, 2], [3, 11]]`, and `A - lambda` is `A - lambda*IDENTITY_MATRIX(n)`. Any
-    other vector plus a scalar adds the scalar to each element, as Derive 6 does:
-    `[49, 48] - 48` is `[1, 0]`. Vectors of different lengths have no sum, so a term is
-    kept for each length and one for the scalars: `[1, 2] + [1, 2, 3]` stays. With more
-    than one vector term, they are kept in order of first appearance, after the scalars.
+    other vector plus a scalar stands, as in Derive 6.10: `[1, 2] + 7` and
+    `[[1, 2], [3, 4], [5, 6]] + 7` are left as written. Vectors of different lengths
+    have no sum, so a term is kept for each length and one for the scalars: `[1, 2] +
+    [1, 2, 3]` stays. With more than one vector term, they are kept in order of first
+    appearance, after the scalars.
     """
     if terms and all(isinstance(term, sp.Rational) for term in terms):
         # A loop's counter: sympy's sum of numbers is their sum.
@@ -2479,8 +2480,6 @@ def added(terms: list[sp.Basic]) -> sp.Basic:
     if len(sums) == 1:
         if scalar == 0:
             return sums[0]
-        if _square_matrix(sums[0]) is None and _plain_scalar(scalar):
-            return Vector(*(added([element, scalar]) for element in sums[0].args))
         shifted = _shifted_diagonal(sums[0], scalar)
         return sp.Add(scalar, sums[0]) if shifted is None else shifted
     return Added(*sums) if scalar == 0 else Added(scalar, *sums)

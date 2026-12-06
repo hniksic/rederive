@@ -155,7 +155,7 @@ CASES = {
         "[al8(vv), vv]",
         "> al9(v, w) := PROG(v := [1, 2, 3], w := v, v SUB 1 :+ 10, [v, w, w SUB 1])",
         "al9()",
-        "> sh3(a, b) := PROG(a :+ 1, a)",
+        "> sh3(a, b) := PROG(a :+ [1, 1], a)",
         "> al10(v, r) := PROG(v := [1, 2], r := sh3(v, v := 3), [v, r])",
         "al10()",
         "> sh4(a, b) := PROG(a SUB 1 := 9, a)",
@@ -170,7 +170,7 @@ CASES = {
         "APPEND(t, PROG(t SUB 1 := 9, [0])))",
         "wa()",
         "> wb(t) := PROG(t := [1, 2], t SUB 2 := 5, [t + PROG(t SUB 1 := 9, [0, 0]), "
-        "t - PROG(t SUB 1 := 7, [0, 0]), t + 1 + PROG(t SUB 1 := 6, [0, 0])])",
+        "t - PROG(t SUB 1 := 7, [0, 0]), t + [1, 1] + PROG(t SUB 1 := 6, [0, 0])])",
         "wb()",
         "> wc(t) := PROG(t := [1, 2], t SUB 2 := 5, [t*PROG(t SUB 1 := 9, 2), "
         "t*2*PROG(t SUB 1 := 8, 1), t/PROG(t SUB 1 := 7, 2), "
