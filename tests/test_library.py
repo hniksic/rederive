@@ -1759,27 +1759,29 @@ LIBRARY_CASES = [
         ("INT_DATA([[0, 2], [3, 2]])", "[[0, 0], [3, 6]]"),
     ),
     # -- FirstOrderODEs ----------------------------------------------------------------
+    # An equation a function computes is rearranged as one below the top level is:
+    # Derive 6.10 gives `x^2*y + y = 1` for the first (observed 2026-12-06).
     (
         "DSOLVE1",
-        ("DSOLVE1(2*x*y, 1 + x^2, x, y, 0, 1)", "x^2*y + y - 1 = 0"),
+        ("DSOLVE1(2*x*y, 1 + x^2, x, y, 0, 1)", "x^2*y + y = 1"),
         ("SOLVE(DSOLVE1(-x*y^2, 1, x, y, 0, 1), y)", "y = -2/(x^2 - 2)"),
         "> Branch := Real",
     ),
     (
         "DSOLVE1_GEN",
         ("DSOLVE1_GEN(-1/x*v - x*SIN(x), 1, x, v)", "COS(x) + v/x = c"),
-        ("DSOLVE1_GEN(v/(v^2 + 1), -1, v, y)", "LN(v^2 + 1)/2 - y = c"),
-        ("DSOLVE1_GEN(y/v, -1, v, y)", "LN(v) - LN(y) = c"),
+        ("DSOLVE1_GEN(v/(v^2 + 1), -1, v, y)", "LN(v^2 + 1) - 2*y = 2*c"),
+        ("DSOLVE1_GEN(y/v, -1, v, y)", "LN(y) - LN(v) = -c"),
         (
             "DSOLVE1_GEN(c*x - x*COS(x), -1, x, y, k)",
-            "-COS(x) - x*SIN(x) + c*x^2/2 - y = k",
+            "2*COS(x) + 2*x*SIN(x) - c*x^2 + 2*y = -2*k",
         ),
     ),
     (
         "SEPARABLE",
         (
             "SEPARABLE(-1/x, (1 + y^2)/y, x, y, 3, 2)",
-            "LN(y^2 + 1)/2 - LN(5)/2 = LN(3) - LN(x)",
+            "LN(y^2 + 1) = -2*LN(x) + 2*LN(3) + LN(5)",
         ),
         (
             "SEPARABLE(p*p*t*α*#e^(-p*t), 1, t, c, 0, 0)",
@@ -1811,42 +1813,42 @@ LIBRARY_CASES = [
         "HOMOGENEOUS",
         (
             "HOMOGENEOUS((y + x)/(y - x))",
-            "LN(-(x0^2 + 2*x0*y0 - y0^2)/x0^2)/2 - LN(y*(y - 2*x)/x^2 - 1)/2 = "
-            "LN(x) - LN(x0)",
+            "LN(y*(y - 2*x)/x^2 - 1) - LN(-(x0^2 + 2*x0*y0 - y0^2)/x0^2) = "
+            "2*LN(x0) - 2*LN(x)",
         ),
         (
             "HOMOGENEOUS((y + x)/(y - x), x, y, 1, 2)",
-            "-LN(y*(2*x - y)/x^2 + 1)/2 = LN(x)",
+            "LN(y*(2*x - y)/x^2 + 1) = -2*LN(x)",
         ),
         (
             "HOMOGENEOUS((y*#e^(y/x) - x)/(x*#e^(y/x)), x, y, 1/2, -3/2)",
-            "#e^(-3) - #e^(y/x) = LN(2*x)",
+            "#e^(y/x) = #e^(-3) - LN(2*x)",
         ),
         (
             "HOMOGENEOUS((y^2 - x^2)/(2*x*y), x, y, 2, -1)",
-            "LN(5/4) - LN(y^2/x^2 + 1) = LN(x/2)",
+            "LN(y^2/x^2 + 1) = LN(5/4) - LN(x/2)",
         ),
         (
             "HOMOGENEOUS(2*x*y/(y^2 - x^2), x, y, 2, -1)",
-            "LN(11/8)/3 - LN(y*(y^2 - 3*x^2)/x^3)/3 = LN(x/2)",
+            "LN(y*(y^2 - 3*x^2)/x^3) = LN(11/8) - 3*LN(x/2)",
         ),
         (
             "HOMOGENEOUS((3*x^2*y - y^3)/(x^3 - 3*x*y^2), x, y, -3, -2)",
-            "LN(y/x)/2 - LN(y^2/x^2 + 1) + LN(169/54)/2 = LN(-x/3)",
+            "2*LN(y^2/x^2 + 1) - LN(y/x) = LN(169/54) - 2*LN(-x/3)",
         ),
         ("HOMOGENEOUS(1 + y/x, x, y, 1, 0)", "y/x = LN(x)"),
         ("HOMOGENEOUS(x*y, x, y, 1, 1)", "\"inapplicable\""),
     ),
     (
         "HOMOGENEOUS_GEN",
-        ("HOMOGENEOUS_GEN((y*#e^(y/x) - x)/(x*#e^(y/x)))", "-#e^(y/x) = LN(x) + c"),
+        ("HOMOGENEOUS_GEN((y*#e^(y/x) - x)/(x*#e^(y/x)))", "#e^(y/x) = -LN(x) - c"),
         ("HOMOGENEOUS_GEN((y*#e^(y/x) - 1)/(x*#e^(y/x)))", "\"inapplicable\""),
     ),
     (
         "EXACT",
         (
             "EXACT(2*x^2 - y^2 + y, -(2*x*y - x + 4*y), x, y, 1, -3/2)",
-            "2*x^3/3 + x*(y - y^2) - 2*y^2 + 91/12 = 0",
+            "2*x^3 + 3*x*(y - y^2) - 6*y^2 = -91/4",
         ),
         ("EXACT(y, 2*x, x, y, 1, 1)", "\"inapplicable\""),
     ),
@@ -1854,7 +1856,7 @@ LIBRARY_CASES = [
         "EXACT_GEN",
         (
             "EXACT_GEN(2*x^2 - y^2 + y, -(2*x*y - x + 4*y))",
-            "2*x^3/3 + x*(y - y^2) - 2*y^2 = c",
+            "2*x^3 + 3*x*(y - y^2) - 6*y^2 = 3*c",
         ),
         ("EXACT_GEN(2*x + #e^x*LN(y), #e^x/y)", "#e^x*LN(y) + x^2 = c"),
         ("EXACT_GEN(y, 2*x)", "\"inapplicable\""),
@@ -1863,12 +1865,12 @@ LIBRARY_CASES = [
         "INTEGRATING_FACTOR",
         (
             "INTEGRATING_FACTOR(2*x*y, -2*x^2 - y, x, y, -2, 3)",
-            "x^2/y^2 + 1/y - 7/9 = 0",
+            "x^2/y^2 + 1/y = 7/9",
         ),
         (
             "INTEGRATING_FACTOR(x^5 + a*x^4 + x^2*y + y^3, -x^3 - x*y^2)",
             "(3*x0^3*x^5 + 6*a*x0^3*x^4 + x^3*(-6*a*x0^4 - 3*x0^5 + 6*x0^2*y0 + "
-            "2*y0^3) - 6*x0^3*x^2*y - 2*x0^3*y^3)/(6*x0^3*x^3) = 0",
+            "2*y0^3) - 6*x0^3*x^2*y - 2*x0^3*y^3)/(x0^3*x^3) = 0",
         ),
     ),
     (
@@ -1901,13 +1903,13 @@ LIBRARY_CASES = [
         "GEN_HOM",
         (
             "GEN_HOM(y^2/x^3, x, y, 1, 1)",
-            "LN(2 - y/x^2)/2 - LN(y/x^2)/2 = LN(x)",
+            "LN(y/x^2) - LN(2 - y/x^2) = -2*LN(x)",
         ),
         ("GEN_HOM(x + y, x, y, 1, 1)", "\"inapplicable\""),
     ),
     (
         "GEN_HOM_GEN",
-        ("GEN_HOM_GEN(y^2/x^3, x, y)", "LN(y/x^2 - 2)/2 - LN(y/x^2)/2 = LN(x) + c"),
+        ("GEN_HOM_GEN(y^2/x^3, x, y)", "LN(y/x^2) - LN(y/x^2 - 2) = -2*LN(x) - 2*c"),
         ("GEN_HOM_GEN(x + y, x, y)", "\"inapplicable\""),
     ),
     (
@@ -1919,7 +1921,7 @@ LIBRARY_CASES = [
         "FUN_LIN_CCF_GEN",
         (
             "FUN_LIN_CCF_GEN((-x + 2*y - 5)/(2*x - 4*y + 4), 2, -4, 4)",
-            "-3*LN(2*x - 4*y + 7)/4 + x/2 - y + 1 = x + c",
+            "3*LN(2*x - 4*y + 7) - 2*x + 4*y = -4*x - 4*c + 4",
         ),
         ("FUN_LIN_CCF_GEN((x + y)^2, 1, 1, 0)", "ATAN(x + y) = x + c"),
     ),
@@ -1928,16 +1930,16 @@ LIBRARY_CASES = [
         (
             "LIN_FRAC((-3*x + 2*y - 10)/(2*x - 3*y - 5), -3, 2, -10, 2, -3, -5, x, "
             "y, 0, 3)",
-            "-LN(-(x - y + 1)/(x + 8))/6 - 5*LN((x + y + 15)/(x + 8))/6 "
-            "+ LN(243/64)/3 = LN(x/8 + 1)",
+            "LN(-(x - y + 1)/(x + 8)) + 5*LN((x + y + 15)/(x + 8)) = "
+            "2*LN(243/64) - 6*LN(x/8 + 1)",
         ),
     ),
     (
         "LIN_FRAC_GEN",
         (
             "LIN_FRAC_GEN((-3*x + 2*y - 10)/(2*x - 3*y - 5), -3, 2, -10, 2, -3, -5)",
-            "-LN(-(x - y + 1)/(x + 8))/6 - 5*LN((x + y + 15)/(x + 8))/6 = LN(x + 8) "
-            "+ c",
+            "LN(-(x - y + 1)/(x + 8)) + 5*LN((x + y + 15)/(x + 8)) = "
+            "-6*LN(x + 8) - 6*c",
         ),
     ),
     (
@@ -1954,9 +1956,9 @@ LIBRARY_CASES = [
         "CLAIRAUT",
         (
             "CLAIRAUT((x*v - y)^2, v^2 + 1, x, y, v)",
-            "[c^2*x^2 - 2*c*x*y + y^2 - c^2 - 1 = 0, 2*v*x^2 - 2*x*y - 2*v = 0]",
+            "[c^2*x^2 - 2*c*x*y + y^2 - c^2 = 1, v*x^2 - x*y - v = 0]",
         ),
-        ("CLAIRAUT(x*v - y, v^2 - v)", "[c*x - y - c^2 + c = 0, x - 2*v + 1 = 0]"),
+        ("CLAIRAUT(x*v - y, v^2 - v)", "[c*x - y - c^2 + c = 0, x - 2*v = -1]"),
     ),
     # -- SecondOrderODEs ---------------------------------------------------------------
     (
@@ -2124,7 +2126,7 @@ LIBRARY_CASES = [
     (
         "CLAIRAUT_DIF",
         ("CLAIRAUT_DIF((y - x*d)^2, d^2)", "c^2*x^2 - 2*c*x*y + y^2 - c^2 = 0"),
-        ("CLAIRAUT_DIF(y - x*d, d^2)", "-c*x + y - c^2 = 0"),
+        ("CLAIRAUT_DIF(y - x*d, d^2)", "c*x - y + c^2 = 0"),
     ),
     (
         "LIN2_CCF",

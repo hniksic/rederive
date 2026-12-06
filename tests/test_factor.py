@@ -457,9 +457,11 @@ def test_a_factor_head_is_factored_where_it_stands():
 
 
 def test_arithmetic_on_a_factored_equation_applies_to_both_sides():
-    """As on any equation; the factored form is kept where nothing is done to it."""
+    """As on any equation; the factored form is kept where nothing is done to it. The
+    equation that results is rearranged as any is that isn't typed at the top level
+    (Derive 6.10 gives `3*(x = -1 OR x = 1)`, see `pipeline._commanded`)."""
     assert simplify(parse("3*FACTOR(x^2 - 1 = 0)"), Context()).text == (
-        "3*(x + 1)*(x - 1) = 0"
+        "(x + 1)*(x - 1) = 0"
     )
     assert simplify(parse("1 + FACTOR(x^2 - 1 = x)"), Context()).text == "x^2 = x + 1"
 

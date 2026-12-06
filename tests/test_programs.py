@@ -2101,7 +2101,9 @@ async def test_a_held_value_is_passed_on_as_it_is():
         ("li(1, w)", "-LN(1 - w)"),
         "> heq(a, b, a_, b_, equ) := PROG(a_ := 10, b_ := -15, equ := a_*x + b_*y - "
         "a_*a - b_*b = 0, equ := LHS(equ) - RHS(equ), [['(equ = 0)]])",
-        ("heq(1, -2)", "[[10*x - 15*y - 40 = 0]]"),
+        # The equation the program stores is rearranged, as in Derive 6.10 (observed
+        # 2026-12-06), before its sides are subtracted.
+        ("heq(1, -2)", "[[2*x - 3*y - 8 = 0]]"),
     )
 
 

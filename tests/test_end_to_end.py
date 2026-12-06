@@ -55,7 +55,8 @@ SCENARIO = [
     # Sets, strings and the domains.
     ("{1, 2, 3} UNION {3, 4}", "{1, 2, 3, 4}"),
     ('APPEND("ab", "cd")', '"abcd"'),
-    ('"abc" = "abd"', "false"),
+    ('"abc" = "abd"', '"abc" = "abd"'),
+    ('["abc" = "abd"]', "[false]"),
     "> v :epsilon Vector",
     "> s :epsilon Set",
     "> p :epsilon Logical",

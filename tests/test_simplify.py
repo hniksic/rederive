@@ -902,10 +902,11 @@ INTERVALS = [
     # bounded quantity.
     ("ABS(x^2 - 1)", "1 - x^2", "x :epsilon Real (0, 1)"),
     ("ABS(x) < 1", "true", "x :epsilon Real (-1, 1)"),
-    ("ABS(x) < 1", "ABS(x) < 1", "x :epsilon Real [-1, 1)"),
+    # Undecided, it is solved for the variable.
+    ("ABS(x) < 1", "-1 < x < 1", "x :epsilon Real [-1, 1)"),
     ("ABS(x) <= 1", "true", "x :epsilon Real [-1, 1]"),
     ("LN(x) < 0", "true", "x :epsilon Real (0, 1)"),
-    ("LN(x) < 0", "LN(x) < 0", "x :epsilon Real (0, 1]"),
+    ("LN(x) < 0", "x < 1", "x :epsilon Real (0, 1]"),
     ("LN(x) <= 0", "true", "x :epsilon Real (0, 1]"),
     ("SQRT(x) < 1", "true", "x :epsilon Real (0, 1)"),
     ("#e^x < 3", "true", "x :epsilon Real (-1, 1)"),
@@ -3076,10 +3077,13 @@ def test_a_cancelling_square_and_a_reciprocal_tangent_are_written_as_derive_does
         ('"+-"inf*x + 3', "±inf*x + 3"),
         # A test against `?` is undecided unless the other side is a value of its own.
         ("IF(x = ?, 1, 2, 3)", "3"),
-        ("IF(3 = ?, 1, 2, 3)", "2"),
+        ("IF(3 = ?, 1, 2, 3)", "3"),
+        ("IF(? = 0, 1, 2, 3)", "3"),
+        ("? = 0", "? = 0"),
         ("IF(? = ?, 1, 2, 3)", "1"),
-        # Exactly, an ordering with `?` is undecided.
+        # An ordering with `?` is undecided.
         ("IF(ABS(?) >= 0, 1, 2, 3)", "3"),
+        ("IF(? > 0, 1, 2, 3)", "3"),
         # A constant has no inverse.
         ("ITERATE(0, y, 0, -1)", "?"),
         ("ITERATES(5, y, 0, -2)", "[0, ?, ?]"),

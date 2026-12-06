@@ -1325,13 +1325,6 @@ class _Evaluator(Converter):
         if self.env.writing or not isinstance(value, Relational):
             return value
         left, right = value.args
-        if (
-            sp.nan in (left, right)
-            and not isinstance(value, (sp.Eq, sp.Ne))
-            and self.context.precision is Precision.APPROXIMATE
-        ):
-            # Decided in numbers, no ordering with `?` holds (see `pipeline._stated`).
-            return sp.false
         if isinstance(left, sp.Rational) and isinstance(right, sp.Rational):
             holds = _ORDERED_BY_SIGN.get(type(value))
             if holds is None:
@@ -3572,7 +3565,7 @@ class _Evaluator(Converter):
         branches as written, with names substituted and nothing in them entered,
         decided or performed, as Derive shows them: with `f(x) := x^2`, `IF(f(a) = 4, 1
         + 1, 2 + 2)` is `IF(a^2 = 4, 1 + 1, 2 + 2)`, `IF(DIF(x^2, x) = 0, 1, 2)` is
-        `IF(2*x = 0, 1, 2)`, and `IF(x = 0, 0, INT(t*x, t, 0, 1))` keeps its integral.
+        `IF(x = 0, 1, 2)`, and `IF(x = 0, 0, INT(t*x, t, 0, 1))` keeps its integral.
         Where that changes the test, the display as written is recorded with the one
         shown, for the answer to keep the spelling of the branches (see
         `Store.retested`). Without `test`, the test is as written with the calculus in
@@ -3581,7 +3574,7 @@ class _Evaluator(Converter):
         display = _Evaluator(replace(self.env, writing=True)).convert(node)
         if test is not None and is_conditional(display):
             written = display
-            display = _with_test(display, test)
+            display = _with_test(display, self._shown_test(test))
             if display != written:
                 self.context.store.retested[written] = display
         elif self.env.work_out is not None and display.has(*CALCULUS_HEADS):
@@ -3609,10 +3602,31 @@ class _Evaluator(Converter):
 
     def _worked_test(self, display: sp.Basic) -> sp.Basic:
         """The conditional `display` with the calculus heads in its test worked out
-        (see `with_worked_test`)."""
+        (see `with_worked_test`), and a test that is still a relation simplified, as
+        an undecided test is shown: `IF(DIF(x^2, x) = 0, 1, 2)` is `IF(x = 0, 1, 2)`."""
         work_out = self.env.work_out
         assert work_out is not None
-        return with_worked_test(display, lambda head: _worked_out(head, set(), work_out))
+        worked = with_worked_test(
+            display, lambda head: _worked_out(head, set(), work_out)
+        )
+        if not is_conditional(worked):
+            return worked
+        test = worked.args[0].cond if isinstance(worked, sp.Piecewise) else worked.args[0]
+        shown = self._shown_test(test)
+        return worked if shown is test else _with_test(worked, shown)
+
+    def _shown_test(self, test: sp.Basic) -> sp.Basic:
+        """The undecided test `test` as a conditional shows it: a relation simplified,
+        rearranged as Simplify rearranges one (`2*x = 0` is `x = 0`), where that leaves
+        a relation; anything else as it is."""
+        simplify = self.env.simplify
+        if simplify is None or not isinstance(test, Relational):
+            return test
+        try:
+            simplified = simplify(test, self.context)
+        except Exception:
+            return test
+        return simplified if isinstance(simplified, Relational) else test
 
 
 def _with_test(conditional: sp.Basic, test: sp.Basic) -> sp.Basic:
@@ -6700,11 +6714,14 @@ def _numeric_test(test: sp.Basic, context: Context) -> sp.Basic:
 
     The user asked for numbers, so a test between them is decided by them, as Derive
     does in floating point: an exact decision of `ABS(a + SQRT(d)) >= ABS(a -
-    SQRT(d))` for complex radicals takes seconds.
+    SQRT(d))` for complex radicals takes seconds. A relation with `?` on a side is
+    left undecided: sympy would decide `? = 0` and `? > 0` false, though the unknown
+    may be any number.
     """
     if (
         context.precision is not Precision.APPROXIMATE
         or not isinstance(test, Relational)
+        or sp.nan in test.args
         or not all(isinstance(side, sp.Expr) and side.is_number for side in test.args)
     ):
         return test

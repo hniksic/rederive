@@ -173,14 +173,13 @@ PRIME_MARK = "'"
 PARSING_SETTINGS: frozenset[str] = frozenset("InputMode CaseMode InputBase".split())
 
 # The state variables of Derive 6. An assignment to one is a setting, never a variable,
-# whether or not Rederive has the setting: `DisplaySteps` and `SimplifyRelations` are
-# recognized and have no effect, and `ScientificThreshold`, which Derive reserved
-# without using, is ignored.
+# whether or not Rederive has the setting: `DisplaySteps` is recognized and has no
+# effect, and `ScientificThreshold`, which Derive reserved without using, is ignored.
 SETTINGS: frozenset[str] = PARSING_SETTINGS | frozenset(
     """
     Precision PrecisionDigits Notation NotationDigits OutputBase DisplayFormat
     TimesOperator Angle Trigonometry Trigpower Exponential Logarithm Branch
-    ArrowKeyMode VariableOrder DisplaySteps SimplifyRelations ScientificThreshold
+    ArrowKeyMode VariableOrder DisplaySteps ScientificThreshold
     """.split()
 )
 
@@ -232,7 +231,6 @@ SETTING_CHOICES: dict[str, frozenset[str]] = {
     "DisplayFormat": frozenset("Normal Compressed".split()),
     "TimesOperator": frozenset("Dot Asterisk Implicit".split()),
     "DisplaySteps": frozenset("true false".split()),
-    "SimplifyRelations": frozenset("true false".split()),
     "ArrowKeyMode": frozenset("LineEdit Subexpression".split()),
     "ScientificThreshold": frozenset((NUMBER,)),
 }

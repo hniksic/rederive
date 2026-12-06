@@ -78,11 +78,18 @@ def test_approximate_mode(text, expected):
     assert simp(text, APPROXIMATE) == expected
 
 
-def test_an_ordering_with_an_undefined_side_is_false_in_numbers():
-    """Tests are decided in numbers, where no ordering with an undefined value holds:
-    a constant has no inverse, and the program goes on to its other branch."""
-    assert simp("IF(ABS(ITERATE(-7, x, 0, -1)) >= 0, 1, 2)", APPROXIMATE) == "2"
-    assert simp("IF(ABS(ITERATE(-7, x, 0, -1)) >= 0, 1, 2)") == "IF(? >= 0, 1, 2)"
+def test_an_ordering_with_an_undefined_side_is_undecided_in_every_precision():
+    """The unknown may be any value, so an ordering with it is `?` under Approximate as
+    it is exactly: a constant has no inverse, and the test stands. Derive 6.10 gives 3
+    for `IF(? > 0, 1, 2, 3)` and `IF(ABS(?) >= 0, 1, 2, 3)`, and `?` for `ABS(?) >= 0`,
+    under Approximate (observed 2026-12-06)."""
+    written = "IF(ABS(ITERATE(-7, x, 0, -1)) >= 0, 1, 2)"
+    assert simp(written, APPROXIMATE) == written
+    assert simp(written) == written
+    assert simp("ABS(?) >= 0", APPROXIMATE) == "?"
+    assert simp("IF(ABS(?) >= 0, 1, 2, 3)", APPROXIMATE) == "3"
+    assert simp("IF(? > 0, 1, 2, 3)", APPROXIMATE) == "3"
+    assert simp("IF(? = 0, 1, 2, 3)", APPROXIMATE) == "3"
 
 
 @pytest.mark.parametrize(

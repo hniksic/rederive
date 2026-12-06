@@ -141,18 +141,15 @@ async def test_the_factory_defaults_are_derive_6s():
         ),
         ("[DisplayFormat, TimesOperator, DisplaySteps]", "[Normal, Dot, false]"),
         ("VariableOrder", "[x, y, z]"),
-        ("SimplifyRelations", "false"),
         ("~ SQRT(24)", "4.898979485"),
         ("~ pi", "3.141592653"),
     )
 
 
-async def test_the_inert_settings_read_back_and_change_nothing():
+async def test_an_inert_setting_reads_back_and_changes_nothing():
     await run(
         "> DisplaySteps := true",
         ("[DisplaySteps, (x + 1)^2 - x^2 - 2*x]", "[true, 1]"),
-        "> SimplifyRelations := true",
-        ("[SimplifyRelations, 2*x + 3 = 5]", "[true, 2*x + 3 = 5]"),
     )
 
 

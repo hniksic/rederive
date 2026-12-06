@@ -1,8 +1,9 @@
 """Simplify on relations, logic and conditionals.
 
-A relation is decided when arithmetic or declared domains settle it, and left alone
-otherwise: `x^2 >= 0` is `true`, but `x < x + 1` stays for complex `x` since only reals
-are ordered. Two vectors are equal when their elements are, so `[x, y] = [1, 2]` is
+A relation is decided when arithmetic or declared domains settle it, and otherwise
+written with its constants on the right, solved for a lone variable: `x^2 >= 0` is
+`true` and `2*x + 3 < 5` is `x < 1`, but `x < x + 1` stays for complex `x` since only
+reals are ordered. Two vectors are equal when their elements are, so `[x, y] = [1, 2]` is
 `x = 1 AND y = 2`. Logic is simplified algebraically (`p AND (q OR p)` is `p`). A
 conditional takes the branch its test decides and is returned as written otherwise, so
 `IF(x > 0, 1, -1)` is `1` only when `x` is declared positive. Cases are written inline,
@@ -14,7 +15,7 @@ from __future__ import annotations
 import pytest
 from simplifying import COMPLEX_X, POSITIVE_X, declared, declaring, parse, simp
 
-from rederive.engine.computing import Context, Definition
+from rederive.engine.computing import Branch, Context, Definition
 from rederive.model.session import Session
 
 
@@ -55,10 +56,10 @@ def test_a_relation_that_decides_is_decided_and_one_that_does_not_stands():
         ("(2 = 2) + (3 = 3)", "5 = 5"),
         ("EXP(LN(x) = 5)", "x = #e^5"),
         ("a = a - x", "a = a - x"),
-        ("3 < x", "3 < x"),
         # Anything else is decided where it can be: an inequation or inequality, an
         # element, an argument, an operand of a logical operator, an `IF` test, and an
-        # equation a function returns.
+        # equation a function returns. Undecided, it is rearranged.
+        ("3 < x", "x > 3"),
         ("x /= x", "false"),
         ("x + 1 < x + SQRT(2)", "true"),
         ("[x = x + 1, x + 1 = x + 1]", "[false, true]"),
@@ -70,10 +71,11 @@ def test_a_relation_that_decides_is_decided_and_one_that_does_not_stands():
         ("EXPAND((x + 1)^2 = x^2 + 2*x + 1)", "true"),
         ("FACTOR(a = a - x)", "a = a - x"),
         ("APPROX(2 = 2)", "true"),
-        # An equation of vectors is the conjunction of the element equations, unless
-        # its sides are the same, which stays whatever their kind, as `2 = 2` does.
-        ("[1, 2] = [1, 2]", "[1, 2] = [1, 2]"),
-        ("[[-3], [-3]] = [[-3], [-3]]", "[[-3], [-3]] = [[-3], [-3]]"),
+        # An equation of vectors is the conjunction of the element equations, which are
+        # below the top level, as in Derive 6.10 (observed 2026-12-06). An equation of
+        # strings stays, as `2 = 2` does.
+        ("[1, 2] = [1, 2]", "true"),
+        ("[[-3], [-3]] = [[-3], [-3]]", "true"),
         ('"a" = "a"', '"a" = "a"'),
         ("[1, 2] = [1, 3]", "false"),
         ("[x, 2] = [1, 2]", "x = 1"),
@@ -121,8 +123,9 @@ def test_a_top_level_equation_keeps_its_form(text, expected):
         ("(x > 1) /= true", "x <= 1"),
         ("[(x > 1) = false]", "[x <= 1]"),
         ("(2 > 1) = true", "true"),
-        # A variable may be a number, so its equation with a truth value stands.
-        ("a = true", "a = true"),
+        # A variable is a number (an undeclared variable is real), so it equals no
+        # truth value, as in Derive 6.10 (observed 2026-12-06).
+        ("a = true", "false"),
     ],
     ids=str,
 )
@@ -181,11 +184,11 @@ def test_an_equation_of_two_vectors_is_the_conjunction_of_their_elements():
     the conjunction of the element equations, each judged separately, and a matrix is
     compared element by element. The inequation is the disjunction of the element
     inequations. Vectors of different lengths, at any depth, are different values.
-    Vectors are not ordered, so an ordering of vectors stands."""
+    An ordering of vectors is the vector of the element orderings."""
     assert simp("[x, y] = [1, 2]") == "x = 1 AND y = 2"
     assert simp("[[x], [y]] = [[1], [2]]") == "x = 1 AND y = 2"
-    assert simp("[x, y] < [1, 2]") == "[x, y] < [1, 2]"
-    assert simp("[1, 2, 3] < [2, 3, 4]") == "[1, 2, 3] < [2, 3, 4]"
+    assert simp("[x, y] < [1, 2]") == "[x < 1, y < 2]"
+    assert simp("[1, 2, 3] < [2, 3, 4]") == "[true, true, true]"
     spread = simp("[[a, b], [c, d]] = [[1, 2], [3, 4]]")
     assert spread == "a = 1 AND b = 2 AND c = 3 AND d = 4"
     assert simp("[a, b] = [c, d]") == "a = c AND b = d"
@@ -206,33 +209,33 @@ def test_a_vector_is_no_number_string_or_truth_value():
     assert simp('[1] = "a"') == "false"
     assert simp("[1] = true") == "false"
     assert simp("[a, b] = x") == "[a, b] = x"
-    # A relation as an element is compared with nothing.
-    assert simp("[x = 1, y = 2] = [1, 2]") == "[x = 1, y = 2] = [1, 2]"
+    # A relation as an element is a truth value, which is no number.
+    assert simp("[x = 1, y = 2] = [1, 2]") == "false"
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
         # Vectors are equal when every element pair is, and unequal when any pair
-        # differs; when the elements settle it, the answer is a single truth value. At
-        # top level, an equation whose sides are the same stays, as `2 = 2` does.
-        ("[1, 2] = [1, 2]", "[1, 2] = [1, 2]"),
+        # differs; when the elements settle it, the answer is a single truth value, at
+        # the top level too, since the element equations are below it.
+        ("[1, 2] = [1, 2]", "true"),
         ("[[1, 2] = [1, 2]]", "[true]"),
         ("[1, 2] = [1, 3]", "false"),
         ("[[[1, 2], [3, 4]] = [[1, 2], [3, 4]]]", "[true]"),
         ("[[1, 2], [3, 4]] = [[1, 2], [3, 5]]", "false"),
-        ("[SIN(x)^2 + COS(x)^2, 2] = [1, 2]", "[1, 2] = [1, 2]"),
+        ("[SIN(x)^2 + COS(x)^2, 2] = [1, 2]", "true"),
         ("[[SIN(x)^2 + COS(x)^2, 2] = [1, 2]]", "[true]"),
         ("[[true, false] = [true, false]]", "[true]"),
         # One differing pair is enough.
         ("[1, 2] = [x, 3]", "false"),
         ("[1, x] = [2, x]", "false"),
         # If unsettled, the equation is the conjunction of the open element equations.
-        ("[1, 2] = [x, 2]", "1 = x"),
+        ("[1, 2] = [x, 2]", "x = 1"),
         ("[1, 2] /= [1, 3]", "true"),
         ("[1, 2] /= [1, 2]", "false"),
         ("[1, 2] /= [x, 3]", "true"),
-        ("[1, 2] /= [x, 2]", "1 /= x"),
+        ("[1, 2] /= [x, 2]", "x /= 1"),
         ("[x, y] /= [1, 2]", "x /= 1 OR y /= 2"),
         ("[1, 2] /= [1, 2, 3]", "true"),
         ("IF([1, 2] = [1, 2], a, b)", "a"),
@@ -258,7 +261,9 @@ def test_the_system_of_section_eight_five_is_solved_by_inverting_its_matrix():
     [
         # Strings are equal exactly when their texts are, case counting.
         ('["Hallo" = "Hallo"]', "[true]"),
-        ('"Hallo" = "hallo"', "false"),
+        ('["Hallo" = "hallo"]', "[false]"),
+        # At the top level an equation of strings stays, as one of numbers does.
+        ('"Hallo" = "hallo"', '"Hallo" = "hallo"'),
         ('IF("Hallo" = "hallo", 1, 2)', "2"),
         ('"a" /= "b"', "true"),
         # A string is no vector, set or truth value. Beside a number it is an unknown,
@@ -270,9 +275,12 @@ def test_the_system_of_section_eight_five_is_solved_by_inverting_its_matrix():
         # Beside a variable it stands, and strings are not ordered.
         ('"a" = x', '"a" = x'),
         ('"a" < "b"', '"a" < "b"'),
-        # The unknown equals itself and no number, string or vector.
+        # The unknown equals itself and no string or vector. It may be any number, so
+        # beside a number the relation is `?`, but for an equation at the top level,
+        # which stays, as in Derive 6.10 (observed 2026-12-06).
         ("[? = ?]", "[true]"),
-        ("? = 3", "false"),
+        ("? = 3", "? = 3"),
+        ("[? = 3]", "[?]"),
         ('? /= "a"', "true"),
         ("? = x", "? = x"),
         ('IF(3 = "+-"3, 1, 2)', "1"),
@@ -294,8 +302,9 @@ def test_an_equation_is_answered_by_the_arithmetic_and_not_by_the_domains():
     """The original never decides an equation from declared domains. `x = #i`, where a
     quadratic with negative discriminant lands, stands whether `x` is declared real,
     complex or not at all; undeclared names being real matters for `SQRT(x^2)` ->
-    `ABS(x)`, but not here. `ABS(x) + 1 = 0` has no real solution and stands too: an
-    equation asks about a value rather than making a claim to refute.
+    `ABS(x)`, but not here. An equation in one variable that Simplify solves is solved
+    over the reals, as in Derive 6.10, so `x^2 + 1 = 0` is false; `ABS(x) + 1 = 0` has
+    no complex solution either.
 
     An equation is decided only when the difference of its sides is a number: zero
     means true, a nonzero real means false. A non-real difference decides nothing, as
@@ -304,10 +313,10 @@ def test_an_equation_is_answered_by_the_arithmetic_and_not_by_the_domains():
     assert element("x = SQRT(-1)") == "x = #i"
     assert element("x = #i", declared("x :epsilon Real")) == "x = #i"
     assert element("x = #i", COMPLEX_X) == "x = #i"
-    assert element("x + #i = 0") == "x + #i = 0"
-    assert element("x^2 + 1 = 0") == "x^2 + 1 = 0"
+    assert element("x + #i = 0") == "x = -#i"
+    assert element("x^2 + 1 = 0") == "false"
     assert element("x /= #i") == "x /= #i"
-    assert element("ABS(x) + 1 = 0") == "ABS(x) + 1 = 0"
+    assert element("ABS(x) + 1 = 0") == "false"
     assert element("#e^x = 0") == "#e^x = 0"
     assert element("n = 1/2", declared("n :epsilon Integer")) == "n = 1/2"
     assert element("p = -1", declared("p :epsilon Real (0, inf)")) == "p = -1"
@@ -322,7 +331,7 @@ def test_an_equation_is_answered_by_the_arithmetic_and_not_by_the_domains():
     # A non-real difference leaves the equation alone.
     assert element("#i = 1") == "#i = 1"
     assert element("2*#i = #i") == "2*#i = #i"
-    assert element("x + #i = x") == "x + #i = x"
+    assert element("x + #i = x") == "x = x - #i"
     # Identical sides are equal whatever they are; that alone decides cases where no
     # difference can be taken.
     assert element("INF = INF") == "true"
@@ -381,6 +390,136 @@ def test_a_conjunction_it_cannot_solve_keeps_its_shape():
     # With two unknowns nothing is solved, but the pair is still a range around `y`,
     # written as a chain.
     assert simp("x < y AND y < 1") == "x < y < 1"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Derive 6.10's answers (observed 2026-12-05). A number alone on the left goes
+        # to the right, number terms on the left move right, and the left side is
+        # divided by its numeric content, turning an ordering for a negative one.
+        ("2*x + 3 < 5", "x < 1"),
+        ("x/2 > 3", "x > 6"),
+        ("-x < 2", "x > -2"),
+        ("-2*x >= 4", "x <= -2"),
+        ("3 < 2*x + 1", "x > 1"),
+        ("5 > x + y", "x + y < 5"),
+        ("2*x + 4*y < 6", "x + 2*y < 3"),
+        ("2*x < 4*y", "x < 2*y"),
+        # Terms holding a variable stay on their side; Derive writes the right side
+        # `(5*x + 3)/2`.
+        ("2*x - 3 <= 5*x", "x <= 5*x/2 + 3/2"),
+        ("x + a + 3 < 5", "x + a < 2"),
+        ("a + x < b", "x + a < b"),
+        ("SIN(x) + 1 > 0", "SIN(x) > -1"),
+        # One variable occurring once on the left is solved for.
+        ("x^2 + 3 < 5", "-SQRT(2) < x < SQRT(2)"),
+        ("4*x^2 < 1", "-1/2 < x < 1/2"),
+        ("(x - 1)^2 < 4", "-1 < x < 3"),
+        ("x^3 + 1 > 0", "x > -1"),
+        ("SQRT(x) < 2", "0 <= x < 4"),
+        ("x^(1/3) < 2", "0 <= x < 8"),
+        ("SQRT(x + 1) > 3", "x > 8"),
+        ("x^4 < 16", "-2 < x < 2"),
+        ("-x^2 < -4", "x < -2 OR x > 2"),
+        ("ABS(x) < 2", "-2 < x < 2"),
+        ("1/x < 2", "x < 0 OR x > 1/2"),
+        ("LN(x) > 0", "x > 1"),
+        ("LN(2*x + 1) < 0", "-1/2 < x < 0"),
+        ("x^2 > 1 AND SIN(x) = 0", "(x < -1 OR x > 1) AND SIN(x) = 0"),
+        # The equation solved decides the other member: SIN(#e) = 0 is false.
+        ("LN(x) = 1 AND SIN(x) = 0", "false"),
+        (
+            "[a*x + 3 < 5, x^2 - 2*x < 3, 3 > x, x + 2 = 5]",
+            "[a*x < 2, x^2 - 2*x < 3, x < 3, x = 3]",
+        ),
+        ("[3 = x]", "[x = 3]"),
+        ("[x^2 = 4]", "[x = -2 OR x = 2]"),
+        ("[SQRT(x) = 3]", "[x = 9]"),
+        # Variants of the same rules.
+        ("7 <= 3 - 2*y", "y <= -2"),
+        ("[(x - 1)^2 = 4]", "[x = -1 OR x = 3]"),
+        ("[ABS(x - 1) = 2]", "[x = -1 OR x = 3]"),
+        # An undeclared variable is real: Derive 6.10 gives `[false]` for the first.
+        ("[x^2 = -4]", "[false]"),
+        ("[x^4 = 16]", "[x = -2 OR x = 2]"),
+        ("[SQRT(x) = -3]", "[false]"),
+        ("x^2 /= 4", "x /= -2 AND x /= 2"),
+        ("[2*x + 1 = 3 AND x^2 + y = 2]", "[x = 1 AND y = 1]"),
+        ("[x = 2 AND x + 1 = 4]", "[false]"),
+        ("SQRT(x) /= 3", "x /= 9"),
+    ],
+    ids=str,
+)
+def test_simplify_puts_constants_on_the_right_and_solves_for_a_lone_variable(
+    text, expected
+):
+    """The RelationalOperators page of Derive's help: "constants on the right and
+    variables on the left", with a lone variable solved for (see
+    `pipeline._rearranged`)."""
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Derive 6.10's answers to the edge cases of the rule (observed 2026-12-06).
+        ("SQRT(2)*x < 2", "x < SQRT(2)"),
+        ("[x^2 = -4]", "[false]"),
+        ("x^2 < -1", "false"),
+        ("x^2 >= 0", "true"),
+        ("x^2 <= 0", "x = 0"),
+        ("2*x /= 4", "x /= 2"),
+        ("SQRT(x) > -1", "x >= 0"),
+        ("0 < 2*x < 4", "0 < x < 2"),
+        ("2*x < 4 AND 3*x > 3", "1 < x < 2"),
+        ("NOT(2*x < 4)", "x >= 2"),
+        ("IF(2*x < 4, a, b)", "IF(x < 2, a, b)"),
+    ],
+    ids=str,
+)
+def test_the_rule_at_its_edges_as_derive_answers(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Derive 6.10 leaves these unchanged too (observed 2026-12-05): an equation at
+        # the top level, a left side with several variables or one twice, a symbolic
+        # factor of unknown sign, and an exponential, which is not inverted.
+        "x + 2 = 5",
+        "[a*x = b]",
+        "a < x",
+        "x - y > 0",
+        "a*x > a",
+        "x/a < 1",
+        "x^2 + y < 1",
+        "x^2 - 2*x < 3",
+        "2^x < 8",
+        "#e^x < 2",
+        "[#e^x = 2]",
+        # Variants: a logarithm or root whose value outside the reals might be real
+        # again under ABS, and a function that is not undone.
+        "ABS(LN(x)) < 1",
+        "ABS(SQRT(x) - 3) < 1",
+        "COS(x) < 1/2",
+    ],
+    ids=str,
+)
+def test_a_relation_simplify_cannot_rearrange_stays(text):
+    assert simp(text) == text
+
+
+def test_a_complex_variable_is_not_solved_for():
+    assert simp("x^2 < 4", COMPLEX_X) == "x^2 < 4"
+    assert simp("[x^2 = 4]", COMPLEX_X) == "[x^2 = 4]"
+
+
+def test_an_ordering_never_moves_a_number_that_is_not_real():
+    """At `x = 1 - #i`, `x + #i < 3` holds and `x < 3 - #i` doesn't, so a number that
+    isn't real stays where it was written."""
+    assert simp("x + #i < 3", COMPLEX_X) == "x + #i < 3"
 
 
 LOGIC = [
@@ -523,6 +662,218 @@ def test_an_ordering_of_vectors_as_a_test_compares_their_elements(text, expected
     assert simp(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Derive 6.10's answers (observed 2026-12-06). An equation between vectors is
+        # the conjunction of its elements' equations, which are below the top level and
+        # so decided.
+        ("[[-3], [-3]] = [[-3], [-3]]", "true"),
+        ("[1, 2] = [1, 2]", "true"),
+        ("[a, b] = [c, d]", "a = c AND b = d"),
+        ("[1, 2] = [1, 3]", "false"),
+        # A statement is a truth value, which is no number.
+        ("[x = 1, y = 2] = [1, 2]", "false"),
+        # An equation between two strings, or two numbers, stays at the top level.
+        ('"a" = "b"', '"a" = "b"'),
+        ('"a" = "a"', '"a" = "a"'),
+        ('"3" = 3', '"3" = 3'),
+        ("1 = 2", "1 = 2"),
+        ("2 = 2", "2 = 2"),
+        ("x = x", "x = x"),
+        ('["a" = "b"]', "[false]"),
+        # An ordering between vectors is the vector of its elements' orderings.
+        ("[1, 2] <= [3, 4]", "[true, true]"),
+        ("[1, 2] < [2, 3]", "[true, true]"),
+        ("[[1, 2], [3, 4]] < [[2, 3], [x, 5]]", "[[true, true], [x > 3, true]]"),
+        ("[1, 2] < [2, 3, 4]", "[1, 2] < [2, 3, 4]"),
+        # A chain of orderings between matrices is decided in a test as one ordering.
+        ("IF([[0, 0], [0, 0]] <= [[1, 2], [3, 4]] <= [[5, 6], [7, 8]], 1, 2, 3)", "1"),
+        ("IF([[0, 0], [0, 9]] <= [[1, 2], [3, 4]] <= [[5, 6], [7, 8]], 1, 2, 3)", "2"),
+        ("IF([1, 5] <= [3, 4], 1, 2, 3)", "2"),
+        ("IF([1, 5] <= [3, 4, 5], 1, 2, 3)", "3"),
+    ],
+    ids=str,
+)
+def test_equations_and_orderings_between_vectors_go_element_by_element(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Derive 6.10's answers (observed 2026-12-06). A statement equal to `true` is
+        # the statement and equal to `false` its negation; `/=` the other way round.
+        ("(x > 1) = true", "x > 1"),
+        ("(x > 1) = false", "x <= 1"),
+        ("(x = 1) = true", "x = 1"),
+        ("(x > 1) /= true", "x <= 1"),
+        ("(x AND y) = true", "x AND y"),
+        ("IF((x > 1) = true, 1, 0, 9)", "9"),
+        ("true = (x = 1)", "x = 1"),
+        ("true = false", "false"),
+        # A variable is a number, which equals neither truth value.
+        ("x = true", "false"),
+        ("IF(x = true, 1, 0, x)", "0"),
+        ("x + 1 /= false", "true"),
+    ],
+    ids=str,
+)
+def test_a_relation_compared_with_a_truth_value(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Derive 6.10's answers (observed 2026-12-06).
+        ("(x > 1) = (x > 1)", "true"),
+        ("true = true", "true"),
+        ("x /= true", "true"),
+        ("[1, 2] = [1, 2, 3]", "false"),
+        ("[1, 2] /= [1, 2]", "false"),
+        ("[1, 2] < 3", "?"),
+        ("false OR x", "x"),
+        ("2 OR false", "2"),
+        ("? /= 0", "?"),
+        ("IF(? = ?, 1, 2, 3)", "1"),
+        ("ABS(?) >= 0", "?"),
+    ],
+    ids=str,
+)
+def test_truth_values_vectors_and_the_unknown_in_relations(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Derive 6.10's answers (observed 2026-12-06). The negation of a statement is
+        # simplified as any statement is.
+        ("(x AND y) = false", "NOT x OR NOT y"),
+        ("(x OR NOT y) /= true", "NOT x AND y"),
+        # `?` beside a variable decides nothing.
+        ("[? = x]", "[?]"),
+        # A vector and a number aren't ordered, an undeclared variable being a number.
+        ("[1, 2] < x", "?"),
+        ("x + 1 >= [1, 2]", "?"),
+        # Derive 6.10 gives `x = 1` (see `pipeline.compared`): a statement is no
+        # number.
+        ("(x = 1) = 1", "false"),
+    ],
+    ids=str,
+)
+def test_statements_vectors_and_numbers_compared_as_derive_answers(text, expected):
+    assert simp(text) == expected
+
+
+def test_a_vector_variable_and_a_vector_may_be_ordered():
+    assert simp("[1, 2] < v", declared("v :epsilon Vector")) == "[1, 2] < v"
+
+
+async def test_an_equation_computed_is_rearranged_and_one_typed_is_not():
+    """Derive 6.10 keeps the equation typed as the whole expression, and rearranges
+    one that is the answer only once computed, or that a program stores (observed
+    2026-12-06): the rule "equations below the top level" reads the top level as what
+    was typed."""
+    session = Session()
+    for line in (
+        "F(u) := u",
+        "G(e) := PROG(e := 2*x + 3 = 5, LHS(e))",
+    ):
+        session.author(line)
+    answers = [
+        (await session.simplify(line)).text
+        for line in (
+            "x + 2 = 5",
+            "F(x + 2 = 5)",
+            "SUBST(x + 2 = 5, x, y)",
+            "LIM(x + 1 = y, x, 2)",
+            "DSOLVE1(2*x*y, 1 + x^2, x, y, 0, 1)",
+            "G(0)",
+            "SOLVE(x^2 = 4, 3)",
+        )
+    ]
+    assert answers == [
+        "x + 2 = 5",
+        "x = 3",
+        "y = 3",
+        "y = 3",
+        "x^2*y + y = 1",
+        "x",
+        "SOLVE(x^2 = 4, 3)",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Derive 6.10's answers (observed 2026-12-06). The left side is divided by the
+        # sign of its leading term as a sum is written, `x` before `y` and `a`.
+        ("y - x > 2", "x - y < -2"),
+        ("-x + y < 3", "x - y > -3"),
+        ("a - x <= 1", "x - a >= -1"),
+        ("[2*y - 4*x = 2]", "[2*x - y = -1]"),
+        ("x - y > 0", "x - y > 0"),
+        # A value an equation of a conjunction fixes is put into the other members.
+        ("x = 2 AND y > x", "x = 2 AND y > 2"),
+        ("[x = 2 AND x + y = 5]", "[x = 2 AND y = 3]"),
+        ("x = 2 AND (y > x OR z = x)", "x = 2 AND (y > 2 OR z = 2)"),
+        # A number that isn't real moves in an equation, as in Derive 6.10; with the
+        # variable on both sides, it stays an equation, as Derive's `[x = x - #i]`
+        # does, though it holds for no `x`.
+        ("[x + #i = 0]", "[x = -#i]"),
+        ("[x + #i = x]", "[x = x - #i]"),
+    ],
+    ids=str,
+)
+def test_relations_rearranged_as_derive_answers(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Derive 6.10's answers under Branch := Real (observed 2026-12-06): an odd root
+        # is real for every real number, and is undone over all of them.
+        ("x^(1/3) < 2", "x < 8"),
+        ("[x^(1/3) = -2]", "[x = -8]"),
+        # Variants: a power of the root, its reciprocal, and roots beside others.
+        ("x^(2/3) < 4", "-8 < x < 8"),
+        ("[x^(2/3) = 4]", "[x = -8 OR x = 8]"),
+        ("[x^(5/3) = -32]", "[x = -8]"),
+        ("x^(-1/3) < 2", "x < 0 OR x > 1/8"),
+        ("(x - 1)^(1/3) > -1", "x > 0"),
+        ("SQRT(x^(1/3)) < 1", "0 <= x < 1"),
+        ("x^(1/3) /= 2", "x /= 8"),
+        ("SQRT(x) < 2", "0 <= x < 4"),
+    ],
+    ids=str,
+)
+def test_an_odd_root_is_undone_over_the_reals_under_branch_real(text, expected):
+    assert simp(text, Context(branch=Branch.REAL)) == expected
+
+
+async def test_a_relation_compared_with_a_truth_value_keeps_its_parentheses():
+    """Written back out, `(x > 1) = true` keeps the parentheses that make the relation
+    an operand rather than the first link of a chain `x > 1 = true`."""
+    session = Session()
+    session.author("(x > 1) = true")
+    assert session.entries[0].text == "(x > 1) = true"
+    assert (await session.simplify("#1")).text == "x > 1"
+    session.author("1 < x < 3")
+    assert session.entries[-1].text == "1 < x < 3"
+
+
+def test_a_parameter_compared_with_a_truth_value_waits_for_its_argument():
+    context = Context(
+        functions={"F": Definition(("p",), parse("IF(p = true, 1, 2)"))}
+    )
+    assert simp("F(true)", context) == "1"
+    assert simp("F(false)", context) == "2"
+    assert simp("F(x > 1)", context) == "IF(x > 1, 1, 2)"
+
+
 #: A truth table: a header row of the columns as written, then one row per assignment,
 #: the last variable changing fastest and `true` before `false`.
 TRUTH_TABLES = [
@@ -618,8 +969,9 @@ UNTOUCHED_CONDITIONALS = [
     ("IF(x > 0, 2 + 3, 4 + 5)", "IF(x > 0, 2 + 3, 4 + 5)"),
     # Nor is operand order changed or a coefficient distributed.
     ("IF(x > 0, b*a, 400 + 15*(x - 40))", "IF(x > 0, b*a, 400 + 15*(x - 40))"),
-    # Nor are the sides of the test swapped.
-    ("IF(40 >= h, 1, 2)", "IF(40 >= h, 1, 2)"),
+    # The test is simplified, its constant put on the right, as Derive 6.10 gives
+    # `IF(x < 2, a, b)` for `IF(2*x < 4, a, b)` (observed 2026-12-06).
+    ("IF(40 >= h, 1, 2)", "IF(h <= 40, 1, 2)"),
     # A decided conditional's chosen arm is simplified normally; only an undecided one
     # is shown as written.
     ("IF(2 = 2, 2 + 3, 4 + 5)", "5"),
@@ -856,12 +1208,13 @@ def test_the_last_iterate_of_a_system_may_be_a_conditional():
     assert simp(
         "ITERATES(IF(DIF(ELEMENT([x, y^2], n), y) = 0, [p + 10, n + 1], [p + 1, n + 1]),"
         " [p, n], [0, 1], 2)"
-    ) == "[[0, 1], [10, 2], IF(2*y = 0, [20, 3], [11, 3])]"
+    ) == "[[0, 1], [10, 2], IF(y = 0, [20, 3], [11, 3])]"
 
 
 def test_an_undecidable_conditional_shows_its_test_worked_out_and_its_arms_as_written():
-    # As Derive 4.11 shows it (D).
-    assert simp("IF(DIF(x^2, x) = 0, 1 + 1, 2 + 2)") == "IF(2*x = 0, 1 + 1, 2 + 2)"
+    # As Derive 4.11 shows it (D), but for the test, an equation below the top level,
+    # which Derive 6.10 rearranges.
+    assert simp("IF(DIF(x^2, x) = 0, 1 + 1, 2 + 2)") == "IF(x = 0, 1 + 1, 2 + 2)"
     assert simp("IF(x = 0, 0, INT(t*x, t, 0, 1))") == "IF(x = 0, 0, INT(t*x, t, 0, 1))"
     body = parse("IF(x=0,0,INT(t*x,t,0,1))")
     context = Context(functions={"F": Definition(("x",), body)})
@@ -970,8 +1323,8 @@ def test_a_variable_declared_logical_is_a_truth_value(text, expected):
             "IF(t < -SQRT(2)/2, t + SQRT(2), IF(t < SQRT(1/2), SQRT(1 - t^2), "
             "SQRT(2) - t))",
         ),
-        ("IF(x + x > 3, 1 + 1, 3)", "IF(2*x > 3, 1 + 1, 3)"),
-        ("IF(1 < x, 1, 2)", "IF(1 < x, 1, 2)"),
+        ("IF(x + x > 3, 1 + 1, 3)", "IF(x > 3/2, 1 + 1, 3)"),
+        ("IF(1 < x, 1, 2)", "IF(x > 1, 1, 2)"),
         ("v = IF(t <= 24, (t - 24)^2/4)", "v = IF(t <= 24, (t - 24)^2/4)"),
         ("IF(ABS(x) <= 5, 3*x^2/25 - 3, ?)", "IF(ABS(x) <= 5, 3*x^2/25 - 3, ?)"),
         ("IF(x^2 >= 0, 1, 2)", "1"),
@@ -990,7 +1343,7 @@ def test_an_undecided_test_is_shown_simplified(text, expected):
         ("IF(F(a) = 4 AND b > 0, 1, 2)", "IF(a^2 = 4 AND b > 0, 1, 2)"),
         ("IF(NOT F(a) = 4, 1, 2)", "IF(a^2 /= 4, 1, 2)"),
         ("IF(F(a) = 4)", "IF(a^2 = 4)"),
-        ("IF(INT(F(t), t, 0, a) = 1, 1, 2)", "IF(a^3/3 = 1, 1, 2)"),
+        ("IF(INT(F(t), t, 0, a) = 1, 1, 2)", "IF(a = 3^(1/3), 1, 2)"),
         # The clauses stay as written.
         ("IF(a > 0, F(a), F(2))", "IF(a > 0, F(a), F(2))"),
         ("IF(F(a) = 4, IF(F(b) = 1, 1, 2), 3)", "IF(a^2 = 4, IF(F(b) = 1, 1, 2), 3)"),

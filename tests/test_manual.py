@@ -1961,10 +1961,12 @@ async def test_the_laplace_transform_of_the_manuals_square(loaded):
 # -- 9.6 ODE1.MTH -------------------------------------------------------------
 
 async def test_the_first_order_equation_the_manual_solves(loaded):
-    # 9.6 p.247, and the check that the answer meets the initial condition.
+    # 9.6 p.247, and the check that the answer meets the initial condition. The
+    # manual prints `x^2*y + y - 1 = 0`; Derive 6.10 gives `x^2*y + y = 1` (observed
+    # 2026-12-06), rearranging the equation the function computes.
     session = loaded("ODE1.MTH")
     assert (await session.simplify("DSOLVE1(2*x*y, 1 + x^2, x, y, 0, 1)")).text == (
-        "x^2*y + y - 1 = 0"
+        "x^2*y + y = 1"
     )
     assert (await session.simplify("0^2*1 + 1 - 1 = 0")).text == "0 = 0"
 

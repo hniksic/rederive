@@ -379,18 +379,10 @@ PLOT_FIELDS: tuple[Field, ...] = (
 
 
 #: State variables of Derive's that Rederive recognizes without acting on them: it shows
-#: no steps, and Simplify never solves a relation. They have no dialog, but read back
-#: the value assigned.
+#: no steps. They have no dialog, but read back the value assigned.
 INERT_FIELDS: tuple[Field, ...] = (
     ChoiceField(
         "Steps", "Display steps", "DisplaySteps", ("false", "true"), "false"
-    ),
-    ChoiceField(
-        "Relations",
-        "Simplify relations",
-        "SimplifyRelations",
-        ("false", "true"),
-        "false",
     ),
 )
 

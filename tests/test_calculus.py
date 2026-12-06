@@ -191,7 +191,7 @@ def test_a_calculus_head_is_evaluated(text, expected):
             "TAYLOR(COS(x), x, 10)",
             "-x^10/3628800 + x^8/40320 - x^6/720 + x^4/24 - x^2/2 + 1",
         ),
-        ("TAYLOR(SIN(x) = COS(x), x, 0, 3)", "x - x^3/6 = 1 - x^2/2"),
+        ("TAYLOR(SIN(x) = COS(x), x, 0, 3)", "x^3 - 6*x = 3*x^2 - 6"),
         ("TAYLOR({SIN(x), COS(x)}, x, 0, 3)", "{1 - x^2/2, x - x^3/6}"),
         ("TAYLOR(SIN(x), x)", "TAYLOR(SIN(x), x)"),
         ("TAYLOR(x < 1, x, 0, 3)", "TAYLOR(x < 1, x, 0, 3)"),
@@ -1207,20 +1207,22 @@ LIMITS_BY_SUBSTITUTION = [
     ("LIM(DIF(ABS(x), x), x, 0)", "±1"),
     ("LIM(x/x^3, x, 0)", "inf"),
     # A relation is substituted into on both sides, as in Derive 3.14 (D), whatever
-    # the point (Derive 4.11 gives false at a numeric one).
-    ("LIM(x + 1 = y, x, 2)", "3 = y"),
-    ("LIM(x + 1 = y, x, a)", "a + 1 = y"),
-    ("LIM(x + 1 = y, x, 2*x)", "2*x + 1 = y"),
-    ("LIM(y^2/2 = LN(x) + c, y, y/x)", "y^2/(2*x^2) = LN(x) + c"),
-    ("LIM(x^2 = c, x, 3)", "9 = c"),
-    ("LIM(x < y, x, 2)", "2 < y"),
+    # the point (Derive 4.11 gives false at a numeric one). The equation computed is
+    # then rearranged, as Derive 6.10 gives `y = 3` for the first (observed 2026-12-06).
+    ("LIM(x + 1 = y, x, 2)", "y = 3"),
+    ("LIM(x + 1 = y, x, a)", "a = y - 1"),
+    ("LIM(x + 1 = y, x, 2*x)", "x = y/2 - 1/2"),
+    ("LIM(y^2/2 = LN(x) + c, y, y/x)", "y^2/x^2 = 2*LN(x) + 2*c"),
+    ("LIM(x^2 = c, x, 3)", "c = 9"),
+    # An ordering is rearranged as any is: its number goes to the right.
+    ("LIM(x < y, x, 2)", "y > 2"),
     # An equation between numbers is decided as any other is.
     ("LIM([x = 1, x + 1], x, 2)", "[false, 3]"),
     # Where a side isn't continuous at the point, its limit is taken.
-    ("LIM(SIN(x)/x = c, x, 0)", "1 = c"),
-    ("LIM(SIGN(x) = c, x, 0)", "±1 = c"),
+    ("LIM(SIN(x)/x = c, x, 0)", "c = 1"),
+    ("LIM(SIGN(x) = c, x, 0)", "c = ±1"),
     # The variables of a vector are substituted one after another (D).
-    ("LIM(x^2*(y^2 + 1)/2 = c, [y, x], [j, y])", "y^2*(j^2 + 1)/2 = c"),
+    ("LIM(x^2*(y^2 + 1)/2 = c, [y, x], [j, y])", "y^2*(j^2 + 1) = 2*c"),
     ("LIM(x + y, [x, y], [y, 2])", "4"),
     ("LIM(x + 2*y, [x, y], [x*y, x])", "x^2 + 2*x"),
     ("LIM([x, y], [x, y], [y, x])", "[x, x]"),

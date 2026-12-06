@@ -479,7 +479,9 @@ CALCULUS_CONCEPTS = [
     (
         "Fig. 8.3",
         "S SUBST(SUBST(r^2*COS(t)^2 - r^2/2 = 1, r, SQRT(x^2+y^2)), t, ATAN(y/x))",
-        "x^2/2 - y^2/2 = 1",
+        # The book prints `x^2/2 - y^2/2 = 1`. Derive 6.10 rearranges an equation that
+        # is the answer only once computed (observed 2026-12-06), as SUBST's is here.
+        "x^2 - y^2 = 2",
     ),
     (
         "8.3",

@@ -6583,8 +6583,9 @@ def authored_conditionals(
 ) -> dict[sp.Basic, Node]:
     """Every conditional in `node`, as a tree keyed by its converted expression.
 
-    Derive shows an undecidable conditional exactly as typed: the test isn't rearranged
-    and the arms aren't evaluated, so `IF(x > 0, 2 + 3, 4 + 5)` keeps its arithmetic.
+    Derive shows an undecidable conditional with its arms as typed, not evaluated, so
+    `IF(x > 0, 2 + 3, 4 + 5)` keeps its arithmetic; its test is simplified (see
+    `simplify_test` below).
     The converted expression has already lost that (`2 + 3` is 5), so the tree is
     given to the printer, which puts it in wherever that expression appears in an
     answer.
@@ -6603,8 +6604,8 @@ def authored_conditionals(
     converted, there is no match and the answer prints as computed.
 
     A test with calculus in it is shown worked out (see `with_worked_test`), and
-    the arms still as written: `IF(DIF(x^2, x) = 0, 1 + 1, 2 + 2)` is `IF(2*x = 0, 1 +
-    1, 2 + 2)`. Given `simplify_test`, a test is shown simplified by it, the arms still
+    the arms still as written: `IF(DIF(x^2, x) = 0, 1 + 1, 2 + 2)` is `IF(x = 0, 1 + 1,
+    2 + 2)`. Given `simplify_test`, a test is shown simplified by it, the arms still
     as written: `IF(t < -SQRT(1/2), t, 1 + 1)` is `IF(t < -SQRT(2)/2, t, 1 + 1)`.
 
     `retested` maps a conditional as written to the one the evaluation shows with its
@@ -6629,7 +6630,7 @@ def authored_conditionals(
             if simplify_test is not None:
                 shown = _with_test_simplified(found, converter, simplify_test)
             authored[converted] = shown or found
-        worked = _with_test_worked(found, converted, context)
+        worked = _with_test_worked(found, converted, context, simplify_test)
         if worked is not None:
             authored.setdefault(*worked)
         if retested and converted in retested:
@@ -6690,10 +6691,15 @@ def _with_test_simplified(
 
 
 def _with_test_worked(
-    found: Node, converted: sp.Basic, context: Context
+    found: Node,
+    converted: sp.Basic,
+    context: Context,
+    simplify_test: Callable[[sp.Basic], sp.Basic] | None = None,
 ) -> tuple[sp.Basic, Node] | None:
     """The authored conditional `found` with its test worked out, and its tree, or None
-    if its test has no calculus to work out."""
+    if its test has no calculus to work out. The tree's test is simplified by
+    `simplify_test` where that leaves a relation, as any shown test is: `IF(DIF(x^2, x)
+    = 0, 1 + 1, 2 + 2)` is `IF(x = 0, 1 + 1, 2 + 2)`."""
     if not converted.has(*CALCULUS_HEADS) or len(found.children) < 3:
         return None
     try:
@@ -6701,6 +6707,10 @@ def _with_test_worked(
         if worked == converted:
             return None
         test = worked.args[0].cond if isinstance(worked, sp.Piecewise) else worked.args[0]
+        if simplify_test is not None and isinstance(test, Relational):
+            simplified = simplify_test(test)
+            if isinstance(simplified, Relational):
+                test = simplified
         return worked, _with_test(found, tree(test, context))
     except Exception:
         return None
@@ -8649,9 +8659,12 @@ def _settled(operand: sp.Basic) -> sp.Basic:
     rewrites one into the other, so without canonicalization the order would change on
     every round trip.
 
-    Nothing is decided or simplified; only the orientation of the relation changes.
+    Nothing is decided or simplified; only the orientation of the relation changes. A
+    relation with `?` on a side is left as it is, which sympy can't orient.
     """
-    return operand.canonical if isinstance(operand, Relational) else operand
+    if not isinstance(operand, Relational) or operand.has(sp.nan):
+        return operand
+    return operand.canonical
 
 
 def _identity_matrix(conv: Converter, args: list) -> sp.Basic:

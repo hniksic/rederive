@@ -46,7 +46,7 @@ from sympy.core.mul import _keep_coeff
 from sympy.core.relational import Relational
 from sympy.functions.elementary.hyperbolic import HyperbolicFunction
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
-from sympy.logic.boolalg import Boolean, BooleanAtom
+from sympy.logic.boolalg import Boolean, BooleanAtom, BooleanFunction
 from sympy.simplify.fu import TR2, TR5, TR6, TR7, TR8, TR11
 
 from rederive.engine.approximation import (
@@ -101,7 +101,7 @@ from rederive.engine.logarithms import (
 )
 from rederive.engine.normal import normal_form, over_one_denominator
 from rederive.engine.ordering import ORDER_LIST, main_order
-from rederive.engine.printer import is_written, shadowing_built_ins
+from rederive.engine.printer import is_written, shadowing_built_ins, term_order
 from rederive.engine.reach import expands_within_reach
 from rederive.engine import budget
 from rederive.engine.budget import within
@@ -490,8 +490,9 @@ def _argument(value: sp.Basic, context: Context, top: bool = False) -> sp.Basic:
     took minutes over them.
 
     `top` keeps an equation `value` is with its sides simplified, as the value of a
-    top-level assignment (see `top_level_equation`).
-
+    top-level assignment (see `top_level_equation`). Otherwise an equation `value` is
+    rearranged as any below the top level is, as in Derive 6.10 (observed
+    2026-12-06): a program that assigns `e := 2*x + 3 = 5` finds `LHS(e)` to be `x`.
     """
     try:
         heads = value.atoms(*_HELD)
@@ -579,7 +580,7 @@ def _transformed(
             *(_transform(a, context, decide) for a in expression.args)
         )
     if isinstance(expression, Boolean):
-        return _boolean(expression, context, decide)
+        return _fixed_decided(_boolean(expression, context, decide), context, decide)
     if isinstance(expression, sp.Basic) and expression.has(Truth, AppliedUndef):
         expression = _truths_decided(expression, context, decide)
     return _expression(expression, context, decide)
@@ -589,15 +590,29 @@ def _truths_decided(expression: sp.Basic, context: Context, decide: bool) -> sp.
     """`expression` with each relation or logical expression used in its arithmetic, or
     as an argument of a call that stands, simplified, so decided where it can be: `(2 <
     3) - 2` is `true - 2` and `MOD(0 > 4, 0)` is `MOD(false, 0)`. The truth value stays
-    in the arithmetic or the call as it is."""
+    in the arithmetic or the call as it is.
+
+    A solving call that stands keeps the relation it was asked to solve in its form,
+    decided where it can be but not rearranged (see `_rearranged`): `SOLVE(x^2 = 1, x,
+    reals)` isn't `SOLVE(x = -1 OR x = 1, x, reals)`.
+    """
 
     def statement_argument(e: sp.Basic) -> bool:
         return isinstance(e, AppliedUndef) and any(is_statement(a) for a in e.args)
 
     def arguments_decided(e: sp.Basic) -> sp.Basic:
-        return e.func(
-            *(_transform(a, context, decide) if is_statement(a) else a for a in e.args)
+        token = _keeping_form.set(
+            _keeping_form.get() or str(e.func) in _SOLVING_HEADS
         )
+        try:
+            return e.func(
+                *(
+                    _transform(a, context, decide) if is_statement(a) else a
+                    for a in e.args
+                )
+            )
+        finally:
+            _keeping_form.reset(token)
 
     return expression.replace(
         lambda e: isinstance(e, Truth) or statement_argument(e),
@@ -607,6 +622,14 @@ def _truths_decided(expression: sp.Basic, context: Context, decide: bool) -> sp.
             else arguments_decided(e)
         ),
     )
+
+
+#: The solving calls, whose relation keeps its form while the call stands.
+_SOLVING_HEADS = frozenset({"SOLVE", "SOLUTIONS", "NSOLVE", "NSOLUTIONS"})
+
+#: Whether the relations being simplified keep their form rather than being rearranged
+#: (see `_rearranged`): the argument of a solving call that stands.
+_keeping_form: ContextVar[bool] = ContextVar("_keeping_form", default=False)
 
 
 def _logical(expression: Logical, context: Context, decide: bool) -> sp.Basic:
@@ -644,13 +667,16 @@ def _relation(
     """Simplify both sides, and decide the relation if possible.
 
     `[2 = 2]` gives `[true]` and `[1 = 2]` gives `[false]`. The decision is three-valued,
-    so a relation that settles nothing (`x = 2`, or `ABS(x) < 1` with no declaration) is
-    returned as authored. A top-level equation (`top`) is not decided by arithmetic:
-    `2 = 2` stays, so that it can still be worked on by hand, and so does one whose
-    simplified sides are the same, whatever their kind (`[[-3], [-3]] = [[-3], [-3]]`).
-    Otherwise values whose kinds decide an equation (`compared`, `equal_sets`) decide it
-    there too, so an equation of two vectors is still the conjunction of the element
-    equations.
+    so a relation that settles nothing (`x = 2`, or `a*x > a` with no declaration) is
+    returned rearranged, its constants on the right (see `_rearranged`). A top-level
+    equation (`top`) is not decided by arithmetic: `2 = 2` stays, so that it can still
+    be worked on by hand, and so does one between two strings, `"a" = "b"`; `true =
+    true` is `true`, as in Derive 6.10. A relation with `?` on a side is `?`, the
+    unknown being any value, but for `? = ?`, which holds, and for an equation at the
+    top level: `? = 0` stays and `? /= 0` is `?`, as in Derive 6.10. Otherwise values
+    whose kinds decide an equation (`compared`, `equal_sets`) decide it there too, so
+    an equation of two vectors is the conjunction of the element equations, which are
+    below the top level and decided: `[1, 2] = [1, 2]` is `true`.
 
     An ordering is decided only for real sides, since `x < x + 1` means nothing for
     complex `x`. It is decided like an `IF` test, using declared domains. An equation
@@ -665,11 +691,17 @@ def _relation(
 
     For soLve, two vectors of the same length are equated element by element, as section
     8.5 uses to read off a solved system: `[[x], [y], [z]] = A^-1 . b` gives three
-    equations (see `_spread`). An ordering of vectors stands: vectors are not ordered.
+    equations (see `_spread`). An ordering of two vectors of the same shape is the
+    vector of its elements' orderings (see `_ordered_elementwise`).
     """
     left = _transform(expression.lhs, context, decide)
     right = _transform(expression.rhs, context, decide)
-    if top and expression.func is sp.Eq and left == right:
+    if top and expression.func is sp.Eq and (
+        left == right
+        and not isinstance(left, Vector | BooleanAtom)
+        or isinstance(left, StringLiteral)
+        and isinstance(right, StringLiteral)
+    ):
         return sp.Eq(left, right, evaluate=False)
     if decide and expression.func in (sp.Eq, sp.Ne) and _declared_vector_string(
         (left, right), context
@@ -686,14 +718,57 @@ def _relation(
 
         found = compared(expression.func, left, right, element)
         if found is not None:
+            if not isinstance(found, BooleanAtom) and any(
+                isinstance(side, BooleanAtom) for side in (left, right)
+            ):
+                # The statement or its negation, simplified as a statement is: `(x AND
+                # y) = false` is `NOT x OR NOT y`, as in Derive 6.10 (observed
+                # 2026-12-06).
+                return _transform(found, context, decide)
             return found
     spread = _spread(expression.func, left, right, context, decide)
     if spread is not None:
         return spread
+    if decide:
+        ordered = _ordered_elementwise(expression.func, left, right, context)
+        if ordered is not None:
+            return ordered
+        if expression.func not in (sp.Eq, sp.Ne) and any(
+            isinstance(one, Vector) and _scalar_valued(other, context)
+            for one, other in ((left, right), (right, left))
+        ):
+            # A vector and a number aren't ordered: `[1, 2] < 3` is `?`, and so is `[1,
+            # 2] < x`, an undeclared variable being real, as in Derive 6.10 (observed
+            # 2026-12-06).
+            return sp.nan
     if isinstance(left, Vector) or isinstance(right, Vector):
         return expression.func(left, right, evaluate=False)
     keep = top and expression.func is sp.Eq
     return _stated(expression.func, left, right, context, decide and not keep)
+
+
+def _ordered_elementwise(
+    func, left: sp.Basic, right: sp.Basic, context: Context
+) -> Vector | None:
+    """An ordering between two vectors of the same shape as the vector of its elements'
+    orderings, each decided where it can be: `[1, 2] <= [3, 4]` is `[true, true]`, as in
+    Derive. None for an equation, or for sides of other shapes, which stand."""
+    if func in (sp.Eq, sp.Ne) or not isinstance(left, Vector):
+        return None
+    if not isinstance(right, Vector) or len(left.args) != len(right.args):
+        return None
+    elements = []
+    for one, other in zip(left.args, right.args, strict=True):
+        if isinstance(one, Vector) or isinstance(other, Vector):
+            element = _ordered_elementwise(func, one, other, context)
+        elif isinstance(one, sp.Expr) and isinstance(other, sp.Expr):
+            element = _stated(func, one, other, context, True)
+        else:
+            element = None
+        if element is None:
+            return None
+        elements.append(element)
+    return Vector(*elements)
 
 
 def _declared_vector_string(sides: tuple[sp.Basic, ...], context: Context) -> bool:
@@ -723,10 +798,13 @@ def compared(
     their texts are, case counting, and a string is never a vector, a set or a truth
     value (see `_another_kind`). Two truth values are equal when they are the same, and
     a statement equals `true` where it holds and `false` where it fails: `(x > 1) =
-    false` is `x <= 1`. Two value words of settings are equal exactly when
+    false` is `x <= 1`, and `(x AND y) = true` is `x AND y`. A number, or an expression
+    in variables, which are numbers, equals neither truth value: `x = true` is false
+    (see `_number_valued`). Two value words of settings are equal exactly when
     they are the same word: `Precision = Exact` is decided. The unknown `?` equals
-    itself and no number, string, vector or set. A vector or string beside a variable
-    stands, as does `?` beside one.
+    itself and no string, vector or set; beside a number or a variable nothing is
+    decided, the unknown being any number (see `_stated`). A vector or string beside a
+    variable stands.
     """
     if func not in (sp.Eq, sp.Ne):
         return None
@@ -739,9 +817,7 @@ def compared(
         other = right if left is sp.nan else left
         if other is sp.nan:
             return verdict(True)
-        if isinstance(other, (Vector, StringLiteral)) or is_set(other) or (
-            isinstance(other, sp.Expr) and other.is_number
-        ):
+        if isinstance(other, (Vector, StringLiteral)) or is_set(other):
             return verdict(False)
         return None
     if isinstance(left, Vector) and isinstance(right, Vector):
@@ -765,14 +841,69 @@ def compared(
     if isinstance(left, BooleanAtom) and isinstance(right, BooleanAtom):
         return verdict(left is right)
     for one, other in ((left, right), (right, left)):
-        if isinstance(one, BooleanAtom) and is_statement(other):
+        if _is_number(other) and is_statement(one):
+            # A statement is a truth value, which is no number: `[x = 1] = [1]` is
+            # false. A logical operator on variables may be bitwise on numbers, so
+            # `(n AND d) = 0` stands.
+            #
+            # Derive 6.10 gives `x = 1` for `(x = 1) = 1` (observed 2026-12-06), as if
+            # 1 were `true`. Rederive gives `false`. Derive's own tests read a number
+            # `u` as the test `u = 0` (`IF(1, a, b)` is `b`, `IF(0, a, b)` is `a`), so by
+            # its own reading 1 is the opposite of `true`; and Derive writes the input
+            # back as the chain `x = 1 = 1`, which suggests the answer comes from
+            # reading it as one. A statement is no number, so it equals 1 for no `x`.
+            return verdict(False)
+        if not isinstance(one, BooleanAtom):
+            continue
+        if is_statement(other) or isinstance(other, Logical | BooleanFunction):
             return other if (one is sp.true) == equal else connected("NOT", [other])
+        if _number_valued(other):
+            return verdict(False)
     if _is_value_word(left) and _is_value_word(right):
         return verdict(left.name == right.name)
     for one, other in ((left, right), (right, left)):
         if isinstance(one, (Vector, StringLiteral)) and _another_kind(one, other):
             return verdict(False)
     return None
+
+
+def _is_number(value: sp.Basic) -> bool:
+    """Whether `value` is a number, not a truth value used in arithmetic."""
+    return (
+        isinstance(value, sp.Expr)
+        and value.is_number is True
+        and not value.has(Truth, Logical)
+    )
+
+
+def _number_valued(value: sp.Basic) -> bool:
+    """Whether `value` is a number or an expression in variables, which are numbers (an
+    undeclared variable is real), so that it equals no truth value: `x = true` is
+    false. A logical operator on variables is a statement (see `compared`), and a
+    variable declared Logical, a string, a value word or a truth value used in
+    arithmetic is none of these."""
+    return (
+        isinstance(value, sp.Expr)
+        and not isinstance(value, Logical | Truth | StringLiteral)
+        and not value.has(Truth, Logical)
+        and not _is_value_word(value)
+        and not is_statement(value)
+        and not any(
+            isinstance(symbol, StringLiteral) or is_statement(symbol)
+            for symbol in value.free_symbols
+        )
+    )
+
+
+def _scalar_valued(value: sp.Basic, context: Context) -> bool:
+    """Whether `value` is a number or an expression in variables that are numbers: each
+    undeclared or declared a number, none a vector, set or truth value."""
+    if isinstance(value, Vector) or is_set(value):
+        return False
+    return _number_valued(value) and all(
+        isinstance(symbol, sp.Symbol) and context.domain(symbol.name).kind.is_scalar
+        for symbol in value.free_symbols
+    )
 
 
 def _is_value_word(value: sp.Basic) -> bool:
@@ -830,31 +961,341 @@ def _stated(
 ) -> sp.Basic:
     """Build a relation of two simplified sides, decided where possible.
 
-    Under Approximate, where tests are decided in numbers, an ordering with `?` on a
-    side is false, as a comparison with an undefined floating-point value is and as
-    Derive decides `ABS(?) >= 0` there. Exactly, it is undecided.
+    A relation with `?` on a side is `?` in every precision, as in Derive 6.10: the
+    unknown may be any value, so `? /= 0` and `ABS(?) >= 0` are `?`.
     """
     try:
         relation = func(left, right, evaluate=False)
     except Exception:
         relation = func(left, right)
-    if decide and context.precision is Precision.APPROXIMATE and _unordered(relation):
-        return sp.false
-    if not (decide and isinstance(relation, Relational) and _comparable(relation)):
+    if not (decide and isinstance(relation, Relational)):
         return relation
+    if not _comparable(relation):
+        if relation.has(sp.nan):
+            return sp.nan
+        return _rearranged(relation, context)
     held = _answered(relation, context)
     if held is None:
-        return _against_zero(relation)
+        return _rearranged(_against_zero(relation), context)
     return sp.true if held else sp.false
 
 
-def _unordered(relation: sp.Basic) -> bool:
-    """Whether `relation` is an ordering with `?` on a side."""
+def _rearranged(relation: Relational, context: Context) -> sp.Basic:
+    """An undecided relation with its constants on the right and its variables on the
+    left, as the RelationalOperators page of Derive's help puts it, and solved where
+    the left side is one variable that can be taken out of it.
+
+    1. A relation with only a number on one side has the number on the right: `3 = x`
+       is `x = 3`, and `5 > x + y` is `x + y < 5`.
+    2. Number terms on the left move to the right; terms holding a variable stay on
+       their side: `2*x - 3 <= 5*x` is `2*x <= 5*x + 3`.
+    3. The left side is divided by its numeric content, turning an inequality around
+       for a negative number, the content taking the sign of the leading term in the
+       order a sum is written in (see `printer.term_order`): `2*x + 4*y < 6` is `x + 2*y
+       < 3`, `-2*x >= 4` is `x <= -2`, and `y - x > 2` is `x - y < -2`, as in Derive
+       6.10 (observed 2026-12-06). It is never divided by a symbolic factor, whose
+       sign is unknown: `a*x > a` stays.
+    4. If the left side is then one variable occurring once, under operations that can
+       be undone, and the right side a number, the relation is solved for the variable
+       (see `_solved_alone`): `x^2 + 3 < 5` is `-SQRT(2) < x < SQRT(2)`.
+
+    Only a relation a caller decides comes here, so an equation that is the answer
+    (see `top_level_equation`) keeps its form: `x + 2 = 5` stays, `[x + 2 = 5]` is `[x
+    = 3]`. An equation that is the whole answer only once computed is rearranged, as
+    in Derive 6.10 (observed 2026-12-06): with `F(u) := u`, `F(x + 2 = 5)` is `x = 3`,
+    and `DSOLVE1(2*x*y, 1 + x^2, x, y, 0, 1)` is `x^2*y + y = 1`. So is an equation a
+    program stores. The relation of a solving call that stands keeps its form (see
+    `_keeping_form`). The test of a conditional is
+    rearranged, as in Derive 6.10: `IF(2*x < 4, a, b)` is `IF(x < 2, a, b)`. Each step
+    gives a relation that holds for the same values as the one before, an ordering
+    holding only where both its sides are real.
+    """
+    if not isinstance(relation, Relational) or _keeping_form.get():
+        return relation
+    left, right = relation.args
+    if not _arranged_side(left) or not _arranged_side(right):
+        return relation
+    func = type(relation)
+    if not left.free_symbols:
+        if not right.free_symbols:
+            return relation
+        func, left, right = _MIRRORED[func], right, left
+    terms = sp.Add.make_args(left)
+    numbers = [term for term in terms if not term.free_symbols]
+    if not isinstance(relation, sp.Equality | sp.Unequality) and not all(
+        _real_number(number) for number in numbers
+    ):
+        # An ordering holds only between reals, so a number that isn't real stays where
+        # it was written: at `x = 1 - #i`, `x + #i < 3` holds and `x < 3 - #i` doesn't.
+        return relation
+    if numbers:
+        moved = sp.Add(*numbers)
+        left, right = left - moved, right - moved
+    content, primitive = left.as_content_primitive()
+    leading = term_order(sp.Add.make_args(primitive), context.order)[0]
+    if leading.could_extract_minus_sign():
+        content, primitive = -content, -primitive
+        func = _MIRRORED[func]
+    if content != 1:
+        left, right = primitive, right / content
+    if left == relation.lhs and right == relation.rhs and func is type(relation):
+        rearranged = relation
+    else:
+        right = normal_form(right, context.order, over_numbers=False)
+        rearranged = func(left, right, evaluate=False)
+    solved = _solved_alone(rearranged, context)
+    return rearranged if solved is None else solved
+
+
+#: Each relation with its sides swapped, or negated: `a < b` is `b > a` and `-a > -b`.
+_MIRRORED = {
+    sp.Eq: sp.Eq,
+    sp.Ne: sp.Ne,
+    sp.StrictLessThan: sp.StrictGreaterThan,
+    sp.StrictGreaterThan: sp.StrictLessThan,
+    sp.LessThan: sp.GreaterThan,
+    sp.GreaterThan: sp.LessThan,
+}
+
+
+def _arranged_side(side: sp.Basic) -> bool:
+    """Whether `side` is a side of a relation `_rearranged` rearranges: an expression
+    in variables, finite and known, with no string in it."""
     return (
-        isinstance(relation, Relational)
-        and not isinstance(relation, (sp.Equality, sp.Unequality))
-        and sp.nan in relation.args
+        isinstance(side, sp.Expr)
+        and not side.has(sp.nan, sp.oo, -sp.oo, sp.zoo)
+        and not any(isinstance(symbol, StringLiteral) for symbol in side.free_symbols)
     )
+
+
+def _solved_alone(relation: Relational, context: Context) -> sp.Basic | None:
+    """`relation`, whose left side holds one real variable once and whose right side is
+    a real number, solved for the variable, or None.
+
+    The variable may sit under sums and products with real numbers, numeric powers
+    (roots and `1/x` among them), ABS and LN, as `_undone` describes. An exponential is
+    not inverted: `2^x < 8` and `#e^x < 2` stay, as in Derive.
+
+    The relation is solved over the reals, an undeclared variable being real. Where a
+    side has no real value, as `SQRT(x)` for negative `x`, an ordering doesn't hold,
+    nor does an equation with a real number: `SQRT(x) < 2` is `0 <= x < 4`, and
+    `[x^2 = -4]` is `[false]`, as in Derive 6.10 and as `IF(x^2 = -4, 1, 2, 3)` is 2.
+    An inequation is the negation of the equation: `x^2 /= 4` is `x /= -2 AND x /= 2`.
+    """
+    left, right = relation.args
+    if right.free_symbols or right.is_extended_real is not True:
+        return None
+    if right.is_finite is not True or len(left.free_symbols) != 1:
+        return None
+    (variable,) = left.free_symbols
+    if left == variable:
+        return None
+    if not isinstance(variable, sp.Symbol) or variable.is_real is not True:
+        return None
+    if sum(1 for node in sp.preorder_traversal(left) if node == variable) != 1:
+        return None
+    conditions = _undone(left, variable, context.branch)
+    if conditions is None:
+        return None
+    func = sp.Eq if isinstance(relation, sp.Unequality) else type(relation)
+    domain: sp.Set = sp.S.Reals
+    branch = context.branch
+    try:
+        for condition in conditions:
+            domain = domain.intersect(
+                _solved_set(type(condition), *condition.args, variable, branch)
+            )
+        found = _solved_set(func, left, right, variable, branch).intersect(domain)
+    except Exception:
+        return None
+    if not _plain_set(found):
+        return None
+    if isinstance(relation, sp.Unequality):
+        if not isinstance(found, sp.FiniteSet) and found is not sp.S.EmptySet:
+            return None
+        return sp.And(*(sp.Ne(variable, value, evaluate=False) for value in found))
+    try:
+        return _described(found, variable)
+    except Exception:
+        return None
+
+
+def _solved_set(
+    func, left: sp.Expr, right: sp.Expr, variable: sp.Symbol, branch: Branch
+) -> sp.Set:
+    """The real values of `variable` at which `func(left, right)` holds, `left` holding
+    `variable` once and `right` a number (see `_solved_alone`).
+
+    Under Real a fractional power with an odd denominator is the real root, which is
+    real for every real base: `x^(1/3) < 2` is `x < 8` and `x^(1/3) = -2` is `x = -8`,
+    as in Derive 6.10 (observed 2026-12-06). The outermost such power `u^(p/q)` is
+    taken as `t^p` for the real root `t` of `u`, and the relation is solved for `t`;
+    since `t` runs once over the reals as `u = t^q` does, the values of `u` are those
+    of `t` raised to `q`, ends and points alike, and `u` is solved for in turn.
+    """
+    # SymPy issue, still in 1.15.0rc3: for a real `x`, `solveset` reads `x**(1/3)` as
+    # the real cube root, but not `x**(-1/3)` (`x**(-1/3) < 2` is `Interval.open(1/8,
+    # oo)`, without the negative numbers) or `x**(5/3)` (`Eq(x**(5/3), -32)` is
+    # `EmptySet`), nor `Abs(x)**(2/3)` (`Abs(x)**(2/3) < 4` is all reals); and
+    # `imageset(Lambda(t, t**3), Interval.open(-oo, 0))` is closed at 0. The root is
+    # taken apart by hand, with only integer powers left to sympy.
+    root = None
+    if branch is Branch.REAL:
+        root = next(
+            (
+                node
+                for node in sp.preorder_traversal(left)
+                if isinstance(node, sp.Pow)
+                and node.base.has(variable)
+                and node.exp.is_Rational
+                and not node.exp.is_Integer
+                and node.exp.q % 2 == 1
+            ),
+            None,
+        )
+    if root is None:
+        return sp.solveset(func(left, right), variable, sp.S.Reals)
+    base, exponent = root.args
+    root_value = sp.Dummy("t", real=True)
+    outer = sp.solveset(
+        func(left.xreplace({root: root_value**exponent.p}), right),
+        root_value,
+        sp.S.Reals,
+    )
+    if not _plain_set(outer):
+        raise ValueError(f"no plain solution for {root_value}: {outer}")
+    q = exponent.q
+    found: sp.Set = sp.S.EmptySet
+    pieces = outer.args if isinstance(outer, sp.Union) else (outer,)
+    for piece in pieces:
+        if piece is sp.S.EmptySet:
+            continue
+        if isinstance(piece, sp.FiniteSet):
+            for value in piece:
+                found = found.union(_solved_set(sp.Eq, base, value**q, variable, branch))
+            continue
+        part: sp.Set = sp.S.Reals
+        if piece.start.is_finite:
+            above = sp.StrictGreaterThan if piece.left_open else sp.GreaterThan
+            part = part.intersect(
+                _solved_set(above, base, piece.start**q, variable, branch)
+            )
+        if piece.end.is_finite:
+            below = sp.StrictLessThan if piece.right_open else sp.LessThan
+            part = part.intersect(
+                _solved_set(below, base, piece.end**q, variable, branch)
+            )
+        found = found.union(part)
+    return found
+
+
+def _described(found: sp.Set, variable: sp.Symbol) -> sp.Basic:
+    """The relation saying that `variable` lies in `found`, its pieces from left to
+    right: `x < -2 OR x > 2`, and `-2 < x < 2` for an interval."""
+    if found is sp.S.EmptySet:
+        return sp.false
+    if found is sp.S.Reals:
+        return sp.true
+    pieces = found.args if isinstance(found, sp.Union) else (found,)
+    parts: list[tuple[sp.Basic, sp.Basic]] = []
+    for piece in pieces:
+        if isinstance(piece, sp.FiniteSet):
+            parts.extend(
+                (value, sp.Eq(variable, value, evaluate=False)) for value in piece
+            )
+        else:
+            parts.append((piece.inf, oriented(piece.as_relational(variable))))
+    parts.sort(key=lambda part: part[0])
+    return in_written_order(sp.Or, [relation for _, relation in parts])
+
+
+def _plain_set(found: sp.Basic) -> bool:
+    """Whether `found` is a set of reals written with intervals and finitely many
+    points, which a relation can describe."""
+    if isinstance(found, sp.Union):
+        return all(_plain_set(part) for part in found.args)
+    return isinstance(found, sp.Interval | sp.FiniteSet) or found in (
+        sp.S.EmptySet,
+        sp.S.Reals,
+    )
+
+
+def _undone(
+    expression: sp.Expr, variable: sp.Symbol, branch: Branch
+) -> list[Relational] | None:
+    """The conditions under which `expression`, which holds `variable` once, is real
+    where solving over the reals takes it to be (see `_solved_alone`), or None if it
+    can't be undone.
+
+    Each step from the outside in is a sum or product with a real number, a numeric
+    power, ABS or LN. A logarithm or fractional power of a negative number has no real
+    value, nor do the sums, products and logarithms of that value, so the relation
+    fails there whatever sympy reads into it; a power or ABS of a value that may not be
+    real might be real again (`ABS(LN(-1))` is pi), so the operand of each must be real
+    wherever it is defined.
+
+    A fractional power under Principal (and one with an even denominator under Real)
+    is real only where its base is not negative: that is a condition, since sympy
+    solves `x^(1/3) < 2` as `x < 8` and `x^(1/3) = -2` as `x = -8`, though the
+    principal `(-1)^(1/3)` is `1/2 + SQRT(3)*#i/2`. Under Real an odd root of a
+    negative number is real, so it is no condition (see `_solved_set`). Under Any a
+    fractional power is not undone.
+    """
+    # SymPy issue, still in 1.15.0rc3: for a real `x`, `solveset(x**(1/3) < 2, x,
+    # Reals)` is `Interval.open(-oo, 8)`, reading the power as the real cube root,
+    # while `(-1)**(1/3)` evaluates to the principal root `1/2 + sqrt(3)*I/2`. The
+    # condition on the base keeps the principal reading.
+    conditions: list[Relational] = []
+    node = expression
+    while node != variable:
+        if isinstance(node, sp.Add | sp.Mul):
+            inner = [arg for arg in node.args if arg.has(variable)]
+            constants = [arg for arg in node.args if not arg.has(variable)]
+            if len(inner) != 1 or not all(_real_number(arg) for arg in constants):
+                return None
+            node = inner[0]
+        elif isinstance(node, sp.Pow):
+            base, exponent = node.args
+            if not exponent.is_Rational or not _real_valued(base, variable):
+                return None
+            if not exponent.is_Integer:
+                if branch is Branch.ANY:
+                    return None
+                if branch is not Branch.REAL or exponent.q % 2 == 0:
+                    conditions.append(base >= 0 if exponent > 0 else base > 0)
+            node = base
+        elif isinstance(node, sp.Abs):
+            if not _real_valued(node.args[0], variable):
+                return None
+            node = node.args[0]
+        elif isinstance(node, sp.log) and len(node.args) == 1:
+            node = node.args[0]
+        else:
+            return None
+    return conditions
+
+
+def _real_number(value: sp.Basic) -> bool:
+    """Whether `value` is a finite real number."""
+    return (
+        isinstance(value, sp.Expr)
+        and not value.free_symbols
+        and value.is_extended_real is True
+        and value.is_finite is True
+    )
+
+
+def _real_valued(expression: sp.Basic, variable: sp.Symbol) -> bool:
+    """Whether `expression` is real wherever it is defined, for a real `variable`: made
+    of it and real numbers by sums, products, integer powers and ABS."""
+    if expression == variable or _real_number(expression):
+        return True
+    if isinstance(expression, sp.Pow):
+        base, exponent = expression.args
+        return exponent.is_Integer and _real_valued(base, variable)
+    if isinstance(expression, sp.Add | sp.Mul | sp.Abs):
+        return all(_real_valued(arg, variable) for arg in expression.args)
+    return False
 
 
 def _against_zero(relation: Relational) -> Relational:
@@ -1023,6 +1464,55 @@ def _boolean(expression: Boolean, context: Context, decide: bool) -> sp.Basic:
         )
     except Exception:
         return expression
+
+
+def _fixed_decided(expression: sp.Basic, context: Context, decide: bool) -> sp.Basic:
+    """A conjunction with each member decided that the values its equations fix decide.
+
+    A conjunct `x = c`, `c` a number, fixes `x`, and the conjunction holds only where
+    the other members hold at `c`: `LN(x) = 1 AND SIN(x) = 0` is `x = #e AND SIN(#e) =
+    0`, which is false. A member that holds at `c` drops out; one that stays undecided
+    is kept at `c`, as in Derive 6.10 (observed 2026-12-06): `x = 2 AND y > x` is `x =
+    2 AND y > 2`.
+    """
+    if not decide or not isinstance(expression, sp.And):
+        return expression
+    fixed: dict[sp.Basic, sp.Basic] = {}
+    fixing = set()
+    for member in expression.args:
+        if (
+            isinstance(member, sp.Equality)
+            and isinstance(member.lhs, sp.Symbol)
+            and not isinstance(member.lhs, StringLiteral)
+            and member.lhs not in fixed
+            and isinstance(member.rhs, sp.Expr)
+            and not member.rhs.free_symbols
+            and not member.rhs.has(sp.nan)
+        ):
+            fixed[member.lhs] = member.rhs
+            fixing.add(member)
+    if not fixed:
+        return expression
+    kept = []
+    for member in expression.args:
+        if member in fixing or not member.free_symbols & fixed.keys():
+            kept.append(member)
+            continue
+        try:
+            found = _transform(member.xreplace(fixed), context, decide)
+        except Exception:
+            found = None
+        if found is sp.false:
+            return sp.false
+        if found is None:
+            kept.append(member)
+        elif found is not sp.true:
+            kept.append(found)
+    if kept == list(expression.args):
+        return expression
+    if len(kept) == 1:
+        return kept[0]
+    return in_written_order(sp.And, kept)
 
 
 def _standing(expression: Boolean, written: Boolean) -> bool:
@@ -1838,6 +2328,16 @@ def _decide_simplified(test: sp.Basic, context: Context) -> bool | None:
             return None
     elif _vectors_ordered(test):
         return _elementwise_ordering(test, context)
+    elif isinstance(test, sp.And | sp.Or) and any(
+        _vectors_ordered(operand) for operand in test.args
+    ):
+        # A chain of orderings between vectors is decided link by link, as one ordering
+        # is: `IF(A <= B <= C, 1, 2, 3)`.
+        verdicts = {_decide_simplified(operand, context) for operand in test.args}
+        deciding = isinstance(test, sp.Or)
+        if deciding in verdicts:
+            return deciding
+        return None if None in verdicts else not deciding
     if (
         _against_a_relation(test)
         or _ordering_a_lone_variable(test, context)
@@ -4069,8 +4569,15 @@ def _commanded(
 
     The operand is simplified at exact precision, as the command itself would do;
     rounding comes only at the end. An equation in it is not decided, so that it is
-    left to solve. The result is wrapped in `Commanded` so later steps don't rewrite
-    it, while an enclosing call like `RHS(SOLVE(x^2 = 4, x))` sees its value.
+    left to solve, or factored or expanded as it is. The result is wrapped in
+    `Commanded` so later steps don't rewrite it, while an enclosing call like
+    `RHS(SOLVE(x^2 = 4, x))` sees its value.
+
+    Derive 6.10 gives `3*(x = -1 OR x = 1)` for `3*FACTOR(x^2 - 1 = 0)` (observed
+    2026-12-06): it solves the equation it is given, as one below the top level, before
+    factoring, so nothing is left to factor and the 3 multiplies a truth value.
+    Rederive factors the equation it is asked to factor, giving `(x + 1)*(x - 1) = 0`,
+    which holds for the same values of `x`.
 
     `divisors` are what the `SOLVE` equation divides by as written, which the simplified
     operand may no longer show.

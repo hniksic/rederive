@@ -929,8 +929,7 @@ class Session:
 
         Returns False for a setting that changed nothing because Rederive doesn't have
         it or the value is not one of its choices, which a file's load report counts.
-        `DisplaySteps` and `SimplifyRelations` are recognized but have no effect, as
-        Rederive shows no steps and Simplify never solves a relation.
+        `DisplaySteps` is recognized but has no effect, as Rederive shows no steps.
         """
         if isinstance(declaration, SettingDeclaration):
             taken = self._set(declaration.setting, declaration.value)
@@ -3180,7 +3179,6 @@ _SAVED_SETTINGS = (
 _STATE_VARIABLES = (
     *_SAVED_SETTINGS,
     "DisplaySteps",
-    "SimplifyRelations",
     "ArrowKeyMode",
 )
 

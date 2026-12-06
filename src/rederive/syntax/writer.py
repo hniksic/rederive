@@ -331,8 +331,12 @@ class _Writer:
                 return self.node(Kind.SETOP, start, (left, right), operator, surface)
             case Kind.REL:
                 first, second = node.children
-                if _is_subset(first):
-                    # `(x SUBSET y) = w`: a comparison of a subset test.
+                if _is_subset(first) or (
+                    first.kind is Kind.REL and first.start != node.start
+                ):
+                    # `(x SUBSET y) = w`: a comparison of a subset test. A relation in
+                    # parentheses (its span starting after the chain's) is an operand,
+                    # not a link: `(x > 1) = true` is no chain `x > 1 = true`.
                     left = self.fenced(first, whole=False)
                 else:
                     left = self.operand(first, RELATION)
