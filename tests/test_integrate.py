@@ -1794,7 +1794,7 @@ KINKED_ANTIDERIVATIVES = [
         "COS(5)*SIGN(x - 5)/2 - (SIGN(x - 5) + 1)*COS(x)/2",
     ),
     ("INT(ABS(x)*#e^(-x^2), x)", "(1 - #e^(-x^2))*SIGN(x)/2"),
-    ("INT(SIGN(x)/(x^2 + 1), x)", "SIGN(x)*ATAN(x)"),
+    ("INT(SIGN(x)/(x^2 + 1), x)", "ATAN(ABS(x))"),
     (
         "INT(SIGN(x)*SIGN(x - 2)*COS(x), x)",
         "((SIN(x) - SIN(2))*SIGN(x - 2) - SIN(2))*SIGN(x)",

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sympy as sp
 
-__all__ = ["folded_signs", "polar_logarithms"]
+__all__ = ["folded_signs", "odd_functions_of_signs", "polar_logarithms"]
 
 
 #: Indices of the `ABS(u)`, `SIGN(u)` and `u` exponents in a group. Since `ABS(u) =
@@ -123,6 +123,47 @@ def _shortest_spelling(
         for count in sorted({0, 1, absolute, total})
     ]
     return min(spellings, key=sp.count_ops)
+
+
+#: Functions odd on the real line, `f(-u) = -f(u)` for every real `u`, where
+#: `SIGN(u)*f(u)` is `f(ABS(u))`.
+_ODD = (sp.sin, sp.tan, sp.sinh, sp.tanh, sp.atan, sp.asin, sp.asinh)
+
+
+def odd_functions_of_signs(expression: sp.Basic) -> sp.Basic:
+    """`expression` with each product of `SIGN(u)` and an odd function of the real `u`
+    written as the function of `ABS(u)`: `ATAN(x)*SIGN(x)` is `ATAN(ABS(x))`, as Derive
+    6.10 gives it.
+
+    For a positive `u` both are `f(u)`, for a negative one both are `-f(-u)`, and at
+    zero both are 0. A `u` not known to be real is left alone: `SIGN(z)` is `z/ABS(z)`.
+    """
+    if not expression.has(sp.sign):
+        return expression
+
+    def joined(product: sp.Mul) -> sp.Basic:
+        factors = list(product.args)
+        for index, factor in enumerate(factors):
+            if not isinstance(factor, sp.sign):
+                continue
+            argument = factor.args[0]
+            partner = next(
+                (
+                    place
+                    for place, other in enumerate(factors)
+                    if isinstance(other, _ODD) and other.args == (argument,)
+                ),
+                None,
+            )
+            if partner is None or not argument.is_extended_real:
+                continue
+            factors[partner] = factors[partner].func(sp.Abs(argument))
+            factors[index] = sp.S.One
+        return sp.Mul(*factors)
+
+    return expression.replace(
+        lambda e: e.is_Mul and any(isinstance(f, sp.sign) for f in e.args), joined
+    )
 
 
 def polar_logarithms(expression: sp.Basic) -> sp.Basic:

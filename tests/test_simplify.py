@@ -3190,6 +3190,12 @@ DERIVE_FORMS = [
     # In a product, the reverse.
     ("FLOOR(x)*COS(x)", "COS(x)*FLOOR(x)", None),
     ("ACOS(x)*SIN(x)", "SIN(x)*ACOS(x)", None),
+    # An odd function times the sign of its real argument is the function of the
+    # argument's absolute value.
+    ("ATAN(x)*SIGN(x)", "ATAN(ABS(x))", None),
+    ("2*SIGN(x - 1)*SIN(x - 1)", "2*SIN(ABS(x - 1))", None),
+    ("SIGN(x)*COS(x)", "SIGN(x)*COS(x)", None),
+    ("SIGN(x)*ATAN(x)^2", "SIGN(x)*ATAN(x)^2", None),
     # A logarithm of a positive argument is merged into another, of the highest degree.
     (
         "LN(x + 1) + LN(x^3 + 1) + LN(x^2 + 1)",

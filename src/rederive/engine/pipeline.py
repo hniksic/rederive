@@ -108,7 +108,7 @@ from rederive.engine import budget
 from rederive.engine.budget import within
 from rederive.engine.rewriting import Rewrite, attempt, forced, larger_than, pays
 from rederive.engine.sets import SetOf, equal_sets, is_elided, is_set
-from rederive.engine.signs import folded_signs, polar_logarithms
+from rederive.engine.signs import folded_signs, odd_functions_of_signs, polar_logarithms
 from rederive.engine.solution_forms import nsolve_head, solutions_head, solve_head
 from rederive.engine.solving import minting, oriented, periodic, solutions
 from rederive.engine.to_sympy import (
@@ -9690,6 +9690,8 @@ _IDENTITIES = (
           "ABS(u)*SIGN(u) is u and u/ABS(u) is SIGN(u), for a real u"),
     _Rule("signs of reciprocals", _signs_of_reciprocals, forced,
           "SIGN(1/u) is SIGN(u), and SIGN(1/ABS(u)) is 1 wherever it is defined"),
+    _Rule("odd functions of signs", odd_functions_of_signs, forced,
+          "ATAN(x)*SIGN(x) is ATAN(ABS(x)) for a real x: the function is odd"),
     _Rule("paired signs", _paired_signs, forced,
           "ABS(x*ATAN(x)) is x*ATAN(x): factors whose signs cancel need no bars"),
     _Rule("conjugate pairs", _conjugate_pairs, forced,
