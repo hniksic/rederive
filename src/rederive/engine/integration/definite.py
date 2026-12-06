@@ -461,20 +461,45 @@ def ends(
     """The antiderivative's limits at the upper and then the lower end, approached from
     inside, or None if either can't be computed.
 
+    Inside is the side of the other end. Where the antiderivative is undefined beyond an
+    end, the limit from outside can be finite and wrong: the antiderivative of
+    `x*SQRT(1 + x)/SQRT(1 - x)` tends to `-pi/2` at `-1` from above, but to `pi/2` from
+    below, where its square root is imaginary. Ends whose order isn't known are taken as
+    increasing.
+
     Sympy leaves the limit of `ATAN((COS(a) + x)/ABS(SIN(a)))` at infinity unevaluated,
     not knowing `ABS(SIN(a))` is nonzero, so `_positively` retries with it assumed
     positive. If given, `near(end)` supplies the form to take the limit of at each end.
     """
+    sides = ("+", "-") if _orientation(low, high) == -1 else ("-", "+")
     ends = []
-    for point, side in ((high, "-"), (low, "+")):
+    for point, side in zip((high, low), sides):
         written = antiderivative if near is None else near(point)
-        end = attempt(written, lambda a: sp.limit(a, variable, point, side))
+        end = attempt(written, lambda a: _limit(a, variable, point, side))
         if end is not None and end.has(sp.Limit):
             end = _positively(written, variable, point, side) or end
         if end is None:
             return None
         ends.append(end)
     return ends
+
+
+# SymPy issue, still in 1.15.0rc3: `limit(Ei(-x) - log(-x), x, 0, "-")` is `EulerGamma +
+# 2*I*pi`, though `limit(Ei(-x) - log(x), x, 0, "+")`, the same limit with `x` negated,
+# is the correct `EulerGamma`.
+def _limit(
+    expression: sp.Basic, variable: sp.Basic, point: sp.Basic, side: str
+) -> sp.Basic:
+    """The limit of `expression` as `variable` approaches `point` from `side`.
+
+    At a finite point a limit from below is taken as one from above, of the expression
+    with `variable` reflected about the point: sympy gets some limits from below wrong
+    (see above).
+    """
+    if side == "+" or point.is_infinite or point.has(sp.oo, -sp.oo, sp.zoo):
+        return sp.limit(expression, variable, point, side)
+    distance = sp.Dummy("d", positive=True)
+    return sp.limit(expression.subs(variable, point - distance), distance, 0, "+")
 
 
 def _positively(
@@ -502,7 +527,7 @@ def _positively(
     written = attempt(antiderivative, lambda a: a.subs(stand_ins))
     if written is None or not written.has(variable):
         return None
-    end = attempt(written, lambda a: sp.limit(a, variable, point, side))
+    end = attempt(written, lambda a: _limit(a, variable, point, side))
     if end is None or end.has(sp.Limit):
         return None
     for stand_in in stand_ins.values():

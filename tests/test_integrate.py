@@ -1688,6 +1688,23 @@ def test_an_antiderivative_is_proved_continuous_on_an_interval(
     assert unbroken(expression, _T, sp.S(low), sp.S(high)) is proved
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("INT(x*SQRT((s + x)/s)/SQRT((s - x)/s), x, 0, -s)", "(1 - pi/4)*s^2"),
+        ("INT(x*SQRT((s + x)/s)/SQRT((s - x)/s), x, -s, 0)", "(pi/4 - 1)*s^2"),
+        ("INT(x*SQRT(1 + x)/SQRT(1 - x), x, 0, -1)", "1 - pi/4"),
+        ("INT(x*SQRT(1 - x)/SQRT(1 + x), x, 1, -1)", "pi/2"),
+        ("INT(x^2*SQRT(1 - x)/SQRT(1 + x), x, 1/2, -1)", "-SQRT(3)/4 - pi/3"),
+    ],
+)
+def test_limits_in_decreasing_order_are_approached_from_inside(text, expected):
+    """With the upper limit below the lower, each end is approached from the side of the
+    other. From outside, where the square roots are imaginary, the antiderivative of
+    `x*SQRT(1 + x)/SQRT(1 - x)` tends to `pi/2` at `-1`, not to `-pi/2`."""
+    assert simp(text, declared("s :epsilon Real (0, inf)")) == expected
+
+
 STEP_INTEGRALS = [
     # Split at the jumps, integrating each piece with the step held constant.
     ("INT(FLOOR(x), x, 0, 3)", "3"),
