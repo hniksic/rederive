@@ -139,6 +139,7 @@ from rederive.engine.to_sympy import (
     in_written_order,
     is_statement,
     floors_as_residues,
+    hurwitz_zeta,
     is_simple,
     simple_constants,
     residues_as_floors,
@@ -3164,6 +3165,9 @@ def _summation(head: sp.Sum) -> sp.Basic:
         rational = _rational_series(head)
         if rational is not None:
             return rational
+        zeta = _hurwitz_zeta_series(head)
+        if zeta is not None:
+            return zeta
     value = attempt(head, lambda s: s.doit(deep=False))
     if value is None:
         return _undecided(head)
@@ -3172,6 +3176,16 @@ def _summation(head: sp.Sum) -> sp.Basic:
     if isinstance(value, sp.Sum):
         value = _reflected(head) or _reindexed(head) or _geometric_series(head) or value
     value = _exponential_integral_series(head, value)
+    value = _hurwitz_zeta_poles(value)
+    # Hurwitz's zeta in the form `ZETA` gives it when written, so the result is a fixed
+    # point: `ZETA(3/2, 1/2)` is `(2*SQRT(2) - 1)*ZETA(3/2)`.
+    value = attempt(
+        value,
+        lambda v: v.replace(
+            lambda e: isinstance(e, sp.zeta) and len(e.args) == 2,
+            lambda e: hurwitz_zeta(*e.args),
+        ),
+    ) or value
     value = _over_the_counts(head, value)
     value = _standing_where_not_summed(head, value)
     if isinstance(value, Vector):
@@ -3300,6 +3314,87 @@ def _reindexed(head: sp.Sum) -> sp.Basic | None:
     if value is None or value.has(sp.Sum):
         return None
     return value
+
+
+def _hurwitz_zeta_poles(value: sp.Basic) -> sp.Basic:
+    """`value`, sympy's closed form of a sum, without the condition that a Hurwitz zeta
+    function's parameter isn't a nonpositive integer.
+
+    Sympy sums `SUM((k + q)^(-z), k, 0, inf)` to `zeta(z, q)` where `RE(z) > 1` and `-q`
+    is not in `Naturals0`. Where `-q` is, while `RE(z) > 1`, one term of the sum is a
+    power of zero to an exponent with positive real part, so the sum is undefined, and
+    so is `ZETA(z, q)` (`?`): the condition adds nothing. Derive has no way to write it,
+    and kept, it would leave the case split undecided where `z > 1` is known.
+    """
+    if not isinstance(value, sp.Piecewise):
+        return value
+
+    def pole(test: sp.Basic, others: tuple, case: sp.Basic) -> bool:
+        if not (isinstance(test, sp.Not) and isinstance(test.args[0], sp.Contains)):
+            return False
+        element, where = test.args[0].args
+        if where != sp.S.Naturals0:
+            return False
+        for call in case.atoms(sp.zeta):
+            if len(call.args) == 2 and call.args[1] == -element:
+                convergent = sp.re(call.args[0]) > 1
+                if convergent is sp.true or convergent in others:
+                    return True
+        return False
+
+    cases = []
+    for case, condition in value.args:
+        if case.has(sp.zeta):
+            tests = sp.And.make_args(condition)
+            condition = sp.And(*(t for t in tests if not pole(t, tests, case)))
+        cases.append((case, condition))
+    return sp.Piecewise(*cases)
+
+
+#: The most terms split off the front of a Hurwitz zeta series to reach the ones whose
+#: bases share the sign of the index's coefficient.
+_ZETA_TERMS_SPLIT = 100
+
+
+# SymPy issue, still in 1.15.0rc3: `Sum((1/2 - k)**(-3/2), (k, 0, oo))` is
+# `I*zeta(3/2, -1/2)`, whose real part has the wrong sign. `Sum.eval_zeta_function`
+# takes `w**(-z)` out of `(w*k + y)**(-z)` whatever `w` is, which holds for principal
+# powers only where `w` is positive, `k + y/w` is positive or `z` is an integer.
+def _hurwitz_zeta_series(head: sp.Sum) -> sp.Basic | None:
+    """The infinite sum of powers `(w*k + y)^(-z)` that sympy sums wrongly, summed
+    right where it can be, standing otherwise. None where sympy's rule holds or doesn't
+    apply.
+
+    Sympy writes the sum from `k = a` as `w^(-z)*ZETA(z, q)` with `q = a + y/w`, taking
+    `w^(-z)` out of each term. With principal powers that holds for every term where
+    `w` is positive, `z` is an integer or each `k + y/w` is positive. Otherwise the
+    bases of the terms with `k + y/w` negative are on another branch:
+    `SUM(1/(1/2 - k)^(3/2), k, 0, inf)` is `2*SQRT(2) + #i*ZETA(3/2, 1/2)`, the first
+    term real, not `#i*ZETA(3/2, -1/2)`. Where `q` is a negative rational that isn't an
+    integer, those terms are the first `CEILING(-q)`, which are added up on their own
+    and the rest summed from there. Where they can't be told apart the sum stands.
+    """
+    index, low, high = head.limits[0]
+    if high is not sp.oo:
+        return None
+    w, y, z = (sp.Wild(name, exclude=[index]) for name in "wyz")
+    found = head.function.match((w * index + y) ** (-z))
+    if not found:
+        return None
+    w, y, z = found[w], found[y], found[z]
+    q = low + y / w
+    if z.is_integer or w.is_positive or q.is_positive:
+        return None
+    if q.is_Integer:
+        # A term's base is zero, which sympy's condition leaves to the sum.
+        return None
+    if len(head.limits) != 1 or not q.is_Rational:
+        return head
+    count = sp.ceiling(-q)
+    if count > _ZETA_TERMS_SPLIT:
+        return head
+    first = sp.Add(*(head.function.subs(index, low + j) for j in range(count)))
+    return first + _summation(sp.Sum(head.function, (index, low + count, high)))
 
 
 # SymPy issue, still in 1.15.0rc3: `Sum(x**k/(k*factorial(k)), (k, 1, oo))` is `Ei(x) -

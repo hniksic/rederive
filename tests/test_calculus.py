@@ -322,6 +322,21 @@ def test_the_exponential_integrals_series_is_summed_for_every_value(
     assert simp(text, declared(context) if context else None) == expected
 
 
+def test_a_declared_exponent_decides_where_hurwitzs_zeta_is_the_sum():
+    context = declared("z :epsilon Real (1, inf)")
+    assert simp("SUM(1/(q + k)^z, k, 0, inf)", context) == "ZETA(z, q)"
+    # With the index's coefficient negative, the terms before `k = q` are on another
+    # branch of the power.
+    assert simp("SUM(1/(q - k)^z, k, 0, inf)", context) == (
+        "SUM((q - k)^(-z), k, 0, inf)"
+    )
+
+
+def test_a_positive_coefficient_of_the_index_comes_out_of_hurwitzs_zeta():
+    context = declared("a :epsilon Real (0, inf)")
+    assert simp("SUM(1/(a*k + 1)^(3/2), k, 0, inf)", context) == "ZETA(3/2, 1/a)/a^(3/2)"
+
+
 def test_a_binomial_with_a_top_one_below_the_bottom_is_not_zero():
     """`COMB(n - 1, n)` is 0 for most `n` but 1 at `n = 0`, so it stays."""
     assert simp("COMB(n - 1, n)") == "COMB(n - 1, n)"
@@ -384,6 +399,32 @@ INFINITE_SUMS = [
     ),
     # Zeta where the series converges, the sum where it may not.
     ("SUM(1/k^p, k, 1, inf)", "IF(p > 1, ZETA(p), SUM(k^(-p), k, 1, inf))"),
+    # Hurwitz's zeta; where `q` is a nonpositive integer, both it and the sum are
+    # undefined.
+    (
+        "SUM(1/(q + k)^z, k, 0, inf)",
+        "IF(z > 1, ZETA(z, q), SUM((k + q)^(-z), k, 0, inf))",
+    ),
+    ("SUM(1/(q + k)^(3/2), k, 0, inf)", "ZETA(3/2, q)"),
+    ("SUM(1/k^2, k, 1, inf)", "pi^2/6"),
+    # Where the index's coefficient is negative, a power with an exponent that isn't an
+    # integer is on another branch for the terms with a positive base: the first term of
+    # `SUM(1/(1/2 - k)^(3/2), k, 0, inf)` is `2*SQRT(2)`, the rest `#i*(k - 1/2)^(-3/2)`.
+    ("SUM(1/(1/2 - k)^(3/2), k, 0, inf)", "2*SQRT(2) + #i*(2*SQRT(2) - 1)*ZETA(3/2)"),
+    (
+        "SUM(1/(5/2 - k)^(3/2), k, 0, inf)",
+        "2*SQRT(2) + 2*SQRT(6)/9 + 2*SQRT(10)/25 + #i*(2*SQRT(2) - 1)*ZETA(3/2)",
+    ),
+    ("SUM(1/(1/2 - k)^(3/2), k, 2, inf)", "#i*ZETA(3/2, 3/2)"),
+    # Every base negative, each power is `#i` times that of its negation.
+    ("SUM(1/(-k - 1/2)^(3/2), k, 0, inf)", "#i*(2*SQRT(2) - 1)*ZETA(3/2)"),
+    # Where the terms with a positive base aren't known, the sum stands.
+    ("SUM(1/(q - k)^(3/2), k, 0, inf)", "SUM(1/(q - k)^(3/2), k, 0, inf)"),
+    ("SUM(1/(a*k + 1)^(3/2), k, 0, inf)", "SUM(1/(a*k + 1)^(3/2), k, 0, inf)"),
+    # Every `k + 1` is positive, so `a^(3/2)` comes out whatever the sign of `a`.
+    ("SUM(1/(a*k + a)^(3/2), k, 0, inf)", "ZETA(3/2)/a^(3/2)"),
+    # An integer power of a product is the product of the powers.
+    ("SUM(1/(1 - 2*k)^2, k, 1, inf)", "pi^2/8"),
     # A rational function with simple rational poles, by the digamma function; a pole
     # among the terms leaves the sum undefined.
     ("SUM(1/((3*k + 1)*(3*k + 2)*(3*k + 3)), k, 0, inf)", "SQRT(3)*pi/12 - LN(3)/4"),

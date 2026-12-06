@@ -3575,7 +3575,7 @@ _INVERSE_TRIGONOMETRIC = {
     "ACSC": sp.acsc,
 }
 
-def _zeta(power: sp.Basic, shift: sp.Basic = sp.S.One) -> sp.Basic:
+def hurwitz_zeta(power: sp.Basic, shift: sp.Basic = sp.S.One) -> sp.Basic:
     """`ZETA(s)`, Riemann's zeta function, and `ZETA(s, z)`, Hurwitz's: the sum of
     `1/(k + z)^s` for k from 0.
 
@@ -3627,7 +3627,7 @@ _DIRECT: dict[str, Callable[..., sp.Basic]] = {
     "IM": sp.im,
     "CONJ": _conjugate,
     "ERFC": sp.erfc,
-    "ZETA": lambda *args: _zeta(*args),
+    "ZETA": lambda *args: hurwitz_zeta(*args),
     "SINH": sp.sinh,
     "COSH": sp.cosh,
     "TANH": sp.tanh,
