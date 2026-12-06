@@ -152,8 +152,8 @@ def test_derive_5_codes_in_an_expression_are_read(session, file):
 
 
 def test_derive_5_greek_letters_in_the_state_are_the_names_derive_6_saves(session, file):
-    """0xDE 0xBF 0xAD are sigma, lambda and epsilon, as aligning the definitions that
-    version 5 and 6 worksheets both save shows; 0xDF is beta, not a sharp s."""
+    """0xDE 0xBF 0xAD are sigma, lambda and epsilon, as Derive 6.10 reads them; 0xDF
+    is beta, not a sharp s."""
     Sheet(OLD, state=[b"\xde(\xbf, \xad):=\xad + \xbf", b"\xdf:=2 + \x8b2"]).write(file)
     assert not session.load(file)
     assert session.functions["σ"].names == ("λ", "ε")
@@ -161,9 +161,8 @@ def test_derive_5_greek_letters_in_the_state_are_the_names_derive_6_saves(sessio
 
 
 async def test_derive_5_not_sign_and_greek_letters_in_the_state(session, file):
-    """0xAC is the NOT sign, as in ISO 8859-1 (`IF(¬ DIM(a) = n ∨ ¬ DIM(b) = n, ...)`);
-    0xBA, 0xB4 and 0xA5 are rho, kappa and capital phi, the letters the expressions of
-    the same worksheets spell as `rho`, `kappa` and `PHI`."""
+    """0xAC is the NOT sign, as in code page 1252, and 0xBA, 0xB4 and 0xA5 are rho,
+    kappa and capital phi, as Derive 6.10 reads them."""
     state = [
         b"t(a, n):=IF(\xac DIM(a) = n \x90 \xac n > 0, 1, 2)",
         b"\xba(\xb4):=\xb4 + 1",
@@ -173,6 +172,16 @@ async def test_derive_5_not_sign_and_greek_letters_in_the_state(session, file):
     assert session.functions["ρ"].names == ("κ",)
     assert (await session.simplify("[t([1], 1), t([1], 2), ρ(1)]")).text == "[2, 1, 2]"
     assert list(session.assignments) == ["φ"]
+
+
+def test_derive_5_codes_are_read_as_derive_6_reads_them(session, file):
+    """Derive 6.10, opening a version 5 worksheet, reads 0xAF 0xB3 0xB8 as eta, iota
+    and xi, 0x8D as the intersection sign and 0x8A as code page 1252's S with caron."""
+    sheet = Sheet(OLD, state=[b"\xaf(\xb3, \xb8):=\xb3 \x8d \xb8"])
+    sheet.expression(b'"\x8a"').write(file)
+    assert not session.load(file)
+    assert session.functions["η"].names == ("ι", "ξ")
+    assert texts(session) == ['"Š"']
 
 
 def test_derive_5_sharp_s_in_a_word_or_string_is_a_sharp_s(session, file):
@@ -237,14 +246,14 @@ async def test_what_the_saved_session_no_longer_had_is_forgotten(session, file):
 
 async def test_nothing_is_forgotten_when_the_state_cannot_all_be_read(session, file):
     """An unreadable state line might have defined the name, so it is kept."""
-    sheet = Sheet(OLD, state=[b"\x81:=1", b"g(x):=x+1"]).expression("a:=7")
+    sheet = Sheet(state=[b"\x81:=1", b"g(x):=x+1"]).expression("a:=7")
     sheet.write(file)
     session.load(file)
     assert (await session.simplify("a+g(1)")).text == "9"
 
 
-async def test_a_state_line_with_an_unknown_derive_5_code_is_left_out(session, file):
-    Sheet(OLD, state=[b"\x81:=1", b"SQ(u):=u\x93 2"]).write(file)
+async def test_a_state_line_with_a_byte_code_page_1252_lacks_is_left_out(session, file):
+    Sheet(state=[b"\x81:=1", b"SQ(u):=u<=2"]).write(file)
     session.load(file)
     assert list(session.assignments) == []
     assert (await session.simplify("SQ(1)")).text == "true"
@@ -302,7 +311,7 @@ async def test_a_state_line_that_does_not_parse_is_reported_by_its_name(session,
 
 
 def test_an_undecodable_state_line_is_counted_without_a_name(session, file):
-    Sheet(OLD, state=[b"\x81:=1", b"g(x):=x+"]).write(file)
+    Sheet(state=[b"\x81:=1", b"g(x):=x+"]).write(file)
     assert str(session.load(file)) == "2 definitions not restored (g)"
 
 

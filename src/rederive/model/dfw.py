@@ -41,7 +41,7 @@ end exactly with a well-formed trailer, and either refuses the whole file.
 
 Text is decoded here, so callers see Unicode. Version 6 writes Windows code page 1252,
 and characters beyond it as `\\x7fXXXX` escapes, as in its math files. Version 5 writes
-its own font's codes, of which only some are known; see `DERIVE_CHARACTERS`.
+its own font's codes; see `DERIVE_CHARACTERS`.
 """
 
 from __future__ import annotations
@@ -64,65 +64,88 @@ _BANNER = re.compile(
 #: The longest banner looked for; real ones are well under this.
 _BANNER_LENGTH = 200
 
-#: Version 5's codes for characters outside ASCII, as far as they are known. They are
-#: neither code page 437 nor ISO 8859-1: they were found by aligning the same definitions
-#: as version 5 and version 6 worksheets save them, or a state line with the typed
-#: expressions of the same worksheet that spell its letter by name (`rho`, `kappa`,
-#: `PHI`); the NOT sign is ISO 8859-1's (`IF(¬ DIM(a) = n ∨ ¬ DIM(b) = n, ...)`). Where
-#: version 6 writes a constant or function in the Private Use Area (the constants e, i
-#: and pi, GAMMA, ZETA), so does this table. The German letters are as in ISO 8859-1.
-#: `NAME_TO_CODES` and `CODES_TO_NAME` use these codes too, as Derive's own programs test
-#: them; the bracket pieces at 0x80, 0x82 and 0x84 are what Derive 6's CODES_TO_NAME
-#: gives for those codes.
+#: Version 5's codes for characters beyond ASCII, the characters of Derive's own font:
+#: what Derive 6.10 makes of each code from 0x80 to 0xFF when it opens a version 5
+#: worksheet and saves it again, in its definitions and its expressions alike. The codes
+#: listed differ from Windows code page 1252; every other code is that code page's
+#: character. Where version 6 writes a constant or function in the Private Use Area (the
+#: constants e, i and pi, GAMMA, ZETA), so does this table. `NAME_TO_CODES` and
+#: `CODES_TO_NAME` use these codes too, as Derive's own programs test them.
 DERIVE_CHARACTERS = {
     0x80: "⎛",
+    0x81: "⎝",
     0x82: "⎞",
+    0x83: "⎠",
     0x84: "⎡",
+    0x85: "⎣",
+    0x86: "⎤",
+    0x87: "⎦",
+    0x88: "⌠",
+    0x89: "⌡",
     0x8B: "√",
+    0x8D: "∩",
     0x8E: "∪",
     0x8F: "∧",
     0x90: "∨",
+    0x91: "⊆",
     0x92: "≥",
     0x93: "≤",
     0x94: "≠",
     0x95: "⋅",
     0x96: "∞",
+    0x97: "⎯",
+    0x98: "→",
     0x99: "↓",
     0x9B: "\ue7c4",
     0x9D: "Δ",
     0x9E: "Θ",
+    0xA1: "Λ",
+    0xA2: "Ξ",
     0xA3: "∏",
     0xA4: "∑",
     0xA5: "Φ",
+    0xA6: "⎮",
+    0xA7: "Ψ",
     0xA8: "Ω",
     0xA9: "α",
     0xAA: "γ",
     0xAB: "δ",
-    0xAC: "¬",
     0xAD: "ε",
     0xAE: "\ue7c5",
-    0xB0: "°",
-    0xB1: "±",
+    0xAF: "η",
     0xB2: "θ",
+    0xB3: "ι",
     0xB4: "κ",
     0xB5: "μ",
-    0xB7: "·",
+    0xB8: "ξ",
     0xB9: "\ue7c2",
     0xBA: "ρ",
     0xBC: "τ",
+    0xBD: "υ",
     0xBE: "φ",
     0xBF: "λ",
+    0xD0: "Υ",
+    0xD7: "ψ",
     0xDE: "σ",
     0xDF: "β",
     0xEA: "\ue7c0",
     0xEE: "\ue7c1",
     0xF7: "ω",
     0xFE: "ν",
-} | {code: chr(code) for code in b"\xc4\xd6\xdc\xe4\xf6\xfc"}
+}
+DERIVE_CHARACTERS |= {
+    code: bytes([code]).decode("cp1252")
+    for code in range(0x80, 0x100)
+    if code not in DERIVE_CHARACTERS
+}
 
-#: The letters of ISO 8859-1 that version 5 writes as they are, and ASCII's.
+#: The codes of the letters version 5 writes as code page 1252 does: ASCII's and the
+#: Latin letters beyond it.
 _LATIN_LETTERS = frozenset(
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\xc4\xd6\xdc\xe4\xf6\xfc"
+    code
+    for code in range(0x100)
+    if (character := bytes([code]).decode("cp1252", "replace")).isalpha()
+    and DERIVE_CHARACTERS.get(code, character) == character
 )
 
 
@@ -131,7 +154,8 @@ def _version5_text(stored: bytes) -> str:
 
     The code 0xDF is beta in Derive's font and sharp s in ISO 8859-1, which a German
     user typing text gets: it is sharp s inside a string, and between two letters of a
-    word (`"größter Wert"`), and beta otherwise (`β0_`).
+    word (`"größter Wert"`), and beta otherwise (`β0_`). Derive 6.10 reads it as beta
+    everywhere, which turns that text into `"gröβter Wert"`.
     """
     characters = []
     quoted = False
@@ -229,7 +253,7 @@ class Worksheet:
     """What a worksheet holds that Rederive can use.
 
     `state` has a line of the state block wherever it was decoded with certainty and
-    None where it holds a version 5 code whose meaning is unknown. `objects` are the
+    None where it holds bytes that are no text of its version. `objects` are the
     expressions and texts in order, without the plots and embedded objects, of which
     `plots` and `embedded` count how many there were.
     """
@@ -365,12 +389,7 @@ class _Archive:
         return self.raw(length)
 
     def text(self, stored: bytes | str) -> str:
-        """A string in the file as Unicode, expanding the version 6 escapes.
-
-        A version 5 code whose meaning is unknown is taken as ISO 8859-1. In an
-        expression shown, that is at worst a wrong letter in sight of the user; for the
-        state block, see `state_line`.
-        """
+        """A string in the file as Unicode, expanding the version 6 escapes."""
         if isinstance(stored, str):
             return unescaped(stored)
         if self.modern:
@@ -381,7 +400,8 @@ class _Archive:
         """The next line of the state block, or None if it can't be decoded for certain.
 
         The state block defines names, and a name with a guessed character is a different
-        name, so a line with a code that isn't known is not read at all.
+        name, so a line with a byte that code page 1252 lacks, or a DEL that escapes no
+        character, is not read at all.
         """
         end = self.data.find(b"\r\n", self.at)
         if end < 0:
@@ -394,9 +414,7 @@ class _Archive:
             except UnicodeDecodeError:
                 return None
         else:
-            if any(code > 0x7F and code not in DERIVE_CHARACTERS for code in line):
-                return None
-            decoded = self.text(line)
+            decoded = _version5_text(line)
         decoded = unescaped(decoded)
         return None if "\x7f" in decoded else decoded
 

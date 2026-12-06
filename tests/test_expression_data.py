@@ -310,6 +310,8 @@ CODES = [
     # Derive's font has bracket pieces at 128, 130 and 132.
     ("CODES_TO_NAME([82, 128, 130, 132])", '"R⎛⎞⎡"'),
     ('NAME_TO_CODES("⎛⎞⎡")', "[128, 130, 132]"),
+    ("CODES_TO_NAME([175, 141, 138])", '"η∩Š"'),
+    ('NAME_TO_CODES("η∩Š")', "[175, 141, 127, 48, 49, 54, 48]"),
     ('NAME_TO_CODES("")', "[]"),
     ("CODES_TO_NAME([])", '""'),
     ("CODES_TO_NAME([45])", '"-"'),

@@ -106,7 +106,7 @@ class Sheet:
         self.taken += 1
         self.classes[name] = self.taken
         self.taken += 1
-        return b"\xff\xff\x01\x00" + struct.pack("<H", len(name)) + name.encode()
+        return b"\xff\xff\x00\x00" + struct.pack("<H", len(name)) + name.encode()
 
     def expression(
         self, text: str | bytes, annotation: str = "User", wide: bool = False

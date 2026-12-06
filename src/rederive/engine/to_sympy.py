@@ -5265,12 +5265,13 @@ _NO_CHARACTER = frozenset({0, 10, 13, 34})
 
 #: Derive's codes of the symbols of its own font, by character: `NAME_TO_CODES("≠")` is
 #: `[148]`, as Derive's statistics programs test it. Letters that Derive's font has at
-#: their ISO 8859-1 codes are left out: Derive 6 writes a letter beyond ASCII as DEL and
-#: its hexadecimal digits (see `_DEL`).
+#: their code page 1252 codes are left out: Derive 6 writes a letter beyond ASCII as DEL
+#: and its hexadecimal digits (see `_DEL`).
 _DERIVE_CODES = {
     character: code
     for code, character in DERIVE_CHARACTERS.items()
-    if not (code == ord(character) and character.isalpha())
+    if not character.isalpha()
+    or character != bytes([code]).decode("cp1252", "replace")
 }
 
 #: The code that introduces any other character beyond ASCII, as four hexadecimal
