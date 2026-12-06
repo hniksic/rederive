@@ -1245,10 +1245,21 @@ class TreePrinter(Printer):
 
         `SQRT(3) - 1`, not `-1 + SQRT(3)`, but `-x^2 + 2*x - 1` keeps its order, as in
         the original. A complex number like `-2 + 2*#i` isn't swapped. A vector that a
-        scalar is added to comes first, as in Derive: `[1, 2] + x`.
+        scalar is added to comes first, as in Derive: `[1, 2] + x`, and a set with fewer
+        elements before one with more: `{3} + {1, 2}`.
         """
         terms = term_order(super()._as_ordered_terms(expr, order), self.context.order)
         terms.sort(key=lambda term: type(term).__name__ != "Vector")
+        # Set literals take their places among the terms with the fewer elements first,
+        # as in Derive 6.10 (observed 2026-12-05 and 2026-12-06): `{1, 2} + {3}` is `{3}
+        # + {1, 2}` and `{1, 2, 3} + {4, 5}` is `{4, 5} + {1, 2, 3}`.
+        places = [i for i, term in enumerate(terms) if type(term).__name__ == "SetOf"]
+        for place, term in zip(
+            places,
+            sorted((terms[i] for i in places), key=lambda term: len(term.args)),
+            strict=True,
+        ):
+            terms[place] = term
         if len(terms) == 2 and self._minus_first(terms[0]):
             if not self._minus_first(terms[1]) and not terms[1].has(sp.I):
                 return [terms[1], terms[0]]
