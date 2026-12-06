@@ -25,6 +25,7 @@ from simplifying import declared, declaring, parse, simp
 
 from rederive.engine import rational
 from rederive.engine.computing import Context, simplify, to_sympy
+from rederive.engine.integration.definite import between_the_ends
 from rederive.engine.integration.indefinite import by_a_positive_substitution
 from rederive.engine.integration.proof import unbroken
 from rederive.model.expr import Kind
@@ -356,6 +357,17 @@ def test_a_logarithm_of_an_abs_or_a_special_function_is_integrated_by_parts(
     """The derivative of `LN(ABS(u))` is `u'/u`, and that of `CI(2*x)` is `COS(2*x)/x`,
     so the integral left by parts is elementary or in `SI`."""
     assert simp(text) == expected
+
+
+def test_an_arc_whose_derivative_has_a_sign_is_integrated_by_parts():
+    """The derivative of `ASIN(2*x/(x^2 + 1))` is `2*SIGN(1 - x^2)/(x^2 + 1)`, its
+    radicand being a square, so the integral left by parts is of a sign times a rational
+    function. The answer is continuous: its sign multiplies `LN((x^2 + 1)/2)`, which
+    vanishes where the sign jumps."""
+    assert simp("INT(ASIN(2*x/(x^2 + 1)), x)") == (
+        "SIGN(x - 1)*SIGN(x + 1)*LN(x^2 + 1) - LN(2)*SIGN(x - 1)*SIGN(x + 1)"
+        " + x*ASIN(2*x/(x^2 + 1))"
+    )
 
 
 def test_a_quotient_of_undefined_functions_integrates_to_logarithms():
@@ -1684,6 +1696,21 @@ def test_an_antiderivative_is_proved_continuous_on_an_interval(
     blows up, and a polylogarithm on its cut are not proved continuous. An argument
     whose sign is fixed for every parameter value is."""
     assert unbroken(expression, _T, sp.S(low), sp.S(high)) is proved
+
+
+def test_an_antiderivative_that_jumps_is_taken_between_its_jumps():
+    """`SIGN(x - 1)*SIGN(x + 1)*LN(x^2 + 1) + x*ASIN(2*x/(x^2 + 1))` is an antiderivative
+    of `ASIN(2*x/(x^2 + 1))` away from `x = 1` and `x = -1`, where it jumps by `2*LN(2)`.
+    From 0 to `SQRT(3)` it is taken up to 1 and on from 1, which gives the integral; the
+    endpoint difference alone would be `2*LN(2)` too small."""
+    arc = sp.asin(2 * _T / (_T**2 + 1))
+    jumping = _T * arc + sp.sign(_T - 1) * sp.sign(_T + 1) * sp.log(_T**2 + 1)
+    value = sp.sqrt(3) * sp.pi / 3
+    upward = between_the_ends(sp.Integral(arc, (_T, 0, sp.sqrt(3))), jumping)
+    assert sp.simplify(upward - value) == 0
+    downward = between_the_ends(sp.Integral(arc, (_T, sp.sqrt(3), 0)), jumping)
+    assert sp.simplify(downward + value) == 0
+    assert simp("INT(ASIN(2*x/(x^2 + 1)), x, 0, SQRT(3))") == "SQRT(3)*pi/3"
 
 
 @pytest.mark.parametrize(

@@ -199,6 +199,11 @@ SETTLES_LATER = {
     "TRUTH_TABLE(p, q, p AND q, p OR q, p XOR q, p IMP q, p IFF q)": (
         "as for the tables above"
     ),
+    "INT(ASIN(2*x/(x^2 + 1)), x)": (
+        "the antiderivative's LN(2) and LN(x^2 + 1), each beside the same SIGN factors, "
+        "are joined into LN(x^2/2 + 1/2) only on a second pass, as they are for "
+        "x*ASIN(2*x/(x^2 + 1)) - (LN(2) - LN(x^2 + 1))*SIGN(x - 1)*SIGN(x + 1) typed in"
+    ),
 }
 
 #: Further expected texts that don't simplify to themselves, mapped to the reason. These

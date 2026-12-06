@@ -836,20 +836,26 @@ def _of_a_power_times_its_derivative(head: sp.Basic) -> Candidate | None:
     return None
 
 
-def _between_the_ends_of_a_power(head: sp.Basic) -> Candidate | None:
+def _between_the_ends_by_a_rule(head: sp.Basic) -> Candidate | None:
     """A definite integral as the endpoint difference of the antiderivative
-    `_of_a_binomial_power` or `_of_a_power_times_its_derivative` finds, or None.
+    `_of_a_binomial_power`, `_of_a_power_times_its_derivative` or
+    `_by_parts_over_a_polynomial` finds, or None. Integration by parts is used only
+    without parameters, where sympy's answer is better written.
 
     `INT(COS(x)*(SIN(x) + 2)^12, x, 0, pi/2)` is `1586131/13` at once, where the other
-    methods run for more than five minutes. `between_the_ends` checks that the
-    antiderivative is continuous on the interval, and the checks in `_integral_through`
-    still apply to the value.
+    methods run for more than five minutes, and `INT(ASIN(2*x/(x^2 + 1)), x, 0,
+    SQRT(3))` is `pi*SQRT(3)/3`, where they search for half a minute in vain.
+    `between_the_ends` checks that the antiderivative is continuous on the interval, or
+    between its jumps, and the checks in `_integral_through` still apply to the value.
     """
     if not definite(head):
         return None
     variable = head.limits[0][0]
     indefinite = sp.Integral(head.function, variable)
-    for method in (_of_a_binomial_power, _of_a_power_times_its_derivative):
+    methods = [_of_a_binomial_power, _of_a_power_times_its_derivative]
+    if not head.free_symbols:
+        methods.append(_by_parts_over_a_polynomial)
+    for method in methods:
         candidate = method(indefinite)
         if candidate is not None:
             value = between_the_ends(head, candidate.value)
@@ -1990,12 +1996,11 @@ def _by_parts_over_a_polynomial(head: sp.Basic) -> Candidate | None:
 
     Sympy answers `INT(x*ATAN(x/a), x)` with `ABS` terms where parts gives
     `a^2*ATAN(x/a)/2`. For quotients, and where the remaining integral involves `#i` or
-    a sign, sympy does better, so those are left to it.
+    a sign, sympy does better, so those are left to it. A sign is taken where the
+    derivative of the function has one, as `ASIN(2*x/(x^2 + 1))` has `2*SIGN(1 -
+    x^2)/(x^2 + 1)`: sympy searches for seconds and finds nothing.
     """
-    candidate = _by_parts_with(head, over_a_polynomial=True)
-    if candidate is None or candidate.value.has(sp.I, sp.Abs, sp.sign):
-        return None
-    return candidate
+    return _by_parts_with(head, over_a_polynomial=True)
 
 
 def _by_parts(head: sp.Basic) -> Candidate | None:
@@ -2054,6 +2059,8 @@ def _by_parts_with(head: sp.Basic, over_a_polynomial: bool) -> Candidate | None:
         slope = attempt(inside, lambda u: sp.cancel(sp.diff(u, variable) / u))
     else:
         slope = attempt(kernel, lambda f: sp.cancel(sp.together(sp.diff(f, variable))))
+    if slope is not None and variable.is_real:
+        slope = attempt(slope, lambda s: _with_square_factors_out(s, variable))
     if slope is None:
         return None
     if special:
@@ -2067,7 +2074,10 @@ def _by_parts_with(head: sp.Basic, over_a_polynomial: bool) -> Candidate | None:
         if primitive.has(sp.Integral):
             return None
     else:
-        if any(call.has(variable) for call in slope.atoms(sp.Function)):
+        if any(
+            call.has(variable) and not isinstance(call, sp.Abs)
+            for call in slope.atoms(sp.Function)
+        ):
             return None
         primitive = rational_antiderivative(factor, variable)
         if primitive is None or primitive.is_rational_function(variable) is not True:
@@ -2086,7 +2096,40 @@ def _by_parts_with(head: sp.Basic, over_a_polynomial: bool) -> Candidate | None:
     if any(value.has(sp.Integral) for value in done):
         return None
     answer = primitive * kernel - done[0] + sum(done[1:], sp.S.Zero)
+    signed = any(call.has(variable) for call in slope.atoms(sp.Abs))
+    if over_a_polynomial and (
+        answer.has(sp.I) or answer.has(sp.Abs, sp.sign) and not signed
+    ):
+        return None
     return Candidate(answer, trusted=True, tabled=True)
+
+
+def _with_square_factors_out(expression: sp.Basic, variable: sp.Basic) -> sp.Basic:
+    """`expression` with each square root of a polynomial in the real `variable` that
+    has a square factor in the variable factored, so that the factor comes out as an
+    absolute value.
+
+    The derivative of `ASIN(2*x/(x^2 + 1))` has `SQRT(x^4 - 2*x^2 + 1)` in its
+    denominator, which is `ABS(x - 1)*ABS(x + 1)`; so factored, the integral left by
+    parts is of a rational function times signs, which the methods integrate.
+    """
+
+    def radical(e: sp.Basic) -> bool:
+        return (
+            e.is_Pow
+            and e.exp.is_Rational
+            and e.exp.q == 2
+            and e.base.is_polynomial(variable)
+            and e.base.has(variable)
+        )
+
+    def factored(power: sp.Basic) -> sp.Basic:
+        written = sp.factor(power.base) ** power.exp
+        if any(call.has(variable) for call in written.atoms(sp.Abs)):
+            return written
+        return power
+
+    return expression.replace(radical, factored)
 
 
 #: Whether `_by_parts` is already integrating its remaining integrals.
@@ -2829,7 +2872,7 @@ _RETRIES: tuple[Method, ...] = (_by_the_manual_rules, _over_any_variable)
 #: The integration methods, in the order tried. Each takes the head and returns a
 #: `Candidate` or None, and sets its `trusted`, `formed` and `retries` fields.
 _METHODS: tuple[Method, ...] = (
-    _between_the_ends_of_a_power,
+    _between_the_ends_by_a_rule,
     _of_a_binomial_power,
     _of_a_power_times_its_derivative,
     _of_a_rational_function,

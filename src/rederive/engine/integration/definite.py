@@ -414,17 +414,67 @@ def between_the_ends(
         value = at_ends[0] - at_ends[1]
         return None if value.has(sp.nan, sp.zoo, sp.oo, -sp.oo) else value
     bounds = (low, high) if orientation > 0 else (high, low)
-    if not unbroken(antiderivative, variable, *bounds):
-        return None
-    at_ends = ends(antiderivative, variable, low, high)
-    if at_ends is None:
-        return None
-    value = at_ends[0] - at_ends[1]
+    if unbroken(antiderivative, variable, *bounds):
+        pieces = [(low, high)]
+    else:
+        points = _between_the_jumps(antiderivative, variable, *bounds)
+        if points is None:
+            return None
+        if orientation < 0:
+            points.reverse()
+        pieces = list(zip(points, points[1:]))
+    value = sp.S.Zero
+    for start, stop in pieces:
+        at_ends = ends(antiderivative, variable, start, stop)
+        if at_ends is None:
+            return None
+        value += at_ends[0] - at_ends[1]
     if value.has(sp.Limit, sp.nan, sp.zoo, sp.oo, -sp.oo):
         return None
     if _defined_past(value, antiderivative, variable):
         return None
     return value
+
+
+def _between_the_jumps(
+    antiderivative: sp.Basic, variable: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> list[sp.Basic] | None:
+    """The ends and the points between them where a step in the antiderivative jumps, in
+    increasing order, if `unbroken` proves it continuous between each two, or None.
+
+    Away from its steps' jumps an antiderivative is one on each stretch between them, so
+    the integral is the sum of its endpoint differences there, each end approached from
+    inside: `INT(ASIN(2*x/(x^2 + 1)), x)` has `SIGN(x - 1)*SIGN(x + 1)*LN(x^2 + 1)`, so
+    from 0 to `SQRT(3)` it is taken up to 1 and from 1. The limits must be numbers, so
+    that the jumps are.
+    """
+    if low.free_symbols or high.free_symbols or not (low.is_finite and high.is_finite):
+        return None
+    steps = [step for step in antiderivative.atoms(*_STEPS) if step.has(variable)]
+    if not steps:
+        return None
+    jumps: set = set()
+    for step in steps:
+        try:
+            found = _jumps(step, variable, low, high)
+        except (TypeError, ValueError, NotImplementedError):
+            return None
+        if found is None:
+            return None
+        jumps |= found
+        if len(jumps) >= _STEP_PIECES:
+            return None
+    if not jumps:
+        return None
+    points = _ordered(jumps | {low, high})
+    if points is None:
+        return None
+    if not all(
+        unbroken(antiderivative, variable, left, right)
+        for left, right in zip(points, points[1:])
+    ):
+        return None
+    return points
 
 
 def _defined_past(value: sp.Basic, antiderivative: sp.Basic, variable: sp.Basic) -> bool:
@@ -1571,6 +1621,8 @@ def _jumps(
     zeros = attempt(
         argument, lambda a: sp.solveset(a, variable, sp.Interval.open(low, high))
     )
+    if zeros is sp.S.EmptySet:
+        return set()
     if not isinstance(zeros, sp.FiniteSet) or len(zeros) > _STEP_PIECES:
         return None
     return set(zeros)
