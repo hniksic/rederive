@@ -6673,6 +6673,14 @@ def authored_conditionals(
     Derive shows an undecidable conditional with its arms as typed, not evaluated, so
     `IF(x > 0, 2 + 3, 4 + 5)` keeps its arithmetic; its test is simplified (see
     `simplify_test` below).
+
+    Under `Angle := Degree`, Derive 6.10 writes a typed `pi` in an arm in degrees:
+    `IF(x > 0, pi, 0)` is `IF(x > 0, 180 DEG, 0)`. Rederive shows the arm exactly as
+    typed, `pi` included; a conditional printed as computed has its multiples of pi
+    in degrees, as its test here does. Writing a typed arm in degrees would mean
+    redoing on the author's tree what the printer does for expressions, in powers,
+    denominators and arguments alike; this display-only difference is left by the
+    maintainer's standing instruction to drop display changes that are hard to make.
     The converted expression has already lost that (`2 + 3` is 5), so the tree is
     given to the printer, which puts it in wherever that expression appears in an
     answer.

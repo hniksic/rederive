@@ -7713,9 +7713,14 @@ def _positive_logs_merged(expression: sp.Basic) -> sp.Basic:
     `LN(u) + k*LN(p)` is `LN(u*p^k)` and `-LN(u) + k*LN(p)` is `-LN(u/p^k)` for a
     positive `p` and an integer `k`, whatever `u` is: multiplying by a positive number
     keeps the argument of `u`, so the principal logarithms add up. A fractional `k` is
-    left outside, where it would put a root in the argument: `LN(x + 1) + LN(6)/2`. So
-    is a number beside a logarithm of a sum, which sympy would multiply into the sum:
-    `LN(x + 1) - LN(2)`. Two logarithms that may both have negative arguments aren't
+    left outside, where it would put a root in the argument: `LN(x + 1) + LN(6)/2`, as
+    Derive 6.10 leaves it. So is a number beside a logarithm of a sum, which sympy
+    would multiply into the sum: `LN(x + 1) - LN(2)` stays, where Derive 6.10 gives
+    `LN((x + 1)/2)`. Merged here it would be `LN(x/2 + 1/2)`, no closer to Derive's
+    form, and keeping the content outside the sum in a logarithm's argument would
+    mean holding a product sympy distributes; this display-only difference is left by
+    the maintainer's standing instruction to drop display changes that are hard to
+    make. Two logarithms that may both have negative arguments aren't
     merged: `LN(x + 1) + LN(x^3 + 1)` stays. The positive ones go into the logarithm
     whose argument has the highest degree, which is written first: `LN(x + 1) + LN(x^3
     + 1) + LN(x^2 + 1)` is `LN((x^2 + 1)*(x^3 + 1)) + LN(x + 1)`.

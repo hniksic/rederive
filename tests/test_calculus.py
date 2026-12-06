@@ -593,7 +593,7 @@ DERIVATIVES_OF_STEPS = [
     ("DIF(SIGN(x)*x, x)", "SIGN(x)"),
     ("DIF(STEP(x)*x^2, x)", "x*(SIGN(x) + 1)"),
     ("DIF(FLOOR(x)*x, x)", "FLOOR(x)"),
-    ("DIF(FLOOR(x^2)*SIN(x), x)", "FLOOR(x^2)*COS(x)"),
+    ("DIF(FLOOR(x^2)*SIN(x), x)", "COS(x)*FLOOR(x^2)"),
     ("DIF(SIGN(x^2 - 1)*x^3, x)", "3*x^2*SIGN(x^2 - 1)"),
     # The derivative of an absolute value is a sign, whose derivative is 0.
     ("DIF(ABS(x), x)", "SIGN(x)"),

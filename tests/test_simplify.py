@@ -1343,12 +1343,12 @@ TRIGONOMETRY = [
     ("ASIN(x)", "ASIN(x)", Context(angle=Angle.DEGREE)),
     ("ATAN(y, x)", "ATAN(y, x)", Context(angle=Angle.DEGREE)),
     ("DIF(SIN(x), x)", "COS(x)", Context(angle=Angle.DEGREE)),
-    ("pi*COS(x)/180", "COS(x)*1 DEG", Context(angle=Angle.DEGREE)),
+    ("pi*COS(x)/180", "1 DEG*COS(x)", Context(angle=Angle.DEGREE)),
     ("INT(SIN(x), x)", "-COS(x)", Context(angle=Angle.DEGREE)),
     ("INT(1/(1 + x^2), x)", "ATAN(x)", Context(angle=Angle.DEGREE)),
     (
         "ASIN(SIN(x))",
-        "(x - FLOOR(x/pi + 1/2)*180 DEG)*(-1)^FLOOR(x/pi + 1/2)",
+        "(x - 180 DEG*FLOOR(x/pi + 1/2))*(-1)^FLOOR(x/pi + 1/2)",
         Context(angle=Angle.DEGREE),
     ),
     ("APPROX(SIN(x) + ASIN(y))", "SIN(x) + ASIN(y)", Context(angle=Angle.DEGREE)),
@@ -3160,6 +3160,12 @@ DERIVE_FORMS = [
     ("SIN(x)*#e^x + #e^x", "#e^x*(SIN(x) + 1)", None),
     ("#e^x*SIN(x)/2 - #e^x*COS(x)/2", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
     ("(SIN(x) - COS(x))*#e^x/2", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
+    ("(x*SIN(x) - COS(x))*#e^x/2", "#e^x*(x*SIN(x)/2 - COS(x)/2)", None),
+    (
+        "-a*#e^(a*x)/(2*x) - #e^(a*x)/(2*x^2)",
+        "-#e^(a*x)*(a/(2*x) + 1/(2*x^2))",
+        None,
+    ),
     ("INT(#e^x*SIN(x), x)", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
     ("INT(#e^x*COS(x), x)", "#e^x*(COS(x)/2 + SIN(x)/2)", None),
     ("(x^2 + 1)*#e^x/2", "#e^x*(x^2 + 1)/2", None),
@@ -3181,6 +3187,9 @@ DERIVE_FORMS = [
     ("FLOOR(y) + ACOS(y)", "FLOOR(y) + ACOS(y)", None),
     ("FLOOR(x) + #e^x", "FLOOR(x) + #e^x", None),
     ("ASIN(x) + ACOS(2*x) + ATAN(x) + x", "ACOS(2*x) + ASIN(x) + ATAN(x) + x", None),
+    # In a product, the reverse.
+    ("FLOOR(x)*COS(x)", "COS(x)*FLOOR(x)", None),
+    ("ACOS(x)*SIN(x)", "SIN(x)*ACOS(x)", None),
     # A logarithm of a positive argument is merged into another, of the highest degree.
     (
         "LN(x + 1) + LN(x^3 + 1) + LN(x^2 + 1)",
@@ -3192,6 +3201,8 @@ DERIVE_FORMS = [
     ("LN(x^2 + 1) + LN(x)", "LN(x*(x^2 + 1))", None),
     ("LN(y) - LN(y^4 + 1)", "LN(y/(y^4 + 1))", None),
     ("LN(x + 1) - LN(x - 1)", "LN(x + 1) - LN(x - 1)", None),
+    ("LN(x + 1) + LN(6)/2", "LN(x + 1) + LN(6)/2", None),
+    ("2*LN(x) - LN(x^2 + 1)", "2*LN(x) - LN(x^2 + 1)", None),
     # Smaller forms: the arc tangent's numeric content in front, a square root before
     # a cube root, a square root taken into Cardano's cube roots.
     (
@@ -3225,6 +3236,8 @@ DERIVE_FORMS = [
     ("pi/7", "(180/7) DEG", DEGREES),
     ("pi*x", "x*180 DEG", DEGREES),
     ("pi*#i", "#i*180 DEG", DEGREES),
+    ("pi*x/7", "x*(180/7) DEG", DEGREES),
+    ("x*SIN(x)*pi", "x*180 DEG*SIN(x)", DEGREES),
     ("pi/(2*x)", "90 DEG/x", DEGREES),
     ("[pi, x = pi/3]", "[180 DEG, x = 60 DEG]", DEGREES),
     ("pi^2", "pi^2", DEGREES),

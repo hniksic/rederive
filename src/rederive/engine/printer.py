@@ -597,9 +597,9 @@ _HEAD_ORDER = (
 )
 
 #: The order of calls of one variable in a product, reversed: only these are verified
-#: against the original, and the heads `_HEAD_ORDER` adds sort after them, as before
-#: it listed them.
-_PRODUCT_HEADS = ("ABS", "ASIN", "ATAN", "LN", "COS", "TAN", "SIN")
+#: against the original (Derive 6.10 writes `COS(x)*FLOOR(x)` and `SIN(x)*ACOS(x)`),
+#: and the other heads `_HEAD_ORDER` lists sort apart from them.
+_PRODUCT_HEADS = ("ABS", "FLOOR", "ACOS", "ASIN", "ATAN", "LN", "COS", "TAN", "SIN")
 
 
 #: The four kinds of kernel. Sums and products order them differently, so the names
@@ -1092,10 +1092,11 @@ def _contents_in_front(
 
 
 #: The heads whose operands are written in degrees where they are, under `Angle :=
-#: Degree`: sums, products, relations, truth values and collections, by class and,
-#: for the inert heads, by class name. A product's denominator is not (see
-#: `TreePrinter._radians`).
-_DEGREES_PASS = frozenset({"Vector", "SetOf", "ElidedVector", "ElidedSet"})
+#: Degree`: sums, products, relations, truth values, case splits and collections, by
+#: class and, for the inert heads, by class name. A product's denominator is not (see
+#: `TreePrinter._radians`). Derive 6.10 writes `IF(x > 0, pi, 0)` as `IF(x > 0, 180
+#: DEG, 0)`.
+_DEGREES_PASS = frozenset({"Vector", "SetOf", "ElidedVector", "ElidedSet", "IF"})
 _DEGREES_CLASSES = (
     sp.Add,
     sp.Mul,
@@ -1104,6 +1105,8 @@ _DEGREES_CLASSES = (
     sp.Or,
     sp.Not,
     sp.Xor,
+    sp.Piecewise,
+    sp.ITE,
     sp.Tuple,
     sp.MatrixBase,
     tuple,
@@ -1114,7 +1117,11 @@ _DEGREES_CLASSES = (
 def _passes_degrees(expr: object) -> bool:
     """Whether an operand of `expr` stands where a multiple of pi is written in degrees:
     not in a power, nor in a function's arguments (see `TreePrinter._angled`)."""
-    return isinstance(expr, _DEGREES_CLASSES) or type(expr).__name__ in _DEGREES_PASS
+    return (
+        isinstance(expr, _DEGREES_CLASSES)
+        or type(expr).__name__ in _DEGREES_PASS
+        or _is_suspended(expr)
+    )
 
 
 def _is_exponential(factor: sp.Basic) -> bool:
@@ -1188,11 +1195,12 @@ def _taken_out(factor: sp.Basic, terms: list[sp.Basic]) -> sp.Basic:
 
 
 def _spread_beside_exponential(product: sp.Mul) -> sp.Basic | None:
-    """A product of a number, an exponential and a sum of terms that are numbers times
-    calls, with the number multiplied into the sum, or None for any other product.
+    """A product of a number, an exponential and a sum of terms that each hold a call,
+    with the number multiplied into the sum, or None for any other product.
 
-    Derive 6.10 writes `INT(#e^x*SIN(x), x)` as `#e^x*(SIN(x)/2 - COS(x)/2)` but
-    `(x^2 + 1)*#e^x/2` as it is, and `(x + 1)*SIN(x)/2` too.
+    Derive 6.10 writes `INT(#e^x*SIN(x), x)` as `#e^x*(SIN(x)/2 - COS(x)/2)` and
+    `(x*SIN(x) - COS(x))*#e^x/2` as `#e^x*(x*SIN(x)/2 - COS(x)/2)`, but `(x^2 +
+    1)*#e^x/2` as it is, and `(x + 1)*SIN(x)/2` too.
     """
     coefficient, rest = product.as_coeff_Mul()
     if not coefficient.is_Rational or coefficient in (1, -1):
@@ -1211,14 +1219,26 @@ def _spread_beside_exponential(product: sp.Mul) -> sp.Basic | None:
     return sp.Mul(sign, *others, spread)
 
 
+def _is_call(factor: sp.Basic) -> bool:
+    """Whether `factor` is a call of a function of a variable or a power of one."""
+    base = factor.as_base_exp()[0] if not isinstance(factor, sp.exp) else factor
+    return isinstance(base, sp.Function) and bool(factor.free_symbols)
+
+
 def _of_calls(term: sp.Basic) -> bool:
-    """Whether `term` is a number times calls and their powers, as `SIN(x)^2*COS(x)/2`
-    is and `x*SIN(x)` isn't."""
-    calls = [factor for factor in sp.Mul.make_args(term) if not factor.is_Number]
+    """Whether `term` is a number times calls and their powers, and perhaps powers of
+    variables, as `SIN(x)^2*COS(x)/2` and `x*SIN(x)` are and `x^2` and `#e^x/(a + b)`
+    aren't."""
+    factors = [factor for factor in sp.Mul.make_args(term) if not factor.is_Number]
+    calls = [factor for factor in factors if _is_call(factor)]
     return bool(calls) and all(
-        isinstance(factor, sp.exp)
-        or (isinstance(factor.as_base_exp()[0], sp.Function) and factor.free_symbols)
-        for factor in calls
+        factor in calls
+        or (
+            isinstance(factor.as_base_exp()[0], sp.Symbol)
+            and factor.as_base_exp()[1].is_Integer
+            and factor.as_base_exp()[1] > 0
+        )
+        for factor in factors
     )
 
 
@@ -1479,7 +1499,7 @@ class TreePrinter(Printer):
         so in a power, a denominator and a function's argument too, `pi^2` as `180 DEG^2`,
         which reads as `180*DEG^2`; there pi is left as it is, which `_passes_degrees` and
         `_radians` see to. A product with `deg`, as such an answer reads back, is written
-        the same way: `COS(x)*1 DEG`.
+        the same way: `1 DEG*COS(x)`.
         """
         if degrees and expr is sp.pi:
             return self._angle(sp.Integer(180))
@@ -1729,7 +1749,8 @@ class TreePrinter(Printer):
 
     def _divided(self, expr, last: Node | None = None) -> Node:
         """A product with its denominator determined as `_print_Pow` determines one,
-        and `last`, if given, written as its last factor above the bar.
+        and `last`, if given, written above the bar after its factors but calls, as
+        Derive 6.10 writes an angle in degrees: `x*(180/7) DEG`, but `1 DEG*COS(x)`.
 
         Sympy's product printer puts every negatively signed exponent below the bar,
         but `_print_Pow` does so only for numeric exponents (`1/k^2`, but `2^(-m)`), so
@@ -1770,12 +1791,14 @@ class TreePrinter(Printer):
                     above[index] = -factor
                     negative = not negative
                     break
-        pieces = [
-            ("*" if index else "", *self._fenced(part, level))
-            for index, part in enumerate(above)
-        ]
+        parts = [self._fenced(part, level) for part in above]
         if last is not None:
-            pieces.append(("*" if pieces else "", last, False))
+            place = next(
+                (index for index, part in enumerate(above) if _is_call(part)),
+                len(above),
+            )
+            parts.insert(place, (last, False))
+        pieces = [("*" if index else "", *part) for index, part in enumerate(parts)]
         pieces = pieces or [("", _numeral("1"), False)]
         with self._radians():
             if len(below) == 1:

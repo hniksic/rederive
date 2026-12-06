@@ -231,6 +231,15 @@ async def test_degree_mode_shows_an_angle_in_degrees():
         ("~ deg", "0.01745329251"),
         ("SOLVE(TAN(a) = 1, a, Real)", "a = 225 DEG OR a = -135 DEG OR a = 45 DEG"),
         ("ARCSIN(1/2)", "30"),
+        # A conditional's arms are written in degrees too, as Derive 6.10 writes them,
+        # but one the author typed is shown as typed.
+        "> f(x) := IF(x > 0, pi, 0)",
+        ("f(t)", "IF(t > 0, 180 DEG, 0)"),
+        ("IF(x > 0, pi, 0)", "IF(x > 0, pi, 0)"),
+        ("IF(x > pi, 1, 0)", "IF(x > 180 DEG, 1, 0)"),
+        # A power of -1 isn't an angle, as Derive 6.10 has it.
+        "> n := x + y",
+        ("(x + 1)*(-1)^n", "(x + 1)*(-1)^(x + y)"),
     )
 
 

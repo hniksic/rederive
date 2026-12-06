@@ -1935,7 +1935,7 @@ CASES = [
     (
         "350",
         "INT(1/(b + c*COS(a*x))^2, x)",
-        "(2*pi*b*c*SIGN(b + c)*FLOOR(a*x/(2*pi) + 1/2)*COS(a*x) + 2*pi*b^2*SIGN(b"
+        "(2*pi*b*c*SIGN(b + c)*COS(a*x)*FLOOR(a*x/(2*pi) + 1/2) + 2*pi*b^2*SIGN(b"
         " + c)*FLOOR(a*x/(2*pi) + 1/2) + 2*b*(c*COS(a*x) + b)*ATAN((b"
         " - c)*TAN(a*x/2)/SQRT(b^2 - c^2)) - c*SQRT(b^2 - c^2)*SIN(a*x))/(a*(b^2"
         " - c^2)^(3/2)*(c*COS(a*x) + b))",
@@ -1943,7 +1943,7 @@ CASES = [
     (
         "351",
         "INT(COS(a*x)/(b + c*COS(a*x))^2, x)",
-        "-(2*pi*c^2*SIGN(b + c)*FLOOR(a*x/(2*pi) + 1/2)*COS(a*x) + 2*pi*b*c*SIGN(b"
+        "-(2*pi*c^2*SIGN(b + c)*COS(a*x)*FLOOR(a*x/(2*pi) + 1/2) + 2*pi*b*c*SIGN(b"
         " + c)*FLOOR(a*x/(2*pi) + 1/2) + 2*c*(c*COS(a*x) + b)*ATAN((b"
         " - c)*TAN(a*x/2)/SQRT(b^2 - c^2)) - b*SQRT(b^2 - c^2)*SIN(a*x))/(a*(b^2"
         " - c^2)^(3/2)*(c*COS(a*x) + b))",
