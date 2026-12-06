@@ -45,7 +45,7 @@ from sympy.core.function import AppliedUndef
 from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.logic.boolalg import Boolean, BooleanAtom
-from sympy.simplify.fu import TR1, TR2
+from sympy.simplify.fu import TR2
 
 from rederive.engine import budget
 from rederive.engine.approximation import GUARD, simplest_rational
@@ -431,6 +431,8 @@ def _solutions(
     equations = equations_of(expression)
     if equations is None and isinstance(expression, sp.And):
         equations = equations_of(Vector(*expression.args))
+    if any(unsatisfiable(relation) for relation in equations or (expression,)):
+        return () if _chosen(expression, context, variables, 1) else (sp.false,)
     if bounds is None:
         parted = _in_parts(expression, equations, context, variables, constants)
         if parted is not None:
@@ -761,9 +763,9 @@ def _scalar(
         if isinstance(expression, Relational)
         else (expression,)
     )
-    if any(_infinite(side) for side in sides):
-        found = _at_poles(sides, variable, context, constants, real)
-        return (expression,) if found is None else found
+    if any(isinstance(side, PlusMinus) for side in sides):
+        # A side that is either of two values, as `x = ±pi/2`, stays as written.
+        return (expression,)
     residual = _residual(expression)
     reduced = None if bounds is not None else _parameter_factors(residual, variable)
     if reduced is None:
@@ -777,55 +779,40 @@ def _scalar(
     )
 
 
-def _infinite(side: sp.Basic) -> bool:
-    """Whether an equation's side is infinite or undefined, wherever it is evaluated."""
-    return side in (sp.oo, -sp.oo, sp.zoo, sp.nan) or isinstance(side, PlusMinus)
+#: The heads whose limits may be infinite while their value is finite, and the
+#: conditional, infinite in some cases only.
+_OVER_LIMITS = (sp.Integral, sp.Sum, sp.Product, sp.Limit, sp.Piecewise)
 
 
-def _at_poles(
-    sides: tuple[sp.Basic, ...],
-    variable: sp.Symbol,
-    context: Context,
-    constants: _Constants,
-    real: bool,
-) -> tuple[sp.Basic, ...] | None:
-    """An equation with the side `±inf` solved where the other side is `±inf`: at the
-    zeros of its denominator, with tangents and secants written in sines and cosines,
-    each checked to give the other side that value: `TAN(2*a) = 4*SQRT(3)/0` holds
-    where `TAN(2*a)` is `±inf`, at `a = pi/4`. A polynomial is never `±inf`. None if
-    this doesn't apply or a value doesn't check.
+def unsatisfiable(relation: sp.Basic) -> bool:
+    """Whether `relation` is an equation that no value of its variables satisfies, for
+    a side that holds an infinity or `?` outside the limits of an integral, sum,
+    product or limit and outside a conditional's cases: `TAN(2*a) = 4*SQRT(3)/0` is
+    `TAN(2*a) = ±inf`, but `y = INT(#e^(-s*t), t, 0, inf)` has no infinite side, nor
+    has its value `y = IF(s > 0, 1/s, inf)`. `SOLVE` and the soLve command both answer
+    that such an equation has no solution.
+
+    Derive 6.10 gives `a = 3*pi/4 OR a = -pi/4 OR a = pi/4` for `SOLVE(TAN(2*a) = inf,
+    a)`, the same with `a = -3*pi/4` for `SOLVE(TAN(2*a) = 1/0, a)`, and `x = ±inf` for
+    `SOLVE(x^2 = inf, x)` and for `SOLVE(1/x = 0, x)` (observed 2026-12-06). Rederive
+    gives `false` for each (for `1/x = 0` because its numerator has no zero): TAN has
+    no value at its poles, and `inf` is not a value `x` can take. Derive's first two
+    answers disagree with each other. This departure is the maintainer's decision, made
+    on 2026-12-06 after reviewing Derive's answer; don't change it to follow Derive
+    without asking.
     """
-    infinite = [side for side in sides if _infinite(side)]
-    others = [side for side in sides if not _infinite(side)]
-    if len(infinite) != 1 or len(others) != 1:
-        return None
-    if infinite[0] is not sp.zoo and not (
-        isinstance(infinite[0], PlusMinus) and infinite[0].args[0] == sp.oo
-    ):
-        return None
-    (other,) = others
-    if not other.has(variable):
-        return None
-    try:
-        denominator = sp.fraction(sp.together(TR2(TR1(other))))[1]
-    except Exception:
-        return None
-    if not denominator.has(variable):
-        # A polynomial has no poles; a logarithm is infinite at 0 without one.
-        return () if other.is_polynomial(variable) else None
-    found = _equation(denominator, variable, context, None, (), constants, real)
-    if not found:
-        return None
-    for entry in found:
-        if not (isinstance(entry, sp.Equality) and entry.lhs == variable):
-            return None
-        try:
-            value = sp.simplify(other.xreplace({variable: entry.rhs}))
-        except Exception:
-            return None
-        if value is not sp.zoo:
-            return None
-    return found
+    if not isinstance(relation, sp.Equality):
+        return False
+    return any(_unbounded_side(side) for side in relation.args)
+
+
+def _unbounded_side(side: sp.Basic) -> bool:
+    """Whether `side` holds an infinity or `?` where `unsatisfiable` looks for one."""
+    if side.has(*_OVER_LIMITS):
+        side = side.replace(
+            lambda found: isinstance(found, _OVER_LIMITS), lambda found: sp.Dummy()
+        )
+    return side.has(sp.zoo, sp.oo, -sp.oo, sp.nan)
 
 
 def _parameter_factors(residual: sp.Basic, variable: sp.Symbol) -> sp.Basic | None:

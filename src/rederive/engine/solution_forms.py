@@ -63,6 +63,7 @@ from rederive.engine.solving import (
     parameter_conditions,
     parameter_values,
     solved_range,
+    unsatisfiable,
     unsolved_equation,
     within,
 )
@@ -173,23 +174,6 @@ def _real_bound(value: sp.Basic) -> bool:
 _CONNECTIVES = {"AND": sp.And, "OR": sp.Or, "NOT": sp.Not}
 
 
-#: The heads whose limits may be infinite while their value is finite, and the
-#: conditional, infinite in some cases only.
-_OVER_LIMITS = (sp.Integral, sp.Sum, sp.Product, sp.Limit, sp.Piecewise)
-
-
-def _unbounded(side: sp.Basic) -> bool:
-    """Whether a side of an equation holds an infinity or `?` outside the limits of an
-    integral, sum, product or limit and outside a conditional's cases:
-    `INT(#e^(-s*t), t, 0, inf)` is no infinity, nor is its value `IF(s > 0, 1/s,
-    inf)`."""
-    if side.has(*_OVER_LIMITS):
-        side = side.replace(
-            lambda found: isinstance(found, _OVER_LIMITS), lambda found: sp.Dummy()
-        )
-    return side.has(sp.zoo, sp.oo, -sp.oo, sp.nan)
-
-
 def _formula(target: sp.Basic) -> sp.Basic | None:
     """The first argument as one Boolean formula over relations, or None if it isn't
     one: a vector or matrix is the conjunction of its elements, an expression `u` the
@@ -217,20 +201,9 @@ def _formula(target: sp.Basic) -> sp.Basic | None:
             return None
         link = target.func(target.lhs.rhs, target.rhs, evaluate=False)
         return sp.And(inner, link)
-    if isinstance(target, sp.Equality) and any(
-        _unbounded(side) for side in target.args
-    ):
-        # An equation with an infinite or undefined side has no solution:
-        # `TAN(2*alpha) = 4*SQRT(3)/0` is `TAN(2*alpha) = +-inf`.
-        #
-        # Derive 6.10 gives `a = 3*pi/4 OR a = -pi/4 OR a = pi/4` for `SOLVE(TAN(2*a) =
-        # inf, a)`, the same with `a = -3*pi/4` for `SOLVE(TAN(2*a) = 1/0, a)`, and `x =
-        # ±inf` for `SOLVE(x^2 = inf, x)` and for `SOLVE(1/x = 0, x)` (observed
-        # 2026-12-06). Rederive gives `false` for each (for `1/x = 0` because its
-        # numerator has no zero): TAN has no value at its poles, and `inf` is not a
-        # value `x` can take. Derive's first two answers disagree with each other. This
-        # departure is the maintainer's decision, made on 2026-12-06 after reviewing
-        # Derive's answer; don't change it to follow Derive without asking.
+    if unsatisfiable(target):
+        # No value of the variables satisfies it: `TAN(2*alpha) = 4*SQRT(3)/0` is
+        # `TAN(2*alpha) = ±inf`.
         return sp.false
     if isinstance(target, (BooleanAtom, Relational)):
         return target

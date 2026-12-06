@@ -733,6 +733,31 @@ def test_an_infinite_side_is_no_value_reached_at_a_pole():
     assert simp("SOLVE(x = 1/0, x)") == "false"
 
 
+@pytest.mark.parametrize(
+    ("text", "variables", "expected"),
+    [
+        ("TAN(2*a) = 1/0", ("a",), "false"),
+        ("TAN(2*a) = 4*SQRT(3)/0", ("a",), "false"),
+        ("TAN(2*a) = inf", ("a",), "false"),
+        ("1/x = 1/0", ("x",), "false"),
+        ("x^2 = inf", ("x",), "false"),
+        ("LN(x) = -inf", ("x",), "false"),
+        ("TAN(x) = 1/0 OR x = 1", ("x",), "x = 1"),
+        ("[TAN(x) = 1/0, y = 1]", ("x", "y"), "[]"),
+    ],
+    ids=str,
+)
+def test_the_command_finds_no_solution_where_a_side_is_infinite(
+    text, variables, expected
+):
+    """soLve answers an equation with an infinite side as SOLVE does: the other side
+    has no value at its poles, so nothing solves it."""
+    entries = sol(text, variables)
+    argument = variables[0] if len(variables) == 1 else f"[{', '.join(variables)}]"
+    assert simp(f"SOLVE({text}, {argument})") == expected
+    assert entries == ([] if expected in ("false", "[]") else [expected])
+
+
 def test_a_solution_not_known_to_be_inside_the_bounds_is_kept_under_that_condition():
     assert simp("SOLVE(x^2 = 4, x, 0, 3)") == "x = 2"
     assert simp("SOLVE(x^2 = -4, x, 0, 3)") == "false"
