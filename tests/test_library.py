@@ -2641,6 +2641,10 @@ LIBRARY_CASES = [
         "CHEBYCHEV_T",
         ("CHEBYCHEV_T(6, x)", "32*x^6 - 48*x^4 + 18*x^2 - 1"),
         ("CHEBYCHEV_T(6, 1/2)", "1"),
+        ("CHEBYCHEV_T(-2, x)", "2*x^2 - 1"),
+        ("CHEBYCHEV_T(-5, 1/2)", "1/2"),
+        ("CHEBYCHEV_T(n, x)", "CHEBYCHEV_T(n, x)"),
+        ("CHEBYCHEV_T(-1/2, x)", "CHEBYCHEV_T(-1/2, x)"),
     ),
     (
         "CHEBYCHEV_T_LIST",
@@ -2653,6 +2657,9 @@ LIBRARY_CASES = [
         "CHEBYCHEV_U",
         ("CHEBYCHEV_U(6, x)", "64*x^6 - 80*x^4 + 24*x^2 - 1"),
         ("CHEBYCHEV_U(3, 1/2)", "-1"),
+        ("CHEBYCHEV_U(-1, x)", "0"),
+        ("CHEBYCHEV_U(-2, x)", "-1"),
+        ("CHEBYCHEV_U(-4, x)", "1 - 4*x^2"),
     ),
     (
         "CHEBYCHEV_U_LIST",
@@ -2665,6 +2672,8 @@ LIBRARY_CASES = [
         "LEGENDRE_P",
         ("LEGENDRE_P(6, x)", "231*x^6/16 - 315*x^4/16 + 105*x^2/16 - 5/16"),
         ("LEGENDRE_P(3, 1/2)", "-7/16"),
+        ("LEGENDRE_P(-3, x)", "3*x^2/2 - 1/2"),
+        ("LEGENDRE_P(-1, x)", "1"),
     ),
     (
         "LEGENDRE_P_LIST",
@@ -2677,10 +2686,19 @@ LIBRARY_CASES = [
         "ASSOCIATED_LEGENDRE_P",
         ("ASSOCIATED_LEGENDRE_P(4, 2, x)", "(1 - x^2)*(105*x^2 - 15)/2"),
         ("ASSOCIATED_LEGENDRE_P(1, 1, x)", "-SQRT(1 - x^2)"),
+        # A negative order, with the Condon-Shortley phase of the positive one.
+        ("ASSOCIATED_LEGENDRE_P(3, -1, x)", "SQRT(1 - x^2)*(5*x^2 - 1)/8"),
+        ("ASSOCIATED_LEGENDRE_P(3, -3, x)", "(1 - x^2)^(3/2)/48"),
+        ("ASSOCIATED_LEGENDRE_P(-4, -2, x)", "x*(1 - x^2)/8"),
+        ("ASSOCIATED_LEGENDRE_P(-4, 1, x)", "-SQRT(1 - x^2)*(15*x^2 - 3)/2"),
+        ("ASSOCIATED_LEGENDRE_P(2, 3, x)", "0"),
+        # The Ferrers function there is nonzero and not of this form.
+        ("ASSOCIATED_LEGENDRE_P(2, -3, x)", "ASSOCIATED_LEGENDRE_P(2, -3, x)"),
     ),
     (
         "HERMITE_H",
         ("HERMITE_H(6, x)", "64*x^6 - 480*x^4 + 720*x^2 - 120"),
+        ("HERMITE_H(-1, x)", "HERMITE_H(-1, x)"),
         ("VECTOR(HERMITE_H(k, x), k, 0, 3)", "[1, 2*x, 4*x^2 - 2, 8*x^3 - 12*x]"),
     ),
     (

@@ -9472,28 +9472,75 @@ def _at(polynomial: sp.Basic, value: sp.Basic) -> sp.Basic:
     return polynomial.xreplace({_VARIABLE: _point(value)})
 
 
-def _polynomial(function: Callable[..., sp.Basic], parameters: int = 0) -> Handler:
+def _polynomial(
+    function: Callable[..., sp.Basic],
+    parameters: int = 0,
+    negative: Callable[[int], tuple[int, int]] | None = None,
+) -> Handler:
     """`F(n, ..., x)`: a polynomial of a family indexed by a nonnegative integer `n`,
-    `function(n, ..., x)`, with `parameters` scalar parameters between `n` and `x`."""
+    `function(n, ..., x)`, with `parameters` scalar parameters between `n` and `x`.
+
+    `negative`, given for a family with a reflection formula, maps a negative integer `n`
+    to a nonnegative degree and a factor of -1, 0 or 1: `F(n, x)` is `factor*F(degree,
+    x)`. Without it, a negative `n` is refused."""
 
     def handler(conv: Converter, args: list) -> sp.Basic:
         degree, *given, value = args
         if len(given) != parameters:
             raise TypeError("not the arguments")
         constants = [_point(each) for each in given]
-        return _at(function(_natural(degree), *constants, _VARIABLE), value)
+        factor = 1
+        if negative is not None and isinstance(degree, sp.Integer) and degree < 0:
+            degree, factor = negative(int(degree))
+            degree = sp.Integer(degree)
+        polynomial = function(_natural(degree), *constants, _VARIABLE)
+        return _at(factor * polynomial, value)
 
     return handler
 
 
+def _chebyshev_t_negative(degree: int) -> tuple[int, int]:
+    """`T(-n, x) = T(n, x)`, as `T(n, x) = COS(n*ACOS(x))` is even in `n`."""
+    return -degree, 1
+
+
+def _chebyshev_u_negative(degree: int) -> tuple[int, int]:
+    """`U(-1, x) = 0` and `U(-n, x) = -U(n - 2, x)`, as `U(n - 1, x) = SIN(n*t)/SIN(t)`
+    for `x = COS(t)` is odd in `n`."""
+    return (0, 0) if degree == -1 else (-degree - 2, -1)
+
+
+def _legendre_negative(degree: int) -> tuple[int, int]:
+    """`P(-n - 1, x) = P(n, x)`, as Legendre's equation depends on `n` only through
+    `n*(n + 1)` (DLMF 14.9.5 at order 0)."""
+    return -degree - 1, 1
+
+
 def _associated_legendre(conv: Converter, args: list) -> sp.Basic:
-    """`ASSOCIATED_LEGENDRE_P(n, m, x)`: the associated Legendre function of nonnegative
-    integers `n` and `m`, with the Condon-Shortley phase, which is 0 for `m > n`."""
+    """`ASSOCIATED_LEGENDRE_P(n, m, x)`: the associated Legendre (Ferrers) function of
+    integers `n` and `m`, with the Condon-Shortley phase `(-1)^m` of Derive's definition
+    `(-1)^m*(1 - x^2)^(m/2)*DIF(LEGENDRE_P(n, x), x, m)`.
+
+    A negative degree reflects as `P(-n - 1, m, x) = P(n, m, x)` (DLMF 14.9.5), and a
+    negative order with `-m <= n` gives `(-1)^m*(n + m)!/(n - m)!*P(n, -m, x)` (DLMF
+    14.9.3 for integer order). The function is 0 for `m > n`. For `m < -n` it is not 0
+    (`SQRT((1 - x)/(1 + x))` at `n = 0` and `m = -1`, by DLMF 14.3.1), and is refused."""
     degree, order, value = args
-    degree, order, value = _natural(degree), _natural(order), _point(value)
+    if not isinstance(degree, sp.Integer) or not isinstance(order, sp.Integer):
+        raise ValueError("out of the domain")
+    degree, order, value = int(degree), int(order), _point(value)
+    if degree < 0:
+        degree = -degree - 1
     if order > degree:
         return sp.Integer(0)
-    return _at(sp.assoc_legendre(degree, order, _VARIABLE), value)
+    if order < -degree:
+        raise ValueError("out of the domain")
+    if order >= 0:
+        return _at(sp.assoc_legendre(degree, order, _VARIABLE), value)
+    factor = sp.Integer(-1) ** order * sp.factorial(degree + order) / sp.factorial(
+        degree - order
+    )
+    return _at(factor * sp.assoc_legendre(degree, -order, _VARIABLE), value)
 
 
 def _spherical_bessel(function: type[sp.Function]) -> Handler:
@@ -9688,9 +9735,9 @@ _COMPUTED: dict[str, Handler] = {
     "STIRLING_CYCLE": _stirling(cycles=True),
     "BERNOULLI_POLY": _polynomial(sp.bernoulli),
     "EULER_POLY": _polynomial(sp.euler),
-    "CHEBYCHEV_T": _polynomial(sp.chebyshevt_poly),
-    "CHEBYCHEV_U": _polynomial(sp.chebyshevu_poly),
-    "LEGENDRE_P": _polynomial(sp.legendre_poly),
+    "CHEBYCHEV_T": _polynomial(sp.chebyshevt_poly, negative=_chebyshev_t_negative),
+    "CHEBYCHEV_U": _polynomial(sp.chebyshevu_poly, negative=_chebyshev_u_negative),
+    "LEGENDRE_P": _polynomial(sp.legendre_poly, negative=_legendre_negative),
     "ASSOCIATED_LEGENDRE_P": _associated_legendre,
     "HERMITE_H": _polynomial(sp.hermite_poly),
     "HERMITE_HE": _polynomial(sp.hermite_prob_poly),
