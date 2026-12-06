@@ -76,7 +76,7 @@ Where the texts of each group come from:
   example 120/Herrnhuter_new.dfw.
 - BesselFunctions: Recovered from published Derive User Group newsletter worksheets
   (https://www.austromath.at/dug/): the saved state of 2 Derive 6 worksheets, for
-  example 18/BESSEL_B_new.dfw.
+  example 18/BESSEL_B_new.dfw. Changed from the source text: BESSEL_J, BESSEL_Y.
 - EllipticIntegrals: The Derive for DOS 4.11 file ELLIPTIC.MTH, from the Derive for DOS
   distributions published on the Internet Archive
   (https://archive.org/details/derive-for-dos-v-4,
@@ -1060,10 +1060,15 @@ TEXTS: dict[str, tuple[str, ...]] = {
         ),
         "BESSEL_J_LIST(n, z):=BESSEL_J2(BESSEL_J1(n, z))",
         (
-            "BESSEL_J(n, z):=IF(z = 0, IF(n = 0, 1, 0), IF(MOD(n) = 0, IF(n < 0, "
-            "(-1)^n, 1)*(BESSEL_J_LIST(ABS(n) + FLOOR(PrecisionDigits/2 + 4*ABS(z)) "
-            "+ 4, z)) SUB (ABS(n) + 1), (z/2)^n/(SQRT(pi)*GAMMA(n + "
-            "1/2))*INT(COS(z*COS(t_))*SIN(t_)^(2*n), t_, 0, pi)))"
+            "BESSEL_J(n, z):=IF(z = 0, IF(n = 0, 1, IF((MOD(n) = 0 AND IM(n) = 0) OR "
+            "RE(n) > 0, 0, IF(RE(n) < 0, ±inf, ?))), IF(MOD(n) = 0 AND IM(n) = 0, "
+            "IF(n < 0, (-1)^n, 1)*(BESSEL_J_LIST(ABS(n) + FLOOR(PrecisionDigits/2 + "
+            "4*ABS(z)) + 4, z)) SUB (ABS(n) + 1), IF(MOD(2*n) = 0 AND IM(n) = 0, "
+            "SQRT(2/pi)*SQRT(z)*SPHERICAL_BESSEL_J(n - 1/2, z), IF(RE(n) >= 0, "
+            "(z/2)^n/(SQRT(pi)*GAMMA(n + 1/2))*INT(COS(z*COS(t_))*SIN(t_)^(2*n), t_, "
+            "0, pi), (ITERATE([w_ SUB 1 - 1, 2*w_ SUB 1/z*w_ SUB 2 - w_ SUB 3, w_ SUB "
+            "2], w_, [n - FLOOR(RE(n)), [1, 0], [0, 1]], - FLOOR(RE(n)))) SUB 2 . "
+            "[BESSEL_J(n - FLOOR(RE(n)), z), BESSEL_J(n - FLOOR(RE(n)) + 1, z)]))))"
         ),
         "BESSEL_J_SERIES(n, z, m):=(z/2)^n*SUM((- z^2/4)^k_/(k_!*(n + k_)!), k_, 0, m)",
         "BESSEL_J_ASYMP(n, z):=SQRT(2/(pi*z))*COS(z - (n + 1/2)*pi/2)",
@@ -1089,10 +1094,23 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "BESSEL_Y1(n, z):=ITERATES([w_ SUB 1 + 1, w_ SUB 3, 2*w_ SUB 1/z*w_ SUB "
             "3 - w_ SUB 2], w_, [1, BESSELY0(z), BESSELY1(z)], n - 1)"
         ),
+        # At z = 0 Derive gives -inf for every integer order. That is the limit only for
+        # an even order: Y_n(z) for n > 0 grows as -(n-1)!/pi*(2/z)^n, and Y_(-n) is
+        # (-1)^n*Y_n, so for an odd order the sign of the real part flips with the side
+        # from which z approaches 0, as the text's own values at negative z show:
+        # `BESSEL_Y(1, -1/1000)` is about 636.6 and `BESSEL_Y(1, 1/1000)` about -636.6.
+        # Rederive gives ±inf for an odd order, as it does for 1/0 and for a non-integer
+        # order whose limit has no sign. This departure is the maintainer's decision, made
+        # after reviewing Derive's answer; don't change it to follow Derive without
+        # asking.
         (
-            "BESSEL_Y(n, z):=IF(z = 0, -inf, IF(n < 0, (-1)^n, 1)*IF(n = 0, "
-            "BESSELY0(z), IF(ABS(n) = 1, BESSELY1(z), (BESSEL_Y1(ABS(n), z)) SUB "
-            "ABS(n) SUB 3)))"
+            "BESSEL_Y(n, z):=IF(z = 0, IF(MOD(n) = 0 AND IM(n) = 0, IF(MOD(n, 2) = 0, "
+            "-inf, ±inf), IF((MOD(2*n) = 0 AND IM(n) = 0) AND n < 0, 0, IF(RE(n) = 0, ?, "
+            "±inf))), IF(MOD(n) = 0 AND IM(n) = 0, IF(n < 0, (-1)^n, 1)*IF(n = 0, "
+            "BESSELY0(z), IF(ABS(n) = 1, BESSELY1(z), (BESSEL_Y1(ABS(n), z)) SUB ABS(n) "
+            "SUB 3)), IF(MOD(2*n) = 0 AND IM(n) = 0, "
+            "SQRT(2/pi)*SQRT(z)*SPHERICAL_BESSEL_Y(n - 1/2, z), (BESSEL_J(n, "
+            "z)*COS(n*pi) - BESSEL_J(- n, z))/SIN(n*pi))))"
         ),
         (
             "BESSEL_Y_SERIES(n, z, m):=2/pi*((euler_gamma + "

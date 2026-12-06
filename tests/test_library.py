@@ -2399,6 +2399,28 @@ LIBRARY_CASES = [
         ("APPROX(BESSEL_J(-1, 1))", "-0.4400505857"),
         ("BESSEL_J(1/2, pi/2)", "2/pi"),
         ("[BESSEL_J(0, 0), BESSEL_J(2, 0)]", "[1, 0]"),
+        # Half an odd integer as the order gives a closed form, with `1/SQRT(z)`, which
+        # holds for a negative `z` too. The Poisson integral holds only for orders above
+        # -1/2; a negative order comes by the recurrence from two between 0 and 2.
+        ("BESSEL_J(-1/2, z)", "IF(z = 0, ±inf, SQRT(2)*COS(z)/(SQRT(pi)*SQRT(z)))"),
+        (
+            "BESSEL_J(3/2, z)",
+            "IF(z = 0, 0, SQRT(2)*(SIN(z) - z*COS(z))/(SQRT(pi)*z^(3/2)))",
+        ),
+        ("BESSEL_J(-1/2, -2)", "-#i*COS(2)/SQRT(pi)"),
+        ("APPROX(BESSEL_J(-1/2, 1))", "0.4310988680"),
+        ("APPROX(BESSEL_J(-3/2, 1))", "-1.102495575"),
+        ("APPROX(BESSEL_J(1/2, 1))", "0.6713967071"),
+        (
+            "BESSEL_J(-2/3, z)",
+            "IF(z = 0, ±inf, 2*BESSEL_J(1/3, z)/(3*z) - BESSEL_J(4/3, z))",
+        ),
+        ("APPROX(BESSEL_J(-2/3, 1))", "0.1883402921"),
+        ("APPROX(BESSEL_J(-7/3, 2))", "0.7847095582"),
+        ("APPROX(BESSEL_J(1/3, -1))", "0.3654382010 + 0.6329575313*#i"),
+        # A complex order is no integer, though MOD gives 0 for `#i`.
+        ("APPROX(BESSEL_J(-3/2 + #i, 1))", "-5.242671957 + 4.086190353*#i"),
+        ("[BESSEL_J(-1/2, 0), BESSEL_J(1/3, 0), BESSEL_J(#i, 0)]", "[±inf, 0, ?]"),
     ),
     (
         "BESSEL_J_LIST",
@@ -2421,6 +2443,27 @@ LIBRARY_CASES = [
         ("APPROX(BESSEL_Y(1, 1))", "-0.7812128213"),
         ("APPROX(BESSEL_Y(2, 1))", "-1.650682606"),
         ("BESSEL_Y(0, 0)", "-inf"),
+        # At z = 0 an even integer order has the limit -inf from both sides; an odd one
+        # changes sign with the side, as 1/z does.
+        (
+            "[BESSEL_Y(1, 0), BESSEL_Y(-1, 0), BESSEL_Y(2, 0), BESSEL_Y(-2, 0), "
+            "BESSEL_Y(-3, 0)]",
+            "[±inf, ±inf, -inf, -inf, ±inf]",
+        ),
+        # A non-integer order is BESSEL_J's, `(J(v)*COS(v*pi) - J(-v))/SIN(v*pi)`, in
+        # closed form for half an odd integer.
+        ("BESSEL_Y(1/2, z)", "IF(z = 0, ±inf, -SQRT(2)*COS(z)/(SQRT(pi)*SQRT(z)))"),
+        (
+            "BESSEL_Y(-3/2, z)",
+            "IF(z = 0, 0, SQRT(2)*(z*COS(z) - SIN(z))/(SQRT(pi)*z^(3/2)))",
+        ),
+        ("BESSEL_Y(5/2, -3)", "SQRT(6)*#i*(3*SIN(3) - 2*COS(3))/(9*SQRT(pi))"),
+        ("APPROX(BESSEL_Y(1/2, 1))", "-0.4310988680"),
+        ("APPROX(BESSEL_Y(5/2, 1))", "-2.876387857"),
+        ("APPROX(BESSEL_Y(-7/3, 2))", "-0.1485849051"),
+        ("APPROX(BESSEL_Y(1/3, -1))", "-0.1394008206 + 0.9723257061*#i"),
+        ("APPROX(BESSEL_Y(1/2 + #i, 1))", "-0.9388020620 - 0.6819110928*#i"),
+        ("[BESSEL_Y(1/2, 0), BESSEL_Y(-1/2, 0), BESSEL_Y(1/3, 0)]", "[±inf, 0, ±inf]"),
     ),
     (
         "BESSEL_Y_SERIES",
