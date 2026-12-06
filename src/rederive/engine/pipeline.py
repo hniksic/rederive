@@ -1833,6 +1833,18 @@ def _simplified_fully(expression: sp.Basic, context: Context, decide: bool) -> s
     #
     # `over_numbers` is off so numeric denominators stay with their terms instead of
     # becoming a common denominator: `x^2/6 + x/2` comes back as authored.
+    #
+    # Derive 6.10 keeps a sum divided by a number as one quotient: `(x + 1)/2` and
+    # `(a + b + c)/3` stay, `(x + 1)/2 - 1` is `(x - 1)/2` (observed 2026-12-05), while
+    # `x/2 + 1/2` and `a/3 + b/3 + c/3` also stay as typed. Rederive writes the first
+    # two `x/2 + 1/2` and `a/3 + b/3 + c/3`. Sympy multiplies a number into a sum as it
+    # builds the product, so `(x + 1)/2` and `x/2 + 1/2` are one expression by the time
+    # anything here sees it, and the printer can't tell them apart. Telling them apart
+    # would mean holding the quotient unevaluated through every step of evaluation and
+    # simplification, each of which rebuilds it with sympy's evaluation. The departure
+    # follows the maintainer's standing instruction (2026-12-05) to drop a display-only
+    # change that means fighting sympy's canonical forms; the difficulty is the
+    # rationale. Don't change it to follow Derive without asking.
     expression = normal_form(expression, context.order, over_numbers=False)
     expression, beyond = _held_past_reach(expression)
     expression = _spelled(expression, context)
