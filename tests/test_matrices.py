@@ -270,6 +270,9 @@ PARTS = [
     ("[1, 1] DOTPRODUCT [[1, 2], [3, 4]]", "[4, 6]"),
     ("[[1, 2], [3, 4]] DOTPRODUCT [[1, 0], [0, 1]]", "[[1, 2], [3, 4]]"),
     ("[[1, 2], [3, 4]] DOTPRODUCT [1, 1, 1]", "[[1, 2], [3, 4]] DOTPRODUCT [1, 1, 1]"),
+    # The matrix product conjugates neither side, as Derive 6.10 gives both of these.
+    ("[[#i, 0], [0, 1]] DOTPRODUCT [#i, 1]", "[-1, 1]"),
+    ("[#i, 1] DOTPRODUCT [[#i, 0], [0, 1]]", "[-1, 1]"),
     ("[a, b, c] CROSSPRODUCT [d, e, f]", "[b*f - c*e, c*d - a*f, a*e - b*d]"),
     ("[a, b] CROSSPRODUCT [c, d]", "a*d - b*c"),
     ("[a, b, c] CROSSPRODUCT [d, e]", "[a, b, c] CROSSPRODUCT [d, e]"),
@@ -381,6 +384,13 @@ MANIPULATION = [
     ("REST([a, b, c], -3)", "[]"),
     ("REST([a], 1)", "[]"),
     ("FIRST([])", "FIRST([])"),
+    # A relation with an element that doesn't exist is undecided, as one with an access
+    # past the end of a vector is in Derive 6.10, though it decides `5 /= FIRST([])`.
+    ("5 /= FIRST([])", "5 /= FIRST([])"),
+    ("IF(5 /= FIRST([]), 1, 2, 3)", "3"),
+    ("IF(5 = FIRST([]), 1, 2, 3)", "3"),
+    ("IF(5 /= ELEMENT([1, 2], 3), 1, 2, 3)", "3"),
+    ("IF(5 /= [] SUB 1, 1, 2, 3)", "3"),
     ("REST([])", "[]"),
     ("REST([], 2)", "[]"),
     ("REST({})", "{}"),
@@ -1721,6 +1731,12 @@ STATISTICS = [
     ("VARIANCE([[1, 2], [3, 4]], [[5, 6], [7, 8]])", "[[1/2, 1/2], [1/2, 1/2]]"),
     ("AVERAGE([[1, 2], [3, 4]], [5, 6])", "[[3/2, 7/2], 11/2]"),
     ("AVERAGE([[1, 2], [3, 4]], [[5, 6, 7]])", "[[3/2, 7/2], [6]]"),
+    # A set is a sample among several as a vector is, as Derive 6.10 answers the first
+    # two.
+    ("AVERAGE({1, 2}, {3, 4})", "[3/2, 7/2]"),
+    ("AVERAGE([1, 2], {3, 4})", "[3/2, 7/2]"),
+    ("VARIANCE({1, 2, 2}, {3, 4} UNION {6})", "[1/2, 7/3]"),
+    ("AVERAGE({}, {1})", "AVERAGE({}, {1})"),
     # A sample with no values, or one of vectors, among them leaves the call standing.
     ("AVERAGE([], [1])", "AVERAGE([], [1])"),
     ("AVERAGE([[1, 2], [3]], [1])", "AVERAGE([[1, 2], [3]], [1])"),

@@ -4539,10 +4539,11 @@ def _statistic(over: Callable[[list], sp.Basic]) -> Handler:
     """A statistic of a sample, given in any of four forms.
 
     The sample is the arguments, the elements of a single vector or set, or, for a
-    single matrix, each of its rows (giving a vector of answers). Several vectors are
-    several samples, and the answer is the vector of their statistics, a matrix's being
-    the vector of its rows': `AVERAGE([1, 2], [3, 4])` is `[3/2, 7/2]`, and
-    `AVERAGE([[1, 2], [3, 4]], [5, 6])` is `[[3/2, 7/2], 11/2]`, as in Derive 6.10.
+    single matrix, each of its rows (giving a vector of answers). Several vectors or sets
+    are several samples, and the answer is the vector of their statistics, a matrix's
+    being the vector of its rows': `AVERAGE([1, 2], [3, 4])` is `[3/2, 7/2]`,
+    `AVERAGE([[1, 2], [3, 4]], [5, 6])` is `[[3/2, 7/2], 11/2]`, and `AVERAGE({1, 2},
+    {3, 4})` and `AVERAGE([1, 2], {3, 4})` are `[3/2, 7/2]`, as in Derive 6.10.
 
     A set's sample is its elements as the set holds them, each once, as `SUM` and `DIM`
     count them: `AVERAGE({1, 2, 4, 2})` is 7/3, and `AVERAGE({a, b, c})` is `(a + b +
@@ -4572,7 +4573,7 @@ def _statistic(over: Callable[[list], sp.Basic]) -> Handler:
                 return mapped(value, lambda row: sampled(list(row.args)))
             if isinstance(value, (Vector, SetOf)):
                 return sampled(list(value.args))
-        elif all(isinstance(value, Vector) for value in args):
+        elif all(isinstance(value, Vector) or is_set(value) for value in args):
             return Vector(*(handler(conv, [value]) for value in args))
         return sampled(args)
 
@@ -7357,7 +7358,17 @@ def _dimension(conv: Converter, args: list) -> sp.Basic:
 
 def _first(conv: Converter, args: list) -> sp.Basic:
     """`FIRST(v)`: the first element of a sequence, or of a set in its order. That of an
-    empty vector stands, as `[] SUB 1` does, as in Derive 6.10."""
+    empty vector stands, as `[] SUB 1` does, as in Derive 6.10.
+
+    A relation with the standing call stands too, like one with any expression whose
+    value isn't known. Derive 6.10 decides it: `5 /= FIRST([])` is `true`, so
+    `IF(5 /= FIRST([]), 1, 2, 3)` is 1, and `IF(5 = FIRST([]), 1, 2, 3)` is 2.
+    Rederive gives 3 for both, the branch of an undecided test. Derive has no
+    consistent rule for a missing element: it leaves `5 /= ELEMENT([1, 2], 3)`
+    undecided (`IF(5 /= ELEMENT([1, 2], 3), 1, 2, 3)` is 3), though past the end of
+    `[1, 2]` there is no element just as there is none in `[]`. And an element that
+    doesn't exist has no value for the relation to be decided on.
+    """
     value = _one(args)
     if is_set(value):
         (value,) = conv.sets_simplified([value])

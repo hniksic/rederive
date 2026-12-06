@@ -202,6 +202,7 @@ async def test_variables_reads_a_variable_as_its_value_simplified():
         "> InputMode := Word",
         "> n := x + y",
         ("VARIABLES(n)", "[x, y]"),
+        ("VARIABLES(n - n)", "[x, y]"),
         ("VARIABLES(n - n + a)", "[x, y, a]"),
         "> z0 := 0",
         ("VARIABLES(z0*a + b)", "[b]"),
@@ -209,6 +210,9 @@ async def test_variables_reads_a_variable_as_its_value_simplified():
         ("F((a^2*y^2 + a^2*y*z)/(y^2 + y*z))", "[a]"),
         "> G(v) := VARIABLES(v - v + w)",
         ("G(z)", "[z, w]"),
+        # A call of a defined function reads as its value, as in Derive 6.10.
+        "> f(x) := x + c",
+        ("VARIABLES(f(t))", "[c, t]"),
     )
 
 

@@ -5146,6 +5146,11 @@ def _joined_tests(name: str, tests: list[sp.Basic]) -> sp.Basic | None:
     holds, and its `false` is wrong for `w = 0`. This departure is the maintainer's
     decision, made after reviewing Derive's answer; don't change it to follow Derive
     without asking.
+
+    Derive 6.10 also gives `true` for `EVERY(k*w, k, [1, 2])`, whose tests `w` and
+    `2*w` are not statements. Rederive leaves that call standing. Derive reads such a
+    test as a comparison with zero (see `to_sympy.as_condition`), so at `w = 1` neither
+    test holds and `true` is wrong there as well.
     """
     if not all(is_statement(test) for test in tests):
         return None
