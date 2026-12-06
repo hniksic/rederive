@@ -52,7 +52,7 @@ NSOLVE(COS(x) = x, x)     x = 0.7390851332
 | `APPROX(u)`, `APPROX(u, n)` | the approX command, at the set precision or at n digits |
 | `TERMS(u)`, `FACTORS(u)` | the terms of a sum, the factors as [base, exponent] pairs, as a vector; of a logical u, the disjuncts and the conjuncts of its normal forms; with further arguments `a, x, ...`, after expanding or factoring by the amount a in the variables x, ... |
 | `NUMERATOR(u)`, `DENOMINATOR(u)` | the top and the bottom of a fraction |
-| `VARIABLES(u)` | the free variables, the main one first |
+| `VARIABLES(u)` | the free variables of u as written, before simplifying, the main one first |
 | `SUBST(u, v, w)` | u with w in place of each v |
 | `QUOTIENT(u, v)`, `QUOTIENT(u, v, x)` | polynomial quotient of u by v, in x |
 | `REMAINDER(u, v)`, `REMAINDER(u, v, x)` | the remainder |

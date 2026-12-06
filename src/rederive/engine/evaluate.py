@@ -141,7 +141,6 @@ from rederive.engine.to_sympy import (
     StringLiteral,
     Subscript,
     Vector,
-    absorbed_by_infinity,
     added,
     as_condition,
     chosen_from,
@@ -2058,14 +2057,92 @@ class _Evaluator(Converter):
         elif name in ("MOD", "MODS") and _powered(arguments) and not self.env.writing:
             values = self._power_residue(arguments)
         elif name == "VARIABLES":
-            # The variables of terms an infinity absorbs in the argument are listed
-            # too, those in the bodies of the functions it calls aside.
-            with absorbed_by_infinity(True):
-                values = [self.convert(argument) for argument in arguments]
-                return self.called(node, values)
+            return self._variables(node)
         else:
             values = [self._taken(argument) for argument in arguments]
         return self.called(node, values)
+
+    def _variables(self, node: Node) -> Any:
+        """`VARIABLES(u)`, which reads `u` before simplifying it, as Derive 6.10 does:
+        `VARIABLES(a - a + b)` is `[a, b]`, `VARIABLES(SIN(x)^2 + COS(x)^2 + y)` is `[x,
+        y]` and `VARIABLES(a/inf)` is `[a]`. The variables of the simplified argument
+        (see `_read_in_form`) are listed, and with them those written in it (see
+        `_written_variables`); a variable stands for its value, simplified.
+
+        So a variable that infinity absorbs is listed: the time-value-of-money program
+        in Derive User Group Newsletter 55 finds the one unknown among its arguments in
+        `VARIABLES(n + i + pv + pmt + fv)`, of which the number of periods `n` may be
+        `inf`. And a value passed to a program is read simplified: ODE.MTH's
+        `SYMMETRIC_TEST_2(v)` finds the variables of `v`, a quotient that cancels.
+        """
+        arguments = node.children[1:]
+        values = [self._taken(argument) for argument in arguments]
+        made = self.called(node, values)
+        if (
+            len(arguments) != 1
+            or self.env.writing
+            or not isinstance(made, Vector)
+            or self.context.function("VARIABLES") is not None
+        ):
+            return made
+        written = self._written_variables(arguments[0], frozenset())
+        if not written - set(made.args):
+            return made
+        return self.call("VARIABLES", [Vector(*made.args, *sp.ordered(written))])
+
+    def _written_variables(self, node: Node, bound: frozenset[str]) -> set[sp.Basic]:
+        """The variables written in `node`, a variable with a value standing for those of
+        its value, simplified. Names of functions and constants are no variables, nor
+        is a name in `bound`, a variable a call binds (see `_bound_by`).
+
+        A term with a factor 0, a quotient of 0 and a power to the 0 have no variables,
+        as Derive 6.10 reads them: `VARIABLES(0*a + b)`, `VARIABLES(0/a + b)` and
+        `VARIABLES(a^0 + b)` are `[b]`.
+        """
+        kind = node.kind
+        if kind is Kind.NAME:
+            name = str(node.value)
+            if name in bound:
+                return set()
+            value = _assigned_value(_value_of(sympy_of(self.convert(node))))
+            if not isinstance(value, sp.Basic):
+                return set()
+            if getattr(value, "name", None) != name:
+                (value,) = self._simplified([value])
+            return {
+                symbol
+                for symbol in _free_symbols(value)
+                if type(symbol) is not StringLiteral
+            }
+        if kind in (Kind.ASSIGN, Kind.FUNDEF, Kind.DOMAIN, Kind.STRING):
+            return set()
+        children = node.children
+        if kind is Kind.PRODUCT and any(self._zero(child) for child in children):
+            return set()
+        if kind is Kind.BINOP and (
+            node.value == "/" and self._zero(children[0])
+            or node.value == "^" and self._zero(children[1])
+        ):
+            return set()
+        if kind in (Kind.CALL, Kind.APPLY):
+            head, *children = children
+            if kind is Kind.CALL:
+                inner = _bound_by(str(head.value), children)
+                if inner:
+                    body, _, *rest = children
+                    return self._written_variables(body, bound | inner).union(
+                        *(self._written_variables(child, bound) for child in rest)
+                    )
+        return set().union(*(self._written_variables(child, bound) for child in children))
+
+    def _zero(self, node: Node) -> bool:
+        """Whether `node` is the number 0, or a variable whose value it is."""
+        if node.kind is Kind.NUMBER:
+            return numeral(node) == 0
+        if node.kind is Kind.NAME:
+            value = _value_of(sympy_of(self.convert(node)))
+            return isinstance(value, sp.Integer) and value == 0
+        return False
 
     def called(self, node: Node, taken: list) -> Any:
         """The call `node` on the values `taken`, its arguments evaluated as `_call`
@@ -2110,15 +2187,12 @@ class _Evaluator(Converter):
         if definition is not None:
             if self.env.writing:
                 return self.opaque(name, values)
-            with absorbed_by_infinity(False):
-                left_out = frozenset(
-                    index
-                    for index, argument in enumerate(arguments)
-                    if self._left_out(argument)
-                )
-                value = self._entered(
-                    name, definition, values, taken, left_out, arguments
-                )
+            left_out = frozenset(
+                index
+                for index, argument in enumerate(arguments)
+                if self._left_out(argument)
+            )
+            value = self._entered(name, definition, values, taken, left_out, arguments)
             if name == "LAPLACE" and definition is library_definition(name):
                 return _transform_where_it_converges(sympy_of(value), values)
             return value
@@ -6733,6 +6807,23 @@ def _mentioned_in(node: Node) -> tuple[frozenset[str], frozenset[str]] | None:
             return None
         pending.extend(each.children)
     return frozenset(names), frozenset(calls)
+
+
+def _bound_by(name: str, arguments: list[Node]) -> frozenset[str]:
+    """The variables the call of `name` on `arguments` binds in its first argument: those
+    of a binding built-in whose value doesn't depend on them, such as the index of
+    `SUM(k, k, 1, n)` and the variable of a definite integral or a limit. The
+    variable of `DIF`, `TAYLOR` and an indefinite `INT`, `SUM` or `PRODUCT` is not
+    bound, their value being a function of it: `VARIABLES(DIF(x*y, y))` is `[x, y]`,
+    as in Derive 6.10."""
+    if name not in BINDING_FUNCTIONS or len(arguments) < 2:
+        return frozenset()
+    if name in ("DIF", "TAYLOR") or (
+        name in ("INT", "SUM", "PRODUCT") and len(arguments) < (4 if name == "INT" else 3)
+    ):
+        return frozenset()
+    found = _variables_of(arguments[1])
+    return frozenset(found) if found is not None else frozenset()
 
 
 def _names_in_tree(node: Node) -> set[str]:

@@ -194,6 +194,24 @@ async def test_a_variable_added_to_an_infinite_value_is_among_the_variables():
     )
 
 
+async def test_variables_reads_a_variable_as_its_value_simplified():
+    # A variable stands for its value, which is simplified, though the argument
+    # around it is not. ODE.MTH's `SYMMETRIC_TEST_2(v)` asks for the variables of a
+    # quotient that cancels.
+    await run(
+        "> InputMode := Word",
+        "> n := x + y",
+        ("VARIABLES(n)", "[x, y]"),
+        ("VARIABLES(n - n + a)", "[x, y, a]"),
+        "> z0 := 0",
+        ("VARIABLES(z0*a + b)", "[b]"),
+        "> F(v) := VARIABLES(v)",
+        ("F((a^2*y^2 + a^2*y*z)/(y^2 + y*z))", "[a]"),
+        "> G(v) := VARIABLES(v - v + w)",
+        ("G(z)", "[z, w]"),
+    )
+
+
 async def test_a_parameter_without_an_argument_reads_the_global():
     await run(
         "> default1 := 1",

@@ -1785,21 +1785,31 @@ STRUCTURE = [
     # Strings follow the variables, in code-point order.
     ('VARIABLES(["∫", x, "a"])', '[x, "a", "∫"]'),
     ('MEMBER?("∫", VARIABLES(STRING(INT(1/SQRT(1 - x^4), x))))', "true"),
-    # The argument is simplified first, as in Derive: this one cancels to `a^2`.
-    # ODE.MTH's SYMMETRIC_TEST relies on this.
-    ("VARIABLES((a^2*y^2 + a^2*y*z)/(y^2 + y*z))", "[a]"),
-    # A quotient in `x` and `SQRT(y)` cancels; ODE.MTH's HOMOGENEOUS_4 asks whether
-    # this exponent is free of `x` and `y`. A standing integral is held as it is.
-    ("VARIABLES(x*(-(x + SQRT(y))/y - x/y)/(y*(x*(x + SQRT(y))/y^2 - x/(2*y^(3/2)))))",
-     "[]"),
-    ("VARIABLES(SIN(x)^2 + COS(x)^2 + y)", "[y]"),
-    ("VARIABLES(INT(SIN(x^3)/LN(x), x) + (a*y + y)/(a + 1))", "[x, y]"),
-    # A term an infinity absorbs keeps its variables, as in Derive; one that vanishes
-    # otherwise does not.
+    # The argument is read before it is simplified, as in Derive 6.10: the variables
+    # of terms that cancel, or that infinity absorbs, are listed.
+    ("VARIABLES(a - a + b)", "[a, b]"),
+    ("VARIABLES((a^2*y^2 + a^2*y*z)/(y^2 + y*z))", "[y, z, a]"),
+    ("VARIABLES(SIN(x)^2 + COS(x)^2 + y)", "[x, y]"),
+    ("VARIABLES(INT(SIN(x^3)/LN(x), x) + (a*y + y)/(a + 1))", "[x, y, a]"),
+    ("VARIABLES(inf + 1/a)", "[a]"),
+    ("VARIABLES(a/inf)", "[a]"),
     ("VARIABLES(a + inf)", "[a]"),
     ("VARIABLES(b - inf + 2*a)", "[a, b]"),
     ("VARIABLES([y + inf, x])", "[x, y]"),
-    ("VARIABLES(a - a + 0*b + inf)", "[]"),
+    ("VARIABLES(a - a + 0*b + inf)", "[a]"),
+    # A term with a factor 0, a quotient of 0 and a power to the 0 have none.
+    ("VARIABLES(0*a + b)", "[b]"),
+    ("VARIABLES(a*0 + b)", "[b]"),
+    ("VARIABLES(0/a + b)", "[b]"),
+    ("VARIABLES(a^0 + b)", "[b]"),
+    # A variable a sum, limit or definite integral binds is none; that of a derivative
+    # or an antiderivative, of which the value is a function, is.
+    ("VARIABLES(SUM(k, k, 1, n))", "[n]"),
+    ("VARIABLES(VECTOR(k*t, k, 1, 3))", "[t]"),
+    ("VARIABLES(INT(x*y, x, 0, 1))", "[y]"),
+    ("VARIABLES(LIM(x*y, x, 0))", "[y]"),
+    ("VARIABLES(DIF(x*y, y))", "[x, y]"),
+    ("VARIABLES(INT(0*y, y))", "[y]"),
     # NUMBER is a predicate and always answers a truth value. The manual's example is
     # the second pair: true exactly when the sum of two squares is a perfect square.
     ("NUMBER(2/3)", "true"),

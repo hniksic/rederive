@@ -17,7 +17,6 @@ name a variable.
 
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import datetime
 import functools
@@ -25,7 +24,7 @@ import math
 import operator
 import string
 import sys
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import product
@@ -2533,38 +2532,7 @@ def _scalar_sum(terms: list[sp.Basic]) -> sp.Basic:
         # `SIGN(0) + SIGN(0)` is any of -2, 0 and 2.
         return sp.nan
     total = sp.Add(*(_arithmetic(term) for term in terms))
-    absorbed = _ABSORBED.get()
-    infinities = (sp.oo, -sp.oo, sp.zoo)
-    if absorbed is not None and total.has(*infinities):
-        finite = sp.Add(*(part for part in parts if not part.has(*infinities)))
-        absorbed.update(finite.free_symbols - total.free_symbols)
     return _floors_as_residues(total) if total.has(sp.floor) else total
-
-
-#: The variables of the terms an infinity has absorbed in a sum, collected while the
-#: argument of `VARIABLES` is evaluated (see `absorbed_by_infinity`), or None.
-_ABSORBED: contextvars.ContextVar[set[sp.Basic] | None] = contextvars.ContextVar(
-    "absorbed", default=None
-)
-
-
-@contextlib.contextmanager
-def absorbed_by_infinity(collect: bool) -> Iterator[None]:
-    """Within it, collect the variables an infinity absorbs in a sum, into a fresh set,
-    or, unless `collect`, collect none.
-
-    `VARIABLES` lists them with those of its argument's value: `a + inf` is `inf` for
-    every `a`, but `VARIABLES(n + a)` with `n := inf` is `[a]`, as in Derive, whose
-    time-value-of-money program finds the one unknown among its arguments, of which
-    the number of periods may be `inf`, in the variables of their sum. The terms that
-    cancel or vanish otherwise take their variables with them: `VARIABLES(0*a)` and
-    `VARIABLES(a - a)` are `[]`.
-    """
-    token = _ABSORBED.set(set() if collect else None)
-    try:
-        yield
-    finally:
-        _ABSORBED.reset(token)
 
 
 def _floors_as_residues(total: sp.Basic) -> sp.Basic:
@@ -6120,10 +6088,9 @@ def _variables(conv: Converter, args: list) -> sp.Basic:
     `u` follow, in code-point order: a program finds the integral sign in the `STRING`
     tree of an answer with `MEMBER?("∫", VARIABLES(...))`.
 
-    The variables of terms an infinity absorbed in a sum in `u` are listed too (see
-    `absorbed_by_infinity`).
+    The evaluator adds the variables written in `u` (see `_Evaluator._variables`).
     """
-    found = _one(args).free_symbols | (_ABSORBED.get() or set())
+    found = _one(args).free_symbols
     by_name = {symbol.name: symbol for symbol in found if type(symbol) is sp.Symbol}
     strings = sorted(
         (symbol for symbol in found if isinstance(symbol, StringLiteral)),
