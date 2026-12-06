@@ -3768,13 +3768,38 @@ def annuity(
     )
 
 
+def _over_first(handler: Handler) -> Handler:
+    """`handler`, a financial function, applied to each element of a vector or set in its
+    first argument: `PMT({5, 6}, 2, 3)` is `{-147/8, -108/7}`, as in Derive 6.10. A
+    vector or set in a later argument leaves the call standing, as Derive leaves
+    `PMT(5, 2, {3, 4})` and `PMT({5, 6}, {2, 3}, 3)`: the functions of a fixed number
+    of arguments that Derive maps over a set map over its first argument only (see
+    `ELEMENTWISE` for those Rederive maps over later ones as well). A vector is mapped
+    over too: `PMT([5, 6], 2, 3)` is `[-108/7, -147/8]` in both.
+    """
+
+    def mapping(conv: Converter, args: list) -> sp.Basic:
+        if not args or not isinstance(args[0], (Vector, SetOf)):
+            return handler(conv, args)
+        first, *rest = args
+        if any(isinstance(value, (Vector, SetOf)) for value in rest):
+            raise TypeError("a collection after the first argument")
+        results = [mapping(conv, [each, *rest]) for each in first.args]
+        if isinstance(first, Vector):
+            return Vector(*results)
+        (joined,) = conv.sets_simplified([SetOf(*results)])
+        return joined
+
+    return mapping
+
+
 def _financial(args: list, count: int) -> list:
     """The arguments of a financial function, with optional ones filled in.
 
     The two optional values default to zero, as does the payment time (end of period).
     Too few or too many arguments raise, leaving the call inert, as does an argument
-    that isn't a scalar: the manual gives the functions no meaning on a vector or set,
-    which the formulas would take as a number, so `PMT({5, 6}, 2, 3)` stands.
+    that isn't a scalar: the formulas would take a vector or set as a number. A vector
+    or set in the first argument is mapped over before this (see `_over_first`).
     """
     if not 2 <= len(args) <= count:
         raise TypeError("not a financial contract")
@@ -3913,10 +3938,19 @@ def _rate(conv: Converter, args: list) -> sp.Basic:
     `RATE(n, p, v, f, t, 0, 1)`, where the last two arguments bound the search, and a
     negative rate or one above 100% needs explicit bounds. Only the filling in happens
     here, and it is idempotent.
+
+    A vector or set of numbers of periods stays in the call, which the pipeline then
+    answers for each of them, as `_over_first` does for the other financial functions.
     """
     if len(args) == 6 or len(args) > 7:
         raise TypeError("not a financial contract")
     bounds = args[5:7] or [sp.Integer(0), sp.Integer(1)]
+    first, *rest = args[:5]
+    if isinstance(first, (Vector, SetOf)):
+        if any(isinstance(value, (Vector, SetOf)) for value in [*rest, *bounds]):
+            raise TypeError("a collection after the first argument")
+        filled = _financial([sp.Integer(1), *rest], 5)[1:]
+        return conv.opaque("RATE", [first, *filled, *bounds])
     return conv.opaque("RATE", _financial(args[:5], 5) + bounds)
 
 
@@ -9469,10 +9503,10 @@ FUNCTIONS: dict[str, Handler] = {
     "POLY_MODS": _poly_mod(symmetric=True),
     "CHI": _chi,
     "NORMAL": _normal,
-    "PVAL": _present_value,
-    "FVAL": _future_value,
-    "PMT": _payment,
-    "NPER": _periods,
+    "PVAL": _over_first(_present_value),
+    "FVAL": _over_first(_future_value),
+    "PMT": _over_first(_payment),
+    "NPER": _over_first(_periods),
     "RATE": _rate,
     "RANDOM": _random,
     **{name: _in_degrees(name) for name in _IN_DEGREES},
@@ -9587,6 +9621,15 @@ MAPPED_OVER_EQUATIONS: frozenset[str] = (
 #: (length and direction, see `SET_ELEMENTWISE`), the aggregates `MAX`, `MIN`, `GCD`,
 #: ..., and `EXP` and `SQRT` of a square matrix, which are the matrix exponential and
 #: square root.
+#:
+#: Derive 6.10 maps a function of a fixed number of arguments over a set in its first
+#: argument only, and leaves `COMB(5, {1, 2})` standing (observed 2026-12-05). Rederive
+#: maps over a set in any argument, so that is `{5, 10}`: the set of the values the
+#: call takes at the set's elements, as it is for a set in the first argument, and
+#: mapping over the first argument only is a limitation of Derive's. This departure is
+#: the maintainer's decision, made on 2026-12-05 after reviewing Derive's answer; don't
+#: change it to follow Derive without asking. The financial functions, not here, map
+#: over their first argument only, as Derive's do (see `_over_first`).
 ELEMENTWISE: frozenset[str] = (
     frozenset(_TRIGONOMETRIC)
     | frozenset(_INVERSE_TRIGONOMETRIC)

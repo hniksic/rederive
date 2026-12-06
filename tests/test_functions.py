@@ -592,14 +592,14 @@ ANNUITIES = [
     # Too few or too many arguments: the call stays unevaluated.
     ("PMT(3)", "PMT(3)"),
     ("PMT(1, 2, 3, 4, 5, 6)", "PMT(1, 2, 3, 4, 5, 6)"),
-    # The functions have no meaning on a vector or set, which the formulas would take as
-    # a number: the call stays unevaluated.
-    ("PMT({5, 6}, 2, 3)", "PMT({5, 6}, 2, 3)"),
+    # A vector or set in the first argument gives an answer for each element; in a
+    # later one, which the formulas would take as a number, the call stays unevaluated.
+    ("PMT({5, 6}, 2, 3)", "{-147/8, -108/7}"),
     ("PMT(1, 2, [3, 4])", "PMT(1, 2, [3, 4])"),
-    ("PVAL({5, 6}, 2, 3)", "PVAL({5, 6}, 2, 3)"),
-    ("FVAL({5, 6}, 2, 3)", "FVAL({5, 6}, 2, 3)"),
-    ("NPER([5, 6], 2, 3)", "NPER([5, 6], 2, 3)"),
-    ("RATE({5, 6}, 2, 3)", "RATE({5, 6}, 2, 3)"),
+    ("PVAL({5, 6}, 2, 3)", "{-7/12, -24/49}"),
+    ("FVAL({5, 6}, 2, 3)", "{-24, -21}"),
+    ("NPER([5, 6], 2, 3)", "[LN(2/17)/LN(6), -LN(10)/LN(7)]"),
+    ("RATE({5, 6}, 2, 3)", "{RATE(5, 2, 3, 0, 0, 0, 1), RATE(6, 2, 3, 0, 0, 0, 1)}"),
     # The rate has no closed form, so it is searched for between bounds, which are part
     # of the answer: without bounds, the original fills in its default [0, 1].
     ("RATE(n, p, v)", "RATE(n, p, v, 0, 0, 0, 1)"),

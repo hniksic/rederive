@@ -4712,7 +4712,14 @@ def _rate_head(args: list, context: Context) -> sp.Basic:
 
     If the interval holds no rate, the call stays as is, like in the original:
     `RATE(36, -300, 9000, 0, 0, 0.5, 1)`.
+
+    A vector or set of numbers of periods gives the rate for each of them, as the other
+    financial functions do (see `to_sympy._over_first`).
     """
+    if len(args) == 7 and isinstance(args[0], (Vector, SetOf)):
+        first, *rest = args
+        results = [_rate_head([each, *rest], context) for each in first.args]
+        return (Vector if isinstance(first, Vector) else SetOf)(*results)
     if len(args) != 7 or not all(argument.is_number for argument in args):
         return _command_head("RATE", args)
     periods, payment, present, future, when, low, high = args

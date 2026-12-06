@@ -279,7 +279,8 @@ NORMAL(0)             1/2
 Here i is the interest rate per period, n the number of periods, p the payment per period,
 v and f the present and future value, and t is 1 if payments are made at the start of each
 period, 0 if at the end. Money received and money paid have opposite signs. Arguments left
-out at the end count as zero. RATE works only on numbers.
+out at the end count as zero. A vector or set in the first argument gives a vector or set
+of answers, one for each of its elements. RATE works only on numbers.
 
 ## Special functions
 
