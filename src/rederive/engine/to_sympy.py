@@ -6271,7 +6271,7 @@ def _summation(conv: Converter, args: list) -> sp.Basic:
     if len(args) == 3 and isinstance(args[2], (Vector, SetOf)):
         return added(_over_values(conv, args))
     if len(args) == 5:
-        return _stepped(conv, _summation, args, added)
+        return _stepped(conv, _summation, args, added, negated)
     args = _from_one(args)
     distributed = _over_vector_limits(conv, _summation, args)
     if distributed is not None:
@@ -6298,7 +6298,7 @@ def _product(conv: Converter, args: list) -> sp.Basic:
     if len(args) == 3 and isinstance(args[2], (Vector, SetOf)):
         return _multiplied_out(_over_values(conv, args))
     if len(args) == 5:
-        return _stepped(conv, _product, args, _multiplied_out)
+        return _stepped(conv, _product, args, _multiplied_out, _reciprocal)
     args = _from_one(args)
     distributed = _over_vector_limits(conv, _product, args)
     if distributed is not None:
@@ -6312,30 +6312,38 @@ def _multiplied_out(factors: list[sp.Basic]) -> sp.Basic:
     return multiplied(factors) if factors else sp.Integer(1)
 
 
+def _reciprocal(value: sp.Basic) -> sp.Basic:
+    return divided(sp.Integer(1), value)
+
+
 def _stepped(
     conv: Converter,
     build: Callable[[Converter, list], sp.Basic],
     args: list,
     combine: Callable[[list[sp.Basic]], sp.Basic],
+    invert: Callable[[sp.Basic], sp.Basic],
 ) -> sp.Basic:
     """`SUM(u, k, m, n, s)` or `PRODUCT(u, k, m, n, s)`: `k` runs `m, m + s, ...` while
     not past `n`, the index range of `VECTOR(u, k, m, n, s)`.
 
-    Numeric ends give the terms, combined by `combine`; there are none if the range runs
-    the wrong way. A step of 1 is the four-argument form. Otherwise the index is
-    counted by a fresh variable `j` from 0 to `FLOOR((n - m)/s)`, with `k` written as
-    `m + s*j`. A zero or symbolic step leaves the call standing.
+    Numeric ends give the terms, combined by `combine`. A range that runs the wrong way
+    gives the terms stepped back over, combined and then inverted by `invert` (see
+    `run_of`). A step of 1 is the four-argument form. Otherwise the index is counted by
+    a fresh variable `j` from 0 to `FLOOR((n - m)/s)`, with `k` written as `m + s*j`,
+    which follows the same convention, as sympy's does. A zero or symbolic step leaves
+    the call standing.
     """
     expression, index, low, high, step = args
     if type(index) is not sp.Symbol or not step.is_number or step.is_zero is not False:
         raise TypeError("not a step")
     if low.is_number and high.is_number:
-        count = sp.floor((high - low) / step) + 1
-        if not count.is_Integer:
+        if not sp.floor((high - low) / step).is_Integer:
             raise TypeError("not a range")
-        if count <= _STEPPED_OUT:
-            values = Vector(*steps(args[2:]))
-            return combine(_over_values(conv, [expression, index, values]))
+        run = run_of(low, high, step, _STEPPED_OUT)
+        if run is not None:
+            values, backwards = run
+            total = combine(_over_values(conv, [expression, index, Vector(*values)]))
+            return invert(total) if backwards else total
     if step == 1:
         return build(conv, [expression, index, low, high])
     count = sp.Dummy("j", integer=True, nonnegative=True)
@@ -7813,6 +7821,33 @@ def stepped(rest: list) -> Iterable[sp.Basic]:
         raise ValueError("no step")
     count = int(sp.floor((high - low) / step)) + 1
     return (low + step * offset for offset in range(max(count, 0)))
+
+
+def run_of(
+    low: sp.Basic, high: sp.Basic, step: sp.Basic, most: int
+) -> tuple[list[sp.Basic], bool] | None:
+    """The values a sum's or product's index takes from `low` to `high` by `step`, and
+    whether the range runs backwards.
+
+    As in Derive, the index starts at `low` and steps while not past `high`, so a
+    non-integer end is meaningful: there are `n` values, `n` being `(high - low)/step`
+    rounded down, plus 1. A negative `n` counts `-n` values back from `low`, which are
+    `low - step, low - 2*step, ...`; the sum over them, negated, or the product,
+    inverted, keeps `SUM(u, k, a, b, h) + SUM(u, k, b + h, c, h)` equal to the sum from
+    `a` to `c` in any order: `SUM(k, k, 5, 3)` is -4, `SUM(k, k, 7, 3, 2)` is -5 (from 5)
+    and `SUM(k, k, 5.5, 3)` is -8 (from 4.5 and 3.5). With a step of 1 that is the
+    convention sympy's `Sum` and `Product` follow for symbolic limits (Karr's).
+
+    None unless the count is an integer of at most `most` in size.
+    """
+    if not (low.is_number and step.is_number) or step.is_zero is not False:
+        return None
+    count = sp.floor((high - low) / step) + 1
+    if not count.is_Integer or abs(count) > most:
+        return None
+    if count >= 0:
+        return [low + step * offset for offset in range(int(count))], False
+    return [low - step * (offset + 1) for offset in range(int(-count))], True
 
 
 def _selected(conv: Converter, args: list) -> sp.Basic:

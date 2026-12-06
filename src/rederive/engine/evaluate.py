@@ -164,6 +164,7 @@ from rederive.engine.to_sympy import (
     as_written,
     over_values,
     programmed,
+    run_of,
     place_of,
     settled,
     sorted_by,
@@ -5804,15 +5805,10 @@ def _total(
     if len(limits) == 1 and isinstance(limits[0], (Vector, SetOf)):
         values = steps(limits)
     elif len(limits) == 3:
-        low, high, step = limits
-        if not (low.is_number and high.is_number and step.is_number):
+        run = run_of(*limits, _WRITTEN_OUT_OPAQUE)
+        if run is None:
             return None
-        if step.is_zero is not False:
-            return None
-        count = sp.floor((high - low) / step) + 1
-        if not count.is_Integer or count > _WRITTEN_OUT_OPAQUE:
-            return None
-        values = steps(limits)
+        values, backwards = run
     elif len(limits) in (1, 2):
         low, high = limits if len(limits) == 2 else (sp.Integer(1), *limits)
         run = _run_of(low, high, _WRITTEN_OUT)
@@ -5899,28 +5895,14 @@ def _opaque(summand: sp.Basic) -> bool:
 def _run_of(
     low: sp.Basic, high: sp.Basic, most: int
 ) -> tuple[list[sp.Basic], bool] | None:
-    """The values an index takes from `low` to `high`, and whether backwards.
+    """The values an index takes from `low` to `high` by one, and whether backwards
+    (see `run_of`).
 
-    As in Derive, the index starts at `low` and steps by one while not past `high`,
-    so a non-integer end is meaningful. `PARTS` bounds Rademacher's series by
-    `SQRT(n)/LOG(n, 11)`, which for `n` of 4 is 3.459: the index runs 1, 2, 3, where
-    sympy would plug the bound into Faulhaber's polynomial.
-
-    If `high` is below `low`, it counts that many steps back from `low - 1`, which
-    keeps `SUM(u, k, a, b) + SUM(u, k, b + 1, c)` equal to the sum from `a` to `c` in
-    any order: `SUM(k, k, 5, 3.5)` is -4, and `SUM(k, k, 5.5, 3)` is -8 (from 4.5 and
-    3.5).
-
-    Both ends must be numbers and the count at most `most`.
+    `PARTS` bounds Rademacher's series by `SQRT(n)/LOG(n, 11)`, which for `n` of 4 is
+    3.459: the index runs 1, 2, 3, where sympy would plug the bound into Faulhaber's
+    polynomial.
     """
-    if not low.is_number:
-        return None
-    count = sp.floor(high - low) + 1
-    if not count.is_Integer or abs(count) > most:
-        return None
-    if count >= 0:
-        return [low + step for step in range(int(count))], False
-    return [low - 1 - step for step in range(int(-count))], True
+    return run_of(low, high, sp.Integer(1), most)
 
 
 def _worked_out(made: sp.Basic, standing: set[sp.Basic], work_out: WorkOut) -> sp.Basic:

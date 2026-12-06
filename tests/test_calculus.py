@@ -246,15 +246,26 @@ def test_subst_diff_of_a_declared_function_is_the_difference_of_its_calls():
         ("PRODUCT({2, 3})", "6"),
         ("SUM([])", "0"),
         ("PRODUCT([])", "1"),
-        # A fifth argument is a step, the index range of VECTOR: one running the wrong
-        # way is empty, unlike the four-argument form, which counts back.
+        # A fifth argument is a step, the index range of VECTOR. A range running the
+        # wrong way counts back from the lower end by the step, as the four-argument
+        # form does by 1, and gives the negated sum or the reciprocal product of those
+        # terms; a range ending within one step of its start is empty.
         ("SUM(k, k, 1, 10, 2)", "25"),
         ("SUM(k, k, 10, 1, -3)", "22"),
         ("PRODUCT(k, k, 1, 10, 3)", "280"),
-        ("SUM(k, k, 5, 3, 1)", "0"),
-        ("PRODUCT(k, k, 5, 3, 1)", "1"),
+        ("SUM(k, k, 5, 3, 1)", "-4"),
+        ("PRODUCT(k, k, 5, 3, 1)", "1/4"),
         ("SUM(k, k, 5, 3)", "-4"),
         ("PRODUCT(k, k, 5, 3)", "1/4"),
+        ("SUM(k, k, 7, 3, 2)", "-5"),
+        ("SUM(k, k, 3, 5, -1)", "-4"),
+        ("PRODUCT(k, k, 7, 3, 2)", "1/5"),
+        ("SUM(k^2, k, 9, 3, 3)", "-36"),
+        ("SUM(k, k, 5, 3, -1)", "12"),
+        ("SUM(k, k, 5, 3, 2)", "0"),
+        ("PRODUCT(k, k, 5, 3, 2)", "1"),
+        ("PRODUCT(k*x, k, 7, 1, 2)", "1/(15*x^2)"),
+        ("SUM(k, k, 7, 3, 2/3)", "-25"),
         ("SUM(x^i, i, 0, 6, 2)", "x^6 + x^4 + x^2 + 1"),
         ("SUM(k, k, 1, 3, 0)", "SUM(k, k, 1, 3, 0)"),
         ("SUM(k, k, 1, 3, s)", "SUM(k, k, 1, 3, s)"),
