@@ -717,6 +717,14 @@ def _bare_term(term: sp.Basic, variable: sp.Basic) -> sp.Basic:
     A logarithm of something never positive is rewritten over its negation, a constant
     `pi*#i` away: sympy's `LN(SIN(x) - 1)` for `INT(SEC(x), x)` becomes `LN(1 -
     SIN(x))`.
+
+    Derive 6.10 gives `LN(TAN(x/2))` for `INT(1/SIN(x), x)` and `LN(TAN((2*x + pi)/4))`
+    for `INT(1/COS(x), x)` (observed 2026-12-05). Rederive gives `LN(1 - COS(x))/2 -
+    LN(COS(x) + 1)/2` and `LN(SIN(x) + 1)/2 - LN(1 - SIN(x))/2`, which are real wherever
+    they are defined; Derive's are complex on half of the intervals, where the tangent
+    is negative, as at `x = -pi/2` for the first. This departure is the maintainer's
+    decision, made on 2026-12-05 after reviewing Derive's answer; don't change it to
+    follow Derive without asking.
     """
     factor, rest = _split(term, variable)
     if not isinstance(rest, sp.log) or len(rest.args) != 1:

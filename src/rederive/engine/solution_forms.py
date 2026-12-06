@@ -222,6 +222,15 @@ def _formula(target: sp.Basic) -> sp.Basic | None:
     ):
         # An equation with an infinite or undefined side has no solution:
         # `TAN(2*alpha) = 4*SQRT(3)/0` is `TAN(2*alpha) = +-inf`.
+        #
+        # Derive 6.10 gives `a = 3*pi/4 OR a = -pi/4 OR a = pi/4` for `SOLVE(TAN(2*a) =
+        # inf, a)`, the same with `a = -3*pi/4` for `SOLVE(TAN(2*a) = 1/0, a)`, and `x =
+        # ±inf` for `SOLVE(x^2 = inf, x)` and for `SOLVE(1/x = 0, x)` (observed
+        # 2026-12-06). Rederive gives `false` for each (for `1/x = 0` because its
+        # numerator has no zero): TAN has no value at its poles, and `inf` is not a
+        # value `x` can take. Derive's first two answers disagree with each other. This
+        # departure is the maintainer's decision, made on 2026-12-06 after reviewing
+        # Derive's answer; don't change it to follow Derive without asking.
         return sp.false
     if isinstance(target, (BooleanAtom, Relational)):
         return target
@@ -1221,6 +1230,14 @@ def _bounded(
     In Approximate and Mixed precision an equation left unsolved is searched in the
     interval numerically, as `NSOLVE` would, unless the solve in `region` left it
     unsolved for having more solutions there than it lists.
+
+    Derive 6.10 gives `x = -2 OR x = 2` for `SOLVE(x^2 = 4, x, 0, 10)` (observed
+    2026-12-05): in Exact mode it ignores the bounds. Rederive gives `x = 2`, the
+    solutions within the bounds asked for, proved inside exactly; -2 is not in `[0,
+    10]`. With several variables the call stands (see `_read`), since Derive's help
+    doesn't say which variable the bounds belong to. This departure is the maintainer's
+    decision, made on 2026-12-05 after reviewing Derive's answer; don't change it to
+    follow Derive without asking.
     """
     low, high = bounds
     kept = _Found(minted=found.minted)
@@ -1402,6 +1419,12 @@ def _solutions(
     if call.bounds is not None:
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
+    # Derive 6.10 gives `[]` for `SOLUTIONS(x^2 < 4, x)` (observed 2026-12-05) and for
+    # `SOLUTIONS(x^2 /= 4, x)` (observed 2026-12-06). Rederive leaves each call as
+    # written: their solutions are intervals, which no vector of values lists, and `[]`
+    # would say that there is no solution, though every `x` between -2 and 2 is one.
+    # This departure is the maintainer's decision, made on 2026-12-05 and 2026-12-06
+    # after reviewing Derive's answers; don't change it to follow Derive without asking.
     if found.intervals:
         return None
     if found.everything:
@@ -1425,7 +1448,16 @@ def _conditional_rows(
     """The values of a disjunct that is no explicit solution but holds explicit ones
     under conditions on the parameters, each value `IF(condition, value)`, in the order
     `SOLUTIONS` lists them. Every value under conditions is arbitrary constants under
-    them: `[IF(a = b, @1)]`."""
+    them: `[IF(a = b, @1)]`.
+
+    Derive 6.10 gives `[]` for `SOLUTIONS(x^2 = 4 AND a = b, x)` and for `SOLUTIONS(a =
+    b, x)` (observed 2026-12-05). Rederive gives `[IF(a = b, 2), IF(a = b, -2)]` and
+    `[IF(a - b = 0, @1)]`. `[]` is wrong when `a = b`: then 2 and -2 solve the first,
+    and every `x` the second. A program testing `DIM(SOLUTIONS(...)) = 0` would
+    conclude that there is no solution. This departure is the maintainer's decision,
+    made on 2026-12-05 after reviewing Derive's answer; don't change it to follow Derive
+    without asking.
+    """
     if not isinstance(part, _Branch):
         row = _conditional_row(part, symbols)
         return [] if row is None else [row]

@@ -1578,6 +1578,13 @@ class _Evaluator(Converter):
         very assignment, so `a := a + 7` simplifies to `a := a + 7`, not to `a := a +
         14`. The same holds for one made at top level.
 
+        Derive 6.10, after `a := 3` and `a := a + 7`, writes the second as `a := a + 14`
+        and gives `a + 14` for `a` (observed 2026-12-06): it substitutes the new
+        definition into itself once more. Rederive gives `a := a + 7` and `a + 7`, what
+        was typed; the 14 is an artifact. This departure is the maintainer's decision,
+        made on 2026-12-06 after reviewing Derive's answer; don't change it to follow
+        Derive without asking.
+
         An assignment to a parameter of the running activation assigns the parameter,
         in a body that is no program as in one: with `m(p, q) := [q := 3, p]`, `m(y +
         1, y)` is `[3, y + 1]`, and `y` keeps no value. This is Derive 6.10's (observed
@@ -3343,6 +3350,14 @@ class _Evaluator(Converter):
         `ITERATE` over a count not known yet, which is counted once `n` is a number. In
         a definition being shown, or where the count is a parameter or bound variable,
         it may yet become a number, so the call is left as written.
+
+        Derive 6.10 gives 0 for `ITERATE(x^2, x, 0, n)` and `[1, -1, 1]` for
+        `ITERATES(-x, x, 1, n)` with `n` a variable (observed 2026-12-06): it iterates
+        until a value repeats, as if the count were omitted. Rederive leaves both as
+        written. Derive's reading makes `NTH_PRIME(n)` run forever, which Derive 6.10
+        does, and a count the user wrote may be given a value later. This departure is
+        the maintainer's decision, made on 2026-12-06 after reviewing Derive's answer;
+        don't change it to follow Derive without asking.
         """
         if name not in ("ITERATE", "ITERATES") or len(rest) != 2 or len(limits) != 2:
             return False
@@ -3441,6 +3456,14 @@ class _Evaluator(Converter):
         little deeper (see `_PASSED_OVER_DEPTH`); past that it stands, with nothing it
         did kept, as `fact(m)` with `IF(m = 0, RETURN 1)` does for a symbolic m rather
         than recurse without end.
+
+        Derive 6.10 gives 1 for `s(t)` with `s(x) := PROG(IF(x > 0, RETURN 0), 1)`
+        (observed 2026-12-05): an undecided IF runs neither branch, and the program
+        goes on. Rederive leaves `s(t)` standing: Derive's 1 is wrong for `t > 0`, where
+        `s(t)` is 0. An undecided equation is passed over in both, which library
+        programs rely on. This departure is the maintainer's decision, made on
+        2026-12-05 after reviewing Derive's answer; don't change it to follow Derive
+        without asking.
         """
         return self._chosen(node, arguments, self._tested(arguments[0]), statement)
 
@@ -5929,6 +5952,12 @@ def _transform_where_it_converges(value: sp.Basic, arguments: list[sp.Basic]) ->
     its value there: `LAPLACE(SIN(t), t, s)` is `1/(s^2 + 1)`, which the integral is
     for `s > 0`, rather than the conditional the integral alone gives for an `s` of any
     sign. A condition of another shape, or none, leaves the integral's value as it is.
+
+    Derive 6.10 gives `INT(#e^(-s*t)*SIN(t), t, 0, inf)` for `LAPLACE(SIN(t), t, s)`
+    (observed 2026-12-06): its utility only writes out the integral. Rederive gives
+    `1/(s^2 + 1)`, the transform as it is used, valid where it converges. This
+    departure is the maintainer's decision, made on 2026-12-06 after reviewing Derive's
+    answer; don't change it to follow Derive without asking.
     """
     if len(arguments) != 3 or type(arguments[2]) is not sp.Symbol:
         return value

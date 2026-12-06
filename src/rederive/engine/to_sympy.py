@@ -377,6 +377,13 @@ def _residue(cls: type[Modulo], value: sp.Basic, modulus: sp.Basic) -> sp.Basic 
     if value.is_number and modulus.is_number:
         quotient = value / modulus
         if cls.symmetric:
+            # Derive 6.10 gives `2 - 2*#i` for `MODS(5 + 3*#i, 4 + #i)` and `-1 - 2*#i`
+            # for `MODS(-7 - 5*#i, 3)` (observed 2026-12-06). Rederive gives `1 + 2*#i`
+            # and `-1 + #i`, the quotient rounded in each coordinate: residues of norm 5
+            # and 2, smaller than Derive's 8 and 5. Derive's `MODS(-z, 3)` isn't
+            # `-MODS(z, 3)`: `MODS(7 + 5*#i, 3)` is `1 - #i` in both. This departure is
+            # the maintainer's decision, made on 2026-12-06 after reviewing Derive's
+            # answer; don't change it to follow Derive without asking.
             real, imaginary = quotient.as_real_imag()
             whole = sp.floor(real + sp.S.Half) + sp.I * sp.floor(imaginary + sp.S.Half)
         else:
@@ -2843,6 +2850,13 @@ def power(base: sp.Basic, exponent: sp.Basic) -> sp.Basic:
     `[1, 2]^-1` is `[1/5, 2/5]`. Any other vector's power stands: `[a, b]^k` is not
     `[a^k, b^k]`, which would disagree with the integer power at k = 2.
 
+    Derive 6.10 gives `[a^k, b^k]` for `[a, b]^k` and `[1, 2^k]` for `[1, 2]^k`
+    (observed 2026-12-06), while its own `[1, 2]^2` is the dot square 5, so its
+    `VECTOR([1, 2]^k, k, 1, 3)` is `[[1, 2], 5, [5, 10]]`: the symbolic power disagrees
+    with the powers it stands for. Rederive leaves `[a, b]^k` and `[1, 2]^k` as
+    written. This departure is the maintainer's decision, made on 2026-12-06 after
+    reviewing Derive's answer; don't change it to follow Derive without asking.
+
     A set's power to a positive integer is the Cartesian product of that many copies:
     `{1, 2}^2` is `{[1, 1], [1, 2], [2, 1], [2, 2]}`.
     """
@@ -2930,7 +2944,18 @@ def _integer_product(left: list[list[int]], right: list[list[int]]) -> list[list
 def _scalar_to_vector(base: sp.Expr, exponent: Vector) -> sp.Basic:
     """`c^v` for a scalar `c`: for a square matrix `v`, the matrix exponential of
     `LN(c)*v` (standing if it has no closed form), otherwise the power to each element:
-    `x^[0, 1, 2]` is `[1, x, x^2]`."""
+    `x^[0, 1, 2]` is `[1, x, x^2]`.
+
+    Derive 6.10 gives `[[1, #e], [1, 1]]` for `EXP([[0, 1], [0, 0]])` and `#e^[[0, 1],
+    [0, 0]]`, and `[[1, 2], [1, 1]]` for `2^[[0, 1], [0, 0]]` (observed 2026-12-05): the
+    function of each element. Rederive gives the matrix exponentials `[[1, 1], [0, 1]]`
+    and `[[1, LN(2)], [0, 1]]`. Derive gives the matrix function for a diagonal matrix
+    (`EXP([[1, 0], [0, 2]])` is `[[#e, 0], [0, #e^2]]`, which is not the elements'
+    function, whose zeros would become ones) and the elements' function for this one,
+    so no single rule produces both. This departure is the maintainer's decision, made
+    on 2026-12-05 after reviewing Derive's answer; don't change it to follow Derive
+    without asking.
+    """
     matrix = _square_matrix(exponent)
     if matrix is None:
         return Vector(*(power(base, element) for element in exponent.args))
@@ -3301,6 +3326,12 @@ def _sqrt(conv: Converter, args: list) -> sp.Basic:
     """`SQRT(u)`, taken whatever the sign of a power in `u` under Branch Any.
 
     A vector's root is its power to 1/2, so a square matrix has its matrix root.
+
+    Derive 6.10 leaves `SQRT([[1, 1], [0, 1]])` as `[[1, 1], [0, 1]]^(1/2)` (observed
+    2026-12-05). Rederive gives `[[1, 1/2], [0, 1]]`, whose square is the matrix: a
+    correct answer where Derive gives none. This departure is the maintainer's
+    decision, made on 2026-12-05 after reviewing Derive's answer; don't change it to
+    follow Derive without asking.
     """
     argument = _one(args)
     if isinstance(argument, Vector):
@@ -5027,6 +5058,12 @@ def _is_prime(conv: Converter, args: list) -> sp.Basic:
 
     The manual's second argument is the number of rounds of a probabilistic test. The
     test here is deterministic, so it is accepted and ignored.
+
+    Derive 6.10 leaves `PRIME?(a*b)`, `PRIME?(a^2)` and `PRIME?(6*a)` as written, with
+    `a` and `b` declared Integer (2, inf) (observed 2026-12-06). Rederive gives `false`
+    for each: each is a product of two integers greater than 1. This departure is the
+    maintainer's decision, made on 2026-12-06 after reviewing Derive's answer; don't
+    change it to follow Derive without asking.
     """
     value, *rounds = args
     value = _numeric(conv, value)
@@ -8203,6 +8240,16 @@ def _sequence(
 
     A negative count iterates the inverse of `u` `|n|` times, which `MISC.MTH` uses to
     define `INVERSE(u, x) := ITERATE(u, x, x, -1)`. This needs the converted body.
+
+    Derive 6.10 gives `-2*SQRT(3)` for `ITERATE(x^3 - 12*x, x, 0, -1)` and
+    `-3*SQRT(3)/2` for `ITERATE(27/4 - x^2, x, 0, -1)` (observed 2026-12-06). Rederive
+    gives 0 and `3*SQRT(3)/2`: the principal inverse where there is one (see
+    `_inverted`), otherwise the first solution in SOLUTIONS' order (see
+    `_solved_at_each_value`), and for these two both rules give the first root in
+    SOLUTIONS' order. Each answer is a correct inverse, and Derive's choice follows no
+    rule found: its `ITERATE(x^2 - 4, x, 0, -1)` is 2, as here. This departure is the
+    maintainer's decision, made on 2026-12-06 after reviewing Derive's answer; don't
+    change it to follow Derive without asking.
     """
     names, values = _iterated_over(variable, start)
     if step is None:
@@ -8774,6 +8821,11 @@ def _rank(conv: Converter, args: list) -> sp.Basic:
     values of its variables, such as `x - 2`, leaves the call as written. In
     Approximate mode the entries are evaluated numerically first, and the rank is that
     of the rationals they become.
+
+    Derive 6.10 gives 2 for `RANK([[a, b], [c, d]])` (observed 2026-12-06). Rederive
+    leaves it as written: the rank is 1 when `a*d = b*c`, as for `a = b = c = d = 1`.
+    This departure is the maintainer's decision, made on 2026-12-06 after reviewing
+    Derive's answer; don't change it to follow Derive without asking.
     """
     value = _worked_out(_one(args), conv.context)
     _, pivots = reduced_echelon(_linear(value), generic=False)
@@ -9669,4 +9721,11 @@ ELEMENTWISE: frozenset[str] = (
 #: Functions applied to each element of an explicit set: those of `ELEMENTWISE`, and
 #: `ABS` and `SIGN`, whose length and direction belong to a vector only, so that
 #: `ABS({-1, 2})` is `{1, 2}`.
+#:
+#: Derive 6.10 gives 5 for `ABS({3, 4})` (observed 2026-12-05), the length of the
+#: vector `[3, 4]`. Rederive gives `{3, 4}`. A set has no order or multiplicity, so it
+#: is no vector: `{1, 1}` is `{1}`, whose length would be 1, while `ABS([1, 1])` is
+#: `SQRT(2)`. And Derive's own `SIGN` maps over a set. This departure is the
+#: maintainer's decision, made on 2026-12-05 after reviewing Derive's answer; don't
+#: change it to follow Derive without asking.
 SET_ELEMENTWISE: frozenset[str] = ELEMENTWISE | {"ABS", "SIGN"}

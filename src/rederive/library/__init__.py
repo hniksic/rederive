@@ -12,7 +12,16 @@ definitions made in Derive's own language (`texts`). Neither kind is a built-in:
   leaves an arbitrary function. Clearing the functions or variables removes the
   library's too. None of it comes back until a new session.
 - The definitions call each other by name, at the time of the call, so a user's
-  redefinition of one is what the others call.
+  redefinition of one is what the others call. A computed function calls none of
+  them, so redefining a name it would call changes nothing.
+
+  Derive 6.10 gives `x^6 - 1` for `CYCLOTOMIC(6, x)` after a first call of CYCLOTOMIC
+  and then `DIVISORS(n) := [1]`, and 0 for `STIRLING2(4, 2)` after `STIRLING(n, k) :=
+  0` (observed 2026-12-06): its library functions see a user's helper only if the
+  library file was loaded before the user defined it, so the same lines answer
+  differently depending on what ran before. Rederive gives `x^2 - x + 1` and 7
+  whatever ran before. This departure is the maintainer's decision, made on 2026-12-06
+  after reviewing Derive's answer; don't change it to follow Derive without asking.
 - A library function is a function name only before `(`, directly or after spaces; in
   Character mode only when the whole run of letters is its name. So `star + 1` is
   still a product of letters and `star(3)` and `star (3)` are calls. The two

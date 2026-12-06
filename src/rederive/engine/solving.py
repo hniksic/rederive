@@ -4132,6 +4132,12 @@ def _system(
         # every solution carries, written as given: `[2*y*COS(t) = 3*SIN(2*t), SIN(2*t)
         # = 0]` solved for `y` is `y = 3*SIN(t)/COS(t) AND SIN(2*t) = 0`. One that is
         # false has none.
+        #
+        # Derive 6.10 gives `[]` for `SOLVE([x + y = 1, a = 0], [x, y])` (observed
+        # 2026-12-06). Rederive gives `[x + y = 1 AND a = 0]`: `[]` is wrong when `a =
+        # 0`, where every point of the line `x + y = 1` is a solution. This departure is
+        # the maintainer's decision, made on 2026-12-06 after reviewing Derive's answer;
+        # don't change it to follow Derive without asking.
         kept = []
         rearranged: list[sp.Basic] = []
         for equation, residual in zip(equations, residuals, strict=True):
@@ -4178,6 +4184,16 @@ def _system(
         # Inconsistent only where the parameters take no special values: `[a = x, a =
         # y]` holds where `x = y`, and `[a = COS(t)^2 + 1, a = 2 - SIN(t)^2]` everywhere.
         # The equations that depend on the others are conditions on the parameters.
+        #
+        # Derive 6.10 gives `false` for `SOLVE(x + y = 1 AND 2*x + 2*y = k, [x, y])` and
+        # `[]` for its SOLUTIONS, and leaves `SOLVE(x = a AND x = b, x)` unsolved with
+        # `[]` for its SOLUTIONS (observed 2026-12-06). Rederive gives `x + y = 1 AND k =
+        # 2` and `[[IF(k = 2, @1), IF(k = 2, 1 - @1)]]`, and `x = a AND a - b = 0` and
+        # `[IF(a - b = 0, a)]`. At `k = 2` every point of the line `x + y = 1` is a
+        # solution, and at `a = b` so is `x = a`, so `false` and `[]` are wrong there,
+        # and the second system is solved where Derive gives no answer. This departure
+        # is the maintainer's decision, made on 2026-12-06 after reviewing Derive's
+        # answer; don't change it to follow Derive without asking.
         dependent = _dependent_conditions(residuals, chosen)
         if dependent is None:
             return _unsolvable(joined, context)
@@ -4820,6 +4836,12 @@ def _inequalities(
     `[x > 1, x < 3]` is `1 < x < 3`. A system in several variables is a region, which no
     list of solutions describes: it is left unsolved, and so is one with a periodic
     relation, which `reduce_inequalities` solves in one period only.
+
+    Derive 6.10 gives `x = pi` for `SOLVE(SIN(x) = 0 AND x > 1, x)` (observed
+    2026-12-05). Rederive leaves it unsolved, as `SIN(x) = 0 AND x - 1 > 0`: `x = pi`
+    leaves out `2*pi`, `3*pi` and every later multiple of `pi`, which satisfy both
+    relations as well. This departure is the maintainer's decision, made on 2026-12-05
+    after reviewing Derive's answer; don't change it to follow Derive without asking.
     """
     joined = Vector(*relations)
     if len(chosen) != 1:
@@ -4985,6 +5007,13 @@ def _on_circles(
     `(-pi, pi]`, near the origin, or where the system doesn't change under adding `pi`
     to the angle, as in `TAN(t)`, the one in `(-pi/2, pi/2]`, two solutions a half turn
     apart being one family.
+
+    Derive 6.10 leaves `SOLVE([a*COS(b) = 1, a*SIN(b) = 1], [a, b])` unsolved (observed
+    2026-12-06). Rederive gives the three solutions above, `a = SQRT(2) AND b = pi/4, a
+    = -SQRT(2) AND b = -3*pi/4, a = -SQRT(2) AND b = 5*pi/4`: a correct answer, each
+    solution checkable by substitution, where Derive gives none. This departure is the
+    maintainer's decision, made on 2026-12-06 after reviewing Derive's answer; don't
+    change it to follow Derive without asking.
     """
     angles: dict[sp.Symbol, tuple[sp.Basic, sp.Dummy, sp.Dummy]] = {}
     for variable in chosen:
@@ -5663,12 +5692,21 @@ def numeric_roots(
     happens to separate, written like the complete list a polynomial gives. So the rule
     is that several roots are given only where the list is known to be complete.
 
-    Which root is ours. Derive doesn't document its choice, and its recorded answers
-    follow no rule: `3*x*COS(x) - SIN(x) = 0` between 1 and 10 gave it 7.81, the third
-    root of three. The leftmost one is at least the same every time. Derive's help
-    gives one root for a polynomial with bounds as well; here it gives all of those in
-    the bounds, that list being complete. The doubling window is the one the Derive 3
-    manual describes for Mixed mode.
+    Which root is ours. Derive doesn't document its choice, and its answers follow no
+    rule found: Derive 6.10 gives `x = 0` for `NSOLVE(3*x*COS(x) - SIN(x) = 0, x)`, `x =
+    7.811334475` with the bounds 1 and 10, the last of the three roots between them, and
+    `x = -3.665191456`, which is `-7*pi/6`, for `NSOLVE(SIN(x) = 1/2, x)` (observed
+    2026-12-06). Rederive gives the leftmost root found, which is at least the same
+    every time: -7.811334475, 1.324194449 and -9.948376736 for those three.
+
+    Derive 6.10 gives one root for a polynomial with bounds as well: `x = 0` for
+    `NSOLVE(x^3 - x = 0, x, -2, 2)` and `[0]` for its NSOLUTIONS (observed 2026-12-06).
+    Rederive gives all three roots, -1, 0 and 1: every root within the bounds, that list
+    being complete, where Derive picks one.
+
+    Both departures are the maintainer's decision, made on 2026-12-06 after reviewing
+    Derive's answers; don't change them to follow Derive without asking. The doubling
+    window is the one the Derive 3 manual describes for Mixed mode.
     """
     polynomial = _number_polynomial(residual, variable)
     if polynomial is not None:

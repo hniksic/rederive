@@ -878,6 +878,14 @@ def compared(
             # false. A logical operator on variables may be bitwise on numbers, so
             # `(n AND d) = 0` stands.
             #
+            # Derive 6.10 gives `false` for `(n AND d) = 0`, and so 2 for `IF((n AND d)
+            # = 0, 1, 2, 3)` and for `IF((12 AND d) = 0, 1, 2, 3)` (observed
+            # 2026-12-06). Rederive leaves the relation standing, and the conditionals
+            # are 3: for integers AND is bitwise, and `12 AND 1` is 0, so the relation
+            # holds for `d = 1`. This departure is the maintainer's decision, made on
+            # 2026-12-06 after reviewing Derive's answer; don't change it to follow
+            # Derive without asking.
+            #
             # Derive 6.10 gives `x = 1` for `(x = 1) = 1` (observed 2026-12-06), as if
             # 1 were `true`. Rederive gives `false`. Derive's own tests read a number
             # `u` as the test `u = 0` (`IF(1, a, b)` is `b`, `IF(0, a, b)` is `a`), so by
@@ -4398,6 +4406,12 @@ def _limit_by_the_sign_of_a_parameter(asked: sp.Limit) -> sp.Basic | None:
     the limit for all nonzero `a` (at zero the expression is a different function).
     Otherwise, if the limit at `a = 0` is found too, the three make a conditional:
     `LIM(#e^(-a*x), x, inf)` is `IF(a > 0, 0, IF(a < 0, inf, 1))`.
+
+    Derive 6.10 gives `?` for `LIM(#e^(-k*t), t, inf)` and `LIM(x^a, x, inf)`
+    (observed 2026-12-06). Rederive gives `IF(k > 0, 0, IF(k < 0, inf, 1))` and `IF(a >
+    0, inf, IF(a < 0, 0, 1))`, which are right for every value of the parameter. This
+    departure is the maintainer's decision, made on 2026-12-06 after reviewing Derive's
+    answer; don't change it to follow Derive without asking.
     """
     expression, variable, point = asked.args[:3]
     parameters = asked.free_symbols
@@ -4887,6 +4901,16 @@ def _as_arc_cosh(argument: sp.Basic) -> sp.Basic:
 
     Numbers are left to sympy, which gets a shorter answer: `ACOSH(2)` is
     `LN(SQRT(3) + 2)` rather than `LN((SQRT(3) + 1)^2/2)`.
+
+    Derive 6.10 gives `-pi*#i/3` for `ACOSH(1/2)`, `-LN(SQRT(3) + 2) - pi*#i` for
+    `ACOSH(-2)` and `LN(-x - 1)/2 - LN(x - 1)/2` for `ATANH(x)` (observed 2026-12-05).
+    Rederive gives `#i*pi/3`, `LN(SQRT(3) + 2) + #i*pi` and `LN(x + 1)/2 - LN(1 - x)/2`,
+    the standard principal branch, with `ATANH` as sympy rewrites it in logarithms.
+    Derive's program contradicts its own help (InverseHyperbolicFunctions: "ACOSH(z)
+    simplifies to 2·LN(√(z - 1) + √(z + 1)) - LN(2)"), which at `z = 1/2` gives
+    `#i*pi/3`; Rederive follows the help. This departure is the maintainer's decision,
+    made on 2026-12-05 after reviewing Derive's answer; don't change it to follow Derive
+    without asking.
     """
     if argument.is_number:
         return sp.acosh(argument)
