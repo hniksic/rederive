@@ -1001,6 +1001,25 @@ async def test_iterates_runs_until_a_value_repeats_any_earlier_one():
     )
 
 
+async def test_an_argument_given_a_vector_by_the_body_is_evaluated_as_written():
+    """`18*b + [5, -22]` was simplified with `b` a number, to `[18*b + 5, 18*b - 22]`;
+    with a vector for `b` it is `18*[-2, 9] + [5, -22]`, not that vector of vectors. A
+    number for `b` is put into the simplified value."""
+    await run(
+        "> d(r, b) := ITERATE(b, r, [-2, 9], 1)",
+        ("d(b, 18*b + [5, -22])", "[-31, 140]"),
+        ("d(b, b*[1, 2])", "16"),
+        ("d(x, DIF(x^3, x))", "255"),
+        "> o(b) := d(b, 18*b + [5, -22])",
+        ("o(c)", "[-31, 140]"),
+        ("o(b)", "[-31, 140]"),
+        "> e(r, b) := ITERATE(b, r, 3, 1)",
+        ("e(b, 18*b + [5, -22])", "[59, 32]"),
+        "> v(r, b) := VECTOR(b, r, [[1, 2], [3, 4]])",
+        ("v(b, b + [10, 20])", "[[11, 22], [13, 24]]"),
+    )
+
+
 async def test_an_iterate_is_the_body_at_the_previous_one_then_simplified():
     """The body is not simplified with its variable symbolic first, as Derive 6.10
     doesn't: `(x^2 - 1)/(x - 1)` is `x + 1` only where `x` isn't 1, so at 1 the iterate

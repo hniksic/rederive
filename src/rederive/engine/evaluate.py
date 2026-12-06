@@ -417,13 +417,21 @@ class Argument:
     at each step: the value keeps `w SUB 1`, which selects an element once `w` is a
     vector. Likewise `ELEMENT([a, b, c], k)` substituted for the index of a `VECTOR`
     selects an element at each `k`, and `DIMENSION(x)` counts what `x` is given. The
-    argument as written is never evaluated again: `Q(z, x) := ITERATES(x + z SUB 2, x,
-    1, 1)` called with `ITERATES(DIF(w, x), w, x^2, 1)` for `z` iterates over `[x^2,
-    2*x]`, not over a derivative taken with `x` a number.
+    argument as written is not evaluated again for a number: `Q(z, x) := ITERATES(x + z
+    SUB 2, x, 1, 1)` called with `ITERATES(DIF(w, x), w, x^2, 1)` for `z` iterates over
+    `[x^2, 2*x]`, not over a derivative taken with `x` a number.
+
+    It is for a vector or a set, though, since the value was simplified with each
+    variable a number: `18*b + [5, -22]` is `[18*b + 5, 18*b - 22]` only for a number
+    `b`, and with `[-2, 9]` for `b` it is `[-31, 140]`, not a matrix. The argument as
+    written, `node`, is evaluated with those values instead, where the variables given
+    them read as themselves where it was written and evaluating it again repeats no
+    effect (see `_repeatable`).
     """
 
     env: Environment
     value: sp.Basic
+    node: Node | None = None
 
     @cached_property
     def names(self) -> frozenset[str]:
@@ -451,6 +459,9 @@ class Argument:
         that doesn't read back as an expression is substituted into as it stands, and
         so is one with a held value in it, which reading back would release.
         """
+        again = self._written_again(written, writing)
+        if again is not None:
+            return again
         context = self.env.context
         if context.store.held and has_held(self.value):
             return _over(self.value, written)
@@ -470,6 +481,33 @@ class Argument:
         )
         value = _value_of(_Evaluator(_at(plain, written)).convert(node))
         return _put_back(value, held)
+
+    def _written_again(
+        self, written: Mapping[sp.Basic, sp.Basic], writing: bool
+    ) -> sp.Basic | None:
+        """The argument as written, evaluated with `written` substituted, if that gives
+        a variable of the value a vector or a set; otherwise None."""
+        if self.node is None or not _repeatable(self.node, self.env.context):
+            return None
+        given = {
+            name
+            for symbol, value in written.items()
+            if isinstance(value, (Vector, SetOf))
+            and (name := getattr(symbol, "name", None)) in self.names
+        }
+        if not given:
+            return None
+        env = self.env
+        frame = env.frame
+        if any(
+            getattr(env.bindings.get(name, sp.Symbol(name)), "name", None) != name
+            or (frame is not None and name in frame.locals)
+            or any(getattr(symbol, "name", None) == name for symbol in env.written)
+            for name in given
+        ):
+            return None
+        again = replace(env, writing=writing)
+        return _value_of(_Evaluator(_at(again, written)).convert(self.node))
 
 
 def _held_apart(
@@ -575,6 +613,20 @@ def _assigned_names(node: Node) -> set[str]:
     for child in node.children:
         found |= _assigned_names(child)
     return found
+
+
+def _repeatable(node: Node, context: Context) -> bool:
+    """Whether evaluating `node` again does what evaluating it did: it assigns nothing,
+    draws no random number and calls no defined function, which may run a program."""
+    if node.kind is Kind.ASSIGN:
+        return False
+    if node.kind is Kind.CALL and node.children:
+        name = str(node.children[0].value)
+        if name in ("RANDOM", "PROG", "LOOP") or context.function(name) is not None:
+            return False
+    return all(
+        _repeatable(child, context) for child in node.children if isinstance(child, Node)
+    )
 
 
 def _symbol_names(value: sp.Basic) -> frozenset[str]:
@@ -2070,7 +2122,9 @@ class _Evaluator(Converter):
                     for index, argument in enumerate(arguments)
                     if self._left_out(argument)
                 )
-                value = self._entered(name, definition, values, taken, left_out)
+                value = self._entered(
+                    name, definition, values, taken, left_out, arguments
+                )
             if name == "LAPLACE" and definition is library_definition(name):
                 return _transform_where_it_converges(sympy_of(value), values)
             return value
@@ -2386,6 +2440,7 @@ class _Evaluator(Converter):
         values: list,
         taken: Sequence = (),
         left_out: frozenset[int] = frozenset(),
+        nodes: Sequence[Node] = (),
     ) -> Any:
         """A call of a defined function: its body evaluated in a new activation.
 
@@ -2402,7 +2457,8 @@ class _Evaluator(Converter):
         caller and the callee share it (see `NativeVector`).
 
         `left_out` are the positions of the arguments that name what the caller was not
-        given (see `_left_out`): their parameters are not given here either.
+        given (see `_left_out`): their parameters are not given here either. `nodes`
+        are the arguments as written, if known (see `Argument`).
 
         The value is the body's, or what a `RETURN` gives. An `exit` that ends nothing
         in the body ends what the caller is running (see `_Exit`), or the body if the
@@ -2428,6 +2484,7 @@ class _Evaluator(Converter):
             values = [Vector(*values)]
             taken = ()
             left_out = frozenset()
+            nodes = ()
         frame = Frame(frozenset(names), activation=True)
         bindings: dict[str, sp.Basic] = {}
         supplied: dict[str, Argument] = {}
@@ -2449,7 +2506,9 @@ class _Evaluator(Converter):
             if index < len(values):
                 value = values[index]
                 bindings[parameter] = value
-                supplied[parameter] = Argument(self.env, value)
+                supplied[parameter] = Argument(
+                    self.env, value, nodes[index] if index < len(nodes) else None
+                )
                 frame.locals.pop(parameter, None)
                 if index < len(taken) and type(taken[index]) is NativeVector:
                     frame.locals[parameter] = Cell(taken[index])
