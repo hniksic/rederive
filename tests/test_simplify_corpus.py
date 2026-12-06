@@ -69,15 +69,11 @@ _FUNCTION_HEAD = re.compile(r"([^\W\d]\w*\??)\s*\(([^()]*)\)\s*:=")
 #: - A definition calling functions the line does not define is printed with `2^(n+1)`
 #:   as `2*2^n`.
 #: - A quote's held value is an ordinary expression once it is the answer.
-#: - The equations of a solution, written in their order, are reordered and turned
-#:   around when simplified once more, where they hold a limit of a parameter.
 UNSETTLED: tuple[str, ...] = (
     "APPROX(CALL_PRICE(",
     "APPROX(STD_DEV(",
     "EULER_POLY(",
     "'(2+3)",
-    "IMPOSE_BV2(",
-    "IMPOSE_IC2(",
 )
 
 

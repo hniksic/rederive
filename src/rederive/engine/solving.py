@@ -4706,7 +4706,7 @@ def _held_at(
             return sp.true if truth else sp.false
         if isinstance(relation, sp.Equality):
             return unsolved_equation(difference, context)
-        return _written(at, context)
+        return oriented(_written(at, context))
     zero = _number_zero(difference)
     if isinstance(relation, (sp.Equality, sp.Unequality)):
         if zero is None:

@@ -721,17 +721,37 @@ def in_written_order(head: type, operands: Sequence[sp.Basic]) -> sp.Basic:
     """The conjunction or disjunction (`head` is `sp.And` or `sp.Or`) of `operands`, in
     their order if sympy makes nothing else of them.
 
-    An operand of the same kind is spliced in, so a chain is one run of operands. Where
-    sympy decides or shortens the statement (`p OR NOT p`), its answer stands and the
-    order is dropped.
+    An operand of the same kind is spliced in, so a chain is one run of operands. Of
+    operands that state the same, the first is kept: `x < 1 OR 1 > x` is `x < 1`. Where
+    sympy decides or shortens the statement otherwise (`p OR NOT p`), its answer stands
+    and the order is dropped.
     """
     flat: list[sp.Basic] = []
+    seen: set[sp.Basic] = set()
     for operand in operands:
-        flat.extend(operand.args if isinstance(operand, head) else (operand,))
+        for part in operand.args if isinstance(operand, head) else (operand,):
+            key = _canonical(unwritten(part))
+            if key not in seen:
+                seen.add(key)
+                flat.append(part)
     plain = head(*(unwritten(operand) for operand in flat))
-    if type(plain) is not head or len(plain.args) != len(set(flat)):
+    if type(plain) is not head or len(plain.args) != len(flat):
         return plain
     return _KEEPING_ORDER[head](*flat)
+
+
+def _canonical(statement: sp.Basic) -> sp.Basic:
+    """`statement` with each relation it joins by AND or OR, or is, in sympy's canonical
+    form, for telling whether two statements say the same: `a^2 = b` and `b = a^2` do.
+    A relation with `?` on a side has no canonical form and is left as it is."""
+    if isinstance(statement, (sp.And, sp.Or)):
+        return statement.func(*(_canonical(operand) for operand in statement.args))
+    if isinstance(statement, Relational) and not statement.has(sp.nan):
+        try:
+            return statement.canonical
+        except Exception:
+            return statement
+    return statement
 
 
 def unwritten(expression: sp.Basic) -> sp.Basic:
@@ -2010,7 +2030,7 @@ class Converter:
         if len(links) == 1:
             return links[0]
         try:
-            return in_written_order(sp.And, [_settled(link) for link in links])
+            return in_written_order(sp.And, links)
         except Exception:
             return Logical(sp.Symbol("AND"), *links)
 
@@ -8629,17 +8649,17 @@ def connected(word: str, operands: list[sp.Basic]) -> sp.Basic:
     if head is not None and not any(isinstance(each, sp.Number) for each in operands):
         # A number beside a statement is no truth value: sympy would read `p IFF 3`
         # as `p`.
-        settled = [_settled(operand) for operand in operands]
         try:
-            joined = head(*settled)
+            joined = head(*operands)
         except Exception:
             pass
         else:
             if type(joined) not in _KEEPING_ORDER:
                 return joined
             # The operands in the order given, where that is all the difference.
-            ordered = in_written_order(type(joined), settled)
-            return ordered if unwritten(ordered) == unwritten(joined) else joined
+            ordered = in_written_order(type(joined), operands)
+            same = _canonical(unwritten(ordered)) == _canonical(unwritten(joined))
+            return ordered if same else joined
     return Logical(sp.Symbol(word), *operands)
 
 
@@ -8740,22 +8760,6 @@ def is_logical(value: sp.Basic) -> bool:
 
 #: The inverse of `_HEADINGS`: operator name to sympy head.
 _BOOLEAN_HEADS = {word: head for head, word in _HEADINGS.items()}
-
-
-def _settled(operand: sp.Basic) -> sp.Basic:
-    """A boolean operand with relations put in canonical form.
-
-    A conjunction stores its operands as a set, ordered by spelling, and `a >= b` and
-    `b <= a` spell the same statement differently. Ranges print as chains, which
-    rewrites one into the other, so without canonicalization the order would change on
-    every round trip.
-
-    Nothing is decided or simplified; only the orientation of the relation changes. A
-    relation with `?` on a side is left as it is, which sympy can't orient.
-    """
-    if not isinstance(operand, Relational) or operand.has(sp.nan):
-        return operand
-    return operand.canonical
 
 
 def _identity_matrix(conv: Converter, args: list) -> sp.Basic:

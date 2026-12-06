@@ -2128,7 +2128,10 @@ def test_a_factor_without_the_variable_is_a_condition_on_the_parameters(
 WRITTEN_CONDITIONS = [
     ("SOLVE(x = 1 OR a = b, x)", "x = 1 OR a = b"),
     ("SOLVE(x = 1 OR 2*a = 2*b, x)", "x = 1 OR a = b"),
-    ("SOLVE(x = 1 OR 2*a + 4 = 2*b, x)", "x = 1 OR b = a + 2"),
+    ("SOLVE(x = 1 OR 2*a + 4 = 2*b, x)", "x = 1 OR a = b - 2"),
+    ("SOLVE(x = 1 OR a^2 = b, x)", "x = 1 OR a^2 = b"),
+    ("SOLVE(x = 1 OR b = a^2, x)", "x = 1 OR b = a^2"),
+    ("SOLVE(x = 1 OR 4 = a*b, x)", "x = 1 OR a*b = 4"),
     ("SOLVE(x = 1 OR a*b = 0, x)", "x = 1 OR a*b = 0"),
     ("SOLVE(x = 1 OR 2*a > 4, x)", "x = 1 OR a > 2"),
     ("SOLVE(x = 1 OR a^2 = 2, x)", "x = 1 OR a = -SQRT(2) OR a = SQRT(2)"),

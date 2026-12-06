@@ -268,11 +268,11 @@ def test_a_relation_chain_is_the_conjunction_it_means():
     """`1 <= a <= b` constrains `a` on both sides, as the shipped library intends.
     Nesting it as the grammar does would compare the truth value of `1 <= a` with `b`.
 
-    The links are canonicalized, so that `1 <= a` and `a >= 1` are the same object and
-    the two spellings of the pair one statement. They keep the order of the chain."""
+    The links keep the order and the orientation they are written in, which Simplify
+    rearranges (see `pipeline._rearranged`)."""
     a, b, c = sp.symbols("a b c", real=True)
-    assert convert("1 <= a <= b") == Written(sp.Ge(a, 1), sp.Le(a, b))
-    assert convert("a >= 1 AND a <= b") == convert("1 <= a <= b")
+    assert convert("1 <= a <= b") == Written(sp.Le(1, a), sp.Le(a, b))
+    assert convert("1 <= a AND a <= b") == convert("1 <= a <= b")
     assert convert("a < b < c") == Written(sp.Lt(a, b), sp.Lt(b, c))
     assert convert("a = b = c") == Written(sp.Eq(a, b), sp.Eq(b, c))
 
@@ -284,6 +284,18 @@ def test_a_boolean_operator_on_booleans_is_boolean():
     # The operands keep the order they are written in, which sympy's own don't have.
     assert convert("q OR p").args == (q, p)
     assert convert("q OR p OR q").args == (q, p)
+
+
+def test_a_relation_joined_by_and_or_or_keeps_its_orientation():
+    """A relation is not turned around to sympy's canonical form when it is joined to
+    others: Simplify orients it by its own rules. Two spellings of one relation are one
+    operand, the first written."""
+    a, b, x = sp.symbols("a b x", real=True)
+    assert convert("x = 1 OR a^2 = b").args == (sp.Eq(x, 1), sp.Eq(a**2, b))
+    assert convert("y < 2 AND 1 > x AND x < 1").args == (
+        sp.Lt(sp.Symbol("y", real=True), 2),
+        sp.Gt(1, x),
+    )
 
 
 @pytest.mark.parametrize(

@@ -530,6 +530,28 @@ def test_a_relation_simplify_cannot_rearrange_stays(text):
     assert simp(text) == text
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Below the top level, so rearranged by the same rules; Derive 6.10 keeps
+        # `a^2 = b` in SOLVE's answer (observed 2026-12-05).
+        ("x = 1 OR a^2 = b", "x = 1 OR a^2 = b"),
+        ("x = 1 OR b = a^2", "x = 1 OR b = a^2"),
+        ("x > 1 AND 2*a + 4 = 2*b", "x > 1 AND a = b - 2"),
+        ("x = 1 OR 3 = y", "x = 1 OR y = 3"),
+        ("y < x AND x < 3", "y < x < 3"),
+        ("y = 2 AND 5 > x + y", "y = 2 AND x < 3"),
+        # Two spellings of one relation are one, the first written.
+        ("y > 2 OR x < 1 OR 1 > x", "y > 2 OR x < 1"),
+    ],
+    ids=str,
+)
+def test_a_relation_joined_by_and_or_or_is_rearranged_by_the_same_rules(
+    text, expected
+):
+    assert simp(text) == expected
+
+
 def test_a_complex_variable_is_not_solved_for():
     assert simp("x^2 < 4", COMPLEX_X) == "x^2 < 4"
     assert simp("[x^2 = 4]", COMPLEX_X) == "[x^2 = 4]"
