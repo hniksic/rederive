@@ -513,6 +513,10 @@ LIBRARY_CASES = [
         ("PARTS(50)", "204226"),
         ("PARTS(100)", "190569292"),
         ("MOD(PARTS(5*1000 + 4), 5)", "0"),
+        ("PARTS(-1)", "0"),
+        ("PARTS(-7)", "0"),
+        ("PARTS(1/2)", "PARTS(1/2)"),
+        ("PARTS(n)", "PARTS(n)"),
     ),
     (
         "PARTS_LIST",

@@ -9374,6 +9374,13 @@ def _of_integer(function: Callable[[int], Any]) -> Handler:
     return handler
 
 
+def _partitions(conv: Converter, args: list) -> sp.Basic:
+    """`PARTS(n)`: the number of partitions of the integer `n`, 0 for a negative `n`, as
+    the generating function `PRODUCT(1/(1 - x^k), k, 1, inf)` gives it."""
+    (number,) = _integers(args)
+    return sp.Integer(sp.partition(number)) if number >= 0 else sp.Integer(0)
+
+
 def _divisors(conv: Converter, args: list) -> sp.Basic:
     """`DIVISORS(n)`: the positive divisors of the positive integer `n`, in order."""
     return Vector(*(sp.Integer(each) for each in sp.divisors(_natural(_one(args), 1))))
@@ -9788,7 +9795,7 @@ _COMPUTED: dict[str, Handler] = {
     "PRIMITIVE_ROOT": _primitive_root,
     "CATALAN": _of_natural(sp.catalan),
     "BELL": _bell,
-    "PARTS": _of_natural(sp.partition),
+    "PARTS": _partitions,
     "EULER": _of_natural(sp.euler),
     "HARMONIC_NUMBER": _of_natural(sp.harmonic),
     "STIRLING": _stirling(cycles=False),
