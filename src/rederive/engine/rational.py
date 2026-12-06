@@ -101,8 +101,14 @@ def _antiderivative(
     formal: bool = False,
 ) -> sp.Basic:
     p, q = integrand.as_numer_denom()
-    p = sp.Poly(p, variable, composite=False, field=True)
-    q = sp.Poly(q, variable, composite=False, field=True)
+    surds = _surds(integrand, variable)
+    if surds:
+        domain = {"extension": surds}
+        p, q = sp.Poly(p, variable, **domain), sp.Poly(q, variable, **domain)
+    else:
+        domain = {}
+        p = sp.Poly(p, variable, composite=False, field=True)
+        q = sp.Poly(q, variable, composite=False, field=True)
     coefficient, p, q = p.cancel(q)
     polynomial, p = p.div(q)
     result = polynomial.integrate(variable).as_expr()
@@ -110,12 +116,23 @@ def _antiderivative(
         return coefficient * result
     rational, remainder = ratint_ratpart(p, q, variable)
     numerator, denominator = remainder.as_numer_denom()
-    numerator, denominator = sp.Poly(numerator, variable), sp.Poly(denominator, variable)
+    numerator = sp.Poly(numerator, variable, **domain)
+    denominator = sp.Poly(denominator, variable, **domain)
     polynomial, numerator = numerator.div(denominator)
     result += rational + polynomial.integrate(variable).as_expr()
     if not numerator.is_zero:
         pieces = _over_parametric_quadratics(numerator, denominator, variable, binomials)
-        if pieces is None:
+        if pieces is None and surds:
+            result += sum(
+                (
+                    _logarithmic(n, factor, variable)
+                    for n, factor in _over_surd_factors(
+                        numerator, denominator, variable, surds
+                    )
+                ),
+                sp.S.Zero,
+            )
+        elif pieces is None:
             result += _logarithmic(numerator, denominator, variable)
         else:
             result += _merged(
@@ -192,6 +209,69 @@ def _over_parametric_quadratics(
         cofactor = product.exquo(factor)
         piece = (numerator * cofactor.invert(factor)).rem(factor)
         piece = sp.Poly(sp.cancel(piece.as_expr() / scale), x, field=True)
+        if not piece.is_zero:
+            pieces.append((piece, factor))
+    return pieces
+
+
+# SymPy limitation, still in 1.15.0rc3: polynomials with a surd such as `sqrt(2)` in
+# their coefficients default to the `EX` domain, where `cancel`, `ratint_ratpart` and the
+# resultant in `ratint_logpart` never reduce the coefficients: for a quartic over `(t**2 +
+# 1)**2*(t**4 + 8*t**3 + 2*t**2 - 8*t + 1)` with `sqrt(2)` in the numerator they swell to
+# thousands of digits, `ratint_logpart` fails after seconds, and sympy's `integrate`
+# doesn't finish in ten minutes. Over the field the surds generate they stay small.
+def _surds(integrand: sp.Basic, variable: sp.Basic) -> list[sp.Basic] | None:
+    """The square roots of rationals in the coefficients of a rational function, as the
+    generators of the field to compute in, or None if there are none, or the
+    coefficients have other irrational parts or more than `_SURDS` of them."""
+    surds = set()
+    for power in integrand.atoms(sp.Pow):
+        if power.has(variable):
+            if not power.exp.is_Integer:
+                return None
+            continue
+        if not (power.base.is_Rational and power.base.is_positive):
+            return None
+        if not power.exp.is_Rational or power.exp.q != 2:
+            return None
+        surds.add(sp.sqrt(power.base))
+    if not surds or len(surds) > _SURDS:
+        return None
+    if (
+        integrand.free_symbols - {variable}
+        or integrand.has(sp.I)
+        or integrand.atoms(sp.NumberSymbol, sp.Function)
+    ):
+        return None
+    return sorted(surds, key=sp.default_sort_key)
+
+
+#: The most square roots `_surds` takes as generators of the field.
+_SURDS = 2
+
+
+def _over_surd_factors(
+    numerator: sp.Poly, denominator: sp.Poly, x: sp.Basic, surds: list[sp.Basic]
+) -> list[tuple[sp.Poly, sp.Poly]]:
+    """The proper fraction split into partial fractions over the irreducible factors of
+    its squarefree denominator over the field the surds generate, as (numerator,
+    factor) pairs.
+
+    Over `QQ(SQRT(2))` the quartic `t^4 + 8*t^3 + 2*t^2 - 8*t + 1` is a product of two
+    quadratics. Integrated over the whole denominator, the resultant in `ratint_logpart`
+    still has coefficients of hundreds of digits; over each factor apart it is small.
+    """
+    _, factors = denominator.factor_list()
+    factors = [factor for factor, _ in factors]
+    product = factors[0]
+    for factor in factors[1:]:
+        product *= factor
+    scale = denominator.LC() / product.LC()
+    pieces = []
+    for factor in factors:
+        cofactor = product.exquo(factor)
+        piece = (numerator * cofactor.invert(factor)).rem(factor)
+        piece = sp.Poly(sp.radsimp(piece.as_expr() / scale), x, extension=surds)
         if not piece.is_zero:
             pieces.append((piece, factor))
     return pieces

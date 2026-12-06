@@ -1090,6 +1090,26 @@ def test_an_antiderivative_pairs_roots_whose_radicals_are_written_apart():
     assert simp("INT(1/(x^10 + 1), x, 0, inf)") == "pi*(SQRT(5) + 1)/10"
 
 
+def test_a_rational_function_with_square_roots_in_its_coefficients_is_integrated():
+    """Over the field `SQRT(2)` generates, the numerator cancels a quadratic factor of
+    `t^4 + 8*t^3 + 2*t^2 - 8*t + 1`, and the logarithms are over the roots of the other.
+    Computed with `SQRT(2)` as an unknown, the coefficients swell to thousands of digits
+    and sympy doesn't finish in ten minutes."""
+    integrand = (
+        "-16*t*((SQRT(2) + 1)*t^4 + 2*SQRT(2)*t^3 - 2*SQRT(2)*t^2 - 2*SQRT(2)*t"
+        " + SQRT(2) - 1)/((t^2 + 1)^2*(t^4 + 8*t^3 + 2*t^2 - 8*t + 1))"
+    )
+    assert simp(f"INT({integrand}, t)") == (
+        "-2*ATAN(t) - SQRT(3)*LN(t + SQRT(6) + SQRT(3) + SQRT(2) + 2)/3"
+        " + SQRT(3)*LN(t + SQRT(2) - SQRT(3) - SQRT(6) + 2)/3"
+        " + 2*SQRT(2)*(t + 1)/(t^2 + 1)"
+    )
+    answer = simp(f"INT({integrand}, t, 1 - SQRT(2), 0)")
+    value = to_sympy(parse_expression(answer, ParseState()).node)
+    assert not value.has(sp.Integral, sp.I)
+    assert abs(float(value.evalf(30)) - 0.347220376366135) < 1e-12
+
+
 @pytest.mark.parametrize("n", [7, 9])
 def test_an_integral_of_a_rational_function_converging_at_infinity_is_finite(n):
     """The logarithms in the antiderivative of `1/(x^n + 1)` grow as `LN(x)` with
