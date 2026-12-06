@@ -81,8 +81,6 @@ __all__ = [
     "approximated",
     "approximation_digits",
     "carried",
-    "drawn_fraction",
-    "drew_fractions",
     "is_approximation",
     "noting_approximations",
     "reapproximated",
@@ -491,22 +489,6 @@ R = TypeVar("R")
 #: The approximate numbers produced by the running command, if any, each with the fewest
 #: digits it was made to.
 _noted: ContextVar[dict[Fraction, int] | None] = ContextVar("noted", default=None)
-#: Whether the running command drew a random number in [0, 1) (see `drawn_fraction`).
-_drawn: ContextVar[list[bool] | None] = ContextVar("drawn", default=None)
-
-
-def drawn_fraction() -> None:
-    """Record that the running command drew a random number in [0, 1), which Derive
-    gives as an approximate number (see `drew_fractions`)."""
-    drawn = _drawn.get()
-    if drawn is not None:
-        drawn[0] = True
-
-
-def drew_fractions() -> bool:
-    """Whether the running command drew a random number in [0, 1)."""
-    drawn = _drawn.get()
-    return bool(drawn and drawn[0])
 
 
 def noting_approximations(command: Callable[P, R]) -> Callable[P, R]:
@@ -533,11 +515,9 @@ def _noting() -> Iterator[None]:
         yield
         return
     token = _noted.set({})
-    drawn = _drawn.set([False])
     try:
         yield
     finally:
-        _drawn.reset(drawn)
         _noted.reset(token)
 
 

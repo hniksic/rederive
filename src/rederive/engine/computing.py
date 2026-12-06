@@ -19,6 +19,7 @@ from __future__ import annotations
 from rederive.engine.client import (
     ORDER_LIST,
     PATIENCE,
+    RANDOM_START,
     Amount,
     Angle,
     Branch,
@@ -63,6 +64,7 @@ from rederive.engine.variables import expression_variables, relation_of
 __all__ = [
     "ORDER_LIST",
     "PATIENCE",
+    "RANDOM_START",
     "Amount",
     "Angle",
     "Branch",

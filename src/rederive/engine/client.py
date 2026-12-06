@@ -39,6 +39,7 @@ from rederive.engine.context import (
     Domain,
     DomainKind,
     Precision,
+    RANDOM_START,
     StepLimitExceeded,
     TrigPower,
     domain_of_node,
@@ -51,6 +52,7 @@ from rederive.model.expr import Kind, Node
 __all__ = [
     "ORDER_LIST",
     "PATIENCE",
+    "RANDOM_START",
     "Amount",
     "Angle",
     "Branch",

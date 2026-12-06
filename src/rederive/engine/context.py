@@ -514,6 +514,10 @@ class _Cleared:
 #: The value of a global whose value a command took away, `x :=`.
 CLEARED = _Cleared()
 
+#: The state `RANDOM`'s generator starts from, as Derive's does: its first draw is
+#: always the same until seeded, `RANDOM(1)` giving 0.3397745829 and `RANDOM(100)` 33.
+RANDOM_START = 10000
+
 
 @dataclass(frozen=True)
 class Context:
@@ -547,7 +551,7 @@ class Context:
     only increases, so no two solves in a worksheet produce the same constant. It
     lives here so that answers depend only on the tree and the context.
     """
-    random_state: int = field(default=0, compare=False)
+    random_state: int = field(default=RANDOM_START, compare=False)
     """The state of `RANDOM`'s generator when the command starts, a 32-bit number.
 
     Session state, like the arbitrary index: each draw steps it, and the command's
@@ -712,7 +716,7 @@ class Context:
         *,
         order: Sequence[str] | None = None,
         arbitrary_index: int = 1,
-        random_state: int = 0,
+        random_state: int = RANDOM_START,
         domains: Mapping[str, Domain] | None = None,
         assignments: Mapping[str, Node] | None = None,
         functions: Mapping[str, Definition] | None = None,

@@ -550,8 +550,8 @@ class Session:
         #: undo: solving `x = x` three times gives `@1`, `@2` and `@3`.
         self.arbitrary = 1
         #: The state of `RANDOM`'s generator, which each draw steps; a session starts
-        #: at 0, so it draws reproducibly until seeded.
-        self.random = 0
+        #: from the same state, so it draws reproducibly until seeded.
+        self.random = engine.RANDOM_START
         self._next_number = 1
         #: Whether a file is being read, which is lexed in Word mode whatever its lines
         #: assign to `InputMode`; see `reading_file`.

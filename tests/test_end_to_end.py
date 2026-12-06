@@ -48,8 +48,8 @@ SCENARIO = [
     "> bump(n) := PROG(glob :+ n, glob)",
     ("bump(3)", "10"),
     ("glob", "10"),
-    ("RANDOM(1000)", "0"),
-    ("RANDOM(1000)", "618"),
+    ("RANDOM(1000)", "339"),
+    ("RANDOM(1000)", "586"),
     ('PROG(LOAD("util1.mth"), ADD1(3, 4))', "7"),
     ("ADD1(5, 6)", "11"),
     # Sets, strings and the domains.

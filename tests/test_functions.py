@@ -671,8 +671,8 @@ def test_a_random_number_is_a_number():
     assert 0 <= Fraction(simp("RANDOM(1)")) < 1
     assert simp("RANDOM(-5)") == "5"
     assert Fraction(simp("RANDOM(0)")) >= 0
-    # A positive fraction scales a number in [0, 1); anything else stays unevaluated.
-    assert 0 <= Fraction(simp("RANDOM(6.5)")) < Fraction(13, 2)
+    # Anything else stays unevaluated, a fraction too, as in Derive.
+    assert simp("RANDOM(13/2)") == "RANDOM(13/2)"
     assert simp("RANDOM(x)") == "RANDOM(x)"
     assert simp("RANDOM(-3/2)") == "RANDOM(-3/2)"
 
@@ -721,26 +721,54 @@ async def test_a_session_draws_from_derives_generator():
     ]
 
 
-async def test_a_number_drawn_from_zero_to_one_is_approximate():
-    # Derive draws `RANDOM(1)` as an approximate number, so what is computed from it is
-    # shown in decimals; the draws themselves are the same.
-    logarithm, floors, fraction = await answers(
-        "> RANDOM(-10)",
+async def test_a_number_drawn_from_zero_to_one_is_an_exact_rational():
+    # Derive 6.10, from the seed 10000: the draw is a rational agreeing with the states'
+    # leading bits to the precision, 1806909/5317964 in Derive, and what is computed
+    # from it is exact; the decimal is the Approximate answer.
+    first, logarithm, floors, decimal = await answers(
+        "> RANDOM(-10000)",
+        "RANDOM(1)",
+        "> RANDOM(-10000)",
         "-LN(RANDOM(1))/2",
-        "> RANDOM(-10)",
+        "> RANDOM(-10000)",
         "VECTOR(FLOOR(10^6*RANDOM(1)), i, 1, 5)",
-        "> RANDOM(-10)",
-        "[RANDOM(1), 1/3]",
+        "> RANDOM(-10000)",
+        "> Precision := Approximate",
+        "RANDOM(1)",
     )
-    assert logarithm == "0.8564562846"
-    assert floors == "[180339, 236987, 765358, 641051, 468350]"
-    assert fraction == "[0.1803397748, 0.3333333333]"
+    assert "/" in first
+    assert abs(Fraction(first) - Fraction(1806909, 5317964)) < Fraction(1, 10**11)
+    assert logarithm == f"-LN({first})/2"
+    assert floors == "[339774, 231083, 931130, 574482, 908519]"
+    assert decimal == "0.3397745829"
 
 
-async def test_a_new_session_draws_from_the_state_zero():
+@pytest.mark.parametrize(
+    ("digits", "state"),
+    [(6, 4162938894), (10, 3587705363), (19, 17550048), (30, 2773854645)],
+)
+async def test_a_number_drawn_from_zero_to_one_takes_the_states_its_precision_needs(
+    digits, state
+):
+    # Derive 6.10: five draws take one state each at six digits, two at ten, three at
+    # nineteen and four at thirty, so the state that follows them is the 6th, 11th, 16th
+    # or 21st from the seed.
+    *_, following = await answers(
+        f"> PrecisionDigits := {digits}",
+        "> RANDOM(-10000)",
+        "> VECTOR(RANDOM(1), i, 1, 5)",
+        "RANDOM(2^32)",
+    )
+    assert following == str(state)
+
+
+async def test_a_new_session_draws_from_derives_starting_state():
+    # The state 10000: a fresh Derive's `RANDOM(1)` is 1806909/5317964, and DERIVE
+    # Newsletter #17's redim.mth, made in a fresh session, starts its matrix of
+    # `RANDOM(100)` with these five.
     assert await answers("VECTOR(RANDOM(100), i, 5)", "RANDOM([2^32, 2^32])") == [
-        "[0, 61, 17, 58, 80]",
-        "[3859210750, 2886860527]",
+        "[33, 58, 23, 51, 93]",
+        "[4162938894, 2467384703]",
     ]
 
 

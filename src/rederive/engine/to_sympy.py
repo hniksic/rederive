@@ -50,8 +50,8 @@ from rederive.engine.approximation import (
     GUARD,
     approximated,
     carried_over,
-    drawn_fraction,
     rescaled,
+    simplest_rational,
 )
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
 from rederive.engine.context import (
@@ -3929,12 +3929,28 @@ def _seeded(context: Context, seed: int) -> None:
 
 
 def _fraction_drawn(context: Context) -> sp.Rational:
-    """A number in [0, 1): two steps of the state, as the high and low halves of a
-    64-bit fraction."""
-    high = _drawn(context)
-    low = _drawn(context)
-    drawn_fraction()
-    return sp.Rational(high * _MODULUS + low, _MODULUS**2)
+    """A number in [0, 1), as Derive draws it: successive states are the 32-bit digits
+    of a fraction, the first the most significant, as many as the working precision's
+    bits need (see `_working_bits`), and its leading bits are approximated as `APPROX`
+    approximates a rational. Derive's answer is what its own `APPROX` gives for those
+    bits, a rational of about twelve digits at the default precision; Rederive's
+    `APPROX` doesn't choose the same rational, but one agreeing with it to the
+    precision."""
+    bits = _working_bits(context.precision_digits)
+    steps = -(-bits // 32)
+    drawn = 0
+    for _ in range(steps):
+        drawn = drawn * _MODULUS + _drawn(context)
+    leading = sp.Rational(drawn >> (32 * steps - bits), 2**bits)
+    return simplest_rational(leading, context.precision_digits)
+
+
+def _working_bits(digits: int) -> int:
+    """The bits of precision Derive works with for `digits` decimal digits:
+    `4*CEILING(5*digits + 6, 6)`, Albert Rich in DERIVE Newsletter #54, p.7. Its
+    `RANDOM(1)` draws as many 32-bit states as these bits need: one at six digits,
+    two at ten, three at twenty."""
+    return 4 * -(-(5 * digits + 6) // 6)
 
 
 def _random(conv: Converter, args: list) -> sp.Basic:
@@ -3943,11 +3959,11 @@ def _random(conv: Converter, args: list) -> sp.Basic:
     For an integer n above 1, `FLOOR(n*f)`, an integer in [0, n), where f is a fraction
     in [0, 1) whose 32-bit digits are successive states, the first the most significant:
     one step for n up to 2^32, and for a larger n as many steps as its outcomes need 32-bit
-    digits (five for 10^40), so that a large n has all its digits drawn. For 1, a number
-    in [0, 1) from two steps (see `_fraction_drawn`); for a positive non-integer rational
-    n, n times that. A negative integer n makes `-n` the
-    state and returns it; 0 seeds with the centiseconds since the start of the current
-    year, and returns them. Anything else stays as written and draws nothing.
+    digits (five for 10^40), so that a large n has all its digits drawn. For 1, an
+    approximate number in [0, 1) (see `_fraction_drawn`). A negative integer n makes
+    `-n` the state and returns it; 0 seeds with the centiseconds since the start of the
+    current year, and returns them. Anything else, a fraction included, stays as written
+    and draws nothing, as in Derive.
 
     The state is the session's (see `Context.random_state`) and the command carries its
     final value back (`Store.random`), so recorded draws after a seed reproduce. There
@@ -3976,8 +3992,6 @@ def _random(conv: Converter, args: list) -> sp.Basic:
         centiseconds = int((now - start).total_seconds() * 100)
         _seeded(context, centiseconds)
         return sp.Integer(centiseconds)
-    if number.is_Rational and number > 0:
-        return number * _fraction_drawn(context)
     raise TypeError("not a number of outcomes")
 
 

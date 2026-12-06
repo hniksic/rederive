@@ -49,11 +49,7 @@ from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.logic.boolalg import Boolean, BooleanAtom, BooleanFunction
 from sympy.simplify.fu import TR2, TR5, TR6, TR7, TR8, TR11
 
-from rederive.engine.approximation import (
-    approximated,
-    drew_fractions,
-    noting_approximations,
-)
+from rederive.engine.approximation import approximated, noting_approximations
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount, Result
 from rederive.engine.context import (
     Branch,
@@ -224,15 +220,6 @@ def simplify(
         # The answer is written under the settings in force when the command ends,
         # which a program may have changed.
         written = context.store.context or context
-        if drew_fractions() and written.precision is Precision.EXACT:
-            # A random number in [0, 1) is approximate, as Derive's is: what is
-            # computed from it is shown in decimals, `-LN(RANDOM(1))/2` rather than
-            # the logarithm of a 64-bit fraction, while integers drawn or computed
-            # exactly from it (`FLOOR(10^6*RANDOM(1))`) stay integers.
-            written = replace(
-                written.with_precision(Precision.MIXED), notation=Notation.DECIMAL
-            )
-            value = approximated(value, written)
         return from_sympy(
             value,
             written,
