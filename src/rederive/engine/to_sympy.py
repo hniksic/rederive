@@ -3267,8 +3267,6 @@ def _exactly(number: sp.Rational) -> int | Fraction:
         return int(number)
     return Fraction(int(number.p), int(number.q))
 
-    return handler
-
 
 def _exp(conv: Converter, args: list) -> sp.Basic:
     """`EXP(u)`, which is `#e^u`, so a square matrix's is its matrix exponential."""
