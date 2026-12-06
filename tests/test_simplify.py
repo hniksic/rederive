@@ -1323,6 +1323,22 @@ TRIGONOMETRY = [
     ("ATAN(x/SQRT(1 - x^2))", "ASIN(x)", None),
     ("ASIN(x/SQRT(x^2 + 1))", "ASIN(x/SQRT(x^2 + 1))", COMPLEX_X),
     ("ATAN(x/SQRT(1 - x^2))", "ATAN(x/SQRT(1 - x^2))", COMPLEX_X),
+    # The angle of a point on a circle about the origin is an arc of the other
+    # coordinate over the radius, as in Trigonometry.dmo. `ATAN(y, x)` is
+    # `-#i*LN((x + #i*y)/SQRT(x^2 + y^2))`, so this holds for every complex value, also
+    # off the circle's real diameter: `ATAN(2, SQRT(-3))` is `ASIN(2)`.
+    ("ATAN(x, SQRT(1 - x^2))", "ASIN(x)", None),
+    ("ATAN(z, SQRT(1 - z^2))", "ASIN(z)", declared("z :epsilon Complex")),
+    ("ATAN(2, SQRT(-3)) - ASIN(2)", "0", None),
+    ("ATAN(SQRT(1 - x^2), x)", "ACOS(x)", None),
+    ("ATAN(SQRT(-3), 2) - ACOS(2)", "0", None),
+    ("ATAN(SQRT(-3), -2) - ACOS(-2)", "0", None),
+    ("ATAN(x, SQRT(4 - x^2))", "ASIN(x/2)", None),
+    ("ATAN(x, SQRT(a^2 - x^2))", "ASIN(x/a)", declared("a :epsilon Real (0, inf)")),
+    ("ATAN(x + 1, SQRT(-x^2 - 2*x))", "ASIN(x + 1)", None),
+    # Not where the radius may be 0 or depend on the coordinate.
+    ("ATAN(x, SQRT(a^2 - x^2))", "ATAN(x, SQRT(a^2 - x^2))", None),
+    ("ATAN(x, SQRT(x^2 - 1))", "ATAN(x, SQRT(x^2 - 1))", None),
     # The reciprocal arcs are defined (6.4) as `ASEC(z) = ACOS(1/z)` and
     # `ACSC(z) = ASIN(1/z)` for any `z`, so need no domain. Neither appears in
     # answers.

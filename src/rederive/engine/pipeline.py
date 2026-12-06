@@ -6983,6 +6983,8 @@ def _shorter_arc(expression: sp.Basic) -> sp.Basic | None:
     Both hold only for real `u` (for complex `u` the root's branch cut makes them
     differ by a period), so arguments not known to be real are left alone.
     """
+    if isinstance(expression, sp.atan2):
+        return _arc_of_angle(*expression.args)
     if not isinstance(expression, (sp.asin, sp.atan)):
         return None
     sides = _over_a_root(expression.args[0])
@@ -6995,6 +6997,34 @@ def _shorter_arc(expression: sp.Basic) -> sp.Basic | None:
         return sp.atan(leg)
     if isinstance(expression, sp.atan) and _vanishes(square + leg**2 - 1):
         return sp.asin(leg)
+    return None
+
+
+def _arc_of_angle(ordinate: sp.Basic, abscissa: sp.Basic) -> sp.Basic | None:
+    """`ATAN(y, x)` as an arc sine or cosine where one coordinate is the root that puts
+    the point on the circle of radius `SQRT(c)`: `ATAN(y, SQRT(c - y^2))` is
+    `ASIN(y/SQRT(c))` and `ATAN(SQRT(c - x^2), x)` is `ACOS(x/SQRT(c))`, for a `c`
+    positive for every value of its variables and free of the other coordinate's.
+
+    Both hold for every complex value of the other coordinate, not only for real ones
+    inside the circle. `ATAN(y, x)` is `-#i*LN((x + #i*y)/SQRT(x^2 + y^2))`, which here is
+    `-#i*LN(SQRT(1 - w^2) + #i*w)` with `w = y/SQRT(c)`, the principal `ASIN(w)`, or
+    `-#i*LN(w + #i*SQRT(1 - w^2))` with `w = x/SQRT(c)`, the principal `ACOS(w)`: the
+    reciprocal of `v = #i*w + SQRT(1 - w^2)` is `SQRT(1 - w^2) - #i*w`, so `v` has a
+    nonnegative real part, and `LN(#i/v)` is `#i*pi/2 - LN(v)`, giving
+    `pi/2 - ASIN(w)`. So `ATAN(x, SQRT(1 - x^2))` is `ASIN(x)` also where `ABS(x) > 1`.
+    """
+    for root, other, arc in (
+        (abscissa, ordinate, sp.asin),
+        (ordinate, abscissa, sp.acos),
+    ):
+        if not (isinstance(root, sp.Pow) and root.exp is sp.S.Half):
+            continue
+        square = sp.expand(root.base + other**2)
+        if other.free_symbols and square.has(*other.free_symbols):
+            continue
+        if always_positive(square):
+            return arc(other / sp.sqrt(square))
     return None
 
 
