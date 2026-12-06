@@ -365,6 +365,23 @@ async def test_in_character_mode_a_library_name_is_a_whole_run_before_a_parenthe
     ]
 
 
+async def test_in_character_mode_a_library_name_spaced_from_its_parenthesis_is_a_call(
+    session,
+):
+    """As in Derive, as without the spaces. An unknown name stays letters, and a
+    defined function of one letter is called already."""
+    assert await simplified(session, "FIBONACCI (10)") == "55"
+    assert await simplified(session, "divisors (12)") == "[1, 2, 3, 4, 6, 12]"
+    assert await simplified(session, "PRIME_POWER?  (27)") == "true"
+    # Letters that spell a function across the run make the call, with a space or not.
+    assert await simplified(session, "aSIN (1)") == "pi/2"
+    assert await simplified(session, "aSIN(1)") == "pi/2"
+    assert session.author("h (x + 1)").text == "h*(x + 1)"
+    assert session.author("star  + 1").text == "s*t*a*r + 1"
+    session.author("f(t) := t^2")
+    assert await simplified(session, "f (3)") == "9"
+
+
 def test_a_library_name_inside_a_longer_run_is_letters(session):
     assert session.author("xstar(3)").text == "x*s*t*a*r*3"
 

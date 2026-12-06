@@ -13,9 +13,9 @@ definitions made in Derive's own language (`texts`). Neither kind is a built-in:
   library's too. None of it comes back until a new session.
 - The definitions call each other by name, at the time of the call, so a user's
   redefinition of one is what the others call.
-- A library function is a function name only directly before `(` (and, in Word mode,
-  before spaces and `(`); in Character mode only when the whole run of letters is its
-  name. So `star + 1` is still a product of letters and `star(3)` is a call. The two
+- A library function is a function name only before `(`, directly or after spaces; in
+  Character mode only when the whole run of letters is its name. So `star + 1` is
+  still a product of letters and `star(3)` and `star (3)` are calls. The two
   library variables are variable names, as if declared.
 - The definitions are never entries of the worksheet, so a save never writes them, and
   a load report never mentions them.

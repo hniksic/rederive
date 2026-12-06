@@ -474,12 +474,12 @@ class Lexer:
     def _library_call(self, written: str, stop: int) -> str | None:
         """The library function a whole run spelled `written` calls, ending at `stop`.
 
-        A library function is a name only where it is called: directly before `(`, or
-        in Word mode after spaces too. Anywhere else the run reads as if the library
-        did not exist, so in Character mode `star + 1` stays a product of letters.
+        A library function is a name only where it is called: before `(`, directly or
+        after spaces, in both input modes, as in Derive, where `FIBONACCI (10)` is 55 in
+        Character mode too. Anywhere else the run reads as if the library did not
+        exist, so in Character mode `star + 1` stays a product of letters.
         """
-        if self.state.input_mode == InputMode.WORD:
-            stop = self.skip_space(stop)
+        stop = self.skip_space(stop)
         if not self.at(stop, "("):
             return None
         return self.state.library_function(written)
