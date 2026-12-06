@@ -1996,6 +1996,37 @@ DECOMPOSITION = [
     ("FACTORS((x^2 - 1)*(x + 3)^2)", "[[x^2 - 1, 1], [x + 3, 2]]"),
     ("FACTORS((x^2 - 1)*(x + 3)^2, Rational)", "[[x + 3, 2], [x - 1, 1], [x + 1, 1]]"),
     ("FACTORS(4*x^2 + 12*x*y + 5*y^2, Rational)", "[[2*x + 5*y, 1], [2*x + y, 1]]"),
+    # Factored in a variable, the factors are monic in it and the leading coefficient
+    # comes last, as Derive 6.10 gives them.
+    ("FACTORS(1 - x^2, Complex, x)", "[[x - 1, 1], [x + 1, 1], [-1, 1]]"),
+    ("FACTORS(x^2 - 1, Complex, x)", "[[x - 1, 1], [x + 1, 1]]"),
+    ("FACTORS(4 - x^2, Complex, x)", "[[x - 2, 1], [x + 2, 1], [-1, 1]]"),
+    ("FACTORS(-2*x^2 + x + 6, Complex, x)", "[[x + 3/2, 1], [x - 2, 1], [-2, 1]]"),
+    ("FACTORS(3*x^2 - 3, Complex, x)", "[[x - 1, 1], [x + 1, 1], [3, 1]]"),
+    ("FACTORS(1 - x^2, Rational, x)", "[[x - 1, 1], [x + 1, 1], [-1, 1]]"),
+    ("FACTORS(1 - x^2)", "[[1 - x^2, 1]]"),
+    ("FACTORS(-x^2 - 1, Complex, x)", "[[x - #i, 1], [x + #i, 1], [-1, 1]]"),
+    ("FACTORS(-2*x^2 + 4*x - 2, Squarefree, x)", "[[x - 1, 2], [-2, 1]]"),
+    ("FACTORS(2*x^2 - 6, raDical, x)", "[[x - SQRT(3), 1], [x + SQRT(3), 1], [2, 1]]"),
+    (
+        "FACTORS((2*x + 3)/(3*x - 1), Rational, x)",
+        "[[x + 3/2, 1], [x - 1/3, -1], [2/3, 1]]",
+    ),
+    # The content in the variable is part of the coefficient. A leading coefficient
+    # that may be zero is not divided by, and a number factors into primes.
+    ("FACTORS(a*x^2 - a, Rational, x)", "[[x - 1, 1], [x + 1, 1], [a, 1]]"),
+    (
+        "FACTORS(4*x^2 + 12*x*y + 5*y^2, Rational, x)",
+        "[[x + 5*y/2, 1], [x + y/2, 1], [4, 1]]",
+    ),
+    ("FACTORS((a^2 + 1)*x + 1, Rational, x)", "[[x + 1/(a^2 + 1), 1], [a^2 + 1, 1]]"),
+    ("FACTORS(a*x^2 + x, Rational, x)", "[[x, 1], [a*x + 1, 1]]"),
+    ("FACTORS(2*SIN(x)*(x + 1), Rational, x)", "[[SIN(x), 1], [x + 1, 1], [2, 1]]"),
+    ("FACTORS(-12, Rational, x)", "[[-1, 1], [2, 2], [3, 1]]"),
+    # Trivial pulls out the content and no more, and more than one variable keeps the
+    # plain order.
+    ("FACTORS(-2*x^2 + 4*x - 2, Trivial, x)", "[[2, 1], [-x^2 + 2*x - 1, 1]]"),
+    ("FACTORS(4*x^2 + 12*x*y + 5*y^2, Rational, x, y)", "[[2*x + 5*y, 1], [2*x + y, 1]]"),
     # A logical formula gives the clauses of its conjunctive normal form.
     ("FACTORS(p OR (q AND r))", "[p OR q, p OR r]"),
     ("FACTORS(TERMS(NOT(NOT(a) OR b) OR NOT(c)))", "[[a, NOT b], [NOT c]]"),

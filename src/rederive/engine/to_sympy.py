@@ -5712,6 +5712,11 @@ def _factors(conv: Converter, args: list) -> sp.Basic:
     Without them, an integer that is no number, such as `FLOOR(x)` or an integer
     variable, stands: its prime factors are unknown.
 
+    Factored in one variable, by any amount but Trivial, the factors are monic in it
+    and the leading coefficient comes last (see `_monic_in`): `FACTORS(-2*x^2 + x + 6,
+    Complex, x)` is `[[x + 3/2, 1], [x - 2, 1], [-2, 1]]`. Trivial only pulls out the
+    content, and its factors stay as `FACTOR` gives them.
+
     A logical formula's factors are the clauses of its conjunctive normal form, a plain
     vector; one without `AND` is a single clause. Vectors and sets distribute, except
     that a matrix amount gives the vector of a matrix's factors (`FACTORS(A, Turing)`),
@@ -5735,9 +5740,12 @@ def _factors(conv: Converter, args: list) -> sp.Basic:
             conv, value, lambda element: _factors(conv, [element, *rest])
         )
     value = _released_numbers(value)
+    variable = None
     if rest:
         amount, variables = _amount_and_variables(rest, expanding=False)
         value = _released_numbers(factored_expression(value, amount, variables))
+        if amount is not Amount.TRIVIAL and len(variables) == 1:
+            variable = variables[0]
     if is_logical(value):
         if isinstance(value, (sp.And, sp.Or, sp.Not, sp.Xor, sp.Implies, sp.Equivalent)):
             normal = sp.to_cnf(value)
@@ -5754,7 +5762,7 @@ def _factors(conv: Converter, args: list) -> sp.Basic:
         # `FLOOR(x)` a prime.
         raise TypeError("an integer of unknown value")
     coefficient, rest_of = value.as_coeff_Mul()
-    pairs = [Vector(coefficient, sp.S.One)] if coefficient != 1 else []
+    pairs = [(coefficient, sp.S.One)] if coefficient != 1 else []
     above, below = [], []
     printed = factor_order(sp.Mul.make_args(rest_of), conv.context.order)
     ranked = sorted(printed, key=_factor_rank)
@@ -5767,12 +5775,68 @@ def _factors(conv: Converter, args: list) -> sp.Basic:
     for factor in ranked:
         base, exponent = factor.as_base_exp()
         if exponent.is_Rational and exponent.is_negative:
-            below.append(Vector(base, exponent))
+            below.append((base, exponent))
         elif isinstance(factor, sp.Pow):
-            above.append(Vector(base, exponent))
+            above.append((base, exponent))
         else:
-            above.append(Vector(factor, sp.S.One))
-    return Vector(*pairs, *above, *below)
+            above.append((factor, sp.S.One))
+    pairs = [*pairs, *above, *below]
+    if variable is not None:
+        named = [s for s in value.free_symbols if getattr(s, "name", None) == variable]
+        if named:
+            pairs = _monic_in(pairs, named[0])
+    return Vector(*(Vector(base, exponent) for base, exponent in pairs))
+
+
+def _monic_in(
+    pairs: list[tuple[sp.Basic, sp.Basic]], variable: sp.Symbol
+) -> list[tuple[sp.Basic, sp.Basic]]:
+    """The pairs of `FACTORS(u, amount, x)` as Derive 6.10 gives them: each power of
+    a polynomial in `variable` monic in it, and the leading coefficient last as `[c,
+    1]`, left out if it is 1. Derive 6.10 gives `[[x - 1, 1], [x + 1, 1], [-1, 1]]`
+    for `FACTORS(1 - x^2, Complex, x)`, `[[x + 3/2, 1], [x - 2, 1], [-2, 1]]` for
+    `FACTORS(-2*x^2 + x + 6, Complex, x)` and `[[x - 1, 1], [x + 1, 1], [3, 1]]` for
+    `FACTORS(3*x^2 - 3, Complex, x)`, and the same with Rational. Derive 6.10's
+    IntegrationPlus.mth relies on it: its euler3 substitution takes rows 1 and 2 of
+    `FACTORS(w, Complex, x)` as the linear factors of `w` and its leading coefficient
+    from `LIM(w/x^2, x, inf)`.
+
+    The coefficient is the product of the factors free of `variable`, so the content
+    in it goes there too: `a*x^2 - a` gives `[[x - 1, 1], [x + 1, 1], [a, 1]]`. A
+    polynomial factor is made monic only under an integer exponent and where its
+    leading coefficient is known not to be zero, so that the product of the pairs is
+    `u` for every value of the variables: `a*x + 1` stays as it is, since `x + 1/a` is
+    undefined where `a` is 0. Any other factor in `variable`, such as `SIN(x)`, stays
+    as it is."""
+    coefficient = sp.S.One
+    monic = []
+    for base, exponent in pairs:
+        power = base**exponent
+        if variable not in power.free_symbols:
+            coefficient *= power
+            continue
+        if exponent.is_Integer and base.is_polynomial(variable):
+            polynomial = sp.Poly(base, variable)
+            leading = polynomial.LC()
+            if leading != 1 and leading.is_zero is False:
+                base = sp.Add(
+                    *(
+                        _over_leading(term, leading) * variable**degree
+                        for (degree,), term in polynomial.terms()
+                    )
+                )
+                coefficient *= leading**exponent
+        monic.append((base, exponent))
+    if coefficient != 1:
+        monic.append((coefficient, sp.S.One))
+    return monic
+
+
+def _over_leading(coefficient: sp.Expr, leading: sp.Expr) -> sp.Expr:
+    """A polynomial's `coefficient` divided by its `leading` coefficient, common factors
+    canceled."""
+    quotient = coefficient / leading
+    return quotient if quotient.is_number else sp.cancel(quotient)
 
 
 def _factor_rank(factor: sp.Basic) -> int:
