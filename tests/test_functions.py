@@ -607,11 +607,22 @@ ANNUITIES = [
     ("PVAL({5, 6}, 2, 3)", "{-7/12, -24/49}"),
     ("FVAL({5, 6}, 2, 3)", "{-24, -21}"),
     ("NPER([5, 6], 2, 3)", "[LN(2/17)/LN(6), -LN(10)/LN(7)]"),
-    ("RATE({5, 6}, 2, 3)", "{RATE(5, 2, 3, 0, 0, 0, 1), RATE(6, 2, 3, 0, 0, 0, 1)}"),
-    # The rate has no closed form, so it is searched for between bounds, which are part
-    # of the answer: without bounds, the original fills in its default [0, 1].
-    ("RATE(n, p, v)", "RATE(n, p, v, 0, 0, 0, 1)"),
-    ("RATE(n, p, v, f, t)", "RATE(n, p, v, f, t, 0, 1)"),
+    ("PMT(5, [2, 3], 3)", "PMT(5, [2, 3], 3)"),
+    ("RATE({5, 6}, 2, 3)", "{RATE(5, 2, 3, 0, 0), RATE(6, 2, 3, 0, 0)}"),
+    ("RATE({1, 2}, 1, -3)", "{-2/3, RATE(2, 1, -3, 0, 0)}"),
+    # A call that stays has its optional arguments filled in, but no bounds.
+    ("RATE(n, p, v)", "RATE(n, p, v, 0, 0)"),
+    ("RATE(n, p, v, f, t)", "RATE(n, p, v, f, t)"),
+    # Without bounds, the only real rate, wherever it lies, as Derive 6.10 answers the
+    # first; or the only one between 0 and 1, of several (the second has two, both
+    # negative, and stays, as in Derive 6.10).
+    ("RATE(1, 1, -3)", "-2/3"),
+    ("RATE(2, 1, -3)", "RATE(2, 1, -3, 0, 0)"),
+    ("RATE(1, -100, 90)", "1/9"),
+    ("RATE(2, -1, 3/2)", "SQRT(7)/3 - 2/3"),
+    # Payments that only repay the loan: the interest-free contract.
+    ("RATE(3, 1, -3)", "0"),
+    # An equation that can't be solved exactly is searched between 0 and 1.
     ("RATE(36, -300, 9000)", "7671/751510"),
     ("RATE(36, -300, 9000, 0, 0, 0, 1)", "7671/751510"),
     # A search that finds no rate in the interval leaves the call unevaluated. Bounds

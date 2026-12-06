@@ -80,6 +80,7 @@ from rederive.engine.evaluate import (
     released,
     released_held,
 )
+from rederive.engine.enclosure import proved_sign
 from rederive.engine.expanding import EXPAND_AMOUNTS, expanded_expression
 from rederive.engine.factoring import amount_named, factored_expression
 from rederive.engine.fresh import afresh
@@ -4725,32 +4726,74 @@ _RATE = "i"
 
 
 def _rate_head(args: list, context: Context) -> sp.Basic:
-    """`RATE(n, p, v, f, t, a, b)`: the contract's rate between `a` and `b`.
+    """`RATE(n, p, v, f, t)` or `RATE(n, p, v, f, t, a, b)`: the contract's rate.
 
     The only financial function without a closed form, so it is done here rather than
-    in conversion, as a bounded `SOLVE` on the annuity equation behind `PVAL` and the
-    others. The interval picks which rate is found, and symbolic arguments can't be
-    searched.
+    in conversion, on the annuity equation behind `PVAL` and the others; symbolic
+    arguments can't be searched. With bounds, the rate is searched for between `a` and
+    `b`, as a bounded `SOLVE`; if the interval holds no rate, the call stays as is, as
+    in Derive: `RATE(36, -300, 9000, 0, 0, 0.5, 1)`.
 
-    If the interval holds no rate, the call stays as is, like in the original:
-    `RATE(36, -300, 9000, 0, 0, 0.5, 1)`.
+    Without bounds, the rate is the equation's only real solution where it can be
+    solved exactly and has one, wherever it lies: `RATE(1, 1, -3)` is `-2/3`, as in
+    Derive 6.10. Otherwise it is the one rate between 0 and 1, the range Derive 6.1's
+    help says needs no bounds: one of several exact solutions, or one found by a
+    search between 0 and 1 where the equation can't be solved exactly. `RATE(2, 1,
+    -3)`, with two rates, both negative, stays, as in Derive 6.10.
 
     A vector or set of numbers of periods gives the rate for each of them, as the other
     financial functions do (see `to_sympy._over_first`).
     """
-    if len(args) == 7 and isinstance(args[0], (Vector, SetOf)):
+    if len(args) in (5, 7) and isinstance(args[0], (Vector, SetOf)):
         first, *rest = args
         results = [_rate_head([each, *rest], context) for each in first.args]
         return (Vector if isinstance(first, Vector) else SetOf)(*results)
-    if len(args) != 7 or not all(argument.is_number for argument in args):
+    if len(args) not in (5, 7) or not all(argument.is_number for argument in args):
         return _command_head("RATE", args)
-    periods, payment, present, future, when, low, high = args
+    periods, payment, present, future, when, *bounds = args
     rate = sp.Symbol(_RATE)
     equation = sp.Eq(annuity(rate, periods, payment, present, future, when), 0)
-    answers = solutions(equation, context, (_RATE,), (low, high))
-    if len(answers) != 1 or not isinstance(answers[0], Relational):
+    if not bounds:
+        found = _only_rate(equation, rate, context)
+        if found is not None:
+            return found
+        bounds = [sp.Integer(0), sp.Integer(1)]
+    answers = solutions(equation, context, (_RATE,), tuple(bounds))
+    if len(answers) != 1 or not _is_rate(answers[0], rate):
         return _command_head("RATE", args)
     return answers[0].rhs
+
+
+def _only_rate(equation: sp.Basic, rate: sp.Symbol, context: Context) -> sp.Basic | None:
+    """The rate solving `equation` exactly: its only real solution, or else its only
+    one between 0 and 1. None if there is no such solution or the equation can't be
+    solved exactly for all of its real solutions."""
+    exact = context.with_precision(Precision.EXACT)
+    answers = solutions(equation, exact, (_RATE,), real=True)
+    if not answers or not all(_is_rate(answer, rate) for answer in answers):
+        return None
+    values = [answer.rhs for answer in answers]
+    if not all(value.is_real for value in values):
+        return None
+    if len(values) > 1:
+        values = [value for value in values if _proved_nonnegative(value)]
+        values = [value for value in values if _proved_nonnegative(1 - value)]
+    return values[0] if len(values) == 1 else None
+
+
+def _proved_nonnegative(value: sp.Expr) -> bool:
+    """Whether the real number `value` is shown to be zero or positive exactly."""
+    return value.is_zero is True or proved_sign(value) == 1
+
+
+def _is_rate(answer: sp.Basic, rate: sp.Symbol) -> bool:
+    """Whether `answer` is a solution `rate = r` with `r` a number."""
+    return (
+        isinstance(answer, Relational)
+        and answer.rel_op == "=="
+        and answer.lhs == rate
+        and bool(answer.rhs.is_number)
+    )
 
 
 def _command_head(name: str, args: list) -> sp.Basic:

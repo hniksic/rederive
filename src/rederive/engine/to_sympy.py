@@ -182,7 +182,7 @@ __all__ = [
 ]
 
 #: Heads left for a command to evaluate: the in-expression forms of Factor, Expand and
-#: soLve, the other solving functions, and `RATE`, a bounded soLve of section 6.12's
+#: soLve, the other solving functions, and `RATE`, which solves section 6.12's
 #: annuity. They need a simplified operand, so evaluation runs them once the operand is
 #: a value; an enclosing call then works normally, e.g. `RHS(SOLVE(x^2 = 4, x, 0, 5))`
 #: is 2.
@@ -3955,19 +3955,18 @@ def _random(conv: Converter, args: list) -> sp.Basic:
 
 
 def _rate(conv: Converter, args: list) -> sp.Basic:
-    """`RATE(n, p, v, f, t)`: the contract's rate, with search bounds filled in.
-
-    The original makes the search visible: this simplifies to
-    `RATE(n, p, v, f, t, 0, 1)`, where the last two arguments bound the search, and a
-    negative rate or one above 100% needs explicit bounds. Only the filling in happens
-    here, and it is idempotent.
+    """`RATE(n, p, v, f, t)` and `RATE(n, p, v, f, t, a, b)`: the contract's rate, with
+    the optional arguments filled in, as Derive 6.10 writes a `RATE` it can't answer:
+    `RATE(2, 1, -3)` stands as `RATE(2, 1, -3, 0, 0)`. The last two arguments of the
+    long form bound the search. Only the filling in happens here, and it is
+    idempotent; the pipeline, which has a solver, finds the rate.
 
     A vector or set of numbers of periods stays in the call, which the pipeline then
     answers for each of them, as `_over_first` does for the other financial functions.
     """
     if len(args) == 6 or len(args) > 7:
         raise TypeError("not a financial contract")
-    bounds = args[5:7] or [sp.Integer(0), sp.Integer(1)]
+    bounds = args[5:7]
     first, *rest = args[:5]
     if isinstance(first, (Vector, SetOf)):
         if any(isinstance(value, (Vector, SetOf)) for value in [*rest, *bounds]):

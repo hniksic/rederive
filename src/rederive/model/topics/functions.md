@@ -274,7 +274,7 @@ NORMAL(0)             1/2
 | `FVAL(i, n, p, v, t)` | future value |
 | `PMT(i, n, v, f, t)` | payment per period |
 | `NPER(i, p, v, f, t)` | number of periods |
-| `RATE(n, p, v, f, t)` | interest rate per period, sought between 0 and 1; `RATE(n, p, v, f, t, a, b)` between a and b |
+| `RATE(n, p, v, f, t)` | interest rate per period: the only one, or the only one between 0 and 1; `RATE(n, p, v, f, t, a, b)` sought between a and b |
 
 Here i is the interest rate per period, n the number of periods, p the payment per period,
 v and f the present and future value, and t is 1 if payments are made at the start of each
