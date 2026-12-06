@@ -315,8 +315,9 @@ def put(app, *texts):
     app.place_windows()
 
 
-#: How the target of an edit is marked.
-HATCHED = Style.parse("underline")
+def inked(app, highlighted=False):
+    """The style of an edit's target, under the highlight if `highlighted`."""
+    return Style.parse(app.palette.edit_inks()[highlighted])
 
 
 async def test_f2_puts_the_highlighted_expression_on_the_edit_line(app):
@@ -325,12 +326,12 @@ async def test_f2_puts_the_highlighted_expression_on_the_edit_line(app):
         await pilot.press("up", "f2")
         assert prompt(app) == ("EDIT expression:", "x + 1")
         assert message(app) == "Editing expression #1; press Esc to cancel"
-        assert styled(content(app), HATCHED) == ["x + 1"]
+        assert styled(content(app), inked(app, highlighted=True)) == ["x + 1"]
         await pilot.press("ctrl+u", *"z^2", "enter")
         assert work_area(app) == ["      2", "#1:  z", "", "#2:  y"]
         assert annotation(app) == "User"
         assert message(app) == "Enter option"
-        assert styled(content(app), HATCHED) == []
+        assert styled(content(app), inked(app)) == []
 
 
 async def test_f2_on_a_part_edits_the_part(app):
@@ -340,6 +341,20 @@ async def test_f2_on_a_part_edits_the_part(app):
         assert prompt(app) == ("EDIT expression:", "b")
         await pilot.press("backspace", *"x - y", "enter")
         assert entries(app) == ["a + (x - y) + c"]
+
+
+async def test_the_edited_part_shows_under_a_highlight_around_it(app):
+    """Its own ink marks the part where the highlight covers more than the part."""
+    async with app.run_test() as pilot:
+        put(app, "a/(b + c)")
+        await pilot.press("right", "right", "f2")
+        assert prompt(app) == ("EDIT expression:", "b + c")
+        # A click on the label widens the highlight to the whole entry.
+        app.session.select_entry(0)
+        app.refresh_screen()
+        await pilot.pause()
+        assert highlighted_expression(app) == "   a\n───────\n b + c"
+        assert styled(content(app), inked(app, highlighted=True)) == ["b + c"]
 
 
 async def test_ctrl_enter_puts_the_simplified_line_in_place(app):
@@ -369,7 +384,7 @@ async def test_escape_leaves_the_expression_as_it_was(app):
         await pilot.press("f2", *"+1", "escape")
         assert entries(app) == ["x"]
         assert message(app) == "Enter option"
-        assert styled(content(app), HATCHED) == []
+        assert styled(content(app), inked(app)) == []
         # Nothing changed, so there is nothing to undo.
         await pilot.press("ctrl+z")
         assert message(app) == "Nothing to undo"
@@ -393,7 +408,7 @@ async def test_the_highlight_moves_on_while_the_target_stays_marked(app):
         await pilot.press("up", "f2", "ctrl+u")
         await pilot.press("ctrl+down")
         assert highlighted_expression(app) == " 2\ny"
-        assert styled(content(app), HATCHED) == ["x + 1"]
+        assert styled(content(app), inked(app)) == ["x + 1"]
         await pilot.press("f3", "enter")
         assert entries(app) == ["y^2", "y^2"]
 

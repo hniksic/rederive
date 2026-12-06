@@ -269,6 +269,8 @@ class _Rows(Widget):
         self._marks: dict[int, tuple[int, int]] = {}
         self._spans: Spans = {}
         self._prose: set[int] = set()
+        self._target: dict[int, tuple[int, int]] = {}
+        self._inks = (Style(), Style())
 
     def paint(
         self,
@@ -278,15 +280,20 @@ class _Rows(Widget):
         marks: dict[int, tuple[int, int]] | None = None,
         spans: Spans | None = None,
         prose: set[int] | None = None,
+        target: dict[int, tuple[int, int]] | None = None,
+        inks: tuple[str, str] = ("", ""),
     ) -> None:
         """Show `lines` in style `plain`, with the `marks` runs in `marked`, and the
         `spans` of the rows that have them in their own styles. The rows in `prose` are
-        prose."""
+        prose. The `target` runs are lettered in the first of `inks`, or in the second
+        where they are marked."""
         relaid = len(lines) != len(self._lines)
         self._lines, self._plain, self._marked = lines, plain, marked
         self._marks = marks or {}
         self._spans = spans or {}
         self._prose = prose or set()
+        self._target = target or {}
+        self._inks = (Style.parse(inks[0]), Style.parse(inks[1]))
         self.refresh(layout=relaid)
 
     @property
@@ -306,11 +313,25 @@ class _Rows(Widget):
                     text.stylize(_CONSTANT, start + glyph.start(), start + glyph.end())
             for begin, end, style in self._spans.get(row, ()):
                 text.stylize(style, start + begin, start + min(end, len(line)))
-            mark = self._marks.get(row)
-            if mark is not None:
-                begin, end = mark
-                text.stylize(self._marked, start + begin, start + min(end, len(line)))
+            for begin, end, style in self._runs(row):
+                text.stylize(style, start + begin, start + min(end, len(line)))
         return text
+
+    def _runs(self, row: int) -> list[tuple[int, int, Style | str]]:
+        """The runs that `row` draws over its spans, in order: the edit target in its
+        ink, the marked run, and the target's run under the mark in the other ink."""
+        runs: list[tuple[int, int, Style | str]] = []
+        target = self._target.get(row)
+        mark = self._marks.get(row)
+        if target is not None:
+            runs.append((*target, self._inks[0]))
+        if mark is not None:
+            runs.append((*mark, self._marked))
+        if target is not None and mark is not None:
+            begin, end = max(target[0], mark[0]), min(target[1], mark[1])
+            if end > begin:
+                runs.append((begin, end, self._inks[1]))
+        return runs
 
     def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
         return len(self._lines)
@@ -323,8 +344,8 @@ class _Rows(Widget):
         plain = base + Style.parse(self._plain)
         mark = self._marks.get(y)
         spans = self._spans.get(y)
-        if spans is not None:
-            styled = Strip(self._styled(line, plain, spans, mark))
+        if spans is not None or y in self._target:
+            styled = Strip(self._styled(line, plain, [*(spans or ()), *self._runs(y)]))
             return styled if y in self._prose else _italicized(styled)
         if mark is None:
             return _italicized(Strip([Segment(line, plain)]))
@@ -335,23 +356,15 @@ class _Rows(Widget):
         return _italicized(Strip(segments))
 
     def _styled(
-        self,
-        line: str,
-        plain: Style,
-        spans: list[tuple[int, int, Style]],
-        mark: tuple[int, int] | None,
+        self, line: str, plain: Style, runs: list[tuple[int, int, Style | str]]
     ) -> list[Segment]:
-        """A row of prose as segments: each span in its style, and the marked run in
-        the marked style over it."""
+        """A row as segments, each of `runs` in its style over those before it."""
         cells = [plain] * len(line)
-        for begin, end, style in spans:
-            # Spans may overlap, as a string's does the mark of an edited expression,
-            # so each adds its style to what is there.
+        for begin, end, run in runs:
+            # Runs overlap, as a string does the edit target and the mark, so each
+            # adds its style to what is there.
+            style = Style.parse(run) if isinstance(run, str) else run
             cells[begin:end] = [cell + style for cell in cells[begin:end]]
-        if mark is not None:
-            begin, end = mark
-            marked = Style.parse(self._marked)
-            cells[begin:end] = [style + marked for style in cells[begin:end]]
         segments = []
         start = 0
         for at in range(1, len(line) + 1):
@@ -550,8 +563,9 @@ class WorkArea(VerticalScroll):
         default.
 
         `edited` is the entry being edited and the rectangle of what is edited in it,
-        which is marked as Derive 6 hatches it, underlined, under the highlight, which
-        may be elsewhere."""
+        which is drawn in the palette's edit ink, as Derive 6 hatches it, with a darker
+        ink where the highlight covers it. The highlight may be elsewhere, or around
+        more than the edited part."""
         styles = self.app.palette.styles
         width = max(1, width or self.size.width or WIDTH)
         marked_note = selected is not None and isinstance(entries[selected], Note)
@@ -595,19 +609,23 @@ class WorkArea(VerticalScroll):
                 lines.extend(_painted(entry, shift))
         self._drawn = list(zip(starts, indents, heights, strict=True))
         self._shifted = selected
+        target = None
         if edited is not None:
             index, area = edited
             shift = self.shift if index == selected else 0
-            hatched = Style.parse(styles["edited"])
-            for row, (begin, end) in _marks(
-                starts[index], indents[index], area, shift
-            ).items():
-                spans.setdefault(row, []).append((begin, end, hatched))
+            target = _marks(starts[index], indents[index], area, shift)
         marks = None
         if selected is not None and rect is not None and not marked_note:
             marks = _marks(starts[selected], indents[selected], rect, self.shift)
         self.content.paint(
-            lines, styles["work"], styles["selection"], marks, spans, prose_rows
+            lines,
+            styles["work"],
+            styles["selection"],
+            marks,
+            spans,
+            prose_rows,
+            target,
+            self.app.palette.edit_inks(),
         )
         if selected is None:
             self._revealing = self._revealed = None

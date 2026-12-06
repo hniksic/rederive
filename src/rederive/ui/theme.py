@@ -65,6 +65,14 @@ COLOR_SETTINGS = frozenset(SLOTS.values())
 _DARK = frozenset((0, 1, 2, 3, 4, 5, 6, 8))
 
 
+def _shade(number: int, background: int) -> int:
+    """EGA color `number` made bright on a dark `background` and dark on a light one,
+    so that it reads; the grays and black and white are left as they are."""
+    if number in (0, 7, 8, 15):
+        return number
+    return number | 8 if background in _DARK else number & 7
+
+
 class Palette:
     """The color slots, in the forms the widgets and stylesheet use.
 
@@ -111,11 +119,32 @@ class Palette:
             ),
         )
         background = self.number("work-background")
-        if number not in (0, 7, 8, 15):
-            number = number | 8 if background in _DARK else number & 7
+        number = _shade(number, background)
         if number == background:
             return self.color("text")
         return EGA[number]
+
+    def edit_inks(self) -> tuple[str, str]:
+        """The colors of the expression being edited: on the work background, and under
+        the highlight.
+
+        Derive 6 hatches it; here its letters take the prompt's color, which shows
+        under the highlight too and matches the message line naming the edit. Like
+        prose, it is bright on a dark background and dark on a light one. Where a scheme
+        makes that color a background or the letters on one, the first of the option,
+        string and status colors that isn't is used, failing those the first EGA color.
+        """
+        work = self.number("work-background")
+        letters = self.number("work-foreground")
+        highlight = letters & 7
+        candidates = [
+            self.number(slot) for slot in ("prompt", "option", "string", "status")
+        ]
+        for number in [*candidates, *range(len(EGA))]:
+            plain, marked = _shade(number, work), _shade(number, highlight)
+            if plain not in (work, letters) and marked not in (highlight, work):
+                return EGA[plain], EGA[marked]
+        raise AssertionError("every EGA color is a background or its letters")
 
     def inverse(self, slot: str, over: str) -> str:
         """A solid inverse-video block of `slot`, lettered in `over` (R-COL4)."""
@@ -129,9 +158,6 @@ class Palette:
             "selection": self.inverse("work-foreground", over="work-background"),
             "text": self.color("text"),
             "string": self.color("string"),
-            # The expression being edited, as Derive 6 hatches it. An attribute, like
-            # the pointed word's, so that it shows under the highlight too.
-            "edited": "underline",
             "frame": self.color("frame"),
             "option": self.color("option"),
             "option-highlight": self.inverse("option", over="menu-background"),
