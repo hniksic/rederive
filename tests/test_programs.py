@@ -1557,7 +1557,7 @@ def test_a_construct_that_is_an_operand_or_a_value_is_drawn_as_a_call():
         "pq(c) :=",
         "  Prog",
         "    sig := IF(c, x, y)",
-        '    "text"',
+        "    text",
         "    sig",
     ]
     assert shown("1 + IF(x > 0, 2, 3)") == ["1 + IF(x > 0, 2, 3)"]

@@ -391,16 +391,17 @@ class _Latex:
 
     @staticmethod
     def string(value: str) -> str:
-        """A string in quotes, as text. The characters LaTeX treats specially are set
-        as math between runs of text, since text mode in MathJax doesn't know their
-        escapes and KaTeX rejects them bare."""
+        """A string as text, without quotes, as the screen shows it: upright text tells
+        it from a name. The characters LaTeX treats specially are set as math between
+        runs of text, since text mode in MathJax doesn't know their escapes and KaTeX
+        rejects them bare."""
         parts = []
-        for run in re.split(r"([\\#$%&_{}~^])", f"“{value}”"):
+        for run in re.split(r"([\\#$%&_{}~^])", value):
             if run in _SPECIAL:
                 parts.append(_SPECIAL[run].strip())
             elif run:
                 parts.append(rf"\text{{{run}}}")
-        return "".join(parts)
+        return "".join(parts) or r"\text{}"
 
     @staticmethod
     def ellipsis() -> str:

@@ -265,6 +265,26 @@ async def test_author_appends_and_selects_the_new_entry(app):
         assert text_of(app.query_one("#status")).plain.strip().startswith("User")
 
 
+async def test_a_string_is_drawn_without_quotes_in_its_own_color(app):
+    """As Derive 6 shows it; the color tells `["x", y]` from `[x, y]`. What is copied
+    is still an expression, quotes and all."""
+    async with app.run_test() as pilot:
+        authored(app, '["x", y]')
+        await pilot.pause()
+        assert work_area(app) == ["#1:  [x, y]"]
+        content = app.work_area.content.content
+        colored = [
+            content.plain[span.start : span.end]
+            for span in content.spans
+            if not isinstance(span.style, str)
+            and span.style.color is not None
+            and span.style.color.triplet.hex == app.palette.color("string")
+        ]
+        assert colored == ["x"]
+        await pilot.press("ctrl+c")
+        assert app.clipboard == '["x", y]'
+
+
 @pytest.mark.parametrize("key", ["enter", "ctrl+j"], ids=str)
 async def test_a_trailing_equals_enters_the_value_beside_what_was_typed(app, key):
     async with app.run_test() as pilot:

@@ -171,7 +171,7 @@ def _captioned(item: Item) -> bool:
 
 
 #: The styled runs of each row that has them, by row: a start and end column, and the
-#: style. Rows of prose have them.
+#: style. Rows of prose have them, and rows of expressions with strings.
 Spans = dict[int, list[tuple[int, int, Style]]]
 
 
@@ -214,6 +214,19 @@ def _painted(entry: Entry, offset: int = 0) -> list[str]:
     ]
 
 
+def _strings(
+    entry: Entry, first: int, style: Style, offset: int = 0
+) -> Spans:
+    """Where `_painted` drew the entry's strings, in `style`, by row from `first`."""
+    indent = _indent(entry)
+    spans: Spans = {}
+    for row, start, end in entry.layout.strings:
+        begin, finish = max(indent, indent + start - offset), indent + end - offset
+        if finish > begin:
+            spans.setdefault(first + row, []).append((begin, finish, style))
+    return spans
+
+
 def _marks(
     first: int,
     indent: int,
@@ -240,8 +253,8 @@ class _Rows(Widget):
 
     A worksheet can have thousands of rows while a pane shows a few dozen, and moving
     the highlight should cost only what's visible. So rows are plain strings with at
-    most one inverted run each, and the height is simply their count. A row of prose
-    has its styled runs too.
+    most one inverted run each, and the height is simply their count. A row of prose,
+    or of an expression with a string, has its styled runs too.
 
     The `ITALIC` glyphs of a row of expressions are drawn as their letters in italics.
     The letter takes the glyph's one cell, so columns are the same either way. Prose
@@ -255,6 +268,7 @@ class _Rows(Widget):
         self._marked = ""
         self._marks: dict[int, tuple[int, int]] = {}
         self._spans: Spans = {}
+        self._prose: set[int] = set()
 
     def paint(
         self,
@@ -263,13 +277,16 @@ class _Rows(Widget):
         marked: str = "",
         marks: dict[int, tuple[int, int]] | None = None,
         spans: Spans | None = None,
+        prose: set[int] | None = None,
     ) -> None:
         """Show `lines` in style `plain`, with the `marks` runs in `marked`, and the
-        `spans` of the rows that have them in their own styles."""
+        `spans` of the rows that have them in their own styles. The rows in `prose` are
+        prose."""
         relaid = len(lines) != len(self._lines)
         self._lines, self._plain, self._marked = lines, plain, marked
         self._marks = marks or {}
         self._spans = spans or {}
+        self._prose = prose or set()
         self.refresh(layout=relaid)
 
     @property
@@ -281,15 +298,14 @@ class _Rows(Widget):
             if row:
                 text.append("\n")
                 start += 1
-            spans = self._spans.get(row)
-            if spans is None:
+            if row in self._prose:
+                text.append(line)
+            else:
                 text.append(line.translate(_LETTERS))
                 for glyph in _GLYPH.finditer(line):
                     text.stylize(_CONSTANT, start + glyph.start(), start + glyph.end())
-            else:
-                text.append(line)
-                for begin, end, style in spans:
-                    text.stylize(style, start + begin, start + min(end, len(line)))
+            for begin, end, style in self._spans.get(row, ()):
+                text.stylize(style, start + begin, start + min(end, len(line)))
             mark = self._marks.get(row)
             if mark is not None:
                 begin, end = mark
@@ -308,7 +324,8 @@ class _Rows(Widget):
         mark = self._marks.get(y)
         spans = self._spans.get(y)
         if spans is not None:
-            return Strip(self._styled(line, plain, spans, mark))
+            styled = Strip(self._styled(line, plain, spans, mark))
+            return styled if y in self._prose else _italicized(styled)
         if mark is None:
             return _italicized(Strip([Segment(line, plain)]))
         begin, end = mark
@@ -458,7 +475,8 @@ class WorkArea(VerticalScroll):
 
     No expression wraps: a render wider than the pane is clipped at the right edge until
     Ctrl-Right scrolls it into view. This preserves the guarantee the selection relies
-    on, one rectangle per subexpression.
+    on, one rectangle per subexpression. The text of a string, drawn without quotes, is
+    in a color of its own, so that a string reads apart from a name.
 
     Prose has no label and does wrap, to the width of the pane less a margin, in its own
     styles and colors (see `Palette.nearest`). Highlighted, it is not inverted but
@@ -540,6 +558,8 @@ class WorkArea(VerticalScroll):
         bar = Style(color=self.app.palette.dimmed("work-foreground"))
         lines: list[str] = []
         spans: Spans = {}
+        prose_rows: set[int] = set()
+        string = Style.parse(styles["string"])
         # Each entry's start line, start column and height.
         starts: list[int] = []
         indents: list[int] = []
@@ -560,15 +580,21 @@ class WorkArea(VerticalScroll):
                     ]
                     if index == selected:
                         spans[len(lines)].append((0, len(_BAR), bar))
+                    prose_rows.add(len(lines))
                     lines.append(margin + line.ljust(laid.width))
             else:
-                lines.extend(_painted(entry, self.shift if index == selected else 0))
+                shift = self.shift if index == selected else 0
+                if entry.layout.strings:
+                    spans |= _strings(entry, len(lines), string, shift)
+                lines.extend(_painted(entry, shift))
         self._drawn = list(zip(starts, indents, heights, strict=True))
         self._shifted = selected
         marks = None
         if selected is not None and rect is not None and not marked_note:
             marks = _marks(starts[selected], indents[selected], rect, self.shift)
-        self.content.paint(lines, styles["work"], styles["selection"], marks, spans)
+        self.content.paint(
+            lines, styles["work"], styles["selection"], marks, spans, prose_rows
+        )
         if selected is None:
             self._revealing = self._revealed = None
             return

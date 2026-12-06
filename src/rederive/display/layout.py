@@ -248,7 +248,9 @@ class Engine:
             case Kind.NAME:
                 return text(glyphs.name(str(node.value)), node)
             case Kind.STRING:
-                return text(f'"{node.value}"', node)
+                # Without quotes, as Derive shows a string; `Layout.strings` tells it
+                # from a name.
+                return text(str(node.value), node)
             case Kind.UNKNOWN:
                 return text("?", node)
             case Kind.SUM | Kind.PRODUCT:

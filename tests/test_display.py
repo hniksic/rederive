@@ -606,7 +606,10 @@ SINGLE_ROW = [
     ("(a IMP b) IMP c", "a IMP b IMP c"),
     ("a IMP (b IMP c)", "a IMP (b IMP c)"),
     ("a IFF (b IFF c)", "a IFF (b IFF c)"),
-    ('"hello"', '"hello"'),
+    # A string is shown without its quotes, as Derive 6 shows `["a", " ", "bc"]` as
+    # `[a,  , bc]`; the work area draws it in a color of its own.
+    ('"hello"', "hello"),
+    ('["a", " ", "bc"]', "[a,  , bc]"),
     ("5%+x", "5% + x"),
     ("x:epsilon Real [0,inf)", "x :ε Real [0, ∞)"),
     # Interval bounds are written in linear author notation, so fractions and powers
@@ -641,6 +644,16 @@ SINGLE_ROW = [
 @pytest.mark.parametrize(("text", "expected"), SINGLE_ROW)
 def test_single_row_forms(text: str, expected: str) -> None:
     assert rendered(text) == [expected]
+
+
+def test_the_layout_says_where_strings_were_drawn() -> None:
+    laid = layout_of('["x", y, "ab", ""]/2')
+    assert [line.rstrip() for line in laid.lines] == [
+        " [x, y, ab, ]",
+        "──────────────",
+        "       2",
+    ]
+    assert laid.strings == ((0, 2, 3), (0, 8, 10))
 
 
 def test_constants_print_as_their_glyphs() -> None:
@@ -1444,7 +1457,7 @@ SIGNED = [
     ("3+-2", "3 + -2"),
     ("-#e", "-ê"),
     ("-?", "-?"),
-    ('-"s"', '-"s"'),
+    ('-"s"', "-s"),
     ("-SIN(x)", "- SIN(x)"),
     ("-SQRT(x)", "- √x"),
     ("-[1,2]", "- [1, 2]"),

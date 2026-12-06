@@ -201,13 +201,15 @@ def test_a_name_beyond_ascii_letters_is_escaped():
     )
 
 def test_a_string_is_text_with_its_special_characters_set_as_math():
-    """MathJax's text mode knows none of LaTeX's escapes, and KaTeX's rejects `_`."""
-    assert latex('"hi there"') == r"\text{“hi there”}"
+    """Without quotes, as the screen shows it. MathJax's text mode knows none of LaTeX's
+    escapes, and KaTeX's rejects `_`."""
+    assert latex('"hi there"') == r"\text{hi there}"
     assert latex(r'"a_b #1 $5 & 50% {x} ~ ^ \"') == (
-        rf"\text{{“a}}{UNDERSCORE}\text{{b }}\#\text{{1 }}\$\text{{5 }}\And\text{{ 50}}\%"
+        rf"\text{{a}}{UNDERSCORE}\text{{b }}\#\text{{1 }}\$\text{{5 }}\And\text{{ 50}}\%"
         r"\text{ }\lbrace\text{x}\rbrace"
-        r"\text{ }\sim\text{ }\hat{}\text{ }\backslash\text{”}"
+        r"\text{ }\sim\text{ }\hat{}\text{ }\backslash"
     )
+    assert latex('["", "a"]') == r"[\text{}, \text{a}]"
 
 
 def test_primes_stay_outside_the_name():
@@ -333,7 +335,7 @@ def test_assignments_and_definitions():
 def test_the_leaves_that_are_not_mathematics():
     assert latex("?") == "?"
     assert latex("'x") == r"\text{'}x"
-    assert latex('"x" :epsilon Real') == r"\text{“x”} \in \mathbb{R}"
+    assert latex('"x" :epsilon Real') == r"\text{x} \in \mathbb{R}"
 
 
 def test_a_number_is_shown_in_the_output_base():

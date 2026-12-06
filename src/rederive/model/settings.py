@@ -564,6 +564,7 @@ COLOR_WORK = Dialog(
             _color_field("Foreground", "WorkColor", "White"),
             _color_field("Background", "WorkBackgroundColor", "Black"),
             _color_field("Text", "TextColor", "Gray"),
+            _color_field("String", "StringColor", "Lime"),
         ),
     ),
 )

@@ -1,10 +1,11 @@
 """The one place colors are chosen.
 
-The slot names are Derive's, but for the color of prose, which Derive left to the
-author of each text. `Options Color Work` sets the work area's foreground and
-background, and the color of prose; `Options Color Menu` sets Frame, Option, Prompt,
-Status, Background, and Border. Everything on screen uses these nine slots, so a color
-scheme is just those nine settings.
+The slot names are Derive's, but for the colors of prose, which Derive left to the
+author of each text, and of strings, which Derive shows without quotes like names.
+`Options Color Work` sets the work area's foreground and background, and the colors of
+prose and strings; `Options Color Menu` sets Frame, Option, Prompt, Status, Background,
+and Border. Everything on screen uses these ten slots, so a color scheme is just those
+ten settings.
 
 Prose can have colors of its own, which are drawn in the nearest of the sixteen, bright
 on a dark background and dark on a light one so that they read.
@@ -46,6 +47,7 @@ SLOTS: dict[str, str] = {
     "work-foreground": "WorkColor",  # expressions in the work area
     "work-background": "WorkBackgroundColor",
     "text": "TextColor",  # prose in the work area
+    "string": "StringColor",  # strings in expressions
     "frame": "FrameColor",  # window borders, including the rule between panes
     "option": "OptionColor",  # the COMMAND: label and the menu words
     "prompt": "PromptColor",  # the message line
@@ -126,6 +128,7 @@ class Palette:
             "work": self.color("work-foreground"),
             "selection": self.inverse("work-foreground", over="work-background"),
             "text": self.color("text"),
+            "string": self.color("string"),
             "frame": self.color("frame"),
             "option": self.color("option"),
             "option-highlight": self.inverse("option", over="menu-background"),

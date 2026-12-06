@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from rederive.display.glyphs import Fence
-from rederive.model.expr import Node
+from rederive.model.expr import Kind, Node
 
 
 @dataclass(frozen=True)
@@ -90,11 +90,16 @@ class Layout:
 
     Lines are padded to the full width; the caller may strip them. Column and
     row indices in the region tree index `lines` directly.
+
+    `strings` are where the text of strings was drawn, each a row, a start column and
+    an end column, so that a caller can tell a string from a name, as `["x"]` is drawn
+    as `[x]`.
     """
 
     lines: tuple[str, ...]
     baseline: int
     root: Region
+    strings: tuple[tuple[int, int, int], ...] = ()
 
     @property
     def width(self) -> int:
@@ -218,11 +223,12 @@ def paint(box: Box) -> Layout:
     """Draw `box` into a grid of spaces and collect the selection tree."""
     grid = [[" "] * box.width for _ in range(box.height)]
     places: dict[int, tuple[int, int]] = {}
-    _blit(grid, box, 0, 0, places)
+    strings: list[tuple[int, int, int]] = []
+    _blit(grid, box, 0, 0, places, strings)
     lines = tuple("".join(cells) for cells in grid)
     regions = _regions(box, places)
     assert len(regions) == 1, "the outermost box must be one selectable region"
-    return Layout(lines, box.above, regions[0])
+    return Layout(lines, box.above, regions[0], tuple(strings))
 
 
 def _blit(
@@ -231,13 +237,17 @@ def _blit(
     top: int,
     left: int,
     places: dict[int, tuple[int, int]],
+    strings: list[tuple[int, int, int]],
 ) -> None:
-    """Draw `box` with its top-left corner at `(top, left)` and record where."""
+    """Draw `box` with its top-left corner at `(top, left)` and record where, and
+    where the text of a string went."""
     places[id(box)] = (top, left)
     if box.text:
         cells = grid[top + box.above]
         for offset, character in enumerate(box.text):
             cells[left + offset] = character
+        if box.node is not None and box.node.kind is Kind.STRING:
+            strings.append((top + box.above, left, left + len(box.text)))
     for placed in box.parts:
         child = placed.box
         _blit(
@@ -246,6 +256,7 @@ def _blit(
             top + box.above + placed.dy - child.above,
             left + placed.dx,
             places,
+            strings,
         )
 
 
