@@ -1409,8 +1409,10 @@ SELECTED = [
     # relies on this to find a variable among `VARIABLES(u)`.
     ("SELECT(PRIME(k), k, x, x + 2)", "[]"),
     ("SELECT(k = y, k, [x, y])", "[y]"),
-    # A test that isn't a truth value is not true.
-    ("SELECT(k - 1, k, 1, 3)", "[]"),
+    # A number is read as IF reads one, as the test `u = 0`, so 0 selects.
+    ("SELECT(k - 1, k, 1, 3)", "[1]"),
+    ("SELECT(0, k, [1, 2, 3])", "[1, 2, 3]"),
+    ("SELECT(MOD(k, 2), k, [1, 2, 3, 4])", "[2, 4]"),
     # A vector of numbers is not a number.
     ("SELECT(k /= 0, k, [0, [1, 1], 0])", "[[1, 1]]"),
 ]

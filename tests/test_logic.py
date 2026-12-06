@@ -575,10 +575,20 @@ CONDITIONALS = [
     ("IF(x > 0, 1, -1, 0)", "0", None),
     # A truth table's heading is a formula, true for some values and not others.
     ("IF((TRUTH_TABLE(x, y, x AND y)) SUB 1 SUB 3 = true, 1, 0, 2)", "2", None),
-    # Beside a truth value, a number is a test, `u = 0`, as an `IF` test is.
+    # `false` drops out of OR and `true` out of AND, leaving a number as it is, which
+    # the test then reads as IF reads a number, as `u = 0`. Beside a statement, a
+    # number is that test.
     ("IF(false OR 0, 1, 2)", "1", None),
-    ("false OR 2", "false", None),
+    ("false OR 2", "2", None),
+    ("false OR 0", "0", None),
+    ("true AND 0", "0", None),
+    ("true AND 1", "1", None),
+    ("true AND 2", "2", None),
     ("IF(20 = 0 OR 2, 1, 2)", "2", None),
+    ("IF(5 = 0 OR MOD(5, 3), 1, 2)", "2", None),
+    ("IF(0, a, b)", "a", None),
+    ("IF(5, a, b)", "b", None),
+    ("NOT 0", "-1", None),
     # Undecidable, with no fallback: the whole expression comes back.
     ("IF(x > 0, 1, -1)", "IF(x > 0, 1, -1)", None),
     # A test is decided as Simplify would: an empty range is false, and sides that

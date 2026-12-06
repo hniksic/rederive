@@ -7994,12 +7994,14 @@ def chosen_from(
     undecided test drops its element, as in Derive. Without it, an undecided test
     raises.
 
-    A test that isn't a truth value or relation, like `SELECT(k - 1, k, 1, 3)`, is not
-    true, so its element is dropped.
+    A number is read as IF reads one, as the test `u = 0`: `SELECT(k - 1, k, 1, 3)` is
+    `[1]`.
     """
     chosen = []
     for value in values:
         held = _test(test(value))
+        if isinstance(held, sp.Number) and held.is_real:
+            held = sp.true if held == 0 else sp.false
         if held is sp.true:
             chosen.append(value)
             continue
@@ -8479,7 +8481,8 @@ def connected(word: str, operands: list[sp.Basic]) -> sp.Basic:
     once iteration makes `d_` a number.
 
     A `false` operand decides a conjunction and a `true` one a disjunction, whatever the
-    others are: `1/2 AND false` is `false`, as in Derive. Beside a truth value or a
+    others are: `1/2 AND false` is `false`, as in Derive. A `true` operand drops out of
+    a conjunction and a `false` one out of a disjunction: `true AND 2` is 2. Beside a
     statement, a number `u` is the test `u = 0`.
 
     A conjunction or disjunction remembers the order of its operands (see `Written`).
@@ -8492,6 +8495,15 @@ def connected(word: str, operands: list[sp.Basic]) -> sp.Basic:
     deciding = DECIDING.get(word)
     if deciding is not None and any(operand is deciding for operand in operands):
         return deciding
+    if deciding is not None and any(operand is ~deciding for operand in operands):
+        # `true` drops out of a conjunction and `false` out of a disjunction, leaving
+        # a number as it is: `false OR 2` is 2, and a test reads it then.
+        rest = [operand for operand in operands if operand is not ~deciding]
+        if not rest:
+            return ~deciding
+        if len(rest) == 1:
+            return rest[0]
+        operands = rest
     bitwise = _BITWISE.get(word)
     numbers = operands and all(isinstance(operand, sp.Integer) for operand in operands)
     if bitwise is not None and numbers:
@@ -8503,8 +8515,8 @@ def connected(word: str, operands: list[sp.Basic]) -> sp.Basic:
     if head is not None and any(
         isinstance(each, BooleanAtom) or is_statement(each) for each in operands
     ):
-        # A number beside a truth value is read as a test, as `IF` reads one: `u = 0`.
-        # So `false OR 2` is `false` and `IF(false OR 0, 1, 2)` is 1, as in Derive.
+        # A number beside a statement is read as a test, as `IF` reads one: `u = 0`.
+        # So `x > 1 OR 0` is `true`, and `IF(5 = 0 OR MOD(5, 3), 1, 2)` is 2.
         tested = [
             (sp.true if each == 0 else sp.false)
             if isinstance(each, sp.Number) and each.is_real
