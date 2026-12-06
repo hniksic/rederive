@@ -29,6 +29,7 @@ from textual.widgets import Input, Static, TextArea
 from textual.widgets.text_area import Edit, EditResult, Location
 
 from rederive import memory
+from rederive.display.glyphs import ITALIC
 from rederive.model.session import Entry, Rect
 from rederive.model.settings import (
     ChoiceField,
@@ -50,6 +51,11 @@ _LABEL_WIDTH = 5
 #: Ctrl-Up and Ctrl-Down by a third of the visible height.
 #: Keeping two thirds in place makes it read as a slide rather than a new screen.
 _SCROLL_SHARE = 3
+
+#: The constant glyphs drawn as italic letters, the letters, and their style.
+_GLYPH = re.compile("[" + "".join(ITALIC) + "]")
+_LETTERS = str.maketrans(ITALIC)
+_CONSTANT = Style(italic=True)
 
 #: Columns kept visible on either side of a highlight the pane scrolls to follow. Derive
 #: keeps two, which shows the expression continues past the edge.
@@ -221,6 +227,9 @@ class _Rows(Widget):
     A worksheet can have thousands of rows while a pane shows a few dozen, and moving
     the highlight should cost only what's visible. So rows are plain strings with at
     most one inverted run each, and the height is simply their count.
+
+    The rows' `ITALIC` glyphs are drawn as their letters in italics. The letter takes the
+    glyph's one cell, so columns are the same either way.
     """
 
     def __init__(self, **arguments: Any) -> None:
@@ -245,14 +254,17 @@ class _Rows(Widget):
 
     @property
     def content(self) -> Text:
-        """The rows as a single text, with marked runs styled."""
-        text = Text("\n".join(self._lines), style=self._plain, no_wrap=True)
+        """The rows as a single text, with marked runs and constants styled."""
+        joined = "\n".join(self._lines)
+        text = Text(joined.translate(_LETTERS), style=self._plain, no_wrap=True)
         start = 0
         for row, line in enumerate(self._lines):
             mark = self._marks.get(row)
             if mark is not None:
                 begin, end = mark
                 text.stylize(self._marked, start + begin, start + min(end, len(line)))
+            for glyph in _GLYPH.finditer(line):
+                text.stylize(_CONSTANT, start + glyph.start(), start + glyph.end())
             start += len(line) + 1
         return text
 
@@ -267,11 +279,47 @@ class _Rows(Widget):
         plain = base + Style.parse(self._plain)
         mark = self._marks.get(y)
         if mark is None:
-            return Strip([Segment(line, plain)])
+            return _italicized(Strip([Segment(line, plain)]))
         begin, end = mark
         marked = base + Style.parse(self._marked)
         pieces = [(line[:begin], plain), (line[begin:end], marked), (line[end:], plain)]
-        return Strip([Segment(piece, style) for piece, style in pieces if piece])
+        segments = [Segment(piece, style) for piece, style in pieces if piece]
+        return _italicized(Strip(segments))
+
+
+def _italicized(strip: Strip) -> Strip:
+    """`strip` with its constant glyphs drawn as italic letters."""
+    if not any(_GLYPH.search(segment.text) for segment in strip):
+        return strip
+    segments: list[Segment] = []
+    for segment in strip:
+        text, style, control = segment
+        if control:
+            segments.append(segment)
+            continue
+        start = 0
+        for glyph in _GLYPH.finditer(text):
+            at = glyph.start()
+            if at > start:
+                segments.append(Segment(text[start:at], style))
+            italic = _CONSTANT if style is None else style + _CONSTANT
+            segments.append(Segment(ITALIC[glyph[0]], italic))
+            start = at + 1
+        if start < len(text):
+            segments.append(Segment(text[start:], style))
+    return Strip(segments, strip.cell_length)
+
+
+class _Constants:
+    """Draws a line's `ITALIC` glyphs as italic letters, as the work area does.
+
+    Alt-E and Alt-I insert the glyphs, so this is how they look on the line, like what
+    Derive 6's buttons for them insert. Only the drawing changes: the text keeps the
+    glyph, which reads as the constant.
+    """
+
+    def render_line(self, y: int) -> Strip:
+        return _italicized(super().render_line(y))  # type: ignore[misc]
 
 
 def _packed(
@@ -695,7 +743,7 @@ class KillRing:
         self._yanked = (index, start, start + len(text), self._contents())
 
 
-class PromptLine(KillRing, Input):
+class PromptLine(_Constants, KillRing, Input):
     """The input line used by every command that reads a line, except Author.
 
     Textual's input only inserts, so this adds Derive's overwrite mode: with
@@ -790,7 +838,7 @@ class PromptLine(KillRing, Input):
         self._capture(start, end, partial(Input.delete, self, start, end))
 
 
-class AuthorText(KillRing, TextArea):
+class AuthorText(_Constants, KillRing, TextArea):
     """The Author line, which grows to several rows for a long expression.
 
     Enter enters the expression when it is complete, and otherwise starts a new row, so

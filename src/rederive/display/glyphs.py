@@ -40,6 +40,11 @@ CONSTANTS: dict[str, str] = {
     "unit_circle": "unit_circle",
 }
 
+#: The constants the work area and the input lines draw as an italic letter, as Derive 6
+#: does, by their glyph above. The text keeps the glyph, since wherever the styling is
+#: lost, such as on the clipboard, the bare letter would read as a variable.
+ITALIC: dict[str, str] = {"ê": "e", "î": "i"}
+
 #: The Greek letters by name, each as its own letter: the lower-case name for the small
 #: letter, the capitalized one for the capital.
 GREEK: dict[str, str] = {

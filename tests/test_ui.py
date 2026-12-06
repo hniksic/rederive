@@ -2333,8 +2333,33 @@ async def test_the_alt_keys_write_glyphs_onto_the_line(app):
 async def test_alt_e_and_alt_i_enter_the_constants(app):
     async with app.run_test() as pilot:
         await pilot.press("a", "alt+e", "+", "alt+i", "enter")
-        assert work_area(app) == ["#1:  ê + î"]
+        assert work_area(app) == ["#1:  e + i"]
         assert numbered(app)[-1] == "#1: #e + #i"
+
+
+async def test_the_constants_are_drawn_in_italics(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"#e^(#i x)+e i", "enter")
+        assert work_area(app) == ["      i·x", "#1:  e    + e·i"]
+        work = app.work_area.content
+        await pilot.press("right", "down", "right")
+        assert highlighted_expression(app) == "i·x"
+        # What reaches the terminal: each constant one italic cell, the variables not.
+        assert italics(work.render_line(0)) == ["i"]
+        assert italics(work.render_line(1)) == ["e"]
+
+
+async def test_the_constants_are_italic_on_the_line_too(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", "alt+e", "^", "alt+i", "e", "i")
+        # The line keeps the glyphs, which is what makes them read as the constants.
+        assert prompt(app)[1] == "ê^îei"
+        assert italics(line(app).render_line(0)) == ["e", "i"]
+
+
+def italics(strip):
+    """The italic runs of a drawn line."""
+    return [cell.text for cell in strip if cell.style and cell.style.italic]
 
 
 async def test_alt_minus_writes_the_plus_or_minus_operator(app):
