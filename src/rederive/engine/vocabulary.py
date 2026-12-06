@@ -13,7 +13,30 @@ import sympy as sp
 
 from rederive.engine.printer import shadowed_names
 
-__all__ = ["INVERSE_HYPERBOLIC", "POLAR", "in_vocabulary"]
+__all__ = [
+    "INVERSE_HYPERBOLIC",
+    "POLAR",
+    "exponential_integral_at_zero",
+    "in_vocabulary",
+]
+
+
+# SymPy issue, still in 1.15.0rc3: `expint(n, 0)` is the integral of `t^-n` from 1 to
+# infinity, but sympy leaves `expint(2, 0)` unevaluated and `expand_func` turns it into
+# `nan` (from `1 - 0*expint(1, 0)`), makes `expint(5/2, 0)` `nan`, and makes
+# `expint(1/2, 0)`, `expint(0, 0)` and `expint(-1, 0)` `zoo` rather than `oo`.
+def exponential_integral_at_zero(order: sp.Basic) -> sp.Basic | None:
+    """`expint(order, 0)`, the integral of `t^-order` from 1 to infinity, or None where
+    sympy can't tell its value.
+
+    It is `1/(order - 1)` where the real part of `order` exceeds 1, and `oo` for a real
+    `order` up to 1, where the integral diverges to infinity.
+    """
+    if (sp.re(order) - 1).is_positive:
+        return 1 / (order - 1)
+    if order.is_real and (order - 1).is_nonpositive:
+        return sp.oo
+    return None
 
 
 def _as_exponential_integral(order: sp.Basic, argument: sp.Basic) -> sp.Basic:
@@ -25,6 +48,9 @@ def _as_exponential_integral(order: sp.Basic, argument: sp.Basic) -> sp.Basic:
     which is where the integrals producing it converge. Otherwise it is left alone, and
     the answer can't be written in Derive notation.
     """
+    if argument.is_zero:
+        at_zero = exponential_integral_at_zero(order)
+        return sp.expint(order, argument) if at_zero is None else at_zero
     expanded = sp.expand_func(sp.expint(order, argument))
     return expanded.replace(
         lambda e: isinstance(e, sp.expint) and e.args[0] == 1 and e.args[1].is_positive,

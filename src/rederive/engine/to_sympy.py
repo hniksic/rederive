@@ -107,6 +107,7 @@ from rederive.engine.vectors import (
     matrix_of,
     transposed,
 )
+from rederive.engine.vocabulary import exponential_integral_at_zero
 from rederive.model.dfw import DERIVE_CHARACTERS
 from rederive.model.expr import VARIADIC, Kind, Node, parameter_names
 from rederive.model.settings import BASES
@@ -9564,6 +9565,16 @@ def _elliptic_e_at_one(conv: Converter, args: list) -> sp.Basic:
     return _elliptic_e(conv, args)
 
 
+def _exponential_integral_of_order(conv: Converter, args: list) -> sp.Basic:
+    """`EN(n, z)`, sympy's `expint`, except at `z = 0`, where sympy's value is wrong
+    and `exponential_integral_at_zero` gives it where the order allows."""
+    if len(args) == 2 and isinstance(args[1], sp.Expr) and args[1].is_zero:
+        at_zero = exponential_integral_at_zero(_point(args[0]))
+        if at_zero is not None:
+            return at_zero
+    return _special(sp.expint, 2)(conv, args)
+
+
 def _rectangular(value: sp.Basic) -> sp.ImmutableMatrix:
     """`value` as a matrix of expressions, refused if it is none."""
     matrix = matrix_of(value)
@@ -9692,7 +9703,7 @@ _COMPUTED: dict[str, Handler] = {
     "BESSEL_K": _special(sp.besselk, 2),
     "ELLIPTIC_F": _elliptic_f_at_one,
     "ELLIPTIC_E": _elliptic_e_at_one,
-    "EN": _special(sp.expint, 2),
+    "EN": _exponential_integral_of_order,
     "FRESNEL_SIN": _special(sp.fresnels, 1),
     "FRESNEL_COS": _special(sp.fresnelc, 1),
     "SPHERICAL_BESSEL_J": _spherical_bessel(sp.jn),
