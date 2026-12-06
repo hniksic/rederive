@@ -9008,6 +9008,11 @@ def _gradient(conv: Converter, args: list) -> sp.Basic:
     step. The other orientation would solve against the transposed Jacobian and fail to
     converge.
 
+    In general, element `i` is the rate of all of `u` along coordinate `i`, so a matrix
+    (a vector of vectors) gives a vector of matrices. `GRAD(GRAD(u, x), x)` is then the
+    Hessian of a scalar `u`, and a vector of matrices for a vector `u`, which
+    SimplexMethod.mth tests against zero to check that its constraints are linear.
+
     A vector hidden *inside* a head is refused. Converting the body of
     `VECTOR(GRAD(u SUB m_, alpha), m_, DIMENSION(u))` with `m_` still symbolic gives
     GRAD the inert `ELEMENT(u, m_)`, which carries the whole vector `u`; sympy's matrix
@@ -9015,16 +9020,20 @@ def _gradient(conv: Converter, args: list) -> sp.Basic:
     it again once the index has a value.
     """
     expression, *rest = args
-    if isinstance(expression, Vector):
-        variables, scales = _coordinates(conv, rest)
-        columns = [
-            _gradient_of(element, variables, scales) for element in _field(expression)
-        ]
-        return Vector(*(Vector(*row) for row in zip(*columns, strict=True)))
-    if _holds_vector(expression):
-        raise TypeError("not an expression")
     variables, scales = _coordinates(conv, rest)
-    return Vector(*_gradient_of(expression, variables, scales))
+    return Vector(*_gradient_along(expression, variables, scales))
+
+
+def _gradient_along(value: sp.Basic, variables: list, scales: list) -> list[sp.Basic]:
+    """The rate of `value`, a scalar or a nested vector, along each coordinate."""
+    if isinstance(value, Vector):
+        if not value.args:
+            raise TypeError("not a vector")
+        columns = [_gradient_along(element, variables, scales) for element in value.args]
+        return [Vector(*row) for row in zip(*columns, strict=True)]
+    if _holds_vector(value):
+        raise TypeError("not an expression")
+    return _gradient_of(value, variables, scales)
 
 
 def _divergence(conv: Converter, args: list) -> sp.Basic:

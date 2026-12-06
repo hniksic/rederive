@@ -1328,6 +1328,10 @@ VECTOR_CALCULUS = [
     # is the augmented matrix of one Newton step.
     ("GRAD([x*y, x + y], [x, y])", "[[y, 1], [x, 1]]"),
     ("GRAD([1, 2])", "[[0, 0], [0, 0], [0, 0]]"),
+    # Element `i` is the rate of all of `u` along coordinate `i`, at any depth: a matrix
+    # gives a vector of matrices, and the gradient of a gradient is the Hessian.
+    ("GRAD(GRAD(x^2*y, [x, y]), [x, y])", "[[2*y, 2*x], [2*x, 0]]"),
+    ("GRAD([[x, y], [x*y, 1]], [x, y])", "[[[1, 0], [y, 0]], [[0, 1], [x, 0]]]"),
     # Invalid arguments: a single variable is not a coordinate system, and curl and
     # vector potential exist only in 2D and 3D. Each call stays unevaluated.
     ("GRAD(u, x)", "GRAD(u, x)"),
