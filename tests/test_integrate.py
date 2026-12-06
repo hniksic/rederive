@@ -1381,6 +1381,16 @@ SINGULAR_INTEGRALS = [
     ("INT(a/x, x, -1, 1)", "IF(a /= 0, ?, 0)"),
     # Undecided at zero, where the antiderivative's limit isn't the integral's.
     ("INT(1/(x*LN(x)), x, 0, 1/2)", "INT(1/(x*LN(x)), x, 0, 1/2)"),
+    # Ends that move with the singularity: whatever `a` is, the pole at `a` is between
+    # `a - 1` and `a + 1`, or outside `a + 1` to `a + 2`.
+    ("INT(1/(x - a)^2, x, a - 1, a + 1)", "inf"),
+    ("INT(1/(x - a)^2, x, a + 1, a - 1)", "-inf"),
+    ("INT(1/(x - a), x, a - 1, a + 1)", "?"),
+    ("INT(1/(x - a)^3, x, a - 1, a + 2)", "?"),
+    ("INT(#e^(1/(x - a)), x, a - 1, a + 1)", "inf"),
+    ("INT(1/(x - 2*a)^2, x, 2*a - b^2 - 1, 2*a + 1)", "inf"),
+    ("INT(1/SQRT(ABS(x - a)), x, a - 1, a + 1)", "4"),
+    ("INT(1/(x - a)^2, x, a + 1, a + 2)", "1/2"),
 ]
 
 

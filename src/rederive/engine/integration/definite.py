@@ -733,21 +733,17 @@ def at_the_singularities(head: sp.Basic) -> sp.Basic | None:
 
     `UNDECIDED` means an end diverges with unknown sign (`a/x^2` at zero), so sympy's
     answer is unusable. `_UNSETTLED` means an end couldn't be decided (`1/(x*LN(x))` at
-    zero), and sympy's answer is used unless infinite. Returns None if there is no
-    singularity in the interval, an end isn't numeric, or a singularity moves with a
-    parameter.
+    zero), and sympy's answer is used unless infinite.
+
+    The ends and singularities may be symbolic where their order is known: between
+    `a - 1` and `a + 1` the pole of `1/(x - a)^2` is at `a`, wherever that is. Returns
+    None if no singularity is known to be in the interval, or the order of the ends and
+    the singularities isn't known.
     """
     if not definite(head):
         return None
     variable, low, high = head.limits[0]
     integrand = head.function
-    if low.free_symbols or high.free_symbols:
-        return None
-    unsigned = {
-        symbol
-        for symbol in integrand.free_symbols - {variable}
-        if symbol.is_positive is None and symbol.is_negative is None
-    }
     orientation = _orientation(low, high)
     if orientation is None:
         return None
@@ -759,10 +755,7 @@ def at_the_singularities(head: sp.Basic) -> sp.Basic | None:
     poles = attempt(integrand, lambda f: sp.singularities(f, variable, interval))
     if not isinstance(poles, sp.FiniteSet) or not poles or len(poles) > _POLES:
         return None
-    if not all(
-        pole.is_extended_real and pole.is_finite and not pole.has(*unsigned)
-        for pole in poles
-    ):
+    if not all(pole.is_extended_real and pole.is_finite for pole in poles):
         return None
     ends = _ordered({low, high, *poles})
     if ends is None:
