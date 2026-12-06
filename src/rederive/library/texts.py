@@ -308,8 +308,9 @@ TEXTS: dict[str, tuple[str, ...]] = {
         (
             "APPEND_COLUMNS args_ := IF(DIM(args_) = 1 AND VECTOR?(FIRST(args_)) AND "
             "EVERY(MATRIX?(a_), a_, FIRST(args_)), APPEND(MAP_LIST(a_`, a_, "
-            "FIRST(args_)))`, IF(SOME(MATRIX?(a_), a_, args_), "
-            "APPEND(MAP_LIST(IF(MATRIX?(a_), a_`, [a_]), a_, args_))`, APPEND(args_)))"
+            "FIRST(args_)))`, IF(EVERY(VECTOR?(a_), a_, args_), IF(SOME(MATRIX?(a_), "
+            "a_, args_), APPEND(MAP_LIST(IF(MATRIX?(a_), a_`, [a_]), a_, args_))`, "
+            "APPEND(args_)), ?))"
         ),
         (
             "PARTITION(v, n, d):=IF(NUMBER?(d) AND IM(d) = 0, MAP_LIST(MAP_LIST(v "
