@@ -269,7 +269,8 @@ CASES = {
         "RETURN [z, s]), c := [z, 0], c SUB 2 := k, c SUB 1 SUB 1 :+ 1, s := [s, c], "
         "k :+ 1))",
         "sk(2)",
-        # A built-in's result shares nothing with its arguments.
+        # A built-in's result is a new vector; one that arranges its arguments' elements
+        # holds the vectors among them, as REST's does in `sm`.
         "> sl(t, u) := PROG(t := [[1, 2], [3, 4]], u := [APPEND(t, []), REST(t), "
         "ADJOIN(0, t), REVERSE(t), FIRST(t), t + 0, ELEMENT(t, 1), "
         "VECTOR(t SUB k, k, 1, 2)], t SUB 1 SUB 1 := 9, t SUB 2 SUB 2 := 9, u)",
@@ -315,7 +316,8 @@ CASES = {
         "y := LOOP(z := [0, 0], exit), u SUB 1 := 9/7, w SUB 2 := 1/2, x SUB 1 := 5, "
         "y SUB 1 := 1, [t, u, v, w, m, x, y, z])",
         "sp()",
-        # A global is read and stored as a copy, and written where it is held.
+        # A global is read as a copy, and written where it is held; one given a local's
+        # vector holds that vector.
         "> gg := [1, 2, 3]",
         "> gr(m) := PROG(m := gg, m SUB 1 := 0, [m, gg])",
         "gr()",
@@ -1340,9 +1342,9 @@ SHARED = {
         "si()": "[[3, 4], [3, 4], [3, 4], [3, 4], [3, 4]]",
         "sj(3)": "[[0, 0], [1, 0], [2, 0]]",
         "sk(2)": "[[2], [[[], [[2], 0]], [[2], 1]]]",
-        "sl()": "[[[1, 2], [3, 4]], [[3, 4]], [0, [1, 2], [3, 4]], [[3, 4], [1, 2]], "
+        "sl()": "[[[9, 2], [3, 9]], [[3, 9]], [0, [9, 2], [3, 9]], [[3, 9], [9, 2]], "
         "[1, 2], [[1, 2], [3, 4]], [1, 2], [[1, 2], [3, 4]]]",
-        "sm()": "[[[1, 2], [3, 4]], [[0, 4]]]",
+        "sm()": "[[[1, 2], [0, 4]], [[0, 4]]]",
         "sn()": "[[9, 2, 0], [9, 8]]",
         "sq()": "[[9/7, 1/2], [9/7, 1/2]]",
         "so()": "[[[1, 2], [3, 4]], [9, 2], [1, 8], [7, 4], [3, 5], [2, 2], "
@@ -1360,12 +1362,12 @@ SHARED = {
         "sp()": "[[9/7, 2], [9/7, 2], [3, 1/2], [3, 1/2], [[1, 2], [3, 4]], [5, 4], "
         "[1, 0], [1, 0]]",
         "gr()": "[[0, 2, 3], [1, 2, 3]]",
-        "gt()": "[[9, 2], [1, 2]]",
-        "gq": "[1, 2]",
+        "gt()": "[[9, 2], [9, 2]]",
+        "gq": "[9, 2]",
         "gu()": "[[9, 2], [1, 2]]",
         "gn": "[1, 2]",
-        "gs()": "[[9, 2], [1, 2]]",
-        "gh": "[1, 2]",
+        "gs()": "[[9, 2], [9, 2]]",
+        "gh": "[9, 2]",
         "ge()": "[[1, 2], 2, 3]",
         "gg": "[[1, 2], 2, 3]",
         "grow()": "[[5, 0], [[5, 2], [3, 4]]]",

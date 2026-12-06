@@ -1609,8 +1609,10 @@ class _Evaluator(Converter):
                 symbol = self._target_symbol(target)
             return self._cleared(name, symbol, local)
         value = self._right_side(target, values[0])
-        if type(value) is NativeVector and not (local and operator == ":="):
-            # A global keeps a value of its own (see `NativeVector`).
+        if type(value) is NativeVector and not (
+            operator == ":=" and (local or not value.kept)
+        ):
+            # An update makes a value of its own (see `NativeVector`).
             value = value.vector()
         if type(value) is not NativeVector:
             value = _assigned_value(_value_of(value))
@@ -1624,7 +1626,13 @@ class _Evaluator(Converter):
         global's value away, as `x :=` does: where it is the line evaluated, or where
         the global has no value. Elsewhere it assigns the global its value, as in
         Derive 6.10 (observed 2026-12-06): `[s := v, v^2 - s, s := s]` is `[s := v,
-        v^2 - v, s := v]`, and leaves `s` the value `v`."""
+        v^2 - v, s := v]`, and leaves `s` the value `v`.
+
+        Derive 6.10 writes `[s := s, s + 1]`, with `s` without a value, as it was typed
+        (observed 2026-12-06). Rederive writes `[s :=, s + 1]`, as it writes the line
+        `x := x`: both leave the variable without a value, in Derive too (`s` is then
+        `s`), and Rederive writes every assignment that does so as `x :=`, which shows
+        the effect, where `s := s` reads as a variable defined as itself."""
         frame = self.env.frame
         if frame is not None and frame.line is node and self.env.depth == 0:
             return True
@@ -1743,8 +1751,9 @@ class _Evaluator(Converter):
     ) -> Any:
         """`value` given to the variable `name`: a local, whose value the assignment
         counts as, or a global, whose assignment it stays, to `symbol`. Which, `local`
-        says, or if None, whether `name` is a parameter of the running activation. Only
-        a local takes a native vector (see `NativeVector`)."""
+        says, or if None, whether `name` is a parameter of the running activation. A
+        global given a local's native vector holds it (see `NativeVector`), and its
+        assignment holds the vector as it is now."""
         frame = self.env.frame
         if local is None:
             local = self._is_local(name)
@@ -1754,7 +1763,7 @@ class _Evaluator(Converter):
             frame.locals[name] = Cell(value)
             return value
         self.context.store.assign(name, value)
-        return Assign(symbol, sp.Symbol(":="), value)
+        return Assign(symbol, sp.Symbol(":="), sympy_of(value))
 
     def _cleared(
         self, name: str, symbol: sp.Basic, local: bool | None = None
@@ -2061,7 +2070,22 @@ class _Evaluator(Converter):
     def called(self, node: Node, taken: list) -> Any:
         """The call `node` on the values `taken`, its arguments evaluated as `_call`
         evaluates them (see `_taken`), a command's answer still wrapped in
-        `Commanded`."""
+        `Commanded`. A built-in that arranges the elements of its vector arguments holds
+        the native vectors among them (see `_arranged`)."""
+        made = self._called(node, taken)
+        name = str(node.children[0].value)
+        if (
+            name in _ARRANGING
+            and isinstance(made, Vector)
+            and not self.env.writing
+            and any(type(value) is NativeVector and not value.kept for value in taken)
+            and self.context.function(name) is None
+        ):
+            return _arranged(name, taken, made)
+        return made
+
+    def _called(self, node: Node, taken: list) -> Any:
+        """`called`, but for the native vectors a built-in's result holds."""
         head, *arguments = node.children
         name = str(head.value)
         current = self.context.store.context
@@ -3246,7 +3270,8 @@ class _Evaluator(Converter):
             bound=self.env.bound | names,
             written=_unwritten(self.env.written, names),
         )
-        (values,) = self.sets_simplified([_value_of(self.convert(collection))])
+        taken = self._taken(collection)
+        (values,) = self.sets_simplified([_value_of(sympy_of(taken))])
         first, second = symbols
 
         def at(u: sp.Basic, v: sp.Basic) -> sp.Basic:
@@ -3255,9 +3280,15 @@ class _Evaluator(Converter):
 
         if isinstance(values, (Vector, SetOf)) and not self.env.writing:
             try:
-                return sorted_by(list(values.args), at)
+                made = sorted_by(list(values.args), at)
             except Exception:
                 pass
+            else:
+                if type(taken) is NativeVector and not taken.kept:
+                    # The result holds the native vectors among the elements, as that
+                    # of SORT(v) does.
+                    return _arranged("SORT", [taken], made)
+                return made
         written_test = _value_of(self.within(inner).convert(test))
         return self.opaque("SORT", [values, written_test, *symbols])
 
@@ -3847,6 +3878,128 @@ def _listed(elements: list) -> Any:
     return Vector(*(sympy_of(element) for element in elements))
 
 
+#: The built-ins whose vector result is made of the elements of their vector
+#: arguments, and for `ADJOIN` and `INSERT` of their first argument, which it holds
+#: (see `_arranged`).
+_ARRANGING = frozenset({"APPEND", "ADJOIN", "INSERT", "REVERSE", "REST", "SORT"})
+
+
+def _arranged(name: str, taken: list, made: Vector) -> Any:
+    """`made`, the vector the built-in `name` of `_ARRANGING` made of the values
+    `taken`, as a native vector holding the native vectors of locals it took as its
+    elements, where it holds any; `made` itself otherwise.
+
+    So a vector that `APPEND([a], ...)`, `ADJOIN(a, ...)`, `INSERT(a, ...)`,
+    `REVERSE`, `SORT` or `REST` makes an element of its result is the vector itself,
+    as it is an element of a vector written out, `[a]`, and the result shows a later
+    `a SUB 1 := 9`, as in Derive 6.10 (observed 2026-12-06). Which element of the
+    arguments each element of `made` is comes from the built-in's arrangement, and
+    `made` is kept as it is unless each element is the value of that one.
+    """
+    items = _arrangement(name, taken, made)
+    if (
+        items is None
+        or len(items) != len(made.args)
+        or not any(type(item) is NativeVector for item in items)
+    ):
+        return made
+    for item, element in zip(items, made.args, strict=True):
+        if type(item) is NativeVector:
+            if item.vector() != element:
+                return made
+        else:
+            value = native_of(element)
+            if type(value) is not type(item) or value != item:
+                return made
+    return NativeVector(items, made)
+
+
+def _arrangement(name: str, taken: list, made: Vector) -> list | None:
+    """The elements of the values `taken`, as the built-in `name` of `_ARRANGING`
+    arranges them into its result `made`; None where it is not their arrangement
+    alone."""
+    if name == "APPEND":
+        lists = [_elements_held(value) for value in taken]
+        if not lists or any(each is None for each in lists):
+            return None
+        if len(lists) == 1:
+            # The elements of each vector element, the others in place.
+            parts = []
+            for element in lists[0]:
+                inner = _elements_held(element)
+                parts.extend([element] if inner is None else inner)
+            return parts
+        return [item for each in lists for item in each]
+    if name == "ADJOIN" and len(taken) == 2:
+        rest = _elements_held(taken[1])
+        return None if rest is None else [_element_held(taken[0]), *rest]
+    if name == "INSERT" and len(taken) in (2, 3):
+        whole = _elements_held(taken[1])
+        index = native_of(sympy_of(taken[2])) if len(taken) == 3 else 1
+        if whole is None or type(index) is not int:
+            return None
+        count = len(whole)
+        if not -count <= index <= count + 1:
+            return None
+        place = index - 1 if index > 0 else count + index
+        return [*whole[:place], _element_held(taken[0]), *whole[place:]]
+    if name == "REVERSE" and len(taken) == 1:
+        whole = _elements_held(taken[0])
+        return None if whole is None else whole[::-1]
+    if name == "REST" and len(taken) in (1, 2):
+        whole = _elements_held(taken[0])
+        number = native_of(sympy_of(taken[1])) if len(taken) == 2 else 1
+        if whole is None or type(number) is not int:
+            return None
+        length = len(whole)
+        if number >= 0:
+            return whole[min(number, length) :]
+        return whole[: max(length + number, 0)]
+    if name == "SORT" and len(taken) == 1:
+        whole = _elements_held(taken[0])
+        if whole is None:
+            return None
+        # Each element of `made` is an element of equal value, the first not yet taken,
+        # as the sort keeps equal elements in their order.
+        places: dict[sp.Basic, list[int]] = {}
+        for place, item in reversed(list(enumerate(whole))):
+            places.setdefault(sympy_of(item), []).append(place)
+        arranged = []
+        for element in made.args:
+            found = places.get(element)
+            if not found:
+                return None
+            arranged.append(whole[found.pop()])
+        return arranged
+    return None
+
+
+def _elements_held(value: Any) -> list | None:
+    """The elements of the vector `value` as an arranging built-in takes them (see
+    `_arranged`): those of a local's native vector made native where they are
+    vectors, and of any other vector as values of their own; None for anything else."""
+    if type(value) is NativeVector:
+        if value.kept:
+            return [native_of(element) for element in value.vector().args]
+        items = value.unpacked()
+        for place, item in enumerate(items):
+            if _shareable(item):
+                # The same value, so `value.vector()` still holds.
+                items[place] = NativeVector.of(item)
+        return [_element_held(item) for item in items]
+    if isinstance(value, Vector):
+        return [native_of(element) for element in value.args]
+    return None
+
+
+def _element_held(value: Any) -> Any:
+    """`value` as an element an arranging built-in puts into its result: a local's
+    native vector itself, and any other value as a value of its own."""
+    if type(value) is NativeVector:
+        return value.vector() if value.kept else value
+    return native_of(sympy_of(value))
+
+
 def _natively_only(node: Node) -> bool:
     """Whether the closure of `node` is of use only where values are native, and
     converts the node elsewhere: one of a program construct, `IF`, `AND` or `OR`,
@@ -3976,7 +4129,7 @@ def _name_closure(node: Node, live: bool = False) -> Native | None:
                 kind = type(raw)
                 if kind is int:
                     return raw
-                if kind is NativeVector and not raw.kept:
+                if kind is NativeVector and not raw.kept and type(cell) is Cell:
                     # A local's, read as `_taken_local` reads it.
                     if not env.written or not raw.symbolic:
                         return raw
@@ -3991,7 +4144,7 @@ def _name_closure(node: Node, live: bool = False) -> Native | None:
                     or not evaluator.context.store.held
                 ):
                     if kind is NativeVector:
-                        if (live or not raw.kept) and (
+                        if (live or (not raw.kept and type(cell) is Cell)) and (
                             not env.written or not raw.symbolic or raw.fixed()
                         ):
                             return raw
@@ -4396,6 +4549,19 @@ def _conditional_closure(node: Node, statement: bool) -> Native:
     return conditional
 
 
+def _sorted_closure(node: Node) -> Native:
+    """`SORT(v, p, x, y)`, sorted as `_Evaluator._sorted` sorts it, its result left
+    native where it holds the native vectors among the elements (see `_arranged`)."""
+    for child in node.children:
+        _native(child)
+
+    def sorted_(evaluator: _Evaluator) -> Any:
+        value = evaluator._raw(node)
+        return native_of(value) if evaluator.native else sympy_of(value)
+
+    return sorted_
+
+
 def _call_closure(node: Node) -> Native | None:
     """A call: the program constructs run here, `EVERY`, `SOME`, `VECTOR`, `ITERATE`
     and `ITERATES` over native values, a built-in of `_NATIVE_CALLS` computed on native
@@ -4422,7 +4588,12 @@ def _call_closure(node: Node) -> Native | None:
         return _iterated_closure(node)
     if name in ("MOD", "MODS") and _powered(arguments):
         return None
-    if name in _SPECIAL_CALLS - {"MOD", "MODS"}:
+    if name == "SORT" and len(arguments) == 4:
+        return _sorted_closure(node)
+    if name in _SPECIAL_CALLS - {"MOD", "MODS"} and not (
+        # `SORT` by a test binds variables; `SORT(v)` is a call like any other.
+        name == "SORT" and len(arguments) == 1
+    ):
         return None
     parts = [_native(argument) for argument in arguments]
     computed = _NATIVE_CALLS.get(name)
@@ -4584,7 +4755,7 @@ def _assignment_closure(node: Node) -> Native | None:
         """The value assigned to a local or a global, from the value `value` of the
         right side."""
         if type(value) is NativeVector:
-            if local and plain:
+            if plain and (local or not value.kept):
                 return evaluator._settled(value)
             value = value.vector()
         if type(value) not in SCALARS:
@@ -4649,6 +4820,13 @@ def _assignment_closure(node: Node) -> Native | None:
             value = worked_out(evaluator, value, store is None)
         if store is not None:
             store.version = at = store.version + 1
+            if type(value) is NativeVector:
+                # A local's vector, which the global holds, and the assignment as it is
+                # now: an `Assigned` cell is never changed.
+                cells[name] = Global(value, at)
+                return NativeAssignment(
+                    evaluator, node, None, value.vector(), store.domains
+                )
             cell = cells[name] = Assigned(value, at, evaluator, node, store.domains)
             return cell
         if type(value) not in SCALARS:
@@ -4715,7 +4893,8 @@ def _written_in_place(
     (see `NativeVector`). A global's value is the assignment (see `_Evaluator._given`),
     and its cell is written in place only where no save point holds it, which one
     stamped after the innermost save point was taken can't be (see `Store.save`);
-    otherwise the write starts a new cell."""
+    otherwise the write starts a new cell. A global holding a local's vector writes
+    that vector in place, as the local does, whatever cell holds it."""
     env = evaluator.env
     frame = env.frame
     if frame is None or env.written or name in env.bound:
@@ -4770,7 +4949,13 @@ def _written_in_place(
             if isinstance(value, (Assign, FunDef, Commanded)):
                 return _NO_VALUE
     if store is not None:
-        if cell.at <= store.saved or type(whole) is not NativeVector:
+        if type(whole) is NativeVector and not whole.kept:
+            # A global holding a local's vector writes that vector, which the local
+            # sees. A save point holding the cell keeps the cell, a new one holds the
+            # vector.
+            if cell.at <= store.saved:
+                cell = store.cells[name] = Global(whole, 0)
+        elif cell.at <= store.saved or type(whole) is not NativeVector:
             whole = NativeVector.of(sympy_of(whole), kept=True)
             cell = store.cells[name] = Global(whole, 0)
     elif type(whole) is not NativeVector:

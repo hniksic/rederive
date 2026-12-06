@@ -391,6 +391,7 @@ async def test_a_global_assigned_its_own_name_keeps_its_value_within_a_line():
         ("s := s", "s :="),
         ("s", "s"),
         ("[t := t]", "[t :=]"),
+        ("t", "t"),
         ("PROG(r := 4, r := r, r + 1)", "5"),
         ("r", "4"),
     )
@@ -526,7 +527,7 @@ async def test_two_locals_share_a_vector_one_was_given_by_name():
         ("setfirst(zz1)", "true"),
         ("zz1", "[5, 6]"),
         "> glb(v) := PROG(gv := v, v SUB 1 := 0, [v, gv])",
-        ("glb([1, 2])", "[[0, 2], [1, 2]]"),
+        ("glb([1, 2])", "[[0, 2], [0, 2]]"),
     )
 
 
@@ -540,6 +541,65 @@ async def test_an_element_taken_from_a_vector_is_a_copy():
         "> setfirst(v) := PROG(v SUB 1 := 0, true)",
         "> k3(a) := PROG(a := [[1, 2], [3, 4]], setfirst(a SUB 2), a)",
         ("k3()", "[[1, 2], [3, 4]]"),
+        # The copy is deep.
+        "> k4(a, b) := PROG(a := [[[1, 2], [3]], [4]], b := a SUB 1, "
+        "b SUB 1 SUB 1 := 9, a)",
+        ("k4()", "[[[1, 2], [3]], [4]]"),
+    )
+
+
+async def test_a_built_in_holds_the_vectors_it_makes_elements_of_its_result():
+    await run(
+        "> p(a, b) := PROG(a := [1, 2], b := APPEND([a], [[5, 6]]), a SUB 1 := 9, b)",
+        ("p()", "[[9, 2], [5, 6]]"),
+        "> q(a, b) := PROG(a := [1, 2], b := ADJOIN(a, []), a SUB 1 := 9, b)",
+        ("q()", "[[9, 2]]"),
+        "> r(a, b) := PROG(a := [1, 2], b := [REVERSE([a, [3]]), SORT([[3], a]), "
+        "INSERT(a, [[3]], 1), VECTOR(a, k, 1, 2), APPEND(a, [3])], a SUB 1 := 9, b)",
+        (
+            "r()",
+            "[[[3], [9, 2]], [[9, 2], [3]], [[9, 2], [3]], [[1, 2], [1, 2]], [1, 2, 3]]",
+        ),
+        # So does SORT by a test.
+        "> q2(a, w) := PROG(a := [1, 2], w := SORT([[3], a], x SUB 1 < y SUB 1, x, y), "
+        "a SUB 1 := 9, w)",
+        ("q2()", "[[9, 2], [3]]"),
+        # The rest of a matrix holds its rows.
+        "> s(t, u) := PROG(t := [[1, 2], [3, 4]], u := REST(t), u SUB 1 SUB 1 := 0, t)",
+        ("s()", "[[1, 2], [0, 4]]"),
+        # ADJOIN and REST make vectors of their own, where Derive's share the
+        # argument's elements (see `NativeVector`).
+        "> c(t, v) := PROG(t := [1, 2], v := ADJOIN(0, t), t SUB 1 := 9, v)",
+        ("c()", "[0, 1, 2]"),
+        "> d(t, v) := PROG(t := [1, 2], v := REST(t), v SUB 1 := 9, t)",
+        ("d()", "[1, 2]"),
+    )
+
+
+async def test_a_global_given_a_locals_vector_holds_it():
+    await run(
+        "> m(t) := PROG(t := [1, 2], g := t, t SUB 1 := 9, g)",
+        ("m()", "[9, 2]"),
+        ("g", "[9, 2]"),
+        # Reading a global gives a copy.
+        "> h := [1, 2]",
+        "> z(v) := PROG(v := h, v SUB 1 := 9, h)",
+        ("z()", "[1, 2]"),
+        ("h", "[1, 2]"),
+        ("PROG(e := [1, 2], f := e, e SUB 1 := 9, f)", "[1, 2]"),
+        ("[e, f]", "[[9, 2], [1, 2]]"),
+        # Written as a global, it is written for the local too.
+        "> r(t) := PROG(t := [1, 2], z := t, z SUB 1 := 9, t)",
+        ("r()", "[9, 2]"),
+        ("z", "[9, 2]"),
+        "> w(t) := PROG(t := [1, 2], g := t, g SUB 2 := 5, t SUB 1 := 9, [t, g])",
+        ("w()", "[[9, 5], [9, 5]]"),
+        ("g", "[9, 5]"),
+        # Also by a function the program calls.
+        "> setz(k) := PROG(z SUB 2 := 7, k)",
+        "> r2(t) := PROG(t := [1, 2], z := t, setz(0), t)",
+        ("r2()", "[1, 7]"),
+        ("z", "[1, 7]"),
     )
 
 
@@ -591,6 +651,8 @@ async def test_a_loop_left_by_exit_has_the_last_value():
         ("XV([1, 2, -3, 4], 0)", "[4]"),
         "> XE(k) := LOOP(IF(k < 3, k :+ 1, exit))",
         ("XE(0)", "false"),
+        "> XG(s) := PROG(s := 0, LOOP(s := s + 1, IF(s > 2, exit), 7))",
+        ("XG()", "true"),
         "> fr(x, f, i) := PROG(f := 1/x SUB 1, i := 2, LOOP(IF(i = DIM(x), exit), "
         "f := 1/(f + x SUB i), i :+ 1), x SUB i + f)",
         ("fr([5, 1, 3])", "23/6"),
@@ -639,6 +701,7 @@ async def test_exit_that_nothing_running_ends_makes_the_line_true():
         ("[1, leave(0)]", "true"),
         ("leave(0) + 1", "true"),
         ("VECTOR(IF(k > 2, exit, k), k, 1, 5)", "true"),
+        ("exit", "true"),
         ("[1, exit]", "true"),
     )
 
@@ -1238,6 +1301,11 @@ async def test_a_program_run_in_a_definition_being_shown_keeps_its_effects():
         "> Q(m) := PROG(n := 7, LOOP(IF(m = 0, RETURN(1)), m :+ 0))",
         ("k(s) := Q(s)", "k(s) := Q(s)"),
         ("n", "2"),
+        # A call in an undecided IF isn't run until the IF is decided.
+        ("h(x) := IF(x > 0, c(3), 0)", "h(x) := IF(x > 0, c(3), 0)"),
+        ("n", "2"),
+        ("h(1)", "3"),
+        ("n", "3"),
     )
 
 
