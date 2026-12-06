@@ -43,7 +43,7 @@ from rederive.model.settings import (
 )
 from rederive.model.windows import Drawing
 from rederive.syntax.layout import INDENT, continued
-from rederive.ui.menu import Menu
+from rederive.ui.menu import Menu, Popup
 
 #: Width of the label field, i.e. the column where renders start. `#1:` and `#10:` both
 #: start the expression at column 5, as in Derive; longer labels push it right.
@@ -1342,6 +1342,60 @@ class CompletionList(Band):
         if room > 0 and len(where) > room:
             where = "..." + where[-(room - 3) :]
         return f" {where} - {tally} "
+
+
+class PopupMenu(Band):
+    """A popup menu, as a right-click opens on an expression: a column of words in a
+    frame, at the pointer, over everything else.
+
+    Each word has the key that does the same at the command menu on its right, and its
+    mnemonic underlined. The highlighted word is in inverse video like a menu band's,
+    and a word that can't be invoked is greyed. The stylesheet keeps the menu on
+    screen, however near an edge it opened.
+    """
+
+    #: Blanks between the longest word and the keys.
+    GAP = 3
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        #: Which item each row shows, None for a rule.
+        self._rows: list[int | None] = []
+
+    def show(self, popup: Popup) -> None:
+        """Draw `popup` where it opened."""
+        items = [item for item in popup.items if item is not None]
+        words = max(len(item.word) for item in items)
+        keys = max(len(item.key) for item in items)
+        width = 1 + words + self.GAP + keys + 1
+        colors = self.colors
+        rows: list[Text] = []
+        self._rows = []
+        for index, item in enumerate(popup.items):
+            self._rows.append(None if item is None else index)
+            if item is None:
+                rows.append(Text("─" * width, style=colors["frame"]))
+                continue
+            label = f" {item.word.ljust(words)}{' ' * self.GAP}{item.key.rjust(keys)} "
+            if not popup.takes(index):
+                rows.append(Text(label, style=colors["option-disabled"]))
+                continue
+            style = colors["option-highlight" if index == popup.index else "option"]
+            row = Text(label, style=style)
+            at = 1 + item.word.lower().find(item.mnemonic)
+            row.stylize("underline", at, at + 1)
+            rows.append(row)
+        self.update(Text("\n").join(rows))
+        self.styles.offset = popup.at
+
+    def item_at(self, offset: Offset) -> int | None:
+        """The index of the item at screen cell `offset`, or None, as on a rule or
+        outside the menu."""
+        point = self.within(offset)
+        inside = 0 <= point.x < self.content_region.width
+        if not inside or not 0 <= point.y < len(self._rows):
+            return None
+        return self._rows[point.y]
 
 
 class MenuBand(Band):

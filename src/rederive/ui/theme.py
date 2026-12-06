@@ -135,6 +135,8 @@ class Palette:
             "frame": self.color("frame"),
             "option": self.color("option"),
             "option-highlight": self.inverse("option", over="menu-background"),
+            # A word of a popup menu that can't be invoked, greyed.
+            "option-disabled": f"{self.color('option')} dim",
             # The word under the mouse pointer. An attribute rather than a color, so it
             # doesn't compete with the highlight or need a ninth slot, and it combines
             # with the highlight when the pointer rests on the highlighted word.

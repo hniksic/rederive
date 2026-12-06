@@ -12,10 +12,12 @@ is up.
 The mouse drives the same two cursors. Clicking a menu word does what its letter does,
 clicking an expression moves the highlight (one level deeper per click, so a term of a
 long sum is reachable without hitting its exact character), and the wheel scrolls the
-pane. Each gesture applies only where its key would, so the mouse can't do anything
-the keyboard can't. Textual's text selection is off, leaving Shift-drag (Option-drag on
-a Mac) to the terminal; a drag over the input line selects text in the line, for
-Ctrl-C and Ctrl-X.
+pane. A right-click on an expression at the command menu moves the highlight as a click
+does and opens Derive 6's popup menu on it, whose words do what F2, Delete, Ctrl-X,
+Ctrl-C and Ctrl-V do there. Each gesture applies only where its key would, so the mouse
+can't do anything the keyboard can't. Textual's text selection is off, leaving
+Shift-drag (Option-drag on a Mac) to the terminal; a drag over the input line selects
+text in the line, for Ctrl-C and Ctrl-X.
 
 Submenus and Options dialogs stack on the command menu. Esc pops one level, and
 committing a dialog returns to the command menu, as in Derive. Commands with their own
@@ -48,7 +50,10 @@ Ctrl-C copies the highlighted expression to the system clipboard (through the te
 and through desktop tools), or the selected text if part of the line is selected;
 Ctrl-X also cuts it. Ctrl-V pastes from the system clipboard onto the line, falling back
 on an internal copy where there are no desktop tools (as over ssh). The terminal's own
-paste key works everywhere, and in a browser Ctrl-V goes to the browser. Derive's F3
+paste key works everywhere, and in a browser Ctrl-V goes to the browser. At the command
+menu, as in Derive 6, Ctrl-X cuts the highlighted expression whole, Delete removes it,
+and Ctrl-V, or a paste, enters the clipboard as an expression in front of it; each
+numbers the expressions again. Derive's F3
 and F4, which copy the highlight onto the line, still work, but help documents copy
 and paste instead.
 
@@ -175,7 +180,15 @@ from rederive.plot.proxy import PlotError, PlotProxy
 from rederive.syntax import LANGUAGES, DeriveSyntaxError, Language, write_expression
 from rederive.ui import menu as menus
 from rederive.ui.help import Closed, HelpScreen
-from rederive.ui.menu import ALGEBRA, COLORS, ENTER_OPTION, Menu, MenuCursor
+from rederive.ui.menu import (
+    ALGEBRA,
+    COLORS,
+    ENTER_OPTION,
+    EXPRESSION_ITEMS,
+    Menu,
+    MenuCursor,
+    Popup,
+)
 from rederive.ui.theme import COLOR_SETTINGS, Palette
 from rederive.ui.widgets import (
     AuthorText,
@@ -186,6 +199,7 @@ from rederive.ui.widgets import (
     MenuRule,
     MessageLine,
     Panes,
+    PopupMenu,
     PromptLine,
     StatusLine,
     WorkArea,
@@ -230,6 +244,8 @@ MODE_COMPUTE = "compute"
 #: The mode while the help dialog is up. Like a computation it leaves the worksheet
 #: alone, and no binding of the app applies: the dialog's screen has the keys.
 MODE_HELP = "help"
+#: The mode while a popup menu is up, which has the keys and the mouse until it closes.
+MODE_POPUP = "popup"
 
 #: Modes in which the menu band has the keys.
 MENU_MODES = (MODE_MENU,)
@@ -315,6 +331,9 @@ EXPRESSION_LINES = (
     + LABELLED_MODES
     + (MODE_EDIT,)
 )
+
+#: The mouse button that opens a popup menu.
+RIGHT_BUTTON = 3
 
 #: Keys reported on their own that only modify or lock other keys.
 LONE_KEYS = MODIFIER_FUNCTIONAL_KEYS | {"caps_lock", "num_lock", "scroll_lock"}
@@ -468,6 +487,14 @@ CUT_TEXT = "Cut the selected text"
 #: Shown by Ctrl-X with no selection on the line. Cutting only applies to the line, not
 #: to a highlighted expression, which the message makes clear.
 NOTHING_TO_CUT = "Nothing is selected on the line to cut"
+#: Confirmation of cutting the highlighted expression, or prose, at the command menu.
+CUT_EXPRESSION = "Cut the highlighted expression"
+CUT_PROSE = "Cut the highlighted text"
+#: How undo names the commands of the popup menu and their keys, which have no menu
+#: words.
+DELETE_COMMAND = "Delete"
+CUT_COMMAND = "Cut"
+PASTE_COMMAND = "Paste"
 
 # Prompts and messages for the Declare commands. `default` stands for all undeclared
 # variables, hence the name field's hint.
@@ -1320,6 +1347,8 @@ class RederiveApp(App[None]):
         self.annotating: int | None = None
         #: The expression the edit line is editing, while it is up.
         self.editing: sessions.Editing | None = None
+        #: The popup menu a right-click opened, while it is up.
+        self.popup: Popup | None = None
         #: The defaults for the next Declare Matrix and Declare vectoR: the last size
         #: entered. As in Derive, matrices start at three by three and vectors with no
         #: default.
@@ -1520,6 +1549,7 @@ class RederiveApp(App[None]):
             id="prompt-band",
         )
         yield MessageLine(id="message")
+        yield PopupMenu(id="popup")
         yield StatusLine(id="status")
 
     def on_unmount(self) -> None:
@@ -1535,6 +1565,7 @@ class RederiveApp(App[None]):
         self.query_one("#prompt-text").display = False
         self.query_one("#fields").display = False
         self.query_one("#completions").display = False
+        self.query_one("#popup").display = False
         self.refresh_screen()
         # Start the demo after the first render, so its first step has a screen.
         if self.opening_demo is not None:
@@ -1657,6 +1688,10 @@ class RederiveApp(App[None]):
             self._point(self.mouse_position)
             self.query_one(MenuBand).show(cursor.menu, highlighted)
         self.query_one(MessageLine).show(self.message)
+        popup = self.query_one(PopupMenu)
+        popup.display = self.popup is not None
+        if self.popup is not None:
+            popup.show(self.popup)
         # The highlighted entry's annotation, and the name (not path) of the file the
         # session last read or wrote; the file prompt offers the full path.
         entry = self.session.selected_item
@@ -1917,6 +1952,7 @@ class RederiveApp(App[None]):
         self.confirmed_over = False
         self.choosing = None
         self.closed_window = False
+        self.popup = None
         self._end_prompt()
 
     # -- key routing -------------------------------------------------------
@@ -1944,9 +1980,13 @@ class RederiveApp(App[None]):
           that nothing is undone under a half-answered question. So does F2, which edits
           the highlighted expression.
 
-        During a computation no bindings apply; Esc is handled with the unbound keys.
+        - At the command menu, Ctrl-X and Delete act on the highlighted expression, and
+          Ctrl-V enters the clipboard as a new one.
+
+        During a computation, and while a popup menu is up, no bindings apply; their
+        keys are handled with the unbound keys.
         """
-        if self.mode in (MODE_COMPUTE, MODE_HELP):
+        if self.mode in (MODE_COMPUTE, MODE_HELP, MODE_POPUP):
             return False
         if action == "complete_file":
             return self.mode == MODE_FILE
@@ -1986,7 +2026,9 @@ class RederiveApp(App[None]):
             return self.mode in EXPRESSION_LINES
         if action in ("copy_highlighted", "cut_selected"):
             return self.mode == MODE_MENU or self.mode in PROMPT_MODES
-        if action in ("insert_glyph", "toggle_inserting", "paste_clipboard"):
+        if action == "paste_clipboard":
+            return self.mode in PROMPT_MODES or self._at_command_menu
+        if action in ("insert_glyph", "toggle_inserting"):
             return self.mode in PROMPT_MODES
         return True
 
@@ -2004,10 +2046,16 @@ class RederiveApp(App[None]):
         A modifier or lock key pressed alone, which terminals with the kitty keyboard
         protocol report, isn't a key here: Shift on the way to a capital Y doesn't
         answer a question, and doesn't step a demo.
+
+        A popup menu takes every key while it is up; see `_popup_key`.
         """
         if event.key in LONE_KEYS or self.mode == MODE_HELP:
             return
-        if self.mode == MODE_COMPUTE:
+        if self.mode == MODE_POPUP:
+            event.stop()
+            event.prevent_default()
+            self._popup_key(event.key, event.character)
+        elif self.mode == MODE_COMPUTE:
             event.stop()
             event.prevent_default()
             if event.key == "escape":
@@ -2123,14 +2171,23 @@ class RederiveApp(App[None]):
         When a demo's plot window is closed, most desktops pass the closing click
         through to this window. That click is dropped so that closing a plot doesn't
         step the demo and open another one.
+
+        The right button opens a popup menu on an expression (see `_right_clicked`)
+        and does nothing anywhere else. While a popup menu is up, every click goes to it.
         """
         if self.mode in (MODE_COMPUTE, MODE_HELP):
+            return
+        if self.mode == MODE_POPUP:
+            self._clicked_popup(event)
             return
         if self.mode == MODE_DEMO:
             if self.closed_window:
                 self.closed_window = False
                 return
             self._demo_step()
+            return
+        if event.button == RIGHT_BUTTON:
+            self._right_clicked(event)
             return
         widget = self._under(event)
         if isinstance(widget, CompletionList):
@@ -2148,8 +2205,12 @@ class RederiveApp(App[None]):
         """Mark the menu word under the pointer.
 
         The only gesture with no key equivalent; it just shows that words can be
-        clicked, and only marks words that a click would invoke.
+        clicked, and only marks words that a click would invoke. Over a popup menu, it
+        highlights the word under the pointer, as a desktop menu does.
         """
+        if self.mode == MODE_POPUP:
+            self._hovered_popup(event.screen_offset)
+            return
         self._point(event.screen_offset)
 
     def _point(self, at: Offset | None) -> None:
@@ -2382,6 +2443,11 @@ class RederiveApp(App[None]):
             self.action_menu_previous()
 
     def action_menu_delete(self) -> None:
+        """Delete removes the highlighted expression at the command menu, and deletes
+        the character at the cursor of a dialog's text field."""
+        if self._at_command_menu:
+            self._delete_highlighted()
+            return
         editor = self.editor
         if editor is not None and editor.delete():
             self.refresh_screen()
@@ -2589,12 +2655,15 @@ class RederiveApp(App[None]):
         self._set_message(COPIED)
 
     def action_cut_selected(self) -> None:
-        """Ctrl-X: cut the user's selection on the line.
+        """Ctrl-X: cut the user's selection on the line, or at the command menu, the
+        highlighted expression (see `_cut_highlighted`).
 
-        It applies only to the line. Without a user selection (a highlighted expression
-        or a prefilled label don't count), the message line says there is nothing to
-        cut.
+        On a line, without a user selection (a highlighted expression or a prefilled
+        label don't count), the message line says there is nothing to cut.
         """
+        if self._at_command_menu:
+            self._cut_highlighted()
+            return
         text = self._selected_on_line()
         if text is None:
             self._beep()
@@ -2607,19 +2676,32 @@ class RederiveApp(App[None]):
         self._set_message(CUT_TEXT)
 
     def action_paste_clipboard(self) -> None:
-        """Ctrl-V: paste the clipboard onto the line.
+        """Ctrl-V: paste the clipboard onto the line, or at the command menu, enter it
+        as a new expression (see `_paste_expression`).
 
-        It inserts at the cursor, replacing any selection, including the `#` of a
-        prefilled label. It reads the system clipboard where possible, and otherwise
-        (and in headless runs) the internal copy.
+        On a line, it inserts at the cursor, replacing any selection, including the `#`
+        of a prefilled label.
         """
-        text = None if self.is_headless else platform.current().paste()
-        if not text:
-            text = self.clipboard
+        text = self._clipboard_text()
+        if self._at_command_menu:
+            self._paste_expression(text)
+            return
         if not text:
             self._beep()
             return
         self._paste_on_line(text)
+
+    def _clipboard_text(self) -> str:
+        """What the clipboard holds: the system clipboard where it can be read, and
+        otherwise (and in headless runs) the internal copy."""
+        text = None if self.is_headless else platform.current().paste()
+        return text or self.clipboard
+
+    def on_paste(self, event: events.Paste) -> None:
+        """A paste from the terminal or browser at the command menu enters the text as
+        a new expression, as Ctrl-V there does; a line takes its own pastes."""
+        if self._at_command_menu:
+            self._paste_expression(event.text)
 
     def on_prompt_line_pasted(self, event: PromptLine.Pasted) -> None:
         """Handle a paste from the terminal's key or the browser's Ctrl-V, like Ctrl-V."""
@@ -4940,6 +5022,167 @@ class RederiveApp(App[None]):
             return
         self.place_windows()
         self._set_message(POINT_ENTERED.format(text=event.text, label=f"#{entry.number}"))
+
+    # -- the popup menu ----------------------------------------------------
+    #
+    # A right-click on an expression opens Derive 6's menu on it, at the pointer: Edit,
+    # Delete, Cut, Copy and Paste. Each does what a key does at the command menu, F2,
+    # Delete, Ctrl-X, Ctrl-C and Ctrl-V, so the menu offers nothing the keyboard
+    # doesn't, and it opens only where those keys apply. While it is up it has the keys
+    # and the mouse: the arrows and Enter, the underlined letters, a click on a word,
+    # and Esc or a click elsewhere to close it.
+
+    @property
+    def _at_command_menu(self) -> bool:
+        """Whether the command menu is up with nothing over it, where commands start."""
+        return self.mode == MODE_MENU and len(self.stack) == 1
+
+    def _right_clicked(self, event: events.Click) -> None:
+        """Highlight the expression clicked, as a left click would, and open the popup
+        menu on it.
+
+        Only on an expression, and at the command menu; in a window other than the
+        active one, the click makes it active first, as a left click does.
+        """
+        if not self._at_command_menu:
+            return
+        pane = _pane_of(self._under(event))
+        if pane is None or pane.pointed(event.screen_offset) is None:
+            return
+        self._clicked_entry(pane, event)
+        if self.session.selected_item is None:
+            return
+        try:
+            self.session.start_edit()
+        except sessions.Uneditable:
+            enabled = {"Delete", "Cut", "Copy"}
+        else:
+            enabled = {"Edit", "Delete", "Cut", "Copy"}
+        pasting = self._clipboard_text()
+        if pasting.strip():
+            enabled.add("Paste")
+        at = event.screen_offset
+        self.popup = Popup(EXPRESSION_ITEMS, frozenset(enabled), (at.x, at.y), pasting)
+        self.mode = MODE_POPUP
+        self.refresh_screen()
+
+    def _close_popup(self) -> None:
+        self.popup = None
+        self.mode = MODE_MENU
+        self.refresh_screen()
+
+    def _popup_key(self, key: str, character: str | None) -> None:
+        """A key while the popup menu is up: Up and Down, Home and End move the
+        highlight, Enter invokes the word highlighted and a letter the word it
+        underlines, and Esc closes the menu."""
+        popup = self.popup
+        assert popup is not None
+        if key == "escape":
+            self._close_popup()
+        elif key in ("up", "down"):
+            popup.move(1 if key == "down" else -1)
+            self.refresh_screen()
+        elif key in ("home", "end"):
+            popup.edge(last=key == "end")
+            self.refresh_screen()
+        elif key == "enter" and popup.word is not None:
+            self._invoke_popup(popup.word)
+        elif character and character.isalpha() and popup.picked(character):
+            self._invoke_popup(popup.picked(character) or "")
+        else:
+            self._beep()
+
+    def _clicked_popup(self, event: events.Click) -> None:
+        """A click while the popup menu is up: on a word that can be invoked, invoke
+        it; on a greyed word or a rule, nothing; anywhere else, close the menu."""
+        popup = self.popup
+        assert popup is not None
+        menu = self.query_one(PopupMenu)
+        if self._under(event) is not menu:
+            self._close_popup()
+            return
+        index = menu.item_at(event.screen_offset)
+        item = None if index is None else popup.items[index]
+        if item is not None and popup.takes(index):
+            self._invoke_popup(item.word)
+
+    def _hovered_popup(self, at: Offset) -> None:
+        """Highlight the word under the pointer, if it can be invoked."""
+        popup = self.popup
+        assert popup is not None
+        index = self.query_one(PopupMenu).item_at(at)
+        if popup.takes(index) and index != popup.index:
+            popup.index = index
+            self.refresh_screen()
+
+    def _invoke_popup(self, word: str) -> None:
+        """Close the popup menu and do what `word` does, as its key would."""
+        popup = self.popup
+        assert popup is not None
+        self._close_popup()
+        if word == "Edit":
+            self.action_edit()
+        elif word == "Delete":
+            self._delete_highlighted()
+        elif word == "Cut":
+            self._cut_highlighted()
+        elif word == "Copy":
+            self.action_copy_highlighted()
+        elif word == "Paste":
+            self._paste_expression(popup.pasting)
+
+    def _delete_highlighted(self, name: str = DELETE_COMMAND) -> bool:
+        """Remove the highlighted expression whole, whatever part of it is highlighted,
+        and renumber, as Derive 6's Delete does (see `Session.delete_highlighted`).
+        Unremove puts it back. It is a step of its own for undo, named `name`. Returns
+        whether there was one."""
+        if self.session.selected_item is None:
+            self._beep()
+            return False
+        self.history.begin(self.session, name)
+        self.session.delete_highlighted()
+        self.refresh_screen()
+        return True
+
+    def _cut_highlighted(self) -> None:
+        """Copy the highlighted expression whole, as Ctrl-C would with all of it
+        highlighted, and remove it; one step for undo."""
+        session = self.session
+        if session.selected is None:
+            self._beep()
+            return
+        session.select_entry(session.selected)
+        prose = session.selected_note is not None
+        self.action_copy_highlighted()
+        if self._delete_highlighted(CUT_COMMAND):
+            self._set_message(CUT_PROSE if prose else CUT_EXPRESSION)
+
+    def _paste_expression(self, text: str) -> None:
+        """Enter `text` as a new expression before the highlighted one, as if typed on
+        the Author line, and number the expressions again (see `Session.paste`); with
+        nothing highlighted, after the last.
+
+        It is a step of its own for undo. Text that doesn't read is reported, and
+        entered nowhere.
+        """
+        if not text.strip():
+            self._beep()
+            return
+        self.history.begin(self.session, PASTE_COMMAND)
+        try:
+            if self.session.shows_value(text):
+                run = partial(self.session.paste_value, text)
+                self._compute(SIMPLIFYING, run, self._pasted)
+                return
+            self.session.paste(text)
+        except DeriveSyntaxError as error:
+            self._beep()
+            self._set_message(str(error))
+            return
+        self._menu_again(self.session.take_notice() or ENTER_OPTION)
+
+    def _pasted(self, outcome: Outcome) -> None:
+        self._menu_again(_reported(outcome))
 
     # -- Undo --------------------------------------------------------------
 

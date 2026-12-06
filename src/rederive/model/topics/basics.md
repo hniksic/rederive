@@ -35,6 +35,9 @@ Transfer Demo runs Derive's demonstrations of arithmetic, algebra, calculus and 
 | a letter | run the option that shows it as a capital: l for soLve |
 | Esc | leave a submenu, or abandon a command |
 | F2 | edit the highlighted expression, or the highlighted part of it, in place |
+| Del | remove the highlighted expression, and number the rest again |
+| Ctrl-X | copy the highlighted expression and remove it |
+| Ctrl-V | enter what was copied as an expression in front of the highlighted one |
 | Ctrl-Z | undo the last command that changed a worksheet or the settings, in any window |
 | Ctrl-Y | redo what Ctrl-Z undid |
 
@@ -43,8 +46,10 @@ command works on the highlighted expression unless another is named: on a comman
 `#3` refers to expression 3.
 
 With the mouse, click a menu option to run it, or an expression to highlight it. Click
-again to highlight a part of the expression, one level deeper. The wheel scrolls the
-worksheet, and with Shift scrolls it sideways. Drag selects text, for Ctrl-C to copy.
+again to highlight a part of the expression, one level deeper. Right-click an expression
+for a menu of Edit, Delete, Cut, Copy and Paste, which do what F2, Del, Ctrl-X, Ctrl-C
+and Ctrl-V do. The wheel scrolls the worksheet, and with Shift scrolls it sideways. Drag
+selects text, for Ctrl-C to copy.
 
 ## Exact and approximate
 

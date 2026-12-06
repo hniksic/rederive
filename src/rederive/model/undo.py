@@ -57,6 +57,7 @@ class Snapshot:
 
     entries: tuple[Item, ...]
     removed: tuple[Item, ...]
+    renumbered: bool
     state: ParseState
     assignments: Mapping[str, Any]
     functions: Mapping[str, Any]
@@ -81,6 +82,7 @@ class Snapshot:
         return (
             self.entries == other.entries
             and self.removed == other.removed
+            and self.renumbered == other.renumbered
             and _parsing(self.state) == _parsing(other.state)
             and self.assignments == other.assignments
             and self.functions == other.functions

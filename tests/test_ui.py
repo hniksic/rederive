@@ -2217,13 +2217,15 @@ async def test_ctrl_x_does_not_cut_the_label_a_line_offers(app):
         assert message(app) == NOTHING_TO_CUT
 
 
-async def test_ctrl_x_at_the_menu_cuts_nothing_and_says_nothing(app):
+async def test_ctrl_x_in_a_submenu_cuts_nothing_and_says_nothing(app):
+    """At the command menu itself it cuts the highlighted expression (see
+    `test_popup.py`), but not under a half-answered command."""
     async with app.run_test() as pilot:
         authored(app, "x+1")
-        await pilot.press("ctrl+x")
-        # There's no line at the menu, so no message either.
+        await pilot.press("t", "ctrl+x")
+        # There's no line in a submenu, so no message either.
         assert app.clipboard == ""
-        assert message(app) == "Enter option"
+        assert entries(app) == ["x + 1"]
 
 
 # -- F3 and F4, the original's keys for the same thing -------------------------

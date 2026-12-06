@@ -859,3 +859,91 @@ def pick(choices: tuple[str, ...], letter: str) -> str | None:
         if mnemonic(choice_word(choice)) == letter:
             return choice
     return None
+
+
+# -- the menu a right-click opens ----------------------------------------------
+
+
+@dataclass(frozen=True)
+class PopupItem:
+    """A word of a popup menu: what it says, the key that does the same at the command
+    menu, and its mnemonic, a letter of the word, underlined."""
+
+    word: str
+    key: str
+    mnemonic: str
+
+
+#: The menu a right-click on an expression opens, Derive 6's, in its order. None is the
+#: rule between its two groups. The mnemonics are Windows' own for these words.
+EXPRESSION_ITEMS: tuple[PopupItem | None, ...] = (
+    PopupItem("Edit", "F2", "e"),
+    PopupItem("Delete", "Del", "d"),
+    None,
+    PopupItem("Cut", "Ctrl-X", "t"),
+    PopupItem("Copy", "Ctrl-C", "c"),
+    PopupItem("Paste", "Ctrl-V", "p"),
+)
+
+
+@dataclass
+class Popup:
+    """A popup menu on screen: its items, the words that can be invoked, the item
+    highlighted, and the screen cell it opened at.
+
+    An item that can't be invoked is shown greyed, and the highlight passes over it.
+    `pasting` is the text Paste would enter, read from the clipboard as the menu opened.
+    """
+
+    items: tuple[PopupItem | None, ...]
+    enabled: frozenset[str]
+    at: tuple[int, int]
+    pasting: str = ""
+    index: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.index is None:
+            self.index = next(iter(self._invocable()), None)
+
+    def _invocable(self) -> list[int]:
+        return [
+            index
+            for index, item in enumerate(self.items)
+            if item is not None and item.word in self.enabled
+        ]
+
+    def takes(self, index: int | None) -> bool:
+        """Whether the item at `index` can be invoked."""
+        return index is not None and index in self._invocable()
+
+    @property
+    def word(self) -> str | None:
+        """The highlighted word, or None if every item is greyed."""
+        item = None if self.index is None else self.items[self.index]
+        return None if item is None else item.word
+
+    def move(self, step: int) -> None:
+        """Highlight the next invocable item in direction `step`, wrapping around."""
+        invocable = self._invocable()
+        if not invocable:
+            return
+        if self.index not in invocable:
+            self.edge(last=step < 0)
+            return
+        at = invocable.index(self.index)
+        self.index = invocable[(at + step) % len(invocable)]
+
+    def edge(self, last: bool) -> None:
+        """Highlight the first invocable item, or with `last` the last."""
+        invocable = self._invocable()
+        if invocable:
+            self.index = invocable[-1 if last else 0]
+
+    def picked(self, letter: str) -> str | None:
+        """The invocable word whose mnemonic is `letter`, or None."""
+        for index in self._invocable():
+            item = self.items[index]
+            assert item is not None
+            if item.mnemonic == letter.lower():
+                return item.word
+        return None

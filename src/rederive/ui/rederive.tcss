@@ -79,6 +79,20 @@ Screen {
     overflow: hidden;
 }
 
+/* The menu a right-click opens on an expression. It floats over everything at
+   the pointer, where its offset puts it, and is moved back onto the screen if
+   it would cross an edge. */
+#popup {
+    overlay: screen;
+    position: absolute;
+    constrain: inside inside;
+    width: auto;
+    height: auto;
+    border: round $rd-frame;
+    background: $rd-menu-background;
+    color: $rd-option;
+}
+
 /* Two rows like the menu band, the line and a blank row below it, and more
    as the Author line grows. */
 #prompt-band {

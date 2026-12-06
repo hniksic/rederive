@@ -542,6 +542,9 @@ class Session:
         self.source: Path | None = None
         #: What the last Remove took out, for an Unremove to put back.
         self.removed: list[Item] = []
+        #: Whether what `removed` holds was taken out by `delete_highlighted`, which
+        #: renumbers, so that putting it back renumbers too.
+        self.renumbered = False
         #: What the lines so far have defined, for the engine to substitute.
         self.assignments: dict[str, Node] = {}
         self.functions: dict[str, engine.Definition] = {}
@@ -592,6 +595,7 @@ class Session:
         other.file = self.file
         other.source = self.source
         other.removed = list(self.removed)
+        other.renumbered = self.renumbered
         other.assignments = dict(self.assignments)
         other.functions = dict(self.functions)
         other.domains = dict(self.domains)
@@ -620,6 +624,7 @@ class Session:
         return Snapshot(
             entries=tuple(self.entries),
             removed=tuple(self.removed),
+            renumbered=self.renumbered,
             state=_copied(self.state),
             assignments=dict(self.assignments),
             functions=dict(self.functions),
@@ -650,6 +655,7 @@ class Session:
         """
         self.entries = list(snapshot.entries)
         self.removed = list(snapshot.removed)
+        self.renumbered = snapshot.renumbered
         self.state = _copied(snapshot.state)
         self.assignments = dict(snapshot.assignments)
         self.functions = dict(snapshot.functions)
@@ -2142,8 +2148,23 @@ class Session:
             return 0
         return self._remove_span(self.selected, self.selected)
 
+    def delete_highlighted(self) -> int:
+        """Take out the highlighted entry whole, however little of it is highlighted,
+        and renumber, as Derive 6's Delete does; say how many went.
+
+        It goes to the unremove buffer as `remove_highlighted` puts it there, and
+        `unremove` puts it back and renumbers again, so that a worksheet whose labels
+        Delete kept in sequence stays so.
+        """
+        count = self.remove_highlighted()
+        if count:
+            self.renumber()
+            self.renumbered = True
+        return count
+
     def _remove_span(self, start: int, stop: int) -> int:
         """Take out the entries from index `start` to `stop`; see `remove`."""
+        self.renumbered = False
         self.removed = self.entries[start : stop + 1]
         del self.entries[start : stop + 1]
         if not any(isinstance(entry, Entry) for entry in self.entries):
@@ -2160,7 +2181,8 @@ class Session:
 
         The buffer is kept, so a block can be restored repeatedly. A restored entry keeps
         its label if free and gets a fresh one otherwise, so labels stay unique. The next
-        authored entry is numbered past every label in the history.
+        authored entry is numbered past every label in the history. What
+        `delete_highlighted` took out is put back renumbering, as it was taken out.
 
         The selection moves to the entry the block went before, or to the last restored
         entry if they went at the end.
@@ -2186,6 +2208,8 @@ class Session:
         restored = [self._relabelled(entry, taken) for entry in self.removed]
         self.entries[at:at] = restored
         self._next_number = max(self._next_number, max(taken, default=0) + 1)
+        if self.renumbered:
+            self.renumber()
         following = at + len(restored)
         self.selected = following - 1 if at_end else following
         self.route = ()
@@ -2301,6 +2325,40 @@ class Session:
             )
             for entry in self.entries
         ]
+
+    def paste(self, text: str) -> Entry:
+        """Enter `text` before the highlighted entry, as Derive 6 pastes an expression,
+        and renumber; see `_placed`.
+
+        Raises `DeriveSyntaxError` and enters nothing if `text` doesn't parse.
+        """
+        before = self.selected_item
+        return self._placed(self.author(text), before)
+
+    async def paste_value(self, text: str) -> Entry:
+        """Enter `text`, whose trailing `=` asks for its value beside it, as `paste`
+        enters a line (see `show_value`)."""
+        before = self.selected_item
+        return self._placed(await self.show_value(text), before)
+
+    def _placed(self, entry: Entry, before: Item | None) -> Entry:
+        """Move `entry`, just appended, in front of `before`, renumber, and select it.
+
+        With nothing to go before, it stays at the end, and nothing is renumbered. Its
+        place is taken in the order of the entries, so they are numbered again in that
+        order, as `renumber` numbers them, and the annotations naming them follow.
+        """
+        if before is None or before is entry:
+            return entry
+        self.entries = [item for item in self.entries if item is not entry]
+        at = next(index for index, item in enumerate(self.entries) if item is before)
+        self.entries.insert(at, entry)
+        self.renumber()
+        self.selected = at
+        self.route = ()
+        placed = self.entries[at]
+        assert isinstance(placed, Entry)
+        return placed
 
     def annotate(self, number: int, annotation: str) -> None:
         """Say where the entry labelled `number` came from.
