@@ -70,6 +70,7 @@ from typing import ParamSpec, TypeVar
 import mpmath
 import sympy as sp
 from sympy.core.relational import Relational
+from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
 from rederive.engine.context import Context, Precision
 from rederive.engine.notation import exponent
@@ -836,6 +837,8 @@ def _evaluated(part: sp.Basic, digits: int) -> tuple[sp.Basic, sp.Basic] | None:
     is re-evaluated with enough extra digits for that part to be correct as well.
     """
     part = _with_integrals_by_quadrature(part, digits)
+    if _oscillating_without_end(part):
+        return None
     value = _evalf(part, digits)
     parts = _parts(value)
     if parts is None:
@@ -862,6 +865,27 @@ def _evaluated(part: sp.Basic, digits: int) -> tuple[sp.Basic, sp.Basic] | None:
             if composed:
                 parts = _settled_parts(part, digits + extra, parts)
     return parts
+
+
+# SymPy limitation, in 1.14 (1.15.0rc3 not checked): evalf integrates over an infinite
+# range by tanh-sinh quadrature at a rising precision, up to `maxn` digits, and on an
+# oscillating integrand that never settles: `N(Integral(sin(x)*log(x), (x, 1, oo)), 15,
+# maxn=1000)` runs for many minutes. Its quadrature for oscillation must be asked for
+# (`quad="osc"`), and it estimates no error.
+def _oscillating_without_end(part: sp.Basic) -> bool:
+    """Whether `part` holds an integral over an infinite range of an integrand with a
+    trigonometric function of the variable. Such an integral is left whole where
+    `_with_integrals_by_quadrature` doesn't find its value, since sympy won't either."""
+    for integral in _atoms(part, sp.Integral):
+        for limit in integral.limits:
+            if len(limit) != 3 or not (limit[1].is_infinite or limit[2].is_infinite):
+                continue
+            if any(
+                call.has(limit[0])
+                for call in integral.function.atoms(TrigonometricFunction)
+            ):
+                return True
+    return False
 
 
 def _unresolved_imaginary(value: sp.Basic) -> bool:
@@ -1016,6 +1040,10 @@ def by_quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
     return _quadrature(integral, digits)
 
 
+# mpmath limitation, still in 1.3.0: quadrature's error estimate is at most 1, however
+# far apart its successive approximations are, so `quad(sin, [0, inf])` is about
+# `-6.6*10^23` with an error of 1, as good as 24 digits. An estimate of 1 says nothing,
+# and the value is then taken only if Gauss-Legendre quadrature agrees with it.
 def _quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
     def end(value: sp.Basic) -> mpmath.mpf:
         if value.is_infinite:
@@ -1035,16 +1063,124 @@ def _quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
             inner = _breaks(integral.function, variable, *ends)
             if ends[0] > ends[1]:
                 inner.reverse()
-            value, error = mpmath.quad(integrand, [ends[0], *inner, ends[1]], error=True)
-            if not mpmath.isfinite(value) or error > abs(value) * mpmath.mpf(10) ** (
-                -digits
-            ):
-                return integral
+            points = [ends[0], *inner, ends[1]]
+            value, error = mpmath.quad(integrand, points, error=True)
+            if error >= 1 and _within(value, error, digits):
+                again = mpmath.quad(integrand, points, method="gauss-legendre")
+                error = max(error, abs(again - value))
+            if not _within(value, error, digits):
+                value = _by_periods(integral, integrand, ends, inner, digits)
+                if value is None:
+                    return integral
             real, imaginary = mpmath.re(value), mpmath.im(value)
         number = sp.Float(real, digits)
         return number + sp.Float(imaginary, digits) * sp.I if imaginary else number
     except Exception:
         return integral
+
+
+def _within(value: mpmath.mpf, error: mpmath.mpf, digits: int) -> bool:
+    """Whether a quadrature's value is finite and its error within `digits` of it."""
+    return bool(mpmath.isfinite(value)) and error <= abs(value) * mpmath.mpf(10) ** (
+        -digits
+    )
+
+
+def _by_periods(
+    integral: sp.Integral,
+    integrand: Callable,
+    ends: list[mpmath.mpf],
+    inner: list[mpmath.mpf],
+    digits: int,
+) -> mpmath.mpf | mpmath.mpc | None:
+    """The value of an integral over an infinite range whose integrand oscillates, or
+    None if it can't be found to `digits`.
+
+    Tanh-sinh quadrature crowds the infinitely many oscillations of `INT(COS(x)/(x^5*
+    LN(x)^2), x, #e, inf)` toward the infinite end, and its error estimate stays above
+    the digits asked for. mpmath's `quadosc` instead integrates one half period at a
+    time and extrapolates the sum of the pieces. Extrapolation also gives a finite value
+    to a divergent integral (`INT(SIN(x), x, 0, inf)` comes out 1), so it is used only
+    where the integral is proved to converge toward each infinite end (see
+    `convergent_toward`), and only with a period, that of its sines and cosines (see
+    `_period`). The finite stretch, up to a period past the last break, is integrated as
+    usual. `quadosc` estimates no error, so the value is computed again at a higher
+    precision, with the pieces shifted by a quarter period, and taken only if the two
+    agree to `digits`.
+    """
+    from rederive.engine.integration.definite import convergent_toward
+
+    variable, low, high = integral.limits[0]
+    if not (low.is_infinite or high.is_infinite):
+        return None
+    period = _period(integral.function, variable)
+    if period is None:
+        return None
+    for end in (low, high):
+        if end.is_infinite and not convergent_toward(
+            integral.function, variable, end
+        ):
+            return None
+    bottom, top = sorted(ends)
+    orientation = 1 if ends[0] <= ends[1] else -1
+    working = mpmath.mp.dps
+
+    def value(dps: int, shift: int) -> mpmath.mpf | mpmath.mpc | None:
+        with mpmath.workdps(dps):
+            step = mpmath.mpf(str(period.evalf(dps + GUARD)))
+            beyond = step * (1 + mpmath.mpf(shift) / 4)
+            finite = [point for point in (bottom, *inner, top) if mpmath.isfinite(point)]
+            start = bottom if mpmath.isfinite(bottom) else min(finite, default=0) - beyond
+            stop = top if mpmath.isfinite(top) else max(finite, default=0) + beyond
+            total, error = mpmath.quad(integrand, [start, *inner, stop], error=True)
+            if not _within(total, error, digits):
+                return None
+            if not mpmath.isfinite(top):
+                total += mpmath.quadosc(
+                    integrand, [stop, mpmath.inf], zeros=lambda n: stop + n * step / 2
+                )
+            if not mpmath.isfinite(bottom):
+                total += mpmath.quadosc(
+                    lambda t: integrand(-t),
+                    [-start, mpmath.inf],
+                    zeros=lambda n: -start + n * step / 2,
+                )
+            return orientation * total
+
+    first = value(working, 0)
+    second = value(working + GUARD, 1)
+    if first is None or second is None or not mpmath.isfinite(second):
+        return None
+    if abs(first - second) > abs(second) * mpmath.mpf(10) ** (-digits):
+        return None
+    return second
+
+
+def _period(integrand: sp.Basic, variable: sp.Basic) -> sp.Basic | None:
+    """A period of the integrand's trigonometric calls, or None if some call's argument
+    isn't linear in the variable with a real slope, or the slopes aren't all rational
+    multiples of one another, or there are none."""
+    slopes = set()
+    for call in integrand.atoms(TrigonometricFunction):
+        if not call.has(variable):
+            continue
+        argument = sp.expand(call.args[0])
+        slope = argument.coeff(variable)
+        if (
+            (argument - slope * variable).has(variable)
+            or not slope.is_number
+            or slope.is_extended_real is not True
+            or slope.is_zero is not False
+        ):
+            return None
+        slopes.add(abs(slope))
+    if not slopes:
+        return None
+    base = next(iter(slopes))
+    ratios = [slope / base for slope in slopes]
+    if not all(ratio.is_Rational for ratio in ratios):
+        return None
+    return 2 * sp.pi / (base * sp.gcd_list(ratios))
 
 
 def _breaks(

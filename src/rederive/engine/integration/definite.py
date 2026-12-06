@@ -45,6 +45,7 @@ __all__ = [
     "by_the_antiderivative",
     "by_the_place_of_the_poles",
     "by_the_sign_of_a_parameter",
+    "convergent_toward",
     "definite",
     "ends",
     "odd_about_the_middle",
@@ -1515,6 +1516,71 @@ def _end_verdict(
         if bounded is not None and bounded.is_finite:
             return CONVERGENT
     return _UNSETTLED
+
+
+def convergent_toward(integrand: sp.Basic, variable: sp.Basic, end: sp.Basic) -> bool:
+    """Whether the integral of `integrand` is known to converge toward the infinite
+    `end`.
+
+    It does absolutely where `_end_verdict` bounds the integrand's magnitude by a power
+    of the variable below -1. Otherwise, by Dirichlet's test, it does where the
+    integrand is `g` times a sine or cosine of an argument linear in the variable with
+    a real slope, and `g` is real (no logarithm or fractional power of a negative
+    number) and tends to 0 monotonically: `INT(SIN(x)/LN(x), x, #e, inf)`. `g` must be
+    built from powers, exponentials and logarithms, whose limits sympy's Gruntz
+    algorithm decides, so that the sign its derivative tends to is the sign it keeps
+    from some point on.
+    """
+    side = -1 if end is sp.oo else 1
+    if _end_verdict(integrand, variable, end, side) is CONVERGENT:
+        return True
+    oscillating = [
+        call for call in integrand.atoms(sp.sin, sp.cos) if call.has(variable)
+    ]
+    if len(oscillating) != 1:
+        return False
+    (wave,) = oscillating
+    argument = wave.args[0]
+    if not (argument.is_polynomial(variable) and sp.degree(argument, variable) == 1):
+        return False
+    slope = sp.Poly(argument, variable).LC()
+    if slope.is_extended_real is not True or slope.is_zero is not False:
+        return False
+    factors = sp.Mul.make_args(integrand)
+    if factors.count(wave) != 1:
+        return False
+    amplitude = sp.Mul(*(factor for factor in factors if factor != wave))
+    if amplitude.has(wave) or any(
+        not isinstance(call, (sp.exp, sp.log)) for call in amplitude.atoms(sp.Function)
+    ):
+        return False
+    # Toward either infinity as a positive variable tends to infinity.
+    far = sp.Dummy("far", positive=True)
+    amplitude = amplitude.subs(variable, -side * far)
+    if amplitude.has(sp.I) or not all(
+        call.args[0].is_positive for call in amplitude.atoms(sp.log)
+    ):
+        return False
+    if not all(
+        power.base.is_positive
+        for power in amplitude.atoms(sp.Pow)
+        if not power.exp.is_integer
+    ):
+        return False
+
+    def tends() -> tuple[sp.Basic | None, sp.Basic | None]:
+        return (
+            attempt(amplitude, lambda g: sp.limit(g, far, sp.oo)),
+            attempt(
+                amplitude, lambda g: sp.limit(sp.sign(sp.diff(g, far)), far, sp.oo)
+            ),
+        )
+
+    found = within(budget.CONVERGING, tends)
+    if found is None:
+        return False
+    limit, slope = found
+    return limit == 0 and slope in (sp.S.One, sp.S.NegativeOne)
 
 
 #: Step functions at whose jumps an integrand is split. Between jumps, each is a

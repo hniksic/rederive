@@ -919,6 +919,13 @@ def test_curv_fit_s_exponential_and_power_fits_come_out_as_documented():
         ("INT(t^2*(#e^(2*t)*(1 - t)^(-2.5) - 1), t, 0, 1/2)", "0.2957644458"),
         ("INT(t^2*#e^(2*t)*(1 - t)^(-5/2), t, 0, 1/2)", "0.3374311124"),
         ("INT((1 - a^2)^(1/6)*COS(2*a), a, 0, 1)", "0.4579236772"),
+        # Oscillating to infinity, integrated a half period at a time: absolutely
+        # convergent, where tanh-sinh quadrature misses the digits, and convergent by
+        # Dirichlet's test, where it came out about 1.7*10^22.
+        ("INT(COS(x)/(x^5*LN(x)^2), x, #e, inf)", "-0.002682882724"),
+        ("INT(SIN(x)/LN(x), x, #e, inf)", "-0.6956721584"),
+        # Divergent: tanh-sinh quadrature claimed about -7.2*10^27.
+        ("INT(x*COS(x)/(x + 1), x, 0, inf)", "INT(x*COS(x)/(x + 1), x, 0, inf)"),
     ],
 )
 def test_a_numeric_integral_is_approximated_by_quadrature(text, expected):
