@@ -1040,11 +1040,65 @@ def by_quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
     return _quadrature(integral, digits)
 
 
+def _quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
+    """The value of a numeric definite integral by quadrature, as a decimal of `digits`
+    digits, or the integral itself if it can't be found to them.
+
+    Quadrature's precision is relative to the whole complex value, like sympy's (see
+    `_evaluated`), so a part much smaller than the other may be noise: a real integrand
+    that rounding takes below a branch cut, as `SIN(t)^(2/3)` near `t = pi`, gives
+    `INT(SIN(t)^(2/3), t, 0, pi)` an imaginary part of about `10^-44`. A part below the
+    precision is computed again with digits enough for it, and kept only if it comes
+    out the same, as a part of the value does, and taken as zero if it moves, as noise
+    does. Left in the decimal, the noise would be a number of `digits` digits like any
+    other, and evaluating it at more digits could not tell it apart.
+    """
+    value = _quadrature_value(integral, digits)
+    if value is None:
+        return integral
+    real, imaginary = mpmath.re(value), mpmath.im(value)
+    size, smaller = max(abs(real), abs(imaginary)), min(abs(real), abs(imaginary))
+    if smaller and smaller < size * mpmath.mpf(10) ** -digits:
+        real, imaginary = _quadrature_resolved(
+            integral, digits, (real, imaginary), size, smaller
+        )
+    number = sp.Float(real, digits)
+    return number + sp.Float(imaginary, digits) * sp.I if imaginary else number
+
+
+def _quadrature_resolved(
+    integral: sp.Integral,
+    digits: int,
+    parts: tuple[mpmath.mpf, mpmath.mpf],
+    size: mpmath.mpf,
+    smaller: mpmath.mpf,
+) -> tuple[mpmath.mpf, mpmath.mpf]:
+    """The parts of an integral's value one of which is below the precision of the
+    other, the way `_resolved` finds them for a value sympy evaluates."""
+    extra = int(mpmath.ceil(mpmath.log10(size / smaller))) + digits
+    if extra <= digits + _TINY_REACH:
+        value = _quadrature_value(integral, digits + extra)
+        if value is not None:
+            again = (mpmath.re(value), mpmath.im(value))
+            small = 0 if abs(parts[0]) < abs(parts[1]) else 1
+            if again[small] and abs(again[small] - parts[small]) <= abs(
+                again[small]
+            ) / 1000:
+                return again
+    zero = mpmath.mpf(0)
+    return tuple(part if abs(part) == size else zero for part in parts)
+
+
 # mpmath limitation, still in 1.3.0: quadrature's error estimate is at most 1, however
 # far apart its successive approximations are, so `quad(sin, [0, inf])` is about
 # `-6.6*10^23` with an error of 1, as good as 24 digits. An estimate of 1 says nothing,
 # and the value is then taken only if Gauss-Legendre quadrature agrees with it.
-def _quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
+def _quadrature_value(
+    integral: sp.Integral, digits: int
+) -> mpmath.mpf | mpmath.mpc | None:
+    """The value of a numeric definite integral by quadrature, correct to `digits`
+    digits of its magnitude, or None if it can't be found to them."""
+
     def end(value: sp.Basic) -> mpmath.mpf:
         if value.is_infinite:
             return mpmath.inf if value.is_extended_positive else -mpmath.inf
@@ -1070,13 +1124,9 @@ def _quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
                 error = max(error, abs(again - value))
             if not _within(value, error, digits):
                 value = _by_periods(integral, integrand, ends, inner, digits)
-                if value is None:
-                    return integral
-            real, imaginary = mpmath.re(value), mpmath.im(value)
-        number = sp.Float(real, digits)
-        return number + sp.Float(imaginary, digits) * sp.I if imaginary else number
+            return value
     except Exception:
-        return integral
+        return None
 
 
 def _within(value: mpmath.mpf, error: mpmath.mpf, digits: int) -> bool:

@@ -516,6 +516,28 @@ def test_an_approximation_shows_only_digits_of_the_value(text, expected, context
     assert simp(text, context) == expected
 
 
+#: A real integrand that rounding takes below a branch cut, as `SIN(t)^(2/3)` near `t =
+#: pi`, gives quadrature an imaginary part of noise, about `10^-44` here, which must not
+#: show, however the value is approximated. A genuine one, however small, must.
+INTEGRALS_BY_QUADRATURE = [
+    ("APPROX(INT(SIN(t)^(2/3), t, 0, pi))", "2.240502600"),
+    ("APPROX(INT(SIN(t)^(2/3), t, 0, pi), 15)", "2.24050260066656"),
+    # The iterate is carried at working precision, five digits past the ten shown.
+    ("APPROX(ITERATE(w + INT(SIN(t)^(2/3), t, 0, pi), w, 0, 1))", "2.240502600"),
+    # The imaginary part is `2*COS(1)*10^-30/3`.
+    (
+        "APPROX(INT(SQRT(t)*COS(COS(t)), t, -10^-20, 1))",
+        "0.4615333374 + 3.602015372*10^-31*#i",
+    ),
+    ("APPROX(1 + 10^-30*#i)", "1 + 1.000000000*10^-30*#i"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), INTEGRALS_BY_QUADRATURE, ids=str)
+def test_quadrature_noise_is_no_imaginary_part(text, expected):
+    assert simp(text) == expected
+
+
 def test_a_power_near_one_to_a_high_exponent_keeps_its_digits():
     """Rounded to working precision, `1 + 10^-5` is 1, and so is its power; computed
     exactly, it is close to `#e`. Only Approximate mode is checked, since Mixed keeps

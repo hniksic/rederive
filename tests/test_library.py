@@ -2417,6 +2417,7 @@ LIBRARY_CASES = [
         ),
         ("APPROX(BESSEL_J(-2/3, 1))", "0.1883402921"),
         ("APPROX(BESSEL_J(-7/3, 2))", "0.7847095582"),
+        ("APPROX(BESSEL_J(-SQRT(2), 1))", "-1.073954238"),
         ("APPROX(BESSEL_J(1/3, -1))", "0.3654382010 + 0.6329575313*#i"),
         # A complex order is no integer, though MOD gives 0 for `#i`.
         ("APPROX(BESSEL_J(-3/2 + #i, 1))", "-5.242671957 + 4.086190353*#i"),
@@ -2461,6 +2462,8 @@ LIBRARY_CASES = [
         ("APPROX(BESSEL_Y(1/2, 1))", "-0.4310988680"),
         ("APPROX(BESSEL_Y(5/2, 1))", "-2.876387857"),
         ("APPROX(BESSEL_Y(-7/3, 2))", "-0.1485849051"),
+        # Real, though its integral's quadrature has an imaginary part of rounding noise.
+        ("APPROX(BESSEL_Y(-2/3, 1))", "0.7991914748"),
         ("APPROX(BESSEL_Y(1/3, -1))", "-0.1394008206 + 0.9723257061*#i"),
         ("APPROX(BESSEL_Y(1/2 + #i, 1))", "-0.9388020620 - 0.6819110928*#i"),
         ("[BESSEL_Y(1/2, 0), BESSEL_Y(-1/2, 0), BESSEL_Y(1/3, 0)]", "[±inf, 0, ±inf]"),
