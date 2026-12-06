@@ -2599,7 +2599,7 @@ CASES = [
     # -- Differentiation under the integral sign -----------------------------------------
     ("p455.1", "INT((x - 1)/LN(x), x, 0, 1)", "LN(2)"),
     ("p455.3", "INT(x^t, x, 0, 1)", "IF(t > -1, 1/(t + 1), inf)"),
-    ("p455.4", "INT(1/(s + 1), s, 0, t)", "LN(t + 1)"),
+    ("p455.4", "INT(1/(s + 1), s, 0, t)", "IF(t < -1, ?, LN(t + 1))"),
     # -- Integration by series expansion -------------------------------------------------
     ("p456.1", "INT(#e^(-x^2), x)", "SQRT(pi)*ERF(x)/2"),
     ("p456.2", "INT(#e^(-x^2), x, 0, 1/2)", "SQRT(pi)*ERF(1/2)/2"),
@@ -2620,7 +2620,12 @@ CASES = [
     ("p472.3", "INT(x/(x^2 + y^2), x, 0, 1)", "LN(y^2 + 1)/2 - LN(ABS(y))"),
     ("p473.1", "INT(ATAN(x/y), x, 0, 1)", "ATAN(1/y) - y*LN(1/y^2 + 1)/2"),
     # -- Integration under the integral sign ---------------------------------------------
-    ("p473.3", "INT(1/(1 + y), y, a, b)", "LN(b + 1) - LN(a + 1)"),
+    (
+        "p473.3",
+        "INT(1/(1 + y), y, a, b)",
+        "IF(a < -1, IF(b <= -1, LN(b + 1) - LN(a + 1), ?), IF(a = -1, IF(b = -1, 0, "
+        "inf), IF(b < -1, ?, LN(b + 1) - LN(a + 1))))",
+    ),
     ("p473.4", "INT(x^y, y, a, b)", "IF(x > 0 AND x /= 1, (x^b - x^a)/LN(x), b - a)"),
     ("p474.1", "INT((y^2 - x^2)/(x^2 + y^2)^2, x, 0, 1)", "1/(y^2 + 1)"),
     ("p474.2", "INT(1/(1 + y^2), y, 0, 1)", "pi/4"),
@@ -2638,7 +2643,7 @@ CASES = [
     # -- Trigonometric functions ---------------------------------------------------------
     ("D11a", "INT(SIN(a*x)/x, x, 0, inf)", "pi*SIGN(a)/2"),
     ("D11b", "INT(SIN(a*x)/x, x, 0, inf)", "pi*SIGN(a)/2"),
-    ("D12", "INT(COS(a*x)/x, x, 0, alpha)", "inf"),
+    ("D12", "INT(COS(a*x)/x, x, 0, alpha)", "IF(alpha = 0, 0, inf)"),
     ("D16a", "INT(SIN(x)/SQRT(x), x, 0, inf)", "SQRT(2)*SQRT(pi)/2"),
     ("D16b", "INT(COS(x)/SQRT(x), x, 0, inf)", "SQRT(2)*SQRT(pi)/2"),
     (

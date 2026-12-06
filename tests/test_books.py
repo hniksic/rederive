@@ -575,7 +575,7 @@ CALCULUS_CONCEPTS = [
         "40320*(9*x^8 - 84*x^6 + 126*x^4 - 36*x^2 + 1)/(x^2 + 1)^9",
     ),
     # Chapter 11, approximating integrals
-    ("11.3", "S INT(1/(1-t), t, 0, x)", "-LN(1 - x)"),
+    ("11.3", "S INT(1/(1-t), t, 0, x)", "IF(x <= 1, -LN(1 - x), ?)"),
     (
         "11.4",
         "SET PrecisionDigits 20; X INT(SIN(x)/x, x, 0, 1)",

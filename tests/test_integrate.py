@@ -759,7 +759,7 @@ def test_an_antiderivative_holds_wherever_the_integrand_is_real(text, expected):
         ),
         ("INT(3*x^4*(x + 2)/((x + 2)*(x + 1)^6), x)", "3*x^5/(5*(x + 1)^5)"),
         # The constant of integration doesn't affect definite integrals.
-        ("INT(x^4/(1 + x)^6, x, 0, t)", "t^5/(5*(t + 1)^5)"),
+        ("INT(x^4/(1 + x)^6, x, 0, t)", "IF(t <= -1, -inf, t^5/(5*(t + 1)^5))"),
         ("INT(x^4/(1 + x)^6, x, 0, 1)", "1/160"),
         ("INT(x^4/(1 + x)^6, x, 0, inf)", "1/5"),
         ("INT(x^4/(1 + x)^6, x, -2, 1)", "inf"),
@@ -1117,14 +1117,17 @@ def test_a_power_over_a_binomial_from_zero_to_infinity_is_a_beta_integral(
     [
         ("INT(1/x, x, 1, x)", "LN(x)"),
         ("INT(1/(y^2 + 1), y, 0, y/x)", "ATAN(y/x)"),
-        ("INT(1/t, t, 1, x)", "LN(x)"),
+        # With another variable it is a definite integral, which doesn't exist across
+        # the pole.
+        ("INT(1/t, t, 1, x)", "IF(x < 0, ?, LN(x))"),
     ],
 )
 def test_an_integral_of_a_rational_function_up_to_its_own_variable_is_valued(
     text, expected
 ):
-    """A limit containing the integration variable evaluates the antiderivative there;
-    the bound variable is distinct from the one in the limit."""
+    """A limit containing the integration variable evaluates the antiderivative there,
+    as Derive's utility files use it; the bound variable is distinct from the one in the
+    limit."""
     assert simp(text) == expected
 
 
@@ -1391,12 +1394,53 @@ SINGULAR_INTEGRALS = [
     ("INT(1/(x - 2*a)^2, x, 2*a - b^2 - 1, 2*a + 1)", "inf"),
     ("INT(1/SQRT(ABS(x - a)), x, a - 1, a + 1)", "4"),
     ("INT(1/(x - a)^2, x, a + 1, a + 2)", "1/2"),
+    # Ends whose place relative to the pole isn't known: the integral is split on a
+    # parameter at the values that put the pole on an end.
+    ("INT(1/x^2, x, -c, c)", "IF(c < 0, -inf, IF(c = 0, 0, inf))"),
+    ("INT(1/x, x, -c, c)", "IF(c = 0, 0, ?)"),
+    ("INT(1/(x - 1)^2, x, 0, b)", "IF(b < 1, 1/(1 - b) - 1, inf)"),
+    ("INT(1/(x - a)^2, x, a - 1, b)", "IF(a <= b, inf, -1/(b - a) - 1)"),
+    ("INT(1/x^2, x, c, c + 1)", "IF(-1 <= c <= 0, inf, 1/(c*(c + 1)))"),
+    ("INT(#e^(1/x), x, c, 1)", "IF(c <= 0, inf, -c*#e^(1/c) + EI(1/c) + #e - EI(1))"),
+    (
+        "INT(1/x^2, x, a, b)",
+        "IF(a < 0, IF(b < 0, 1/a - 1/b, inf), IF(a = 0, IF(b < 0, -inf, IF(b = 0, 0, "
+        "inf)), IF(b <= 0, -inf, 1/a - 1/b)))",
+    ),
+    # Numeric ends, with a pole that moves: inside for `0 <= a < 2`, and integrable
+    # from the left at `a = 2`.
+    (
+        "INT(#e^(1/(x - a)), x, 0, 2)",
+        "IF(0 <= a < 2, inf, IF(a = 2, 2*#e^(-1/2) + EI(-1/2), (2 - a)*#e^(1/(2 - a)) "
+        "+ a*#e^(-1/a) + EI(-1/a) - EI(1/(2 - a))))",
+    ),
+    # An integrable pole keeps a finite value across, and an answer that holds on every
+    # side stands.
+    ("INT(1/SQRT(ABS(x)), x, -c, c)", "IF(c > 0, 4*SQRT(c), -4*SQRT(-c))"),
+    ("INT(SIN(x)/x, x, 0, t)", "SI(t)"),
 ]
 
 
 @pytest.mark.parametrize(("text", "expected"), SINGULAR_INTEGRALS, ids=str)
 def test_an_integral_is_decided_at_its_singularities(text, expected):
     assert simp(text) == expected
+
+
+def test_a_pole_is_placed_within_the_declared_domain():
+    """A parameter is cut only inside its domain: for a positive `n` the pole at `n` is
+    between -1 and 2 for `n <= 2`, so the stretch below is `0 < n < 2`."""
+    context = declared("n :epsilon Real (0, inf)")
+    assert simp("INT(1/(x - n)^2, x, -1, 2)", context) == (
+        "IF(n <= 2, inf, -3/((n + 1)*(2 - n)))"
+    )
+
+
+def test_an_integral_up_to_its_own_variable_is_the_antiderivative_there():
+    """Derive's utility files write `INT(f, y, y0, y)` for the antiderivative that
+    vanishes at `y0` (ODE1.MTH's `SEPARABLE`), so it isn't split on where the pole is,
+    while the same integral up to another variable is."""
+    assert simp("INT(1/y^2, y, 1, y)") == "1 - 1/y"
+    assert simp("INT(1/t^2, t, 1, y)") == "IF(y <= 0, -inf, 1 - 1/y)"
 
 
 PARAMETRIC_INTEGRALS = [
@@ -1423,10 +1467,10 @@ PARAMETRIC_INTEGRALS = [
         "IF(a = 0, 1, IF(a = 1, -inf, IF(0 < a < 1, ?, -a*LN(-a) + a*LN(1 - a) + 1)))",
     ),
     # Diverging at the singular end to the same infinity whichever side the other end
-    # is on gives that infinity; opposite infinities leave the integral unevaluated.
-    ("INT(COS(a*x)/x, x, 0, alpha)", "inf"),
-    ("INT(1/x^3, x, alpha, 0)", "-inf"),
-    ("INT(1/x^2, x, 0, alpha)", "INT(1/x^2, x, 0, alpha)"),
+    # is on gives that infinity, except where the ends meet.
+    ("INT(COS(a*x)/x, x, 0, alpha)", "IF(alpha = 0, 0, inf)"),
+    ("INT(1/x^3, x, alpha, 0)", "IF(alpha = 0, 0, -inf)"),
+    ("INT(1/x^2, x, 0, alpha)", "IF(alpha < 0, -inf, IF(alpha = 0, 0, inf))"),
     # A power of zero, which is 0 or infinite depending on the exponent's sign.
     ("INT(x^n, x, 0, 1)", "IF(n > -1, 1/(n + 1), inf)"),
     ("INT(1/x^n, x, 0, 1)", "IF(n < 1, 1/(1 - n), inf)"),
@@ -1907,8 +1951,12 @@ def test_an_integral_beside_a_composition_fails_fast_and_stays_whole():
 
 def test_a_real_integral_to_a_symbolic_limit_is_real():
     """With the limit's sign unknown, the integrand is real on the whole line, so an
-    answer with `#i` must be proved real. Sympy's is right only for positive `z`."""
-    assert simp("INT((1 - #e^(-u))/u, u, 0, z)") == "INT((1 - #e^(-u))/u, u, 0, z)"
+    answer with `#i` must be proved real. Sympy's is right only for positive `z`, so
+    the integral is worked out for each sign of `z`."""
+    assert simp("INT((1 - #e^(-u))/u, u, 0, z)") == (
+        "IF(z < 0, LN(-z) - EI(-z) + euler_gamma, IF(z = 0, 0, LN(z) - EI(-z) + "
+        "euler_gamma))"
+    )
 
 
 @pytest.mark.parametrize(
@@ -2012,9 +2060,10 @@ def test_a_function_defined_by_cases_is_integrated_up_to_a_variable_past_its_tes
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Up to a variable, from the side of the lower end.
+        # Up to its own variable, from the side of the lower end, and up to another,
+        # past the pole.
         ("INT(1/x, x, -3, x)", "LN(-x/3)"),
-        ("INT(1/(t - 1), t, -3, x)", "LN(1/4 - x/4)"),
+        ("INT(1/(t - 1), t, -3, x)", "IF(x <= 1, LN(1/4 - x/4), ?)"),
         # Sympy's answer is on the polar plane, `-POLYLOG(2, (x - 1)*EXP_POLAR(pi*#i))`.
         ("INT(LN(x)/(x - 1), x)", "-POLYLOG(2, 1 - x)"),
     ],

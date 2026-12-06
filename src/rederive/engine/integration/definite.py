@@ -43,6 +43,7 @@ __all__ = [
     "beyond_convergence",
     "by_reflection",
     "by_the_antiderivative",
+    "by_the_place_of_the_poles",
     "by_the_sign_of_a_parameter",
     "definite",
     "ends",
@@ -749,13 +750,8 @@ def at_the_singularities(head: sp.Basic) -> sp.Basic | None:
         return None
     if orientation < 0:
         low, high = high, low
-    interval = attempt(low, lambda bound: sp.Interval(bound, high))
-    if not isinstance(interval, sp.Interval):
-        return None
-    poles = attempt(integrand, lambda f: sp.singularities(f, variable, interval))
-    if not isinstance(poles, sp.FiniteSet) or not poles or len(poles) > _POLES:
-        return None
-    if not all(pole.is_extended_real and pole.is_finite for pole in poles):
+    poles = _poles_between(integrand, variable, low, high)
+    if not poles:
         return None
     ends = _ordered({low, high, *poles})
     if ends is None:
@@ -784,6 +780,367 @@ def at_the_singularities(head: sp.Basic) -> sp.Basic | None:
     return orientation * total
 
 
+def _poles_between(
+    integrand: sp.Basic, variable: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> list[sp.Basic] | None:
+    """The integrand's singularities from `low` up to `high`, or None if they can't be
+    found, there are too many, or one isn't known to be inside or outside.
+
+    Where the singularities on the whole line are a finite set of real points, each is
+    placed by the signs of its distances to the ends, which sympy decides more often
+    than whether a point is in an interval with symbolic ends. Otherwise, as for the
+    poles of `TAN(x)`, only the interval is searched.
+    """
+    every = _real_poles(integrand, variable)
+    if every is not None:
+        inside = []
+        for pole in every:
+            above, below = _sign(pole - low), _sign(high - pole)
+            if above is None or below is None:
+                return None
+            if above >= 0 and below >= 0:
+                inside.append(pole)
+        return inside
+    interval = attempt(low, lambda bound: sp.Interval(bound, high))
+    if not isinstance(interval, sp.Interval):
+        return None
+    poles = attempt(integrand, lambda f: sp.singularities(f, variable, interval))
+    if not isinstance(poles, sp.FiniteSet) or len(poles) > _POLES:
+        return None
+    if not all(pole.is_extended_real and pole.is_finite for pole in poles):
+        return None
+    return list(poles)
+
+
+def _real_poles(integrand: sp.Basic, variable: sp.Basic) -> list[sp.Basic] | None:
+    """The integrand's singularities on the real line, or None unless they are finitely
+    many and each is known to be real and finite."""
+    poles = attempt(integrand, lambda f: sp.singularities(f, variable, sp.S.Reals))
+    if not isinstance(poles, sp.FiniteSet) or len(poles) > _POLES:
+        return None
+    if not all(pole.is_extended_real and pole.is_finite for pole in poles):
+        return None
+    return sorted(poles, key=sp.default_sort_key)
+
+
+#: The most values of a parameter at which `by_the_place_of_the_poles` splits it.
+_CUTS = 4
+
+
+# SymPy issue, still in 1.15.0rc3: for a real `c`, `integrate(1/x**2, (x, -c, c))` is
+# `-2/c`, though the pole at 0 is between the ends for every nonzero `c`.
+def by_the_place_of_the_poles(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
+    """A definite integral split on where the integrand's poles lie relative to its
+    ends, or None if its answer `value` holds as it is.
+
+    Sympy takes the antiderivative's difference at the ends without asking whether a
+    pole lies between them, and `at_the_singularities` can only look where the order of
+    the ends and the poles is known. Where it isn't, a parameter is cut at the values
+    that put a pole on an end or on another pole, and the integral is computed at each
+    cut and on each stretch between cuts that may have a pole between the ends, with
+    the parameter written as an expression that keeps it there: `INT(1/x^2, x, -c, c)`
+    is `inf` for `c > 0`, `-inf` for `c < 0`, and 0 at `c = 0`. On a stretch with no
+    pole between the ends, `value` holds. One parameter is cut at a time, at values
+    that may hold the others, so `INT(1/(x - a)^2, x, a - 1, b)` is split on `b` at
+    `a`, and each case splits on the others in turn. If the cuts of no parameter can be
+    ordered, or no case has an answer, the integral is left unevaluated, and so is a
+    case without one.
+
+    An end holding the integration variable itself, as in `INT(1/y^2, y, y0, y)`, is
+    left alone: that is how Derive's utility files write the antiderivative that
+    vanishes at `y0`, ODE1.MTH's `SEPARABLE` among them, and it is evaluated as that
+    antiderivative there. Poles real only for some parameter values, as those of
+    `1/(x^2 - a)`, and infinitely many poles, as those of `TAN(x)`, aren't followed. A
+    rational integrand between numeric ends is left to `with_moving_poles`, which
+    follows both.
+    """
+    if not definite(head) or not head.free_symbols or _moving(head) is not None:
+        return None
+    variable, low, high = head.limits[0]
+    if low.has(variable) or high.has(variable):
+        return None
+    poles = _real_poles(head.function, variable)
+    if not poles:
+        return None
+    relations = [pole - end for pole in poles for end in (low, high) if end.is_finite]
+    relations += [
+        pole - other for i, pole in enumerate(poles) for other in poles[i + 1 :]
+    ]
+    undecided = [relation for relation in relations if _sign(relation) is None]
+    if not undecided:
+        return None
+    parameters = {
+        symbol
+        for relation in undecided
+        for symbol in relation.free_symbols
+        if not isinstance(symbol, sp.Dummy) and symbol.is_extended_real
+    }
+    for parameter in sorted(parameters, key=sp.default_sort_key):
+        cuts = _cuts(undecided, parameter)
+        if cuts is not None:
+            return _on_each_stretch(head, value, parameter, cuts, poles)
+    return head
+
+
+def _sign(difference: sp.Basic) -> int | None:
+    """1, -1 or 0 as the difference is known to be positive, negative or zero, else
+    None. The factored form is asked too: `(a*s + a + 1)/(s + 1) - a` for a positive
+    `s`."""
+    form: sp.Basic | None = difference
+    for _ in range(2):
+        if form is None:
+            return None
+        if form.is_zero:
+            return 0
+        if form.is_extended_positive:
+            return 1
+        if form.is_extended_negative:
+            return -1
+        form = attempt(difference, sp.factor)
+    return None
+
+
+def _cuts(relations: list[sp.Basic], parameter: sp.Basic) -> list[sp.Basic] | None:
+    """The values of the parameter where a relation with it becomes or stops being
+    zero, inside its declared domain and in increasing order, or None if they can't be
+    found or ordered, or there is nowhere to split."""
+    cuts: set[sp.Basic] = set()
+    for relation in relations:
+        if not relation.has(parameter):
+            continue
+        found = attempt(relation, lambda r: sp.solveset(r, parameter, sp.S.Reals))
+        # Where a pole stays on an end, as `ABS(a)` on `a` for `a >= 0`, the stretch
+        # is cut at its ends.
+        if found is not None and not isinstance(found, sp.FiniteSet):
+            found = attempt(found, lambda f: f.boundary)
+        if not isinstance(found, sp.FiniteSet):
+            return None
+        cuts |= {cut for cut in found if not cut.is_infinite}
+    if not all(cut.is_extended_real for cut in cuts):
+        return None
+    lower, upper, from_lower, to_upper = _domain(parameter)
+    inside = set()
+    for cut in cuts:
+        above, below = _sign(cut - lower), _sign(upper - cut)
+        if above is None or below is None:
+            return None
+        if above > 0 and below > 0:
+            inside.add(cut)
+    # A cut at a closed end of the domain is a case of its own anyway.
+    closed = (from_lower and lower in cuts) or (to_upper and upper in cuts)
+    if not (inside or closed) or len(inside) > _CUTS:
+        return None
+    return _ordered(inside)
+
+
+def _domain(parameter: sp.Basic) -> tuple[sp.Basic, sp.Basic, bool, bool]:
+    """The ends of the interval a real parameter is declared in, and whether each is in
+    it."""
+    if parameter.is_positive:
+        return sp.S.Zero, sp.oo, False, False
+    if parameter.is_nonnegative:
+        return sp.S.Zero, sp.oo, True, False
+    if parameter.is_negative:
+        return -sp.oo, sp.S.Zero, False, False
+    if parameter.is_nonpositive:
+        return -sp.oo, sp.S.Zero, False, True
+    return -sp.oo, sp.oo, False, False
+
+
+class _Piece(NamedTuple):
+    """Part of a parameter's domain: the values from `left` to `right`, a single one if
+    they are equal, with the parameter as written there, the expression giving `size`
+    back in terms of the parameter on a stretch, and the integral's answer there."""
+
+    left: sp.Basic
+    right: sp.Basic
+    point: sp.Basic
+    back: sp.Basic | None
+    answer: sp.Basic | None = None
+
+
+def _on_each_stretch(
+    head: sp.Basic,
+    value: sp.Basic,
+    parameter: sp.Basic,
+    cuts: list[sp.Basic],
+    poles: list[sp.Basic],
+) -> sp.Basic | None:
+    """The integral as one answer for every value of the parameter, combined from its
+    answers at the cuts and on the stretches of the parameter's domain between them,
+    or None if `value` holds on all of them. A case without an answer is left
+    unevaluated.
+
+    On a stretch, the parameter is written as the end of the stretch plus or minus a
+    positive `s`, or between ends `l` and `r` as `(l*s + r)/(s + 1)`, so the order of
+    the poles and the ends is known there. Where no pole is between the ends, `value`
+    is the answer if it has no unevaluated part; elsewhere the integral is computed and
+    written back in the parameter. A stretch takes the answer of an earlier one with an
+    infinite end where the two agree, a cut takes a neighbor's, and an answer that
+    agrees everywhere is the whole integral.
+    """
+    lower, upper, from_lower, to_upper = _domain(parameter)
+    size = sp.Dummy("s", positive=True)
+    _, low, high = head.limits[0]
+    pieces = []
+    bounds = [lower, *cuts, upper]
+    for i, (left, right) in enumerate(zip(bounds, bounds[1:])):
+        if i or from_lower:
+            pieces.append(_Piece(left, left, left, None))
+        if left.is_infinite:
+            pieces.append(_Piece(left, right, right - size, right - parameter))
+        elif right.is_infinite:
+            pieces.append(_Piece(left, right, left + size, parameter - left))
+        else:
+            point = (left * size + right) / (size + 1)
+            back = (right - parameter) / (parameter - left)
+            pieces.append(_Piece(left, right, point, back))
+    if to_upper:
+        pieces.append(_Piece(upper, upper, upper, None))
+
+    def holds_a_pole(point: sp.Basic) -> bool:
+        there = [attempt(e, lambda e: e.subs(parameter, point)) for e in (low, high)]
+        there += [attempt(pole, lambda p: p.subs(parameter, point)) for pole in poles]
+        if None in there:
+            return True
+        start, end, *inside = there
+        if _sign(end - start) == 0:
+            return False
+        for pole in inside:
+            above, below = _sign(pole - start), _sign(pole - end)
+            if above is None or below is None or above * below <= 0:
+                return True
+        return False
+
+    held = [holds_a_pole(piece.point) for piece in pieces]
+    if not any(held):
+        return None
+    usable = not value.has(sp.Integral, sp.Limit)
+    # For each stretch with an infinite end, its computed answer in `size`, and the
+    # signed distance from the cut that `size` stands for.
+    raw: dict[int, tuple[sp.Basic, sp.Basic]] = {}
+    for i, piece in enumerate(pieces):
+        if piece.back is not None and usable and not held[i]:
+            pieces[i] = piece._replace(answer=value)
+            continue
+        span = attempt(high - low, lambda h: h.subs(parameter, piece.point))
+        if piece.back is None and span is not None and _sign(span) == 0:
+            # Over no length, even where the integrand is undefined.
+            pieces[i] = piece._replace(answer=sp.S.Zero)
+            continue
+        found = attempt(
+            head, lambda h: indefinite.integral(h.subs(parameter, piece.point))
+        )
+        if found is None or not _clean(found, size):
+            continue
+        if piece.back is not None:
+            if piece.left.is_infinite or piece.right.is_infinite:
+                raw[i] = (found, piece.back)
+            found = attempt(found, lambda f: f.subs(size, piece.back))
+        pieces[i] = piece._replace(answer=found)
+    if all(piece.answer is None for piece in pieces):
+        return head
+
+    def agreeing(candidate: sp.Basic, i: int) -> bool:
+        piece = pieces[i]
+        if piece.back is None:
+            return agrees_at(candidate, parameter, piece.point, piece.answer)
+        if piece.answer.is_infinite or piece.answer is sp.nan:
+            return False
+        there = attempt(candidate, lambda c: c.subs(parameter, piece.point))
+        answer = attempt(piece.answer, lambda a: a.subs(parameter, piece.point))
+        return there is not None and answer is not None and agrees(there, answer)
+
+    def everywhere(candidate: sp.Basic) -> bool:
+        return all(
+            piece.answer is candidate or agreeing(candidate, i)
+            for i, piece in enumerate(pieces)
+        )
+
+    if all(piece.answer is not None for piece in pieces):
+        if usable and everywhere(value):
+            return None
+        candidates = []
+        for found, distance in raw.values():
+            if found.is_infinite or found is sp.nan:
+                continue
+            magnitude = found.subs(size, sp.Abs(distance))
+            sign = sp.sign(distance)
+            candidates += [found.subs(size, distance), magnitude, sign * magnitude]
+        for candidate in candidates:
+            if everywhere(candidate):
+                return candidate
+    outer = {
+        i: pieces[i].answer
+        for i in raw
+        if pieces[i].answer is not None
+        and not pieces[i].answer.is_infinite
+        and pieces[i].answer is not sp.nan
+    }
+    for i, piece in enumerate(pieces):
+        if piece.back is None or piece.answer is None or piece.answer is value:
+            continue
+        for j, candidate in outer.items():
+            if j == i:
+                break
+            if agreeing(candidate, i):
+                pieces[i] = piece._replace(answer=candidate)
+                break
+    # A single value takes a neighbor's answer if that holds there.
+    for i, piece in enumerate(pieces):
+        if piece.back is not None or piece.answer is None:
+            continue
+        for j in (i - 1, i + 1):
+            near = pieces[j].answer if 0 <= j < len(pieces) else None
+            if near is None or near.is_infinite or near is sp.nan:
+                continue
+            if agreeing(near, i):
+                pieces[i] = piece._replace(answer=near)
+                break
+    return _cases(head, parameter, pieces, lower, upper)
+
+
+def _cases(
+    head: sp.Basic,
+    parameter: sp.Basic,
+    pieces: list[_Piece],
+    lower: sp.Basic,
+    upper: sp.Basic,
+) -> sp.Basic:
+    """A case split over the parameter's domain from its pieces in increasing order,
+    neighbors with one answer merged, a piece without one left as the integral. The
+    case with the most stretches is the last, holding wherever the others don't."""
+    runs: list[tuple[sp.Basic, sp.Basic, bool, sp.Basic, bool]] = []
+    for piece in pieces:
+        answer = head if piece.answer is None else piece.answer
+        single = piece.left == piece.right
+        if runs and runs[-1][0] == answer:
+            runs[-1] = (*runs[-1][:3], piece.right, single)
+        else:
+            runs.append((answer, piece.left, single, piece.right, single))
+    groups: dict[sp.Basic, list[sp.Basic]] = {}
+    for answer, left, from_left, right, to_right in runs:
+        if left == right:
+            condition = sp.Eq(parameter, left)
+        else:
+            above = sp.true
+            if left != lower:
+                above = (sp.GreaterThan if from_left else sp.StrictGreaterThan)(
+                    parameter, left
+                )
+            below = sp.true
+            if right != upper:
+                below = (sp.LessThan if to_right else sp.StrictLessThan)(
+                    parameter, right
+                )
+            condition = sp.And(above, below)
+        groups.setdefault(answer, []).append(condition)
+    ordered = sorted(groups.items(), key=lambda group: len(group[1]))
+    cases = [(answer, sp.Or(*conditions)) for answer, conditions in ordered]
+    cases[-1] = (cases[-1][0], sp.true)
+    return sp.Piecewise(*cases)
+
+
 # SymPy issue, still in 1.15.0rc3: `integrate(1/(x - a)**2, (x, 0, 2))` is `-1/(2 - a) -
 # 1/a` for every `a`, even one declared positive, which is -2 at `a = 1`, where the
 # integral is `oo`.
@@ -799,22 +1156,11 @@ def with_moving_poles(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     covers the remaining values. Poles real only at isolated parameter values are left
     to the formula, which blows up there too.
     """
-    if not definite(head):
+    parameter = _moving(head)
+    if parameter is None:
         return None
     variable, low, high = head.limits[0]
     integrand = head.function
-    if low.free_symbols or high.free_symbols:
-        return None
-    parameters = integrand.free_symbols - {variable}
-    if len(parameters) != 1:
-        return None
-    (parameter,) = parameters
-    if parameter.is_extended_real is not True or parameter.is_positive is not None:
-        return None
-    if parameter.is_negative is not None or parameter.is_zero is not None:
-        return None
-    if integrand.is_rational_function(variable) is not True:
-        return None
     orientation = _orientation(low, high)
     if orientation is None:
         return None
@@ -912,6 +1258,27 @@ def with_moving_poles(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
     return sp.Piecewise(*cases)
 
 
+def _moving(head: sp.Basic) -> sp.Basic | None:
+    """The parameter `with_moving_poles` splits an integral on: the only one in a
+    rational integrand, of unknown sign, between numeric ends. None if there isn't
+    one."""
+    if not definite(head):
+        return None
+    variable, low, high = head.limits[0]
+    integrand = head.function
+    if low.free_symbols or high.free_symbols:
+        return None
+    parameters = integrand.free_symbols - {variable}
+    if len(parameters) != 1:
+        return None
+    (parameter,) = parameters
+    if not _of_unknown_sign(parameter):
+        return None
+    if integrand.is_rational_function(variable) is not True:
+        return None
+    return parameter
+
+
 # SymPy issue, still in 1.15.0rc3:
 # `solveset((sqrt(cos(a)**2 - 1) - cos(a))**2 >= 0, a, Reals)` is Reals, though at `a = 1`
 # the square isn't real.
@@ -978,11 +1345,8 @@ def _orientation(low: sp.Basic, high: sp.Basic) -> int | None:
     span = attempt(high, lambda h: h - low)
     if span is None or high == low:
         return None
-    if span.is_extended_positive:
-        return 1
-    if span.is_extended_negative:
-        return -1
-    return None
+    sign = _sign(span)
+    return sign or None
 
 
 def _ordered(points: set) -> list[sp.Basic] | None:
@@ -996,9 +1360,10 @@ def _ordered(points: set) -> list[sp.Basic] | None:
             difference = attempt(point, lambda p: p - other)
             if difference is None or point == other:
                 return None
-            if difference.is_extended_positive:
+            sign = _sign(difference)
+            if sign == 1:
                 place += 1
-            elif difference.is_extended_negative is not True:
+            elif sign != -1:
                 return None
         ordered.insert(place, point)
     return ordered

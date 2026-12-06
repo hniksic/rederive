@@ -46,6 +46,7 @@ from rederive.engine.integration.definite import (
     beyond_convergence,
     by_reflection,
     by_the_antiderivative,
+    by_the_place_of_the_poles,
     by_the_sign_of_a_parameter,
     definite,
     ends,
@@ -108,6 +109,9 @@ def integral(head: sp.Basic) -> sp.Basic:
 def _integral(head: sp.Basic, shadowed: frozenset[str], numeric: bool) -> sp.Basic:
     """`integral`, with `shadowed` the built-ins the answer may not use, and `numeric`
     whether it is within `numerically`."""
+    if definite(head) and head.limits[0][1] == head.limits[0][2]:
+        # Even with a pole there, as at `c = 0` in `INT(1/x, x, -c, c)`.
+        return sp.S.Zero
     tidied = _with_integrand_tidied(head)
     if tidied is not None:
         found = integral(tidied)
@@ -146,6 +150,9 @@ def _integral(head: sp.Basic, shadowed: frozenset[str], numeric: bool) -> sp.Bas
     value = _integral_through(head)
     moving = with_moving_poles(head, value)
     value = within_each_case(real_where_real(head, value if moving is None else moving))
+    placed = by_the_place_of_the_poles(head, value)
+    if placed is not None:
+        return within_each_case(placed)
     if value.has(sp.Integral):
         resolved = _with_radicals_resolved(head)
         if resolved is not None:

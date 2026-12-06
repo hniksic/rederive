@@ -1066,10 +1066,8 @@ def test_each_case_of_a_conditional_answer_is_simplified_where_it_applies():
     assert simp("INT(x*SIN(n*pi*x/p), x, -p, p)") == (
         "IF(n = 0, 0, 2*p^2*(SIN(pi*n)/(pi*n) - COS(pi*n))/(pi*n))"
     )
-    # Undefined at `a = 0`, the last case is not given a value there.
-    assert simp("INT(1/SQRT(a^2 - x^2), x, 0, ABS(a))") == (
-        "IF(a /= 0, pi/2, #i*LN(2*#i*ABS(a)) - #i*LN(-2*ABS(a)))"
-    )
+    # The case for `a = 0`, over no length, is 0.
+    assert simp("INT(1/SQRT(a^2 - x^2), x, 0, ABS(a))") == "IF(a = 0, 0, pi/2)"
 
 
 def test_a_test_holding_a_calculus_head_is_worked_out_before_it_is_asked():

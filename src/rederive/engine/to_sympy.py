@@ -9036,19 +9036,16 @@ def _circulation(field: list, variables: list, scales: list, j: int, k: int) -> 
 def _leg(integrand: sp.Basic, variable: sp.Basic, low: sp.Basic) -> sp.Basic:
     """`INT(integrand, variable, low, variable)`, evaluated.
 
-    The integration variable is a dummy since the upper limit is the coordinate
-    itself. If sympy can't do the integral, the dummy would remain under an unreadable
-    name, so this raises and the calling function stays as written.
+    The upper limit is the coordinate itself, so the leg is the antiderivative that
+    vanishes at `low`, as `INT` reads it (see `by_the_place_of_the_poles`). If sympy
+    can't do the integral, this raises and the calling function stays as written.
 
     Singularities are handled as `INT` does: a leg starting where the field is infinite
-    is `inf` or `-inf` as a whole, like `INT(1/t, t, 0, x)`, not an antiderivative plus
+    is `inf` or `-inf` as a whole, like `INT(1/x, x, 0, x)`, not an antiderivative plus
     infinity.
     """
-    dummy = sp.Dummy()
-    walked = integral(
-        sp.Integral(integrand.subs(variable, dummy), (dummy, low, variable))
-    )
-    if walked.has(dummy):
+    walked = integral(sp.Integral(integrand, (variable, low, variable)))
+    if walked.has(sp.Integral):
         raise ValueError("no antiderivative")
     if walked.has(sp.oo, sp.zoo, sp.nan) and walked not in (sp.oo, -sp.oo):
         raise ValueError("no value")
