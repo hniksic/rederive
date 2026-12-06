@@ -312,6 +312,12 @@ function terminal() {
   // A click anywhere puts the keyboard back on the terminal, since there is
   // nothing else on the page for it to be on.
   screen.addEventListener('mousedown', () => keys.settle(term));
+  // The program has a right-click menu of its own while it takes the mouse, so the
+  // browser's would only open on top of it. Shift still gets the browser's menu, as it
+  // gets a selection.
+  screen.addEventListener('contextmenu', (event) => {
+    if (term.modes.mouseTrackingMode !== 'none' && !event.shiftKey) event.preventDefault();
+  });
   tapping(term, screen);
   // Refitting posts a resize, which the driver turns into the event a program
   // on a desktop would have got from SIGWINCH.
