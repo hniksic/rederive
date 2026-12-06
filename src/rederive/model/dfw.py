@@ -697,29 +697,6 @@ _SYMBOL_FONT = dict(
     0xF2: "∫",
 }
 
-#: Derive's own characters for its constants and functions, which version 5's font and
-#: version 6 write in the Private Use Area, as prose shows them; the control characters
-#: and those that take no room, which prose drops, as a row of text has no use for them;
-#: and DEL, which prose shows as the glyph code page 437 has for it, rather than as the
-#: start of the escape a math file reads it as.
-_PROSE_GLYPHS = str.maketrans(
-    {
-        **{chr(code): None for code in range(0x20) if chr(code) not in "\t\n"},
-        "\x7f": "⌂",
-        "\u00ad": None,
-        "\u200b": None,
-        "\u200c": None,
-        "\u200d": None,
-        "\ufeff": None,
-        "\ue7c0": "e",
-        "\ue7c1": "i",
-        "\ue7c2": "π",
-        "\ue7c3": "γ",
-        "\ue7c4": "Γ",
-        "\ue7c5": "ζ",
-    }
-)
-
 #: Twips in a tab stop, Derive's half inch, unless the document says otherwise.
 _TAB_STOP = 720
 
@@ -998,7 +975,7 @@ class _RtfReader:
         for runs, align, left, first, bullet, numbering in self.paragraphs:
             styled = [prose.Run(numbering)] if numbering and not bullet else []
             styled.extend(
-                prose.Run(text.translate(_PROSE_GLYPHS), self._style(characters, body))
+                prose.Run(prose.readable(text), self._style(characters, body))
                 for text, characters in runs
             )
             while styled and not styled[-1].text.rstrip(" "):

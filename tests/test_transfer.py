@@ -1667,6 +1667,17 @@ def test_a_demonstration_is_read_as_a_math_file_is():
     assert worksheet.steps_of(text) == (("Adding", "x+ y"), ("A caption", "z"), ("", "w"))
 
 
+def test_a_demonstrations_comment_shows_derives_own_characters_as_prose_does():
+    """Derive 6 writes its pi as U+E7C2, which no font shows; IntegrationPlus.dmo has
+    `Should be √3π/3` in a comment, escaped so."""
+    text = ";Should be \x7f221a3\x7fe7c2/3\r\nx\r\n\x7fe7c2\r\n\"\x7fe7c0\"\r\ny\r\n"
+    assert worksheet.steps_of(text) == (
+        ("Should be √3π/3", "x"),
+        ("", ""),
+        ("e", "y"),
+    )
+
+
 async def test_a_demonstration_step_is_read_in_the_sessions_input_mode(app, tmp_path):
     """As in Derive, a step is read as if typed, unlike a line of a file read by LOAD."""
     path = tmp_path / "words.dmo"

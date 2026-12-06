@@ -40,7 +40,7 @@ from pathlib import Path
 
 from rederive import platform
 from rederive.model import dfw
-from rederive.model.prose import Paragraph, Prose, markup, paragraph_of
+from rederive.model.prose import Paragraph, Prose, markup, paragraph_of, readable
 from rederive.syntax import Source, source_lines
 from rederive.syntax.source import COMMENT
 
@@ -191,7 +191,8 @@ def steps_of(text: str) -> tuple[tuple[str, str], ...]:
     has a blank band.
 
     A line that is only a quoted string also counts as a comment, so the original's
-    plot galleries (a caption, then the expression) work as demonstrations.
+    plot galleries (a caption, then the expression) work as demonstrations. A comment
+    is shown as prose is (`readable`), so the pi Derive 6 writes in one shows as `π`.
 
     Takes text rather than a path so a downloaded demonstration can run without
     being saved first.
@@ -204,7 +205,7 @@ def steps_of(text: str) -> tuple[tuple[str, str], ...]:
         if _captioning(line):
             caption = line[1:-1].strip()
             continue
-        steps.append((source.annotations.get(start) or caption, line))
+        steps.append((readable(source.annotations.get(start) or caption), line))
         caption = ""
     return tuple(steps)
 

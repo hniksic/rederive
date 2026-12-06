@@ -125,6 +125,36 @@ def trimmed(paragraphs: list[Paragraph] | tuple[Paragraph, ...]) -> Prose | None
     return Prose(tuple(paragraphs[filled[0] : filled[-1] + 1]))
 
 
+#: Derive's own characters for its constants and functions, which version 5's font and
+#: version 6 write in the Private Use Area, as prose shows them; the control characters
+#: and those that take no room, which prose drops, as a row of text has no use for them;
+#: and DEL, which prose shows as the glyph code page 437 has for it, rather than as the
+#: start of the escape a math file reads it as.
+_GLYPHS = str.maketrans(
+    {
+        **{chr(code): None for code in range(0x20) if chr(code) not in "\t\n"},
+        "\x7f": "⌂",
+        "­": None,
+        "​": None,
+        "‌": None,
+        "‍": None,
+        "﻿": None,
+        "": "e",
+        "": "i",
+        "": "π",
+        "": "γ",
+        "": "Γ",
+        "": "ζ",
+    }
+)
+
+
+def readable(text: str) -> str:
+    """`text` from one of Derive's files as prose shows it: Derive's own characters as
+    the letters they stand for, and the characters that show nothing dropped."""
+    return text.translate(_GLYPHS)
+
+
 # -- the HTML subset --------------------------------------------------------------------
 
 #: The inline tags the reader knows.
