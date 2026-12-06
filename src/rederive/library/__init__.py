@@ -5,7 +5,17 @@ Rederive has no files to load; instead every session starts with those functions
 force. Where SymPy has the same function, Rederive computes it (`COMPUTED`, by a
 converter in `engine.to_sympy`), giving what the utility file's definition gives for the
 arguments Derive documents and leaving any other call standing. The others are
-definitions made in Derive's own language (`texts`). Neither kind is a built-in:
+definitions made in Derive's own language (`texts`).
+
+Derive 6.10's files also define names its auto-load table doesn't list, which a session
+therefore doesn't know until their file is loaded: the compatibility aliases DIF_NUM,
+DIF2_NUM, TAY_ODE1, TAY_ODES, ADJOIN_ELEMENT, PRIME_FACTORIZATION and CatalanConstant,
+and the helpers CHEBYCHEV_T_NUMERIC, CHEBYCHEV_T_SYMBOLIC, CHEBYCHEV_U_NUMERIC,
+CHEBYCHEV_U_SYMBOLIC and CHEBYSHEV_T_SERIES_AUX. With nothing loaded, Derive reads
+`PRIME_FACTORIZATION(12)` as a product and `CatalanConstant` as a variable, and so does
+Rederive: the library doesn't define them.
+
+Neither kind of library function is a built-in:
 
 - A definition of one of the names, typed, read from a file or restored from a
   worksheet's state, replaces the library's for the session, and an empty definition

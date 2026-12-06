@@ -3296,6 +3296,12 @@ def _exponential_integral(conv: Converter, args: list) -> sp.Basic:
 
     The series converges to `EI(x)` for a positive `x`, and through `LN(x)` to
     `EI(x) + pi*#i` for a negative one, which `m = inf` gives where the sign is known.
+
+    Derive 6.10's file defines only the series, so its `EI(x)` keeps a free `m`: `LN(x) +
+    euler_gamma + SUM(x^n_/(n_*n_!), n_, 1, m)`. Rederive's `EI(x)` is the function, as
+    `POLYLOG(n, z)` is (see `_polylogarithm`). This departure is the maintainer's
+    decision, made after reviewing Derive's answer; don't change it to follow Derive
+    without asking.
     """
     if len(args) == 1:
         return _direct(sp.Ei)(conv, args)
@@ -3312,7 +3318,13 @@ def _exponential_integral(conv: Converter, args: list) -> sp.Basic:
 def _polylogarithm(conv: Converter, args: list) -> sp.Basic:
     """`POLYLOG(n, z)`, and `POLYLOG(n, z, m)`, Derive's partial sum of its series,
     `SUM(z^k/k^n, k, 1, m)`, which for `m = inf` is `POLYLOG(n, z)` where it is known to
-    converge: for `|z| < 1`, and for `|z| = 1` when `n > 1`."""
+    converge: for `|z| < 1`, and for `|z| = 1` when `n > 1`.
+
+    Derive 6.10's file defines only the series, so its `POLYLOG(3, x)` keeps a free `m`:
+    `SUM(x^k/k^3, k, 1, m)`. Rederive's `POLYLOG(n, z)` is the function. This departure is
+    the maintainer's decision, made after reviewing Derive's answer; don't change it to
+    follow Derive without asking.
+    """
     if len(args) == 2:
         return _direct(sp.polylog)(conv, args)
     order, value, count = args
@@ -9327,6 +9339,20 @@ def _field(value: sp.Basic) -> list[sp.Basic]:
 #
 # Each gives what the utility file's definition gives for the arguments Derive
 # documents (see `rederive.library.COMPUTED`), and refuses any other, so the call stands.
+#
+# Derive 6.10 gives whatever its definition text makes of the other arguments. A variable
+# gives the text itself, expanded: `CATALAN(n)` is `2^(2*n)*(n - 1/2)!/(SQRT(pi)*(n +
+# 1)!)`, `EULER(n)` is `IF(MOD(n, 2) = 1, 0, 2^n*EULER_POLY(n, 1/2))`, `KRONECKER(i, j)`
+# is `IF(i = j, 1, 0)` and `HARMONIC_NUMBER(n)` is `DIGAMMA(n + 1) + euler_gamma`, which
+# says no more than the call does. An argument outside the domain gives `?`, as for
+# `EULER_PHI(0)`, `CYCLOTOMIC(0, x)`, `FIBONACCI(n)` and `CATALAN(-1)`, or a value with no
+# meaning: `NTH_PRIME(0)` is 1, `PARTS(1/2)` is 1, `DIVISORS(0)` is `[0, 1]`,
+# `PRIMITIVE_ROOT(0)` is -1, `HARMONIC_NUMBER(-1)` is `"+-"inf` and `MINOR([[1, 2], [3,
+# 4]], 3, 1)`, of a row the matrix doesn't have, is `[[2], [4]]`. DIVISORS and MOEBIUS_MU
+# are functions of a positive integer, and Derive's factors of a negative one include -1,
+# so `DIVISORS(-12)` lists the negative divisors too and `MOEBIUS_MU(-6)` is -1. Rederive
+# leaves each of these calls standing. This departure is the maintainer's decision, made
+# after reviewing Derive's answers; don't change it to follow Derive without asking.
 
 
 def _natural(value: sp.Basic, least: int = 0) -> int:
@@ -9376,7 +9402,12 @@ def _of_integer(function: Callable[[int], Any]) -> Handler:
 
 def _partitions(conv: Converter, args: list) -> sp.Basic:
     """`PARTS(n)`: the number of partitions of the integer `n`, 0 for a negative `n`, as
-    the generating function `PRODUCT(1/(1 - x^k), k, 1, inf)` gives it."""
+    the generating function `PRODUCT(1/(1 - x^k), k, 1, inf)` gives it.
+
+    Derive 6.10 gives 1 for `PARTS(-1)`, a count no partition of -1 makes up. This
+    departure is the maintainer's decision, made after reviewing Derive's answer; don't
+    change it to follow Derive without asking.
+    """
     (number,) = _integers(args)
     return sp.Integer(sp.partition(number)) if number >= 0 else sp.Integer(0)
 
@@ -9489,7 +9520,19 @@ def _polynomial(
 
     `negative`, given for a family with a reflection formula, maps a negative integer `n`
     to a nonnegative degree and a factor of -1, 0 or 1: `F(n, x)` is `factor*F(degree,
-    x)`. Without it, a negative `n` is refused."""
+    x)`. Without it, a negative `n` is refused.
+
+    Derive 6.10's definitions hold for a nonnegative integer `n` only, and give wrong
+    values or fragments of themselves for any other. `CHEBYCHEV_T(1/2, x)` is
+    `SQRT(2)*SQRT(x)/2` there, where `T(1/2, x)` is `COS(ACOS(x)/2)`, or `SQRT((1 +
+    x)/2)`. `CHEBYCHEV_T(-2, x)` is `(SUM(ITERATES([v_ SUB 1*(2*v_ SUB 2 - n - 2)*...`
+    with a free `n`, and `CHEBYCHEV_T(n, x)` is `IF(n = 0, 1, (SUM(ITERATES(...`;
+    `CHEBYCHEV_U(-1, x)`, `LEGENDRE_P(-3, x)` and `HERMITE_H(-1, x)` give the like.
+    Rederive gives CHEBYCHEV_T, CHEBYCHEV_U and LEGENDRE_P of a negative integer by their
+    reflection formulas, and leaves every other such call standing. This departure is the
+    maintainer's decision, made after reviewing Derive's answer; don't change it to follow
+    Derive without asking.
+    """
 
     def handler(conv: Converter, args: list) -> sp.Basic:
         degree, *given, value = args
@@ -9531,7 +9574,16 @@ def _associated_legendre(conv: Converter, args: list) -> sp.Basic:
     A negative degree reflects as `P(-n - 1, m, x) = P(n, m, x)` (DLMF 14.9.5), and a
     negative order with `-m <= n` gives `(-1)^m*(n + m)!/(n - m)!*P(n, -m, x)` (DLMF
     14.9.3 for integer order). The function is 0 for `m > n`. For `m < -n` it is not 0
-    (`SQRT((1 - x)/(1 + x))` at `n = 0` and `m = -1`, by DLMF 14.3.1), and is refused."""
+    (`SQRT((1 - x)/(1 + x))` at `n = 0` and `m = -1`, by DLMF 14.3.1), and is refused.
+
+    Derive 6.10 gives `x^2*(6 - 5*x^2)/(8*SQRT(1 - x^2))` for `ASSOCIATED_LEGENDRE_P(3,
+    -1, x)`, which differs from the function, `(5*x^2 - 1)*SQRT(1 - x^2)/8`, by
+    `1/(8*SQRT(1 - x^2))`: its definition reaches a negative order by integrating, and the
+    constant of integration it takes is the wrong one. Derive's value is infinite at `x =
+    ±1`, where the Ferrers function of negative order is 0. This departure is the
+    maintainer's decision, made after reviewing Derive's answer; don't change it to follow
+    Derive without asking.
+    """
     degree, order, value = args
     if not isinstance(degree, sp.Integer) or not isinstance(order, sp.Integer):
         raise ValueError("out of the domain")
@@ -9620,7 +9672,15 @@ def _modified_bessel(modified_first_kind: bool) -> Handler:
     `z` sympy gives the value; for a `z` that may be 0, the closed form of an order
     above 0 is undefined there, a removable point, as `SIN(x)/x` is. SymPy's
     `expand_func` (1.14 and 1.15) reduces such orders only to 1/2 and -1/2, and leaves
-    those unevaluated."""
+    those unevaluated.
+
+    Derive 6.10 gives `SQRT(2)*#e^x*ERF(SQRT(2)*SQRT(x))/(2*SQRT(pi)*SQRT(x))` for
+    `BESSEL_I(1/2, x)`: its definition is an integral that is `BESSEL_I(v, x)` for an
+    integer `v` only. Rederive gives `SQRT(2)*(#e^x - #e^(-x))/(2*SQRT(pi)*SQRT(x))`,
+    which is `SQRT(2/pi)*SINH(x)/SQRT(x)`, the function (DLMF 10.39.1). This departure is
+    the maintainer's decision, made after reviewing Derive's answer; don't change it to
+    follow Derive without asking.
+    """
     special = _special(sp.besseli if modified_first_kind else sp.besselk, 2)
 
     def handler(conv: Converter, args: list) -> sp.Basic:
@@ -9670,10 +9730,15 @@ def _elliptic_e_at_one(conv: Converter, args: list) -> sp.Basic:
     """`ELLIPTIC_E(φ, m)`, in closed form at `m = 1` for a real `φ`. The integrand is then
     `|COS(t)|`, whose integral over the period centered on `n*π` is 2, so with `n` the
     integer nearest to `φ/π`, halves rounded up, the value is `2*n + SIN(φ - n*π)`. That
-    holds where `COS(φ)` is zero too, unlike Derive's `2*n + SIN(φ)*SIGN(COS(φ))`, which
-    is off by 1 there. For a complex `φ` the integrand is no absolute value, and the call
-    stands. SymPy (1.14 and 1.15) evaluates `elliptic_e(φ, 1)` only at multiples of
-    `π/2`."""
+    holds where `COS(φ)` is zero too. For a complex `φ` the integrand is no absolute
+    value, and the call stands. SymPy (1.14 and 1.15) evaluates `elliptic_e(φ, 1)` only at
+    multiples of `π/2`.
+
+    Derive 6.10 gives `SIN(x)*SIGN(COS(x)) + 2*FLOOR(x/pi + 1/2)` for `ELLIPTIC_E(x, 1)`,
+    which is off by 1 where `COS(x)` is zero: 2 at `x = pi/2`, where the integral is 1.
+    This departure is the maintainer's decision, made after reviewing Derive's answer;
+    don't change it to follow Derive without asking.
+    """
     if len(args) == 2:
         angle, parameter = (_point(each) for each in args)
         if parameter == 1 and angle.is_real:
@@ -9726,7 +9791,14 @@ def _cofactor(conv: Converter, args: list) -> sp.Basic:
 
 def _adjoint(conv: Converter, args: list) -> sp.Basic:
     """`ADJOINT(A)`: the adjugate of the square matrix `A`, the transpose of its matrix
-    of cofactors."""
+    of cofactors.
+
+    Derive 6.10 gives `[[DET([])]]` for `ADJOINT([[a]])`. Rederive gives `[[1]]`: the
+    cofactor of a 1 by 1 matrix is the determinant of the empty matrix, which is 1, and
+    `ADJOINT(A)*A` is `DET(A)` times the identity as for every other size. This departure
+    is the maintainer's decision, made after reviewing Derive's answer; don't change it to
+    follow Derive without asking.
+    """
     return from_matrix(_square(_one(args)).adjugate())
 
 

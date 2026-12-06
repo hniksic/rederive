@@ -218,6 +218,16 @@ TEXTS: dict[str, tuple[str, ...]] = {
         "MERSENNE(n):=2^MERSENNE_DEGREE(n) - 1",
         "PERFECT(n):=SUBST((m_ + 1)*m_/2, m_, MERSENNE(n))",
         "CONTINUED_FRACTION(u, n):=FLOOR(ITERATES(1/MOD(x_), x_, u, n))",
+        # CONVERGENT and CONVERGENTS stop at the exact value of a continued fraction that
+        # ends. Derive 6.10's definitions take a step past it, with `1/MOD(x)`, and give
+        # `?` there: `CONVERGENTS(13/5, 5)` is `[2, 3, 5/2, 13/5, ?, ?]`,
+        # `CONVERGENT(13/5, 5)` is `?`, `CONVERGENTS(3, 2)` is `[3, ?, ?]` and
+        # `CONVERGENTS(-7/3, 3)` is `[-3, -2, -7/3, ?]`, and a variable gives a tangle of
+        # FLOOR and MOD, `CONVERGENTS(x, 2)` being `[FLOOR(x), 1/FLOOR(1/MOD(x)) +
+        # FLOOR(x), ...]`. Rederive gives `[2, 3, 5/2, 13/5]` and 13/5, and leaves
+        # `CONVERGENTS(x, 2)`; an irrational `x` gives the same as in Derive. This
+        # departure is the maintainer's decision, made after reviewing Derive's answer;
+        # don't change it to follow Derive without asking.
         (
             "CONVERGENT(x, k) := IF(INTEGER?(k) AND k >= 0, "
             "FIRST(REVERSE(CONVERGENTS(x, k))), ?)"
@@ -305,6 +315,13 @@ TEXTS: dict[str, tuple[str, ...]] = {
     ),
     "VectorMatrixFunctions": (
         "OUTER(v, w):=MAP_LIST(r*w, r, v)",
+        # A vector is one column. Derive 6.10's definition transposes each argument, and
+        # its transpose of a vector is the vector itself, so `APPEND_COLUMNS([[1, 2], [3,
+        # 4]], [5, 6])` is `[[1, 3], [2, 4], 5, 6]` there, where Rederive gives `[[1, 2,
+        # 5], [3, 4, 6]]`. An argument that is no vector or matrix gives `?`, where
+        # Derive's `APPEND_COLUMNS([[1, 2], [3, 4]], 5)` is `[[[1, 2], [3, 4]], 5]`. This
+        # departure is the maintainer's decision, made after reviewing Derive's answer;
+        # don't change it to follow Derive without asking.
         (
             "APPEND_COLUMNS args_ := IF(DIM(args_) = 1 AND VECTOR?(FIRST(args_)) AND "
             "EVERY(MATRIX?(a_), a_, FIRST(args_)), APPEND(MAP_LIST(a_`, a_, "
@@ -343,6 +360,12 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "(SOLUTIONS(y,STRING([0,...,n+d]))),SUM(y SUB "
             "(k_+1)*(x-x0)^k_,k_,0,n)/(SUM(y SUB (k_+n+1)*(x-x0)^k_,k_,1,d)+1))"
         ),
+        # The coefficients are kept in the parameter `c_`. Derive 6.10's definition
+        # assigns an undeclared `c`, which leaves 4 or 5 in the user's variable `c` after
+        # a call, so that a later `COFACTOR([[a, b], [c, d]], 1, 2)` gives -5. Rederive's
+        # gives the same series and assigns no variable. This departure is the
+        # maintainer's decision, made after reviewing Derive's answer; don't change it to
+        # follow Derive without asking.
         (
             "CHEBYSHEV_T_SERIES(u, x, a, b, k, n, t_, c_, p_) := IF(k > n, \"k must "
             "be <= n\", PROG(c_ := VECTOR(((b - a)/2)^m_*LIM(DIF(u, x, m_), x, (a + "
@@ -495,6 +518,13 @@ TEXTS: dict[str, tuple[str, ...]] = {
             "IMP_PERPENDICULAR(u, x, y, x0, y0):=LIM(LINE_AUX(x_, y_, - "
             "LIM(IMP_DIF(u, x, y, 1), [x, y], [x0, y0])^(-1), x), [x_, y_], [x0, y0])"
         ),
+        # The circle is in the parameter `θ`. Derive 6.10's text passes CIRCLE_AUX four
+        # arguments where it takes three, and its circle comes out in `x`:
+        # `IMP_OSCULATING_CIRCLE(x^2 + y^2 - 4, x, y, 0, 2, t)` is `[-2*COS(x),
+        # -2*SIN(x)]` there, and `[-2*COS(t), -2*SIN(t)]` here, as OSCULATING_CIRCLE's and
+        # PARA_OSCULATING_CIRCLE's circles are. This departure is the maintainer's
+        # decision, made after reviewing Derive's answer; don't change it to follow Derive
+        # without asking.
         (
             "IMP_OSCULATING_CIRCLE(u, x, y, x0, y0, "
             "θ):=CIRCLE_AUX(LIM(IMP_CENTER_OF_CURVATURE(u, x, y), [x, y], [x0, y0]), "

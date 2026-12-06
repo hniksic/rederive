@@ -90,6 +90,23 @@ def test_the_functions_rederive_builds_in_are_not_defined():
     assert not library.DEFINED & {"EI", "SI", "CI", "POLYGAMMA", "POLYLOG", "DILOG"}
 
 
+def test_the_names_derive_does_not_load_by_itself_are_not_defined():
+    assert not {name.upper() for name in library.NAMES} & {
+        "DIF_NUM",
+        "DIF2_NUM",
+        "TAY_ODE1",
+        "TAY_ODES",
+        "ADJOIN_ELEMENT",
+        "PRIME_FACTORIZATION",
+        "CATALANCONSTANT",
+        "CHEBYCHEV_T_NUMERIC",
+        "CHEBYCHEV_T_SYMBOLIC",
+        "CHEBYCHEV_U_NUMERIC",
+        "CHEBYCHEV_U_SYMBOLIC",
+        "CHEBYSHEV_T_SERIES_AUX",
+    }
+
+
 # -- in force, and replaced ---------------------------------------------------------
 
 
@@ -468,6 +485,7 @@ LIBRARY_CASES = [
         "CATALAN",
         ("CATALAN(10)", "16796"),
         ("VECTOR(CATALAN(n), n, 0, 5)", "[1, 1, 2, 5, 14, 42]"),
+        ("[CATALAN(n), CATALAN(-1)]", "[CATALAN(n), CATALAN(-1)]"),
     ),
     (
         "BERNOULLI",
@@ -495,6 +513,7 @@ LIBRARY_CASES = [
         ("EULER(10)", "-50521"),
         ("VECTOR(EULER(n), n, 0, 10)", "[1, 0, -1, 0, 5, 0, -61, 0, 1385, 0, -50521]"),
         ("EULER(12)", "2702765"),
+        ("EULER(n)", "EULER(n)"),
     ),
     (
         "EULER_POLY",
@@ -737,6 +756,7 @@ LIBRARY_CASES = [
             "72, 90, 120, 180, 360]",
         ),
         ("DIVISORS(1)", "[1]"),
+        ("[DIVISORS(0), DIVISORS(-12)]", "[DIVISORS(0), DIVISORS(-12)]"),
         # Not `[1, x]`, which a prime `x` alone has.
         ("DIVISORS(x)", "DIVISORS(x)"),
     ),
@@ -759,6 +779,7 @@ LIBRARY_CASES = [
         "EULER_PHI",
         ("EULER_PHI(100)", "40"),
         ("EULER_PHI(1)", "1"),
+        ("EULER_PHI(0)", "EULER_PHI(0)"),
         # Not `x - 1`, which a prime `x` alone has.
         ("EULER_PHI(x)", "EULER_PHI(x)"),
         ("VECTOR(EULER_PHI(n_), n_, 1, 10)", "[1, 1, 2, 2, 4, 2, 6, 4, 6, 4]"),
@@ -801,6 +822,7 @@ LIBRARY_CASES = [
         ("PRIMITIVE_ROOT(8)", "?"),
         ("PRIMITIVE_ROOT(15)", "?"),
         ("PRIMITIVE_ROOT(1)", "0"),
+        ("PRIMITIVE_ROOT(0)", "PRIMITIVE_ROOT(0)"),
         ("PRIMITIVE_ROOT(6)", "5"),
     ),
     (
@@ -808,6 +830,7 @@ LIBRARY_CASES = [
         ("MOEBIUS_MU(100)", "0"),
         ("[MOEBIUS_MU(2431), MOEBIUS_MU(1000), MOEBIUS_MU(1122)]", "[-1, 0, 1]"),
         ("VECTOR(MOEBIUS_MU(n_), n_, 1, 10)", "[1, -1, -1, 0, -1, 1, -1, 0, 0, 1]"),
+        ("MOEBIUS_MU(-6)", "MOEBIUS_MU(-6)"),
     ),
     (
         "SQUAREFREE",
@@ -825,6 +848,7 @@ LIBRARY_CASES = [
             "x^3 + x^2 + x + 1], [6, x^2 - x + 1]]",
         ),
         ("CYCLOTOMIC(12, x)", "x^4 - x^2 + 1"),
+        ("CYCLOTOMIC(0, x)", "CYCLOTOMIC(0, x)"),
         (
             "CYCLOTOMIC(105, x)",
             "x^48 + x^47 + x^46 - x^43 - x^42 - 2*x^41 - x^40 - x^39 + x^36 + x^35 "
@@ -869,6 +893,7 @@ LIBRARY_CASES = [
         "FIBONACCI",
         ("VECTOR(FIBONACCI(n), n, 0, 10)", "[0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55]"),
         ("FIBONACCI(100)", "354224848179261915075"),
+        ("FIBONACCI(n)", "FIBONACCI(n)"),
         (
             "REVERSE(VECTOR(FIBONACCI(k), k, 2, 16))",
             "[987, 610, 377, 233, 144, 89, 55, 34, 21, 13, 8, 5, 3, 2, 1]",
@@ -932,7 +957,10 @@ LIBRARY_CASES = [
             "[0, 1, 13/14, 14/15, 1866666661/1999999994, 3733333336/4000000003]",
         ),
         ("CONVERGENTS(3, 4)", "[3]"),
+        ("CONVERGENTS(13/5, 5)", "[2, 3, 5/2, 13/5]"),
+        ("CONVERGENTS(-7/3, 3)", "[-3, -2, -7/3]"),
         ("CONVERGENTS(x, 0)", "[FLOOR(x)]"),
+        ("CONVERGENTS(x, 2)", "CONVERGENTS(x, 2)"),
         ("CONVERGENTS(pi, 1/2)", "?"),
     ),
     (
@@ -941,6 +969,7 @@ LIBRARY_CASES = [
         ("CONVERGENT(pi, 3)", "355/113"),
         ("CONVERGENT(7/3, 0)", "2"),
         ("CONVERGENT(7/3, 4)", "7/3"),
+        ("CONVERGENT(13/5, 5)", "13/5"),
         ("CONVERGENT(x, 0)", "FLOOR(x)"),
         ("[CONVERGENT(pi, -1), CONVERGENT(pi, k)]", "[?, ?]"),
     ),
@@ -1088,6 +1117,7 @@ LIBRARY_CASES = [
         "> A := [1, 2, 3; 4, 5, 6; 7, 8, 9]",
         ("MINOR(A, 2, 2)", "[[1, 3], [7, 9]]"),
         ("MINOR(A, 1, 3)", "[[4, 5], [7, 8]]"),
+        ("MINOR([1, 2; 3, 4], 3, 1)", "MINOR([[1, 2], [3, 4]], 3, 1)"),
     ),
     (
         "COFACTOR",
@@ -1099,6 +1129,7 @@ LIBRARY_CASES = [
         "ADJOINT",
         ("ADJOINT([2, x; 1, 3])", "[[3, -x], [-1, 2]]"),
         ("ADJOINT([1, 2; 3, 4])*[1, 2; 3, 4]", "[[-2, 0], [0, -2]]"),
+        ("ADJOINT([[a]])", "[[1]]"),
     ),
     (
         "NULL_SPACE",
@@ -1183,6 +1214,7 @@ LIBRARY_CASES = [
             "c1*SQRT(m + 1)*KRONECKER(m + 1, n) + c2*SQRT(m)*KRONECKER(m - 1, n)",
         ),
         ("[KRONECKER(2, 2), KRONECKER(1, 2)]", "[1, 0]"),
+        ("KRONECKER(i, j)", "KRONECKER(i, j)"),
         (
             "VECTOR(VECTOR(KRONECKER(i, j), j, 3), i, 3)",
             "[[1, 0, 0], [0, 1, 0], [0, 0, 1]]",
@@ -1298,6 +1330,8 @@ LIBRARY_CASES = [
             "CHEBYSHEV_T_SERIES(EXP(x), x, -1/2, 1/2, 5, 5)",
             "x^5/120 + x^4/24 + x^3/6 + x^2/2 + x + 1",
         ),
+        # The coefficients are no assignment to a variable of the user's.
+        ("c", "c"),
         ("CHEBYSHEV_T_SERIES(x^2, x, -1, 1, 0, 2)", "1/2"),
         ("CHEBYSHEV_T_SERIES(x^2, x, 0, 2, 0, 2)", "3/2"),
         ("CHEBYSHEV_T_SERIES(x^3, x, -1, 1, 1, 3)", "3*x/4"),
@@ -2509,6 +2543,14 @@ LIBRARY_CASES = [
         ("APPROX(BI_SERIES(0, 5))", "0.6149266274"),
         ("APPROX(BI_SERIES(1, 10))", "1.207423594"),
     ),
+    (
+        "HARMONIC_NUMBER",
+        ("VECTOR(HARMONIC_NUMBER(n), n, 0, 4)", "[0, 1, 3/2, 11/6, 25/12]"),
+        (
+            "[HARMONIC_NUMBER(n), HARMONIC_NUMBER(-1)]",
+            "[HARMONIC_NUMBER(n), HARMONIC_NUMBER(-1)]",
+        ),
+    ),
     # -- EllipticIntegrals -------------------------------------------------------------
     (
         "ELLIPTIC_F",
@@ -2670,6 +2712,7 @@ LIBRARY_CASES = [
         ("CHEBYCHEV_T(-2, x)", "2*x^2 - 1"),
         ("CHEBYCHEV_T(-5, 1/2)", "1/2"),
         ("CHEBYCHEV_T(n, x)", "CHEBYCHEV_T(n, x)"),
+        ("CHEBYCHEV_T(1/2, x)", "CHEBYCHEV_T(1/2, x)"),
         ("CHEBYCHEV_T(-1/2, x)", "CHEBYCHEV_T(-1/2, x)"),
     ),
     (
