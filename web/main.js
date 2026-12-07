@@ -89,12 +89,29 @@ const DONE = '\x1b[32m';
 const PLAIN = '\x1b[0m';
 
 // The font the display is measured in. DejaVu is what the typeset math was
-// checked against; the rest are what a machine without it is likely to have.
-// Box drawing does not come from the font at all under the canvas and WebGL
+// checked against, and the page serves it (see the `@font-face` rules in
+// `index.html`); the rest are only for a page whose fonts failed to load. Box
+// drawing does not come from the font at all under the canvas and WebGL
 // renderers - xterm draws those itself, to the cell - which is why the
 // fraction bars and integral rails join whatever this resolves to.
 const FONT = '"DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, monospace';
 const FONT_SIZE = 16;
+
+// Each face of the font the program writes in: bold and italic as well as the
+// plain one, since a glyph is drawn into the renderer's atlas once, the first
+// time it is seen, and one drawn from a fallback before its face arrived would
+// stay that way.
+const FACES = ['normal 400', 'italic 400', 'normal 700', 'italic 700'];
+
+// The faces loaded before the terminal is made, which measures its cells in
+// the font it is given. A face that fails to load leaves the fallbacks in
+// `FONT` to draw it, which is better than no page.
+const faces = () =>
+  Promise.all(
+    FACES.map((face) =>
+      document.fonts.load(`${face} ${FONT_SIZE}px "DejaVu Sans Mono"`).catch(() => []),
+    ),
+  );
 
 // How far a finger moves before a touch is a swipe rather than a tap, in
 // pixels, and how far a swipe goes for each notch of the wheel it stands for:
@@ -538,6 +555,7 @@ function chrome() {
 }
 
 async function main() {
+  await faces();
   const term = terminal();
   const corner = chrome();
   files.wire(term);

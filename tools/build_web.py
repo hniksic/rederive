@@ -9,8 +9,8 @@ Contents and their sources:
 
 * the Pyodide runtime and the sympy, mpmath and numpy wheels, from the CDN's
   precompiled `pyc` channel;
-* xterm.js with its fit, unicode11, WebGL and canvas addons, uPlot and three.js, from
-  npm;
+* xterm.js with its fit, unicode11, WebGL and canvas addons, uPlot, three.js and the
+  DejaVu Sans Mono font, from npm;
 * this package, built with `uv build`, and the pure-Python wheels it and Textual
   depend on, at the versions in the working environment, so the page runs what the
   test suite ran against;
@@ -75,6 +75,13 @@ DISTRIBUTED = ("sympy", "mpmath", "numpy")
 #: xterm.js and the addons released with it are pinned to the 6.1 beta, the first with
 #: the kitty keyboard protocol, without which Shift-Enter arrives as Enter. Move them to
 #: the 6.1 release once there is one.
+#:
+#: The terminal's font is served with the page, so the display looks the same on every
+#: machine. xterm.js draws box drawing and blocks itself but takes every other glyph
+#: from the font, and a font that lacks one leaves it to whatever font the browser falls
+#: back on, with other metrics, so the pieces of a tall parenthesis needn't join.
+#: Fontsource's DejaVu Mono is DejaVu Sans Mono 2.37 whole, despite its `latin`
+#: subset name: about 0.5 MB for all four styles.
 NPM = (
     "@xterm/xterm@6.1.0-beta.338",
     "@xterm/addon-fit@0.12.0-beta.334",
@@ -83,6 +90,7 @@ NPM = (
     "@xterm/addon-canvas@^0.7.0",
     "uplot@^1.6.32",
     "three@^0.185.0",
+    "@fontsource/dejavu-mono@5.3.1",
 )
 
 #: Files the page loads from each package: the UMD and IIFE builds meant for plain
@@ -101,11 +109,18 @@ BUNDLED = {
         "build/three.core.min.js",
         "examples/jsm/controls/OrbitControls.js",
     ),
+    "@fontsource/dejavu-mono": (
+        "files/dejavu-mono-latin-400-normal.woff2",
+        "files/dejavu-mono-latin-400-italic.woff2",
+        "files/dejavu-mono-latin-700-normal.woff2",
+        "files/dejavu-mono-latin-700-italic.woff2",
+        "LICENSE",
+    ),
 }
 
 #: Output directory per package (default `xterm`), so paths show where each file came
 #: from.
-SERVED = {"uplot": "uplot", "three": "three"}
+SERVED = {"uplot": "uplot", "three": "three", "@fontsource/dejavu-mono": "fonts"}
 
 #: Pure-Python dependencies of the main-thread app: Textual and its dependencies. Sympy
 #: must not be here; the main thread does no math, and the worker gets sympy from the
