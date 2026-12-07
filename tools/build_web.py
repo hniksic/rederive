@@ -10,7 +10,8 @@ Contents and their sources:
 * the Pyodide runtime and the sympy, mpmath and numpy wheels, from the CDN's
   precompiled `pyc` channel;
 * xterm.js with its fit, unicode11, WebGL and canvas addons, uPlot, three.js and the
-  DejaVu Sans Mono font, from npm;
+  DejaVu Sans Mono font, from npm, with the WebGL addon taught to draw the pieces of
+  tall delimiters;
 * this package, built with `uv build`, and the pure-Python wheels it and Textual
   depend on, at the versions in the working environment, so the page runs what the
   test suite ran against;
@@ -77,9 +78,10 @@ DISTRIBUTED = ("sympy", "mpmath", "numpy")
 #: the 6.1 release once there is one.
 #:
 #: The terminal's font is served with the page, so the display looks the same on every
-#: machine. xterm.js draws box drawing and blocks itself but takes every other glyph
-#: from the font, and a font that lacks one leaves it to whatever font the browser falls
-#: back on, with other metrics, so the pieces of a tall parenthesis needn't join.
+#: machine. xterm.js draws box drawing and blocks itself (and, under WebGL, the
+#: `DELIMITER_GLYPHS`) but takes every other glyph from the font, and a font that lacks
+#: one leaves it to whatever font the browser falls back on, with other metrics, so the
+#: pieces of a tall parenthesis needn't join.
 #: Fontsource's DejaVu Mono is DejaVu Sans Mono 2.37 whole, despite its `latin`
 #: subset name: about 0.5 MB for all four styles.
 NPM = (
@@ -122,6 +124,44 @@ BUNDLED = {
 #: from.
 SERVED = {"uplot": "uplot", "three": "three", "@fontsource/dejavu-mono": "fonts"}
 
+#: The pieces of tall parentheses, brackets and braces, U+239B to U+23AD, as paths the
+#: WebGL renderer draws itself, the way it draws box drawing. Taken from the font, the
+#: pieces don't join: the renderer makes a glyph's partly covered pixels opaque, so
+#: where two pieces overlap at a row boundary, the later row paints its faint edge over
+#: the earlier row's stroke and leaves a seam. Drawn to the cell, they meet exactly.
+#:
+#: The shapes follow DejaVu Sans Mono's, in fractions of the cell from its top left, and
+#: are stroked as wide as a light box-drawing line. xterm.js has no way to add glyphs
+#: from outside, so they are spliced into the addon's own table; the canvas renderer,
+#: the fallback, still takes them from the font.
+DELIMITER_GLYPHS = {
+    "⎛": "M.707,0 C.5,.17,.306,.45,.306,1",
+    "⎜": "M.306,0 L.306,1",
+    "⎝": "M.306,0 C.306,.55,.5,.83,.707,1",
+    "⎞": "M.293,0 C.5,.17,.694,.45,.694,1",
+    "⎟": "M.694,0 L.694,1",
+    "⎠": "M.694,0 C.694,.55,.5,.83,.293,1",
+    "⎡": "M.772,.041 L.306,.041 L.306,1",
+    "⎢": "M.306,0 L.306,1",
+    "⎣": "M.306,0 L.306,.959 L.772,.959",
+    "⎤": "M.228,.041 L.694,.041 L.694,1",
+    "⎥": "M.694,0 L.694,1",
+    "⎦": "M.694,0 L.694,.959 L.228,.959",
+    "⎧": "M.5,1 L.5,.22 C.5,.1,.6,.037,.76,.037 L.987,.037",
+    "⎨": "M.5,0 L.5,.2 C.5,.42,.35,.5,.04,.5 C.35,.5,.5,.58,.5,.8 L.5,1",
+    "⎩": "M.5,0 L.5,.78 C.5,.9,.6,.963,.76,.963 L.987,.963",
+    "⎪": "M.5,0 L.5,1",
+    "⎫": "M.5,1 L.5,.22 C.5,.1,.4,.037,.24,.037 L.013,.037",
+    "⎬": "M.5,0 L.5,.2 C.5,.42,.65,.5,.96,.5 C.65,.5,.5,.58,.5,.8 L.5,1",
+    "⎭": "M.5,0 L.5,.78 C.5,.9,.4,.963,.24,.963 L.013,.963",
+}
+
+#: Where the minified addon's table of glyphs begins, and an entry of it that shows the
+#: definition kind numbered 2 is still the one box drawing uses, a stroked path placed
+#: on the pixel grid and clipped to the cell.
+WEBGL_TABLE = "customGlyphDefinitions={"
+WEBGL_LINE = '"│":{type:2,data:"M.5,0 L.5,1",strokeWidth:1}'
+
 #: Pure-Python dependencies of the main-thread app: Textual and its dependencies. Sympy
 #: must not be here; the main thread does no math, and the worker gets sympy from the
 #: Pyodide distribution.
@@ -154,6 +194,7 @@ def main(arguments: list[str] | None = None) -> int:
         _copy(pyodide / name, output / "pyodide" / name)
     for package, source in terminal:
         _copy(source, output / SERVED.get(package, "xterm") / source.name)
+    _draw_delimiters(output / "xterm" / "addon-webgl.js")
     for source in wheels:
         _copy(source, output / "wheels" / source.name)
     for source in sorted((ROOT / "web").iterdir()):
@@ -242,6 +283,19 @@ def _terminal(cache: Path, offline: bool) -> list[tuple[str, Path]]:
                 raise SystemExit(f"{path}: not installed - run without --offline")
             found.append((package, path))
     return found
+
+
+def _draw_delimiters(path: Path) -> None:
+    """Add `DELIMITER_GLYPHS` to the glyphs the WebGL addon at `path` draws itself."""
+    bundle = path.read_text(encoding="utf-8")
+    if bundle.count(WEBGL_TABLE) != 1 or WEBGL_LINE not in bundle:
+        raise SystemExit(f"{path}: no glyph table like 0.20's to add delimiters to")
+    entries = "".join(
+        f"{json.dumps(piece)}:{{type:2,data:{json.dumps(shape)},strokeWidth:1}},"
+        for piece, shape in DELIMITER_GLYPHS.items()
+    )
+    patched = bundle.replace(WEBGL_TABLE, WEBGL_TABLE + entries)
+    path.write_text(patched, encoding="utf-8")
 
 
 def _wheels(cache: Path, offline: bool) -> list[Path]:
