@@ -231,20 +231,84 @@ def test_a_closure_answers_nan_where_the_value_is_not_finite():
     assert np.isnan(values[1])
 
 
-def test_a_closure_plots_the_heads_numpy_has_no_name_for():
-    # lambdify's numpy namespace has no factorial, so `x!` would use `math.factorial`,
-    # which refuses floats, and every sample would be NaN. Anything that approximates
-    # must plot, so sympy evaluates the points numpy can't, as a general rule rather
-    # than a list of known heads.
+def test_a_closure_evaluates_special_functions_over_the_whole_array():
+    # Numpy has no special functions; scipy's are ufuncs, so these never go point by
+    # point.
     for text, place, expected in [
         ("x!", 2.5, 3.32335097),
+        ("GAMMA(x)", -0.5, -3.54490770),
         ("ZETA(x)", 0.5, -1.46035450),
         ("SI(x)", 2.0, 1.60541298),
         ("EI(x)", 1.0, 1.89511782),
+        ("ERF(x)", 0.5, 0.52049988),
+    ]:
+        f = closure(text)
+        value = f(np.array([place]))[0]
+        assert abs(value - expected) < 1e-6, f"{text} at {place} is {value}"
+        assert f._candidates is None, f"{text} went point by point"
+
+
+def test_a_closure_plots_the_heads_no_array_library_has_a_name_for():
+    # Anything that approximates must plot, so mpmath or sympy evaluates the points
+    # numpy and scipy can't, as a general rule rather than a list of known heads.
+    for text, place, expected in [
+        ("POLYLOG(2, x)", 0.5, 0.58224053),
         ("SINH_INT(x)", 2.0, 2.50156743),
     ]:
         value = closure(text)(np.array([place]))[0]
         assert abs(value - expected) < 1e-6, f"{text} at {place} is {value}"
+
+
+def test_a_factorial_of_a_negative_fraction_is_a_gamma_value():
+    # Sympy translates `factorial` to `scipy.special.factorial`, which is 0 for every
+    # negative number and refuses fractions.
+    values = closure("x!")(np.array([-0.5, -1.5, -2.0]))
+    assert abs(values[0] - 1.77245385) < 1e-6
+    assert abs(values[1] + 3.54490770) < 1e-6
+    assert np.isnan(values[2])
+
+
+def test_a_log_gamma_is_not_real_where_the_gamma_function_is_negative():
+    # Sympy translates `loggamma` to `scipy.special.gammaln`, which is LN(ABS(GAMMA(x))),
+    # real everywhere. No syntax makes sympy's `loggamma`, but a result can contain it.
+    import sympy as sp
+
+    f = evaluate._lambdified(sp.loggamma(sp.Symbol("x", real=True)), ["x"])
+    values = f(np.array([-2.5, 0.5]))
+    assert np.isnan(values[0])
+    assert abs(values[1] - 0.57236494) < 1e-6
+
+
+def test_a_fresnel_integral_is_right_at_four():
+    # Scipy's complex Fresnel integrals are wrong at modulus 4, and plotted variables
+    # are complex.
+    assert abs(closure("FRESNEL_SIN(x)")(np.array([4.0]))[0] - 0.42051575) < 1e-6
+    assert abs(closure("FRESNEL_COS(x)")(np.array([4.0]))[0] - 0.49842603) < 1e-6
+
+
+def test_a_hurwitz_zeta_below_order_one_plots():
+    # `scipy.special.zeta(s, a)` is NaN below order 1 rather than refusing.
+    value = closure("ZETA(x, 2)")(np.array([-1.5]))[0]
+    assert abs(value + 1.02548520) < 1e-6
+
+
+def test_a_difference_from_one_keeps_its_digits_near_zero():
+    # Each would lose most of its digits to subtracting 1, or all of them.
+    for text, place, expected in [
+        ("#e^x - 1", 1e-10, 1.00000000005e-10),
+        ("LN(1 + x)", 1e-10, 9.9999999995e-11),
+        ("COS(x) - 1", 1e-10, -5e-21),
+        ("x^2 - 1", 1 + 2**-40, 2**-39 + 2**-80),
+    ]:
+        value = closure(text)(np.array([place]))[0]
+        assert value == pytest.approx(expected, rel=1e-12), f"{text} at {place}"
+
+
+def test_a_difference_from_one_is_not_real_where_its_function_is_not():
+    values = closure("LN(1 + x)")(np.array([-2.0, -0.5]))
+    assert np.isnan(values[0]) and values[1] == pytest.approx(np.log(0.5))
+    assert np.isnan(closure("SQRT(x) - 1")(np.array([-1.0]))[0])
+    assert closure("x^3 - 1")(np.array([-2.0]))[0] == -9.0
 
 
 def test_a_closure_integrates_numerically_what_numpy_cannot():
@@ -252,15 +316,41 @@ def test_a_closure_integrates_numerically_what_numpy_cannot():
     assert abs(value - 1.60541298) < 1e-6
 
 
+def test_a_non_real_integral_is_not_drawn_as_its_real_part():
+    # At x = 2 the integrand is imaginary. Sympy translates an integral to scipy's
+    # `quad`, which would drop the imaginary part and answer 0.
+    values = closure("INT(SQRT(t - x)*COS(COS(t)), t, 0, 1)")(np.array([2.0, -1.0]))
+    assert np.isnan(values[0])
+    assert abs(values[1] - 0.81573189) < 1e-6
+
+
 def test_a_closure_over_a_slow_head_still_gaps_its_poles():
     # The probe must tell an evaluator that can't answer from one that answers "no
-    # value here", which look alike at a single point. The first samples of `x!` are
-    # its poles at negative integers, so probing only the first sample would give up
-    # on the curve beyond them.
-    values = closure("x!")(np.array([-3.0, -2.0, -1.0, 0.5, 2.5]))
+    # value here", which look alike at a single point. The first samples of the
+    # Hurwitz zeta function are its poles at negative integers, so probing only the
+    # first sample would give up on the curve beyond them.
+    values = closure("ZETA(2, x)")(np.array([-3.0, -2.0, -1.0, 0.5, 2.5]))
     assert np.isnan(values[:3]).all()
-    assert abs(values[3] - 0.88622693) < 1e-6
-    assert abs(values[4] - 3.32335097) < 1e-6
+    assert abs(values[3] - 4.93480220) < 1e-6
+    assert abs(values[4] - 0.49035776) < 1e-6
+
+
+def test_a_surface_over_a_slow_head_probes_beyond_its_first_row():
+    # Evenly spaced flat indices of a 64 by 64 grid all have y at its lower bound, a
+    # pole here, so probing them would leave the whole surface blank.
+    xs, ys, values = evaluate.grid_eval(
+        closure("ZETA(2, y) + x", ("x", "y")), (-5.0, 5.0), (-5.0, 5.0), 64, 64
+    )
+    assert np.isnan(values[:, 0]).all()
+    assert np.isfinite(values[:, 1:]).all()
+
+
+def test_a_surface_of_factorials_has_values_beside_its_poles():
+    xs, ys, values = evaluate.grid_eval(
+        closure("x!/y!", ("x", "y")), (-5.0, 5.0), (-5.0, 5.0), 64, 64
+    )
+    assert np.isfinite(values).sum() == 63 * 63
+    assert abs(values[63, 63] - 1.0) < 1e-9
 
 
 def test_a_closure_numpy_can_evaluate_never_builds_the_slow_rung():

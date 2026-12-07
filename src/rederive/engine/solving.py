@@ -31,8 +31,10 @@ except that an equation in the `ABS` of a real variable is solved over the reals
 from __future__ import annotations
 
 import cmath
+import functools
 import itertools
 import math
+import warnings
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -6628,7 +6630,9 @@ def _scanned(
     The scan evaluates in floats, which only picks what to try: a sign change is
     bisected (`_bisect`), and a point where the value comes to 0 is evaluated again
     exactly (`_value_at`), a root only if that proves it zero. A point where the sign
-    can't be told is passed over, the points beside it compared instead.
+    can't be told is passed over, the points beside it compared instead. The signs come
+    from one evaluation of all the points in doubles (`_quick_signs`), and from sympy
+    (`_scan_sign`) at a point whose sign that leaves in doubt.
 
     A point where the residual is undefined tells nothing about the sign beside it, so
     a root next to it is missed: `ATAN(z - 0.1/z) + ATAN(z + 0.1/z) = 0.5` is undefined
@@ -6650,13 +6654,17 @@ def _scanned(
     # `LN(x)` is to the left of 0 over the reals, is not rescanned.
     defined = False
     start = first
-    for index in range(_SCAN + 1):
-        point = last if index == _SCAN else first + index * step
+    points = [first + index * step for index in range(_SCAN)] + [last]
+    settled = _quick_signs(residual, variable, points)
+    for index, point in enumerate(points):
         piece = (start, point, index in (1, _SCAN))
         start = point
         if not budget.spend():
             return None
-        sign = _scan_sign(residual, variable, point)
+        if index in settled:
+            sign = settled[index]
+        else:
+            sign = _scan_sign(residual, variable, point)
         if sign == 0:
             exact = _value_at(residual, variable, point, digits)
             if exact is not None and exact.sign == 0:
@@ -6711,6 +6719,88 @@ def _scan_sign(residual: sp.Basic, variable: sp.Symbol, point: float) -> int | N
     if imaginary != 0 or not (real.is_Float or real.is_Rational):
         return None
     return 1 if real.is_positive else -1 if real.is_negative else 0
+
+
+#: How much of its terms' size a value evaluated in doubles must keep for its sign to
+#: be trusted: below it, cancellation may have taken every correct digit.
+_CANCELLATION = 1e-10
+
+#: The smallest value evaluated in doubles whose sign is trusted, far from underflow,
+#: where a value is 0 that sympy, its exponent unlimited, gives a sign.
+_UNDERFLOW = 1e-250
+
+#: How small the imaginary part of a value evaluated in complex doubles must be,
+#: relative to its real part, to be rounding, and how large to make the value non-real.
+#: Between the two, the value is left to sympy.
+_ROUNDING = 1e-12
+_IMAGINARY = 1e-6
+
+
+def _quick_signs(
+    residual: sp.Basic, variable: sp.Symbol, points: Sequence[float]
+) -> dict[int, int | None]:
+    """The signs of `residual` at `points` by one evaluation in doubles, as
+    `_scan_sign` gives them, by the index of the point, for the points where doubles
+    settle the sign.
+
+    The residual is evaluated in complex doubles, as a plot is (see
+    `engine.vectorized`), or in real ones where that fails, as a comparison does.
+    A sign is settled where the value is finite, clearly real or clearly not, and
+    clearly not 0: its size is past underflow and keeps `_CANCELLATION` of the sum of
+    its terms' sizes, as cancellation in doubles can make the sign wrong. No point is
+    settled where the residual can't be evaluated this way, as one with a head that
+    numpy and scipy have no code for, so the scan is then sympy's alone.
+    """
+    terms = _scan_terms(residual, variable)
+    if terms is None:
+        return {}
+    import numpy as np
+
+    values = None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with np.errstate(all="ignore"):
+            for kind in (np.complex128, np.float64):
+                try:
+                    found = terms(np.asarray(points, dtype=kind))
+                    values = np.array(
+                        [
+                            np.broadcast_to(np.asarray(term, np.complex128), len(points))
+                            for term in found
+                        ]
+                    )
+                    break
+                except Exception:
+                    continue
+            if values is None:
+                return {}
+            total = values.sum(axis=0)
+            size, scale = np.abs(total), np.abs(values).sum(axis=0)
+            trusted = np.isfinite(total) & np.isfinite(scale)
+            trusted &= (size > _UNDERFLOW) & (size > _CANCELLATION * scale)
+            real = trusted & (np.abs(total.imag) <= _ROUNDING * np.abs(total.real))
+            imaginary = trusted & (np.abs(total.imag) > _IMAGINARY * np.abs(total.real))
+    settled: dict[int, int | None] = {
+        int(index): 1 if total.real[index] > 0 else -1 for index in np.nonzero(real)[0]
+    }
+    settled.update((int(index), None) for index in np.nonzero(imaginary)[0])
+    return settled
+
+
+@functools.lru_cache(maxsize=16)
+def _scan_terms(residual: sp.Basic, variable: sp.Symbol) -> Callable | None:
+    """The terms of `residual`, a sum or else one term, compiled together as one
+    function of `variable` over arrays, or None where that fails.
+
+    It is kept for the rescans and windows of a search, which scan the same residual.
+    """
+    from rederive.engine.vectorized import lambdified
+
+    terms = residual.args if isinstance(residual, sp.Add) else (residual,)
+    try:
+        return lambdified([variable], list(terms))
+    except Exception:
+        return None
 
 
 def _substituted(

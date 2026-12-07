@@ -3735,6 +3735,25 @@ def test_the_bisection_rejects_a_pole_and_a_jump():
     assert bisected((sp.floor(X) + sp.S.Half) * sp.exp(-40), -0.5, 0.5) is None
 
 
+def test_the_scan_takes_from_doubles_only_the_signs_they_settle():
+    points = [-2.0, -1.0, 0.0, 1.0, 2.0]
+    # At 1 the value is 0, which sympy decides.
+    assert solving._quick_signs(X - 1, X, points) == {0: -1, 1: -1, 2: -1, 4: 1}
+    # Not real below 0.
+    expected = {0: None, 1: None, 2: -1, 4: 1}
+    assert solving._quick_signs(sp.sqrt(X) - 1, X, points) == expected
+    # The value is below the smallest double at -2 and 2, and at -1 and 1 its terms
+    # cancel to more digits than a double holds.
+    tiny = sp.exp(-1000 * X**2) - sp.Integer(10) ** -400
+    assert solving._quick_signs(tiny, X, points) == {2: 1}
+    near = sp.exp(X) - sp.exp(sp.Integer(1)) + sp.Integer(10) ** -17
+    assert 3 not in solving._quick_signs(near, X, points)
+
+
+def test_the_scan_leaves_to_sympy_what_doubles_cannot_evaluate():
+    assert solving._quick_signs(sp.Function("g")(X) - 1, X, [0.0, 1.0]) == {}
+
+
 def test_a_point_is_a_root_if_a_sign_change_beside_it_narrows_to_one():
     digits = TEN.precision_digits + 5
     assert solving._vanishing(sp.sin(X), X, sp.Float(sp.pi.evalf(20), 20), digits)

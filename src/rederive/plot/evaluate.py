@@ -7,10 +7,10 @@ Three ideas shape the module.
 
 An expression is converted *once*. The tree goes through the engine's pre-pass and
 converter into a lambdified closure kept for the life of the curve, so resampling on
-zoom costs microseconds and never calls sympy. Where numpy can't evaluate a head (e.g.
-`x!`), sympy is used point by point, so anything that can be approximated can be
-plotted. That fallback is only reached after the fast path fails, and is gated by a
-probe, so it costs nothing otherwise.
+zoom costs microseconds and never calls sympy. Where numpy and scipy can't evaluate a
+head (e.g. `POLYLOG(2, x)`), mpmath or sympy is used point by point, so anything that
+can be approximated can be plotted. That fallback is only reached after the fast path
+fails, and is gated by a probe, so it costs nothing otherwise.
 
 Everything is evaluated in the complex plane and masked back to the reals. `SQRT(x)`
 over a range including negative x is a curve that starts at zero, not an error:
@@ -367,6 +367,8 @@ def _lambdified(
     """`expression` as a numeric function of `variables`, in that order."""
     import sympy as sp
 
+    from rederive.engine.vectorized import lambdified
+
     named = {
         symbol.name: symbol
         for symbol in getattr(expression, "free_symbols", set())
@@ -374,10 +376,10 @@ def _lambdified(
     }
     symbols = [named.get(name, sp.Symbol(name)) for name in variables]
     try:
-        function = sp.lambdify(symbols, expression, modules="numpy")
+        function = lambdified(symbols, expression)
     except Exception as error:
-        # A head numpy has no code for, such as an integral, is evaluated point by point
-        # (an integral by numeric quadrature), provided mpmath can print it.
+        # A head the printer has no code for is evaluated point by point, provided
+        # mpmath can print it.
         try:
             sp.lambdify(symbols, expression, modules="mpmath")
         except Exception:
@@ -400,9 +402,9 @@ def _said(error: Exception) -> str:
 def _exact(expression: Any, symbols: Sequence[Any]) -> list[Callable[..., Any]]:
     """The fallback evaluators, in the order to try them.
 
-    Lambdify's numpy namespace covers less than the engine does. A head numpy lacks is
-    printed as a bare name and resolves to whatever Python has under it; for
-    `factorial` that is `math.factorial`, which rejects floats. These fallbacks make
+    Lambdify's scipy and numpy namespaces cover less than the engine does. A head they
+    lack is printed as a bare name, which resolves to nothing or to whatever Python has
+    under it, and some are refused (see `engine.vectorized`). These fallbacks make
     anything the engine can approximate plottable, with the same values.
 
     Mpmath comes first: it is the arithmetic evalf uses, without the dispatch overhead,
@@ -448,12 +450,24 @@ def _as_number(value: Any) -> Any:
     return sp.Float(number.real)
 
 
-def _probes(size: int) -> list[int]:
-    """Indices at which to probe the exact evaluators, spread across the sample."""
+def _probes(shape: tuple[int, ...]) -> list[int]:
+    """Flat indices at which to probe the exact evaluators, spread across the sample.
+
+    The probes lie along the sample's diagonal, one in the middle of each of
+    `PROBE_POINTS` equal stretches, so each has its own value of every variable and
+    none is on the sample's edge, where a range's bound may be a pole. Evenly spaced
+    flat indices would not do: over a grid they fall on a few rows, sharing the value
+    of the variable along the row, which may be a pole for all of them, as `y!` is at
+    `y = -5`.
+    """
+    size = int(np.prod(shape)) if shape else 1
     if size <= PROBE_POINTS:
         return list(range(size))
-    step = size / PROBE_POINTS
-    return [int(index * step) for index in range(PROBE_POINTS)]
+    places = {
+        tuple(int((index + 0.5) * length / PROBE_POINTS) for length in shape)
+        for index in range(PROBE_POINTS)
+    }
+    return sorted(int(np.ravel_multi_index(place, shape)) for place in places)
 
 
 class _Numeric:
@@ -545,14 +559,14 @@ class _Numeric:
             value = _at(self._function, spreads, index)
             if value is None:
                 if not probed:
-                    exact, probed = self._probed(spreads, answers.size), True
+                    exact, probed = self._probed(spreads, shape), True
                 if exact is not None:
                     value = _at(exact, spreads, index)
             answers[index] = np.nan if value is None else value
         return answers.reshape(shape)
 
     def _probed(
-        self, spreads: list[list[np.ndarray]], size: int
+        self, spreads: list[list[np.ndarray]], shape: tuple[int, ...]
     ) -> Callable[..., Any] | None:
         """The first exact evaluator that works on this sample, or None.
 
@@ -563,7 +577,8 @@ class _Numeric:
         if self._candidates is None:
             self._candidates = _exact(self._expression, self._symbols)
         for candidate in self._candidates:
-            if any(_at(candidate, spreads, place) is not None for place in _probes(size)):
+            probes = _probes(shape)
+            if any(_at(candidate, spreads, place) is not None for place in probes):
                 return candidate
         return None
 
@@ -1132,12 +1147,8 @@ MAXIMUM = "maximum"
 MINIMUM = "minimum"
 CROSSING = "intersection"
 
-#: Maximum refinement iterations. Fifty halvings take an initial interval below float
-#: resolution, so this effectively means "until it can't improve".
-REFINEMENTS = 50
-
 #: How close to zero a refined root must be, relative to the bracketing values. A
-#: bisection that converges on a pole leaves the function huge, and is rejected.
+#: bracket that converges on a pole leaves the function huge, and is rejected.
 ROOT_TOLERANCE = 1e-6
 
 
@@ -1165,7 +1176,9 @@ def features(
 
     The samples show where to look (a sign change of y, of its differences, or of the
     difference with another curve), and the closure gives the exact location. Features
-    read off the samples alone would move when the window was resized.
+    read off the samples alone would move when the window was resized. All the places
+    of one kind are refined together, by scipy's elementwise solvers, so each step is
+    one call of the closure over all of them.
 
     A sign change across a gap is a pole, not a root, and is skipped: only intervals
     with both ends finite are considered, so the NaN the sampler put at the pole of
@@ -1176,17 +1189,20 @@ def features(
         return ()
     for closure in (f, *others):
         budgeted(closure)
-    found = list(_zeros(xs, ys, f, ROOT))
-    found += _extrema(xs, ys, f)
+    xs = np.asarray(xs, dtype=np.float64)
+    ys = np.asarray(ys, dtype=np.float64)
+    found = _zeros(xs, ys, _elementwise(f), ROOT)
+    found += _extrema(xs, ys, _elementwise(f))
     for index, other in enumerate(others):
         try:
             values = ys - np.asarray(other(xs), dtype=np.float64)
         except Exception:
             continue
-        crossings = _zeros(xs, values, _minus(f, other), CROSSING)
+        crossings = _zeros(xs, values, _elementwise(_minus(f, other)), CROSSING)
+        heights = _elementwise(f)(np.array([feature.x for feature in crossings]))
         found += [
-            Feature(feature.x, _value(f, feature.x), CROSSING, index)
-            for feature in crossings
+            Feature(feature.x, float(height), CROSSING, index)
+            for feature, height in zip(crossings, heights, strict=True)
         ]
     return tuple(sorted(found, key=lambda feature: feature.x))
 
@@ -1198,147 +1214,86 @@ def _minus(
     return lambda x: f(x) - g(x)
 
 
+def _elementwise(f: Callable[..., np.ndarray]) -> Callable[[np.ndarray], np.ndarray]:
+    """`f` as scipy's elementwise solvers call it: an array of floats in, an array of
+    the same shape out, NaN where `f` fails rather than an exception."""
+
+    def called(x: np.ndarray) -> np.ndarray:
+        x = np.asarray(x, dtype=np.float64)
+        try:
+            values = np.asarray(f(x), dtype=np.float64)
+            return np.broadcast_to(values, x.shape).copy()
+        except Exception:
+            return np.full(x.shape, np.nan)
+
+    return called
+
+
 def _zeros(
     xs: np.ndarray,
     ys: np.ndarray,
-    f: Callable[..., np.ndarray],
+    f: Callable[[np.ndarray], np.ndarray],
     kind: str,
 ) -> list[Feature]:
-    """Where a sampled function changes sign, refined to the function's root."""
-    found: list[Feature] = []
-    finite = np.isfinite(ys)
-    for index in range(len(xs) - 1):
-        if not finite[index]:
-            continue
-        if ys[index] == 0.0:
-            found.append(Feature(float(xs[index]), 0.0, kind))
-            continue
-        if not finite[index + 1] or ys[index] * ys[index + 1] >= 0.0:
-            continue
-        place = _bisect(f, float(xs[index]), float(xs[index + 1]))
-        if place is None:
-            continue
-        scale = max(abs(float(ys[index])), abs(float(ys[index + 1])))
-        if abs(_value(f, place)) > ROOT_TOLERANCE * (1.0 + scale):
-            continue  # a pole nobody gapped, not a zero
-        found.append(Feature(place, 0.0, kind))
-    return found
+    """Where a sampled function changes sign, refined to the function's root.
 
-
-def _bisect(f: Callable[..., np.ndarray], a: float, b: float) -> float | None:
-    """Bisect a bracketed sign change to float precision.
-
-    Bisection is used because it can't leave the bracket, which a secant step on a
-    steep curve could.
+    Each bracket is refined by Chandrupatla's method, which can't leave it, as a
+    secant step on a steep curve could, and converges in about ten evaluations where
+    bisection takes fifty.
     """
-    fa = _value(f, a)
-    fb = _value(f, b)
-    if not np.isfinite(fa) or not np.isfinite(fb) or fa * fb > 0.0:
-        return None
-    for _ in range(REFINEMENTS):
-        middle = (a + b) / 2.0
-        if middle <= a or middle >= b:
-            break
-        value = _value(f, middle)
-        if not np.isfinite(value):
-            return None
-        if value == 0.0:
-            return middle
-        if (value > 0.0) == (fa > 0.0):
-            a, fa = middle, value
-        else:
-            b, fb = middle, value
-    return (a + b) / 2.0
+    from scipy.optimize.elementwise import find_root
+
+    finite = np.isfinite(ys)
+    found = [Feature(float(x), 0.0, kind) for x in xs[finite & (ys == 0.0)]]
+    left, right = ys[:-1], ys[1:]
+    (starts,) = np.nonzero(finite[:-1] & finite[1:] & (left * right < 0.0))
+    if not starts.size:
+        return found
+    with np.errstate(all="ignore"):
+        result = find_root(f, (xs[starts], xs[starts + 1]))
+    scale = np.maximum(np.abs(left[starts]), np.abs(right[starts]))
+    # A converged bracket around a pole nobody gapped leaves the value far from zero.
+    kept = (result.status == 0) & np.isfinite(result.f_x)
+    kept &= np.abs(result.f_x) <= ROOT_TOLERANCE * (1.0 + scale)
+    return found + [Feature(float(x), 0.0, kind) for x in result.x[kept]]
 
 
 def _extrema(
-    xs: np.ndarray, ys: np.ndarray, f: Callable[..., np.ndarray]
+    xs: np.ndarray, ys: np.ndarray, f: Callable[[np.ndarray], np.ndarray]
 ) -> list[Feature]:
-    """Where the sampled slope changes sign, refined by parabolic fit.
+    """Where the sampled slope changes sign, refined to the turning point.
 
-    The bracket is three consecutive samples with the middle one highest or lowest. It
-    is refined by iterating the vertex of the parabola through them, which converges
-    quickly at a smooth extremum. A golden-section step is the fallback when the fit
-    leaves the bracket, as happens where the curve isn't smooth.
+    The bracket is three consecutive samples with the middle one highest or lowest,
+    the best first guess since adaptive sampling placed it. It is refined by
+    Chandrupatla's minimization, which fits a parabola where the curve is smooth and
+    falls back to golden-section steps where it isn't.
     """
+    from scipy.optimize.elementwise import find_minimum
+
+    left, middle, right = ys[:-2], ys[1:-1], ys[2:]
+    usable = np.isfinite(left) & np.isfinite(middle) & np.isfinite(right)
+    usable &= (xs[:-2] < xs[1:-1]) & (xs[1:-1] < xs[2:])
     found: list[Feature] = []
-    finite = np.isfinite(ys)
-    for index in range(1, len(xs) - 1):
-        if not (finite[index - 1] and finite[index] and finite[index + 1]):
+    for kind, sign, turning in (
+        (MAXIMUM, -1.0, (middle > left) & (middle >= right)),
+        (MINIMUM, 1.0, (middle < left) & (middle <= right)),
+    ):
+        (places,) = np.nonzero(usable & turning)
+        if not places.size:
             continue
-        bracket = (float(xs[index - 1]), float(xs[index]), float(xs[index + 1]))
-        if not bracket[0] < bracket[1] < bracket[2]:
-            continue
-        left, middle, right = ys[index - 1], ys[index], ys[index + 1]
-        if middle > left and middle >= right:
-            place, kind = _peak(f, bracket, True), MAXIMUM
-        elif middle < left and middle <= right:
-            place, kind = _peak(f, bracket, False), MINIMUM
-        else:
-            continue
-        if place is None:
-            continue
-        found.append(Feature(place, _value(f, place), kind))
+        with np.errstate(all="ignore"):
+            result = find_minimum(
+                lambda x, sign=sign: sign * f(x),
+                (xs[places], xs[places + 1], xs[places + 2]),
+            )
+        # Short of convergence, as where the curve is flat to rounding, the best point
+        # found is still an extremum to the closure's accuracy.
+        kept = (result.status != -1) & np.isfinite(result.x) & np.isfinite(result.f_x)
+        found += [
+            Feature(float(x), float(sign * value), kind)
+            for x, value in zip(result.x[kept], result.f_x[kept], strict=True)
+        ]
     return found
-
-
-#: The golden-section ratio, for cutting a bracket when the parabolic fit fails.
-GOLDEN = 0.3819660112501051
-
-
-def _peak(
-    f: Callable[..., np.ndarray], bracket: tuple[float, float, float], up: bool
-) -> float | None:
-    """The turning point in the bracket, to the closure's accuracy.
-
-    The bracket's middle is the extreme sample, not the interval's midpoint, which is
-    the best first guess since adaptive sampling placed it.
-    """
-    sign = 1.0 if up else -1.0
-    a, b, c = bracket
-    fa, fb, fc = _value(f, a) * sign, _value(f, b) * sign, _value(f, c) * sign
-    if not (np.isfinite(fa) and np.isfinite(fb) and np.isfinite(fc)):
-        return None
-    for _ in range(REFINEMENTS):
-        place = _vertex(a, b, c, fa, fb, fc)
-        if place is None or not a < place < c or place == b:
-            wider = c - b > b - a
-            place = b + GOLDEN * ((c - b) if wider else (a - b))
-        if place <= a or place >= c or place == b:
-            break
-        value = _value(f, place) * sign
-        if not np.isfinite(value):
-            break
-        if value > fb:
-            if place < b:
-                a, fa, b, fb, c, fc = a, fa, place, value, b, fb
-            else:
-                a, fa, b, fb, c, fc = b, fb, place, value, c, fc
-        else:
-            a, fa, c, fc = (place, value, c, fc) if place < b else (a, fa, place, value)
-        if c - a <= abs(b) * 1e-15 + 1e-300:
-            break
-    return b
-
-
-def _vertex(
-    a: float, b: float, c: float, fa: float, fb: float, fc: float
-) -> float | None:
-    """The vertex of the parabola through three points, or None if there is none."""
-    left, right = (b - a) * (fb - fc), (b - c) * (fb - fa)
-    bottom = 2.0 * (right - left)
-    if bottom == 0.0 or not np.isfinite(bottom):
-        return None
-    place = b - ((b - c) * right - (b - a) * left) / bottom
-    return float(place) if np.isfinite(place) else None
-
-
-def _value(f: Callable[..., np.ndarray], x: float) -> float:
-    """The closure's value at one point as a float, or NaN."""
-    try:
-        return float(np.asarray(f(np.array([x], dtype=np.float64)))[0])
-    except Exception:
-        return float("nan")
 
 
 def finite_fraction(values: Iterable[float] | np.ndarray) -> float:

@@ -84,7 +84,7 @@ def test_a_package_imports_before_anything_else(package: str) -> None:
 #: Heavy plotting modules the app process must not import. Plot windows run in a child
 #: process, so the app side may import only the plot vocabulary and availability check:
 #: a Qt toolkit here would cost thirty megabytes even in sessions that never plot.
-HEAVY = ("numpy", "PySide6", "pyqtgraph", "OpenGL")
+HEAVY = ("numpy", "scipy", "PySide6", "pyqtgraph", "OpenGL")
 
 
 @pytest.mark.parametrize("module", CLIENT_SIDE)

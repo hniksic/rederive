@@ -7,7 +7,7 @@
 
 Contents and their sources:
 
-* the Pyodide runtime and the sympy, mpmath and numpy wheels, from the CDN's
+* the Pyodide runtime and the sympy, mpmath, numpy and scipy wheels, from the CDN's
   precompiled `pyc` channel;
 * xterm.js with its fit, unicode11, WebGL and canvas addons, uPlot, three.js and the
   DejaVu Sans Mono font, from npm, with the WebGL addon taught to draw the pieces of
@@ -20,9 +20,10 @@ Contents and their sources:
 **Nothing is fetched at run time.** Every URL the page uses is inside the output
 directory, so the build works offline, behind a proxy, and on a restricted static host.
 
-The output is about 62 MB, or about 24 MB compressed, almost all of it the sympy wheel,
-numpy and the stdlib (three.js, the largest JavaScript piece, is 0.8 MB). `python -m
-http.server` doesn't compress, which is fine for local testing; GitHub Pages does.
+The output is about 115 MB, or about 41 MB compressed, almost all of it the scipy and
+sympy wheels, numpy and the stdlib (three.js, the largest JavaScript piece, is 0.8 MB).
+`python -m http.server` doesn't compress, which is fine for local testing; GitHub Pages
+does.
 
 No special headers are needed. Without `SharedArrayBuffer` or `setInterruptBuffer`,
 there's no need for COOP or COEP; abort works by terminating the worker.
@@ -63,9 +64,10 @@ RUNTIME = (
     "pyodide-lock.json",
 )
 
-#: Packages the engine worker loads from the distribution, by lock-file name. Numpy is
-#: for plot sampling and is loaded only by the worker; the main thread loads no math.
-DISTRIBUTED = ("sympy", "mpmath", "numpy")
+#: Packages the engine worker loads from the distribution, by lock-file name. Numpy and
+#: scipy are for plot sampling and are loaded only by the worker; the main thread loads
+#: no math.
+DISTRIBUTED = ("sympy", "mpmath", "numpy", "scipy")
 
 #: xterm.js with four addons, plus the plot libraries. unicode11 is insurance (every
 #: character the display emits measured as one cell either way), and canvas is the

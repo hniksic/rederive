@@ -32,7 +32,7 @@ release it. `smoke.py` catches it: `--version` has to name a Qt.
 against both: a bundle can import cleanly and still be missing a file it only reads
 when the user asks for help.
 
-Four things about this program decide what has to be written here.
+Five things about this program decide what has to be written here.
 
 The data files are the first. Nothing in a bundle is found by walking a source
 tree, so the help topics and `rederive.tcss` have to be named and placed under the
@@ -58,7 +58,14 @@ computes and draws a 2D plot; it dies the first time someone asks for a 3D one, 
 `'NoneType' object is not callable` out of `OpenGL.platform`. Taking the package whole
 is what avoids that.
 
-The test dependencies are the fourth, and they are only weight. Nothing in the app
+Scipy is the fourth. A plotted expression is compiled by sympy's `lambdify`, which
+imports what the compiled code calls by executing import statements it writes, so the
+analysis reads none of them. `scipy.special` is imported in `engine/vectorized.py`
+too, so it is found; `scipy.constants`, where the compiled code takes `pi` from, is not,
+and a bundle without it would refuse to plot anything with a `pi` in it. It is named
+here.
+
+The test dependencies are the fifth, and they are only weight. Nothing in the app
 imports them; they are excluded because the environment the build runs in has them
 installed and the analysis would otherwise follow them in.
 
@@ -87,7 +94,9 @@ a = Analysis(  # noqa: F821
         (str(PACKAGE / "model" / "topics"), "rederive/model/topics"),
         (str(PACKAGE / "ui" / "rederive.tcss"), "rederive/ui"),
     ],
-    hiddenimports=collect_submodules("sympy") + collect_submodules("OpenGL"),
+    hiddenimports=collect_submodules("sympy")
+    + collect_submodules("OpenGL")
+    + ["scipy.constants"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
