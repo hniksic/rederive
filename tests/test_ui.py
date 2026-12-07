@@ -1316,7 +1316,7 @@ async def test_a_matrix_asks_for_its_shape_and_offers_zero_for_every_cell(app):
         assert message(app) == "Enter matrix element (1,2)"
         await pilot.press("enter", "enter", "4", "enter")
         assert entries(app) == ["[[1, 0], [0, 4]]"]
-        assert work_area(app) == ["     ┌ 1  0 ┐", "#1:  │      │", "     └ 0  4 ┘"]
+        assert work_area(app) == ["     ⎡ 1  0 ⎤", "#1:  ⎢      ⎥", "     ⎣ 0  4 ⎦"]
 
 
 async def test_a_shape_is_offered_again_the_next_time_one_is_asked_for(app):

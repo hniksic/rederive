@@ -125,23 +125,27 @@ LIMIT = "lim"
 class Fence:
     """A pair of delimiters, in both a one-cell and a built-up spelling.
 
-    `left` and `right` are the top, middle and bottom cells of a rail.
+    `left` and `right` are the top, extension and bottom cells of a rail, and `point`,
+    if given, the left and right cells for the row of a rail's point, as a brace has.
     """
 
     short: tuple[str, str]
     left: tuple[str, str, str]
     right: tuple[str, str, str]
+    point: tuple[str, str] | None = None
 
 
-PARENS = Fence(("(", ")"), ("┌", "│", "└"), ("┐", "│", "┘"))
-BRACKETS = Fence(("[", "]"), ("┌", "│", "└"), ("┐", "│", "┘"))
-#: A set's braces, built up with a point in the middle to tell them from brackets.
-BRACES = Fence(("{", "}"), ("┌", "┤", "└"), ("┐", "├", "┘"))
+#: Built-up delimiters are assembled from the pieces Unicode has for them, U+239B to
+#: U+23AD. Unlike box drawing, which terminals draw themselves, these come from the
+#: font, so they join where the font's pieces fill the cell, as DejaVu Sans Mono's do.
+PARENS = Fence(("(", ")"), ("⎛", "⎜", "⎝"), ("⎞", "⎟", "⎠"))
+BRACKETS = Fence(("[", "]"), ("⎡", "⎢", "⎣"), ("⎤", "⎥", "⎦"))
+BRACES = Fence(("{", "}"), ("⎧", "⎪", "⎩"), ("⎫", "⎪", "⎭"), ("⎨", "⎬"))
 #: Absolute value: the same rail whatever the height.
 RAILS = Fence(("│", "│"), ("│", "│", "│"), ("│", "│", "│"))
 #: The integral sign, drawn as a rail. It uses box-drawing arcs rather than `⌠` and `⌡`,
 #: which terminals clip to the cell so the sign breaks where the pieces meet. Terminals
-#: join box-drawing characters seamlessly, as with the matrix rails.
+#: join box-drawing characters seamlessly, as with the absolute value's rails.
 INTEGRAL = ("╭", "│", "╯")
 
 _DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"

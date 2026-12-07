@@ -170,11 +170,30 @@ def row(
     return Box(width, above, below, node, "", tuple(parts), operands)
 
 
-def rail(cells: tuple[str, str, str], above: int, below: int, node: Node | None) -> Box:
-    """A one-column box: `cells` are its top, middle and bottom characters."""
+def rail(
+    cells: tuple[str, str, str],
+    above: int,
+    below: int,
+    node: Node | None,
+    point: str | None = None,
+) -> Box:
+    """A one-column box: `cells` are its top, middle and bottom characters.
+
+    `point`, if given, replaces the middle character on one row: the baseline, or the
+    middle row nearest it where the baseline is the top or bottom row. A rail two rows
+    tall has no middle row and so no point.
+    """
+    at = min(max(0, 1 - above), below - 1) if point is not None else None
     parts = []
     for dy in range(-above, below + 1):
-        cell = cells[0] if dy == -above else cells[2] if dy == below else cells[1]
+        if dy == -above:
+            cell = cells[0]
+        elif dy == below:
+            cell = cells[2]
+        elif dy == at:
+            cell = point
+        else:
+            cell = cells[1]
         parts.append(Placed(text(cell), 0, dy))
     return Box(1, above, below, node, "", tuple(parts))
 
@@ -190,7 +209,7 @@ def fenced(
     """`box` between a pair of delimiters, one column on each side and no extra rows.
 
     Up to `threshold` rows tall the delimiters are single characters on the baseline;
-    taller boxes get rails with corners at top and bottom. `pad` adds blank columns
+    taller boxes get rails built from the fence's pieces. `pad` adds blank columns
     inside the fence (used only by matrices).
 
     The enclosed box is the fence's operand, so parenthesizing for precedence doesn't
@@ -200,8 +219,9 @@ def fenced(
         left = text(fence.short[0])
         right = text(fence.short[1])
     else:
-        left = rail(fence.left, box.above, box.below, None)
-        right = rail(fence.right, box.above, box.below, None)
+        point = fence.point or (None, None)
+        left = rail(fence.left, box.above, box.below, None, point[0])
+        right = rail(fence.right, box.above, box.below, None, point[1])
     inner = pad + box.width + pad
     parts = (
         Placed(left, 0, 0),

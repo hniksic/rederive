@@ -177,7 +177,7 @@ def test_a_vector_is_its_elements_between_brackets(session):
 def test_a_matrix_is_a_vector_of_rows(session):
     entry = session.declare_matrix((("1", "2", "3"), ("4", "5", "6")))
     assert entry.text == "[[1, 2, 3], [4, 5, 6]]"
-    assert entry.layout.lines == ("┌ 1  2  3 ┐", "│         │", "└ 4  5  6 ┘")
+    assert entry.layout.lines == ("⎡ 1  2  3 ⎤", "⎢         ⎥", "⎣ 4  5  6 ⎦")
 
 
 # -- what the screens open on ------------------------------------------------

@@ -177,9 +177,9 @@ SCRIPTS = [
     (
         "(a/b)^(c/d)",
         """
-        ┌ a ┐c/d
-        │───│
-        └ b ┘
+        ⎛ a ⎞c/d
+        ⎜───⎟
+        ⎝ b ⎠
         """,
     ),
     (
@@ -229,9 +229,9 @@ SCRIPTS = [
     (
         "(a/b+1)^2",
         """
-        ┌ a     ┐2
-        │─── + 1│
-        └ b     ┘
+        ⎛ a     ⎞2
+        ⎜─── + 1⎟
+        ⎝ b     ⎠
         """,
     ),
     (
@@ -300,17 +300,17 @@ FENCES = [
     (
         "SIN((x+1)/(x-1))",
         """
-           ┌ x + 1 ┐
-        SIN│───────│
-           └ x - 1 ┘
+           ⎛ x + 1 ⎞
+        SIN⎜───────⎟
+           ⎝ x - 1 ⎠
         """,
     ),
     (
         "SQRT((x+1)/(x-1))",
         """
-         ┌ x + 1 ┐
-        √│───────│
-         └ x - 1 ┘
+         ⎛ x + 1 ⎞
+        √⎜───────⎟
+         ⎝ x - 1 ⎠
         """,
     ),
     (
@@ -336,37 +336,37 @@ VECTORS = [
     (
         "[[1,2],[3,4]]",
         """
-        ┌ 1  2 ┐
-        │      │
-        └ 3  4 ┘
+        ⎡ 1  2 ⎤
+        ⎢      ⎥
+        ⎣ 3  4 ⎦
         """,
     ),
     (
         "[[1,2,3],[4,5,6],[7,8,9]]",
         """
-        ┌ 1  2  3 ┐
-        │         │
-        │ 4  5  6 │
-        │         │
-        └ 7  8  9 ┘
+        ⎡ 1  2  3 ⎤
+        ⎢         ⎥
+        ⎢ 4  5  6 ⎥
+        ⎢         ⎥
+        ⎣ 7  8  9 ⎦
         """,
     ),
     (
         "[[a/b,2],[3,SQRT(x)]]",
         """
-        ┌  a      ┐
-        │ ───   2 │
-        │  b      │
-        │         │
-        └  3   √x ┘
+        ⎡  a      ⎤
+        ⎢ ───   2 ⎥
+        ⎢  b      ⎥
+        ⎢         ⎥
+        ⎣  3   √x ⎦
         """,
     ),
     (
         "[(a+b)/c, d]",
         """
-        ┌ a + b    ┐
-        │───────, d│
-        └   c      ┘
+        ⎡ a + b    ⎤
+        ⎢───────, d⎥
+        ⎣   c      ⎦
         """,
     ),
     (
@@ -419,9 +419,9 @@ CALCULUS = [
     (
         "DIF(x^3,x,2)",
         """
-        ┌d ┐2  3
-        │──│  x
-        └dx┘
+        ⎛d ⎞2  3
+        ⎜──⎟  x
+        ⎝dx⎠
         """,
     ),
     # `d/dx` binds less far right than other forms that end in a body: it fences a
@@ -462,9 +462,9 @@ CALCULUS = [
     (
         "DIF(x*y,x,3)",
         """
-        ┌d ┐3
-        │──│  (x·y)
-        └dx┘
+        ⎛d ⎞3
+        ⎜──⎟  (x·y)
+        ⎝dx⎠
         """,
     ),
     (
@@ -1143,25 +1143,25 @@ def test_the_outermost_division_degrades_first() -> None:
         continued_fraction(10),
         # The multi-row operand is fenced because it is a sum, not a fraction.
         """
-              ┌                             1                         ┐
-        1 + 1/│1 + ───────────────────────────────────────────────────│
-              │                               1                       │
-              │     1 + ───────────────────────────────────────────── │
-              │                                 1                     │
-              │          1 + ───────────────────────────────────────  │
-              │                                   1                   │
-              │               1 + ─────────────────────────────────   │
-              │                                     1                 │
-              │                    1 + ───────────────────────────    │
-              │                                       1               │
-              │                         1 + ─────────────────────     │
-              │                                         1             │
-              │                              1 + ───────────────      │
-              │                                           1           │
-              │                                   1 + ─────────       │
-              │                                             1         │
-              │                                        1 + ───        │
-              └                                             x         ┘
+              ⎛                             1                         ⎞
+        1 + 1/⎜1 + ───────────────────────────────────────────────────⎟
+              ⎜                               1                       ⎟
+              ⎜     1 + ───────────────────────────────────────────── ⎟
+              ⎜                                 1                     ⎟
+              ⎜          1 + ───────────────────────────────────────  ⎟
+              ⎜                                   1                   ⎟
+              ⎜               1 + ─────────────────────────────────   ⎟
+              ⎜                                     1                 ⎟
+              ⎜                    1 + ───────────────────────────    ⎟
+              ⎜                                       1               ⎟
+              ⎜                         1 + ─────────────────────     ⎟
+              ⎜                                         1             ⎟
+              ⎜                              1 + ───────────────      ⎟
+              ⎜                                           1           ⎟
+              ⎜                                   1 + ─────────       ⎟
+              ⎜                                             1         ⎟
+              ⎜                                        1 + ───        ⎟
+              ⎝                                             x         ⎠
         """,
         DisplayOptions(height=19),
     )
@@ -1171,25 +1171,25 @@ def test_two_levels_degrade_when_one_is_not_enough() -> None:
     check(
         continued_fraction(11),
         """
-              ┌      ┌                             1                         ┐┐
-        1 + 1/│1 + 1/│1 + ───────────────────────────────────────────────────││
-              │      │                               1                       ││
-              │      │     1 + ───────────────────────────────────────────── ││
-              │      │                                 1                     ││
-              │      │          1 + ───────────────────────────────────────  ││
-              │      │                                   1                   ││
-              │      │               1 + ─────────────────────────────────   ││
-              │      │                                     1                 ││
-              │      │                    1 + ───────────────────────────    ││
-              │      │                                       1               ││
-              │      │                         1 + ─────────────────────     ││
-              │      │                                         1             ││
-              │      │                              1 + ───────────────      ││
-              │      │                                           1           ││
-              │      │                                   1 + ─────────       ││
-              │      │                                             1         ││
-              │      │                                        1 + ───        ││
-              └      └                                             x         ┘┘
+              ⎛      ⎛                             1                         ⎞⎞
+        1 + 1/⎜1 + 1/⎜1 + ───────────────────────────────────────────────────⎟⎟
+              ⎜      ⎜                               1                       ⎟⎟
+              ⎜      ⎜     1 + ───────────────────────────────────────────── ⎟⎟
+              ⎜      ⎜                                 1                     ⎟⎟
+              ⎜      ⎜          1 + ───────────────────────────────────────  ⎟⎟
+              ⎜      ⎜                                   1                   ⎟⎟
+              ⎜      ⎜               1 + ─────────────────────────────────   ⎟⎟
+              ⎜      ⎜                                     1                 ⎟⎟
+              ⎜      ⎜                    1 + ───────────────────────────    ⎟⎟
+              ⎜      ⎜                                       1               ⎟⎟
+              ⎜      ⎜                         1 + ─────────────────────     ⎟⎟
+              ⎜      ⎜                                         1             ⎟⎟
+              ⎜      ⎜                              1 + ───────────────      ⎟⎟
+              ⎜      ⎜                                           1           ⎟⎟
+              ⎜      ⎜                                   1 + ─────────       ⎟⎟
+              ⎜      ⎜                                             1         ⎟⎟
+              ⎜      ⎜                                        1 + ───        ⎟⎟
+              ⎝      ⎝                                             x         ⎠⎠
         """,
         DisplayOptions(height=19),
     )
@@ -1243,33 +1243,33 @@ FORM_FENCES = [
     (
         "SUM(k,k,1,n)+1",
         """
-        ┌ n   ┐
-        │ Σ  k│ + 1
-        └k=1  ┘
+        ⎛ n   ⎞
+        ⎜ Σ  k⎟ + 1
+        ⎝k=1  ⎠
         """,
     ),
     (
         "PRODUCT(k,k,1,n)+1",
         """
-        ┌ n   ┐
-        │ Π  k│ + 1
-        └k=1  ┘
+        ⎛ n   ⎞
+        ⎜ Π  k⎟ + 1
+        ⎝k=1  ⎠
         """,
     ),
     (
         "SUM(k,k,1,n)*2",
         """
-        ┌ n   ┐
-        │ Σ  k│·2
-        └k=1  ┘
+        ⎛ n   ⎞
+        ⎜ Σ  k⎟·2
+        ⎝k=1  ⎠
         """,
     ),
     (
         "SUM(k,k,1,n)^2",
         """
-        ┌ n   ┐2
-        │ Σ  k│
-        └k=1  ┘
+        ⎛ n   ⎞2
+        ⎜ Σ  k⎟
+        ⎝k=1  ⎠
         """,
     ),
     (
@@ -1330,27 +1330,27 @@ FORM_FENCES = [
         # A comma terminates the body.
         "[SUM(k,k,1,n),2]",
         """
-        ┌ n      ┐
-        │ Σ  k, 2│
-        └k=1     ┘
+        ⎡ n      ⎤
+        ⎢ Σ  k, 2⎥
+        ⎣k=1     ⎦
         """,
     ),
     (
         # So does the call's closing parenthesis.
         "SIN(SUM(k,k,1,n))",
         """
-           ┌ n   ┐
-        SIN│ Σ  k│
-           └k=1  ┘
+           ⎛ n   ⎞
+        SIN⎜ Σ  k⎟
+           ⎝k=1  ⎠
         """,
     ),
     (
         # The radical binds as tightly as a power, so it fences the form.
         "SQRT(SUM(k,k,1,n))",
         """
-         ┌ n   ┐
-        √│ Σ  k│
-         └k=1  ┘
+         ⎛ n   ⎞
+        √⎜ Σ  k⎟
+         ⎝k=1  ⎠
         """,
     ),
     (
@@ -1403,9 +1403,9 @@ FORM_FENCES = [
     (
         "DIF(x,x)*2",
         """
-        ┌d   ┐
-        │── x│·2
-        └dx  ┘
+        ⎛d   ⎞
+        ⎜── x⎟·2
+        ⎝dx  ⎠
         """,
     ),
     (
@@ -1429,9 +1429,9 @@ FORM_FENCES = [
     (
         "DIF(x^3,x,2)+1",
         """
-        ┌d ┐2  3
-        │──│  x  + 1
-        └dx┘
+        ⎛d ⎞2  3
+        ⎜──⎟  x  + 1
+        ⎝dx⎠
         """,
     ),
 ]
@@ -1548,7 +1548,31 @@ def test_a_two_row_operand_takes_single_character_fences() -> None:
 def test_a_three_row_operand_takes_built_up_fences() -> None:
     inner = boxes.Box(3, 1, 1, None, "abc")
     fence = boxes.fenced(inner, glyphs.PARENS)
-    assert boxes.paint(_owned(fence)).lines == ("┌   ┐", "│abc│", "└   ┘")
+    assert boxes.paint(_owned(fence)).lines == ("⎛   ⎞", "⎜abc⎟", "⎝   ⎠")
+
+
+def test_a_built_up_brace_has_its_point_on_the_baseline() -> None:
+    check(
+        "{a/b, c}",
+        """
+        ⎧ a    ⎫
+        ⎨───, c⎬
+        ⎩ b    ⎭
+        """,
+    )
+
+
+def test_a_brace_with_its_baseline_on_top_has_its_point_just_below() -> None:
+    inner = boxes.Box(3, 0, 3, None, "abc")
+    fence = boxes.fenced(inner, glyphs.BRACES)
+    lines = ("⎧abc⎫", "⎨   ⎬", "⎪   ⎪", "⎩   ⎭")
+    assert boxes.paint(_owned(fence)).lines == lines
+
+
+def test_a_two_row_brace_has_no_point() -> None:
+    inner = boxes.Box(3, 1, 0, None, "abc")
+    fence = boxes.fenced(inner, glyphs.BRACES, threshold=1)
+    assert boxes.paint(_owned(fence)).lines == ("⎧   ⎫", "⎩abc⎭")
 
 
 def _owned(box: boxes.Box) -> boxes.Box:
@@ -1615,18 +1639,18 @@ def test_a_subscript_goes_on_its_own_row_below_a_tall_base() -> None:
     check(
         "[[a,b,c],[1,2,3]]` SUB 3",
         """
-        ┌ a  b  c ┐
-        │         │`
-        └ 1  2  3 ┘
+        ⎡ a  b  c ⎤
+        ⎢         ⎥`
+        ⎣ 1  2  3 ⎦
                     3
         """,
     )
     check(
         "(a/b) SUB (c/d) + 1",
         """
-        ┌ a ┐
-        │───│    + 1
-        └ b ┘
+        ⎛ a ⎞
+        ⎜───⎟    + 1
+        ⎝ b ⎠
              c/d
         """,
     )
@@ -1636,9 +1660,9 @@ def test_merged_subscripts_share_the_row_below_a_tall_base() -> None:
     check(
         "x + [[a,b],[c,d]] SUB 1 SUB 2 + y",
         """
-            ┌ a  b ┐
-        x + │      │    + y
-            └ c  d ┘
+            ⎡ a  b ⎤
+        x + ⎢      ⎥    + y
+            ⎣ c  d ⎦
                     1,2
         """,
     )
@@ -1648,9 +1672,9 @@ def test_an_exponent_follows_the_subscript_of_a_tall_base() -> None:
     check(
         "([[a,b],[c,d]] SUB 1)^2 + 1",
         """
-        ┌ a  b ┐ 2
-        │      │   + 1
-        └ c  d ┘
+        ⎡ a  b ⎤ 2
+        ⎢      ⎥   + 1
+        ⎣ c  d ⎦
                 1
         """,
     )
@@ -1660,17 +1684,17 @@ def test_a_call_on_one_built_up_matrix_drops_its_parentheses() -> None:
     check(
         "x*DET([[2,3],[a,b]])*y",
         """
-              ┌ 2  3 ┐
-        x·DET │      │·y
-              └ a  b ┘
+              ⎡ 2  3 ⎤
+        x·DET ⎢      ⎥·y
+              ⎣ a  b ⎦
         """,
     )
     check(
         "DET([a/b,c])",
         """
-            ┌ a    ┐
-        DET │───, c│
-            └ b    ┘
+            ⎡ a    ⎤
+        DET ⎢───, c⎥
+            ⎣ b    ⎦
         """,
     )
 
@@ -1679,8 +1703,8 @@ def test_a_call_keeps_parentheses_that_would_be_one_cell_tall() -> None:
     check(
         "DIV([1,2*y,3*z^2])",
         """
-            ┌           2┐
-        DIV(└1, 2·y, 3·z ┘)
+            ⎡           2⎤
+        DIV(⎣1, 2·y, 3·z ⎦)
         """,
     )
     assert rendered("DET([[a,b]])") == ["DET([ a  b ])"]
@@ -1691,17 +1715,17 @@ def test_a_call_keeps_its_parentheses_around_anything_but_a_lone_matrix() -> Non
     check(
         "DET([[a,b],[c,d]]+1)",
         """
-           ┌┌ a  b ┐    ┐
-        DET││      │ + 1│
-           └└ c  d ┘    ┘
+           ⎛⎡ a  b ⎤    ⎞
+        DET⎜⎢      ⎥ + 1⎟
+           ⎝⎣ c  d ⎦    ⎠
         """,
     )
     check(
         "CHARPOLY([[a,b],[c,d]],x)",
         """
-                ┌┌ a  b ┐   ┐
-        CHARPOLY││      │, x│
-                └└ c  d ┘   ┘
+                ⎛⎡ a  b ⎤   ⎞
+        CHARPOLY⎜⎢      ⎥, x⎟
+                ⎝⎣ c  d ⎦   ⎠
         """,
     )
 
@@ -1710,9 +1734,9 @@ def test_a_subscripted_call_without_parentheses_is_fenced_whole() -> None:
     check(
         "LN([[a,b],[c,d]]) SUB 1",
         """
-        ┌   ┌ a  b ┐┐
-        │LN │      ││
-        └   └ c  d ┘┘
+        ⎛   ⎡ a  b ⎤⎞
+        ⎜LN ⎢      ⎥⎟
+        ⎝   ⎣ c  d ⎦⎠
                      1
         """,
     )
@@ -1722,11 +1746,11 @@ def test_a_matrix_cell_centers_its_middle_column_on_the_columns() -> None:
     check(
         "[[12345,1],[12,123],[1234,1]]",
         """
-        ┌ 12345   1  ┐
-        │            │
-        │  12    123 │
-        │            │
-        └ 1234    1  ┘
+        ⎡ 12345   1  ⎤
+        ⎢            ⎥
+        ⎢  12    123 ⎥
+        ⎢            ⎥
+        ⎣ 1234    1  ⎦
         """,
     )
 
