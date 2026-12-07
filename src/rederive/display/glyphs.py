@@ -120,6 +120,12 @@ LOWERED = "↓"
 DERIVATIVE = "d"
 LIMIT = "lim"
 
+#: How a form is named where it is written as a call on one row, as in a program's
+#: lines, where Derive writes `∑(k^2, k, 1, n)` and `∂(y, x)`. The n-ary sum and
+#: product are not the Greek capitals the built-up forms use, since `Σ(…)` would read
+#: as a call of a function named Sigma.
+LINEAR_FORMS: dict[str, str] = {"SUM": "∑", "PRODUCT": "∏", "INT": "∫", "DIF": "∂"}
+
 
 @dataclass(frozen=True)
 class Fence:

@@ -60,27 +60,36 @@ _DEFAULTS = DisplayOptions()
 def render(node: Node, options: DisplayOptions = _DEFAULTS) -> Layout:
     """Typeset `node`. The width is unlimited; the pane clips it.
 
-    A program is drawn as an indented block (see `Engine.block`).
+    A function defined by a program is drawn as an indented block (see
+    `Engine.program`).
     """
-    engine = Engine(options)
-    block = engine.block(node, options.height, whole=True)
-    return paint(block if block is not None else engine.box(node, 0, options.height))
+    if _defines_program(node):
+        return paint(Engine(options, linear=True).program(node))
+    return paint(Engine(options).box(node, 0, options.height))
 
 
 class Engine:
     """Layout state for one render.
 
     Passed to the functions in `forms.py`, so they don't need to import this module.
+
+    A `linear` engine writes everything on one row, as Derive writes the lines of a
+    program: at the level where scripts go flat, which also makes fractions linear,
+    with a matrix as `[1, 2; 3, 4]`, a string in quotes, and every special form but
+    `√` written as the call it is, such as `ABS(x)` and `∑(k, k, 1, n)`.
     """
 
-    def __init__(self, options: DisplayOptions) -> None:
+    def __init__(self, options: DisplayOptions, linear: bool = False) -> None:
         self.options = options
+        self.linear = linear
         self._free: dict[tuple[int, int], Box] = {}
 
     # -- what the forms use -------------------------------------------------
 
     def box(self, node: Node, level: int, budget: int | None) -> Box:
         """`node` as a box, degraded only as far as `budget` forces."""
+        if self.linear:
+            level = max(level, LINEAR_SCRIPTS)
         free = self.free(node, level)
         if budget is None or free.height <= budget:
             return free
@@ -88,6 +97,8 @@ class Engine:
 
     def free(self, node: Node, level: int) -> Box:
         """`node` laid out with no height limit, memoized."""
+        if self.linear:
+            level = max(level, LINEAR_SCRIPTS)
         key = (id(node), level)
         box = self._free.get(key)
         if box is None:
@@ -155,71 +166,60 @@ class Engine:
 
     # -- program blocks -----------------------------------------------------
 
-    def block(self, node: Node, budget: int | None, whole: bool = False) -> Box | None:
+    def program(self, node: Node) -> Box:
+        """A definition whose body is a program, as Derive draws one: the head on a
+        line of its own and the body indented under it as a block.
+
+        Only a definition's body is drawn this way, and the statements of a block; a
+        `PROG`, `LOOP` or `IF` anywhere else, the top level included, is drawn as the
+        call it is. The engine is a `linear` one, so every line is one row.
+        """
+        head = self._head(node, None)
+        body = self.block(node.children[1])
+        assert body is not None, "only a definition of a program is drawn as one"
+        lines = [(0, row([head, text(" :=")])), (2, body)]
+        return _stacked(lines, node, (head, body))
+
+    def block(self, node: Node) -> Box | None:
         """`node` drawn as an indented block of lines, or None if it isn't one.
 
-        As in Derive, a program is drawn one statement to a line: `PROG` as a line
-        `Prog` with its statements indented under it, `LOOP` likewise as `Loop`, and an
-        `IF` as a line `If test` with its clauses indented under the test (`IF(test,
-        exit)` stays on its line, `If test exit`). A definition whose body is a block,
-        and a `whole` expression assigning one, have the head on a line of its own and
-        the block indented under it. A `PROG`, `LOOP` or `IF` anywhere else is drawn as
-        the call it is.
+        One statement to a line: `PROG` as a line `Prog` with its statements indented
+        under it, `LOOP` likewise as `Loop`, and an `IF` as a line `If test` with its
+        clauses indented under the test (`IF(test, exit)` stays on its line, `If test
+        exit`).
         """
-        if node.kind is Kind.FUNDEF and len(node.children) == 2:
-            body = self.block(node.children[1], budget)
-            if body is None:
-                return None
-            head = self._head(node, budget)
-            lines = [(0, row([head, text(" :=")])), (2, body)]
-            return _stacked(lines, node, (head, body))
-        if whole and node.kind is Kind.ASSIGN and len(node.children) == 2:
-            value = self.block(node.children[1], budget)
-            if value is None:
-                return None
-            target = self.box(node.children[0], 0, budget)
-            operator = text(f" {node.value}")
-            return _stacked(
-                [(0, row([target, operator])), (2, value)], node, (target, value)
-            )
-        if node.kind is not Kind.CALL:
+        keyword = _block_keyword(node)
+        if keyword is None:
             return None
-        name, *arguments = node.children
-        keyword = _BLOCKS.get(str(name.value))
-        if keyword is None or not arguments:
-            return None
+        arguments = node.children[1:]
         if keyword == "If":
-            return self._if_block(node, arguments, budget)
-        statements = [self.statement(argument, budget) for argument in arguments]
+            return self._if_block(node, arguments)
+        statements = [self.statement(argument) for argument in arguments]
         lines = [(0, text(keyword)), *((2, line) for line in statements)]
         return _stacked(lines, node, tuple(statements))
 
-    def statement(self, node: Node, budget: int | None) -> Box:
+    def statement(self, node: Node) -> Box:
         """`node` as a line of a block: a block itself, `RETURN u`, or as drawn
         anywhere."""
-        block = self.block(node, budget)
+        block = self.block(node)
         if block is not None:
             return block
         if node.kind is Kind.CALL and len(node.children) == 2:
             name, operand = node.children
             if name.value == "RETURN":
-                inner = self.box(operand, 0, budget)
+                inner = self.box(operand, 0, None)
                 return row([text("RETURN "), inner], node, (inner,))
-        return self.box(node, 0, budget)
+        return self.box(node, 0, None)
 
-    def _if_block(
-        self, node: Node, arguments: list[Node], budget: int | None
-    ) -> Box | None:
+    def _if_block(self, node: Node, arguments: tuple[Node, ...]) -> Box:
         test_node, *clauses = arguments
-        if not clauses or len(clauses) > 3:
-            return None
-        test = self.box(test_node, 0, budget)
+        test = self.box(test_node, 0, None)
         if len(clauses) == 1 and clauses[0].kind is Kind.NAME and (
             clauses[0].value == EXIT
         ):
-            leave = self.box(clauses[0], 0, budget)
+            leave = self.box(clauses[0], 0, None)
             return row([text("If "), test, text(" "), leave], node, (test, leave))
-        lines = [self.statement(clause, budget) for clause in clauses]
+        lines = [self.statement(clause) for clause in clauses]
         header = row([text("If "), test])
         return _stacked(
             [(0, header), *((3, line) for line in lines)], node, (test, *lines)
@@ -248,8 +248,10 @@ class Engine:
             case Kind.NAME:
                 return text(glyphs.name(str(node.value)), node)
             case Kind.STRING:
-                # Without quotes, as Derive shows a string; `Layout.strings` tells it
-                # from a name.
+                # Without quotes, as Derive shows a string, except on a program's
+                # lines; `Layout.strings` tells it from a name.
+                if self.linear:
+                    return text(f'"{node.value}"', node)
                 return text(str(node.value), node)
             case Kind.UNKNOWN:
                 return text("?", node)
@@ -425,7 +427,8 @@ class Engine:
         base, exponent = node.children
         under = self.operand(base, level, budget, forms.POSTFIX, forms.POW)
         if level >= LINEAR_SCRIPTS:
-            script = self.operand(exponent, level, budget, forms.NEG)
+            # A negative exponent is fenced, `ê^(-x)`, as Derive writes it.
+            script = self.operand(exponent, level, budget, forms.POW)
             return row([under, text("^"), script], node, (under, script))
         # A raised exponent never needs fences.
         script = self.box(exponent, level + 1, budget)
@@ -538,7 +541,7 @@ class Engine:
         """
         form = forms.special(node)
         name, arguments = forms.application(node)
-        if form is not None:
+        if form is not None and (not self.linear or name.value == "SQRT"):
             return form(self, owner, arguments, level, budget)
         # Arguments never need fences inside the call's parentheses. The name has no
         # node, so it is never selectable.
@@ -546,7 +549,11 @@ class Engine:
         if self._bare_call(node, level, budget):
             return row([text(f"{name.value} "), joined], owner, (joined,))
         listed = fenced(joined, glyphs.PARENS)
-        return row([text(str(name.value)), listed], owner, (listed,))
+        if form is not None:
+            shown = glyphs.LINEAR_FORMS.get(str(name.value), str(name.value))
+        else:
+            shown = str(name.value)
+        return row([text(shown), listed], owner, (listed,))
 
     def _bare_call(self, node: Node, level: int, budget: int | None) -> bool:
         """Whether `node` is a call drawn without parentheses, as `DET [...]`.
@@ -589,6 +596,19 @@ class Engine:
     def _vector(self, node: Node, level: int, budget: int | None) -> Box:
         if forms.is_matrix(node) and self.built_up(node, level, budget):
             return self._matrix(node, level, budget)
+        if self.linear and forms.is_matrix(node):
+            # Rows separated by semicolons, as Derive writes a matrix on one row.
+            lines = [
+                self._joined(line.children, level, budget, line) for line in node.children
+            ]
+            parts = []
+            for index, line in enumerate(lines):
+                if index:
+                    parts.append(text("; "))
+                parts.append(line)
+            return fenced(
+                row(parts, None, tuple(lines)), glyphs.BRACKETS, threshold=1, node=node
+            )
         # A single row needs no bracket padding, but the brackets are built up as soon as
         # an element is taller than one row.
         return fenced(
@@ -691,6 +711,26 @@ class Engine:
 
 #: The program constructs drawn as blocks, by name, with the keyword that heads them.
 _BLOCKS = {"PROG": "Prog", "LOOP": "Loop", "IF": "If"}
+
+
+def _block_keyword(node: Node) -> str | None:
+    """The keyword heading `node` drawn as a block, or None if it can't be one: a
+    `PROG` or `LOOP` with statements, or an `IF` with one to three clauses."""
+    if node.kind is not Kind.CALL or len(node.children) < 2:
+        return None
+    keyword = _BLOCKS.get(str(node.children[0].value))
+    if keyword == "If" and not 3 <= len(node.children) <= 5:
+        return None
+    return keyword
+
+
+def _defines_program(node: Node) -> bool:
+    """Whether `node` defines a function whose body is a program."""
+    return (
+        node.kind is Kind.FUNDEF
+        and len(node.children) == 2
+        and _block_keyword(node.children[1]) is not None
+    )
 
 
 def _stacked(

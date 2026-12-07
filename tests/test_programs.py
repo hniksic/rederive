@@ -1557,18 +1557,66 @@ def test_a_construct_that_is_an_operand_or_a_value_is_drawn_as_a_call():
         "pq(c) :=",
         "  Prog",
         "    sig := IF(c, x, y)",
-        "    text",
+        '    "text"',
         "    sig",
     ]
     assert shown("1 + IF(x > 0, 2, 3)") == ["1 + IF(x > 0, 2, 3)"]
 
 
-def test_a_top_level_assignment_of_a_program_is_a_block():
-    assert shown("tick := PROG(k := k + 1, k)") == [
-        "tick :=",
+def test_only_a_definition_draws_its_program_as_a_block():
+    """Derive 6 draws a program as a block only as the body of a definition: at the
+    top level, and as the value of an assignment, it is the call it is."""
+    assert shown("tick := PROG(k := k + 1, k)") == ["tick := PROG(k := k + 1, k)"]
+    assert shown("y := IF(x < 0, 1, 2)") == ["y := IF(x < 0, 1, 2)"]
+    assert shown("LOOP(IF(x > 5, exit), x := x + 1)") == [
+        "LOOP(IF(x > 5, exit), x := x + 1)"
+    ]
+    assert shown("F(x) := 1 + PROG(x, x)") == ["F(x) := 1 + PROG(x, x)"]
+    assert shown("IF(a = 1, n + 1, (1 - a^(n + 1))/(1 - a))") == [
+        "  ⎛                    n + 1 ⎞",
+        "  ⎜               1 - a      ⎟",
+        "IF⎜a = 1, n + 1, ────────────⎟",
+        "  ⎝                  1 - a   ⎠",
+    ]
+
+
+def test_the_lines_of_a_block_are_written_on_one_row():
+    """As Derive 6 writes them, with a form that has no one-row drawing written as a
+    call named by its symbol."""
+    assert shown("F(x) := IF(x^2 < 1, -x/2, SQRT(x))") == [
+        "F(x) :=",
+        "  If x^2 < 1",
+        "     - x/2",
+        "     √x",
+    ]
+    assert shown(
+        "F(x) := PROG(y := IF(x < 0, 1, 2), LOOP(IF(y > 5, exit), "
+        "y := y + SUM(k^2, k, 1, x)), DIF(y, x) + INT(x, x, 0, 1) + LIM(1/x, x, inf))"
+    ) == [
+        "F(x) :=",
         "  Prog",
-        "    k := k + 1",
-        "    k",
+        "    y := IF(x < 0, 1, 2)",
+        "    Loop",
+        "      If y > 5 exit",
+        "      y := y + ∑(k^2, k, 1, x)",
+        "    ∂(y, x) + ∫(x, x, 0, 1) + LIM(1/x, x, ∞)",
+    ]
+    assert shown(
+        'F(x) := PROG(ABS(x/2), x SUB (n + 1), [[1, 2], [3, 4]], {1/2, x}, SIN(x)^2, '
+        '#e^(-x), 30 deg, "text", RETURN [a/b, c], PRODUCT(k, k, 1, x))'
+    ) == [
+        "F(x) :=",
+        "  Prog",
+        "    ABS(x/2)",
+        "    x↓(n + 1)",
+        "    [1, 2; 3, 4]",
+        "    {1/2, x}",
+        "    SIN(x)^2",
+        "    ê^(-x)",
+        "    30°",
+        '    "text"',
+        "    RETURN [a/b, c]",
+        "    ∏(k, k, 1, x)",
     ]
 
 
