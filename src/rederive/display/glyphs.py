@@ -143,7 +143,8 @@ class Fence:
 
 #: Built-up delimiters are assembled from the pieces Unicode has for them, U+239B to
 #: U+23AD. Unlike box drawing, which terminals draw themselves, these come from the
-#: font, so they join where the font's pieces fill the cell, as DejaVu Sans Mono's do.
+#: font, so how cleanly they join depends on the font and the terminal: a faint seam can
+#: show where two pieces meet. The web build draws them itself (`tools/build_web.py`).
 PARENS = Fence(("(", ")"), ("⎛", "⎜", "⎝"), ("⎞", "⎟", "⎠"))
 BRACKETS = Fence(("[", "]"), ("⎡", "⎢", "⎣"), ("⎤", "⎥", "⎦"))
 BRACES = Fence(("{", "}"), ("⎧", "⎪", "⎩"), ("⎫", "⎪", "⎭"), ("⎨", "⎬"))
