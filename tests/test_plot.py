@@ -761,6 +761,16 @@ async def test_a_program_that_clears_a_global_plots_over_its_argument():
         assert found == values, text
 
 
+async def test_a_binding_function_of_one_argument_binds_nothing():
+    # `SUM(v)` adds the elements of `v`; the `VECTOR` inside it binds `k`.
+    session = Session()
+    entry = session.author("SUM(VECTOR(x^k, k, 1, n))")
+    assert await session.variables(f"#{entry.number}") == ("x", "n")
+    form = await session.plot_form(f"#{entry.number}")
+    assert form.pointwise
+    assert form.variables == ("x", "n")
+
+
 async def test_an_iteration_over_a_conditional_is_listed_and_plotted_at_once():
     # Written out, the conditional of each pass nests the last one's, doubling with
     # every pass; listing the variables and finding the plot's form take no time.

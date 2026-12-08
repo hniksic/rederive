@@ -102,19 +102,14 @@ def _free(value: sp.Basic) -> set[sp.Basic]:
     """The free symbols of `value`, where the variable of a summation, generated vector
     or other binding call that stands is bound in its body, as sympy's own `Sum` binds
     its index: `PRODUCT(1 - 1/v_ SUB 1, v_, FACTORS(n))` holds only `n`."""
-    standing = [
-        found
-        for found in value.atoms(AppliedUndef)
-        if found.func.__name__ in _BINDING and len(found.args) >= 2
-    ]
-    if not standing:
+    if not any(_binds(found) for found in value.atoms(AppliedUndef)):
         return value.free_symbols
     return _unbound(value)
 
 
 def _unbound(value: sp.Basic) -> set[sp.Basic]:
     """`_free`, by a walk."""
-    if isinstance(value, AppliedUndef) and value.func.__name__ in _BINDING:
+    if _binds(value):
         body, index, *rest = value.args
         bound = {getattr(symbol, "name", None) for symbol in _indexes(index)}
         inside = {
@@ -128,6 +123,16 @@ def _unbound(value: sp.Basic) -> set[sp.Basic]:
     if not value.atoms(AppliedUndef):
         return set(value.free_symbols)
     return set().union(*(_unbound(argument) for argument in value.args))
+
+
+def _binds(value: sp.Basic) -> bool:
+    """Whether `value` is a binding call that stands, with a body and a variable: called
+    with one argument, `SUM(v)` adds the elements of `v` and binds nothing."""
+    return (
+        isinstance(value, AppliedUndef)
+        and value.func.__name__ in _BINDING
+        and len(value.args) >= 2
+    )
 
 
 def _indexes(index: sp.Basic) -> tuple[sp.Basic, ...]:
