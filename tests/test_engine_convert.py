@@ -205,11 +205,15 @@ def test_a_subscript_on_a_vector_with_no_index_yet_keeps_the_access():
 
 def test_a_transpose_of_a_matrix_is_a_matrix_and_of_a_scalar_is_the_scalar():
     # 8.5 p.205: the transpose of a scalar is the scalar, and anything not declared
-    # nonscalar is a scalar. A vector without a transpose keeps the head, and the
-    # complement of a logical value such as an equation is its negation.
+    # nonscalar is a scalar, though a variable's transpose stands, as in Derive 6.10, and
+    # so stands in a scalar expression's transpose. A vector without a transpose keeps
+    # the head, and the complement of a logical value such as an equation is its
+    # negation.
     assert convert("[[1, 2], [3, 4]]`") == Vector(Vector(1, 3), Vector(2, 4))
-    assert convert("a`") == sp.Symbol("a", real=True)
+    assert convert("a`") == Transposed(sp.Symbol("a", real=True))
     assert convert("a``") == sp.Symbol("a", real=True)
+    assert convert("(2*a)`") == 2 * Transposed(sp.Symbol("a", real=True))
+    assert convert("3`") == 3
     assert convert("[1, [2, 3]]`") == Transposed(Vector(1, Vector(2, 3)))
     assert convert("(x = 1)`") == sp.Ne(sp.Symbol("x", real=True), 1)
 

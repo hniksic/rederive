@@ -471,9 +471,85 @@ class Subscript(sp.Function):
 
 
 class Transposed(sp.Function):
-    """``u` `` where `u` is not a matrix."""
+    """``u` `` where `u` is not a matrix.
+
+    That includes a variable not declared nonscalar, whose transpose stands (see
+    `_postop`). Such a variable is a scalar, so its transpose has its value: it has the
+    variable's assumptions, and its derivative by the variable is 1.
+    """
 
     nargs = 1
+
+    @classmethod
+    def eval(cls, operand: sp.Basic) -> sp.Basic | None:
+        """A number substituted for the operand, which is its own transpose (`_postop`).
+        A vector substituted for it is transposed by `settled`."""
+        if isinstance(operand, sp.Expr) and operand.is_number and _scalar(operand):
+            return operand
+        return None
+
+    def _variable_fact(self, fact: str) -> bool | None:
+        operand = self.args[0]
+        return getattr(operand, f"is_{fact}") if _transposed_variable(self) else None
+
+    def _eval_is_extended_real(self) -> bool | None:
+        return self._variable_fact("extended_real")
+
+    def _eval_is_finite(self) -> bool | None:
+        return self._variable_fact("finite")
+
+    def _eval_is_integer(self) -> bool | None:
+        return self._variable_fact("integer")
+
+    def _eval_is_rational(self) -> bool | None:
+        return self._variable_fact("rational")
+
+    def _eval_is_extended_positive(self) -> bool | None:
+        return self._variable_fact("extended_positive")
+
+    def _eval_is_extended_negative(self) -> bool | None:
+        return self._variable_fact("extended_negative")
+
+    def _eval_is_zero(self) -> bool | None:
+        return self._variable_fact("zero")
+
+    def fdiff(self, argindex: int = 1) -> sp.Expr:
+        if _transposed_variable(self):
+            return sp.S.One
+        return super().fdiff(argindex)
+
+
+def _transposed_variable(value: sp.Basic) -> bool:
+    """Whether `value` is the transpose of a variable that is a scalar, ``y` ``."""
+    return isinstance(value, Transposed) and _scalar_variable(value.args[0])
+
+
+def _with_variables_transposed(value: sp.Basic) -> sp.Basic:
+    """``value` `` of a scalar `value` (see `_scalar`): `value` with each variable that
+    is a scalar replaced by its transpose, and each transposed variable by the variable.
+
+    Derive 6.10 gives ``(2*y)` `` as ``2*y` ``; the same replacement is made throughout
+    the expression, inside the arguments of functions too, so ``SIN(y)` `` is
+    ``SIN(y`)`` and ``(y` + y)` `` is ``y + y` ``."""
+    swapped: dict[sp.Basic, sp.Basic] = {
+        part: part.args[0]
+        for part in value.atoms(Transposed)
+        if _transposed_variable(part)
+    }
+    for symbol in value.free_symbols:
+        if _scalar_variable(symbol):
+            swapped.setdefault(symbol, Transposed(symbol))
+    # A transposed variable is replaced as a whole, before its variable is reached.
+    return value.xreplace(swapped)
+
+
+def _scalar_variable(value: sp.Basic) -> bool:
+    """Whether `value` is a variable not declared nonscalar."""
+    return (
+        isinstance(value, sp.Symbol)
+        and not isinstance(value, StringLiteral)
+        and bool(value.is_commutative)
+    )
 
 
 class Power(sp.Function):
@@ -1863,10 +1939,18 @@ class Converter:
     def _postop(self, node: Node) -> sp.Basic:
         """`u!`, `u%` and ``u` ``.
 
-        Per section 8.5, the transpose of a scalar is the scalar, so ``x` `` is `x`
-        unless `x` is declared nonscalar. A vector is transposed as `transposed` says;
-        one without a transpose keeps the operator, as does anything else that isn't a
-        scalar, such as an inert head or a relation.
+        Per section 8.5, the transpose of a scalar is the scalar, and anything not
+        declared nonscalar is a scalar. A variable's transpose stands, though, as in
+        Derive 6.10, where ``y` `` simplifies to ``y` `` and ``SUBST(y` + y, y`, v)`` is
+        `y + v`: a package may use ``y` `` as a name of its own, as ODE1Simple.mth does
+        for the derivative of `y`. The transpose of that transpose is the variable, and
+        the transpose of a scalar expression is the expression with its variables
+        transposed and its transposed variables not (`_with_variables_transposed`), as
+        Derive 6.10 gives ``(2*y)` `` as ``2*y` ``. So VectorMatrix.dmo's vector algebra
+        step ``a . (b + c) - (b` . a`)` `` is `a*c`. A vector is transposed as
+        `transposed` says; one without a transpose keeps the operator, as does anything
+        else that isn't certainly a scalar, such as an inert head or a relation, unless
+        sympy finds it its own transpose.
         """
         operand = self.convert(node.children[0])
         match str(node.value):
@@ -1906,6 +1990,16 @@ class Converter:
             return sp.Transpose(operand).doit()
         if self.may_be_vector(operand):
             return Transposed(operand)
+        if _scalar(operand):
+            return _with_variables_transposed(operand)
+        if isinstance(operand, sp.Basic):
+            # What sympy finds a scalar is its own transpose, written with its
+            # variables untransposed.
+            operand = operand.xreplace({
+                part: part.args[0]
+                for part in operand.atoms(Transposed)
+                if _transposed_variable(part)
+            })
         collapsed = _transposed_scalar(operand)
         return Transposed(operand) if collapsed is None else collapsed
 
@@ -2826,9 +2920,10 @@ def _scalar(value: sp.Basic) -> bool:
     """Whether `value` is certainly a scalar.
 
     It must be built of numbers and variables that aren't nonscalar (a variable under
-    `default :epsilon Nonscalar` is noncommutative) by arithmetic and sympy's
-    functions. A user function, an inert head such as `VECTOR(u, i, 1, n)` or an
-    unevaluated operator such as `Dot` might stand for a vector, so it doesn't count.
+    `default :epsilon Nonscalar` is noncommutative), and their transposes, by arithmetic
+    and sympy's functions. A user function, an inert head such as `VECTOR(u, i, 1, n)`
+    or an unevaluated operator such as `Dot` might stand for a vector, so it doesn't
+    count.
     """
     if not isinstance(value, sp.Expr) or not value.is_commutative:
         return False
@@ -2836,6 +2931,8 @@ def _scalar(value: sp.Basic) -> bool:
         if isinstance(part, StringLiteral):
             return False
         if isinstance(part, sp.Symbol | sp.Add | sp.Mul | sp.Pow):
+            continue
+        if _transposed_variable(part):
             continue
         if part.is_Atom and part.is_number:
             continue
@@ -3078,6 +3175,9 @@ def settled(value: sp.Basic) -> sp.Basic:
         return multiplied(args)
     if isinstance(value, sp.Pow):
         return power(*args)
+    if isinstance(value, Transposed) and isinstance(args[0], Vector):
+        flipped = transposed(args[0])
+        return Transposed(args[0]) if flipped is None else flipped
     if args == list(value.args):
         return value
     try:

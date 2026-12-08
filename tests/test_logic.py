@@ -1320,11 +1320,12 @@ def test_the_complement_of_a_union_or_intersection_of_sets_is_taken_inside():
 
 
 def test_an_undeclared_variable_in_a_set_operation_is_a_set():
-    """There its transpose is its complement, while alone it is a scalar's, itself."""
+    """There its transpose is its complement, while alone it is a scalar's, which
+    stands, as in Derive 6.10."""
     assert simp("[(a UNION b)` = a` INTERSECTION b`]") == "[true]"
     assert simp("[(a INTERSECTION b)` = a` UNION b`]") == "[true]"
     assert simp("(a UNION b)`") == "a` INTERSECTION b`"
-    assert simp("a`") == "a"
+    assert simp("a`") == "a`"
 
 
 def test_products_of_variables_declared_vectors_do_not_commute():

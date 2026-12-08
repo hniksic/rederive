@@ -1054,12 +1054,30 @@ def test_the_algebra_of_a_declared_nonscalar(text, expected):
     assert simp(text, NONSCALAR) == expected
 
 
-def test_a_scalars_transpose_collapses_at_the_first_backquote():
-    # 8.5: the transpose of a scalar is the scalar, and anything not declared nonscalar
-    # is a scalar.
-    assert simp("x`") == "x"
+def test_a_variables_transpose_stands_and_a_scalar_expressions_collapses():
+    # A variable's transpose stands, as Derive 6.10 gives x` for x` and y + v for
+    # SUBST(y` + y, y`, v). It is still a scalar, so it multiplies as one.
+    assert simp("x`") == "x`"
+    assert simp("SUBST(y` + y, y`, v)") == "y + v"
+    assert simp("y` . [1, 2]") == "[y`, 2*y`]"
+    assert simp("DIF(y`^2, y)") == "2*y`"
+    # A number substituted for the variable is its own transpose, and a vector is
+    # transposed.
+    assert simp("SUBST(y`, y, 2)") == "2"
+    assert simp("SUBST(y`, y, [[1, 2]])") == "[[1], [2]]"
+    # A transposed variable's transpose is the variable, and a scalar expression's
+    # transpose is the expression with its variables transposed, as Derive 6.10 gives
+    # 2*y` for (2*y)` and 3 for 3`. The rest apply the same replacement throughout.
     assert simp("x``") == "x"
-    assert simp("(x + y)`") == "x + y"
+    assert simp("(2*y)`") == "2*y`"
+    assert simp("3`") == "3"
+    assert simp("(x + y)`") == "x` + y`"
+    assert simp("(y` + y)`") == "y` + y"
+    assert simp("(x^2)`") == "x`^2"
+    assert simp("SIN(y)`") == "SIN(y`)"
+    assert simp("(2*x`)`") == "2*x"
+    assert simp("(2*y)``") == "2*y"
+    assert simp("DIF((2*y)`, y)") == "2"
     # A nonscalar's transpose stays, and two cancel.
     assert simp("a`", NONSCALAR) == "a`"
     assert simp("a``", NONSCALAR) == "a"

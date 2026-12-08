@@ -21,7 +21,7 @@ from test_simplify_corpus import GROUPS
 
 from rederive.engine.computing import Context, from_sympy, simplify
 from rederive.engine.context import Notation
-from rederive.engine.to_sympy import PlusMinus, StringLiteral, Vector
+from rederive.engine.to_sympy import PlusMinus, StringLiteral, Transposed, Vector
 from rederive.model.expr import Kind, Node
 from rederive.syntax import (
     DeriveSyntaxError,
@@ -152,6 +152,7 @@ VALUES = [
     sp.Mul(2, 3, 3, evaluate=False),
     sp.RootSum(sp.Poly(x**5 + x + 1), sp.Lambda(x, x**2)),
     sp.CRootOf(x**5 + x + 1, 0),
+    2 * Transposed(x) ** 2 * sp.sin(Transposed(y)) + Transposed(y),
 ]
 
 

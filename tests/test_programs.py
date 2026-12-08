@@ -1529,8 +1529,9 @@ async def test_a_definition_treats_a_variable_as_what_may_be_a_vector():
         ("G([[1, 2]])", "[[1], [2]]"),
         ("H(m) := APPEND([[1, 2], m])", "H(m) := APPEND([[1, 2], m])"),
         ("[H([3]), H(3)]", "[[1, 2, 3], [1, 2, 3]]"),
-        # Outside a definition a variable is a scalar.
-        ("[x`, APPEND([[1, 2], x])]", "[x, [1, 2, x]]"),
+        # Outside a definition a variable is a scalar, whose transpose stands, as in
+        # Derive 6.10.
+        ("[x`, APPEND([[1, 2], x])]", "[x`, [1, 2, x]]"),
     )
 
 
@@ -1542,7 +1543,7 @@ async def test_a_definition_calling_append_columns_on_a_parameter_keeps_its_test
             "F(m) := APPEND_COLUMNS([1, 2; 3, 4], m)",
             "F(m) := IF(EVERY(VECTOR?(a_), a_, [[[1, 2], [3, 4]], m]), "
             "IF(SOME(MATRIX?(a_), a_, [[[1, 2], [3, 4]], m]), "
-            "APPEND([IF(MATRIX?([[1, 2], [3, 4]]), [[1, 2], [3, 4]]`, "
+            "APPEND([IF(MATRIX?([[1, 2], [3, 4]]), [[1, 3], [2, 4]], "
             "[[[1, 2], [3, 4]]]), IF(MATRIX?(m), m`, [m])])`, "
             "APPEND([[[1, 2], [3, 4]], m])), ?)",
         ),

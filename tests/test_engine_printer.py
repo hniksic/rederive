@@ -423,8 +423,9 @@ INERT = [
     sp.Eq(SubsetOf(x, y), sp.Symbol("w", real=True), evaluate=False),
     sp.Equivalent(x, y),
     # Sympy transposes whatever it can (a scalar's transpose is the scalar), so the
-    # inert head only remains around a vector without a transpose.
+    # inert head only remains around a vector without a transpose, or a variable.
     Transposed(Vector(1, Vector(2, 3))),
+    Transposed(x),
     Dot(Vector(1, 2), Vector(1, 2, 3)),
     Vector(Vector(1, 2), Vector(3)),
     Logical(sp.Symbol("AND"), sp.Integer(3), sp.Symbol("p", real=True)),
