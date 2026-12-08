@@ -82,18 +82,23 @@ The same can be typed: `x :epsilon Real (0, inf)` declares x positive.
 | Transfer Merge | read a worksheet in after the expressions already there |
 | Transfer Save | write the worksheet to a file, in the format you choose |
 | Transfer Clear | start over, throwing away the expressions, the definitions, or both |
-| Transfer Demo | run one of Derive's demonstrations, or one of your own |
+| Transfer Demo | run one of Derive's demonstrations or its users', or one of your own |
 | Quit | leave the program, after asking for confirmation |
 
 Load, Merge and Load Utility read files written for Derive (.mth), and Derive for Windows
 worksheets (.dfw) without their plots. The functions of Derive's own utility files need no
 loading: they are [already defined](help:functions/utility-library).
 
-Transfer Demo lists Derive's demonstrations and downloads each from the Internet Archive
-when first run. A file of the same name in the working directory is used instead. Each
-runs in a worksheet of its own, opened over yours as Window Open opens one, and from the
-default settings, so that one demonstration can't change the next. Ctrl-F2 flips back to
-your worksheet, and the demonstration's definitions stay in its own. An empty worksheet
-is used as it is. Transfer Demo Other runs a file you name in the worksheet you are in,
-with the settings as they are, and also steps through a Derive for Windows worksheet
-(.dfw), putting Rederive's own answer where the worksheet shows Derive's.
+Transfer Demo lists the demonstrations in four groups, each a menu of its own: Derive's
+own, its plot galleries, and the scripts and the worksheets Derive's users contributed.
+The message line says what the highlighted one is. Each is downloaded from the Internet
+Archive when first run; a file of the same name in the working directory is used
+instead. Each runs in a worksheet of its own, opened over yours as Window Open opens
+one, and from the default settings, so that one demonstration can't change the next.
+Ctrl-F2 flips back to your worksheet, and the demonstration's definitions stay in its
+own. An empty worksheet is used as it is.
+
+Transfer Demo Other runs a file you name in the worksheet you are in, with the settings
+as they are. Besides a script, it steps through a Derive for Windows worksheet (.dfw),
+putting Rederive's own answer where the worksheet shows Derive's, as it does for the
+worksheets of Derive's users.

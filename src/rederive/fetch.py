@@ -23,6 +23,8 @@ import zipfile
 import zlib
 from collections.abc import Callable
 from io import BytesIO
+from typing import Any
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from rederive.model.demos import DEMOS, IMAGE, INSTALLER, Demo, Piece
@@ -96,11 +98,26 @@ def _cut(piece: Piece) -> bytes:
     """
     last = piece.start + piece.length - 1
     request = Request(INSTALLER, headers={"Range": f"bytes={piece.start}-{last}"})
-    with urlopen(request, timeout=TIMEOUT) as answer:
+    with _opened(request) as answer:
         if answer.status != PARTIAL:
             raise OSError(NOT_A_PART)
         raw: bytes = answer.read(piece.length + 1)
     return _inflated(raw, piece)
+
+
+def _opened(request: Request | str) -> Any:
+    """`urlopen(request)`, with a refusal said in words fit for the message line.
+
+    urllib's own are `HTTP Error 503: Service Unavailable` and `<urlopen error [Errno
+    -2] Name or service not known>`; a page says what the server said in the same
+    words as these.
+    """
+    try:
+        return urlopen(request, timeout=TIMEOUT)
+    except HTTPError as refused:
+        raise OSError(f"the server said {refused.code}") from None
+    except URLError as unreached:
+        raise OSError(f"the server could not be reached ({unreached.reason})") from None
 
 
 def _inflated(raw: bytes, piece: Piece) -> bytes:
@@ -155,7 +172,7 @@ def _got(url: str, largest: int) -> bytes:
     Reads at most one byte past `largest`, so an oversized response is rejected
     without downloading it in full.
     """
-    with urlopen(url, timeout=TIMEOUT) as answer:
+    with _opened(url) as answer:
         raw: bytes = answer.read(largest + 1)
     if not raw or len(raw) > largest or raw.startswith(HTML):
         raise OSError(NOT_A_FILE)

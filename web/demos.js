@@ -1,9 +1,10 @@
 // The original's own demonstrations, fetched from where they survive.
 //
 // Derive shipped a tour of itself - six scripts of a comment and an expression,
-// and in its DOS versions three galleries of expressions worth drawing - and
-// those files are still what the program is best shown off with. They are not
-// Rederive's to ship, so they are downloaded when one is asked for.
+// in its DOS versions three galleries of expressions worth drawing, and in
+// Derive 6 scripts and worksheets its users wrote - and those files are still
+// what the program is best shown off with. They are not Rederive's to ship, so
+// they are downloaded when one is asked for.
 //
 // The list, the titles and every address come from `rederive.model.demos` and
 // arrive with `attend`, because a desktop wanting the same menu wants the same
@@ -17,17 +18,18 @@
 // comes back over the seam for it. A tab has one road out and it is the
 // browser's, whichever side of the seam the choice was made on.
 //
-// **The scripts are Derive 6's.** They are in its installer, a Wise package the
-// archive cannot open, but each is a deflate stream at a known place in it,
-// followed by its CRC. A page cannot ask for just those bytes: the address
-// that serves a range sends no CORS headers, and the one that does sends the
-// whole 7.5 MB whatever is asked. So the whole installer is fetched, which
-// takes a few seconds, and every file the menu needs from it is taken out of
-// it, which is why none of them is downloaded twice. A file a script loads is
-// stored beside it, where the script's LOAD finds it.
+// **The scripts and worksheets are Derive 6's.** They are in its installer, a
+// Wise package the archive cannot open, but each is a deflate stream at a known
+// place in it, followed by its CRC. A page cannot ask for just those bytes: the
+// address that serves a range sends no CORS headers, and the one that does
+// sends the whole 7.5 MB whatever is asked. So the whole installer is fetched,
+// which takes a few seconds, and every file the menu needs from it is taken out
+// of it, which is why none of them is downloaded twice. A file a script loads
+// is stored beside it, where the script's LOAD finds it.
 //
 // **The galleries are only on the DOS diskettes, which also stand in for the
-// installer when it cannot be had, for the scripts that are on them.**
+// installer when it cannot be had, for Derive's own six scripts.** What its
+// users contributed has no other road.
 // Ordinarily a DOS file is one of a few kilobytes, which the archive's
 // extractor takes out of one of two archived copies. Both are asked at once,
 // but Derive 4's answer is the one used and 3.14's only stands in when it
@@ -113,6 +115,8 @@ export function attend(given) {
   fill(menu, given.demos);
 }
 
+// One column: each group under its heading, in the order Python lists them.
+// The stylesheet lets the menu scroll where the page is too short for it.
 function fill(where, demos) {
   let group = '';
   for (const demo of demos) {
@@ -123,17 +127,21 @@ function fill(where, demos) {
       heading.textContent = group;
       where.appendChild(heading);
     }
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'menu-item';
-    item.textContent = demo.title;
-    item.title = `${demo.file}, from the original Derive`;
-    item.addEventListener('click', () => {
-      dropped.show(false);
-      chose(demo);
-    });
-    where.appendChild(item);
+    where.appendChild(entry(demo));
   }
+}
+
+function entry(demo) {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.className = 'menu-item';
+  item.textContent = demo.title;
+  item.title = demo.note;
+  item.addEventListener('click', () => {
+    dropped.show(false);
+    chose(demo);
+  });
+  return item;
 }
 
 // The menu is open, so a download is likely: open the connection it would need

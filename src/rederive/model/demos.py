@@ -1,31 +1,35 @@
-"""Catalog of the original's demonstrations and where to download them.
+"""Catalog of the demonstrations Transfer Demo offers and where to download them.
 
 Derive shipped six demo scripts (alternating comments and expressions), and its DOS
-versions also three galleries of expressions to plot. They are still the best way to
-show off the program, but they aren't ours to ship, so this module only lists them:
-file name, menu title and menu word, kind, and where to download them.
+versions also three galleries of expressions to plot. Derive 6 shipped files its users
+contributed too: scripts, each with a utility file it loads, and worksheets. They are
+still the best way to show off the program, but they aren't ours to ship, so this
+module only lists them: file name, menu title and menu word, group, what a step does,
+and where to download them. Both front ends read it: the keyboard menus
+(`rederive.ui.menu`) and the page's menu (`rederive.web.demos`).
 
 Fetching lives elsewhere, since the browser (`web/demos.js`) and the desktop
 (`rederive.fetch`) download differently. Both share this list.
 
-A script step is authored and simplified; a gallery step is authored and plotted.
-Scripts happen to be `.dmo` files and galleries `.MTH`.
+A script step is authored and simplified, or approximated; a gallery step is authored
+and plotted; a worksheet is stepped through as `rederive.model.demonstration` describes.
+Scripts are `.dmo` files, galleries `.MTH` and worksheets `.dfw`.
 
-The scripts are Derive 6.1's, named as that version names them, and come from its
-installer (`INSTALLER`). The installer is a Wise package, which the Internet Archive
-can't open, but Wise stores each file as a raw deflate stream followed by its CRC-32,
-at a fixed place in the file. A file is therefore fetched as the byte range its `Piece`
-gives, and checked against the CRC. A file a demonstration loads, its `Companion`, is
-fetched with it the same way and kept beside it, where the demonstration's `LOAD`
-finds it.
+The scripts and worksheets are Derive 6.1's, named as that version names them, and come
+from its installer (`INSTALLER`). The installer is a Wise package, which the Internet
+Archive can't open, but Wise stores each file as a raw deflate stream followed by its
+CRC-32, at a fixed place in the file. A file is therefore fetched as the byte range its
+`Piece` gives, and checked against the CRC. A file a demonstration loads, its
+`Companion`, is fetched with it the same way and kept beside it, where the
+demonstration's `LOAD` finds it. A worksheet has none: its definitions are in it.
 
-The galleries are only on the DOS diskettes, and the DOS copies of the scripts stand in
-when the installer can't be had. `SOURCES` are Internet Archive URLs that extract one
-file from an archived image: a rar of Derive 4 and a zip of the Derive 3.14 diskette.
-Both contain all the DOS demos, so they can be queried in parallel. Derive 4's answer
-is preferred: its scripts are nearly Derive 6's (three are the same file, the others
-differ in a few names such as `VAR` for `VARIANCE`), while 3.14's are older. The
-galleries are the same on both.
+The galleries are only on the DOS diskettes, and the DOS copies of Derive's own six
+scripts stand in when the installer can't be had; the contributed files have none.
+`SOURCES` are Internet Archive URLs that extract one file from an archived image: a rar
+of Derive 4 and a zip of the Derive 3.14 diskette. Both contain all the DOS demos, so
+they can be queried in parallel. Derive 4's answer is preferred: its scripts are nearly
+Derive 6's (three are the same file, the others differ in a few names such as `VAR` for
+`VARIANCE`), while 3.14's are older. The galleries are the same on both.
 
 `IMAGE` is the whole 3.14 diskette as a single download, a fallback for when the
 archive's extractor (which both `SOURCES` depend on) is down. It is about 300 KB rather
@@ -37,18 +41,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from rederive.model.demonstration import Action
+
 __all__ = [
+    "CONTRIBUTED",
     "DEMOS",
-    "GALLERIES",
+    "DERIVE",
+    "GROUPS",
     "IMAGE",
     "INSTALLER",
     "INSTALLER_WHOLE",
-    "SCRIPTS",
+    "PLOTS",
     "SOURCES",
+    "WORKSHEETS",
     "Companion",
     "Demo",
+    "Group",
     "Piece",
     "companion_named",
+    "grouped",
     "named",
 ]
 
@@ -82,9 +93,50 @@ SOURCES = (
 #: has consistently answered 503.
 IMAGE = "https://archive.org/download/derive314cas/DERIVE_3.14.zip"
 
-#: Menu headings for the two kinds of demonstration.
-SCRIPTS = "Demonstrations"
-GALLERIES = "Plot galleries"
+
+@dataclass(frozen=True)
+class Group:
+    """Demonstrations listed together: a submenu of Transfer Demo, and a heading of the
+    page's menu."""
+
+    #: The word on Transfer Demo that opens its submenu. Its capital letter is the key
+    #: that selects it.
+    word: str
+    #: Its heading on the page's menu.
+    heading: str
+    #: What it holds, for the message line while its word is highlighted.
+    about: str
+    #: What each of its demonstrations is, after the demonstration's title on the
+    #: message line and its file name on the page.
+    each: str
+
+
+#: The groups, in menu order.
+DERIVE = Group(
+    "Derive",
+    "Demonstrations",
+    "Derive's own demonstrations",
+    "one of Derive's own demonstrations",
+)
+PLOTS = Group(
+    "Plots",
+    "Plot galleries",
+    "Derive's own galleries of plots",
+    "one of Derive's own plot galleries",
+)
+CONTRIBUTED = Group(
+    "Contributed",
+    "From Derive's users",
+    "Demonstrations contributed by Derive's users",
+    "a demonstration from Derive's users",
+)
+WORKSHEETS = Group(
+    "Worksheets",
+    "Worksheets",
+    "Worksheets contributed by Derive's users",
+    "a worksheet from Derive's users",
+)
+GROUPS = (DERIVE, PLOTS, CONTRIBUTED, WORKSHEETS)
 
 
 @dataclass(frozen=True)
@@ -120,20 +172,34 @@ class Demo:
     #: One-word title for the keyboard menu. Its capital letter is the key that selects
     #: it, as in the program's other menus.
     word: str
+    #: The group it is listed in.
+    group: Group
+    #: Where it lies in Derive 6.1's installer, or None if it isn't there.
+    piece: Piece | None = None
     #: Its name on the DOS diskettes, for downloading it from them, or None if it isn't
     #: there.
     dos: str | None = None
-    #: Where it lies in Derive 6.1's installer, or None if it isn't there.
-    piece: Piece | None = None
-    #: Whether its steps are drawn rather than simplified.
-    plotting: bool = False
+    #: What a step does with an expression it computes: Simplify, Plot for a gallery,
+    #: or Approximate for a worksheet that leaves that to its reader (see
+    #: `rederive.model.demonstration`).
+    action: Action = Action.SIMPLIFY
     #: The files it loads, fetched with it.
     companions: tuple[Companion, ...] = ()
 
     @property
-    def group(self) -> str:
-        """The menu heading it appears under."""
-        return GALLERIES if self.plotting else SCRIPTS
+    def plotting(self) -> bool:
+        """Whether its steps are drawn rather than computed."""
+        return self.action is Action.PLOT
+
+    @property
+    def approximate(self) -> bool:
+        """Whether its steps are approximated rather than simplified."""
+        return self.action is Action.APPROXIMATE
+
+    @property
+    def about(self) -> str:
+        """What it is, for the message line while its word is highlighted."""
+        return f"{self.title}, {self.group.each}"
 
     @property
     def urls(self) -> tuple[str, ...]:
@@ -148,57 +214,155 @@ class Demo:
         return tuple(source.format(file=self.dos) for source in SOURCES)
 
 
-#: The catalog in menu order: the six scripts in the original's order, then the three
-#: galleries.
+def _derive(file: str, title: str, word: str, dos: str, piece: Piece) -> Demo:
+    """One of Derive's own six scripts, with its DOS copy."""
+    return Demo(file, title, word, DERIVE, piece, dos)
+
+
+def _gallery(file: str, title: str, word: str) -> Demo:
+    """One of the DOS galleries, named as on the diskette."""
+    return Demo(file, title, word, PLOTS, dos=file, action=Action.PLOT)
+
+
+def _contributed(
+    file: str, title: str, word: str, piece: Piece, *companions: Companion
+) -> Demo:
+    """A script contributed by one of Derive's users, with the files it loads."""
+    return Demo(file, title, word, CONTRIBUTED, piece, companions=companions)
+
+
+def _worksheet(
+    file: str, title: str, word: str, piece: Piece, action: Action = Action.SIMPLIFY
+) -> Demo:
+    """A worksheet contributed by one of Derive's users."""
+    return Demo(file, title, word, WORKSHEETS, piece, action=action)
+
+
+#: The utility file both tensor demonstrations load.
+_TENSORS = Companion("TensorAlgebra.mth", Piece(5551265, 4021, 0x9D4A9C8F))
+
+#: The catalog in menu order: Derive's six scripts in the original's order, the three
+#: galleries, then the files Derive's users contributed, the two tensor scripts first
+#: and the subjects of the scripts before the worksheets.
 DEMOS: tuple[Demo, ...] = (
-    Demo(
+    _derive(
         "Arithmetic.dmo",
         "Arithmetic",
         "Arithmetic",
         "ARITH.DMO",
         Piece(5214130, 489, 0x0397A0D7),
     ),
-    Demo(
+    _derive(
         "Algebra.dmo",
         "Algebra",
         "alGebra",
         "ALGEBRA.DMO",
         Piece(5213652, 474, 0x5A44CF13),
     ),
-    Demo(
+    _derive(
         "Trigonometry.dmo",
         "Trigonometry",
         "Trigonometry",
         "TRIG.DMO",
         Piece(5238180, 754, 0x736B0727),
     ),
-    Demo(
+    _derive(
         "ElementaryFunctions.dmo",
         "Elementary functions",
         "Functions",
         "FUNCTION.DMO",
         Piece(5218758, 1135, 0x6A4DC5F9),
     ),
-    Demo(
+    _derive(
         "Calculus.dmo",
         "Calculus",
         "Calculus",
         "CALCULUS.DMO",
         Piece(5215793, 752, 0x0D391010),
     ),
-    Demo(
+    _derive(
         "VectorMatrix.dmo",
         "Vectors and matrices",
         "Matrices",
         "MATRIX.DMO",
         Piece(5238938, 950, 0x2FE9F5CE),
     ),
-    Demo("PLOT2D.MTH", "2D plots", "2D-plots", "PLOT2D.MTH", plotting=True),
-    Demo(
-        "PLOTPARA.MTH", "Parametric plots", "Parametric", "PLOTPARA.MTH", plotting=True
+    _gallery("PLOT2D.MTH", "2D plots", "2D-plots"),
+    _gallery("PLOTPARA.MTH", "Parametric plots", "Parametric"),
+    _gallery("PLOT3D.MTH", "3D plots", "3D-plots"),
+    _contributed(
+        "TensorAlgebra1.dmo",
+        "Tensor algebra",
+        "Tensors",
+        Piece(5555290, 1975, 0x5BA2CFD4),
+        _TENSORS,
     ),
-    Demo("PLOT3D.MTH", "3D plots", "3D-plots", "PLOT3D.MTH", plotting=True),
+    _contributed(
+        "TensorAlgebra2.dmo",
+        "The Schwarzschild metric",
+        "Metric",
+        Piece(5557269, 1224, 0x8EDC4E76),
+        _TENSORS,
+    ),
+    _contributed(
+        "SimplexMethod.dmo",
+        "The simplex method",
+        "Simplex",
+        Piece(5511249, 1104, 0x7C99CA08),
+        Companion("SimplexMethod.mth", Piece(5512357, 1450, 0x0CAEE5CB)),
+    ),
+    _contributed(
+        "Substitution.dmo",
+        "Solving equations by substitution",
+        "sUbstitution",
+        Piece(5306853, 1017, 0x948E6271),
+        Companion("Substitution.mth", Piece(5309204, 988, 0xE5AD3F74)),
+    ),
+    _contributed(
+        "MultiValuedLogic.dmo",
+        "Multi-valued logic",
+        "Logic",
+        Piece(5265904, 669, 0x631E19DC),
+        Companion("MultiValuedLogic.mth", Piece(5268341, 868, 0xF056C639)),
+    ),
+    _contributed(
+        "EulerMaclaurinSummation.dmo",
+        "Euler-Maclaurin summation",
+        "Euler",
+        Piece(5520312, 921, 0x06A5E599),
+        Companion("EulerMaclaurinSummation.mth", Piece(5521772, 334, 0x47AF74EB)),
+    ),
+    _worksheet(
+        "MultipleIntegration.dfw",
+        "Multiple integrals",
+        "Integrals",
+        Piece(5320918, 7841, 0x679BC58C),
+    ),
+    _worksheet(
+        "ErrorCorrectingCodes.dfw",
+        "Error-correcting codes",
+        "Codes",
+        Piece(5255638, 10262, 0xD00DAE0F),
+    ),
+    _worksheet(
+        "SolvePlus.dfw",
+        "Minimization and Newton's method",
+        "Minimization",
+        Piece(5302325, 4524, 0xDEF8999F),
+        Action.APPROXIMATE,
+    ),
+    _worksheet(
+        "ProbabilityDistributions.dfw",
+        "F, t and chi-square distributions",
+        "Distributions",
+        Piece(5473761, 5755, 0xF91E1426),
+    ),
 )
+
+
+def grouped(group: Group) -> tuple[Demo, ...]:
+    """The demonstrations in `group`, in menu order."""
+    return tuple(demo for demo in DEMOS if demo.group == group)
 
 
 def named(file: str) -> Demo | None:

@@ -23,7 +23,8 @@ For an integral, author `#e^(-x^2)`, press C for Calculus and I for Integrate, a
 the limits `0` and `inf`. The integral is added as written, and Simplify gives
 `SQRT(pi)/2`.
 
-Transfer Demo runs Derive's demonstrations of arithmetic, algebra, calculus and plotting.
+Transfer Demo runs Derive's demonstrations of arithmetic, algebra, calculus and plotting,
+and those its users contributed.
 
 ## Menus and the highlight
 

@@ -143,15 +143,16 @@ class Demos:
 def _offered() -> list[dict[str, Any]]:
     """Return the catalogue as plain dictionaries for the page's menu.
 
-    Each entry includes where it and the files it loads are in the installer, and its
-    DOS name and URLs, since Python decides where files come from but only the page can
-    fetch them.
+    Each entry carries its group's heading. Each also includes where it and the files it
+    loads are in the installer, and its DOS name and URLs, since Python decides where
+    files come from but only the page can fetch them.
     """
     return [
         {
             "file": demo.file,
             "title": demo.title,
-            "group": demo.group,
+            "group": demo.group.heading,
+            "note": f"{demo.file}, {demo.group.each}",
             "piece": None if demo.piece is None else asdict(demo.piece),
             "dos": demo.dos,
             "urls": list(demo.urls),

@@ -2015,31 +2015,120 @@ async def settled(pilot, condition, patience=2.0):
 
 
 async def test_the_demonstrations_are_offered_as_a_menu_of_their_own(app):
-    """Nine demonstrations plus the original's `Other` command."""
+    """Four groups of demonstrations, each a menu, plus the original's `Other`."""
     async with app.run_test() as pilot:
         await pilot.press("t", "d")
-        assert band(app) == [
-            " TRANSFER DEMO: Arithmetic alGebra Trigonometry Functions Calculus Matrices",
-            "                2D-plots Parametric 3D-plots Other",
-        ]
-        assert highlighted(app) == "Arithmetic"
-        # Each word has its own mnemonic; the galleries use a digit.
-        words = menus.TRANSFER_DEMO.words
-        assert len({mnemonic(word) for word in words}) == len(words)
+        assert band(app) == [" TRANSFER DEMO: Derive Plots Contributed Worksheets Other"]
+        assert highlighted(app) == "Derive"
+        assert message(app) == "Derive's own demonstrations"
+
+
+#: Each group's menu, on eighty columns.
+GROUP_MENUS = {
+    "d": [
+        " TRANSFER DEMO DERIVE: Arithmetic alGebra Trigonometry Functions Calculus",
+        "                       Matrices",
+    ],
+    "p": [" TRANSFER DEMO PLOTS: 2D-plots Parametric 3D-plots"],
+    "c": [
+        " TRANSFER DEMO CONTRIBUTED: Tensors Metric Simplex sUbstitution Logic Euler"
+    ],
+    "w": [" TRANSFER DEMO WORKSHEETS: Integrals Codes Minimization Distributions"],
+}
+
+
+@pytest.mark.parametrize("key", GROUP_MENUS)
+async def test_each_group_of_demonstrations_is_a_menu_of_its_own(app, key):
+    """At most two lines on eighty columns, a word with its own mnemonic for each."""
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", key)
+        assert band(app) == GROUP_MENUS[key]
+    for menu in (menus.TRANSFER_DEMO, *menus.DEMO_MENUS.values()):
+        assert len({mnemonic(word) for word in menu.words}) == len(menu.words)
+
+
+async def test_the_message_line_says_what_the_highlighted_demonstration_is(app):
+    """A word like `Metric` says little; the title and where it is from say more."""
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "c")
+        assert highlighted(app) == "Tensors"
+        assert message(app) == "Tensor algebra, a demonstration from Derive's users"
+        await pilot.press("tab")
+        assert message(app) == (
+            "The Schwarzschild metric, a demonstration from Derive's users"
+        )
+        await pilot.press("space", "space")
+        assert highlighted(app) == "sUbstitution"
+        assert message(app) == (
+            "Solving equations by substitution, a demonstration from Derive's users"
+        )
+        await pilot.press("backspace", "shift+tab", "shift+tab")
+        assert message(app) == "Tensor algebra, a demonstration from Derive's users"
+        # Esc goes back to the groups, and says what the highlighted group holds.
+        await pilot.press("escape")
+        assert band(app)[0].startswith(" TRANSFER DEMO: ")
+        assert message(app) == "Derive's own demonstrations"
+        await pilot.press("shift+tab")
+        assert highlighted(app) == "Other"
+        assert message(app) == "A demonstration or worksheet file of your own"
+        await pilot.press("escape")
+        assert band(app)[0].startswith(" TRANSFER: ")
+        assert message(app) == "Enter option"
+
+
+async def test_a_contributed_demonstration_loads_the_file_that_came_with_it(
+    app, downloaded
+):
+    """The file is held for the run, not written, but its `LOAD` finds it all the same."""
+    downloaded.brought["TensorAlgebra1.dmo"] = (
+        b'; load the package\r\nIF(LOAD("TensorAlgebra.mth"), true, false)\r\n'
+        b"; use it\r\nSQUARED(3)\r\n\x1a"
+    )
+    downloaded.also["TensorAlgebra.mth"] = b"SQUARED(u) := u^2\r\n\x1a"
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "c", "t")
+        assert await settled(pilot, lambda: band(app) == [" load the package"])
+        await pilot.press("space")
+        assert await settled(pilot, lambda: band(app) == [" use it"])
+        assert await settled(pilot, lambda: entries(app)[-1:] == ["9"])
+        assert entries(app)[1] == "true"
+        assert downloaded.asked == ["TensorAlgebra1.dmo"]
+        assert list(Path().iterdir()) == []
+
+
+async def test_a_downloaded_worksheet_is_held_as_it_came(app, downloaded):
+    """Binary, and approximated where the catalogue says it leaves that to its reader;
+    a second viewing needs no download."""
+    sheet = Sheet()
+    sheet.text(rtf("Approximate the following."))
+    sheet.expression("1/3")
+    downloaded.brought["SolvePlus.dfw"] = sheet.bytes()
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "w", "m")
+        assert await settled(
+            pilot, lambda: entries(app)[-1:] == ["0.3333333333"], patience=10.0
+        )
+        assert entries(app) == ["Approximate the following.", "1/3", "0.3333333333"]
+        await pilot.press("space", "t", "d", "w", "m")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert entries(app)[-1:] == ["0.3333333333"]
+        assert downloaded.asked == ["SolvePlus.dfw"]
+        assert list(Path().iterdir()) == []
 
 
 async def test_a_demonstration_that_is_not_here_is_downloaded_and_remembered(
     app, downloaded
 ):
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         assert entries(app) == ["2 + 3", "5"]
         assert downloaded.asked == ["Arithmetic.dmo"]
         # Nothing is written: the user asked for a demonstration, not a file.
         assert not Path("Arithmetic.dmo").exists()
         # It is kept for the rest of the run, so a second viewing needs no download.
-        await pilot.press("space", "t", "d", "a")
+        await pilot.press("space", "t", "d", "d", "a")
         assert band(app) == [" adds two numbers"]
         assert downloaded.asked == ["Arithmetic.dmo"]
 
@@ -2047,7 +2136,7 @@ async def test_a_demonstration_that_is_not_here_is_downloaded_and_remembered(
 async def test_a_demonstration_that_is_here_is_not_downloaded_again(app, downloaded):
     Path("Arithmetic.dmo").write_text("; already here\n1 + 1\n")
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert band(app) == [" already here"]
         assert downloaded.asked == []
 
@@ -2056,10 +2145,10 @@ async def test_the_files_the_download_brought_with_it_are_kept_too(app, download
     """The other files a download brought are kept, so they aren't downloaded again."""
     downloaded.also["Trigonometry.dmo"] = b"; the sine\r\nSIN(0)\r\n\x1a"
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         # The extra file runs without a download and isn't written to disk either.
-        await pilot.press("space", "t", "d", "t")
+        await pilot.press("space", "t", "d", "d", "t")
         assert band(app) == [" the sine"]
         assert downloaded.asked == ["Arithmetic.dmo"]
         assert not Path("Trigonometry.dmo").exists()
@@ -2070,13 +2159,13 @@ async def test_a_demonstration_that_will_not_come_says_so_and_leaves_the_menu(
 ):
     downloaded.brought["Arithmetic.dmo"] = OSError("the server said 503")
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: "503" in message(app))
         assert message(app) == (
             "Arithmetic.dmo could not be downloaded: the server said 503"
         )
         # The menu stays up for another choice.
-        assert band(app)[0].startswith(" TRANSFER DEMO:")
+        assert band(app)[0].startswith(" TRANSFER DEMO DERIVE:")
 
 
 async def test_a_second_demonstration_waits_for_the_one_on_its_way(app, monkeypatch):
@@ -2088,9 +2177,9 @@ async def test_a_second_demonstration_waits_for_the_one_on_its_way(app, monkeypa
 
     monkeypatch.setattr(fetch, "fetched", fetched)
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert message(app) == "Fetching Arithmetic.dmo from the Internet Archive..."
-        await pilot.press("t", "d", "g")
+        await pilot.press("t", "d", "d", "g")
         assert message(app) == (
             "Arithmetic.dmo is still on its way; the next one can be asked for after"
         )
@@ -2111,7 +2200,7 @@ async def test_watching_a_demonstration_writes_nothing_anywhere(
         DesktopStorage, "write", lambda *_: (_ for _ in ()).throw(OSError("read-only"))
     )
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         assert entries(app) == ["2 + 3", "5"]
         assert list(Path().iterdir()) == []
@@ -2133,7 +2222,7 @@ async def test_the_environments_own_download_is_what_a_demonstration_comes_by(
 
     app.fetcher = brought
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         assert asked == ["Arithmetic.dmo"]
         assert downloaded.asked == []
@@ -2146,7 +2235,7 @@ async def test_a_gallery_is_refused_before_anything_is_downloaded(
     """A gallery needs a plot window, which isn't available here."""
     monkeypatch.setattr("rederive.ui.app.available", lambda: False)
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "3")
+        await pilot.press("t", "d", "p", "3")
         assert message(app) == "Plot: needs a graphical display"
         assert downloaded.asked == []
 
@@ -2162,7 +2251,7 @@ async def test_a_demonstration_runs_in_a_worksheet_of_its_own(app, downloaded):
     async with app.run_test() as pilot:
         await pilot.press("a", *"z", "enter")
         mine = app.session
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         assert entries(app) == ["2 + 3", "5"]
         assert app.session is not mine
@@ -2176,7 +2265,7 @@ async def test_a_pristine_worksheet_is_the_demonstrations_own(app, downloaded):
     """An empty worksheet with nothing defined has nothing to keep apart."""
     async with app.run_test() as pilot:
         opening = app.session
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         assert app.session is opening
         assert not app.windows.active.stacked
@@ -2187,7 +2276,7 @@ async def test_a_worksheet_with_only_a_definition_is_not_pristine(app, downloade
         app.session.author("f(t) := t^2")
         app.session.clear_expressions()
         assert "f" in app.session.functions
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         assert app.windows.active.stacked
 
@@ -2196,10 +2285,10 @@ async def test_what_one_demonstration_defines_does_not_reach_the_next(app, downl
     downloaded.brought["Arithmetic.dmo"] = b"; a vector\r\nx := [1, 2]\r\n\x1a"
     downloaded.brought["Algebra.dmo"] = b"; a variable\r\nx + 1\r\n\x1a"
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" a vector"])
         first = app.session
-        await pilot.press("space", "t", "d", "g")
+        await pilot.press("space", "t", "d", "d", "g")
         assert await settled(pilot, lambda: band(app) == [" a variable"])
         await pilot.app.workers.wait_for_complete()
         await pilot.pause()
@@ -2216,7 +2305,7 @@ async def test_a_demonstration_starts_from_the_default_settings(app, downloaded)
     put back when it ends, since its names need the modes it set."""
     async with app.run_test() as pilot:
         app.settings.apply({"InputMode": "Word", "PlotGrid": 32})
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         assert entries(app) == ["2 + 3", "5"]
         assert app.settings["InputMode"] == "Character"
@@ -2247,12 +2336,12 @@ async def test_a_paused_demonstration_resumes_in_its_own_worksheet(app, download
     async with app.run_test() as pilot:
         await pilot.press("a", *"z", "enter")
         mine = app.session
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" one"])
         shown = app.session
         await pilot.press("escape", "ctrl+f2")
         assert app.session is mine
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert band(app) == [" two"]
         assert app.session is shown
         assert entries(app) == ["1 + 1", "2", "2 + 2", "4"]
@@ -2267,12 +2356,12 @@ async def test_a_paused_demonstration_whose_worksheet_closed_starts_afresh(
     )
     async with app.run_test() as pilot:
         await pilot.press("a", *"z", "enter")
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" one"])
         await pilot.press("escape")
         await pilot.press("w", "c", "enter", "y")
         assert entries(app) == ["z"]
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert band(app) == [" one"]
         assert entries(app) == ["1 + 1", "2"]
 
@@ -2283,7 +2372,7 @@ async def test_undo_takes_back_a_demonstrations_first_step_with_its_settings(
     async with app.run_test() as pilot:
         await pilot.press("a", *"z", "enter")
         app.settings.apply({"InputMode": "Word"})
-        await pilot.press("t", "d", "a")
+        await pilot.press("t", "d", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         await pilot.press("escape", "ctrl+z")
         assert entries(app) == []

@@ -742,3 +742,44 @@ async def test_a_click_says_nothing_while_a_computation_runs():
         runner.release()
         assert await settle(pilot, lambda: app.mode != MODE_COMPUTE)
         assert entries(app) == ["1 + 1", "2"]
+
+
+# -- the demonstrations' menus --------------------------------------------------
+
+
+async def test_the_message_line_says_what_the_pointer_is_on(app):
+    """Pointing at a demonstration says what it is, as highlighting it would; once the
+    pointer leaves the words, the highlighted one is said again."""
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "w")
+        assert message(app) == "Multiple integrals, a worksheet from Derive's users"
+        await hover_word(pilot, app, "Distributions")
+        assert message(app) == (
+            "F, t and chi-square distributions, a worksheet from Derive's users"
+        )
+        await pilot.hover("#message")
+        await pilot.pause()
+        assert message(app) == "Multiple integrals, a worksheet from Derive's users"
+
+
+async def test_a_group_and_a_demonstration_can_be_clicked(app, tmp_path, monkeypatch):
+    """Through the group's menu to the demonstration, without a download."""
+    monkeypatch.chdir(tmp_path)
+    asked = []
+
+    async def brought(demo):
+        asked.append(demo.file)
+        return b"; adds two numbers\r\n2 + 3\r\n\x1a"
+
+    app.fetcher = brought
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d")
+        await click_word(pilot, app, "Plots")
+        assert band(app) == [" TRANSFER DEMO PLOTS: 2D-plots Parametric 3D-plots"]
+        await pilot.press("escape")
+        await click_word(pilot, app, "Derive")
+        await click_word(pilot, app, "Calculus")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert band(app) == [" adds two numbers"]
+        assert asked == ["Calculus.dmo"]

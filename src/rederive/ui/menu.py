@@ -87,10 +87,18 @@ class Menu:
     words: tuple[str, ...]
     message: str = ENTER_OPTION
     first_line: int = FIRST_LINE_OPTIONS
+    #: A message line for each word, in the words' order, said while it is highlighted
+    #: or pointed at, for a menu whose words say too little by themselves. Empty for a
+    #: menu whose `message` stands whatever is highlighted.
+    messages: tuple[str, ...] = ()
 
     @property
     def mnemonics(self) -> dict[str, int]:
         return {mnemonic(word): index for index, word in enumerate(self.words)}
+
+    def message_at(self, index: int) -> str:
+        """The message line while the word at `index` is highlighted."""
+        return self.messages[index] if self.messages else self.message
 
 
 @dataclass
@@ -111,7 +119,7 @@ class MenuCursor:
 
     @property
     def message(self) -> str:
-        return self.menu.message if self.asks is None else self.asks
+        return self.menu.message_at(self.index) if self.asks is None else self.asks
 
     def move(self, step: int) -> None:
         self.index = (self.index + step) % len(self.menu.words)
@@ -415,25 +423,46 @@ TRANSFER = Menu("TRANSFER:", ("Load", "Save", "Merge", "Clear", "Demo"))
 
 TRANSFER_LOAD = Menu("TRANSFER LOAD:", ("Derive", "State", "daTa", "Utility"))
 
-#: The word for Derive's Demo file prompt, now that the nine built-in demos have their
-#: own words.
+#: The word for Derive's Demo file prompt, now that the catalogue's demos have their own
+#: menus, and what the message line says while it is highlighted.
 DEMO_OTHER = "Other"
+DEMO_OTHER_ABOUT = "A demonstration or worksheet file of your own"
 
-#: The demos, as menu options rather than a file name prompt.
+#: The demos, as menus rather than a file name prompt.
 #:
 #: This is the one departure from Derive's Transfer menu. Derive's Demo asked for a
 #: file name because the demo files shipped on the program's diskette. Here the demos
-#: are listed on the menu, and `Other` is Derive's original prompt for a demo file of
-#: your own.
+#: are listed by group, each group a submenu, and `Other` is Derive's original prompt
+#: for a demo file of your own.
 #:
-#: The first line holds the six simplification scripts, the second the three plot
-#: galleries. Each word has a unique mnemonic; the two plot galleries are told apart by
-#: their digit, like `2D-plot` and `3D-plot`.
+#: A word on these menus says little by itself (`Metric`, `Codes`), so the message line
+#: says what the highlighted one holds, a demo's title and where it is from.
 TRANSFER_DEMO = Menu(
     "TRANSFER DEMO:",
-    tuple(demo.word for demo in demos.DEMOS) + (DEMO_OTHER,),
-    first_line=sum(1 for demo in demos.DEMOS if not demo.plotting),
+    (*(group.word for group in demos.GROUPS), DEMO_OTHER),
+    messages=(*(group.about for group in demos.GROUPS), DEMO_OTHER_ABOUT),
 )
+
+
+def _demo_menu(group: demos.Group) -> Menu:
+    """The submenu of the demos in `group`, a word for each, in the catalogue's order.
+
+    Each word has a unique mnemonic; the 2D and 3D plot galleries are told apart by
+    their digit. On eighty columns Derive's own and the worksheets take two lines, the
+    rest one.
+    """
+    listed = demos.grouped(group)
+    return Menu(
+        f"TRANSFER DEMO {group.word.upper()}:",
+        tuple(demo.word for demo in listed),
+        messages=tuple(demo.about for demo in listed),
+    )
+
+
+#: The submenu of each group of demos.
+DEMO_MENUS: dict[demos.Group, Menu] = {
+    group: _demo_menu(group) for group in demos.GROUPS
+}
 
 # Derive's targets were Basic, C, Fortran and Pascal. The command is unchanged, but the
 # list of languages is updated, and Markdown follows them for a document to read. Each
@@ -835,6 +864,7 @@ TARGETS: dict[Menu, dict[str, Menu | settings.Dialog]] = {
         "Clear": TRANSFER_CLEAR,
         "Demo": TRANSFER_DEMO,
     },
+    TRANSFER_DEMO: {group.word: DEMO_MENUS[group] for group in demos.GROUPS},
     TRANSFER_SAVE: {"Options": settings.SAVE},
 }
 

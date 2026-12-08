@@ -1354,6 +1354,9 @@ class RederiveApp(App[None]):
         self.demo: Demonstration | None = None
         #: The worksheet the current demo runs in, where a catalogue demo resumes.
         self.demo_session: Session | None = None
+        #: The menu and the index of the word under the pointer whose message the
+        #: message line says, or None; see `_say_pointed`.
+        self.pointed: tuple[Menu, int] | None = None
         #: The demo being downloaded, or None. Only one at a time, since two would race
         #: for the same worksheet.
         self.fetching: str | None = None
@@ -1458,7 +1461,8 @@ class RederiveApp(App[None]):
             )
         # Likewise the demos, parametrized by the catalogue entry.
         for demonstration in catalogue.DEMOS:
-            self.commands[(menus.TRANSFER_DEMO, demonstration.word)] = partial(
+            listed = menus.DEMO_MENUS[demonstration.group]
+            self.commands[(listed, demonstration.word)] = partial(
                 self._command_demonstration, demonstration
             )
 
@@ -1659,6 +1663,7 @@ class RederiveApp(App[None]):
             # position, since a stationary mouse sends no events.
             self._point(self.mouse_position)
             self.query_one(MenuBand).show(cursor.menu, highlighted)
+            self._say_pointed(self.mouse_position)
         self.query_one(MessageLine).show(self.message)
         popup = self.query_one(PopupMenu)
         popup.display = self.popup is not None
@@ -2184,10 +2189,40 @@ class RederiveApp(App[None]):
             self._hovered_popup(event.screen_offset)
             return
         self._point(event.screen_offset)
+        self._say_pointed(event.screen_offset)
 
     def _point(self, at: Offset | None) -> None:
         """Tell the menu band where the pointer is, if words are clickable."""
         self.query_one(MenuBand).point_at(at if self.picking else None)
+
+    def _say_pointed(self, at: Offset | None) -> None:
+        """Say on the message line what the menu word under the pointer at `at` is, on
+        a menu that says what each word is, as the highlighted word's is said; and the
+        highlighted word's again once the pointer has left the words.
+
+        Only a change of the word pointed at says anything, so that a message the
+        pointer has nothing to do with, such as a download's, stays up while the
+        pointer rests where it was.
+        """
+        cursor = self.top
+        pointed = None
+        if self.picking and isinstance(cursor, MenuCursor) and cursor.menu.messages:
+            index = self.query_one(MenuBand).word_at(at)
+            if index is not None:
+                pointed = (cursor.menu, index)
+        left, self.pointed = self.pointed, pointed
+        if pointed == left:
+            return
+        if pointed is not None:
+            menu, index = pointed
+            self._set_message(menu.message_at(index))
+        elif (
+            left is not None
+            and isinstance(cursor, MenuCursor)
+            and cursor.menu is left[0]
+            and self.message == left[0].message_at(left[1])
+        ):
+            self._set_message(cursor.message)
 
     @property
     def picking(self) -> bool:
@@ -2811,9 +2846,12 @@ class RederiveApp(App[None]):
         self.action_scroll_work(direction)
 
     def _move_highlight(self, step: int) -> None:
+        """Move the menu highlight, and on a menu that says what each word is, say it."""
         cursor = self.top
         assert isinstance(cursor, MenuCursor)
         cursor.move(step)
+        if cursor.menu.messages:
+            self.message = cursor.message
 
     def invoke_command(self, index: int) -> None:
         """Run the command at `index`, leaving the menu highlight alone."""
@@ -4631,7 +4669,7 @@ class RederiveApp(App[None]):
     def present(self, demo: catalogue.Demo, contents: str | bytes | None = None) -> None:
         """Run one of the catalogue's demos in a worksheet of its own, from whatever
         state the program is in; see `demonstrate` and `_demo`."""
-        self.demonstrate(demo.file, demo.plotting, contents, own=True)
+        self.demonstrate(demo.file, demo.plotting, contents, demo.approximate, own=True)
 
     def demonstrate(
         self,

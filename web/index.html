@@ -145,6 +145,14 @@
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
   }
   .menu[hidden] { display: none; }
+  /* The demonstrations, each group under its heading. A viewport too short for
+     them scrolls the menu rather than letting it run off the bottom of the
+     page. */
+  #gallery {
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   .gallery-heading {
     padding: 6px 8px 3px;
     color: #6f7684;
@@ -556,7 +564,7 @@
   </div>
   <div class="control" data-program>
     <button id="demo" type="button" aria-haspopup="true" aria-expanded="false"
-            title="Run one of the original Derive's own demonstrations">
+            title="Run one of the original Derive's demonstrations, or one its users contributed">
       Demos
     </button>
     <!-- Filled by `demos.js` from the catalog Python hands it, which is

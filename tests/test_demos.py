@@ -1,14 +1,16 @@
 """The original's demonstrations: the catalog, and the page code that fetches them.
 
-The catalog lists nine files and where to download them. It lives in Python because a
-desktop menu needs the same files. The tests check that galleries are flagged correctly
-and that every entry is available from every DOS source.
+The catalog lists the files, in four groups, and where to download them. It lives in
+Python because the keyboard menus and the page's menu need the same files. The tests
+check that each kind of file is flagged correctly and that every entry can be had from
+where it is said to be.
 
 The page side covers what happens once a file has arrived: it is stored in the page's
-storage under its original name, and the app is told to run it as a script or a
-gallery. The browser parts (menu, download, fallback relay) are `web/demos.js` and are
-not tested here. The app is faked only as deep as this code touches it; running a
-demonstration is tested with a real app in `test_transfer` and `test_plot`.
+storage under its original name, a worksheet as its bytes, and the app is told to run
+it, the catalogue saying what a step of it does. The browser parts (menu, download,
+fallback relay) are `web/demos.js` and are not tested here. The app is faked only as
+deep as this code touches it; running a demonstration is tested with a real app in
+`test_transfer` and `test_plot`.
 
 Further sections cover `Transfer Demo` in a page, which has to download through the
 page because a tab has no sockets, and the desktop's download paths, with `urlopen`
@@ -24,14 +26,16 @@ import zlib
 from functools import partial
 from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request
 
 import pytest
+from dfwsheet import Sheet, rtf
 from fakepage import FakeTab, browser, jsnull
 
 from rederive import fetch, platform
 from rederive.model import demos as catalogue
-from rederive.model import worksheet
+from rederive.model import dfw, worksheet
 from rederive.model.demonstration import Action, Computed, script
 from rederive.model.demos import Companion, Piece
 from rederive.platform.web import Web
@@ -59,7 +63,10 @@ def test_the_galleries_are_the_files_whose_steps_are_drawn():
     # The extension agrees with the flag: a gallery's steps are read as worksheet
     # lines, not as a script's.
     for demo in catalogue.DEMOS:
-        expected = worksheet.SUFFIX if demo.plotting else worksheet.DEMO_SUFFIX
+        if demo.group is catalogue.WORKSHEETS:
+            expected = worksheet.DFW_SUFFIX
+        else:
+            expected = worksheet.SUFFIX if demo.plotting else worksheet.DEMO_SUFFIX
         assert demo.file.lower().endswith(expected)
 
 
@@ -88,6 +95,59 @@ def test_the_scripts_are_derive_6s_and_the_galleries_only_on_dos():
     for before, after in itertools.pairwise(ordered):
         # Each stream is followed by its four-byte CRC.
         assert before.start + before.length + 4 <= after.start
+
+
+def test_the_groups_are_listed_in_the_menus_order():
+    """Derive's own scripts, its galleries, then what its users contributed: scripts,
+    then worksheets."""
+    assert [demo.group.word for demo in catalogue.DEMOS] == (
+        ["Derive"] * 6 + ["Plots"] * 3 + ["Contributed"] * 6 + ["Worksheets"] * 4
+    )
+    assert tuple(dict.fromkeys(demo.group for demo in catalogue.DEMOS)) == (
+        catalogue.GROUPS
+    )
+    for group in catalogue.GROUPS:
+        assert catalogue.grouped(group) == tuple(
+            demo for demo in catalogue.DEMOS if demo.group is group
+        )
+
+
+def test_a_contributed_script_brings_the_file_it_loads_and_has_no_dos_copy():
+    for demo in catalogue.grouped(catalogue.CONTRIBUTED):
+        assert demo.dos is None
+        assert demo.file.endswith(worksheet.DEMO_SUFFIX)
+        assert demo.companions
+        for companion in demo.companions:
+            assert companion.file.endswith(worksheet.SUFFIX)
+            assert catalogue.companion_named(companion.file) == companion
+    # Both tensor demonstrations load the same file.
+    first, second = (catalogue.named(f"TensorAlgebra{n}.dmo") for n in (1, 2))
+    assert first.companions == second.companions
+    assert catalogue.companion_named("Tensor.mth") is None
+
+
+def test_a_worksheet_brings_nothing_with_it_and_has_no_dos_copy():
+    """Its definitions are in its state block."""
+    for demo in catalogue.grouped(catalogue.WORKSHEETS):
+        assert demo.file.endswith(worksheet.DFW_SUFFIX)
+        assert demo.dos is None
+        assert demo.companions == ()
+        assert demo.piece is not None
+
+
+def test_a_worksheet_that_leaves_computing_to_its_reader_is_approximated():
+    """It says to approximate and has no saved answers to recompute."""
+    approximated = [demo.file for demo in catalogue.DEMOS if demo.approximate]
+    assert approximated == ["SolvePlus.dfw"]
+
+
+def test_the_message_line_names_a_demonstration_and_where_it_is_from():
+    assert catalogue.named("Calculus.dmo").about == (
+        "Calculus, one of Derive's own demonstrations"
+    )
+    assert catalogue.named("ProbabilityDistributions.dfw").about == (
+        "F, t and chi-square distributions, a worksheet from Derive's users"
+    )
 
 
 # -- what the two sides promise each other ------------------------------------
@@ -201,11 +261,22 @@ def test_the_page_is_handed_the_menu_it_is_to_build(demos, page):
     assert offered[0]["companions"] == []
     gallery = catalogue.DEMOS.index(catalogue.named("PLOT2D.MTH"))
     assert offered[gallery]["piece"] is None
-    # Entries also carry the menu group headings, in order.
-    assert [entry["group"] for entry in offered[:1] + offered[-1:]] == [
-        catalogue.SCRIPTS,
-        catalogue.GALLERIES,
+    # A contributed one carries the files it loads, and no DOS name.
+    tensors = catalogue.DEMOS.index(catalogue.named("TensorAlgebra1.dmo"))
+    assert offered[tensors]["dos"] is None
+    assert offered[tensors]["companions"] == [
+        dataclasses.asdict(companion) for companion in catalogue.DEMOS[tensors].companions
     ]
+    # Entries carry their group's heading, in the menu's order.
+    assert list(dict.fromkeys(entry["group"] for entry in offered)) == [
+        "Demonstrations",
+        "Plot galleries",
+        "From Derive's users",
+        "Worksheets",
+    ]
+    assert offered[tensors]["note"] == (
+        "TensorAlgebra1.dmo, a demonstration from Derive's users"
+    )
 
 
 def test_the_app_is_entered_through_its_loop_and_not_from_the_click(page):
@@ -248,6 +319,18 @@ def test_the_page_is_told_where_the_installer_is_readable_whole(demos, page):
     assert page.handlers["installer"] == catalogue.INSTALLER_WHOLE
 
 
+def test_a_worksheet_lands_in_the_page_as_its_bytes(demos, page, app):
+    """A worksheet is binary: decoded as text, it would no longer be one."""
+    sheet = Sheet()
+    sheet.text(rtf("Simplify it."))
+    sheet.expression("1 + 1")
+    chose(page, "ErrorCorrectingCodes.dfw", sheet.bytes())
+    assert app.demonstrated == [("ErrorCorrectingCodes.dfw", False)]
+    held = platform.current().storage().read(Path("ErrorCorrectingCodes.dfw"))
+    assert held == sheet.bytes()
+    assert isinstance(worksheet.read(Path("ErrorCorrectingCodes.dfw")), dfw.Worksheet)
+
+
 def test_a_demonstration_can_be_kept_without_being_run(demos, page, app):
     """The rest of a downloaded installer or diskette is kept without being run."""
     keep(page, "PLOT2D.MTH", GALLERY)
@@ -256,6 +339,21 @@ def test_a_demonstration_can_be_kept_without_being_run(demos, page, app):
     # Choosing it later runs it from storage.
     chose(page, "PLOT2D.MTH")
     assert app.demonstrated == [("PLOT2D.MTH", True)]
+
+
+def test_a_file_a_demonstration_loads_is_kept_beside_it(demos, page, app):
+    """It is stored where the demonstration's `LOAD` looks: in the same place."""
+    keep(page, "TensorAlgebra.mth", b"F(x) := x^2\r\n")
+    assert platform.current().storage().exists(Path("TensorAlgebra.mth"))
+    assert app.demonstrated == []
+
+
+def test_a_demonstration_whose_file_is_missing_is_not_kept(demos, page):
+    """Without the file it loads it would not run, so the page fetches both again."""
+    keep(page, "TensorAlgebra1.dmo", SCRIPT)
+    assert not kept(page, "TensorAlgebra1.dmo")
+    keep(page, "TensorAlgebra.mth", b"F(x) := x^2\r\n")
+    assert kept(page, "TensorAlgebra1.dmo")
 
 
 def test_nothing_is_kept_under_a_name_that_is_on_no_list(demos, page):
@@ -443,6 +541,18 @@ def arith():
 @pytest.fixture
 def plot2d():
     return catalogue.named("PLOT2D.MTH")
+
+
+def test_a_refusal_is_said_in_words_for_the_message_line(monkeypatch, arith):
+    """Not as urllib says it, `HTTP Error 503: Service Unavailable`."""
+
+    def refusing(request, timeout=None):
+        url = request.full_url if isinstance(request, Request) else request
+        raise HTTPError(url, 503, "Service Unavailable", None, None)
+
+    monkeypatch.setattr(fetch, "urlopen", refusing)
+    with pytest.raises(OSError, match="^the server said 503$"):
+        fetch.fetched(arith)
 
 
 def test_a_script_is_cut_out_of_the_installer(monkeypatch, arith):
