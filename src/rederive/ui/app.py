@@ -1352,6 +1352,8 @@ class RederiveApp(App[None]):
         self.help_place = helps.Place(helps.START)
         #: The current demo, running or paused.
         self.demo: Demonstration | None = None
+        #: The worksheet the current demo runs in, where a catalogue demo resumes.
+        self.demo_session: Session | None = None
         #: The demo being downloaded, or None. Only one at a time, since two would race
         #: for the same worksheet.
         self.fetching: str | None = None
@@ -4581,7 +4583,7 @@ class RederiveApp(App[None]):
             return
         path = worksheet.path_of(demo.file)
         if platform.current().storage().exists(path):
-            self.demonstrate(demo.file, demo.plotting)
+            self.present(demo)
             return
         self.fetching = demo.file
         self._set_message(FETCHING.format(name=demo.file))
@@ -4602,7 +4604,7 @@ class RederiveApp(App[None]):
             return
         finally:
             self.fetching = None
-        self.demonstrate(demo.file, demo.plotting, raw)
+        self.present(demo, raw)
 
     async def _downloaded(self, demo: catalogue.Demo) -> bytes:
         """Download one of the demos, and the files it loads, and keep them.
@@ -4626,24 +4628,31 @@ class RederiveApp(App[None]):
             storage.keep(worksheet.path_of(file), data)
         return raw
 
+    def present(self, demo: catalogue.Demo, contents: str | bytes | None = None) -> None:
+        """Run one of the catalogue's demos in a worksheet of its own, from whatever
+        state the program is in; see `demonstrate` and `_demo`."""
+        self.demonstrate(demo.file, demo.plotting, contents, own=True)
+
     def demonstrate(
         self,
         name: str,
         plotting: bool = False,
         contents: str | bytes | None = None,
         approximate: bool = False,
+        own: bool = False,
     ) -> None:
         """Run `name` as a demo, from whatever state the program is in; see `_demo`.
 
-        Used by the web page's demo menu, which can be clicked at any time: the program
-        gets back to the command menu first, as `at_menu` does.
+        A demo can be asked for at any time, as the web page's demo menu can be clicked
+        whatever is on the screen: the program gets back to the command menu first, as
+        `at_menu` does.
 
         A plot gallery is refused with the same message as Plot when plotting is
         unavailable.
         """
         self.greeting = False
         self.at_menu(
-            partial(self._demonstrate, name, plotting, contents, approximate)
+            partial(self._demonstrate, name, plotting, contents, approximate, own)
         )
 
     def _demonstrate(
@@ -4652,11 +4661,12 @@ class RederiveApp(App[None]):
         plotting: bool,
         contents: str | bytes | None,
         approximate: bool,
+        own: bool,
     ) -> None:
         if plotting and not available():
             self._plot_refused(UNAVAILABLE)
             return
-        self._demo(name, plotting, contents, approximate)
+        self._demo(name, plotting, contents, approximate, own)
 
     def _demo(
         self,
@@ -4664,12 +4674,24 @@ class RederiveApp(App[None]):
         plotting: bool = False,
         contents: str | bytes | None = None,
         approximate: bool = False,
+        own: bool = False,
     ) -> None:
         """Start the demo in `name`, or resume the paused one.
 
         Naming the paused demo's file resumes it, as the manual describes for issuing
         another Demo command. Any other name starts from the first step. A name without
         an extension is a script's, `.dmo`, or a gallery's, `.mth`.
+
+        A demo runs in the active worksheet, with the settings as they are, as in
+        Derive, since a file of the user's may build on what was loaded before it. One
+        of the catalogue's runs in a worksheet of its `own` instead, opened over the
+        active window as Window Open opens one, unless the active worksheet is pristine,
+        and from the default settings, as `Options Defaults` leaves them but without
+        recording them, so that what an earlier demo defined or set can't change it.
+        The user's worksheet is a Window Flip away, and the demo's definitions stay in
+        its worksheet afterwards; nothing is restored when it ends, since its names
+        need the modes it set. Such a demo resumes in its worksheet, which is brought
+        back to the top, and starts afresh if that has been closed.
 
         The file is a script, or a gallery if `plotting`, whose steps are plotted rather
         than simplified; or a Derive for Windows worksheet, told apart by its contents,
@@ -4683,7 +4705,13 @@ class RederiveApp(App[None]):
         """
         suffix = worksheet.SUFFIX if plotting else worksheet.DEMO_SUFFIX
         path = worksheet.path_of(name, suffix)
-        if self.demo is None or self.demo.path != path or self.demo.done:
+        paused = self.demo is not None and self.demo.path == path and not self.demo.done
+        if paused and own:
+            # It resumes in its own worksheet, brought to the top, if that is still open.
+            paused = self.demo_session is not None and self.windows.reveal(
+                self.demo_session
+            )
+        if not paused:
             try:
                 read = (
                     worksheet.read(path)
@@ -4700,12 +4728,19 @@ class RederiveApp(App[None]):
                 action = Action.PLOT
             else:
                 action = Action.APPROXIMATE if approximate else Action.SIMPLIFY
-            # Starting a worksheet restores its state, which is part of the first step.
+            if own and not self.session.pristine:
+                self.windows.open(windows.ALGEBRA, self._new_session())
+            # The default settings are part of the first step, and so is the state a
+            # worksheet restores.
             self.history.begin(self.session, DEMO_STEP)
+            if own:
+                self.session.restore_defaults(record=False)
             self.demo = self.session.begin_demonstration(path, read, action)
+            self.demo_session = self.session
             begun = True
         else:
             begun = False
+        assert self.demo is not None
         # A resumed demo waits between steps again, even if End was pressed before it
         # was paused.
         self.demo.running = False

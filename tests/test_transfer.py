@@ -2151,6 +2151,145 @@ async def test_a_gallery_is_refused_before_anything_is_downloaded(
         assert downloaded.asked == []
 
 
+# -- a demonstration of the catalogue's in a worksheet of its own ---------------
+#
+# What a demonstration defines or sets would otherwise change the user's worksheet, and
+# the next demonstration: a script's `x := [1, 2]` makes the next one's `x` a vector.
+
+
+async def test_a_demonstration_runs_in_a_worksheet_of_its_own(app, downloaded):
+    """Opened over the user's, which is a Window Flip away and as it was."""
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"z", "enter")
+        mine = app.session
+        await pilot.press("t", "d", "a")
+        assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
+        assert entries(app) == ["2 + 3", "5"]
+        assert app.session is not mine
+        assert len(app.windows.windows) == 1
+        await pilot.press("space", "ctrl+f2")
+        assert app.session is mine
+        assert entries(app) == ["z"]
+
+
+async def test_a_pristine_worksheet_is_the_demonstrations_own(app, downloaded):
+    """An empty worksheet with nothing defined has nothing to keep apart."""
+    async with app.run_test() as pilot:
+        opening = app.session
+        await pilot.press("t", "d", "a")
+        assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
+        assert app.session is opening
+        assert not app.windows.active.stacked
+
+
+async def test_a_worksheet_with_only_a_definition_is_not_pristine(app, downloaded):
+    async with app.run_test() as pilot:
+        app.session.author("f(t) := t^2")
+        app.session.clear_expressions()
+        assert "f" in app.session.functions
+        await pilot.press("t", "d", "a")
+        assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
+        assert app.windows.active.stacked
+
+
+async def test_what_one_demonstration_defines_does_not_reach_the_next(app, downloaded):
+    downloaded.brought["Arithmetic.dmo"] = b"; a vector\r\nx := [1, 2]\r\n\x1a"
+    downloaded.brought["Algebra.dmo"] = b"; a variable\r\nx + 1\r\n\x1a"
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "a")
+        assert await settled(pilot, lambda: band(app) == [" a vector"])
+        first = app.session
+        await pilot.press("space", "t", "d", "g")
+        assert await settled(pilot, lambda: band(app) == [" a variable"])
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert entries(app) == ["x + 1", "x + 1"]
+        await pilot.press("space")
+        # The first is still there to play with, under the second.
+        await pilot.press("ctrl+f2")
+        assert app.session is first
+        assert "x" in first.assignments
+
+
+async def test_a_demonstration_starts_from_the_default_settings(app, downloaded):
+    """Without an entry for them, and the plot preferences are left alone; nothing is
+    put back when it ends, since its names need the modes it set."""
+    async with app.run_test() as pilot:
+        app.settings.apply({"InputMode": "Word", "PlotGrid": 32})
+        await pilot.press("t", "d", "a")
+        assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
+        assert entries(app) == ["2 + 3", "5"]
+        assert app.settings["InputMode"] == "Character"
+        assert app.settings["PlotGrid"] == 32
+        await pilot.press("space")
+        assert app.settings["InputMode"] == "Character"
+
+
+async def test_a_demonstration_of_ones_own_runs_where_it_is_asked_for(app):
+    """`Other` may build on what was loaded before it, as in Derive."""
+    Path("mine.dmo").write_text("; adds\nTWO + 1\n")
+    async with app.run_test() as pilot:
+        app.settings.apply({"InputMode": "Word"})
+        await pilot.press("a", *"TWO := 2", "enter")
+        mine = app.session
+        await pilot.press("t", "d", "o", *"mine", "enter")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app.session is mine
+        assert entries(app) == ["TWO := 2", "TWO + 1", "3"]
+        assert app.settings["InputMode"] == "Word"
+
+
+async def test_a_paused_demonstration_resumes_in_its_own_worksheet(app, downloaded):
+    downloaded.brought["Arithmetic.dmo"] = (
+        b"; one\r\n1 + 1\r\n; two\r\n2 + 2\r\n\x1a"
+    )
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"z", "enter")
+        mine = app.session
+        await pilot.press("t", "d", "a")
+        assert await settled(pilot, lambda: band(app) == [" one"])
+        shown = app.session
+        await pilot.press("escape", "ctrl+f2")
+        assert app.session is mine
+        await pilot.press("t", "d", "a")
+        assert band(app) == [" two"]
+        assert app.session is shown
+        assert entries(app) == ["1 + 1", "2", "2 + 2", "4"]
+        assert [entry.text for entry in mine.entries] == ["z"]
+
+
+async def test_a_paused_demonstration_whose_worksheet_closed_starts_afresh(
+    app, downloaded
+):
+    downloaded.brought["Arithmetic.dmo"] = (
+        b"; one\r\n1 + 1\r\n; two\r\n2 + 2\r\n\x1a"
+    )
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"z", "enter")
+        await pilot.press("t", "d", "a")
+        assert await settled(pilot, lambda: band(app) == [" one"])
+        await pilot.press("escape")
+        await pilot.press("w", "c", "enter", "y")
+        assert entries(app) == ["z"]
+        await pilot.press("t", "d", "a")
+        assert band(app) == [" one"]
+        assert entries(app) == ["1 + 1", "2"]
+
+
+async def test_undo_takes_back_a_demonstrations_first_step_with_its_settings(
+    app, downloaded
+):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"z", "enter")
+        app.settings.apply({"InputMode": "Word"})
+        await pilot.press("t", "d", "a")
+        assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
+        await pilot.press("escape", "ctrl+z")
+        assert entries(app) == []
+        assert app.settings["InputMode"] == "Word"
+
+
 def test_a_demonstration_is_its_comments_and_the_lines_under_them():
     text = "; one\na+~\nb\n\nno comment here\n\n; two\nc\n"
     assert script(text) == (

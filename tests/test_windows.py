@@ -110,6 +110,24 @@ def test_an_opened_window_shares_the_number_and_flips_under_it():
     assert tree.session is second
 
 
+def test_a_worksheet_is_revealed_in_its_window_on_top_of_the_others():
+    """Its overlay comes to the top as flipping to it would leave them, and its window
+    becomes the active one."""
+    tree = Windows(Session())
+    lower = tree.split(False, 7, Session())
+    hidden, top = Session(), Session()
+    tree.active = lower
+    tree.open(windows.ALGEBRA, hidden)
+    tree.open(windows.ALGEBRA, top)
+    tree.goto(1)
+    assert tree.reveal(hidden)
+    assert tree.active is lower
+    assert tree.session is hidden
+    assert lower.flip(-1)
+    assert tree.session is top
+    assert not tree.reveal(Session())
+
+
 def test_stepping_wraps_round_both_ends():
     tree = Windows(Session())
     tree.split(False, 7, Session())

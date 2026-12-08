@@ -263,6 +263,17 @@ class Windows:
         found = self.windows
         self.active = found[(found.index(self.active) + direction) % len(found)]
 
+    def reveal(self, session: Session) -> bool:
+        """Activate the window that holds `session`, with its overlay on top, as
+        flipping to it would leave them. Return False if no window holds it."""
+        for window in self.windows:
+            for index, overlay in enumerate(window.overlays):
+                if overlay.session is session:
+                    window.overlays[:] = window.overlays[index:] + window.overlays[:index]
+                    self.active = window
+                    return True
+        return False
+
     # -- changing what there is --------------------------------------------
 
     def split(self, vertical: bool, at: int, session: Session) -> Window:

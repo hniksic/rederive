@@ -866,9 +866,9 @@ class Session:
             self.settings.assignment(setting), self.settings.assignment_node(setting)
         )
 
-    def restore_defaults(self) -> list[Entry]:
+    def restore_defaults(self, record: bool = True) -> list[Entry]:
         """Put every state variable back to its factory default, as `Options Defaults`
-        does, appending the `Name := default` each change records.
+        does, appending the `Name := default` each change records unless not `record`.
 
         These are the settings Derive saves with a worksheet, the variable order list
         among them, and the ones Rederive recognizes without acting on; not the
@@ -880,6 +880,8 @@ class Session:
             if setting == state.ORDER:
                 if self.order != engine.ORDER_LIST:
                     self.order = engine.ORDER_LIST
+                    if not record:
+                        continue
                     space = "" if self.settings["DisplayFormat"] == "Compressed" else " "
                     listed = f",{space}".join(engine.ORDER_LIST)
                     text = f"{setting}{space}:={space}[{listed}]"
@@ -891,8 +893,21 @@ class Session:
                 # Already there, perhaps because restoring the precision brought it.
                 continue
             self.settings.apply({setting: default})
-            entries.append(self.record(setting))
+            if record:
+                entries.append(self.record(setting))
         return entries
+
+    @property
+    def pristine(self) -> bool:
+        """Whether nothing has happened in this worksheet: no expressions, none removed
+        to bring back, and nothing defined or declared."""
+        return not (
+            self.entries
+            or self.removed
+            or self.assignments
+            or self.functions
+            or self.domains
+        )
 
     def _append(self, text: str, node: Node, annotation: str = AUTHORED) -> Entry:
         entry = Entry(

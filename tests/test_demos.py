@@ -145,8 +145,8 @@ class FakeApp:
         for call in waiting:
             call()
 
-    def demonstrate(self, name, plotting=False):
-        self.demonstrated.append((name, plotting))
+    def present(self, demo, contents=None):
+        self.demonstrated.append((demo.file, demo.plotting))
 
 
 def stored(name, action=Action.SIMPLIFY):
