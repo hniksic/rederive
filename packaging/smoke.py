@@ -91,7 +91,7 @@ EXPANSION = "21·x"
 #: and each computation adds two lines.
 COMPUTATIONS = (
     ("INT(1/(1 + x^2), x)", "ATAN(x)", "integrals"),
-    ("SOLVE(x^2 - 4, x)", "x = -2 OR x = 2", "solving"),
+    ("SOLVE(x^2 - 4, x)", "x = -2 ∨ x = 2", "solving"),
     ("EIGENVALUES([[2, 0], [0, 3]])", "[2, 3]", "matrices"),
     ("LIM((1 + 1/n)^n, n, inf)", "#10: e", "limits"),
 )
