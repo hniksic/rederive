@@ -2385,6 +2385,19 @@ async def test_a_definition_with_a_quote_is_shown_with_it():
     )
 
 
+async def test_a_quote_written_out_has_the_locals_filled_in():
+    """A conditional left undecided, or a definition being shown, writes out the quote
+    in a body with the arguments of the call in it."""
+    await run(
+        "> F(z) := IF(z = 0, 1, 'F(z))",
+        ("F(x)", "IF(x = 0, 1, 'F(x))"),
+        ("F(0)", "1"),
+        "> W(z) := 'W(z)",
+        ("V(x) := W(x^2) + 1", "V(x) := 'W(x^2) + 1"),
+        ("V(y)", "W(y^2) + 1"),
+    )
+
+
 async def test_display_shows_a_held_value_as_written():
     session = await run(
         "> InputMode := Word",

@@ -1239,11 +1239,12 @@ class _Evaluator(Converter):
     def _quoted(self, node: Node) -> sp.Basic:
         """`'u`: `u` as written, held (see `held_value`), with each name in it that is
         a local in scope here replaced by its value, in quotes nested in it too. A
-        quote shown or written out stays the quote, as written."""
-        if self.env.writing or self.env.defining:
-            return as_written(node)
-        self.context.store.held = True
+        quote shown or written out stays the quote, its locals filled in the same way:
+        with `F(z) := IF(z = 0, 1, 'F(z))`, `F(x)` is `IF(x = 0, 1, 'F(x))`."""
         tree = _filled(node.children[0], self._quote_scope(), self.context)
+        if self.env.writing or self.env.defining:
+            return as_written(replace(node, children=(tree,)))
+        self.context.store.held = True
         return held_value(tree, Converter(self.context))
 
     def _quote_scope(self) -> Callable[[str], sp.Basic | None]:
