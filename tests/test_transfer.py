@@ -23,6 +23,7 @@ from screen import (
     listing_title,
     message,
     prompt,
+    resized,
     text_of,
 )
 
@@ -1681,6 +1682,54 @@ async def test_a_modifier_alone_does_not_step_a_demonstration(app, demo):
         assert band(app) == [" adds two numbers"]
         await pilot.press("space")
         assert band(app) == [" and a symbolic one"]
+
+
+#: A comment longer than eighty columns, as Derive 6's demonstrations have.
+LONG_COMMENT = (
+    "Contracting the second index with the third gives a vector, whose components are"
+    " the sums over the diagonal of each slice"
+)
+
+
+async def test_a_long_comment_is_broken_between_words_and_kept_whole(app, tmp_path):
+    """The band grows as for a long menu, rather than cutting the comment off."""
+    path = tmp_path / "long.dmo"
+    path.write_text(f"; {LONG_COMMENT}\n1 + 1\n\n; short\n2 + 2\n")
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("t", "d", "o", *path.name, "enter")
+        assert band(app) == [
+            " Contracting the second index with the third gives a vector, whose components",
+            " are the sums over the diagonal of each slice",
+        ]
+        await pilot.press("space")
+        assert band(app) == [" short"]
+
+
+async def test_a_long_comment_that_fits_is_one_row(app, tmp_path):
+    path = tmp_path / "long.dmo"
+    path.write_text(f"; {LONG_COMMENT}\n1 + 1\n")
+    async with app.run_test(size=(140, 24)) as pilot:
+        await pilot.press("t", "d", "o", *path.name, "enter")
+        assert band(app) == [f" {LONG_COMMENT}"]
+
+
+async def test_a_comment_too_long_for_the_band_takes_more_rows(app, tmp_path):
+    path = tmp_path / "longer.dmo"
+    path.write_text(f"; {LONG_COMMENT}, and then the trace\n1 + 1\n")
+    async with app.run_test(size=(60, 24)) as pilot:
+        await pilot.press("t", "d", "o", *path.name, "enter")
+        assert band(app) == [
+            " Contracting the second index with the third gives a vector,",
+            " whose components are the sums over the diagonal of each",
+            " slice, and then the trace",
+        ]
+        # The rows are laid out again for a new width.
+        await resized(pilot, app, 120, 24)
+        wide = " Contracting the second index with the third gives a vector, whose"
+        assert band(app) == [
+            f"{wide} components are the sums over the diagonal of each",
+            " slice, and then the trace",
+        ]
 
 
 def test_a_demonstration_is_read_as_a_math_file_is():

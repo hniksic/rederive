@@ -1430,6 +1430,8 @@ class MenuBand(Band):
         super().__init__(*args, **kwargs)
         #: The menu shown, kept for relayout on resize.
         self._showing: tuple[Menu, int | None] | None = None
+        #: The text shown in place of a menu, likewise.
+        self._said: str | None = None
         #: Each word's row, start column, end column, and index in the menu.
         self._words: list[tuple[int, int, int, int]] = []
         #: The screen cell under the pointer, or None. Stored as a cell rather than a
@@ -1438,17 +1440,31 @@ class MenuBand(Band):
         self._pointer: Offset | None = None
 
     def say(self, text: str) -> None:
-        """Show one line of plain text instead of a menu.
+        """Show plain text instead of a menu.
 
-        Used by demo scripts to show the comment for the expression just run.
+        Used by demonstrations to show the comment for the expression just run. Text
+        too long for one row is broken between words, as a menu's words are packed, and
+        the band grows to hold the rows; text that fits is shown as it is.
         """
         self._showing = None
+        self._said = text
         self._words = []
-        self.put([Text(f" {text}", style=self.colors["option"], no_wrap=True)])
+        room = self.room(1)
+        if len(text) <= room:
+            lines = [text]
+        else:
+            words = text.split()
+            widths = [len(word) for word in words]
+            rows = _packed(widths, range(len(words)), room, _WORD_GAP)
+            gap = " " * _WORD_GAP
+            lines = [gap.join(words[index] for index in row) for row in rows]
+        style = self.colors["option"]
+        self.put([Text(f" {line}", style=style, no_wrap=True) for line in lines])
 
     def show(self, menu: Menu, highlighted: int | None) -> None:
         """Render `menu`. `None` highlights nothing, as while Quit asks to confirm."""
         self._showing = (menu, highlighted)
+        self._said = None
         prefix = f" {menu.title} "
         indent = " " * len(prefix)
         rows: list[Text] = []
@@ -1485,9 +1501,11 @@ class MenuBand(Band):
         return None
 
     def on_resize(self) -> None:
-        """Relayout the menu for the new terminal width."""
+        """Relayout the menu, or the text, for the new terminal width."""
         if self._showing is not None:
             self.show(*self._showing)
+        elif self._said is not None:
+            self.say(self._said)
 
     def _mark(self, rows: list[Text], words: list[tuple[int, int, int, int]]) -> None:
         """Underline the word under the pointer, if any.
