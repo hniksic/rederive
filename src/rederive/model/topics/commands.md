@@ -91,3 +91,5 @@ loading: they are [already defined](help:functions/utility-library).
 
 Transfer Demo lists Derive's demonstrations and downloads each from the Internet Archive
 when first run. A file of the same name in the working directory is used instead.
+Transfer Demo Other also steps through a Derive for Windows worksheet (.dfw), putting
+Rederive's own answer where the worksheet shows Derive's.

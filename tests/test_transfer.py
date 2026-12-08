@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from dfwsheet import Sheet, rtf
 from screen import (
     annotation,
     band,
@@ -1891,6 +1892,87 @@ async def test_a_demonstration_file_that_is_nothing_leaves_the_line_up(app):
         await pilot.press("t", "d", "o", *"nothing.dmo", "enter")
         assert message(app) == "File not found"
         assert prompt(app)[0] == "TRANSFER DEMO OTHER file:"
+
+
+# -- a worksheet as a demonstration -------------------------------------------
+#
+# Which expressions of a worksheet are computed, and how a step is made, is tested in
+# `test_demonstration`; these tests cover how the command takes a worksheet.
+
+PRESS_ANY_KEY = "Press any key to continue, END to run to the end, ESC to stop"
+
+
+def tour():
+    """A worksheet with two answers to recompute, and a plot that is left out."""
+    sheet = Sheet(state=["F(x):=x^2 + 1"])
+    sheet.text(rtf("Evaluate it:"))
+    sheet.expression("F(3)")
+    sheet.expression("10", "Simp(#1)")
+    sheet.expression("F(1/3)")
+    sheet.expression("10/9", "Simp(#3)")
+    sheet.text(rtf("The end."))
+    sheet.plot()
+    return sheet
+
+
+async def test_a_worksheet_is_stepped_through_as_a_demonstration(app):
+    """The band has no comment, the worksheet's text being on screen; when the steps
+    are out, the message line says what Load would have said."""
+    tour().write(Path("tour.dfw"))
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "o", *"tour.dfw", "enter")
+        assert band(app) == [""]
+        assert message(app) == PRESS_ANY_KEY
+        assert entries(app) == ["Evaluate it:", "F(3)", "10"]
+        await pilot.press("end")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert entries(app)[3:] == ["F(1/3)", "10/9"]
+        assert message(app) == PRESS_ANY_KEY
+        await pilot.press("space")
+        assert entries(app)[5:] == ["The end."]
+        assert band(app)[0].startswith(" COMMAND:")
+        assert message(app) == "1 plot not loaded"
+
+
+async def test_a_worksheet_is_known_by_its_contents_and_not_its_name(app):
+    """A name without an extension is still a script's."""
+    tour().write(Path("tour.dmo"))
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "o", *"tour", "enter")
+        assert entries(app) == ["Evaluate it:", "F(3)", "10"]
+
+
+async def test_the_demo_prompt_offers_worksheets_too(app):
+    for name in ("talk.dmo", "tour.dfw", "theory.mth"):
+        Path(name).touch()
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "o", "t", "tab")
+        assert completions(app) == ["talk.dmo", "tour.dfw"]
+
+
+async def test_a_downloaded_worksheet_runs_from_its_bytes(app):
+    """Approximated, as a worksheet that says to approximate is; nothing is written."""
+    sheet = Sheet()
+    sheet.text(rtf("Approximate the following."))
+    sheet.expression("1/3")
+    async with app.run_test() as pilot:
+        app.demonstrate("tour.dfw", contents=sheet.bytes(), approximate=True)
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert entries(app) == ["Approximate the following.", "1/3", "0.3333333333"]
+        assert not Path("tour.dfw").exists()
+
+
+async def test_undo_takes_back_the_worksheets_state_with_its_first_step(app):
+    tour().write(Path("tour.dfw"))
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "o", *"tour.dfw", "enter", "escape")
+        assert "F" in app.session.functions
+        await pilot.press("ctrl+z")
+        assert entries(app) == []
+        assert "F" not in app.session.functions
 
 
 # -- the original's own demonstrations ----------------------------------------

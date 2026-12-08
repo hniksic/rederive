@@ -16,18 +16,36 @@ no step of its own, but is appended with the expression after it.
 A plot gallery, Derive for DOS's PLOT2D.MTH and the like, is a math file of captions,
 each a string line, and expressions: each expression is plotted, with the caption, or
 the `;` line above it, on the band.
+
+A Derive for Windows worksheet (`.dfw`) is a document its reader works through by hand,
+which Derive has no way to run. It is stepped through here, showing Rederive's own
+answers: its state block is restored first, as loading it does, then its objects are
+appended in order, a text as prose. An expression Derive computed from one before it,
+annotated `Simp(#n)` or `Approx(#n)` (or `Simp(#n')`, from part of #n), or `Simp(User)`
+after a typed #n, is Derive's saved answer: it is replaced by Rederive's Simplify or
+Approximate of #n, computed where the saved answer stood. Every other expression is
+appended as it is, since there is nothing to compute it from. A worksheet without such
+a saved answer, as tutorials that only tell the reader what to do are, has every
+expression that computes something computed by the demonstration's own action instead.
+There is no comment: the worksheet's text is on screen.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from rederive.model import worksheet
+from rederive.model import dfw, worksheet
 from rederive.model.prose import readable
 from rederive.syntax import Source, source_lines
 from rederive.syntax.source import string_text
+
+if TYPE_CHECKING:
+    from rederive.model.session import LoadReport
 
 
 class Action(StrEnum):
@@ -40,30 +58,52 @@ class Action(StrEnum):
 
 @dataclass(frozen=True)
 class Shown:
-    """An expression appended without being computed: a string line of a script."""
+    """An expression appended without being computed: a string line of a script, or an
+    expression of a worksheet, with its `annotation` and its `number` there."""
 
     text: str
+    annotation: str | None = None
+    number: int | None = None
 
 
 @dataclass(frozen=True)
 class Computed:
     """An expression appended and then computed by `action`, while the band shows
-    `comment`."""
+    `comment`; of a worksheet, with its `annotation` and its `number` there."""
 
     text: str
     comment: str = ""
     action: Action = Action.SIMPLIFY
+    annotation: str | None = None
+    number: int | None = None
 
 
-Move = Shown | Computed
+@dataclass(frozen=True)
+class Recomputed:
+    """Derive's saved answer in a worksheet, `saved`, replaced by `action` applied to the
+    expression numbered `source` there.
+
+    `saved` is appended as it is if that expression could not be read."""
+
+    source: int
+    action: Action
+    saved: dfw.Expression
+
+
+Move = Shown | Computed | Recomputed | dfw.Text
 
 
 @dataclass(frozen=True)
 class Computation:
-    """What a step computes: `action` applied to the expression `request` names."""
+    """What a step computes: `action` applied to the expression `request` names.
+
+    `replaces` is the number in the worksheet of the saved answer the result replaces,
+    if any, so that an annotation naming that answer names the result instead.
+    """
 
     request: str
     action: Action
+    replaces: int | None = None
 
 
 @dataclass
@@ -76,14 +116,25 @@ class Demonstration:
 
     path: Path
     moves: tuple[Move, ...]
-    #: What a step does with its expression: Simplify, or Plot for a gallery.
+    #: What the file held that could not be taken as it was, in the words of Load.
+    report: LoadReport
+    #: What a step does with its expression, unless a saved answer says: Simplify,
+    #: Approximate if asked for, or Plot for a gallery.
     action: Action = Action.SIMPLIFY
+    #: Whether a line is read as typed on the Author line, as a script's is, rather than
+    #: as loading reads a worksheet's.
+    typed: bool = True
     #: The next move to make.
     at: int = 0
     #: Whether End was pressed, so that steps run without waiting until the last.
     running: bool = False
     #: The comment of the step last made, shown on the menu band.
     comment: str = ""
+    #: The number in the history of each expression of a worksheet appended so far, by
+    #: its number in the worksheet; a saved answer's is that of the result replacing it.
+    renamed: dict[int, int] = field(default_factory=dict)
+    #: The numbers in the worksheet of the expressions kept as strings, unreadable.
+    kept: set[int] = field(default_factory=set)
 
     @property
     def plotting(self) -> bool:
@@ -98,7 +149,9 @@ class Demonstration:
     @property
     def ahead(self) -> bool:
         """Whether a move that computes remains."""
-        return any(isinstance(move, Computed) for move in self.moves[self.at :])
+        return any(
+            isinstance(move, (Computed, Recomputed)) for move in self.moves[self.at :]
+        )
 
 
 def script(text: str, action: Action = Action.SIMPLIFY) -> tuple[Move, ...]:
@@ -134,4 +187,72 @@ def script(text: str, action: Action = Action.SIMPLIFY) -> tuple[Move, ...]:
         comment = " ".join(readable(each) for each in comments if each)
         moves.append(Computed(line, comment, action))
         comments = []
+    return tuple(moves)
+
+
+#: Derive's annotation of an answer computed from an expression of the worksheet, or
+#: from part of it: the command, and the expression's number.
+_DERIVED = re.compile(r"\s*(Simp|Approx)\(#(\d+)'?\)\s*")
+
+#: Derive's annotation of an answer it computed from the expression typed just before it,
+#: which names that expression by the word for a typed one rather than by its number,
+#: sometimes with a digit or a prime: `Simp(User)`, `Approx(User)`, `Simp(User3)`.
+_FROM_TYPED = re.compile(r"\s*(Simp|Approx)\(([^\W\d_]+)\d*'?\)\s*")
+
+#: The action of each command `_DERIVED` and `_FROM_TYPED` name.
+_ACTIONS = {"Simp": Action.SIMPLIFY, "Approx": Action.APPROXIMATE}
+
+
+def worksheet_moves(
+    sheet: dfw.Worksheet, computes: Callable[[str], bool], action: Action
+) -> tuple[Move, ...]:
+    """The moves of a worksheet, whose saved answers are recomputed, or else whose
+    expressions are computed by `action` where `computes` says that they compute
+    something.
+
+    A saved answer is recomputed only from an expression before it, the one its
+    annotation names; one naming an expression that is missing, or comes later, is
+    appended as it is. An answer annotated as computed from a typed expression,
+    `Simp(User)`, is one of the expression just before it, text aside, as it is in Derive
+    6's worksheets, and is appended as it is if that expression was not typed. Where
+    saved answers are recomputed, an expression that has none is not computed: it is a
+    definition or a step of setup the worksheet's author never simplified, and
+    simplifying a definition can change it.
+    """
+    derived: dict[int, tuple[int, Action]] = {}
+    seen: set[int] = set()
+    previous: dfw.Expression | None = None
+    for index, found in enumerate(sheet.objects):
+        if not isinstance(found, dfw.Expression):
+            continue
+        named = _DERIVED.fullmatch(found.annotation)
+        if named is not None and int(named.group(2)) in seen:
+            derived[index] = (int(named.group(2)), _ACTIONS[named.group(1)])
+        typed = _FROM_TYPED.fullmatch(found.annotation)
+        if (
+            typed is not None
+            and dfw.typed(typed.group(2))
+            and previous is not None
+            and previous.typed
+        ):
+            derived[index] = (previous.number, _ACTIONS[typed.group(1)])
+        seen.add(found.number)
+        previous = found
+    moves: list[Move] = []
+    for index, found in enumerate(sheet.objects):
+        if isinstance(found, dfw.Text):
+            moves.append(found)
+        elif index in derived:
+            moves.append(Recomputed(*derived[index], found))
+        elif not derived and computes(found.text):
+            moves.append(
+                Computed(
+                    found.text,
+                    action=action,
+                    annotation=found.annotation,
+                    number=found.number,
+                )
+            )
+        else:
+            moves.append(Shown(found.text, found.annotation, found.number))
     return tuple(moves)

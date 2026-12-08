@@ -654,7 +654,7 @@ async def test_the_opening_notice_is_still_there_when_help_closes(app):
 async def test_a_demo_started_from_outside_closes_help(app):
     async with app.run_test() as pilot:
         await opened(pilot, app)
-        app.demonstrate("NO_SUCH_DEMO", text="")
+        app.demonstrate("NO_SUCH_DEMO", contents="")
         await idle(pilot)
         assert not isinstance(app.screen, HelpScreen)
         assert app.helping is None

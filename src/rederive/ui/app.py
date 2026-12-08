@@ -4566,7 +4566,7 @@ class RederiveApp(App[None]):
     # -- Transfer Demo -----------------------------------------------------
 
     def _command_demo(self) -> None:
-        self._read_file(DEMO_PROMPT, self._demo, worksheet.DEMO_SUFFIX)
+        self._read_file(DEMO_PROMPT, self._demo, worksheet.DEMONSTRATED)
 
     def _command_demonstration(self, demo: catalogue.Demo) -> None:
         """Run one of Derive's demos, downloading it if needed.
@@ -4599,7 +4599,7 @@ class RederiveApp(App[None]):
 
         Runs on its own task, since downloads can take a while, so the screen stays
         responsive. `fetcher` handles where the bytes come from and how they're kept;
-        this handles waiting, errors, and running the demo from the received text.
+        this handles waiting, errors, and running the demo from the received bytes.
         """
         try:
             raw = await self.fetcher(demo)
@@ -4609,7 +4609,7 @@ class RederiveApp(App[None]):
             return
         finally:
             self.fetching = None
-        self.demonstrate(demo.file, demo.plotting, worksheet.decoded(raw))
+        self.demonstrate(demo.file, demo.plotting, raw)
 
     async def _downloaded(self, demo: catalogue.Demo) -> bytes:
         """Download one of the nine demos, keeping it in memory for this run.
@@ -4631,9 +4631,13 @@ class RederiveApp(App[None]):
         return raw
 
     def demonstrate(
-        self, name: str, plotting: bool = False, text: str | None = None
+        self,
+        name: str,
+        plotting: bool = False,
+        contents: str | bytes | None = None,
+        approximate: bool = False,
     ) -> None:
-        """Run `name` as a demo, from whatever state the program is in.
+        """Run `name` as a demo, from whatever state the program is in; see `_demo`.
 
         Used by the web page's demo menu, which can be clicked at any time: the program
         gets back to the command menu first, as `at_menu` does.
@@ -4642,41 +4646,70 @@ class RederiveApp(App[None]):
         unavailable.
         """
         self.greeting = False
-        self.at_menu(partial(self._demonstrate, name, plotting, text))
+        self.at_menu(
+            partial(self._demonstrate, name, plotting, contents, approximate)
+        )
 
-    def _demonstrate(self, name: str, plotting: bool, text: str | None) -> None:
+    def _demonstrate(
+        self,
+        name: str,
+        plotting: bool,
+        contents: str | bytes | None,
+        approximate: bool,
+    ) -> None:
         if plotting and not available():
             self._plot_refused(UNAVAILABLE)
             return
-        self._demo(name, plotting, text)
+        self._demo(name, plotting, contents, approximate)
 
     def _demo(
-        self, name: str, plotting: bool = False, text: str | None = None
+        self,
+        name: str,
+        plotting: bool = False,
+        contents: str | bytes | None = None,
+        approximate: bool = False,
     ) -> None:
         """Start the demo in `name`, or resume the paused one.
 
         Naming the paused demo's file resumes it, as the manual describes for issuing
-        another Demo command. Any other name starts from the first step.
+        another Demo command. Any other name starts from the first step. A name without
+        an extension is a script's, `.dmo`, or a gallery's, `.mth`.
 
-        `plotting` marks a plot gallery, whose steps are plotted rather than
-        simplified.
+        The file is a script, or a gallery if `plotting`, whose steps are plotted rather
+        than simplified; or a Derive for Windows worksheet, told apart by its contents,
+        whatever its name. With `approximate`, a step that would be simplified is
+        approximated instead: each of a script's, and of a worksheet's those that
+        compute an expression without a saved answer, in a worksheet that has none (see
+        `rederive.model.demonstration`).
 
-        `text` is the file's contents, passed for a just-downloaded demo, which isn't
-        stored on disk.
+        `contents` is the file's text or bytes, passed for a just-downloaded demo, which
+        isn't stored under its name.
         """
         suffix = worksheet.SUFFIX if plotting else worksheet.DEMO_SUFFIX
         path = worksheet.path_of(name, suffix)
         if self.demo is None or self.demo.path != path or self.demo.done:
             try:
-                contents = worksheet.text_of(path) if text is None else text
+                read = (
+                    worksheet.read(path)
+                    if contents is None
+                    else worksheet.contents_of(contents)
+                )
             except FileNotFoundError:
                 self._refuse_file(FILE_NOT_FOUND)
                 return
             except OSError:
                 self._refuse_file(CANNOT_READ)
                 return
-            action = Action.PLOT if plotting else Action.SIMPLIFY
-            self.demo = self.session.begin_demonstration(path, contents, action)
+            if plotting:
+                action = Action.PLOT
+            else:
+                action = Action.APPROXIMATE if approximate else Action.SIMPLIFY
+            # Starting a worksheet restores its state, which is part of the first step.
+            self.history.begin(self.session, DEMO_STEP)
+            self.demo = self.session.begin_demonstration(path, read, action)
+            begun = True
+        else:
+            begun = False
         # A resumed demo waits between steps again, even if End was pressed before it
         # was paused.
         self.demo.running = False
@@ -4685,25 +4718,30 @@ class RederiveApp(App[None]):
         self._hide_prompt()
         del self.stack[1:]
         self._restart_menu()
-        self._demo_step()
+        self._demo_step(begun)
 
-    def _demo_step(self) -> None:
+    def _demo_step(self, begun: bool = False) -> None:
         """Make the next step and start computing it.
 
         The session makes the moves of the step (see `Session.next_step`); the
         computation is dispatched, so it can be aborted like any other, and
         `_demo_ready` handles the result. It is computed as a line of the
         demonstration's file, so that a `LOAD` evaluated in it looks beside the file.
+
+        Each step is a command that undo takes back, `begun` already if the demo has
+        just started. Once the steps are out, the message line says what the file held
+        that could not be taken as it was, as Load says it.
         """
         demo = self.demo
         assert demo is not None
-        self.history.begin(self.session, DEMO_STEP)
+        if not begun:
+            self.history.begin(self.session, DEMO_STEP)
         # The closed-window flag applies only within one wait between steps.
         self.closed_window = False
         computation = self.session.next_step(demo)
         if computation is None:
             # Out of steps: the only ending that also closes the plot.
-            self._end_demo(finished=True)
+            self._end_demo(str(demo.report) or ENTER_OPTION, finished=True)
             return
         work: Callable[[], Awaitable[object]]
         if computation.action is Action.PLOT:

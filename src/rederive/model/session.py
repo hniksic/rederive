@@ -69,7 +69,13 @@ from rederive.display.prose import MARGIN, ProseLayout, lay_out
 from rederive.engine import client as engine
 from rederive.engine.replacing import same_expression
 from rederive.model import data, demonstration, dfw, markdown, state, worksheet
-from rederive.model.demonstration import Action, Computation, Computed, Demonstration
+from rederive.model.demonstration import (
+    Action,
+    Computation,
+    Computed,
+    Demonstration,
+    Recomputed,
+)
 from rederive.model.expr import VARIADIC, Kind, Node, parameter_names, variable_key
 from rederive.model.prose import Paragraph, Prose
 from rederive.model.settings import DEFAULTS, FIELDS, PLOT_PREFERENCES, Settings
@@ -2763,35 +2769,108 @@ class Session:
     # -- demonstrations ----------------------------------------------------
 
     def begin_demonstration(
-        self, path: Path, contents: str, action: Action = Action.SIMPLIFY
+        self,
+        path: Path,
+        contents: str | dfw.Worksheet,
+        action: Action = Action.SIMPLIFY,
     ) -> Demonstration:
         """Start the demonstration `contents`, read from `path`: a script, or a gallery
-        if `action` is Plot (see `rederive.model.demonstration`).
+        if `action` is Plot, or a Derive for Windows worksheet, whose expressions without
+        a saved answer `action` computes (see `rederive.model.demonstration`).
 
-        The history is not cleared: the steps are appended to it.
+        The history is not cleared: the steps are appended to it. A worksheet's state
+        block is restored here, before any step, as loading it restores it, and saving
+        afterwards is as after loading it (see `_read_from`).
         """
-        return Demonstration(path, demonstration.script(contents, action), action)
+        report = LoadReport()
+        if not isinstance(contents, dfw.Worksheet):
+            moves = demonstration.script(contents, action)
+            return Demonstration(path, moves, report, action)
+        with self.reading_file():
+            restored = self._restore(contents.state)
+            moves = demonstration.worksheet_moves(contents, self._computes, action)
+        report.not_restored = restored.not_restored
+        report.refused = restored.refused
+        report.ignored = restored.ignored
+        report.plots = contents.plots
+        report.embedded = contents.embedded
+        self._read_from(path, contents)
+        return Demonstration(path, moves, report, action, typed=False)
+
+    def _computes(self, text: str) -> bool:
+        """Whether a line of a worksheet, as the session would now read it, computes
+        something: it reads, and is no definition, declaration or string, nor a vector of
+        nothing else."""
+        try:
+            node = self._parse(text).node
+        except UNREADABLE:
+            return False
+        return any(
+            found.kind not in (Kind.ASSIGN, Kind.FUNDEF, Kind.DOMAIN, Kind.STRING)
+            for found in _defining(node)
+            if found.kind is not Kind.VECTOR or not found.children
+        )
 
     def next_step(self, demo: Demonstration) -> Computation | None:
         """Make `demo`'s moves up to its next computation, and return that, or None
         once every move is made.
 
-        A line is read as if typed on the Author line, in the session's input mode (see
-        `reading_file`). One that doesn't parse is passed over rather than stopping the
-        demonstration, there being no line to correct.
+        A line of a script is read as if typed on the Author line, in the session's input
+        mode (see `reading_file`); one that doesn't parse is passed over rather than
+        stopping the demonstration, there being no line to correct. A line of a
+        worksheet is read as loading it reads it, and one that doesn't parse is kept as
+        a string, as there, and computes nothing.
         """
         while not demo.done:
             move = demo.moves[demo.at]
             demo.at += 1
-            try:
-                with self.reading_file(demo.path, typed=True):
-                    entry = self.author(move.text)
-            except DeriveSyntaxError:
+            if isinstance(move, dfw.Text):
+                self._note(move.prose)
                 continue
-            if isinstance(move, Computed):
+            if isinstance(move, Recomputed):
+                source = demo.renamed.get(move.source)
+                if source is not None and move.source not in demo.kept:
+                    demo.comment = ""
+                    request = f"#{source}"
+                    return Computation(request, move.action, move.saved.number)
+                saved = move.saved
+                self._demonstrated(demo, saved.text, saved.annotation, saved.number)
+                continue
+            if demo.typed:
+                try:
+                    with self.reading_file(demo.path, typed=True):
+                        number = self.author(move.text).number
+                except DeriveSyntaxError:
+                    continue
+            else:
+                assert move.annotation is not None and move.number is not None
+                number = self._demonstrated(demo, move.text, move.annotation, move.number)
+            if isinstance(move, Computed) and number is not None:
                 demo.comment = move.comment
-                return Computation(f"#{entry.number}", move.action)
+                return Computation(f"#{number}", move.action)
         return None
+
+    def _demonstrated(
+        self, demo: Demonstration, text: str, annotation: str, number: int
+    ) -> int | None:
+        """Append the expression numbered `number` in `demo`'s worksheet, as loading the
+        worksheet appends it, and return its number here, or None if it was kept as a
+        string."""
+        annotation = AUTHORED if dfw.typed(annotation) else annotation
+        demo.renamed[number] = self._next_number
+        with self.reading_file():
+            try:
+                self._entered(text, annotation, demo.renamed.get)
+            except UNREADABLE:
+                kept = self._kept(text, annotation, demo.renamed.get)
+                demo.kept.add(number)
+                refused = self._refused_in(text)
+                if refused is not None:
+                    demo.report.refused += refused
+                else:
+                    demo.report.strings.append(kept.number)
+                return None
+        return demo.renamed[number]
 
     async def compute_step(self, demo: Demonstration, computation: Computation) -> Entry:
         """Simplify or approximate, as `computation` says, the expression it names.
@@ -2801,7 +2880,10 @@ class Session:
         """
         run = self.approx if computation.action is Action.APPROXIMATE else self.simplify
         with self.reading_file(demo.path, typed=True):
-            return await run(computation.request)
+            entry = await run(computation.request)
+        if computation.replaces is not None:
+            demo.renamed[computation.replaces] = entry.number
+        return entry
 
     def _read(self, path: Path, contents: str | dfw.Worksheet) -> LoadReport:
         """Append what `path` holds, and report what could not be taken as it was.
@@ -2819,10 +2901,7 @@ class Session:
         self.source = path
         if isinstance(contents, dfw.Worksheet):
             report = self._read_worksheet(contents)
-            # The worksheet is saved as a math file, never over the binary original: one
-            # named as a math file leaves the name to be given at the next save.
-            binary_math = path.suffix.lower() == worksheet.SUFFIX
-            self.file = None if binary_math else path.with_suffix(worksheet.SUFFIX)
+            self._read_from(path, contents)
             return report
         source = Source.from_file(contents, str(path))
         offset = self._next_number - 1
@@ -2865,6 +2944,18 @@ class Session:
                 report.extend(result.loaded)
         self.file = path
         return report
+
+    def _read_from(self, path: Path, sheet: dfw.Worksheet) -> None:
+        """Name the file the history is saved to after reading the worksheet `sheet`
+        from `path`, and note whether saving leaves out its plots and embedded objects.
+
+        The worksheet is saved as a math file, never over the binary original: one named
+        as a math file leaves the name to be given at the next save.
+        """
+        self.source = path
+        binary_math = path.suffix.lower() == worksheet.SUFFIX
+        self.file = None if binary_math else path.with_suffix(worksheet.SUFFIX)
+        self._unsaved_objects = bool(sheet.plots or sheet.embedded)
 
     def _read_worksheet(self, sheet: dfw.Worksheet) -> LoadReport:
         """Append a Derive for Windows worksheet, and restore the state it saved.
@@ -2916,7 +3007,6 @@ class Session:
         report.ignored = restored.ignored
         report.plots = sheet.plots
         report.embedded = sheet.embedded
-        self._unsaved_objects = bool(sheet.plots or sheet.embedded)
         return report
 
     def _restore(self, lines: Iterable[str | None]) -> _Restored:

@@ -558,6 +558,20 @@ async def test_a_picked_worksheet_of_derive_for_windows_loads_as_its_bytes(page,
         assert [entry.text for entry in app.session.entries] == ["x^3"]
 
 
+async def test_a_worksheet_picked_for_a_demonstration_runs_from_its_bytes(
+    page, storage
+):
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "o")
+        page.handlers["picked"](DFW.name, _worksheet("x^3", "x + x"))
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert [entry.text for entry in app.session.entries] == ["x^3", "x^3"]
+        assert storage.read(DFW) == _worksheet("x^3", "x + x")
+
+
 async def test_a_picked_file_without_an_extension_loads(page, storage):
     """At the prompt a name without an extension gets the command's, so the file is
     read, and stored, under that name, rather than not found under its own."""
@@ -579,7 +593,7 @@ async def test_a_picked_file_without_an_extension_loads(page, storage):
         (("t", "l", "s"), ".ini,text/plain"),
         (("t", "l", "t"), ".dat,text/plain"),
         (("t", "l", "u"), ".mth,.dfw,text/plain"),
-        (("t", "d", "o"), ".dmo,text/plain"),
+        (("t", "d", "o"), ".dmo,.dfw,text/plain"),
     ],
 )
 async def test_every_command_that_reads_a_file_opens_the_dialog(

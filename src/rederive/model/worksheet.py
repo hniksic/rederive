@@ -53,8 +53,9 @@ DATA_SUFFIX = ".dat"
 #: The extension of Derive for Windows worksheets, which are read but never written.
 DFW_SUFFIX = ".dfw"
 
-#: The extensions offered when choosing a worksheet to read.
+#: The extensions offered when choosing a worksheet to read, and a demonstration.
 READABLE = (SUFFIX, DFW_SUFFIX)
+DEMONSTRATED = (DEMO_SUFFIX, DFW_SUFFIX)
 
 CONTINUATION = "~"
 
@@ -173,8 +174,17 @@ def read(path: Path) -> str | dfw.Worksheet:
 
     Raises `OSError` on read errors, including a worksheet that can't be read whole.
     """
-    raw = platform.current().storage().read(path)
-    return dfw.read(raw) if dfw.is_worksheet(raw) else decoded(raw)
+    return contents_of(platform.current().storage().read(path))
+
+
+def contents_of(data: str | bytes) -> str | dfw.Worksheet:
+    """What a file holds, from its bytes as `read` tells them apart, or from its text.
+
+    Raises `OSError` for a worksheet that can't be read whole.
+    """
+    if isinstance(data, str):
+        return data
+    return dfw.read(data) if dfw.is_worksheet(data) else decoded(data)
 
 
 def string_line(line: str) -> bool:
