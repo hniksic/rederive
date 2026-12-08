@@ -32,15 +32,10 @@ from rederive.display.options import DisplayOptions
 from rederive.model.expr import VARIADIC, Kind, Node, is_chain
 from rederive.syntax.names import EXIT
 
-#: Word operators keep their spaces in both formats, since `xANDy` would lex as one
-#: name. `NOT` is handled separately as a prefix, and `SUB` never prints as a word (a
-#: subscript too deep to lower is written `a↓b`).
-_WORD_OPERATORS = {
-    Kind.AND: "AND",
-    Kind.OR: "OR",
-    Kind.XOR: "XOR",
-    Kind.IMP: "IMP",
-    Kind.IFF: "IFF",
+#: The symbols of the logical operators, by node kind.
+_LOGICAL = {
+    kind: glyphs.LOGICAL[kind.name]
+    for kind in (Kind.NOT, Kind.AND, Kind.OR, Kind.XOR, Kind.IMP, Kind.IFF)
 }
 
 #: Beyond this level a script is written flat, `^` as `a^b` and `SUB` as `a↓b`.
@@ -299,7 +294,10 @@ class Engine:
                 return self._relation(node, level, budget)
             case Kind.NOT:
                 inner = self.operand(node.children[0], level, budget, forms.NOT)
-                return row([text("NOT "), inner], node, (inner,))
+                sign = _LOGICAL[Kind.NOT]
+                if not self.options.compressed:
+                    sign += " "
+                return row([text(sign), inner], node, (inner,))
             case Kind.AND | Kind.OR | Kind.XOR | Kind.IMP | Kind.IFF:
                 return self._logical(node, level, budget)
             case Kind.INFIX:
@@ -500,7 +498,10 @@ class Engine:
         first = self.operand(left, level, budget, first_needs, own)
         second = self.operand(right, level, budget, second_needs)
         operator = str(node.value)
-        symbol = operator if operator == "\\" else f" {operator} "
+        if operator == "\\":
+            symbol = operator
+        else:
+            symbol = self._spaced(glyphs.SET_OPERATORS[operator])
         return row([first, text(symbol), second], node, (first, second))
 
     def _infix(self, node: Node, level: int, budget: int | None) -> Box:
@@ -520,15 +521,18 @@ class Engine:
             own = forms.precedence(node)
             first = self.operand(left, level, budget, own, own)
             second = self.operand(right, level, budget, own + 1)
+            if own == forms.RELATION:
+                # `⊆` is spaced as the other relations are.
+                symbol = self._spaced(glyphs.INFIX[word])
         return row([first, text(symbol), second], node, (first, second))
 
     def _logical(self, node: Node, level: int, budget: int | None) -> Box:
-        word = _WORD_OPERATORS[node.kind]
+        symbol = self._spaced(_LOGICAL[node.kind])
         left, right = node.children
         first_needs, second_needs = forms.logical_operands(node)
         first = self.operand(left, level, budget, first_needs, forms.precedence(node))
         second = self.operand(right, level, budget, second_needs)
-        return row([first, text(f" {word} "), second], node, (first, second))
+        return row([first, text(symbol), second], node, (first, second))
 
     # -- applications -------------------------------------------------------
 

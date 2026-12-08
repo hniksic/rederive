@@ -594,18 +594,18 @@ SINGLE_ROW = [
     ("3-(-2)", "3 - -2"),
     ("3+-2", "3 + -2"),
     ("a=b<c", "a = b < c"),
-    ("x>=1 AND NOT y<2", "x ≥ 1 AND NOT y < 2"),
+    ("x>=1 AND NOT y<2", "x ≥ 1 ∧ ¬ y < 2"),
     # `AND`, `OR` and `XOR` associate to the right, `IMP` and `IFF` to the left, so a
     # chain is drawn flat and only the other nesting keeps its parentheses.
-    ("x=1 OR x=2 OR x=3", "x = 1 OR x = 2 OR x = 3"),
-    ("(x=1 OR x=2) OR x=3", "(x = 1 OR x = 2) OR x = 3"),
-    ("a AND b AND c", "a AND b AND c"),
-    ("(a AND b) AND c", "(a AND b) AND c"),
-    ("a XOR b XOR c", "a XOR b XOR c"),
-    ("a IMP b IMP c", "a IMP b IMP c"),
-    ("(a IMP b) IMP c", "a IMP b IMP c"),
-    ("a IMP (b IMP c)", "a IMP (b IMP c)"),
-    ("a IFF (b IFF c)", "a IFF (b IFF c)"),
+    ("x=1 OR x=2 OR x=3", "x = 1 ∨ x = 2 ∨ x = 3"),
+    ("(x=1 OR x=2) OR x=3", "(x = 1 ∨ x = 2) ∨ x = 3"),
+    ("a AND b AND c", "a ∧ b ∧ c"),
+    ("(a AND b) AND c", "(a ∧ b) ∧ c"),
+    ("a XOR b XOR c", "a ⊻ b ⊻ c"),
+    ("a IMP b IMP c", "a → b → c"),
+    ("(a IMP b) IMP c", "a → b → c"),
+    ("a IMP (b IMP c)", "a → (b → c)"),
+    ("a IFF (b IFF c)", "a ↔ (b ↔ c)"),
     # A string is shown without its quotes, as Derive 6 shows `["a", " ", "bc"]` as
     # `[a,  , bc]`; the work area draws it in a color of its own.
     ('"hello"', "hello"),
@@ -622,10 +622,10 @@ SINGLE_ROW = [
     # A degree sign after an operand is the postfix `DEG`.
     ("90 deg", "90°"),
     ("(-135) DEG", "(-135)°"),
-    # Derive 6's word operators: the vector products as their signs, `SUB SUB` as
-    # arrows, the others as words.
-    ("p IFF q", "p IFF q"),
-    ("u SUBSET v", "u SUBSET v"),
+    # Derive 6's word operators: those with a sign in Derive's font as the sign, `SUB SUB`
+    # as arrows, the others as words.
+    ("p IFF q", "p ↔ q"),
+    ("u SUBSET v", "u ⊆ v"),
     ("a-b DOTPRODUCT c+d", "a - b • c + d"),
     ("(a+b) CROSSPRODUCT c", "(a + b) × c"),
     ("m COL [1,2]", "m COL [1, 2]"),
@@ -635,7 +635,10 @@ SINGLE_ROW = [
     ("F(x, y := 0) := x+y", "F(x, y := 0) := x + y"),
     ("(RETURN x)+1", "(RETURN(x)) + 1"),
     ("k :+ 1", "k :+ 1"),
-    ("{a,b} UNION ({1,...,n}\\c)", "{a, b} UNION {1, ..., n}\\c"),
+    ("{a,b} UNION ({1,...,n}\\c)", "{a, b} ∪ {1, ..., n}\\c"),
+    ("u INTERSECTION v", "u ∩ v"),
+    ("a /= b", "a ≠ b"),
+    ("NOT (p AND q)", "¬ (p ∧ q)"),
     # The quote touches its operand, which is fenced unless a primary.
     ("'(2+3)", "'(2 + 3)"),
     ("''(1+2)", "''(1 + 2)"),
@@ -646,6 +649,21 @@ SINGLE_ROW = [
 @pytest.mark.parametrize(("text", "expected"), SINGLE_ROW)
 def test_single_row_forms(text: str, expected: str) -> None:
     assert rendered(text) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("NOT p AND q", "¬p∧q"),
+        ("p OR q IMP r", "p∨q→r"),
+        ("a /= b", "a≠b"),
+        ("u UNION v SUBSET w", "u∪v⊆w"),
+    ],
+)
+def test_compressed_format_drops_the_spaces_around_symbols(
+    text: str, expected: str
+) -> None:
+    assert rendered(text, DisplayOptions(compressed=True)) == [expected]
 
 
 def test_the_layout_says_where_strings_were_drawn() -> None:

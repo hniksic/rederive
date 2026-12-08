@@ -22,7 +22,25 @@ TIMES: dict[str, str] = {ASTERISK: "*", DOT: "·", IMPLICIT: " "}
 DOT_PRODUCT = " ∙ "
 
 #: How the word operators of Derive 6 are drawn, where not as the word.
-INFIX: dict[str, str] = {"DOTPRODUCT": "•", "CROSSPRODUCT": "×", "SUB SUB": "↓↓"}
+INFIX: dict[str, str] = {
+    "DOTPRODUCT": "•",
+    "CROSSPRODUCT": "×",
+    "SUB SUB": "↓↓",
+    "SUBSET": "⊆",
+}
+
+#: The logical operators, by their word.
+LOGICAL: dict[str, str] = {
+    "NOT": "¬",
+    "AND": "∧",
+    "OR": "∨",
+    "XOR": "⊻",
+    "IMP": "→",
+    "IFF": "↔",
+}
+
+#: The set operators, by their word. The difference `\` is its own symbol.
+SET_OPERATORS: dict[str, str] = {"UNION": "∪", "INTERSECTION": "∩"}
 
 #: The postfix degree sign.
 DEGREE = "°"
@@ -98,9 +116,8 @@ GREEK: dict[str, str] = {
 
 NAMES: dict[str, str] = CONSTANTS | GREEK
 
-#: Operators that print differently from their canonical spelling. `/=` has no glyph in
-#: Derive's font and prints as written.
-OPERATORS: dict[str, str] = {"<=": "≤", ">=": "≥", "+-": "±"}
+#: Operators that print differently from their canonical spelling.
+OPERATORS: dict[str, str] = {"<=": "≤", ">=": "≥", "/=": "≠", "+-": "±"}
 
 #: The domain operator, which keeps its spaces in both formats.
 DOMAIN = " :ε "
