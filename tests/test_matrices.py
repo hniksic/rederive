@@ -100,6 +100,53 @@ def test_a_scalar_to_a_matrix_with_variables_stands_unless_it_is_diagonal():
     assert simp("DIF(#e^[[a, 1], [0, b]], a)") == "DIF(#e^[[a, 1], [0, b]], a)"
 
 
+def test_a_product_with_a_power_that_may_be_a_matrix_stands_until_it_is_one():
+    # A standing power of or to a matrix is no scalar to multiply each element by.
+    assert simp("[[1, 0], [0, 1]]*[[a, 1], [0, b]]^n") == (
+        "[[1, 0], [0, 1]] . [[a, 1], [0, b]]^n"
+    )
+    assert simp("[[a, 1], [0, b]]^n*[[1, 0], [0, 1]]") == (
+        "[[a, 1], [0, b]]^n . [[1, 0], [0, 1]]"
+    )
+    assert simp("[[1, 0], [0, 1]]*#e^[[a, 1], [0, b]]") == (
+        "[[1, 0], [0, 1]] . #e^[[a, 1], [0, b]]"
+    )
+    assert simp("[1, 2]*[[a, 1], [0, b]]^n") == "[1, 2] . [[a, 1], [0, b]]^n"
+    assert simp("[[1, 0], [0, 1]]/[[a, 1], [0, b]]^n") == (
+        "[[1, 0], [0, 1]] . (1/[[a, 1], [0, b]]^n)"
+    )
+    # Two of them keep their order, as matrices multiply.
+    assert simp("[[c, 0], [1, d]]^m*[[a, 1], [0, b]]^n") == (
+        "[[c, 0], [1, d]]^m . [[a, 1], [0, b]]^n"
+    )
+    # A scalar multiplies it as before.
+    assert simp("2*[[a, 1], [0, b]]^n") == "2*[[a, 1], [0, b]]^n"
+    assert simp("x*[[a, 1], [0, b]]^n") == "x*[[a, 1], [0, b]]^n"
+    # Its transpose stands, and so does APPEND of it.
+    assert simp("([[a, 1], [0, b]]^n)`") == "([[a, 1], [0, b]]^n)`"
+    assert simp("APPEND([[[a, 1], [0, b]]^n])") == "APPEND([[[a, 1], [0, b]]^n])"
+    # A substitution that gives the power a value works the product out.
+    assert simp("SUBST([[1, 0], [0, 1]]*[[a, 1], [0, b]]^n, n, 2)") == simp(
+        "[[1, 0], [0, 1]]*[[a, 1], [0, b]]^2"
+    )
+    assert simp("SUBST([[2, 0], [0, 1]] . [[a, 1], [0, b]]^n, n, 2)") == (
+        "[[2*a^2, 2*a + 2*b], [0, b^2]]"
+    )
+    assert simp("SUBST([[1, 0], [0, 1]]/[[a, 1], [0, b]]^n, n, 2)") == (
+        "[[1/a^2, -(a + b)/(a^2*b^2)], [0, 1/b^2]]"
+    )
+    assert simp("SUBST([[2, 0], [0, 1]]*#e^[[a, 1], [0, b]], [a, b], [1, 1])") == (
+        "[[2*#e, 2*#e], [0, #e]]"
+    )
+    assert simp("SUBST([[c, 0], [1, d]]^m*[[a, 1], [0, b]]^n, [m, n], [1, 1])") == (
+        simp("[[c, 0], [1, d]] . [[a, 1], [0, b]]")
+    )
+    assert simp("SUBST(([[a, 1], [0, b]]^n)`, n, 2)") == "[[a^2, 0], [a + b, b^2]]"
+    # A vector's power is a scalar for an even exponent and a vector for an odd one.
+    assert simp("SUBST([1, 2]^k*[[1, 0], [0, 1]], k, 2)") == "[[5, 0], [0, 5]]"
+    assert simp("SUBST([1, 2]^k*[[1, 0], [0, 1]], k, 3)") == "[5, 10]"
+
+
 def test_an_integer_power_of_an_integer_matrix_is_exact():
     assert simp("[[0, 1], [1, 1]]^10") == "[[34, 55], [55, 89]]"
     assert simp("[[0, 1], [1, 1]]^200") == simp(

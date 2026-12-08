@@ -158,6 +158,7 @@ from rederive.engine.to_sympy import (
     is_simple,
     is_number_test,
     is_statement,
+    pending_vector,
     simple_constants,
     iterated,
     multiplied,
@@ -967,9 +968,12 @@ class _Evaluator(Converter):
         return super()._transpose(operand)
 
     def may_be_vector(self, value: sp.Basic) -> bool:
-        """Whether `value`, which is no vector, may yet be one: in a definition being
-        shown, any variable in it may, as a call supplies the parameters (see
-        `_unsettled`). With `L(v) := v``, `F(m) := L(m)` is `F(m) := m``."""
+        """Whether `value`, which is no vector, may yet be one: a power of or to a vector
+        stands in it (`pending_vector`), or in a definition being shown, any variable in
+        it may, as a call supplies the parameters (see `_unsettled`). With `L(v) :=
+        v``, `F(m) := L(m)` is `F(m) := m``."""
+        if pending_vector(value):
+            return True
         return self.env.defining and any(
             not isinstance(symbol, StringLiteral) and hasattr(symbol, "name")
             for symbol in _free_symbols(value)

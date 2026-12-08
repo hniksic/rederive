@@ -138,6 +138,7 @@ __all__ = [
     "Added",
     "Dot",
     "FunDef",
+    "PendingDot",
     "InOrder",
     "InOrderOr",
     "Logical",
@@ -157,6 +158,7 @@ __all__ = [
     "Vector",
     "added",
     "arcs_off_the_line",
+    "pending_vector",
     "arctangent",
     "as_condition",
     "is_simple",
@@ -443,6 +445,20 @@ class Dot(sp.Function):
     """`u . v` where the shapes will not multiply."""
 
     nargs = 2
+
+
+class PendingDot(Dot):
+    """`u . v`, or `u*v`, which is the same between vectors, where an operand may yet
+    be a vector or matrix (`pending_vector`): `[[1, 0], [0, 1]]*[[a, 1], [0, b]]^n`
+    can't be taken element by element, as for a scalar, nor as a matrix product. It is
+    worked out once each operand is a vector or certainly a scalar, as a substitution
+    can make them."""
+
+    @classmethod
+    def eval(cls, left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
+        if all(isinstance(side, Vector) or _scalar(side) for side in (left, right)):
+            return dotted(left, right)
+        return None
 
 
 class Added(sp.Function):
@@ -2019,10 +2035,13 @@ class Converter:
         return Transposed(operand) if collapsed is None else collapsed
 
     def may_be_vector(self, value: sp.Basic) -> bool:
-        """Whether `value`, which is no vector, may yet be one: it mentions a parameter
-        of the definition at hand, which a call may supply with a vector. What treats a
-        variable as no vector then stands: `F(m) := m`` isn't `F(m) := m`, and `F(m) :=
-        APPEND([[1, 2], m])` isn't `F(m) := [1, 2, m]`."""
+        """Whether `value`, which is no vector, may yet be one: a power of or to a vector
+        stands in it (`pending_vector`), or it mentions a parameter of the definition
+        at hand, which a call may supply with a vector. What treats a variable as no
+        vector then stands: `F(m) := m`` isn't `F(m) := m`, and `F(m) := APPEND([[1,
+        2], m])` isn't `F(m) := [1, 2, m]`."""
+        if pending_vector(value):
+            return True
         return bool(self.parameters) and any(
             getattr(symbol, "name", "").split(" SUB ")[0] in self.parameters
             for symbol in getattr(value, "free_symbols", ())
@@ -2773,7 +2792,10 @@ def multiplied(factors: list[sp.Basic]) -> sp.Basic:
     of matrices in order.
 
     A product containing a declared nonscalar is taken the same way, since section 8.4
-    makes `a*b` the matrix product for matrices.
+    makes `a*b` the matrix product for matrices. So is one with a factor that may yet
+    be a vector (`pending_vector`) and a vector or another such factor, which stands
+    in order until they are worked out (`PendingDot`): a scalar times it is the
+    product as usual, `2*[[a, 1], [0, b]]^n`.
 
     A scalar times a set multiplies each element, and sets multiply as their Cartesian
     product. A set times anything else that isn't a scalar, such as a vector or the
@@ -2786,6 +2808,7 @@ def multiplied(factors: list[sp.Basic]) -> sp.Basic:
         isinstance(factor, (Vector, SetOf))
         or _vectorial(factor)
         or _symbolic_matrix(factor)
+        or pending_vector(factor)
         for factor in factors
     ):
         try:
@@ -2833,6 +2856,10 @@ def _times(left: sp.Basic, right: sp.Basic) -> sp.Basic:
     ):
         return sp.Mul(left, right)
     if isinstance(left, Vector) and isinstance(right, Vector):
+        return dotted(left, right)
+    if (pending_vector(left) or isinstance(left, Vector)) and (
+        pending_vector(right) or isinstance(right, Vector)
+    ):
         return dotted(left, right)
     if isinstance(left, Vector):
         return mapped(left, lambda element: _times(element, right))
@@ -2928,7 +2955,27 @@ def dotted(left: sp.Basic, right: sp.Basic) -> sp.Basic:
         _scalar(left) and isinstance(right, Vector)
     ):
         return _times(left, right)
+    if pending_vector(left) or pending_vector(right):
+        return PendingDot(left, right)
     return Dot(left, right)
+
+
+def pending_vector(value: sp.Basic) -> bool:
+    """Whether `value`, which is no vector, may yet be one, since a power of or to a
+    vector stands in it: `[[a, 1], [0, b]]^n`, `#e^[[a, 1], [0, b]]` and `[1, 2]^k`,
+    which is a vector for an odd k and a scalar for an even one, as well as arithmetic
+    and sympy's functions of them, `2*[[a, 1], [0, b]]^n`. A vector's elements don't
+    count: `[u, 1]` is a vector whatever `u` is."""
+    if isinstance(value, Power):
+        if any(isinstance(operand, Vector) for operand in value.args):
+            return True
+    elif not isinstance(value, (sp.Add, sp.Mul, sp.Pow, Dot, Added, Quotient)) and not (
+        isinstance(value, sp.Function)
+        and not isinstance(value, AppliedUndef)
+        and (type(value).__module__ or "").startswith("sympy.")
+    ):
+        return False
+    return any(pending_vector(operand) for operand in value.args)
 
 
 def _scalar(value: sp.Basic) -> bool:
@@ -2983,9 +3030,13 @@ def divided(left: sp.Basic, right: sp.Basic) -> sp.Basic:
     which LaplaceTransforms' shift of a power of `t` relies on, and a matrix divided by
     a flat vector divides each row, as in Derive 6.10: `[[1, 2], [3, 4]]/[3, 4]` is
     `[11/25, 1]`. A vector or set divided by a scalar is divided element by element.
+    Dividing by what may yet be a vector (`pending_vector`) multiplies by its inverse
+    too, which stands with it.
     """
     if _symbolic_matrix(right):
         return _times(left, _matrix_power(right, sp.Integer(-1)))
+    if pending_vector(right):
+        return _times(left, power(right, sp.Integer(-1)))
     if isinstance(right, Vector):
         matrix = matrix_of(right)
         flat = right.args and not any(isinstance(e, Vector) for e in right.args)

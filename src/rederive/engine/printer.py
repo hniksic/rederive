@@ -2381,6 +2381,9 @@ class TreePrinter(Printer):
         left, right = expr.args
         return _binop(".", self._print(left), self._print(right))
 
+    # Sympy looks up no print method of a function head's base class.
+    _print_PendingDot = _print_Dot
+
     def _print_UnevaluatedExpr(self, expr) -> Node:
         return self._print(expr.args[0])
 
