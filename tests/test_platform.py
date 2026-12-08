@@ -8,6 +8,7 @@ otherwise go untested against a real filesystem.
 """
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -88,3 +89,40 @@ def test_a_directory_is_listed_in_order_and_one_that_is_not_there_is_empty(tmp_p
     (tmp_path / "first.mth").write_text("")
     assert list(storage.names(tmp_path)) == ["first.mth", "second.mth"]
     assert list(storage.names(tmp_path / "nowhere")) == []
+
+
+def test_a_held_file_reads_where_it_was_kept_without_being_written(tmp_path):
+    """A download kept for the run reads as if it were in its directory.
+
+    That is what lets a demonstration's `LOAD` find the utility file fetched with it.
+    """
+    storage = DesktopStorage()
+    path = tmp_path / "Tensor.mth"
+    assert storage.keep(path, b"F(x) := x^2\r\n")
+    assert storage.read(path) == b"F(x) := x^2\r\n"
+    assert storage.exists(path)
+    assert list(storage.names(tmp_path)) == ["Tensor.mth"]
+    assert list(tmp_path.iterdir()) == []
+    # Text is held as UTF-8, as it would be written.
+    storage.keep(path, "α\n")
+    assert storage.read(path) == "α\n".encode()
+
+
+def test_a_file_on_disk_comes_before_a_held_one_of_the_same_name(tmp_path):
+    """The user's own file is the one meant, as a demo of the same name on disk is."""
+    storage = DesktopStorage()
+    path = tmp_path / "Tensor.mth"
+    storage.keep(path, b"held")
+    path.write_bytes(b"mine")
+    assert storage.read(path) == b"mine"
+    assert list(storage.names(tmp_path)) == ["Tensor.mth"]
+
+
+def test_a_held_file_is_found_however_its_directory_is_named(tmp_path, monkeypatch):
+    """Held under the working directory, it is there by a relative path too."""
+    monkeypatch.chdir(tmp_path)
+    storage = DesktopStorage()
+    storage.keep(Path("Tensor.mth"), b"held")
+    assert storage.read(tmp_path / "Tensor.mth") == b"held"
+    assert list(storage.names(Path())) == ["Tensor.mth"]
+    assert not storage.exists(tmp_path / "elsewhere" / "Tensor.mth")

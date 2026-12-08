@@ -2,7 +2,7 @@
 
 The catalog lists nine files and where to download them. It lives in Python because a
 desktop menu needs the same files. The tests check that galleries are flagged correctly
-and that every entry is available from every source.
+and that every entry is available from every DOS source.
 
 The page side covers what happens once a file has arrived: it is stored in the page's
 storage under its original name, and the app is told to run it as a script or a
@@ -15,12 +15,16 @@ page because a tab has no sockets, and the desktop's download paths, with `urlop
 answered from a table.
 """
 
+import dataclasses
+import itertools
 import re
 import time
 import zipfile
+import zlib
 from functools import partial
 from io import BytesIO
 from pathlib import Path
+from urllib.request import Request
 
 import pytest
 from fakepage import FakeTab, browser, jsnull
@@ -29,6 +33,7 @@ from rederive import fetch, platform
 from rederive.model import demos as catalogue
 from rederive.model import worksheet
 from rederive.model.demonstration import Action, Computed, script
+from rederive.model.demos import Companion, Piece
 from rederive.platform.web import Web
 from rederive.web.demos import Demos
 
@@ -41,8 +46,10 @@ GALLERY = b'"A spike:"\r\n\r\n2*SIN(LN(ABS(x)))\r\n\x1a'
 
 def test_every_demonstration_is_named_by_the_file_it_is():
     """A demonstration is named by its file name, since that is what it is saved as."""
-    assert catalogue.named("ALGEBRA.DMO").title == "Algebra"
+    assert catalogue.named("Algebra.dmo").title == "Algebra"
     assert catalogue.named("algebra.dmo") is None
+    # The DOS name says where to download it from, not what it is called.
+    assert catalogue.named("ALGEBRA.DMO") is None
     assert catalogue.named("NOTHING.DMO") is None
 
 
@@ -56,12 +63,31 @@ def test_the_galleries_are_the_files_whose_steps_are_drawn():
         assert demo.file.lower().endswith(expected)
 
 
-def test_every_demonstration_can_be_had_from_every_source():
+def test_every_dos_demonstration_can_be_had_from_every_dos_source():
     for demo in catalogue.DEMOS:
+        if demo.dos is None:
+            assert demo.urls == ()
+            continue
         assert len(demo.urls) == len(catalogue.SOURCES)
         for url in demo.urls:
             assert url.startswith("https://")
-            assert url.endswith(demo.file)
+            assert url.endswith(demo.dos)
+
+
+def test_the_scripts_are_derive_6s_and_the_galleries_only_on_dos():
+    """Derive 6.1's installer holds every script but none of the galleries."""
+    for demo in catalogue.DEMOS:
+        assert (demo.piece is None) == demo.plotting
+    # The pieces are distinct streams, one after another in the installer, the files
+    # the scripts load among them.
+    pieces = {demo.piece for demo in catalogue.DEMOS if demo.piece is not None}
+    pieces.update(
+        companion.piece for demo in catalogue.DEMOS for companion in demo.companions
+    )
+    ordered = sorted(pieces, key=lambda piece: piece.start)
+    for before, after in itertools.pairwise(ordered):
+        # Each stream is followed by its four-byte CRC.
+        assert before.start + before.length + 4 <= after.start
 
 
 # -- what the two sides promise each other ------------------------------------
@@ -166,9 +192,15 @@ def test_the_page_is_handed_the_menu_it_is_to_build(demos, page):
     assert [entry["title"] for entry in offered] == [
         demo.title for demo in catalogue.DEMOS
     ]
-    # Each entry carries its URLs: Python decides where the file is, but only the page
-    # can fetch it.
-    assert offered[0]["urls"] == list(catalogue.DEMOS[0].urls)
+    # Each entry carries where it is: Python decides that, but only the page can fetch
+    # it.
+    first = catalogue.DEMOS[0]
+    assert offered[0]["urls"] == list(first.urls)
+    assert offered[0]["dos"] == first.dos
+    assert offered[0]["piece"] == dataclasses.asdict(first.piece)
+    assert offered[0]["companions"] == []
+    gallery = catalogue.DEMOS.index(catalogue.named("PLOT2D.MTH"))
+    assert offered[gallery]["piece"] is None
     # Entries also carry the menu group headings, in order.
     assert [entry["group"] for entry in offered[:1] + offered[-1:]] == [
         catalogue.SCRIPTS,
@@ -184,17 +216,17 @@ def test_the_app_is_entered_through_its_loop_and_not_from_the_click(page):
     """
     clicked = FakeApp(deferring=True)
     Demos(page, clicked, platform.current().storage()).attend()
-    chose(page, "ALGEBRA.DMO", SCRIPT)
+    chose(page, "Algebra.dmo", SCRIPT)
     assert clicked.demonstrated == []
     clicked.pump()
-    assert clicked.demonstrated == [("ALGEBRA.DMO", False)]
+    assert clicked.demonstrated == [("Algebra.dmo", False)]
 
 
 def test_a_script_lands_in_the_page_and_runs(demos, page, app):
-    chose(page, "ALGEBRA.DMO", SCRIPT)
-    assert app.demonstrated == [("ALGEBRA.DMO", False)]
+    chose(page, "Algebra.dmo", SCRIPT)
+    assert app.demonstrated == [("Algebra.dmo", False)]
     # It is then stored under its own name, which Transfer Demo can use to run it again.
-    assert stored("ALGEBRA.DMO") == (Computed("2 + 3", "adds two numbers"),)
+    assert stored("Algebra.dmo") == (Computed("2 + 3", "adds two numbers"),)
 
 
 def test_a_gallery_runs_as_the_kind_that_is_drawn(demos, page, app):
@@ -211,8 +243,13 @@ def test_the_page_is_told_where_the_whole_diskette_is(demos, page):
     assert page.handlers["image"] == catalogue.IMAGE
 
 
+def test_the_page_is_told_where_the_installer_is_readable_whole(demos, page):
+    """A page can't read a range of the installer, only all of it, through CORS."""
+    assert page.handlers["installer"] == catalogue.INSTALLER_WHOLE
+
+
 def test_a_demonstration_can_be_kept_without_being_run(demos, page, app):
-    """The other eight files from a downloaded diskette are kept without running them."""
+    """The rest of a downloaded installer or diskette is kept without being run."""
     keep(page, "PLOT2D.MTH", GALLERY)
     assert app.demonstrated == []
     assert kept(page, "PLOT2D.MTH")
@@ -232,12 +269,12 @@ def test_a_demonstration_the_page_has_is_run_without_a_download(demos, page, app
     The page then passes JS `null`, which is falsy but is not `None`; a check by identity
     would treat it as bytes and try to read from it.
     """
-    assert not kept(page, "ALGEBRA.DMO")
-    chose(page, "ALGEBRA.DMO", SCRIPT)
-    assert kept(page, "ALGEBRA.DMO")
-    chose(page, "ALGEBRA.DMO", jsnull)
-    assert app.demonstrated == [("ALGEBRA.DMO", False)] * 2
-    assert stored("ALGEBRA.DMO") == (Computed("2 + 3", "adds two numbers"),)
+    assert not kept(page, "Algebra.dmo")
+    chose(page, "Algebra.dmo", SCRIPT)
+    assert kept(page, "Algebra.dmo")
+    chose(page, "Algebra.dmo", jsnull)
+    assert app.demonstrated == [("Algebra.dmo", False)] * 2
+    assert stored("Algebra.dmo") == (Computed("2 + 3", "adds two numbers"),)
 
 
 def test_nothing_is_kept_for_a_name_that_is_on_no_list(demos, page):
@@ -253,44 +290,44 @@ def test_a_name_that_is_on_no_list_runs_nothing(demos, page, app):
 
 def test_a_demonstration_starts_without_a_notice(demos, page):
     """The demonstration itself shows that it started; storing it needs no mention."""
-    chose(page, "ALGEBRA.DMO", SCRIPT)
+    chose(page, "Algebra.dmo", SCRIPT)
     chose(page, "PLOT2D.MTH", GALLERY)
     assert page.notices == []
 
 
 def test_a_file_the_original_wrote_is_read_in_its_own_encoding(demos, page):
     """The original's files are in code page 437, including their Greek letters."""
-    chose(page, "ARITH.DMO", "; the angle α\r\nSIN(x)\r\n\x1a".encode("cp437"))
-    assert stored("ARITH.DMO") == (Computed("SIN(x)", "the angle α"),)
+    chose(page, "Arithmetic.dmo", "; the angle α\r\nSIN(x)\r\n\x1a".encode("cp437"))
+    assert stored("Arithmetic.dmo") == (Computed("SIN(x)", "the angle α"),)
 
 
 def test_a_demonstration_asked_for_too_early_is_refused_in_words(page):
     """The button appears on the first frame, before the program is running."""
     starting = FakeApp(running=False)
     Demos(page, starting, platform.current().storage()).attend()
-    chose(page, "ALGEBRA.DMO", SCRIPT)
+    chose(page, "Algebra.dmo", SCRIPT)
     assert starting.demonstrated == []
     assert page.notices == [
         "Rederive is still starting; try the demonstration again in a moment"
     ]
     # Nothing is kept; the file is downloaded again when the user retries.
-    assert not platform.current().storage().exists(Path("ALGEBRA.DMO"))
+    assert not platform.current().storage().exists(Path("Algebra.dmo"))
 
 
-# -- the command that offers the same nine ------------------------------------
+# -- the command that offers the same files -----------------------------------
 #
 # `Transfer Demo` is available in a page too, but a tab has no sockets, so the command
 # fetches through the page and keeps the file in page storage.
 
 
 async def test_the_command_downloads_through_the_page(demos, page, arith):
-    page.archive["ARITH.DMO"] = SCRIPT
+    page.archive["Arithmetic.dmo"] = SCRIPT
     assert await demos.brought(arith) == SCRIPT
-    assert page.fetched == ["ARITH.DMO"]
+    assert page.fetched == ["Arithmetic.dmo"]
     # It is stored under its original name, so it isn't downloaded twice and the
     # Transfer commands can find it.
-    assert kept(page, "ARITH.DMO")
-    assert stored("ARITH.DMO") == (Computed("2 + 3", "adds two numbers"),)
+    assert kept(page, "Arithmetic.dmo")
+    assert stored("Arithmetic.dmo") == (Computed("2 + 3", "adds two numbers"),)
     # Nothing is downloaded to the user's disk, as a save in a page would be.
     assert page.downloads == []
 
@@ -302,7 +339,7 @@ async def test_a_download_the_page_refuses_says_so_in_one_sentence(demos, arith)
     """
     with pytest.raises(OSError, match="^the server said 503$"):
         await demos.brought(arith)
-    assert not platform.current().storage().exists(Path("ARITH.DMO"))
+    assert not platform.current().storage().exists(Path("Arithmetic.dmo"))
 
 
 # -- the desktop's own download -----------------------------------------------
@@ -315,8 +352,9 @@ async def test_a_download_the_page_refuses_says_so_in_one_sentence(demos, arith)
 class Answer:
     """The part of a `urlopen` response that `fetch` uses."""
 
-    def __init__(self, raw: bytes) -> None:
+    def __init__(self, raw: bytes, status: int = 200) -> None:
         self.raw = raw
+        self.status = status
 
     def read(self, size: int = -1) -> bytes:
         return self.raw if size < 0 else self.raw[:size]
@@ -328,18 +366,29 @@ class Answer:
         return False
 
 
-def serving(held, slow=()):
+def serving(held, slow=(), asked=None, ranges=True):
     """A fake `urlopen` serving `held` by URL and raising OSError for other URLs.
 
     URLs in `slow` answer after a short delay, so a test can control who wins a race.
+    Each URL requested is appended to `asked`, if given, with the range requested. A
+    range is served as asked unless `ranges` is false, in which case the whole file is
+    sent, as some servers do.
     """
 
-    def opened(url, timeout=None):
+    def opened(request, timeout=None):
+        url, wanted = request, None
+        if isinstance(request, Request):
+            url, wanted = request.full_url, request.get_header("Range")
+        if asked is not None:
+            asked.append((url, wanted))
         if url in slow:
             time.sleep(0.05)
         if url not in held:
             raise OSError(f"the server said 503: {url}")
-        return Answer(held[url])
+        if wanted is None or not ranges:
+            return Answer(held[url])
+        first, last = map(int, wanted.removeprefix("bytes=").split("-"))
+        return Answer(held[url][first : last + 1], status=206)
 
     return opened
 
@@ -353,24 +402,147 @@ def diskette(files):
     return raw.getvalue()
 
 
+def deflated(data):
+    """`data` as a raw deflate stream, as the installer stores a file."""
+    packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    return packer.compress(data) + packer.flush()
+
+
+def installer(demo, data, crc=None, companions=()):
+    """An installer holding `data` for `demo`, and `demo` with its piece moved there.
+
+    The file sits after some padding and is followed by its CRC, as in the real one.
+    `crc` overrides the CRC the catalog gives, for a piece that is not what it claims.
+    `companions` are pairs of a file name and the contents of a file `demo` loads,
+    placed after it.
+    """
+    whole = bytearray(100)
+
+    def placed(contents, claimed=None):
+        packed = deflated(contents)
+        checked = zlib.crc32(contents)
+        piece = Piece(len(whole), len(packed), checked if claimed is None else claimed)
+        whole.extend(packed + checked.to_bytes(4, "little") + bytes(100))
+        return piece
+
+    piece = placed(data, crc)
+    loaded = tuple(Companion(file, placed(contents)) for file, contents in companions)
+    moved = dataclasses.replace(demo, piece=piece, companions=loaded or demo.companions)
+    return bytes(whole), moved
+
+
+#: A DOS copy of a script, told apart from the installer's by its wording.
+DOS_SCRIPT = b"; adds two numbers, the DOS way\r\n2 + 3\r\n\x1a"
+
+
 @pytest.fixture
 def arith():
-    return catalogue.named("ARITH.DMO")
+    return catalogue.named("Arithmetic.dmo")
 
 
-def test_the_file_comes_off_the_preferred_source_even_when_it_answers_last(
-    monkeypatch, arith
-):
-    """The versions' scripts differ, so which one is shown must not depend on timing."""
-    first, second = arith.urls
-    held = {first: SCRIPT, second: b"; another version\r\n2 + 3\r\n\x1a"}
-    monkeypatch.setattr(fetch, "urlopen", serving(held, slow=[first]))
+@pytest.fixture
+def plot2d():
+    return catalogue.named("PLOT2D.MTH")
+
+
+def test_a_script_is_cut_out_of_the_installer(monkeypatch, arith):
+    """Only the script's own bytes are asked for, not the 7.5 MB they are part of."""
+    whole, arith = installer(arith, SCRIPT)
+    asked = []
+    held = {catalogue.INSTALLER: whole, **dict.fromkeys(arith.urls, DOS_SCRIPT)}
+    monkeypatch.setattr(fetch, "urlopen", serving(held, asked=asked))
     assert fetch.fetched(arith) == SCRIPT
+    last = arith.piece.start + arith.piece.length - 1
+    assert asked == [(catalogue.INSTALLER, f"bytes={arith.piece.start}-{last}")]
 
 
-def test_the_preferred_source_is_derive_4():
-    """Derive 4's scripts are the later version, so they are the ones shown."""
-    assert "derive-for-dos-v-4" in catalogue.named("ARITH.DMO").urls[0]
+def test_a_script_comes_with_the_file_it_loads(monkeypatch, arith):
+    """The file it loads is passed on to be kept beside it, where its `LOAD` looks."""
+    whole, loading = installer(
+        arith, SCRIPT, companions=[("Squares.mth", b"F(x) := x^2\r\n")]
+    )
+    monkeypatch.setattr(fetch, "urlopen", serving({catalogue.INSTALLER: whole}))
+    kept = {}
+    got = fetch.fetched(loading, lambda file, data: kept.update({file: data}))
+    assert got == SCRIPT
+    assert kept == {"Squares.mth": b"F(x) := x^2\r\n"}
+
+
+def test_a_script_without_the_file_it_loads_comes_from_elsewhere(monkeypatch, arith):
+    """Half a demonstration is not taken: the DOS copy stands in for the whole."""
+    whole, loading = installer(
+        arith, SCRIPT, companions=[("Squares.mth", b"F(x) := x^2\r\n")]
+    )
+    # The utility file's bytes are spoiled, so it fails its CRC.
+    broken = bytearray(whole)
+    spoiled = loading.companions[0].piece
+    broken[spoiled.start : spoiled.start + spoiled.length] = bytes(spoiled.length)
+    held = {catalogue.INSTALLER: bytes(broken), **dict.fromkeys(arith.urls, DOS_SCRIPT)}
+    monkeypatch.setattr(fetch, "urlopen", serving(held))
+    kept = {}
+    got = fetch.fetched(loading, lambda file, data: kept.update({file: data}))
+    assert got == DOS_SCRIPT
+    assert kept == {}
+
+
+def test_a_file_only_in_the_installer_has_nowhere_else_to_come_from(monkeypatch, arith):
+    """Without a DOS copy, what the installer refused is said, and nothing else asked."""
+    whole, only = installer(dataclasses.replace(arith, dos=None), SCRIPT, crc=12345)
+    asked = []
+    monkeypatch.setattr(
+        fetch, "urlopen", serving({catalogue.INSTALLER: whole}, asked=asked)
+    )
+    with pytest.raises(OSError, match="not a file of the original"):
+        fetch.fetched(only)
+    assert {url for url, _ in asked} == {catalogue.INSTALLER}
+
+
+def test_the_real_pieces_are_asked_of_the_real_installer(monkeypatch, arith):
+    """The catalog's own piece is what is requested, and its CRC what is checked."""
+    whole = bytearray(arith.piece.start + arith.piece.length)
+    asked = []
+    held = {catalogue.INSTALLER: bytes(whole), **dict.fromkeys(arith.urls, DOS_SCRIPT)}
+    monkeypatch.setattr(fetch, "urlopen", serving(held, asked=asked))
+    # Zeros are not the file, so the DOS copy stands in.
+    assert fetch.fetched(arith) == DOS_SCRIPT
+    assert asked[0] == (
+        catalogue.INSTALLER,
+        f"bytes={arith.piece.start}-{arith.piece.start + arith.piece.length - 1}",
+    )
+
+
+def test_a_piece_that_is_not_the_file_gives_way_to_the_dos_copy(monkeypatch, arith):
+    """A stream that inflates but fails its CRC is not taken for the file."""
+    whole, arith = installer(arith, SCRIPT, crc=12345)
+    held = {catalogue.INSTALLER: whole, **dict.fromkeys(arith.urls, DOS_SCRIPT)}
+    monkeypatch.setattr(fetch, "urlopen", serving(held))
+    assert fetch.fetched(arith) == DOS_SCRIPT
+
+
+def test_an_installer_sent_whole_gives_way_to_the_dos_copy(monkeypatch, arith):
+    """A server that ignores the range would send 7.5 MB, which is not read."""
+    whole, arith = installer(arith, SCRIPT)
+    held = {catalogue.INSTALLER: whole, **dict.fromkeys(arith.urls, DOS_SCRIPT)}
+    monkeypatch.setattr(fetch, "urlopen", serving(held, ranges=False))
+    assert fetch.fetched(arith) == DOS_SCRIPT
+
+
+def test_a_gallery_is_not_looked_for_in_the_installer(monkeypatch, plot2d):
+    asked = []
+    held = dict.fromkeys(plot2d.urls, GALLERY)
+    monkeypatch.setattr(fetch, "urlopen", serving(held, asked=asked))
+    assert fetch.fetched(plot2d) == GALLERY
+    assert catalogue.INSTALLER not in [url for url, _ in asked]
+
+
+def test_derive_4s_copy_is_preferred_even_when_it_answers_last(monkeypatch, arith):
+    """Its scripts are nearly Derive 6's, while 3.14's are older; which one is shown
+    must not depend on timing."""
+    derive4, derive314 = arith.urls
+    assert "derive-for-dos-v-4" in derive4 and "derive314cas" in derive314
+    held = {derive4: SCRIPT, derive314: DOS_SCRIPT}
+    monkeypatch.setattr(fetch, "urlopen", serving(held, slow=[derive4]))
+    assert fetch.fetched(arith) == SCRIPT
 
 
 def test_a_source_that_refuses_slowly_is_passed_over_for_one_that_does_not(
@@ -395,47 +567,60 @@ def test_a_source_that_refuses_is_passed_over_for_one_that_does_not(
     ids=["nothing", "an apology", "something far too big"],
 )
 def test_what_comes_back_has_to_be_a_file_of_the_originals(
-    monkeypatch, arith, answered
+    monkeypatch, plot2d, answered
 ):
     """A relay may serve its own error page with status 200, so the content is checked."""
-    held = dict.fromkeys(arith.urls, answered)
+    held = dict.fromkeys(plot2d.urls, answered)
     monkeypatch.setattr(fetch, "urlopen", serving(held))
     with pytest.raises(OSError, match="not a file of the original"):
-        fetch.fetched(arith)
+        fetch.fetched(plot2d)
 
 
 def test_the_whole_diskette_is_the_road_left_when_neither_source_opens_one(
     monkeypatch, arith
 ):
     """Both sources rely on the same extractor, so they tend to fail together."""
-    image = diskette({demo.file: SCRIPT for demo in catalogue.DEMOS})
+    image = diskette({demo.dos: SCRIPT for demo in catalogue.DEMOS if demo.dos})
     monkeypatch.setattr(fetch, "urlopen", serving({catalogue.IMAGE: image}))
     assert fetch.fetched(arith) == SCRIPT
 
 
-def test_the_diskette_hands_over_the_eight_nobody_asked_for(monkeypatch, arith):
-    """The other files in the image are kept, so they never need downloading again."""
-    image = diskette({demo.file: SCRIPT for demo in catalogue.DEMOS})
+def test_the_diskette_hands_over_the_galleries_nobody_asked_for(monkeypatch, arith):
+    """The galleries in the image are kept, so they never need downloading again.
+
+    The other scripts are not: their own source is the installer, which may well
+    answer next time.
+    """
+    image = diskette({demo.dos: SCRIPT for demo in catalogue.DEMOS if demo.dos})
     monkeypatch.setattr(fetch, "urlopen", serving({catalogue.IMAGE: image}))
     kept = {}
     fetch.fetched(arith, lambda file, data: kept.update({file: data}))
-    assert sorted(kept) == sorted(
-        demo.file for demo in catalogue.DEMOS if demo.file != arith.file
-    )
+    galleries = [demo.file for demo in catalogue.DEMOS if demo.plotting]
+    assert sorted(kept) == sorted(galleries)
 
 
-def test_the_archives_refusal_is_the_one_reported_when_no_road_is_open(
+def test_a_gallery_from_the_diskette_leaves_the_other_two(monkeypatch, plot2d):
+    image = diskette({demo.dos: GALLERY for demo in catalogue.DEMOS if demo.dos})
+    monkeypatch.setattr(fetch, "urlopen", serving({catalogue.IMAGE: image}))
+    kept = {}
+    got = fetch.fetched(plot2d, lambda file, data: kept.update({file: data}))
+    assert got == GALLERY
+    assert sorted(kept) == ["PLOT3D.MTH", "PLOTPARA.MTH"]
+
+
+def test_the_installers_refusal_is_the_one_reported_when_no_road_is_open(
     monkeypatch, arith
 ):
     """The error from the first route, the one expected to work, is the one reported."""
     monkeypatch.setattr(fetch, "urlopen", serving({}))
-    with pytest.raises(OSError, match="the server said 503"):
+    with pytest.raises(OSError, match=re.escape(catalogue.INSTALLER)):
         fetch.fetched(arith)
 
 
 def test_a_diskette_that_will_not_open_leaves_the_archives_refusal_standing(
-    monkeypatch, arith
+    monkeypatch, plot2d
 ):
+    """Of the two DOS sources, the preferred one's refusal is reported."""
     monkeypatch.setattr(fetch, "urlopen", serving({catalogue.IMAGE: b"not a zip"}))
-    with pytest.raises(OSError, match="the server said 503"):
-        fetch.fetched(arith)
+    with pytest.raises(OSError, match=re.escape(plot2d.urls[0])):
+        fetch.fetched(plot2d)

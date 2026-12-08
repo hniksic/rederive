@@ -1,9 +1,12 @@
 """Download the original's demonstrations on the desktop.
 
-The counterpart of `web/demos.js`: query all of a demonstration's URLs at once and take
-the most preferred answer, falling back to the whole diskette image when the archive's
-extractor is down. Unlike the browser, the desktop needs no CORS relay and no handwritten
-zip reader; it fetches the image directly and opens it with `zipfile`.
+The counterpart of `web/demos.js`. A file of Derive 6's is cut out of Derive 6.1's
+installer: only its own bytes are requested, then inflated and checked against its CRC,
+and the same for each file it loads. Failing that, and for a gallery, the DOS copy is
+fetched: all of its URLs are queried at once and the most preferred answer taken,
+falling back to the whole diskette image when the archive's extractor is down. Unlike
+the browser, the desktop needs no CORS relay and no handwritten zip reader; it fetches
+the range or the image directly and opens the image with `zipfile`.
 
 This only runs when a demonstration is requested and not already on disk.
 
@@ -17,11 +20,12 @@ from __future__ import annotations
 import queue
 import threading
 import zipfile
+import zlib
 from collections.abc import Callable
 from io import BytesIO
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
-from rederive.model.demos import DEMOS, IMAGE, Demo
+from rederive.model.demos import DEMOS, IMAGE, INSTALLER, Demo, Piece
 
 __all__ = ["fetched"]
 
@@ -30,8 +34,8 @@ __all__ = ["fetched"]
 TIMEOUT = 10.0
 
 #: Size limits for a single demonstration and for the diskette image. The largest
-#: demonstration is a few KB and the diskette about 300 KB, so anything larger is not
-#: what we asked for.
+#: demonstration is a worksheet of 46 KB and the diskette about 300 KB, so anything
+#: larger is not what we asked for.
 LARGEST_FILE = 65536
 LARGEST_IMAGE = 4 * 1024 * 1024
 
@@ -39,25 +43,77 @@ LARGEST_IMAGE = 4 * 1024 * 1024
 #: status alone can't be trusted.
 HTML = b"<"
 
+#: The status of a response holding only the range asked for.
+PARTIAL = 206
+
 NOT_A_FILE = "what came back was not a file of the original"
+
+#: Said when the installer is sent whole rather than the part of it asked for. Reading
+#: it would mean 7.5 MB for a few thousand bytes.
+NOT_A_PART = "the archive would not send part of the installer"
 
 
 def fetched(demo: Demo, keep: Callable[[str, bytes], None] | None = None) -> bytes:
     """Return the contents of `demo`. Raises OSError if no source works.
 
-    Normally the file is extracted server-side by the archive. When that fails (it
-    fails for all URLs at once, being the same service), the whole diskette is
-    downloaded and unpacked here. Since the other demonstrations then come for free,
-    they are passed to `keep` so they never need to be fetched again.
+    A file of Derive 6's comes out of its installer, with the files it loads, which are
+    passed to `keep`. If that fails, or for a gallery, the DOS file is extracted
+    server-side by the archive. When that fails too (it fails for all URLs at once,
+    being the same service), the whole diskette is downloaded and unpacked here. Since
+    the galleries then come for free, they are passed to `keep` so they never need to
+    be fetched again. A file only in the installer has no other source.
     """
+    refused: OSError | None = None
+    if demo.piece is not None:
+        try:
+            found = _cut(demo.piece)
+            companions = [(other.file, _cut(other.piece)) for other in demo.companions]
+        except OSError as trouble:
+            refused = trouble
+        else:
+            if keep is not None:
+                for file, data in companions:
+                    keep(file, data)
+            return found
+        if not demo.urls:
+            raise refused
     try:
         return _preferred(demo.urls)
-    except OSError as refused:
-        try:
-            return _unpacked(demo.file, keep)
-        except OSError:
-            # Report the primary source's error, which is the more informative one.
-            raise refused from None
+    except OSError as trouble:
+        refused = refused or trouble
+    try:
+        return _unpacked(demo, keep)
+    except OSError:
+        # Report the first source's error: it is the one expected to work.
+        raise refused from None
+
+
+def _cut(piece: Piece) -> bytes:
+    """Return the file at `piece` in Derive 6.1's installer.
+
+    Only the piece's own bytes are requested, and what comes back is checked against
+    its CRC, so a wrong answer is never taken for the file.
+    """
+    last = piece.start + piece.length - 1
+    request = Request(INSTALLER, headers={"Range": f"bytes={piece.start}-{last}"})
+    with urlopen(request, timeout=TIMEOUT) as answer:
+        if answer.status != PARTIAL:
+            raise OSError(NOT_A_PART)
+        raw: bytes = answer.read(piece.length + 1)
+    return _inflated(raw, piece)
+
+
+def _inflated(raw: bytes, piece: Piece) -> bytes:
+    """Return the file compressed in `raw`, if it is the one `piece` describes."""
+    inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+    try:
+        file = inflater.decompress(raw, LARGEST_FILE + 1)
+    except zlib.error:
+        raise OSError(NOT_A_FILE) from None
+    whole = inflater.eof and not inflater.unused_data
+    if not whole or zlib.crc32(file) != piece.crc:
+        raise OSError(NOT_A_FILE)
+    return file
 
 
 def _preferred(urls: tuple[str, ...]) -> bytes:
@@ -106,20 +162,27 @@ def _got(url: str, largest: int) -> bytes:
     return raw
 
 
-def _unpacked(file: str, keep: Callable[[str, bytes], None] | None) -> bytes:
-    """Extract `file` from the whole diskette, passing the other demos to `keep`."""
+def _unpacked(demo: Demo, keep: Callable[[str, bytes], None] | None) -> bytes:
+    """Extract `demo` from the whole diskette, passing the galleries to `keep`.
+
+    The other scripts are not kept, since their own source is the installer, which may
+    well answer next time.
+    """
     raw = _got(IMAGE, LARGEST_IMAGE)
     try:
         image = zipfile.ZipFile(BytesIO(raw))
         found = {name.rpartition("/")[2].upper(): name for name in image.namelist()}
-        wanted = found.get(file.upper())
+        assert demo.dos is not None
+        wanted = found.get(demo.dos.upper())
         if wanted is None:
-            raise OSError(f"the diskette has no {file}")
+            raise OSError(f"the diskette has no {demo.dos}")
         if keep is not None:
-            for demo in DEMOS:
-                inside = found.get(demo.file.upper())
-                if inside is not None and demo.file != file:
-                    keep(demo.file, image.read(inside))
+            for other in DEMOS:
+                if other.dos is None or other.piece is not None or other == demo:
+                    continue
+                inside = found.get(other.dos.upper())
+                if inside is not None:
+                    keep(other.file, image.read(inside))
         return image.read(wanted)
     except (zipfile.BadZipFile, EOFError, ValueError) as trouble:
         # A broken zip means a failed download, so report it as OSError like the rest.

@@ -1980,8 +1980,8 @@ async def test_undo_takes_back_the_worksheets_state_with_its_first_step(app):
 # Here the desktop departs from the original's Transfer menu: Derive asked for a file
 # name because the demonstrations were on its diskette, while here they are listed by
 # name and downloaded. The download itself is tested in `test_demos`; these tests cover
-# the menu and what happens to a downloaded demonstration: it is shown and kept in
-# memory, and the working directory is left untouched.
+# the menu and what happens to a downloaded demonstration: it is shown and held by the
+# storage for the run, and the working directory is left untouched.
 
 
 SHOW = b"; adds two numbers\r\n2 + 3\r\n\x1a"
@@ -2035,44 +2035,46 @@ async def test_a_demonstration_that_is_not_here_is_downloaded_and_remembered(
         await pilot.press("t", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         assert entries(app) == ["2 + 3", "5"]
-        assert downloaded.asked == ["ARITH.DMO"]
+        assert downloaded.asked == ["Arithmetic.dmo"]
         # Nothing is written: the user asked for a demonstration, not a file.
-        assert not Path("ARITH.DMO").exists()
+        assert not Path("Arithmetic.dmo").exists()
         # It is kept for the rest of the run, so a second viewing needs no download.
         await pilot.press("space", "t", "d", "a")
         assert band(app) == [" adds two numbers"]
-        assert downloaded.asked == ["ARITH.DMO"]
+        assert downloaded.asked == ["Arithmetic.dmo"]
 
 
 async def test_a_demonstration_that_is_here_is_not_downloaded_again(app, downloaded):
-    Path("ARITH.DMO").write_text("; already here\n1 + 1\n")
+    Path("Arithmetic.dmo").write_text("; already here\n1 + 1\n")
     async with app.run_test() as pilot:
         await pilot.press("t", "d", "a")
         assert band(app) == [" already here"]
         assert downloaded.asked == []
 
 
-async def test_the_files_the_diskette_brought_with_it_are_kept_too(app, downloaded):
-    """The other files from the diskette are kept, so they aren't downloaded again."""
-    downloaded.also["TRIG.DMO"] = b"; the sine\r\nSIN(0)\r\n\x1a"
+async def test_the_files_the_download_brought_with_it_are_kept_too(app, downloaded):
+    """The other files a download brought are kept, so they aren't downloaded again."""
+    downloaded.also["Trigonometry.dmo"] = b"; the sine\r\nSIN(0)\r\n\x1a"
     async with app.run_test() as pilot:
         await pilot.press("t", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
         # The extra file runs without a download and isn't written to disk either.
         await pilot.press("space", "t", "d", "t")
         assert band(app) == [" the sine"]
-        assert downloaded.asked == ["ARITH.DMO"]
-        assert not Path("TRIG.DMO").exists()
+        assert downloaded.asked == ["Arithmetic.dmo"]
+        assert not Path("Trigonometry.dmo").exists()
 
 
 async def test_a_demonstration_that_will_not_come_says_so_and_leaves_the_menu(
     app, downloaded
 ):
-    downloaded.brought["ARITH.DMO"] = OSError("the server said 503")
+    downloaded.brought["Arithmetic.dmo"] = OSError("the server said 503")
     async with app.run_test() as pilot:
         await pilot.press("t", "d", "a")
         assert await settled(pilot, lambda: "503" in message(app))
-        assert message(app) == "ARITH.DMO could not be downloaded: the server said 503"
+        assert message(app) == (
+            "Arithmetic.dmo could not be downloaded: the server said 503"
+        )
         # The menu stays up for another choice.
         assert band(app)[0].startswith(" TRANSFER DEMO:")
 
@@ -2087,14 +2089,14 @@ async def test_a_second_demonstration_waits_for_the_one_on_its_way(app, monkeypa
     monkeypatch.setattr(fetch, "fetched", fetched)
     async with app.run_test() as pilot:
         await pilot.press("t", "d", "a")
-        assert message(app) == "Fetching ARITH.DMO from the Internet Archive..."
+        assert message(app) == "Fetching Arithmetic.dmo from the Internet Archive..."
         await pilot.press("t", "d", "g")
         assert message(app) == (
-            "ARITH.DMO is still on its way; the next one can be asked for after"
+            "Arithmetic.dmo is still on its way; the next one can be asked for after"
         )
         holding.set()
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
-        assert not Path("ALGEBRA.DMO").exists()
+        assert not Path("Algebra.dmo").exists()
 
 
 async def test_watching_a_demonstration_writes_nothing_anywhere(
@@ -2133,9 +2135,9 @@ async def test_the_environments_own_download_is_what_a_demonstration_comes_by(
     async with app.run_test() as pilot:
         await pilot.press("t", "d", "a")
         assert await settled(pilot, lambda: band(app) == [" adds two numbers"])
-        assert asked == ["ARITH.DMO"]
+        assert asked == ["Arithmetic.dmo"]
         assert downloaded.asked == []
-        assert not Path("ARITH.DMO").exists()
+        assert not Path("Arithmetic.dmo").exists()
 
 
 async def test_a_gallery_is_refused_before_anything_is_downloaded(

@@ -1375,10 +1375,6 @@ class RederiveApp(App[None]):
         self.returning: (
             tuple[Callable[[], None], Callable[[], None] | None] | None
         ) = None
-        #: Demos downloaded in this run, by Derive's file name. They are kept in memory
-        #: and not written to disk, so a repeat viewing is instant but the next run
-        #: downloads again.
-        self.downloads: dict[str, str] = {}
         #: Whether a plot window closed while a demo was waiting. Closing a window
         #: returns focus here, and the closing click arrives along with it.
         self.closed_window = False
@@ -4571,8 +4567,8 @@ class RederiveApp(App[None]):
     def _command_demonstration(self, demo: catalogue.Demo) -> None:
         """Run one of Derive's demos, downloading it if needed.
 
-        Sources, in order: a local file of that name (from Derive's diskette or saved
-        with `Transfer Save`), a download from earlier in this run, then the network.
+        Sources, in order: a local file of that name (from Derive's own files or saved
+        with `Transfer Save`), a download the environment kept, then the network.
 
         A plot gallery is refused before downloading if plotting is unavailable.
         """
@@ -4586,9 +4582,6 @@ class RederiveApp(App[None]):
         path = worksheet.path_of(demo.file)
         if platform.current().storage().exists(path):
             self.demonstrate(demo.file, demo.plotting)
-            return
-        if demo.file in self.downloads:
-            self.demonstrate(demo.file, demo.plotting, self.downloads[demo.file])
             return
         self.fetching = demo.file
         self._set_message(FETCHING.format(name=demo.file))
@@ -4612,13 +4605,15 @@ class RederiveApp(App[None]):
         self.demonstrate(demo.file, demo.plotting, raw)
 
     async def _downloaded(self, demo: catalogue.Demo) -> bytes:
-        """Download one of the nine demos, keeping it in memory for this run.
+        """Download one of the demos, and the files it loads, and keep them.
 
         The default `fetcher`; a browser environment substitutes its own.
 
-        Downloads are kept in memory rather than written to the current directory.
-        The whole diskette arrives at once, so the other eight demos are kept too,
-        to avoid downloading them again. `Transfer Save` can save a demo's worksheet.
+        The files are held by the storage for this run rather than written to the
+        working directory, where a repeat viewing and the demo's `LOAD` find them. They
+        are held as the bytes that came, since a worksheet is not text. When the whole
+        DOS diskette has to be downloaded, the galleries on it are kept too, to avoid
+        downloading them again. `Transfer Save` can save a demo's worksheet.
         """
         # Imported lazily because urllib pulls in http, email and ssl, which a browser
         # page (using its own `fetch`) would otherwise load for nothing.
@@ -4626,8 +4621,9 @@ class RederiveApp(App[None]):
 
         kept: list[tuple[str, bytes]] = []
         raw = await asyncio.to_thread(fetch.fetched, demo, _appending(kept))
+        storage = platform.current().storage()
         for file, data in [*kept, (demo.file, raw)]:
-            self.downloads[file] = worksheet.decoded(data)
+            storage.keep(worksheet.path_of(file), data)
         return raw
 
     def demonstrate(

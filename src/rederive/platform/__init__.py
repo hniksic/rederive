@@ -50,6 +50,15 @@ class Storage(Protocol):
 
     def is_directory(self, path: Path) -> bool: ...
 
+    def keep(self, path: Path, contents: str | bytes) -> bool:
+        """Hold a file the program fetched, such as a demonstration, without saving it.
+
+        It reads as if it were at `path`, but isn't written where the user's files are:
+        a desktop holds it in memory for the run, a page in its own storage. Returns
+        whether it will last as long as the environment's files do.
+        """
+        ...
+
 
 class Platform(Protocol):
     """The services an environment provides."""

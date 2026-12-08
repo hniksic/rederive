@@ -216,6 +216,12 @@ function unsaid() {
   notice.hidden = true;
 }
 
+// Take back a notice that no longer holds, such as a download's once the file
+// is in, if it is still the one showing: a later one says something else.
+export function withdrawn(text) {
+  if (notice !== null && !notice.hidden && notice.textContent === text) unsaid();
+}
+
 // -- what the gestures produce ------------------------------------------------
 
 // Every file handed over, read as bytes and passed on together, as pairs of a

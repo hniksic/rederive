@@ -11,6 +11,7 @@ worth an error.
 
 from __future__ import annotations
 
+import os
 import platform
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -30,10 +31,26 @@ __all__ = ["Desktop", "DesktopStorage"]
 
 
 class DesktopStorage:
-    """File storage through `pathlib`."""
+    """File storage through `pathlib`, and files held in memory for the run.
+
+    A held file is one the program fetched for the user, such as a demonstration and
+    the utility file it loads. It reads as if it were in its directory, so a `LOAD`
+    beside it finds it, but it is never written there. A file of the same name on disk
+    comes first, as the user's own.
+    """
+
+    def __init__(self) -> None:
+        #: The held files, by absolute path.
+        self._held: dict[Path, bytes] = {}
 
     def read(self, path: Path) -> bytes:
-        return path.read_bytes()
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            held = self._held.get(_absolute(path))
+            if held is None:
+                raise
+            return held
 
     def write(self, path: Path, text: str) -> None:
         path.write_text(text, encoding="utf-8")
@@ -44,16 +61,36 @@ class DesktopStorage:
         Used for prompt completion, where a missing or unreadable directory simply
         completes to nothing.
         """
+        found = {
+            held.name for held in self._held if held.parent == _absolute(directory)
+        }
         try:
-            return sorted(entry.name for entry in directory.iterdir())
+            found.update(entry.name for entry in directory.iterdir())
         except OSError:
-            return []
+            pass
+        return sorted(found)
 
     def exists(self, path: Path) -> bool:
-        return path.exists()
+        return path.exists() or _absolute(path) in self._held
 
     def is_directory(self, path: Path) -> bool:
         return path.is_dir()
+
+    def keep(self, path: Path, contents: str | bytes) -> bool:
+        """Hold a file in memory for the rest of the run, without writing it.
+
+        Text is held as UTF-8, as `write` would write it. Returns True, since a held
+        file is kept as long as the run lasts, which is all it is meant to be.
+        """
+        if isinstance(contents, str):
+            contents = contents.encode("utf-8")
+        self._held[_absolute(path)] = contents
+        return True
+
+
+def _absolute(path: Path) -> Path:
+    """`path` made absolute without resolving links, as a key for a held file."""
+    return Path(os.path.abspath(path))
 
 
 class Desktop:

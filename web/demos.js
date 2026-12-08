@@ -1,33 +1,43 @@
 // The original's own demonstrations, fetched from where they survive.
 //
 // Derive shipped a tour of itself - six scripts of a comment and an expression,
-// and three galleries of expressions worth drawing - and those files are still
-// what the program is best shown off with. They are not Rederive's to ship, so
-// they are downloaded when one is asked for.
+// and in its DOS versions three galleries of expressions worth drawing - and
+// those files are still what the program is best shown off with. They are not
+// Rederive's to ship, so they are downloaded when one is asked for.
 //
 // The list, the titles and every address come from `rederive.model.demos` and
 // arrive with `attend`, because a desktop wanting the same menu wants the same
-// nine files. What is *here* is the browser's half and only that: a menu, a
+// files. What is *here* is the browser's half and only that: a menu, a
 // download, and one thing a page needs that nothing else does - a relay, for
 // the road that is closed to pages. Until Python has attended there is no menu,
 // which is why the button says so rather than opening an empty one.
 //
-// The download has two callers, since the same nine are offered twice: the menu
-// under the button, and the program's own Transfer Demo command, which comes
-// back over the seam for it. A tab has one road out and it is the browser's,
-// whichever side of the seam the choice was made on.
+// The download has two callers, since the same files are offered twice: the
+// menu under the button, and the program's own Transfer Demo command, which
+// comes back over the seam for it. A tab has one road out and it is the
+// browser's, whichever side of the seam the choice was made on.
 //
-// **Two roads, and the second one exists for a reason that has been seen to
-// happen.** Ordinarily a demonstration is one file of a few kilobytes, which
-// the archive's extractor takes out of one of two archived copies. Both are
-// asked at once, but Derive 4's answer is the one used and 3.14's only stands
-// in when it fails, since the two versions' scripts differ and a page should
-// show the same one every time. Both depend on that extractor, which
-// has been seen to fail (another item's answered only 503), so when both
-// refuse, the whole diskette is fetched instead and opened here. That download
-// is three hundred kilobytes against one, which is why it is the second road
-// and not the first, and it brings back all nine demonstrations, which is why
-// none of them is ever downloaded twice.
+// **The scripts are Derive 6's.** They are in its installer, a Wise package the
+// archive cannot open, but each is a deflate stream at a known place in it,
+// followed by its CRC. A page cannot ask for just those bytes: the address
+// that serves a range sends no CORS headers, and the one that does sends the
+// whole 7.5 MB whatever is asked. So the whole installer is fetched, which
+// takes a few seconds, and every file the menu needs from it is taken out of
+// it, which is why none of them is downloaded twice. A file a script loads is
+// stored beside it, where the script's LOAD finds it.
+//
+// **The galleries are only on the DOS diskettes, which also stand in for the
+// installer when it cannot be had, for the scripts that are on them.**
+// Ordinarily a DOS file is one of a few kilobytes, which the archive's
+// extractor takes out of one of two archived copies. Both are asked at once,
+// but Derive 4's answer is the one used and 3.14's only stands in when it
+// fails, Derive 4's scripts being nearly Derive 6's and a page having to show
+// the same one every time. Both depend on that extractor, which has been seen
+// to fail (another item's answered only 503), so when both refuse, the whole
+// diskette is fetched instead and opened here. That download is three hundred
+// kilobytes against one, which is why it is the last road and not the first,
+// and it brings back all three galleries, which is why none of them is ever
+// downloaded twice.
 //
 // The whole diskette is the one address a page may not read directly - the
 // archive sends no CORS headers with it - so that road, and only that road,
@@ -36,7 +46,7 @@
 // What a file *is* stays Python's, as everything else across this seam does.
 // The page knows a title and a URL, and hands over bytes.
 
-import { said } from './files.js';
+import { said, withdrawn } from './files.js';
 import { settle } from './keys.js';
 import { dropdown } from './menu.js';
 
@@ -64,11 +74,12 @@ const RELAYS = [
 const PATIENCE = 10000;
 
 // What a demonstration file may be before it is taken for one, and what the
-// whole diskette may be. A relay that answers with its own error page answers
-// it with a 200, so a page that only looked at the status would put an HTML
-// apology on the worksheet.
+// whole diskette and the installer may be. A relay that answers with its own
+// error page answers it with a 200, so a page that only looked at the status
+// would put an HTML apology on the worksheet.
 const LARGEST_FILE = 65536;
 const LARGEST_IMAGE = 4 * 1024 * 1024;
+const LARGEST_INSTALLER = 8 * 1024 * 1024;
 
 let terminal = null;
 let handlers = null;
@@ -93,9 +104,10 @@ export function wire(term) {
   });
 }
 
-// Python's side: the demonstrations on offer, where the whole diskette is,
-// whether one is here already, and what to do with what comes back. The menu
-// is built here because this is when there is anything to build it out of.
+// Python's side: the demonstrations on offer, where the installer and the
+// whole diskette are, whether one is here already, and what to do with what
+// comes back. The menu is built here because this is when there is anything to
+// build it out of.
 export function attend(given) {
   handlers = given;
   fill(menu, given.demos);
@@ -130,9 +142,8 @@ function fill(where, demos) {
 function warm() {
   if (warmed) return;
   warmed = true;
-  const origins = new Set(
-    handlers.demos.flatMap((demo) => demo.urls).map((url) => new URL(url).origin),
-  );
+  const urls = [handlers.installer, ...handlers.demos.flatMap((demo) => demo.urls)];
+  const origins = new Set(urls.map((url) => new URL(url).origin));
   for (const origin of origins) {
     const link = document.createElement('link');
     link.rel = 'preconnect';
@@ -148,13 +159,16 @@ function warm() {
 async function chose(demo) {
   let bytes = null;
   if (!handlers.kept(demo.file)) {
-    said(`Fetching ${demo.file} from the Internet Archive...`);
+    const fetching = `Fetching ${demo.file} from the Internet Archive...`;
+    said(fetching);
     try {
       bytes = await fetched(demo);
     } catch (error) {
       said(`${demo.file} could not be downloaded: ${error}`);
       return;
     }
+    // Left up, it would name this file over whatever is shown next.
+    withdrawn(fetching);
   }
   // Said as well as rethrown: the throw from Python inside this async function
   // ends up as an unhandled rejection in the console, which nobody sees, so the
@@ -169,7 +183,7 @@ async function chose(demo) {
 }
 
 // The same download, asked for from Python's side of the menu. The program has
-// a Transfer Demo command that offers the same nine, and a command running in a
+// a Transfer Demo command that offers the same files, and a command running in a
 // tab cannot reach the archive itself: fetching is the browser's wherever the
 // choice was made, and only the fetching comes here. What goes back is bytes -
 // which file this is, where it is kept and what a step of it does stay Python's,
@@ -183,40 +197,85 @@ export async function brought(file) {
   return await fetched(demo);
 }
 
-// The file: out of the first image on the list that gives it, or out of the
-// whole diskette when neither will. Both images are asked at once rather than
-// in turn, since the slow case is a server thinking and asking one after the
-// other would add the waits together.
+// The file: a script out of the installer, and otherwise, or failing that,
+// the DOS file out of the first image on the list that gives it, or out of the
+// whole diskette when neither will. A file that is on no diskette has only the
+// first road. Both images are asked at once rather than in turn, since the
+// slow case is a server thinking and asking one after the other would add the
+// waits together. The error reported is the first road's, the one that was
+// meant to work.
 async function fetched(demo) {
+  let refused = null;
+  if (demo.piece) {
+    try {
+      return await installed(demo);
+    } catch (error) {
+      if (!demo.urls.length) throw error;
+      refused = error;
+    }
+  }
   const asked = demo.urls.map((url) => got(url, LARGEST_FILE, PATIENCE));
   try {
     return await preferred(asked);
-  } catch (refused) {
-    said(`The archive will not open ${demo.file}; fetching the whole diskette...`);
-    try {
-      return await unpacked(demo.file);
-    } catch {
-      // The archive's own refusal rather than the diskette's: the first road
-      // is the one that was meant to work, and its failure is the one worth
-      // reading.
-      throw refused;
-    }
+  } catch (error) {
+    refused ??= error;
+    said(`The archive will not open ${demo.dos}; fetching the whole diskette...`);
+  }
+  try {
+    return await unpacked(demo);
+  } catch {
+    throw refused;
   }
 }
 
-// The whole diskette, opened here. Every demonstration in it is kept, since
-// they have all been paid for; the one that was asked for is handed back.
-async function unpacked(file) {
+// The whole installer, with every file the menu needs taken out of it. All are
+// kept, since they have all been paid for, the files the asked-for script loads
+// among them; the script itself is handed back. If it or a file it loads is not
+// what the installer should hold, nothing is handed back.
+async function installed(demo) {
+  const installer = await got(handlers.installer, LARGEST_INSTALLER);
+  const needed = new Set([demo.file, ...demo.companions.map((part) => part.file)]);
+  const parts = new Map();
+  for (const other of handlers.demos) {
+    if (other.piece) parts.set(other.file, other.piece);
+    for (const part of other.companions) parts.set(part.file, part.piece);
+  }
+  const found = new Map();
+  for (const [file, { start, length, crc }] of parts) {
+    let bytes;
+    try {
+      bytes = await inflated(installer.subarray(start, start + length));
+    } catch {
+      bytes = null;
+    }
+    if (bytes !== null && bytes.length <= LARGEST_FILE && crc32(bytes) === crc) {
+      found.set(file, bytes);
+    } else if (needed.has(file)) {
+      throw new Error('what came back was not a file of the original');
+    }
+  }
+  for (const [file, bytes] of found) {
+    if (file !== demo.file) handlers.keep(file, bytes);
+  }
+  return found.get(demo.file);
+}
+
+// The whole diskette, opened here. The galleries in it are kept, since they
+// have all been paid for, but not the scripts, whose own road is the installer
+// and may well be open next time; the one that was asked for is handed back.
+async function unpacked(demo) {
   const relayed = RELAYS.map((relay) =>
     got(relay.replace('{url}', encodeURIComponent(handlers.image)), LARGEST_IMAGE),
   );
   const found = await entries(await Promise.any(relayed));
-  for (const demo of handlers.demos) {
-    const bytes = found.get(demo.file);
-    if (bytes !== undefined && demo.file !== file) handlers.keep(demo.file, bytes);
+  for (const other of handlers.demos) {
+    const bytes = other.dos === null ? undefined : found.get(other.dos);
+    if (bytes !== undefined && !other.piece && other.file !== demo.file) {
+      handlers.keep(other.file, bytes);
+    }
   }
-  const wanted = found.get(file);
-  if (wanted === undefined) throw new Error(`the diskette has no ${file}`);
+  const wanted = found.get(demo.dos);
+  if (wanted === undefined) throw new Error(`the diskette has no ${demo.dos}`);
   return wanted;
 }
 
@@ -308,4 +367,23 @@ async function inflated(body) {
     .stream()
     .pipeThrough(new DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+// -- the installer's check ----------------------------------------------------
+//
+// The CRC-32 that zip, gzip and the installer use, so a piece of the installer
+// that is not the file it should be is never taken for one.
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, byte) => {
+  let crc = byte;
+  for (let bit = 0; bit < 8; bit++) {
+    crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+  }
+  return crc >>> 0;
+});
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
 }
