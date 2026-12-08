@@ -2377,6 +2377,34 @@ async def test_a_held_value_is_released_where_its_value_is_computed_with():
     assert (await session.approx("'(1/4 + 1/4)")).text == "0.5"
 
 
+async def test_a_call_a_function_holds_is_an_unknown_function_of_its_arguments():
+    """With `K(z) := 'K(z)`, `K(x)` depends on `x` as `u(x)` of an undefined `u` does:
+    calculus takes it as such, the chain rule included, rather than as a constant."""
+    await run(
+        "> u(z) :=",
+        ("DIF(u(x^2), x)", "2*x*u'(x^2)"),
+        "> K(z) := 'K(z)",
+        ("DIF(K(x), x)", "K'(x)"),
+        ("K'(x)", "K'(x)"),
+        ("DIF(K(x^2), x)", "2*x*K'(x^2)"),
+        ("K'(x^2)", "K'(x^2)"),
+        ("DIF(K(x), x, 2)", "K''(x)"),
+        ("K''(x)", "K''(x)"),
+        ("DIF(SIN(K(x)), x)", "K'(x)*COS(K(x))"),
+        ("DIF(K(y), x)", "0"),
+        ("INT(K(x), x)", "INT(K(x), x)"),
+        ("INT(K(x), x, 0, 1)", "INT(K(x), x, 0, 1)"),
+        ("LIM(K(x), x, a)", "K(a)"),
+        ("LIM(K(x), x, inf)", "LIM(K(x), x, inf)"),
+        ("TAYLOR(K(x), x, 0, 2)", "K''(0)*x^2/2 + K'(0)*x + K(0)"),
+        ("D(x) := DIF(K(x^2), x)", "D(x) := 2*x*K'(x^2)"),
+        ("D(y)", "2*y*K'(y^2)"),
+        "> F(z) := IF(z = 0, 1, 'F(z))",
+        ("DIF(F(x), x)", "IF(x = 0, 0, F'(x))"),
+        ("F'(x)", "IF(x = 0, 0, F'(x))"),
+    )
+
+
 async def test_a_definition_with_a_quote_is_shown_with_it():
     await run(
         "> InputMode := Word",

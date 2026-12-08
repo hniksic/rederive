@@ -117,7 +117,7 @@ from rederive.engine.native import (
     rational,
     sympy_of,
 )
-from rederive.engine.printer import HeldBase, author_text, has_held
+from rederive.engine.printer import HeldBase, WrittenBase, author_text, has_held
 from rederive.engine.to_sympy import (
     CALCULUS_HEADS,
     COMMAND_HEADS,
@@ -210,6 +210,7 @@ __all__ = [
     "evaluated",
     "exact_closed_form",
     "exact_number",
+    "holds_itself",
     "limit_by_substitution",
     "moving_integrals",
     "named_as_declared",
@@ -1327,6 +1328,80 @@ class _Evaluator(Converter):
             return settled(value.xreplace(found))
         except Exception:
             return value.xreplace(found)
+
+    def _opened_calls(
+        self, value: sp.Basic, bindings: Mapping[str, sp.Basic] | None = None
+    ) -> sp.Basic:
+        """`value` with each held call in it of a function whose body quotes a call of
+        itself taken as the call of an unknown function on the arguments' values, as a
+        calculus head takes it, and every other held value released (see
+        `released_held`).
+
+        With `K(z) := 'K(z)`, `K(x)` is `'K(x)`, which depends on `x` as `u(x)` of an
+        undefined `u` does, so `DIF(K(x), x)` is `K'(x)` and `DIF(K(x^2), x)` is
+        `2*x*K'(x^2)`, not 0, and `INT(K(x), x)` stands. SpecialFunctions.mth defines
+        its functions so, and differentiates them. Such a call is not released, which
+        would only enter the function again. A quote written out, as in a definition
+        being shown, is taken the same way.
+
+        The arguments are read where `value` was made, its variables standing for
+        themselves, with the names of `bindings` having those values; by default, those
+        of the parameters here that stand for a variable of their own (see
+        `_derived`), which a quote fills in by their names.
+        """
+        found = self._calls_held(value, bindings)
+        if found:
+            try:
+                value = settled(value.xreplace(found))
+            except Exception:
+                value = value.xreplace(found)
+        return self.released_held(value)
+
+    def _calls_held(
+        self, value: sp.Basic, bindings: Mapping[str, sp.Basic] | None
+    ) -> dict[sp.Basic, sp.Basic]:
+        """The calls of unknown functions that `_opened_calls` takes the held calls in
+        `value` for, by held value."""
+        try:
+            quotes = value.atoms(HeldBase, WrittenBase)
+        except Exception:
+            return {}
+        if not quotes:
+            return {}
+        if bindings is None:
+            bindings = {
+                name: bound
+                for name, bound in self.env.bindings.items()
+                if isinstance(bound, sp.Dummy)
+            }
+        env = replace(
+            self.env,
+            bindings=dict(bindings),
+            supplied={},
+            frame=Frame() if self.env.running else None,
+            written={},
+            writing=False,
+            binding=False,
+        )
+        evaluator = self.within(env)
+        found = {}
+        for atom in quotes:
+            tree = type(atom).node
+            if isinstance(atom, WrittenBase):
+                if tree.kind is not Kind.QUOTE:
+                    continue
+                tree = tree.children[0]
+            if tree.kind is not Kind.CALL:
+                continue
+            head, *arguments = tree.children
+            name = str(head.value)
+            definition = self.context.function(name)
+            if definition is None or not holds_itself(name, definition.body):
+                continue
+            found[atom] = self.opaque(
+                name, [_value_of(evaluator.convert(each)) for each in arguments]
+            )
+        return found
 
     # -- logic ----------------------------------------------------------------
 
@@ -2824,9 +2899,18 @@ class _Evaluator(Converter):
             derived = [_value_of(sympy_of(returned.value)), variable]
         except _Exit:
             return None
+        # The body may hold a call of the function itself, an unknown function of the
+        # variable (see `_opened_calls`), whose derivative at the point is the
+        # derivative there, as `u'(a)` of an undefined `u` is: `K'(x^2)` with `K(z) :=
+        # 'K(z)` stands, as it would not as a limit.
+        opened = self._calls_held(derived[0], {parameters[0]: variable})
+        derived[0] = self._opened_calls(derived[0], {parameters[0]: variable})
         if order > 1:
             derived.append(sp.Integer(order))
-        at = [self._worked(self.call("DIF", derived), derived), variable, values[0]]
+        slope = self._worked(self.call("DIF", derived), derived)
+        if opened:
+            return _over(slope, {variable: values[0]})
+        at = [slope, variable, values[0]]
         return self._worked(self.call("LIM", at), at)
 
     def _substitution(self, values: list) -> sp.Basic:
@@ -2973,7 +3057,7 @@ class _Evaluator(Converter):
             converted = _value_of(evaluator.convert(body))
         values = [_assigned_value(converted), index, *limits]
         if name in _COMPUTING_BINDERS and not self.env.writing:
-            values = [self.released_held(value) for value in values]
+            values = [self._opened_calls(value) for value in values]
         return _over(self._worked(self.call(name, values), values), taken)
 
     def _scope(
@@ -5798,8 +5882,10 @@ def branched(found: Suspended) -> sp.Piecewise | None:
 
     This is for calculus on a function defined by cases, `DIF(IF(x < 0, -x, x), x)`,
     which works on each branch where its test picks it. A conditional in a branch is
-    suspended in turn. A test that assigns, or isn't a condition, gives None, as does
-    a branch that fails to evaluate.
+    suspended in turn, and a call a branch holds is taken as calculus takes it (see
+    `_Evaluator._opened_calls`): with `F(z) := IF(z = 0, 1, 'F(z))`, `DIF(F(x), x)` is
+    `IF(x = 0, 0, F'(x))`. A test that assigns, or isn't a condition, gives None, as
+    does a branch that fails to evaluate.
     """
     cls = type(found)
     test_node, *branches = cls.node.children[1:]
@@ -5816,7 +5902,10 @@ def branched(found: Suspended) -> sp.Piecewise | None:
             if _defines(test_node):
                 return None
             test = _value_of(_Evaluator(env).convert(test_node))
-            arms = [_Evaluator(env).convert(branch) for branch in branches]
+            evaluator = _Evaluator(env)
+            arms = [
+                evaluator._opened_calls(evaluator.convert(branch)) for branch in branches
+            ]
         condition = as_condition(test)
         if not isinstance(condition, sp.logic.boolalg.Boolean) or isinstance(
             condition, sp.Expr
@@ -7555,6 +7644,20 @@ def _dummy_binding(name: str, rest: int) -> bool:
     if name in ("DIF", "TAYLOR"):
         return False
     return name != "INT" or rest >= 2
+
+
+def holds_itself(name: str, body: Node | None) -> bool:
+    """Whether `body`, the body of the function `name`, quotes a call of `name`, so that
+    a call of it may stay held (see `_Evaluator._opened_calls`)."""
+    pending = [] if body is None else [body]
+    while pending:
+        node = pending.pop()
+        if node.kind is Kind.QUOTE:
+            quoted = node.children[0]
+            if quoted.kind is Kind.CALL and str(quoted.children[0].value) == name:
+                return True
+        pending.extend(node.children)
+    return False
 
 
 def _names_written(nodes: Sequence[Node]) -> frozenset[str]:

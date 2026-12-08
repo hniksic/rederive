@@ -70,6 +70,7 @@ from rederive.engine.evaluate import (
     evaluate,
     exact_closed_form,
     exact_number,
+    holds_itself,
     limit_by_substitution,
     moving_integrals,
     named_as_declared,
@@ -3049,6 +3050,10 @@ def _unfinished(head: sp.Basic, context: Context) -> bool:
     Such a call remains only when recursion hit the nesting limit, as with
     `F(n) := DIF(F(n + 1), x)`. It isn't a constant; it lacks `x` only because its body
     was never substituted. Differentiating would wrongly give zero, so the head waits.
+
+    A call of a function whose body quotes a call of itself is not unfinished: it is
+    the held value of the call, which a calculus head takes as an unknown function of
+    its arguments (see `evaluate._Evaluator._opened_calls`).
     """
     if not context.functions:
         return False
@@ -3057,8 +3062,9 @@ def _unfinished(head: sp.Basic, context: Context) -> bool:
     except Exception:
         return False
     return any(
-        (definition := context.function(type(call).__name__)) is not None
+        (definition := context.function(name := type(call).__name__)) is not None
         and definition.body is not None
+        and not holds_itself(name, definition.body)
         for call in calls
     )
 
