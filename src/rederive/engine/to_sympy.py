@@ -5854,7 +5854,7 @@ def _factors(conv: Converter, args: list) -> sp.Basic:
         base, exponent = factor.as_base_exp()
         if exponent.is_Rational and exponent.is_negative:
             below.append((base, exponent))
-        elif isinstance(factor, sp.Pow):
+        elif isinstance(factor, sp.Pow) and not _is_exponential(factor):
             above.append((base, exponent))
         else:
             above.append((factor, sp.S.One))
@@ -5922,13 +5922,26 @@ def _factor_rank(factor: sp.Basic) -> int:
     other function kernels, then the rest (powers of variables, sums) in printed order.
     Derive 6 lists them so: LaplaceTransforms reads the factors of
     `4*t^2*#e^(3*t)*SIN(4*t)` as the exponential, the sine and the power of `t`, in
-    that order."""
+    that order. An exponential is a power of `#e` or of any other constant (see
+    `_is_exponential`): Derive 6.10 gives `[[3^x, 1], [SIN(x), 1]]` for
+    `FACTORS(3^x*SIN(x))`."""
     base = factor.as_base_exp()[0]
-    if isinstance(base, sp.exp) or base is sp.E:
+    if isinstance(base, sp.exp) or base is sp.E or _is_exponential(factor):
         return 0
     if isinstance(base, sp.Function):
         return 1
     return 2
+
+
+def _is_exponential(factor: sp.Basic) -> bool:
+    """Whether `factor` is a constant raised to a non-constant exponent, as `3^x`: one
+    factor of `FACTORS`, with exponent 1, as a power of `#e` is, rather than the pair of
+    its base and exponent."""
+    return (
+        isinstance(factor, sp.Pow)
+        and factor.base.is_number
+        and not factor.exp.is_number
+    )
 
 
 def _prime_pairs(number: sp.Rational) -> Vector:

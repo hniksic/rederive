@@ -1971,6 +1971,11 @@ DECOMPOSITION = [
         "FACTORS(4*t^2*#e^(3*t)*SIN(4*t))",
         "[[4, 1], [#e^(3*t), 1], [SIN(4*t), 1], [t, 2]]",
     ),
+    # A power of another constant is an exponential too, one factor, as Derive 6.10
+    # gives `[[3^x, 1], [SIN(x), 1]]`.
+    ("FACTORS(3^x*SIN(x))", "[[3^x, 1], [SIN(x), 1]]"),
+    ("FACTORS(2^t*t^2*COS(t))", "[[2^t, 1], [COS(t), 1], [t, 2]]"),
+    ("FACTORS(SIN(x)*#e^x*2^x)", "[[2^x, 1], [#e^x, 1], [SIN(x), 1]]"),
     ("FACTORS(-x)", "[[-1, 1], [x, 1]]"),
     ("FACTORS(SQRT(x))", "[[x, 1/2]]"),
     ("FACTORS(x^n)", "[[x, n]]"),
