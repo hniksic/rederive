@@ -743,6 +743,24 @@ async def test_the_locals_of_a_program_are_not_variables_of_its_plot():
     assert classify(form.exact, form.variables, "f2(x)").kind is PlotKind.CURVE
 
 
+async def test_a_program_that_clears_a_global_plots_over_its_argument():
+    # The clearing `x :=` stands in the program unrun, and neither its operator nor the
+    # global it clears is a variable of the plot; the `x` the call is written with is.
+    session = programmed_session(
+        "h(u) := PROG([x :=], IF(u > 0, 1, 2))",
+        "k(t) := PROG(x :=, IF(t < 0, RETURN 1), 2)",
+    )
+    for text, variables, values in [
+        ("h(x)", ("x",), [2.0, 1.0]),
+        ("k(t)", ("t",), [1.0, 2.0]),
+    ]:
+        form, found = await plotted_values(session, text, variables, [-1.0, 2.0])
+        assert form.pointwise, text
+        assert form.variables == variables, text
+        assert classify(form.exact, form.variables, text).kind is PlotKind.CURVE, text
+        assert found == values, text
+
+
 async def test_an_iteration_over_a_conditional_is_listed_and_plotted_at_once():
     # Written out, the conditional of each pass nests the last one's, doubling with
     # every pass; listing the variables and finding the plot's form take no time.

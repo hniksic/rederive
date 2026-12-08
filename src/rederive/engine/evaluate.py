@@ -202,6 +202,7 @@ __all__ = [
     "Commanded",
     "Environment",
     "Suspended",
+    "assigned_names",
     "branched",
     "divisors",
     "evaluate",
@@ -603,7 +604,7 @@ def _put_back(value: sp.Basic, held: Mapping[str, sp.Basic]) -> sp.Basic:
         return value
 
 
-def _assigned_names(node: Node) -> set[str]:
+def assigned_names(node: Node) -> set[str]:
     """The names the assignments in `node` assign, wherever they are in it."""
     found = set()
     if node.kind is Kind.ASSIGN and node.children:
@@ -611,7 +612,7 @@ def _assigned_names(node: Node) -> set[str]:
         if target.kind in (Kind.NAME, Kind.STRING):
             found.add(variable_key(target))
     for child in node.children:
-        found |= _assigned_names(child)
+        found |= assigned_names(child)
     return found
 
 
@@ -2024,7 +2025,7 @@ class _Evaluator(Converter):
             self.env.runs and self.env.frame is not None
         ):
             # The program stands, and the names it assigns are its own.
-            self.context.store.inert.update(_assigned_names(node))
+            self.context.store.inert.update(assigned_names(node))
         elif name in PROGRAM_FUNCTIONS:
             if name == "PROG" and arguments:
                 return self._program(arguments)

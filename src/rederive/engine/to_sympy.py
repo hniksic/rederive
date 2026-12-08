@@ -782,7 +782,17 @@ class Logical(sp.Function):
 
 
 class Assign(sp.Function):
-    """`name := value`. The value converts; the assignment stays put."""
+    """`name := value`. The value converts; the assignment stays put.
+
+    The arguments are the target, the operator as a symbol (`:=`, `:+` and the like),
+    and the value, absent for a clearing `name :=`.
+    """
+
+    @property
+    def free_symbols(self) -> set[sp.Basic]:
+        """The operator is no variable: `PROG(x :=, 2)` holds only `x`."""
+        target, _, *values = self.args
+        return target.free_symbols.union(*(value.free_symbols for value in values))
 
 
 class FunDef(sp.Function):

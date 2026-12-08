@@ -48,6 +48,7 @@ from rederive.engine.context import (
 from rederive.engine.evaluate import (
     Environment,
     Suspended,
+    assigned_names,
     evaluate,
     evaluated,
     released,
@@ -163,9 +164,14 @@ def _pointwise(node: Node, context: Context) -> PlotForm:
     assignments to its own locals are still made, which can decide its tests: `slow(x,
     k_) := PROG(k_ := 0, LOOP(IF(k_ > 9, RETURN x), k_ :+ 1))` comes to no value of `x`
     there.
+
+    A name written in `node` is the program's only where `node` itself assigns it: with
+    `h(u) := PROG(x :=, IF(u > 0, 1, 2))`, `h(x)` is a curve in `x`, though the program
+    standing in its value assigns a global of that name.
     """
     value, inert = evaluated_names(node, context)
-    names = set(variables_in(value, inert)) | (_written_names(node, context) - inert)
+    written = _written_names(node, context) - assigned_names(node)
+    names = set(variables_in(value, inert)) | written
     return PlotForm(
         node,
         write_expression(node),
