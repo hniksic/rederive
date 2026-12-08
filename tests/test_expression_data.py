@@ -390,7 +390,12 @@ SUBSTITUTED = [
     # Substitution takes no limit.
     ("SUBST(x/SIN(x), x, 0)", "?"),
     ("SUBST(x^2, x)", "SUBST(x^2, x)"),
-    ("SUBST(x + y, [x, y], [1])", "SUBST(x + y, [x, y], [1])"),
+    # The variables are paired with as many values as there are, the rest left alone, as
+    # Derive 6.10 gives `[1, 0]` for the first.
+    ("SUBST([r*COS(t), r*SIN(t)], [r, t, u], [1, 0])", "[1, 0]"),
+    ("SUBST(x + y, [x, y], [1])", "y + 1"),
+    ("SUBST(x + y, [x, y], [1, 2, 3])", "SUBST(x + y, [x, y], [1, 2, 3])"),
+    ("SUBST(x + 2*y, [x, y], a + b)", "SUBST(x + 2*y, [x, y], a + b)"),
     # A number for a vector of variables replaces each of them.
     ("SUBST(GRAD(x^4*y, [x, y])/(x^4*y), [x, y], 1)", "[4, 1]"),
     ("SUBST(x^2*y + 3*x, [x, y], 2)", "14"),

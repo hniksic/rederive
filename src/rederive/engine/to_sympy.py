@@ -5523,11 +5523,14 @@ def _substituted_exactly(conv: Converter, args: list) -> sp.Basic:
     subexpression of `u`'s simplified form: `x^2` is no part of `x^4`, nor `x*y` of
     `x*y*z`. `SUBST(u, v1, w1, v2, w2, ...)` substitutes one pair after another, each in
     the simplified result of the one before; `SUBST(u, [v1, ...], [w1, ...])` all at
-    once, none of the replacements scanned again; a number replaces each of `v1, ...`,
-    so `SUBST(u, v, 1)` sets every variable of the vector `v` to 1, as Groebner basis
-    programs take a monomial's coefficient (a variable instead of the number may yet be
-    a vector of values, so that call stands). A variable bound in `u`, as a sum's
-    index, is not replaced. Any other argument list leaves the call standing."""
+    once, none of the replacements scanned again. Targets beyond the last value are left
+    alone, as Derive 6.10 gives `SUBST([r*COS(t), r*SIN(t)], [r, t, u], [1, 0])` as
+    `[1, 0]`; more values than targets leave the call standing. A number replaces each
+    of `v1, ...`, so `SUBST(u, v, 1)` sets every variable of the vector `v` to 1, as
+    Groebner basis programs take a monomial's coefficient (a variable instead of the
+    number may yet be a vector of values, so that call stands). A variable bound in
+    `u`, as a sum's index, is not replaced. Any other argument list leaves the call
+    standing."""
     if len(args) < 3 or len(args) % 2 == 0:
         raise TypeError("not pairs")
     value, *pairs = conv.simplified_values(list(args))
@@ -5540,9 +5543,11 @@ def _substituted_exactly(conv: Converter, args: list) -> sp.Basic:
         ):
             mapping = dict.fromkeys(target.args, replacement)
         elif isinstance(target, Vector):
-            if len(replacement.args) != len(target.args):
-                raise TypeError("not as many values as targets")
-            mapping = dict(zip(target.args, replacement.args, strict=True))
+            if not isinstance(replacement, Vector) or len(replacement.args) > len(
+                target.args
+            ):
+                raise TypeError("not a value for each target")
+            mapping = dict(zip(target.args, replacement.args, strict=False))
         else:
             mapping = {target: replacement}
         value = settled(replaced_exactly(value, mapping))
