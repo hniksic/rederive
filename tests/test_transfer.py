@@ -1641,7 +1641,7 @@ def demo(tmp_path):
 
 async def test_a_demonstration_authors_and_simplifies_a_step_at_a_time(app, demo):
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o")
+        await pilot.press("t", "d", "f")
         assert prompt(app) == ("TRANSFER DEMO OTHER file:", "")
         assert message(app) == "Enter filename (TAB completes, opens the list)"
         await pilot.press(*demo.name, "enter")
@@ -1664,7 +1664,7 @@ async def test_end_runs_a_demonstration_to_its_last_step(app, tmp_path):
     path = tmp_path / "three.dmo"
     path.write_text("; one\n1 + 1\n\n; two\n2 + 2\n\n; bad\n2 +\n\n; three\n3 + 3\n")
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *path.name, "enter")
+        await pilot.press("t", "d", "f", *path.name, "enter")
         assert band(app) == [" one"]
         await pilot.press("end")
         await pilot.app.workers.wait_for_complete()
@@ -1682,7 +1682,7 @@ async def test_end_runs_a_demonstration_to_its_last_step(app, tmp_path):
 async def test_a_modifier_alone_does_not_step_a_demonstration(app, demo):
     # Terminals with the kitty keyboard protocol report modifiers pressed on their own.
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *demo.name, "enter")
+        await pilot.press("t", "d", "f", *demo.name, "enter")
         await pilot.press("left_shift", "right_control", "left_alt")
         assert band(app) == [" adds two numbers"]
         await pilot.press("space")
@@ -1701,7 +1701,7 @@ async def test_a_long_comment_is_broken_between_words_and_kept_whole(app, tmp_pa
     path = tmp_path / "long.dmo"
     path.write_text(f"; {LONG_COMMENT}\n1 + 1\n\n; short\n2 + 2\n")
     async with app.run_test(size=(80, 24)) as pilot:
-        await pilot.press("t", "d", "o", *path.name, "enter")
+        await pilot.press("t", "d", "f", *path.name, "enter")
         assert band(app) == [
             " Contracting the second index with the third gives a vector, whose components",
             " are the sums over the diagonal of each slice",
@@ -1714,7 +1714,7 @@ async def test_a_long_comment_that_fits_is_one_row(app, tmp_path):
     path = tmp_path / "long.dmo"
     path.write_text(f"; {LONG_COMMENT}\n1 + 1\n")
     async with app.run_test(size=(140, 24)) as pilot:
-        await pilot.press("t", "d", "o", *path.name, "enter")
+        await pilot.press("t", "d", "f", *path.name, "enter")
         assert band(app) == [f" {LONG_COMMENT}"]
 
 
@@ -1722,7 +1722,7 @@ async def test_a_comment_too_long_for_the_band_takes_more_rows(app, tmp_path):
     path = tmp_path / "longer.dmo"
     path.write_text(f"; {LONG_COMMENT}, and then the trace\n1 + 1\n")
     async with app.run_test(size=(60, 24)) as pilot:
-        await pilot.press("t", "d", "o", *path.name, "enter")
+        await pilot.press("t", "d", "f", *path.name, "enter")
         assert band(app) == [
             " Contracting the second index with the third gives a vector,",
             " whose components are the sums over the diagonal of each",
@@ -1793,7 +1793,7 @@ async def test_a_step_appends_the_strings_before_its_expression(app, tmp_path):
         '"Two numbers"\n";first"\n; add them\n2 + 3\n\n"Now x"\nx + x\n"Done."\n'
     )
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *path.name, "enter")
+        await pilot.press("t", "d", "f", *path.name, "enter")
         assert band(app) == [" add them"]
         assert entries(app) == ['"Two numbers"', '";first"', "2 + 3", "5"]
         await pilot.press("end")
@@ -1812,11 +1812,11 @@ async def test_a_demonstration_step_is_read_in_the_sessions_input_mode(app, tmp_
     path = tmp_path / "words.dmo"
     path.write_text("; two names\nab + 1\n")
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *path.name, "enter")
+        await pilot.press("t", "d", "f", *path.name, "enter")
         assert entries(app) == ["a*b + 1", "a*b + 1"]
         await pilot.press("space")
         app.session.author("InputMode := Word")
-        await pilot.press("t", "d", "o", *path.name, "enter")
+        await pilot.press("t", "d", "f", *path.name, "enter")
         assert entries(app)[-2:] == ["ab + 1", "ab + 1"]
 
 
@@ -1825,7 +1825,7 @@ async def test_a_demonstration_reads_the_steps_after_an_input_mode_in_it(app, tm
     path = tmp_path / "modes.dmo"
     path.write_text("InputMode := Word\nab + 1\n")
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *path.name, "enter", "space")
+        await pilot.press("t", "d", "f", *path.name, "enter", "space")
         assert entries(app)[-2:] == ["ab + 1", "ab + 1"]
     assert app.session.settings["InputMode"] == "Word"
 
@@ -1854,21 +1854,21 @@ async def test_a_load_a_demonstration_step_simplifies_looks_beside_it(app, tmp_p
 
 async def test_escape_suspends_a_demonstration_where_it_stands(app, demo):
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *demo.name, "enter")
+        await pilot.press("t", "d", "f", *demo.name, "enter")
         await pilot.press("escape")
         assert band(app)[0].startswith(" COMMAND:")
         # Other work is possible, and naming the same file resumes it.
         await pilot.press("a", *"z", "enter")
-        await pilot.press("t", "d", "o", *demo.name, "enter")
+        await pilot.press("t", "d", "f", *demo.name, "enter")
         assert band(app) == [" and a symbolic one"]
         assert entries(app) == ["2 + 3", "5", "z", "(x + 1)^2", "(x + 1)^2"]
 
 
 async def test_a_demonstration_that_has_run_out_starts_over(app, demo):
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *demo.name, "enter")
+        await pilot.press("t", "d", "f", *demo.name, "enter")
         await pilot.press("space", "space")
-        await pilot.press("t", "d", "o", *demo.name, "enter")
+        await pilot.press("t", "d", "f", *demo.name, "enter")
         assert band(app) == [" adds two numbers"]
 
 
@@ -1889,7 +1889,7 @@ async def test_a_demonstration_can_start_from_anywhere_on_the_screen(app, demo):
 
 async def test_a_demonstration_file_that_is_nothing_leaves_the_line_up(app):
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *"nothing.dmo", "enter")
+        await pilot.press("t", "d", "f", *"nothing.dmo", "enter")
         assert message(app) == "File not found"
         assert prompt(app)[0] == "TRANSFER DEMO OTHER file:"
 
@@ -1920,7 +1920,7 @@ async def test_a_worksheet_is_stepped_through_as_a_demonstration(app):
     are out, the message line says what Load would have said."""
     tour().write(Path("tour.dfw"))
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *"tour.dfw", "enter")
+        await pilot.press("t", "d", "f", *"tour.dfw", "enter")
         assert band(app) == [""]
         assert message(app) == PRESS_ANY_KEY
         assert entries(app) == ["Evaluate it:", "F(3)", "10"]
@@ -1939,7 +1939,7 @@ async def test_a_worksheet_is_known_by_its_contents_and_not_its_name(app):
     """A name without an extension is still a script's."""
     tour().write(Path("tour.dmo"))
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *"tour", "enter")
+        await pilot.press("t", "d", "f", *"tour", "enter")
         assert entries(app) == ["Evaluate it:", "F(3)", "10"]
 
 
@@ -1947,7 +1947,7 @@ async def test_the_demo_prompt_offers_worksheets_too(app):
     for name in ("talk.dmo", "tour.dfw", "theory.mth"):
         Path(name).touch()
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", "t", "tab")
+        await pilot.press("t", "d", "f", "t", "tab")
         assert completions(app) == ["talk.dmo", "tour.dfw"]
 
 
@@ -1968,7 +1968,7 @@ async def test_a_downloaded_worksheet_runs_from_its_bytes(app):
 async def test_undo_takes_back_the_worksheets_state_with_its_first_step(app):
     tour().write(Path("tour.dfw"))
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o", *"tour.dfw", "enter", "escape")
+        await pilot.press("t", "d", "f", *"tour.dfw", "enter", "escape")
         assert "F" in app.session.functions
         await pilot.press("ctrl+z")
         assert entries(app) == []
@@ -2015,10 +2015,10 @@ async def settled(pilot, condition, patience=2.0):
 
 
 async def test_the_demonstrations_are_offered_as_a_menu_of_their_own(app):
-    """Four groups of demonstrations, each a menu, plus the original's `Other`."""
+    """Four groups of demonstrations, each a menu, plus the original's prompt, `File`."""
     async with app.run_test() as pilot:
         await pilot.press("t", "d")
-        assert band(app) == [" TRANSFER DEMO: Derive Plots Contributed Worksheets Other"]
+        assert band(app) == [" TRANSFER DEMO: Derive Plots Contributed Worksheets File"]
         assert highlighted(app) == "Derive"
         assert message(app) == "Derive's own demonstrations"
 
@@ -2069,7 +2069,7 @@ async def test_the_message_line_says_what_the_highlighted_demonstration_is(app):
         assert band(app)[0].startswith(" TRANSFER DEMO: ")
         assert message(app) == "Derive's own demonstrations"
         await pilot.press("shift+tab")
-        assert highlighted(app) == "Other"
+        assert highlighted(app) == "File"
         assert message(app) == "A demonstration or worksheet file of your own"
         await pilot.press("escape")
         assert band(app)[0].startswith(" TRANSFER: ")
@@ -2315,13 +2315,13 @@ async def test_a_demonstration_starts_from_the_default_settings(app, downloaded)
 
 
 async def test_a_demonstration_of_ones_own_runs_where_it_is_asked_for(app):
-    """`Other` may build on what was loaded before it, as in Derive."""
+    """`File` may build on what was loaded before it, as in Derive."""
     Path("mine.dmo").write_text("; adds\nTWO + 1\n")
     async with app.run_test() as pilot:
         app.settings.apply({"InputMode": "Word"})
         await pilot.press("a", *"TWO := 2", "enter")
         mine = app.session
-        await pilot.press("t", "d", "o", *"mine", "enter")
+        await pilot.press("t", "d", "f", *"mine", "enter")
         await pilot.app.workers.wait_for_complete()
         await pilot.pause()
         assert app.session is mine

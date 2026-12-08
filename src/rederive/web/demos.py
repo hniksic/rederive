@@ -13,7 +13,7 @@ rejected.
 The file is then stored under its own name, like a picked file, and the app is told to
 present it, which runs it in a worksheet of its own as `Transfer Demo` does. A worksheet
 is stored as its bytes, a script or gallery as its text, as a picked file is. Afterwards
-it's an ordinary file in the page, so `Transfer Demo Other Algebra` runs it again.
+it's an ordinary file in the page, so `Transfer Demo File Algebra` runs it again.
 
 `Transfer Demo` offers the same demos from the menu band. A tab has no sockets, so
 the app is given `brought` as its fetcher, which downloads through the page.

@@ -327,7 +327,7 @@ async def test_a_demonstration_waits_on_the_step_it_dispatched(app, runner, demo
     The next comment is not shown until the step's answer is in.
     """
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o")
+        await pilot.press("t", "d", "f")
         await pilot.press(*demo.name)
         await pilot.press("enter")
         assert await settle(pilot, runner.running.is_set)
@@ -341,7 +341,7 @@ async def test_a_demonstration_waits_on_the_step_it_dispatched(app, runner, demo
 
 async def test_an_abort_ends_the_demonstration_where_it_stands(app, runner, demo):
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o")
+        await pilot.press("t", "d", "f")
         await pilot.press(*demo.name)
         await pilot.press("enter")
         assert await settle(pilot, runner.running.is_set)
@@ -350,7 +350,7 @@ async def test_an_abort_ends_the_demonstration_where_it_stands(app, runner, demo
         assert message(app).startswith("Aborted after")
         assert entries(app) == ["2 + 3"]
         # The demo is suspended, not lost: naming the file again resumes it.
-        await pilot.press("t", "d", "o")
+        await pilot.press("t", "d", "f")
         await pilot.press(*demo.name)
         await pilot.press("enter")
         assert await settle(pilot, runner.running.is_set)

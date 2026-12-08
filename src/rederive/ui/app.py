@@ -1423,7 +1423,7 @@ class RederiveApp(App[None]):
             (menus.DECLARE, "Variable"): self._command_declare_variable,
             (menus.DECLARE, "Matrix"): self._command_declare_matrix,
             (menus.DECLARE, "vectoR"): self._command_declare_vector,
-            (menus.TRANSFER_DEMO, menus.DEMO_OTHER): self._command_demo,
+            (menus.TRANSFER_DEMO, menus.DEMO_FILE): self._command_demo,
             (menus.TRANSFER, "Merge"): self._command_merge,
             (menus.TRANSFER_CLEAR, "All"): self._command_clear_all,
             (menus.TRANSFER_CLEAR, "Expressions"): self._command_clear_expressions,

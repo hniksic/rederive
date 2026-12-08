@@ -98,7 +98,7 @@ one, and from the default settings, so that one demonstration can't change the n
 Ctrl-F2 flips back to your worksheet, and the demonstration's definitions stay in its
 own. An empty worksheet is used as it is.
 
-Transfer Demo Other runs a file you name in the worksheet you are in, with the settings
+Transfer Demo File runs a file you name in the worksheet you are in, with the settings
 as they are. Besides a script, it steps through a Derive for Windows worksheet (.dfw),
 putting Rederive's own answer where the worksheet shows Derive's, as it does for the
 worksheets of Derive's users.

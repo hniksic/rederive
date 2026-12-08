@@ -425,22 +425,22 @@ TRANSFER_LOAD = Menu("TRANSFER LOAD:", ("Derive", "State", "daTa", "Utility"))
 
 #: The word for Derive's Demo file prompt, now that the catalogue's demos have their own
 #: menus, and what the message line says while it is highlighted.
-DEMO_OTHER = "Other"
-DEMO_OTHER_ABOUT = "A demonstration or worksheet file of your own"
+DEMO_FILE = "File"
+DEMO_FILE_ABOUT = "A demonstration or worksheet file of your own"
 
 #: The demos, as menus rather than a file name prompt.
 #:
 #: This is the one departure from Derive's Transfer menu. Derive's Demo asked for a
 #: file name because the demo files shipped on the program's diskette. Here the demos
-#: are listed by group, each group a submenu, and `Other` is Derive's original prompt
+#: are listed by group, each group a submenu, and `File` is Derive's original prompt
 #: for a demo file of your own.
 #:
 #: A word on these menus says little by itself (`Metric`, `Codes`), so the message line
 #: says what the highlighted one holds, a demo's title and where it is from.
 TRANSFER_DEMO = Menu(
     "TRANSFER DEMO:",
-    (*(group.word for group in demos.GROUPS), DEMO_OTHER),
-    messages=(*(group.about for group in demos.GROUPS), DEMO_OTHER_ABOUT),
+    (*(group.word for group in demos.GROUPS), DEMO_FILE),
+    messages=(*(group.about for group in demos.GROUPS), DEMO_FILE_ABOUT),
 )
 
 

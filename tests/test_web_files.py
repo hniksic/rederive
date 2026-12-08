@@ -563,7 +563,7 @@ async def test_a_worksheet_picked_for_a_demonstration_runs_from_its_bytes(
 ):
     app = _app(page, storage)
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o")
+        await pilot.press("t", "d", "f")
         page.handlers["picked"](DFW.name, _worksheet("x^3", "x + x"))
         await pilot.pause()
         await app.workers.wait_for_complete()
@@ -593,7 +593,7 @@ async def test_a_picked_file_without_an_extension_loads(page, storage):
         (("t", "l", "s"), ".ini,text/plain"),
         (("t", "l", "t"), ".dat,text/plain"),
         (("t", "l", "u"), ".mth,.dfw,text/plain"),
-        (("t", "d", "o"), ".dmo,.dfw,text/plain"),
+        (("t", "d", "f"), ".dmo,.dfw,text/plain"),
     ],
 )
 async def test_every_command_that_reads_a_file_opens_the_dialog(

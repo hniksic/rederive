@@ -565,7 +565,7 @@ async def test_each_step_of_a_demonstration_is_undone_alone(app, tmp_path, monke
     (tmp_path / "show.dmo").write_text("; adds\n2 + 3\n\n; and again\n4 + 5\n")
     monkeypatch.chdir(tmp_path)
     async with app.run_test() as pilot:
-        await pilot.press("t", "d", "o")
+        await pilot.press("t", "d", "f")
         await pilot.press(*"show.dmo", "enter")
         await pilot.press("space", "escape")
         assert entries(app) == ["2 + 3", "5", "4 + 5", "9"]
