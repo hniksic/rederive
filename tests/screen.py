@@ -98,6 +98,13 @@ def work_area(app, number=None):
     return [line.rstrip() for line in text.plain.splitlines()]
 
 
+def in_view(app, number=None):
+    """The rows of a window's expressions that its pane shows, scrolled as it is."""
+    pane = app.work_area if number is None else app.panes[app.windows.numbered(number)]
+    top = round(pane.scroll_y)
+    return work_area(app, number)[top : top + pane.size.height]
+
+
 def frame(app):
     """The window borders as lines of text, including the rule below them."""
     lines = text_of(app.query_one("#frame")).plain.splitlines()

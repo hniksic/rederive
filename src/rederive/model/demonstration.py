@@ -130,6 +130,9 @@ class Demonstration:
     running: bool = False
     #: The comment of the step last made, shown on the menu band.
     comment: str = ""
+    #: The computation of the step last made, while its text is still being read and it
+    #: has not been run.
+    pending: Computation | None = None
     #: The number in the history of each expression of a worksheet appended so far, by
     #: its number in the worksheet; a saved answer's is that of the result replacing it.
     renamed: dict[int, int] = field(default_factory=dict)

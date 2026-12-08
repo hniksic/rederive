@@ -8,6 +8,7 @@ render.
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -505,6 +506,11 @@ class WorkArea(VerticalScroll):
     highlight there too, again only when the highlight moves, so a pane scrolled by the
     wheel or by Ctrl-Up and Ctrl-Down stays put. The pane maps clicks back to entries,
     since only it knows which row each entry was painted on.
+
+    While a demonstration is read (`read` to `stop_reading`), the pane follows the
+    reader rather than the highlight: it never moves past a row that hasn't been shown.
+    What is appended is shown from where the reader got to, the newest rows at the
+    bottom if all of it fits, and `turn_page` moves on by a paneful.
     """
 
     can_focus = False
@@ -538,6 +544,18 @@ class WorkArea(VerticalScroll):
         #: The terminal style of each style of prose drawn, for the colors it was drawn
         #: in.
         self._styles: dict[tuple[prose.Style, str, str], Style] = {}
+        #: How many rows the last render painted, and the pane's height then.
+        self._rows = 0
+        self._tall = 0
+        #: While a demonstration is read, the first row its reader hasn't been shown.
+        self._unread: int | None = None
+        #: The row to put at the top of the pane, while waiting for the layout; see
+        #: `_reveal`.
+        self._placing: int | None = None
+        #: The row put at the top for the reader, with the rows and the height there
+        #: were then, so that a pane scrolled by hand stays put until one of them
+        #: changes.
+        self._placed: tuple[int, int, int] | None = None
 
     def reset(self) -> None:
         """Reset scroll and layout state, for reuse in a new window."""
@@ -549,6 +567,11 @@ class WorkArea(VerticalScroll):
         self._shifted = None
         self._revealing = None
         self._revealed = None
+        self._rows = 0
+        self._tall = 0
+        self._unread = None
+        self._placing = None
+        self._placed = None
 
     def show(
         self,
@@ -557,10 +580,11 @@ class WorkArea(VerticalScroll):
         rect: tuple[int, int, int, int] | None,
         width: int | None = None,
         edited: tuple[int, Rect] | None = None,
+        height: int | None = None,
     ) -> None:
         """Paint `entries`, the one at `selected` highlighted where `rect` says, or if it
         is prose, by a bar in its margin. Prose is wrapped to `width`, the pane's by
-        default.
+        default, and `height` is how many rows the pane shows, its own by default.
 
         `edited` is the entry being edited and the rectangle of what is edited in it,
         which is drawn in the palette's edit ink, as Derive 6 hatches it, with a darker
@@ -627,6 +651,13 @@ class WorkArea(VerticalScroll):
             target,
             self.app.palette.edit_inks(),
         )
+        self._rows = len(lines)
+        self._tall = height or self.size.height
+        if self._unread is not None:
+            # The reader is followed, not the highlight.
+            self._revealing = self._revealed = None
+            self._place()
+            return
         if selected is None:
             self._revealing = self._revealed = None
             return
@@ -656,18 +687,25 @@ class WorkArea(VerticalScroll):
         return drawn
 
     def _reveal(self) -> None:
-        """Scroll the selection into view, once the layout has room for it.
+        """Scroll the selection into view, or the pane to the row its reader is at, once
+        the layout has room for it.
 
         A selection taller than the pane is shown from its top.
 
         A post-refresh callback can run before the layout grows the scrollable region,
         and scrolling then would be clamped to the old height, leaving the newest entry
-        out of view. So this waits until the virtual height includes the region, and is
-        retried when that height changes.
+        out of view. So this waits until the virtual height includes the region, or the
+        rows painted, and is retried when that height changes.
 
         The scroll is forced because, when this content is the first to overflow, the
         scrollbar doesn't exist yet and Textual won't scroll a pane without one.
         """
+        if self._placing is not None:
+            if self._rows > self.virtual_size.height:
+                return
+            top, self._placing = self._placing, None
+            self.scroll_to(y=top, animate=False, force=True, immediate=True)
+            return
         region = self._revealing
         if region is None or region.bottom > self.virtual_size.height:
             return
@@ -676,6 +714,55 @@ class WorkArea(VerticalScroll):
 
     def watch_virtual_size(self) -> None:
         self._reveal()
+
+    def read(self, skipping: bool = False) -> None:
+        """Begin following a demonstration's reader, who has seen what is painted, or if
+        `skipping`, who is not waiting to see what comes, so that the pane keeps to the
+        newest rows."""
+        self._unread = sys.maxsize if skipping else self._rows
+        self._placed = None
+
+    def stop_reading(self) -> None:
+        """Follow the highlight again."""
+        self._unread = None
+        self._placing = self._placed = None
+
+    @property
+    def read_through(self) -> bool:
+        """Whether the rows the reader hasn't been shown all fit in the pane, so that
+        the last of them is in view."""
+        return (
+            self._unread is None
+            or self._tall <= 0
+            or self._rows - self._unread <= self._tall
+        )
+
+    def turn_page(self) -> bool:
+        """Take what the pane shows as read, and show the next paneful of the rows
+        after it. False, changing nothing, if there are none."""
+        if self._unread is None:
+            return False
+        top = self._placing if self._placing is not None else round(self.scroll_y)
+        self._unread = max(self._unread, min(top + self._tall, self._rows))
+        if self._unread >= self._rows or self._tall <= 0:
+            return False
+        self._place()
+        return True
+
+    def _place(self) -> None:
+        """Put the first row the reader hasn't been shown at the top of the pane, or
+        the last row at its bottom if that shows more."""
+        assert self._unread is not None
+        top = max(0, min(self._unread, self._rows - self._tall))
+        at = (top, self._rows, self._tall)
+        if at == self._placed:
+            return
+        self._placed = at
+        self._placing = top
+        # At once if the rows are laid out already, as when a page is turned.
+        self._reveal()
+        if self._placing is not None:
+            self.call_after_refresh(self._reveal)
 
     def show_greeting(
         self, lines: Sequence[str], footer: Sequence[str], rows: int, width: int
@@ -691,6 +778,7 @@ class WorkArea(VerticalScroll):
         styles = self.app.palette.styles
         self._drawn, self._shifted = [], None
         self._revealing = self._revealed = None
+        self._rows = 0
         centred = [line.center(width).rstrip()[:width] for line in lines]
         foot = [line.center(width).rstrip()[:width] for line in footer]
         above = max(1, (rows - len(centred) - len(foot) - 2) // 3)

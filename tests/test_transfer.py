@@ -20,6 +20,7 @@ from screen import (
     entries,
     highlighted,
     highlighted_expression,
+    in_view,
     laid_out,
     listing_title,
     message,
@@ -1933,6 +1934,89 @@ async def test_a_worksheet_is_stepped_through_as_a_demonstration(app):
         assert entries(app)[5:] == ["The end."]
         assert band(app)[0].startswith(" COMMAND:")
         assert message(app) == "1 plot not loaded"
+
+
+def manual():
+    """A worksheet that opens with more text than a pane shows, as a package's does."""
+    sheet = Sheet()
+    for line in range(1, 41):
+        sheet.text(rtf(f"Line {line} of the manual."))
+    sheet.expression("1 + 1")
+    sheet.expression("2", "Simp(#1)")
+    sheet.text(rtf("And again:"))
+    sheet.expression("2 + 2")
+    sheet.expression("4", "Simp(#3)")
+    return sheet
+
+
+async def paused(pilot, app):
+    """Wait until the demonstration waits for a key, and the pane has scrolled."""
+    await pilot.app.workers.wait_for_complete()
+    await pilot.pause()
+    assert await settled(pilot, lambda: message(app) == PRESS_ANY_KEY)
+    await pilot.pause()
+
+
+async def test_text_longer_than_the_pane_is_read_a_page_at_a_key(app):
+    """A step's text is shown from its top, and each key shows the next page; the step
+    is computed with the page that ends it. No row goes by unshown."""
+    manual().write(Path("manual.dfw"))
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "f", *"manual.dfw", "enter")
+        await paused(pilot, app)
+        tall = app.work_area.size.height
+        assert in_view(app)[0].strip() == "Line 1 of the manual."
+        assert entries(app)[-1] == "1 + 1"
+        seen = tall
+        pages = 1
+        while entries(app)[-1] == "1 + 1":
+            await pilot.press("space")
+            await paused(pilot, app)
+            top = round(app.work_area.scroll_y)
+            assert top <= seen
+            seen = top + tall
+            pages += 1
+        # Forty lines with a blank row between them, a page at a time.
+        assert pages == -(-(80 + 1) // tall)
+        assert entries(app)[-1] == "2"
+        assert in_view(app)[-1].strip() == "#2:  2"
+        # A step that fits is shown whole, with its answer, at one key.
+        await pilot.press("space")
+        await paused(pilot, app)
+        assert entries(app)[-3:] == ["And again:", "2 + 2", "4"]
+        assert [row.strip() for row in in_view(app)[-5:]] == [
+            "And again:",
+            "",
+            "#3:  2 + 2",
+            "",
+            "#4:  4",
+        ]
+
+
+async def test_end_runs_a_demonstration_past_the_text_still_to_read(app):
+    manual().write(Path("manual.dfw"))
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "f", *"manual.dfw", "enter")
+        await paused(pilot, app)
+        assert entries(app)[-1] == "1 + 1"
+        await pilot.press("end")
+        await paused(pilot, app)
+        assert entries(app)[-2:] == ["2 + 2", "4"]
+        assert in_view(app)[-1].strip() == "#4:  4"
+
+
+async def test_a_demonstration_paused_over_its_text_computes_the_step_when_resumed(app):
+    manual().write(Path("manual.dfw"))
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "f", *"manual.dfw", "enter")
+        await paused(pilot, app)
+        await pilot.press("escape")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert entries(app)[-1] == "1 + 1"
+        await pilot.press("t", "d", "f", *"manual.dfw", "enter")
+        await paused(pilot, app)
+        assert entries(app)[-2:] == ["1 + 1", "2"]
+        assert in_view(app)[-1].strip() == "#2:  2"
 
 
 async def test_a_worksheet_is_known_by_its_contents_and_not_its_name(app):

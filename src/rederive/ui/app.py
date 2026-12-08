@@ -81,7 +81,8 @@ handler.
 Two things use the band for something other than a menu. Yes/no questions (Quit, and
 the Clear commands that discard expressions) leave the menu up without a highlight,
 with `confirm` holding the action for Y. A demo takes over the band, showing the comment
-for each step, and any key runs the next step; End runs the rest without waiting.
+for each step, and any key runs the next step, or shows the next page of a step's text
+where that is longer than the pane; End runs the rest without waiting.
 
 Multi-question commands keep their partial answers in a state object, since each prompt
 is gone when the next appears, and since the questions asked depend on the answers, the
@@ -161,7 +162,7 @@ from rederive.model import building, markdown, state, windows, worksheet
 from rederive.model import demos as catalogue
 from rederive.model import help as helps
 from rederive.model import session as sessions
-from rederive.model.demonstration import Action, Demonstration
+from rederive.model.demonstration import Action, Computation, Demonstration
 from rederive.model.expr import Node
 from rederive.model.plotting import Unplottable, classify, learned, preferences
 from rederive.model.session import LoadReport, Session, Unfactored
@@ -1607,6 +1608,7 @@ class RederiveApp(App[None]):
                     session.selection_rect(),
                     rect.width,
                     self._edited_in(session),
+                    rect.height,
                 )
         for window in [window for window in self.panes if window not in areas]:
             spare = self.panes.pop(window)
@@ -2054,7 +2056,7 @@ class RederiveApp(App[None]):
             event.prevent_default()
             self._answer_confirm(bool(event.character) and event.character.lower() == "y")
         elif self.mode == MODE_DEMO:
-            # Any key steps the demo; End runs it to the end, and Esc pauses it.
+            # Any key reads the demo on; End runs it to the end, and Esc pauses it.
             event.stop()
             event.prevent_default()
             if event.key == "escape":
@@ -2062,7 +2064,7 @@ class RederiveApp(App[None]):
             elif event.key == "end":
                 self._run_demo()
             else:
-                self._demo_step()
+                self._demo_on()
         elif self.mode in PROMPT_MODES and event.key == "escape":
             event.stop()
             event.prevent_default()
@@ -2161,7 +2163,7 @@ class RederiveApp(App[None]):
             if self.closed_window:
                 self.closed_window = False
                 return
-            self._demo_step()
+            self._demo_on()
             return
         if event.button == RIGHT_BUTTON:
             self._right_clicked(event)
@@ -4787,15 +4789,26 @@ class RederiveApp(App[None]):
         self._hide_prompt()
         del self.stack[1:]
         self._restart_menu()
+        # What is on the screen has been seen; the demo is read on from there. The
+        # worksheet may have just been opened, and has no pane until it is placed.
+        self.place_windows()
+        self.work_area.read()
+        pending = self.demo.pending
+        if pending is not None:
+            # Paused while the step's text was being read: its computation is still due.
+            self._demo_compute(pending)
+            return
         self._demo_step(begun)
 
     def _demo_step(self, begun: bool = False) -> None:
-        """Make the next step and start computing it.
+        """Make the next step, and start computing it once its text has been read.
 
-        The session makes the moves of the step (see `Session.next_step`); the
-        computation is dispatched, so it can be aborted like any other, and
-        `_demo_ready` handles the result. It is computed as a line of the
-        demonstration's file, so that a `LOAD` evaluated in it looks beside the file.
+        The session makes the moves of the step (see `Session.next_step`), which may
+        append more than the pane shows: a worksheet's text can run to pages. The pane
+        never moves past a row that hasn't been shown (see `WorkArea.read`), so if what
+        was appended doesn't fit, it is shown from its top and the demo waits for a
+        key, each paging on (see `_demo_on`); the step is computed once its
+        expression, the last of it, is in view. After End nothing is waited for.
 
         Each step is a command that undo takes back, `begun` already if the demo has
         just started. Once the steps are out, the message line says what the file held
@@ -4812,6 +4825,45 @@ class RederiveApp(App[None]):
             # Out of steps: the only ending that also closes the plot.
             self._end_demo(str(demo.report) or ENTER_OPTION, finished=True)
             return
+        # Painted here so that the pane knows how many rows the step added.
+        self.place_windows()
+        if self.work_area.read_through:
+            self._demo_compute(computation)
+            return
+        demo.pending = computation
+        self.mode = MODE_DEMO
+        self.message = PRESS_ANY_KEY
+        self.refresh_screen()
+
+    def _demo_on(self) -> None:
+        """Any key while the demo waits: show the next page of what hasn't been read,
+        or if all of it has been, make the next step.
+
+        A step whose text was being read is computed once the page that ends it is
+        shown, without waiting for another key, as a step that fits is.
+        """
+        demo = self.demo
+        assert demo is not None
+        pending = demo.pending
+        if self.work_area.turn_page() and not (
+            pending is not None and self.work_area.read_through
+        ):
+            return
+        if pending is not None:
+            self._demo_compute(pending)
+        else:
+            self._demo_step()
+
+    def _demo_compute(self, computation: Computation) -> None:
+        """Start computing a step the session has made.
+
+        The computation is dispatched, so it can be aborted like any other, and
+        `_demo_ready` handles the result. It is computed as a line of the
+        demonstration's file, so that a `LOAD` evaluated in it looks beside the file.
+        """
+        demo = self.demo
+        assert demo is not None
+        demo.pending = None
         work: Callable[[], Awaitable[object]]
         if computation.action is Action.PLOT:
             label = PLOTTING
@@ -4842,9 +4894,14 @@ class RederiveApp(App[None]):
         picture, are shown until the next key ends the demo. Esc aborts the step being
         computed, pausing the demo there.
         """
-        assert self.demo is not None
-        self.demo.running = True
-        self._demo_step()
+        demo = self.demo
+        assert demo is not None
+        demo.running = True
+        self.work_area.read(skipping=True)
+        if demo.pending is not None:
+            self._demo_compute(demo.pending)
+        else:
+            self._demo_step()
 
     def _demo_ready(self, outcome: Outcome) -> None:
         """Show the step's result and wait for a key.
@@ -4885,6 +4942,10 @@ class RederiveApp(App[None]):
         """
         if self.demo is not None and self.demo.plotting:
             self.run_worker(self.plots.release(finished))
+        if self.demo_session is not None:
+            for window, pane in self.panes.items():
+                if window.session is self.demo_session:
+                    pane.stop_reading()
         self.closed_window = False
         self.mode = MODE_MENU
         self.query_one("#menu").display = True
@@ -5058,7 +5119,7 @@ class RederiveApp(App[None]):
         Keys arriving after the demo has ended are dropped.
         """
         if self.mode == MODE_DEMO:
-            self._demo_step()
+            self._demo_on()
 
     def _plot_traced(self, event: plots.Traced) -> None:
         """Author a point sent back from a plot window as a new entry.
