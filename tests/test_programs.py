@@ -979,6 +979,19 @@ async def test_a_binder_variable_hides_a_global_only_for_the_iteration():
     )
 
 
+async def test_a_value_is_not_substituted_for_a_variable_a_standing_binding_binds():
+    await run(
+        "> i := 77",
+        ("VECTOR(i^2, i, 1, m)", "VECTOR(i^2, i, 1, m)"),
+        "> H(i) := VECTOR(i^2, i, 1, m)",
+        ("H(5)", "VECTOR(i^2, i, 1, m)"),
+        ("VECTOR([VECTOR(j^2, j, 1, m), 5] SUB j, j, 1, 2)", "[VECTOR(j^2, j, 1, m), 5]"),
+        "> C(n) := VECTOR(j, j, 1, n)",
+        "> D(e) := VECTOR(e SUB j, j, 1, DIM(e))",
+        ("D([C(m), 5])", "[VECTOR(j, j, 1, m), 5]"),
+    )
+
+
 async def test_a_stored_value_read_under_a_binder_keeps_its_own_bound_variables():
     await run(
         "> w := INT(f(t, x), t, 0, x)",

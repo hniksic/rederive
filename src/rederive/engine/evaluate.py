@@ -60,6 +60,7 @@ import dataclasses
 import itertools
 import math
 import operator
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -643,6 +644,16 @@ def _symbol_names(value: sp.Basic) -> frozenset[str]:
             names.add(name)
             names.add(name.split(" SUB ")[0])
     return frozenset(names)
+
+
+def _mentioned_names(value: sp.Basic) -> frozenset[str]:
+    """The names of the variables in `value`, those a subscripted variable's name is
+    made of included: `v SUB i` mentions `v` and `i`."""
+    return frozenset(
+        part.strip("()")
+        for name in _symbol_names(value)
+        for part in name.split(" SUB ")
+    )
 
 
 def evaluate(node: Node, env: Environment) -> sp.Basic:
@@ -5751,6 +5762,9 @@ def _over(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.Basic:
         symbols = _free_symbols(value)
         if not any(symbol in symbols for symbol in written):
             return value
+        binders = _standing_binders(value)
+        if binders:
+            return _over_binders(value, written, binders)
         if all(type(key) in _SYMBOL_TYPES for key in written) and _replaceable(value):
             return settled(value.xreplace(dict(written)))
         return settled(value.subs(written, simultaneous=True))
@@ -5760,6 +5774,152 @@ def _over(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.Basic:
 
 #: The keys `_over` replaces by `xreplace`.
 _SYMBOL_TYPES = frozenset({sp.Symbol, sp.Dummy})
+
+
+def _over_binders(
+    value: sp.Basic,
+    written: Mapping[sp.Basic, sp.Basic],
+    binders: tuple[sp.Basic, ...],
+) -> sp.Basic:
+    """`_over` of a `value` in which the calls `binders` of binding functions stand:
+    each is substituted into apart (see `_over_binder`), and the rest of `value`
+    around them."""
+    made = {
+        binder: _over_binder(binder, written)
+        for binder in binders
+        if not _free_symbols(binder).isdisjoint(written)
+    }
+    holders = {binder: sp.Dummy() for binder in made}
+    around = _over(value.xreplace(holders), written)
+    return settled(around.xreplace({holders[b]: new for b, new in made.items()}))
+
+
+def _over_binder(binder: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.Basic:
+    """The call `binder` of a binding function that ranges its variables over values,
+    standing, with `written` substituted for the variables free in it. The variables it
+    binds are its own, so a value isn't substituted for them: with `i := 77`,
+    `VECTOR(i^2, i, 1, m)` stands as it is, not as `VECTOR(5929, 77, 1, m)`, and so
+    does `H(i) := VECTOR(i^2, i, 1, m)` called with 5. A variable a value substituted
+    into the body mentions is renamed apart from it first, as the printer names a
+    sympy dummy: `i` is `i_`, with as many `_` as it takes to name no other variable.
+    """
+    scoped, variables = _binding_parts(binder)
+    args = list(binder.args)
+    bound = set(variables)
+    inner = {key: value for key, value in written.items() if key not in bound}
+    used = frozenset().union(*(_free_symbols(args[place]) for place in scoped))
+    brought = frozenset().union(
+        *(_mentioned_names(value) for key, value in inner.items() if key in used)
+    )
+    clashing = [variable for variable in variables if variable.name in brought]
+    if clashing:
+        taken = (
+            brought
+            | _mentioned_names(binder)
+            | frozenset(getattr(key, "name", "") for key in written)
+        )
+        renaming = {}
+        for variable in clashing:
+            fresh = variable.name + "_"
+            while fresh in taken:
+                fresh += "_"
+            taken |= {fresh}
+            renaming[variable.name] = fresh
+        for place in [*scoped, *_variable_places(binder)]:
+            args[place] = _renamed_symbols(args[place], renaming)
+    places = set(scoped) | set(_variable_places(binder))
+    return binder.func(
+        *(
+            _over(arg, inner) if place in scoped
+            else arg if place in places
+            else _over(arg, written)
+            for place, arg in enumerate(args)
+        )
+    )
+
+
+def _binding_parts(binder: sp.Basic) -> tuple[list[int], list[sp.Symbol]]:
+    """The places of the arguments of the standing binding call `binder` in which its
+    variables are bound, and its variables (see `_standing_binders`)."""
+    name = str(binder.func)
+    args = binder.args
+    if name == "SORT":
+        return [1], [args[2], args[3]]
+    index = args[1]
+    variables = list(index.args) if isinstance(index, Vector) else [index]
+    if name in BINDING_THROUGHOUT:
+        return [0, *range(2, len(args))], variables
+    return [0], variables
+
+
+def _variable_places(binder: sp.Basic) -> list[int]:
+    """The places of the variables among the arguments of the standing binding call
+    `binder`."""
+    return [2, 3] if str(binder.func) == "SORT" else [1]
+
+
+def _binds_values(part: sp.Basic) -> bool:
+    """Whether `part` is a standing call of a binding function that ranges its
+    variables over values (see `_dummy_binding`), or of `SORT` by a test: one whose
+    variables are its own, whatever their names."""
+    if not isinstance(part, AppliedUndef):
+        return False
+    name = str(part.func)
+    args = part.args
+    if name == "SORT":
+        variables = list(args[2:])
+        if len(args) != 4:
+            return False
+    else:
+        if name not in BINDING_FUNCTIONS or len(args) < 2:
+            return False
+        if not _dummy_binding(name, len(args) - 2):
+            return False
+        index = args[1]
+        variables = list(index.args) if isinstance(index, Vector) else [index]
+    return bool(variables) and all(
+        type(variable) in _SYMBOL_TYPES for variable in variables
+    )
+
+
+def _standing_binders(value: sp.Basic) -> tuple[sp.Basic, ...]:
+    """The outermost standing calls in `value` of the binding functions whose variables
+    are their own (see `_binds_values`). Remembered for the values seen last, as
+    `_free_symbols`."""
+    found = _BINDERS.get(value)
+    if found is None:
+        binders: dict[sp.Basic, None] = {}
+        pending = [value]
+        while pending:
+            part = pending.pop()
+            if _binds_values(part):
+                binders[part] = None
+            elif isinstance(part, sp.Basic):
+                pending.extend(part.args)
+        found = tuple(binders)
+        if len(_BINDERS) >= _FREE_SYMBOLS_KEPT:
+            _BINDERS.clear()
+        _BINDERS[value] = found
+    return found
+
+
+_BINDERS: dict[sp.Basic, tuple[sp.Basic, ...]] = {}
+forgotten(_BINDERS.clear)
+
+
+def _renamed_symbols(value: sp.Basic, renaming: Mapping[str, str]) -> sp.Basic:
+    """`value` with each variable of `renaming` renamed, in the names of subscripted
+    variables too: `v SUB i` with `i` renamed `i_` is `v SUB i_`."""
+    replaced = {}
+    for symbol in _free_symbols(value):
+        name = getattr(symbol, "name", None)
+        if type(symbol) not in _SYMBOL_TYPES or name is None:
+            continue
+        parts = re.split(r"( SUB |\(|\))", name)
+        new = "".join(renaming.get(part, part) for part in parts)
+        if new != name:
+            replaced[symbol] = sp.Symbol(new, **symbol.assumptions0)
+    return value.xreplace(replaced) if replaced else value
 
 
 def _replaceable(value: sp.Basic) -> bool:
@@ -7255,6 +7415,17 @@ def _variables_of(index: Node) -> tuple[str, ...] | None:
     if any(child.kind is not Kind.NAME for child in index.children):
         return None
     return tuple(str(child.value) for child in index.children)
+
+
+def _dummy_binding(name: str, rest: int) -> bool:
+    """Whether a call of the binding function `name`, with `rest` arguments after its
+    variable, ranges the variable over values, so that its name is immaterial to the
+    value: a sum, a generated vector, a definite integral, a limit, an iteration. A
+    derivative, an antiderivative and a Taylor polynomial are functions of their
+    variable instead."""
+    if name in ("DIF", "TAYLOR"):
+        return False
+    return name != "INT" or rest >= 2
 
 
 def _taken(
