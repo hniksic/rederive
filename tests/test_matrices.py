@@ -221,7 +221,16 @@ VECTORS = [
     ("a . b", "a*b"),
     ("a . b - b . a", "0"),
     ("a . (b + c) - (b` . a`)`", "a*c"),
-    ("a . [1, 2]", "a . [1, 2]"),
+    # A scalar times a vector or matrix is its scalar multiple, as Derive 6.10 gives the
+    # first two.
+    ("[1, 2] . 1", "[1, 2]"),
+    ("2 . [1, 2]", "[2, 4]"),
+    ("a . [1, 2]", "[a, 2*a]"),
+    ("[[1, 2], [3, 4]] . #i", "[[#i, 2*#i], [3*#i, 4*#i]]"),
+    # `.` conjugates nothing, unlike DOTPRODUCT.
+    ("[1 + #i, 2] . #i", "[-1 + #i, 2*#i]"),
+    ("[1, 2] . 1 . [1, 2]", "5"),
+    ("VECTOR(u, i, 1, n) . [1, 2]", "VECTOR(u, i, 1, n) . [1, 2]"),
     # Ragged: not a matrix, and left alone.
     ("[[1, 2], [3]]", "[[1, 2], [3]]"),
 ]
@@ -273,6 +282,21 @@ PARTS = [
     # The matrix product conjugates neither side, as Derive 6.10 gives both of these.
     ("[[#i, 0], [0, 1]] DOTPRODUCT [#i, 1]", "[-1, 1]"),
     ("[#i, 1] DOTPRODUCT [[#i, 0], [0, 1]]", "[-1, 1]"),
+    # With a scalar on either side it is the scalar multiple, with the right operand
+    # conjugated as two vectors conjugate the right one's elements. Derive 6.10 gives
+    # the first with a complex scalar; with the scalar on the left the same rule
+    # conjugates the elements of the vector or matrix on the right.
+    ("[1 + #i, 2] DOTPRODUCT #i", "[1 - #i, -2*#i]"),
+    ("#i DOTPRODUCT [1 + #i, 2]", "[1 + #i, 2*#i]"),
+    ("[[1 + #i, 2], [#i, 3]] DOTPRODUCT #i", "[[1 - #i, -2*#i], [1, -3*#i]]"),
+    ("#i DOTPRODUCT [[1 + #i, 2], [#i, 3]]", "[[1 + #i, 2*#i], [1, 3*#i]]"),
+    ("[1, 2] DOTPRODUCT 1", "[1, 2]"),
+    ("2 DOTPRODUCT [1, 2]", "[2, 4]"),
+    ("[[1, 2], [3, 4]] DOTPRODUCT a", "[[a, 2*a], [3*a, 4*a]]"),
+    ("a DOTPRODUCT [[1, 2], [3, 4]]", "[[a, 2*a], [3*a, 4*a]]"),
+    ("[1, 2] DOTPRODUCT 1 DOTPRODUCT [1, 2]", "5"),
+    # Something that might be a vector isn't a scalar, so the product stands.
+    ("VECTOR(u, i, 1, n) DOTPRODUCT [1, 2]", "VECTOR(u, i, 1, n) DOTPRODUCT [1, 2]"),
     ("[a, b, c] CROSSPRODUCT [d, e, f]", "[b*f - c*e, c*d - a*f, a*e - b*d]"),
     ("[a, b] CROSSPRODUCT [c, d]", "a*d - b*c"),
     ("[a, b, c] CROSSPRODUCT [d, e]", "[a, b, c] CROSSPRODUCT [d, e]"),
@@ -1018,6 +1042,10 @@ NONSCALARS = [
     # Dividing by a matrix means multiplying by its inverse.
     ("1/a", "a^-1"),
     ("x/a", "x*a^-1"),
+    # A nonscalar might be a vector, so its dot product with a vector stands.
+    ("a . [1, 2]", "a . [1, 2]"),
+    ("a DOTPRODUCT [1, 2]", "a DOTPRODUCT [1, 2]"),
+    ("[1, 2] DOTPRODUCT a", "[1, 2] DOTPRODUCT a"),
 ]
 
 

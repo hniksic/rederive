@@ -234,7 +234,7 @@ def test_a_dot_of_conforming_matrices_is_their_product():
 
 def test_a_dot_of_shapes_that_will_not_multiply_stays_inert():
     assert type(convert("[[1, 2], [3, 4]] . [1, 2, 3]")).__name__ == "Dot"
-    assert type(convert("a . [1, 2]")).__name__ == "Dot"
+    assert type(convert("[1, 2] . [1, 2, 3]")).__name__ == "Dot"
 
 
 def test_a_dot_of_scalars_is_their_product():
@@ -761,7 +761,7 @@ UNCHANGED = [
     "x SUB (i + 1)",
     "(x + 1) SUB 2",
     "[1, [2, 3]]`",
-    "a . [1, 2]",
+    "[1, 2] . [1, 2, 3]",
     "±x",
     '"note"',
     "?",

@@ -2803,7 +2803,9 @@ def dotted(left: sp.Basic, right: sp.Basic) -> sp.Basic:
     symbolic, which sympy rewrites by the rules of section 8.8.
 
     Two scalars multiply: anything not declared nonscalar is a scalar (section 8.5), so
-    `a . b - b . a` is 0. Only operands that are certainly scalars count, see `_scalar`.
+    `a . b - b . a` is 0, and a scalar times a vector or matrix is its scalar multiple,
+    as Derive 6.10 gives `[1, 2] . 1` as `[1, 2]` and `2 . [1, 2]` as `[2, 4]`. Only
+    operands that are certainly scalars count, see `_scalar`.
     """
     if _symbolic_matrix(left) or _symbolic_matrix(right):
         return _symbolic_product(left, right)
@@ -2813,6 +2815,10 @@ def dotted(left: sp.Basic, right: sp.Basic) -> sp.Basic:
             return product
     if _scalar(left) and _scalar(right):
         return left * right
+    if (isinstance(left, Vector) and _scalar(right)) or (
+        _scalar(left) and isinstance(right, Vector)
+    ):
+        return _times(left, right)
     return Dot(left, right)
 
 
@@ -7737,7 +7743,17 @@ def _dot_product(left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
     two vectors of one length whose elements aren't vectors. With a matrix on either
     side it is the matrix product `u . v` (see `dotted`), as in Derive 6.10:
     `[[1, 2], [3, 4]] DOTPRODUCT [1, 1]` is `[3, 7]` and `[1, 1] DOTPRODUCT [[1, 2],
-    [3, 4]]` is `[4, 6]`. None where the shapes don't conform."""
+    [3, 4]]` is `[4, 6]`. None where the shapes don't conform.
+
+    With a certain scalar (see `_scalar`) on one side and a vector or matrix on the
+    other it is the scalar multiple `u . v` with `v` conjugated, as two vectors conjugate
+    `v`'s elements: `2 DOTPRODUCT [1, 2]` is `[2, 4]`, and Derive 6.10 gives `[1 + #i,
+    2] DOTPRODUCT #i` as `[1 - #i, -2*#i]`. With the scalar on the left, it is the
+    elements of the vector or matrix on the right that are conjugated."""
+    if (isinstance(left, Vector) and _scalar(right)) or (
+        _scalar(left) and isinstance(right, Vector)
+    ):
+        return dotted(left, _conjugated(right))
     if not (isinstance(left, Vector) and isinstance(right, Vector)):
         return None
     if any(
@@ -7748,6 +7764,13 @@ def _dot_product(left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
         return None
     pairs = list(zip(left.args, right.args, strict=True))
     return sp.Add(*(sp.expand(u * sp.conjugate(v)) for u, v in pairs))
+
+
+def _conjugated(value: sp.Basic) -> sp.Basic:
+    """The complex conjugate of `value`, of each element of a vector or matrix."""
+    if isinstance(value, Vector):
+        return mapped(value, _conjugated)
+    return sp.conjugate(value)
 
 
 def _cross_product(left: sp.Basic, right: sp.Basic) -> sp.Basic | None:

@@ -425,7 +425,7 @@ INERT = [
     # Sympy transposes whatever it can (a scalar's transpose is the scalar), so the
     # inert head only remains around a vector without a transpose.
     Transposed(Vector(1, Vector(2, 3))),
-    Dot(sp.Symbol("a", real=True), Vector(1, 2)),
+    Dot(Vector(1, 2), Vector(1, 2, 3)),
     Vector(Vector(1, 2), Vector(3)),
     Logical(sp.Symbol("AND"), sp.Integer(3), sp.Symbol("p", real=True)),
     sp.Eq(
