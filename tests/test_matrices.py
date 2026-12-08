@@ -40,6 +40,27 @@ def test_a_symbolic_power_of_a_matrix_is_its_closed_form():
     )
 
 
+def test_a_symbolic_power_of_a_matrix_with_variables_stands_unless_it_is_diagonal():
+    # The closed form for generic a and b, [[a^n, (a^n - b^n)/(a - b)], [0, b^n]], is
+    # undefined where a = b, at which the matrix's Jordan form changes. Derive 6.10's
+    # [[a^n, 1], [?, b^n]] is no matrix power.
+    assert simp("[[a, 1], [0, b]]^n") == "[[a, 1], [0, b]]^n"
+    assert simp("[[a, 1], [0, b]]^(1/2)") == "[[a, 1], [0, b]]^(1/2)"
+    assert simp("[[a, 0], [0, b]]^n") == "[[a^n, 0], [0, b^n]]"
+    # An integer exponent multiplies out, and so does one substituted for `n`.
+    assert simp("[[a, 1], [0, b]]^3") == "[[a^3, a^2 + a*b + b^2], [0, b^3]]"
+    assert simp("SUBST([[a, 1], [0, b]]^n, n, 3)") == simp("[[a, 1], [0, b]]^3")
+    assert simp("SUBST([[a, 1], [0, b]]^n, n, -1)") == "[[1/a, -1/(a*b)], [0, 1/b]]"
+    # Numbers for the variables give a matrix of numbers, whose power is its closed form.
+    assert simp("SUBST([[a, 1], [0, b]]^n, [a, b], [2, 2])") == (
+        "[[2^n, n*2^(n - 1)], [0, 2^n]]"
+    )
+    assert simp("SUBST([[a, 1], [0, b]]^n, a, 2)") == "[[2, 1], [0, b]]^n"
+    assert simp("APPROX([[a, 1/3], [0, b]]^n)") == "[[a, 0.3333333333], [0, b]]^n"
+    # Its derivative stands too.
+    assert simp("DIF([[a, 1], [0, b]]^n, a)") == "DIF([[a, 1], [0, b]]^n, a)"
+
+
 def test_an_integer_power_of_an_integer_matrix_is_exact():
     assert simp("[[0, 1], [1, 1]]^10") == "[[34, 55], [55, 89]]"
     assert simp("[[0, 1], [1, 1]]^200") == simp(

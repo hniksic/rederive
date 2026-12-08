@@ -559,7 +559,8 @@ class Power(sp.Function):
     A separate head rather than an unevaluated `Pow`, because `together` and
     `as_numer_denom` rebuild powers from their parts, which would trigger the
     evaluation. See `reach.explodes` for when one is made. A vector's power that becomes
-    an integer one by substitution is worked out (`power`).
+    an integer one by substitution is worked out (`power`), as is a matrix's power that
+    a substitution gives a value (`_matrix_power_of`).
 
     It can still be approximated if the result is small enough
     (`APPROXIMATE_POWER_BITS`). This is done in floating point, with extra precision
@@ -578,7 +579,16 @@ class Power(sp.Function):
             and not any(isinstance(element, Vector) for element in base.args)
         ):
             return power(base, exponent)
+        if is_matrix(base):
+            return _matrix_power_of(base, exponent)
         return None
+
+    def _eval_derivative(self, symbol: sp.Symbol) -> sp.Expr | None:
+        # The derivative of a vector's power that stands stands too: the chain rule
+        # would take the vector for a scalar.
+        if isinstance(self.args[0], Vector):
+            return None
+        return super()._eval_derivative(symbol)
 
     def _eval_evalf(self, prec: int) -> sp.Float | None:
         base, exponent = self.args
@@ -2994,7 +3004,9 @@ def power(base: sp.Basic, exponent: sp.Basic) -> sp.Basic:
 
     `[[1, 1], [0, 1]]^n` is `[[1, n], [0, 1]]`, and `^-1` is the inverse. A singular
     matrix's inverse is kept in the head used for symbolic matrices, which prints as
-    `u^-1`. Only square matrices have matrix powers.
+    `u^-1`. Only square matrices have matrix powers, and one with variables in it has
+    one to an exponent other than an integer only if it is diagonal (see
+    `_matrix_power_of`).
 
     A vector's integer power is a power of its dot product with itself, times the
     vector for an odd exponent: `[1, 2]^2` is 5, `[1, 2]^3` is `[5, 10]` and
@@ -3040,21 +3052,41 @@ def power(base: sp.Basic, exponent: sp.Basic) -> sp.Basic:
             if exponent % 2 == 0:
                 return power(square, exponent // 2)
             return multiplied([power(square, (exponent - 1) // 2), base])
-        raised = _integer_matrix_power(base, exponent)
-        if raised is not None:
-            return raised
-        matrix = matrix_of(base)
-        if matrix is None or not matrix.is_square:
-            return Power(base, exponent)
-        try:
-            raised = matrix**exponent
-        except Exception:
-            return sp.MatPow(matrix, exponent)
-        return from_matrix(raised) if isinstance(raised, sp.MatrixBase) else raised
+        raised = _matrix_power_of(base, exponent)
+        return Power(base, exponent) if raised is None else raised
     try:
         return base**exponent
     except Exception:
         return sp.Pow(base, exponent, evaluate=False)
+
+
+def _matrix_power_of(base: Vector, exponent: sp.Basic) -> sp.Basic | None:
+    """The power of a square matrix, as `power` describes, or None where it stands.
+
+    To an exponent other than an integer, a matrix with variables in it stands unless
+    it is diagonal. Sympy's closed form comes from a Jordan form found for generic
+    values of the variables, which other values can change: it makes `[[a, 1], [0,
+    b]]^n` `[[a^n, (a^n - b^n)/(a - b)], [0, b^n]]`, undefined where a = b, at which
+    the corner is `n*a^(n - 1)`. Sympy 1.15 still does this. Derive 6.10 raises each
+    element to the power instead, `[[a^n, 1], [?, b^n]]`, which is no matrix power.
+    """
+    raised = _integer_matrix_power(base, exponent)
+    if raised is not None:
+        return raised
+    matrix = matrix_of(base)
+    if matrix is None or not matrix.is_square:
+        return None
+    if (
+        not isinstance(exponent, sp.Integer)
+        and matrix.free_symbols
+        and not matrix.is_diagonal()
+    ):
+        return None
+    try:
+        raised = matrix**exponent
+    except Exception:
+        return sp.MatPow(matrix, exponent)
+    return from_matrix(raised) if isinstance(raised, sp.MatrixBase) else raised
 
 
 def _integer_matrix_power(base: Vector, exponent: sp.Basic) -> Vector | None:
