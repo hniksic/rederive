@@ -28,6 +28,7 @@ from fakepage import FakeTab, browser, jsnull
 from rederive import fetch, platform
 from rederive.model import demos as catalogue
 from rederive.model import worksheet
+from rederive.model.demonstration import Action, Computed, script
 from rederive.platform.web import Web
 from rederive.web.demos import Demos
 
@@ -122,6 +123,11 @@ class FakeApp:
         self.demonstrated.append((name, plotting))
 
 
+def stored(name, action=Action.SIMPLIFY):
+    """The moves of the demonstration stored under `name`."""
+    return script(worksheet.text_of(Path(name)), action)
+
+
 @pytest.fixture
 def app():
     return FakeApp()
@@ -188,17 +194,15 @@ def test_a_script_lands_in_the_page_and_runs(demos, page, app):
     chose(page, "ALGEBRA.DMO", SCRIPT)
     assert app.demonstrated == [("ALGEBRA.DMO", False)]
     # It is then stored under its own name, which Transfer Demo can use to run it again.
-    assert worksheet.demonstration(Path("ALGEBRA.DMO")) == (
-        ("adds two numbers", "2 + 3"),
-    )
+    assert stored("ALGEBRA.DMO") == (Computed("2 + 3", "adds two numbers"),)
 
 
 def test_a_gallery_runs_as_the_kind_that_is_drawn(demos, page, app):
     """The kind comes from the catalog, never from the page."""
     chose(page, "PLOT2D.MTH", GALLERY)
     assert app.demonstrated == [("PLOT2D.MTH", True)]
-    assert worksheet.demonstration(Path("PLOT2D.MTH")) == (
-        ("A spike:", "2*SIN(LN(ABS(x)))"),
+    assert stored("PLOT2D.MTH", Action.PLOT) == (
+        Computed("2*SIN(LN(ABS(x)))", "A spike:", Action.PLOT),
     )
 
 
@@ -233,9 +237,7 @@ def test_a_demonstration_the_page_has_is_run_without_a_download(demos, page, app
     assert kept(page, "ALGEBRA.DMO")
     chose(page, "ALGEBRA.DMO", jsnull)
     assert app.demonstrated == [("ALGEBRA.DMO", False)] * 2
-    assert worksheet.demonstration(Path("ALGEBRA.DMO")) == (
-        ("adds two numbers", "2 + 3"),
-    )
+    assert stored("ALGEBRA.DMO") == (Computed("2 + 3", "adds two numbers"),)
 
 
 def test_nothing_is_kept_for_a_name_that_is_on_no_list(demos, page):
@@ -259,7 +261,7 @@ def test_a_demonstration_starts_without_a_notice(demos, page):
 def test_a_file_the_original_wrote_is_read_in_its_own_encoding(demos, page):
     """The original's files are in code page 437, including their Greek letters."""
     chose(page, "ARITH.DMO", "; the angle α\r\nSIN(x)\r\n\x1a".encode("cp437"))
-    assert worksheet.demonstration(Path("ARITH.DMO")) == (("the angle α", "SIN(x)"),)
+    assert stored("ARITH.DMO") == (Computed("SIN(x)", "the angle α"),)
 
 
 def test_a_demonstration_asked_for_too_early_is_refused_in_words(page):
@@ -288,9 +290,7 @@ async def test_the_command_downloads_through_the_page(demos, page, arith):
     # It is stored under its original name, so it isn't downloaded twice and the
     # Transfer commands can find it.
     assert kept(page, "ARITH.DMO")
-    assert worksheet.demonstration(Path("ARITH.DMO")) == (
-        ("adds two numbers", "2 + 3"),
-    )
+    assert stored("ARITH.DMO") == (Computed("2 + 3", "adds two numbers"),)
     # Nothing is downloaded to the user's disk, as a save in a page would be.
     assert page.downloads == []
 

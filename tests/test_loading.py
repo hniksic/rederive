@@ -10,6 +10,7 @@ files can be named without a path.
 import pytest
 
 from rederive.model import worksheet
+from rederive.model.demonstration import Action, Computation
 from rederive.model.session import Session
 
 
@@ -442,14 +443,11 @@ async def test_a_demonstration_step_loads_beside_the_demonstration(session, tmp_
         ';Load the vector utility first\r\nLOAD("vector")',
         ";Outer product\r\nOUTER([1,2],[3,4])",
     )
-    steps = worksheet.demonstration(demo)
-    assert [comment for comment, _ in steps] == [
-        "Load the vector utility first",
-        "Outer product",
-    ]
-    for _, text in steps:
-        with session.reading_file(demo, typed=True):
-            session.author(text)
+    steps = session.begin_demonstration(demo, worksheet.text_of(demo))
+    assert session.next_step(steps) == Computation("#1", Action.SIMPLIFY)
+    assert steps.comment == "Load the vector utility first"
+    assert session.next_step(steps) == Computation("#2", Action.SIMPLIFY)
+    assert steps.comment == "Outer product"
     assert session.take_notice() is None
     assert (await session.simplify("#2")).text == "[[3, 4], [6, 8]]"
 

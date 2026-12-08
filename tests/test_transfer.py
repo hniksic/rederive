@@ -29,6 +29,7 @@ from screen import (
 
 from rederive import fetch
 from rederive.model import worksheet
+from rederive.model.demonstration import Action, Computed, Shown, script
 from rederive.model.markdown import escaped
 from rederive.model.session import Session
 from rederive.platform.desktop import DesktopStorage
@@ -492,7 +493,10 @@ async def test_a_quote_in_a_string_is_read_and_saved_as_derive_6_writes_it(
 
 def test_a_quote_in_a_demonstrations_comment_is_read():
     text = ';Type \x7f0022a\x7f0022\r\nx\r\n"the \x7f0022b\x7f0022"\r\ny\r\n'
-    assert worksheet.steps_of(text) == (('Type "a"', "x"), ('the "b"', "y"))
+    assert script(text, Action.PLOT) == (
+        Computed("x", 'Type "a"', Action.PLOT),
+        Computed("y", 'the "b"', Action.PLOT),
+    )
 
 
 # -- settings in files -------------------------------------------------------
@@ -1733,21 +1737,73 @@ async def test_a_comment_too_long_for_the_band_takes_more_rows(app, tmp_path):
 
 
 def test_a_demonstration_is_read_as_a_math_file_is():
-    """A comment goes with the line below it, a continued line is joined, a caption
-    counts as a comment, and a comment after an expression is left out."""
-    text = ';Adding\r\nx+~\r\n y\r\n\r\n"A caption"\r\nz ; aside\r\n\r\nw\r\n'
-    assert worksheet.steps_of(text) == (("Adding", "x+ y"), ("A caption", "z"), ("", "w"))
+    """A comment goes with the line below it, a continued line is joined, and a comment
+    after an expression is left out."""
+    text = ";Adding\r\nx+~\r\n y\r\n\r\nz ; aside\r\n\r\nw\r\n"
+    assert script(text) == (Computed("x+ y", "Adding"), Computed("z"), Computed("w"))
 
 
 def test_a_demonstrations_comment_shows_derives_own_characters_as_prose_does():
     """Derive 6 writes its pi as U+E7C2, which no font shows; IntegrationPlus.dmo has
     `Should be √3π/3` in a comment, escaped so."""
-    text = ";Should be \x7f221a3\x7fe7c2/3\r\nx\r\n\x7fe7c2\r\n\"\x7fe7c0\"\r\ny\r\n"
-    assert worksheet.steps_of(text) == (
-        ("Should be √3π/3", "x"),
-        ("", ""),
-        ("e", "y"),
+    text = ";Should be \x7f221a3\x7fe7c2/3\r\nx\r\n\x7fe7c2\r\ny\r\n"
+    assert script(text) == (
+        Computed("x", "Should be √3π/3"),
+        Computed("\ue7c2"),
+        Computed("y"),
     )
+    # So is a gallery's caption.
+    text = '"\x7fe7c0"\r\ny\r\n'
+    assert script(text, Action.PLOT) == (Computed("y", "e", Action.PLOT),)
+
+
+def test_the_comment_lines_above_an_expression_are_shown_together():
+    """As Derive 6.10 runs TensorAlgebra1.dmo, which has a comment of two lines; a bare
+    `;` adds nothing."""
+    text = ";\r\n;Summing over j;\r\n;(two indices)\r\nT:=1\r\n;\r\n\r\n;Next\r\nT\r\n"
+    assert script(text) == (
+        Computed("T:=1", "Summing over j; (two indices)"),
+        Computed("T", "Next"),
+    )
+
+
+def test_a_string_line_of_a_script_is_an_entry_of_the_step_after_it():
+    """As Derive 6.10 runs TensorAlgebra1.dmo: a string line is no comment but an entry
+    of its own, appended with the next expression and not simplified."""
+    text = (
+        ';\r\n"  *** BASIC ***  "\r\n" A simple tensor:"\r\n'
+        ";Assign it\r\nE:=[1,2]\r\n\r\nE\r\n"
+        '"The end."\r\n'
+    )
+    assert script(text) == (
+        Shown('"  *** BASIC ***  "'),
+        Shown('" A simple tensor:"'),
+        Computed("E:=[1,2]", "Assign it"),
+        Computed("E"),
+        Shown('"The end."'),
+    )
+
+
+async def test_a_step_appends_the_strings_before_its_expression(app, tmp_path):
+    """The strings after the last expression are appended as the demonstration ends,
+    so that no text of the script is lost."""
+    path = tmp_path / "strings.dmo"
+    path.write_text(
+        '"Two numbers"\n";first"\n; add them\n2 + 3\n\n"Now x"\nx + x\n"Done."\n'
+    )
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "o", *path.name, "enter")
+        assert band(app) == [" add them"]
+        assert entries(app) == ['"Two numbers"', '";first"', "2 + 3", "5"]
+        await pilot.press("end")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        # End stops at the last expression, which waits for a key as usual.
+        assert band(app) == [""]
+        assert entries(app)[4:] == ['"Now x"', "x + x", "2*x"]
+        await pilot.press("space")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert entries(app)[7:] == ['"Done."']
 
 
 async def test_a_demonstration_step_is_read_in_the_sessions_input_mode(app, tmp_path):
@@ -2011,43 +2067,50 @@ async def test_a_gallery_is_refused_before_anything_is_downloaded(
         assert downloaded.asked == []
 
 
-def test_a_demonstration_is_its_comments_and_the_lines_under_them(tmp_path):
-    path = tmp_path / "show.dmo"
-    path.write_text("; one\na+~\nb\n\nno comment here\n\n; two\nc\n")
-    assert worksheet.demonstration(path) == (
-        ("one", "a+b"),
-        ("", "no comment here"),
-        ("two", "c"),
+def test_a_demonstration_is_its_comments_and_the_lines_under_them():
+    text = "; one\na+~\nb\n\nno comment here\n\n; two\nc\n"
+    assert script(text) == (
+        Computed("a+b", "one"),
+        Computed("no comment here"),
+        Computed("c", "two"),
     )
 
 
-def test_a_continuation_is_joined_with_its_leading_blanks(tmp_path):
+def test_a_continuation_is_joined_with_its_leading_blanks():
     """The original breaks a line at a fixed width, here between `m` and `sub`, as in
     FIT_.DMO. The next line goes on exactly where the break was."""
-    path = tmp_path / "show.dmo"
-    path.write_text("; fit\n[F(2 x,x,m~\n sub 2 sub 1)]\n")
-    assert worksheet.demonstration(path) == (("fit", "[F(2 x,x,m sub 2 sub 1)]"),)
+    text = "; fit\n[F(2 x,x,m~\n sub 2 sub 1)]\n"
+    assert script(text) == (Computed("[F(2 x,x,m sub 2 sub 1)]", "fit"),)
 
 
-def test_a_quoted_line_is_the_comment_of_the_step_under_it(tmp_path):
+def test_a_quoted_line_of_a_gallery_is_the_comment_of_the_step_under_it():
     """This is how the original's plot galleries are written."""
-    path = tmp_path / "gallery.mth"
-    path.write_text('"A spike:"\n\n2*SIN(LN(ABS(x)))\n\n"A saddle:"\n\ny^2-x^2\n')
-    assert worksheet.demonstration(path) == (
-        ("A spike:", "2*SIN(LN(ABS(x)))"),
-        ("A saddle:", "y^2-x^2"),
+    text = '"A spike:"\n\n2*SIN(LN(ABS(x)))\n\n"A saddle:"\n\ny^2-x^2\n'
+    assert script(text, Action.PLOT) == (
+        Computed("2*SIN(LN(ABS(x)))", "A spike:", Action.PLOT),
+        Computed("y^2-x^2", "A saddle:", Action.PLOT),
     )
 
 
-def test_a_line_with_more_on_it_than_a_string_is_a_step(tmp_path):
+def test_a_gallery_keeps_the_last_comment_or_caption_above_a_step():
+    text = '"A"\n"B"\nx\n;one\n;two\ny\n;three\n"C"\nz\n'
+    assert script(text, Action.PLOT) == (
+        Computed("x", "B", Action.PLOT),
+        Computed("y", "two", Action.PLOT),
+        Computed("z", "C", Action.PLOT),
+    )
+
+
+def test_a_line_with_more_on_it_than_a_string_is_a_step():
     """A string combined with anything else is an ordinary expression step."""
-    path = tmp_path / "gallery.mth"
-    path.write_text('"a" + "b"\n\n["x", 1]\n')
-    assert worksheet.demonstration(path) == (("", '"a" + "b"'), ("", '["x", 1]'))
+    text = '"a" + "b"\n\n["x", 1]\n'
+    assert script(text) == (Computed('"a" + "b"'), Computed('["x", 1]'))
+    assert script(text, Action.PLOT) == (
+        Computed('"a" + "b"', action=Action.PLOT),
+        Computed('["x", 1]', action=Action.PLOT),
+    )
 
 
-def test_the_end_of_a_dos_file_is_not_a_step(tmp_path):
+def test_the_end_of_a_dos_file_is_not_a_step():
     """Every file the original wrote ends with Ctrl-Z, which is not a step."""
-    path = tmp_path / "show.dmo"
-    path.write_bytes(b"; one\r\na+b\r\n\x1a")
-    assert worksheet.demonstration(path) == (("one", "a+b"),)
+    assert script("; one\r\na+b\r\n\x1a") == (Computed("a+b", "one"),)

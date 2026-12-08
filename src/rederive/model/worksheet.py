@@ -40,8 +40,7 @@ from pathlib import Path
 
 from rederive import platform
 from rederive.model import dfw
-from rederive.model.prose import Paragraph, Prose, markup, paragraph_of, readable
-from rederive.syntax import Source, source_lines
+from rederive.model.prose import Paragraph, Prose, markup, paragraph_of
 from rederive.syntax.source import COMMENT, string_text
 
 #: The extension added to a name typed without one.
@@ -119,7 +118,7 @@ def text_records(text: Prose) -> list[Record]:
 
 def paragraph_in(line: str) -> Paragraph | None:
     """The paragraph of prose a line of a file holds, if it is a single string."""
-    return paragraph_of(string_text(line[1:-1])) if _captioning(line) else None
+    return paragraph_of(string_text(line[1:-1])) if string_line(line) else None
 
 
 def _continued(text: str, length: int) -> list[str]:
@@ -178,40 +177,8 @@ def read(path: Path) -> str | dfw.Worksheet:
     return dfw.read(raw) if dfw.is_worksheet(raw) else decoded(raw)
 
 
-def demonstration(path: Path) -> tuple[tuple[str, str], ...]:
-    """The steps of the demonstration file at `path`. Raises on read errors."""
-    return steps_of(text_of(path))
-
-
-def steps_of(text: str) -> tuple[tuple[str, str], ...]:
-    """The steps of a demonstration: each comment paired with the line below it.
-
-    A demonstration is a math file whose comments are script text rather than
-    annotations, and it is read as one (`Source.from_file`). A step without a comment
-    has a blank band.
-
-    A line that is only a quoted string also counts as a comment, so the original's
-    plot galleries (a caption, then the expression) work as demonstrations. A comment
-    is shown as prose is (`readable`), so the pi Derive 6 writes in one shows as `π`.
-
-    Takes text rather than a path so a downloaded demonstration can run without
-    being saved first.
-    """
-    source = Source.from_file(text)
-    steps = []
-    caption = ""
-    for start, stop in source_lines(source):
-        line = source.text[start:stop].strip()
-        if _captioning(line):
-            caption = string_text(line[1:-1]).strip()
-            continue
-        steps.append((readable(source.annotations.get(start) or caption), line))
-        caption = ""
-    return tuple(steps)
-
-
-def _captioning(line: str) -> bool:
-    """Whether a line is a single quoted string, and so a comment.
+def string_line(line: str) -> bool:
+    """Whether a line is a single quoted string, which may be prose or a caption.
 
     Strings inside larger expressions, such as `["x", 1]` or `"a" + "b"`, don't
     count.

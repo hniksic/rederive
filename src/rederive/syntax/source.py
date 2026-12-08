@@ -28,6 +28,10 @@ class Source:
     annotations: Mapping[int, str] = field(default_factory=dict, repr=False)
     """For a file, the annotation of each expression line that has one, keyed by where
     the line starts in `text`."""
+    comments: Mapping[int, tuple[str, ...]] = field(default_factory=dict, repr=False)
+    """For a file, every annotation line between each expression line and the one
+    before it, in order, keyed likewise. A demonstration shows them all; as an
+    annotation only the last counts."""
 
     def map_offset(self, offset: int) -> int:
         """Where an offset into `text` falls in `original`."""
@@ -67,20 +71,22 @@ class Source:
 
         Strings are tracked on the joined line, so a `;` in a string that a wrap split
         is still data. Blank lines remain, so `source_lines` finds each expression
-        line, and `annotations` holds the annotation of each.
+        line, `annotations` holds the annotation of each, and `comments` every
+        annotation line above it.
         """
         body, offsets = _identity(text)
         body, offsets = _cut_at_end_marker(body, offsets)
         body, offsets = _normalize_line_endings(body, offsets)
         body, offsets = _splice_continuations(body, offsets)
         body, offsets = _decode_escapes(body, offsets)
-        body, offsets, annotations = _classify_lines(body, offsets)
+        body, offsets, comments = _classify_lines(body, offsets)
         return cls(
             text=body,
             original=text,
             origin=origin,
             offsets=tuple(offsets),
-            annotations=annotations,
+            annotations={start: lines[-1] for start, lines in comments.items()},
+            comments=comments,
         )
 
 
@@ -174,16 +180,16 @@ COMMENT = ";"
 
 def _classify_lines(
     text: str, offsets: list[int]
-) -> tuple[str, list[int], dict[int, str]]:
+) -> tuple[str, list[int], dict[int, tuple[str, ...]]]:
     """Blank the annotation lines and cut the comments off the expression lines.
 
-    Returns the text, its offsets, and the annotation of each expression line, keyed by
-    where the line starts in the returned text.
+    Returns the text, its offsets, and the annotation lines above each expression line
+    that has any, keyed by where the line starts in the returned text.
     """
     out: list[str] = []
     kept: list[int] = []
-    annotations: dict[int, str] = {}
-    pending: str | None = None
+    annotations: dict[int, tuple[str, ...]] = {}
+    pending: list[str] = []
     start = 0
     while start <= len(text):
         stop = text.find("\n", start)
@@ -192,13 +198,13 @@ def _classify_lines(
         line = text[start:stop]
         stripped = line.strip()
         if stripped.startswith(COMMENT):
-            pending = string_text(stripped[len(COMMENT) :].strip())
+            pending.append(string_text(stripped[len(COMMENT) :].strip()))
         else:
             end = start + _comment_start(line)
             if stripped:
-                if pending is not None:
-                    annotations[len(kept)] = pending
-                pending = None
+                if pending:
+                    annotations[len(kept)] = tuple(pending)
+                pending = []
             out.append(text[start:end])
             kept.extend(offsets[start:end])
         if stop < len(text):

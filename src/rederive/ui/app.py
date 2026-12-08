@@ -161,6 +161,7 @@ from rederive.model import building, markdown, state, windows, worksheet
 from rederive.model import demos as catalogue
 from rederive.model import help as helps
 from rederive.model import session as sessions
+from rederive.model.demonstration import Action, Demonstration
 from rederive.model.expr import Node
 from rederive.model.plotting import Unplottable, classify, learned, preferences
 from rederive.model.session import LoadReport, Session, Unfactored
@@ -614,33 +615,6 @@ class FileNames(Suggester):
     async def get_suggestion(self, value: str) -> str | None:
         found = worksheet.completions(value, self.suffix)
         return found[0] if found else None
-
-
-@dataclass
-class Demonstration:
-    """A demo in progress.
-
-    A DMO file is a math file whose comments form the script: each expression is
-    authored and simplified, with its preceding comment shown on the menu band, and
-    the demo waits for a key between steps. End runs the remaining steps without
-    waiting, stopping at the last one. Esc pauses it; `at` lets naming the same file
-    again resume rather than restart it.
-
-    A plot gallery (`plotting`) is the same, except each step is plotted.
-    """
-
-    path: Path
-    #: The comment and the expression of each step, in file order.
-    steps: tuple[tuple[str, str], ...]
-    at: int = 0
-    #: Whether a step is drawn rather than simplified.
-    plotting: bool = False
-    #: Whether End was pressed, so that steps run without waiting until the last.
-    running: bool = False
-
-    @property
-    def done(self) -> bool:
-        return self.at >= len(self.steps)
 
 
 @dataclass(frozen=True)
@@ -4694,18 +4668,15 @@ class RederiveApp(App[None]):
         path = worksheet.path_of(name, suffix)
         if self.demo is None or self.demo.path != path or self.demo.done:
             try:
-                steps = (
-                    worksheet.demonstration(path)
-                    if text is None
-                    else worksheet.steps_of(text)
-                )
+                contents = worksheet.text_of(path) if text is None else text
             except FileNotFoundError:
                 self._refuse_file(FILE_NOT_FOUND)
                 return
             except OSError:
                 self._refuse_file(CANNOT_READ)
                 return
-            self.demo = Demonstration(path, steps, plotting=plotting)
+            action = Action.PLOT if plotting else Action.SIMPLIFY
+            self.demo = self.session.begin_demonstration(path, contents, action)
         # A resumed demo waits between steps again, even if End was pressed before it
         # was paused.
         self.demo.running = False
@@ -4717,55 +4688,45 @@ class RederiveApp(App[None]):
         self._demo_step()
 
     def _demo_step(self) -> None:
-        """Author the next expression and start computing it.
+        """Make the next step and start computing it.
 
-        Unparsable steps are skipped rather than stopping the demo, since there's no
-        line to correct. The computation is dispatched, so it can be aborted like any
-        other; `_demo_ready` handles the result.
-
-        A step is read as if typed, in the session's input mode (see
-        `Session.reading_file`), and computed as a line of the demonstration's file, so
-        that a `LOAD` evaluated in it looks beside the file.
+        The session makes the moves of the step (see `Session.next_step`); the
+        computation is dispatched, so it can be aborted like any other, and
+        `_demo_ready` handles the result. It is computed as a line of the
+        demonstration's file, so that a `LOAD` evaluated in it looks beside the file.
         """
         demo = self.demo
         assert demo is not None
         self.history.begin(self.session, DEMO_STEP)
         # The closed-window flag applies only within one wait between steps.
         self.closed_window = False
-        while not demo.done:
-            _, text = demo.steps[demo.at]
-            demo.at += 1
-            try:
-                with self.session.reading_file(demo.path, typed=True):
-                    self.session.author(text)
-            except DeriveSyntaxError:
-                continue
-            request = f"#{self.session.entries[-1].number}"
-            if demo.plotting:
-                label, work = PLOTTING, partial(self._demo_plot, request)
-            else:
-                label, work = SIMPLIFYING, partial(self.session.simplify, request)
-            self._compute(
-                label, partial(self._in_demo, demo.path, work), self._demo_ready
-            )
+        computation = self.session.next_step(demo)
+        if computation is None:
+            # Out of steps: the only ending that also closes the plot.
+            self._end_demo(finished=True)
             return
-        # Out of steps: the only ending that also closes the plot.
-        self._end_demo(finished=True)
+        work: Callable[[], Awaitable[object]]
+        if computation.action is Action.PLOT:
+            label = PLOTTING
+            work = partial(self._demo_plot, demo.path, computation.request)
+        else:
+            label = (
+                APPROXIMATING if computation.action is Action.APPROXIMATE else SIMPLIFYING
+            )
+            work = partial(self.session.compute_step, demo, computation)
+        self._compute(label, work, self._demo_ready)
 
-    async def _in_demo(self, path: Path, work: Callable[[], Awaitable[object]]) -> object:
-        """Compute a step of the demonstration in `path` as a line of that file."""
-        with self.session.reading_file(path, typed=True):
-            return await work()
-
-    async def _demo_plot(self, request: str) -> object:
-        """Plot a gallery step.
+    async def _demo_plot(self, path: Path, request: str) -> object:
+        """Plot a gallery step, as a line of the gallery in `path`, as
+        `Session.compute_step` computes any other step.
 
         Classifies and draws in one computation, unlike the Plot command, since a demo
         has nothing to show in between. Each picture replaces the previous one, since
         gallery curves are unrelated.
         """
-        drawing = await self._classified(request, None)
-        return await self._plot(replace(drawing, demonstrating=True))
+        with self.session.reading_file(path, typed=True):
+            drawing = await self._classified(request, None)
+            return await self._plot(replace(drawing, demonstrating=True))
 
     def _run_demo(self) -> None:
         """Run the remaining steps without waiting between them.
@@ -4793,7 +4754,7 @@ class RederiveApp(App[None]):
             return
         demo = self.demo
         assert demo is not None
-        if demo.running and not demo.done:
+        if demo.running and demo.ahead:
             self._demo_step()
             return
         self.mode = MODE_DEMO
@@ -4824,10 +4785,7 @@ class RederiveApp(App[None]):
 
     def _demo_comment(self) -> str:
         """The comment of the current step, shown on the menu band."""
-        demo = self.demo
-        if demo is None or not demo.at:
-            return ""
-        return demo.steps[demo.at - 1][0]
+        return "" if self.demo is None else self.demo.comment
 
     # -- Plot --------------------------------------------------------------
     #

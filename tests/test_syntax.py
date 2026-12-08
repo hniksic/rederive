@@ -82,6 +82,8 @@ def test_an_annotation_belongs_to_the_expression_line_after_it():
     source = Source.from_file(";Simp(#1)\n\n;Approx(#1)\nx + ~\ny\n\nz\n")
     assert source.text == "\n\n\nx + y\n\nz\n"
     assert source.annotations == {3: "Approx(#1)"}
+    # A demonstration shows them all.
+    assert source.comments == {3: ("Simp(#1)", "Approx(#1)")}
 
 
 def test_a_semicolon_in_square_brackets_is_no_comment():

@@ -68,7 +68,8 @@ from rederive.display.prose import MARGIN, ProseLayout, lay_out
 # half imports it separately, in `_computing_here`.
 from rederive.engine import client as engine
 from rederive.engine.replacing import same_expression
-from rederive.model import data, dfw, markdown, state, worksheet
+from rederive.model import data, demonstration, dfw, markdown, state, worksheet
+from rederive.model.demonstration import Action, Computation, Computed, Demonstration
 from rederive.model.expr import VARIADIC, Kind, Node, parameter_names, variable_key
 from rederive.model.prose import Paragraph, Prose
 from rederive.model.settings import DEFAULTS, FIELDS, PLOT_PREFERENCES, Settings
@@ -2758,6 +2759,49 @@ class Session:
             self._append(result.source.text, result.node, annotation or AUTHORED)
         self.file = path
         return skipped
+
+    # -- demonstrations ----------------------------------------------------
+
+    def begin_demonstration(
+        self, path: Path, contents: str, action: Action = Action.SIMPLIFY
+    ) -> Demonstration:
+        """Start the demonstration `contents`, read from `path`: a script, or a gallery
+        if `action` is Plot (see `rederive.model.demonstration`).
+
+        The history is not cleared: the steps are appended to it.
+        """
+        return Demonstration(path, demonstration.script(contents, action), action)
+
+    def next_step(self, demo: Demonstration) -> Computation | None:
+        """Make `demo`'s moves up to its next computation, and return that, or None
+        once every move is made.
+
+        A line is read as if typed on the Author line, in the session's input mode (see
+        `reading_file`). One that doesn't parse is passed over rather than stopping the
+        demonstration, there being no line to correct.
+        """
+        while not demo.done:
+            move = demo.moves[demo.at]
+            demo.at += 1
+            try:
+                with self.reading_file(demo.path, typed=True):
+                    entry = self.author(move.text)
+            except DeriveSyntaxError:
+                continue
+            if isinstance(move, Computed):
+                demo.comment = move.comment
+                return Computation(f"#{entry.number}", move.action)
+        return None
+
+    async def compute_step(self, demo: Demonstration, computation: Computation) -> Entry:
+        """Simplify or approximate, as `computation` says, the expression it names.
+
+        It is computed as a line of `demo`'s file, so that a `LOAD` evaluated in it
+        looks beside the file.
+        """
+        run = self.approx if computation.action is Action.APPROXIMATE else self.simplify
+        with self.reading_file(demo.path, typed=True):
+            return await run(computation.request)
 
     def _read(self, path: Path, contents: str | dfw.Worksheet) -> LoadReport:
         """Append what `path` holds, and report what could not be taken as it was.
