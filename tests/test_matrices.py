@@ -61,6 +61,45 @@ def test_a_symbolic_power_of_a_matrix_with_variables_stands_unless_it_is_diagona
     assert simp("DIF([[a, 1], [0, b]]^n, a)") == "DIF([[a, 1], [0, b]]^n, a)"
 
 
+def test_a_scalar_to_a_matrix_with_variables_stands_unless_it_is_diagonal():
+    # Sympy's closed form for generic a and b, with (#e^a - #e^b)/(a - b) in the
+    # corner, is undefined where a = b, at which the corner is #e^a.
+    assert simp("#e^[[a, 1], [0, b]]") == "#e^[[a, 1], [0, b]]"
+    assert simp("EXP([[a, 1], [0, b]])") == "#e^[[a, 1], [0, b]]"
+    assert simp("2^[[a, 1], [0, b]]") == "2^[[a, 1], [0, b]]"
+    assert simp("x^[[a, 1], [0, b]]") == "x^[[a, 1], [0, b]]"
+    # A closed form that is an entire function of the variables holds for all of them.
+    assert simp("2^[[0, x], [-x, 0]]") == (
+        "[[COS(LN(2)*x), SIN(LN(2)*x)], [-SIN(LN(2)*x), COS(LN(2)*x)]]"
+    )
+    assert simp("#e^[[a, b], [b, a]]") == (
+        "[[#e^(a - b)/2 + #e^(a + b)/2, #e^(a + b)/2 - #e^(a - b)/2], "
+        "[#e^(a + b)/2 - #e^(a - b)/2, #e^(a - b)/2 + #e^(a + b)/2]]"
+    )
+    assert simp("#e^[[a, b], [0, a]]") == "[[#e^a, b*#e^a], [0, #e^a]]"
+    # With a base with variables, the closed form has to be entire in its logarithm too.
+    assert simp("y^[[a, b], [0, a]]") == "[[y^a, b*y^a*LN(y)], [0, y^a]]"
+    assert simp("x^[[a, 0], [0, b]]") == "[[x^a, 0], [0, x^b]]"
+    # Variables in the base don't count.
+    assert simp("x^[[1, 1], [0, 2]]") == "[[x, x^2 - x], [0, x^2]]"
+    # Numbers for the variables give a matrix of numbers, whose exponential is worked out.
+    assert simp("SUBST(#e^[[a, 1], [0, b]], [a, b], [2, 2])") == (
+        "[[#e^2, #e^2], [0, #e^2]]"
+    )
+    assert simp("SUBST(#e^[[a, 1], [0, b]], [a, b], [1, 2])") == (
+        "[[#e, #e^2 - #e], [0, #e^2]]"
+    )
+    assert simp("SUBST(2^[[a, 1], [0, b]], [a, b], [1, 1])") == "[[2, 2*LN(2)], [0, 2]]"
+    assert simp("SUBST(x^[[a, 1], [0, b]], [a, b], [1, 1])") == "[[x, x*LN(x)], [0, x]]"
+    assert simp("SUBST(#e^[[a, 1], [0, b]], a, 2)") == "#e^[[2, 1], [0, b]]"
+    assert simp("APPROX(SUBST(#e^[[a, 1], [0, b]], [a, b], [2, 2]))") == (
+        "[[7.389056098, 7.389056098], [0, 7.389056098]]"
+    )
+    assert simp("APPROX(2^[[a, 1/3], [0, b]])") == "2^[[a, 0.3333333333], [0, b]]"
+    # Its derivative stands too.
+    assert simp("DIF(#e^[[a, 1], [0, b]], a)") == "DIF(#e^[[a, 1], [0, b]], a)"
+
+
 def test_an_integer_power_of_an_integer_matrix_is_exact():
     assert simp("[[0, 1], [1, 1]]^10") == "[[34, 55], [55, 89]]"
     assert simp("[[0, 1], [1, 1]]^200") == simp(

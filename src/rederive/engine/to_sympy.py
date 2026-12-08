@@ -559,8 +559,9 @@ class Power(sp.Function):
     A separate head rather than an unevaluated `Pow`, because `together` and
     `as_numer_denom` rebuild powers from their parts, which would trigger the
     evaluation. See `reach.explodes` for when one is made. A vector's power that becomes
-    an integer one by substitution is worked out (`power`), as is a matrix's power that
-    a substitution gives a value (`_matrix_power_of`).
+    an integer one by substitution is worked out (`power`), as is a matrix's power or a
+    scalar to a matrix that a substitution gives a value (`_matrix_power_of`,
+    `_scalar_to_matrix_of`).
 
     It can still be approximated if the result is small enough
     (`APPROXIMATE_POWER_BITS`). This is done in floating point, with extra precision
@@ -581,12 +582,16 @@ class Power(sp.Function):
             return power(base, exponent)
         if is_matrix(base):
             return _matrix_power_of(base, exponent)
+        if isinstance(base, sp.Expr) and not isinstance(base, sp.MatrixExpr):
+            matrix = _square_matrix(exponent)
+            if matrix is not None:
+                return _scalar_to_matrix_of(base, matrix)
         return None
 
     def _eval_derivative(self, symbol: sp.Symbol) -> sp.Expr | None:
-        # The derivative of a vector's power that stands stands too: the chain rule
-        # would take the vector for a scalar.
-        if isinstance(self.args[0], Vector):
+        # The derivative of a power of or to a vector that stands stands too: the chain
+        # rule would take the vector for a scalar.
+        if any(isinstance(arg, Vector) for arg in self.args):
             return None
         return super()._eval_derivative(symbol)
 
@@ -3063,12 +3068,11 @@ def power(base: sp.Basic, exponent: sp.Basic) -> sp.Basic:
 def _matrix_power_of(base: Vector, exponent: sp.Basic) -> sp.Basic | None:
     """The power of a square matrix, as `power` describes, or None where it stands.
 
-    To an exponent other than an integer, a matrix with variables in it stands unless
-    it is diagonal. Sympy's closed form comes from a Jordan form found for generic
-    values of the variables, which other values can change: it makes `[[a, 1], [0,
-    b]]^n` `[[a^n, (a^n - b^n)/(a - b)], [0, b^n]]`, undefined where a = b, at which
-    the corner is `n*a^(n - 1)`. Sympy 1.15 still does this. Derive 6.10 raises each
-    element to the power instead, `[[a^n, 1], [?, b^n]]`, which is no matrix power.
+    To an exponent other than an integer, a matrix stands unless sympy's closed form
+    holds for every value of its variables (`_closed_form_holds`): `[[a, 1], [0, b]]^n`
+    would be `[[a^n, (a^n - b^n)/(a - b)], [0, b^n]]`, undefined where a = b, at which
+    the corner is `n*a^(n - 1)`. Derive 6.10 raises each element to the power instead,
+    `[[a^n, 1], [?, b^n]]`, which is no matrix power.
     """
     raised = _integer_matrix_power(base, exponent)
     if raised is not None:
@@ -3076,17 +3080,27 @@ def _matrix_power_of(base: Vector, exponent: sp.Basic) -> sp.Basic | None:
     matrix = matrix_of(base)
     if matrix is None or not matrix.is_square:
         return None
-    if (
-        not isinstance(exponent, sp.Integer)
-        and matrix.free_symbols
-        and not matrix.is_diagonal()
-    ):
+    if not isinstance(exponent, sp.Integer) and not _closed_form_holds(matrix):
         return None
     try:
         raised = matrix**exponent
     except Exception:
         return sp.MatPow(matrix, exponent)
     return from_matrix(raised) if isinstance(raised, sp.MatrixBase) else raised
+
+
+def _closed_form_holds(matrix: sp.MatrixBase) -> bool:
+    """Whether sympy's closed form for a function of `matrix`, its power to a symbolic
+    exponent or its exponential, holds for every value of the variables in it.
+
+    Sympy works the function out through a Jordan form found for generic values of the
+    variables, which other values can change, so the closed form is trusted only for a
+    matrix of numbers, or a diagonal one, whose function is that of each diagonal
+    element. Sympy 1.15 still gives the generic form: `[[a, 1], [0, b]]^n` with `(a^n -
+    b^n)/(a - b)` in its corner, and its exponential with `(#e^a - #e^b)/(a - b)`, both
+    undefined where a = b.
+    """
+    return not matrix.free_symbols or matrix.is_diagonal()
 
 
 def _integer_matrix_power(base: Vector, exponent: sp.Basic) -> Vector | None:
@@ -3125,8 +3139,8 @@ def _integer_product(left: list[list[int]], right: list[list[int]]) -> list[list
 
 def _scalar_to_vector(base: sp.Expr, exponent: Vector) -> sp.Basic:
     """`c^v` for a scalar `c`: for a square matrix `v`, the matrix exponential of
-    `LN(c)*v` (standing if it has no closed form), otherwise the power to each element:
-    `x^[0, 1, 2]` is `[1, x, x^2]`.
+    `LN(c)*v` (standing where `_scalar_to_matrix_of` gives none), otherwise the power to
+    each element: `x^[0, 1, 2]` is `[1, x, x^2]`.
 
     Derive 6.10 gives `[[1, #e], [1, 1]]` for `EXP([[0, 1], [0, 0]])` and `#e^[[0, 1],
     [0, 0]]`, and `[[1, 2], [1, 1]]` for `2^[[0, 1], [0, 0]]`: the function of each
@@ -3140,13 +3154,72 @@ def _scalar_to_vector(base: sp.Expr, exponent: Vector) -> sp.Basic:
     matrix = _square_matrix(exponent)
     if matrix is None:
         return Vector(*(power(base, element) for element in exponent.args))
+    raised = _scalar_to_matrix_of(base, matrix)
+    return Power(base, exponent) if raised is None else raised
+
+
+def _scalar_to_matrix_of(base: sp.Expr, matrix: sp.MatrixBase) -> Vector | None:
+    """`c^m` for a scalar `c` and a square matrix `m`, the matrix exponential of
+    `LN(c)*m`, or None where it stands: where it has no closed form, or where sympy's
+    closed form might not hold for every value of the variables.
+
+    Where `_closed_form_holds` doesn't vouch for sympy's closed form, it is taken only
+    if it is an entire function of the variables (`_entire`). Sympy finds it through a
+    Jordan form for generic values of the variables, so it equals the exponential on a
+    dense set of values; the exponential is continuous in the matrix's entries, as is an
+    entire function, so the two agree everywhere. `EXP([[0, x], [-x, 0]])` is
+    `[[COS(x), SIN(x)], [-SIN(x), COS(x)]]`, while `#e^[[a, 1], [0, b]]` stands, which
+    sympy makes `[[#e^a, (#e^a - #e^b)/(a - b)], [0, #e^b]]`, undefined where a = b, at
+    which the corner is `#e^a`. Sympy 1.15 still gives that generic form.
+
+    For a base with variables, `LN(c)` is one more variable of the closed form, which is
+    found with a variable in its place and has to be entire in it too: a value of the
+    base can change the Jordan form whatever the matrix (`c = 1` makes `LN(c)*m` zero),
+    so the matrix's variables alone don't make the set of generic values dense. For a
+    matrix of numbers, or a diagonal one, the closed form is taken as it comes.
+    """
+    logarithm = _ln(base)
+    variables = set(matrix.free_symbols)
+    general = None
+    if not _closed_form_holds(matrix) and logarithm.free_symbols:
+        general = sp.Dummy("logarithm")
+        variables.add(general)
     try:
-        exponential = (_ln(base) * matrix).exp()
+        exponential = ((logarithm if general is None else general) * matrix).exp()
     except Exception:
-        return Power(base, exponent)
+        return None
     if exponential.has(sp.I) and not matrix.has(sp.I):
         exponential = exponential.applyfunc(lambda entry: entry.rewrite(sp.cos))
+    if not _closed_form_holds(matrix):
+        if not all(_entire(entry, variables) for entry in exponential):
+            return None
+        if general is not None:
+            exponential = exponential.subs(general, logarithm)
     return from_matrix(exponential)
+
+
+def _entire(value: sp.Basic, variables: set[sp.Basic]) -> bool:
+    """Whether `value` is an entire function of `variables`, by its form: built from
+    them and finite numbers by sums, products, powers to nonnegative integers, powers of
+    nonzero rationals and `#e`, and EXP, SIN, COS, SINH and COSH. Anything else, a
+    variable in a denominator, under a root or in a logarithm, isn't recognized."""
+    if not value.free_symbols:
+        return bool(value.is_number) and not value.has(
+            sp.oo, sp.S.NegativeInfinity, sp.zoo, sp.nan
+        )
+    if isinstance(value, sp.Symbol):
+        return value in variables
+    if isinstance(value, (sp.Add, sp.Mul)):
+        return all(_entire(term, variables) for term in value.args)
+    if isinstance(value, sp.Pow):
+        base, exponent = value.args
+        if isinstance(exponent, sp.Integer) and exponent >= 0:
+            return _entire(base, variables)
+        constant = base is sp.E or (isinstance(base, sp.Rational) and not base.is_zero)
+        return constant and _entire(exponent, variables)
+    if isinstance(value, (sp.exp, sp.sin, sp.cos, sp.sinh, sp.cosh)):
+        return _entire(value.args[0], variables)
+    return False
 
 
 def _set_power(base: SetOf, exponent: sp.Basic) -> sp.Basic:
