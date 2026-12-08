@@ -979,6 +979,74 @@ async def test_a_binder_variable_hides_a_global_only_for_the_iteration():
     )
 
 
+async def test_a_functions_bound_variable_does_not_capture_its_callers():
+    """`F`'s `i` is not `G`'s: the call is the same function whether `n` is a number,
+    where `F`'s `VECTOR` is written out before `G`'s `i` reaches it, or a variable."""
+    await run(
+        "> F(n, t) := VECTOR(t + i, i, 1, n)",
+        "> G(v, n) := VECTOR(F(n, v SUB i), i, 1, DIM(v))",
+        ("G(v, n)", "VECTOR(VECTOR(i_ + v SUB i, i_, 1, n), i, 1, DIM(v))"),
+        ("G(v, 2)", "VECTOR([v SUB i + 1, v SUB i + 2], i, 1, DIM(v))"),
+        ("G([10, 20], 2)", "[[11, 12], [21, 22]]"),
+        ("G([10, 20], m)", "[VECTOR(i + 10, i, 1, m), VECTOR(i + 20, i, 1, m)]"),
+        ("G(v, n) := VECTOR(F(n, v SUB i), i, 1, DIM(v))",
+         "G(v, n) := VECTOR(VECTOR(i_ + v SUB i, i_, 1, n), i, 1, DIM(v))"),
+        ("G([10, 20], 2)", "[[11, 12], [21, 22]]"),
+        ("G([10, 20], m)", "[VECTOR(i_ + 10, i_, 1, m), VECTOR(i_ + 20, i_, 1, m)]"),
+    )
+
+
+async def test_a_simplified_definition_with_a_renamed_variable_reads_back(tmp_path):
+    session = await run(
+        "> F(n, t) := VECTOR(t + i, i, 1, n)",
+        ("G(v, n) := VECTOR(F(n, v SUB i), i, 1, DIM(v))",
+         "G(v, n) := VECTOR(VECTOR(i_ + v SUB i, i_, 1, n), i, 1, DIM(v))"),
+    )
+    file = tmp_path / "sheet.mth"
+    file.write_text(session.written())
+    other = Session(step_limit=-1)
+    other.load(file)
+    assert (await other.simplify("G([10, 20], 2)")).text == "[[11, 12], [21, 22]]"
+    assert (await other.simplify("G(w, m)")).text == (
+        "VECTOR(VECTOR(i_ + w SUB i, i_, 1, m), i, 1, DIM(w))"
+    )
+
+
+async def test_no_binding_function_captures_a_callers_variable():
+    """Each binding function's own variable is renamed apart from the caller's that an
+    argument brings in, in the body of `SORT`'s test too."""
+    await run(
+        "> S(t) := SUM(t^k, k, 0, 2)",
+        ("VECTOR(S(k), k, 1, n)", "VECTOR(k^2 + k + 1, k, 1, n)"),
+        ("VECTOR(S(k), k, 1, 3)", "[3, 7, 13]"),
+        ("SUM(S(k), k, 1, 3)", "23"),
+        "> A(t) := INT(t*x, x, 0, 1)",
+        ("INT(A(x), x, 0, 2)", "1"),
+        "> L(t) := LIM(t + x, x, 0)",
+        ("LIM(L(x), x, 1)", "1"),
+        "> I(t) := ITERATE(x + t, x, 0, 3)",
+        ("VECTOR(I(x), x, 1, n)", "VECTOR(3*x, x, 1, n)"),
+        "> M(t) := MAP_LIST(x + t, x, [1, 2])",
+        ("VECTOR(M(x), x, 1, n)", "VECTOR([x + 1, x + 2], x, 1, n)"),
+        "> T(t) := TABLE(x*t, x, 1, 2)",
+        ("VECTOR(T(x), x, 1, n)", "VECTOR([[1, x], [2, 2*x]], x, 1, n)"),
+        "> E(t) := EVERY(x < t, x, [1, 2])",
+        ("VECTOR(E(x), x, 1, n)", "VECTOR(x > 2, x, 1, n)"),
+        "> Q(t) := SORT([1, 2, 3], x < t*y, x, y)",
+        ("VECTOR(Q(x), x, 1, n)", "VECTOR(SORT([1, 2, 3], x_ < x*y, x_, y), x, 1, n)"),
+    )
+
+
+async def test_a_global_in_an_argument_is_the_bodys_variable_of_its_name():
+    """A body names a global as its caller does, so a binding in it over that name
+    ranges over what the argument says of it, as substituting the argument into the
+    text of the definition gives."""
+    await run(
+        "> T(u) := VECTOR([x, u], x, 0, 2)",
+        ("T(x^2)", "[[0, 0], [1, 1], [2, 4]]"),
+    )
+
+
 async def test_a_value_is_not_substituted_for_a_variable_a_standing_binding_binds():
     await run(
         "> i := 77",

@@ -61,7 +61,7 @@ import itertools
 import math
 import operator
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -348,6 +348,12 @@ class Environment:
     iteration), in the activation that made the call: a parameter supplied with a
     quoted expression is that expression there, evaluated where the body is, at each
     value of the variable (see `_Evaluator._quoted_argument`).
+
+    `dummies` holds the names of `bound` whose name is immaterial to the value: the
+    variables of the binding calls that range over values (see `_dummy_binding`) and the
+    parameters of the definition being shown. `foreign` holds those of the calls the
+    running activation was called from, which the values of its parameters may mention,
+    and which a binding call in its body doesn't capture (see `_Evaluator._apart`).
     """
 
     context: Context
@@ -375,6 +381,8 @@ class Environment:
     top: Node | None = field(default=None, compare=False)
     in_call: bool = False
     binding: bool = False
+    dummies: frozenset[str] = frozenset()
+    foreign: frozenset[str] = frozenset()
 
     def decides(self, test: sp.Basic) -> bool | None:
         """Whether `test` holds, or None if undecided (including if deciding raises)."""
@@ -1976,6 +1984,7 @@ class _Evaluator(Converter):
             self.env,
             bindings={},
             bound=self.env.bound | names,
+            dummies=self.env.dummies | names,
             parameters=names,
             written=_unwritten(self.env.written, names),
             defining=True,
@@ -2587,6 +2596,8 @@ class _Evaluator(Converter):
             supplied=supplied,
             frame=frame,
             bound=frozenset(),
+            dummies=frozenset(),
+            foreign=self.env.foreign | self.env.dummies,
             parameters=frozenset(),
             unsupplied=frozenset(
                 names[index] for index in left_out if index < len(names)
@@ -2801,6 +2812,8 @@ class _Evaluator(Converter):
             supplied={},
             frame=Frame(frozenset(parameters), activation=True),
             bound=frozenset({parameters[0]}),
+            dummies=frozenset(),
+            foreign=self.env.foreign | self.env.dummies,
             unsupplied=frozenset(),
             depth=self.env.depth + 1,
         )
@@ -2890,6 +2903,10 @@ class _Evaluator(Converter):
             grid = self._grid(body, written_index, rest)
             if grid is not None:
                 return grid
+        dummy = _dummy_binding(name, len(rest))
+        if dummy and self.env.foreign and _variables_of(written_index) is not None:
+            arguments = self._apart(name, arguments)
+            body, written_index, *rest = arguments
         if _variables_of(written_index) is not None and not self._pending(written_index):
             index, names, shadowed = self._index(written_index)
         else:
@@ -2897,7 +2914,7 @@ class _Evaluator(Converter):
             names, shadowed = _names_in(index), frozenset()
             if names is None:
                 return self._unbound(name, arguments, index)
-        inner = self._scope(name, names, shadowed)
+        inner = self._scope(name, names, shadowed, dummy)
         evaluator = self.within(inner)
         outer = evaluator if name in BINDING_THROUGHOUT else self
         limits = [_value_of(outer.convert(argument)) for argument in rest]
@@ -2959,10 +2976,15 @@ class _Evaluator(Converter):
         return _over(self._worked(self.call(name, values), values), taken)
 
     def _scope(
-        self, name: str, names: frozenset[str], shadowed: frozenset[str]
+        self,
+        name: str,
+        names: frozenset[str],
+        shadowed: frozenset[str],
+        dummy: bool = False,
     ) -> Environment:
         """The environment of the body of a call of the binding function `name`, which
-        binds `names` and shadows the parameters `shadowed` (see `_binding`)."""
+        binds `names` and shadows the parameters `shadowed` (see `_binding`); `dummy`
+        says it ranges them over values (see `_dummy_binding`)."""
         computing = self.env.computing - names
         if name in _COMPUTING_BINDERS:
             computing |= names
@@ -2970,9 +2992,100 @@ class _Evaluator(Converter):
             self.env,
             bindings={n: v for n, v in self.env.bindings.items() if n not in shadowed},
             bound=self.env.bound | names,
+            dummies=self.env.dummies | names if dummy else self.env.dummies - names,
             computing=computing,
             written=_unwritten(self.env.written, names),
             binding=True,
+        )
+
+    def _apart(self, name: str, arguments: list[Node]) -> list[Node]:
+        """The arguments of a call of `name`, a binding function that ranges its
+        variables over values, with each variable written in the body renamed apart from
+        the variables of the callers (see `Environment.foreign`) that the body's
+        parameters and locals bring into it; `arguments` itself if none is.
+
+        A function's own bound variable is not the caller's variable of the same name:
+        with `F(n, t) := VECTOR(t + i, i, 1, n)`, `F(n, v SUB i)` where a `VECTOR` over
+        `i` calls it is `VECTOR(v SUB i + i_, i_, 1, n)`, as `F(3, v SUB i)` is `[v SUB
+        i + 1, v SUB i + 2, v SUB i + 3]`. Taking the caller's `i` for `F`'s would make
+        the call one thing where `n` is a number and another where it is a variable,
+        and simplifying the caller's definition would change the function it defines.
+
+        A variable supplied by an argument is the caller's (see `_index`), so it is not
+        renamed: the caller asked for the body to range over it. Nor is a global, which
+        the body names as its caller does: with `T(u) := VECTOR([x, u], x, 0, 2)`,
+        `T(x^2)` is `[[0, 0], [1, 1], [2, 4]]`, as substituting `x^2` into the text of
+        the definition gives. The fresh name is the variable's followed by `_`, as many
+        as it takes to name no other variable in sight, as the printer names a sympy
+        dummy.
+        """
+        body, index, *rest = arguments
+        throughout = name in BINDING_THROUGHOUT
+        renaming = self._renaming(
+            [body, *rest] if throughout else [body], [index], arguments
+        )
+        if not renaming:
+            return arguments
+        renamed = [_renamed(node, renaming) for node in [body, index]]
+        if throughout:
+            rest = [_renamed(node, renaming) for node in rest]
+        return [*renamed, *rest]
+
+    def _renaming(
+        self, scope: list[Node], variables: list[Node], every: list[Node]
+    ) -> dict[str, str]:
+        """The fresh names for the variables `variables` that a binding written `every`
+        binds in `scope`, where they would capture a caller's variable (see `_apart`)."""
+        env = self.env
+        own = frozenset(
+            each
+            for variable in variables
+            for each in _variables_of(variable) or ()
+            if each in env.foreign
+            and each in self._index(Node(Kind.NAME, 0, 0, (), each))[2]
+        )
+        if not own:
+            return {}
+        clashing = own & self._brought(_names_written(scope) - own)
+        if not clashing:
+            return {}
+        frame = env.frame
+        written = _names_written(every)
+        taken = (
+            set(written)
+            | self._brought(written)
+            | env.foreign
+            | env.bound
+            | set(env.bindings)
+            | (set(frame.locals) | frame.formals if frame is not None else set())
+        )
+        renaming = {}
+        for each in sorted(clashing):
+            fresh = each + "_"
+            while fresh in taken or self._global(fresh):
+                fresh += "_"
+            taken.add(fresh)
+            renaming[each] = fresh
+        return renaming
+
+    def _brought(self, names: Iterable[str]) -> set[str]:
+        """The names mentioned in the values of those of `names` that are parameters or
+        locals of the running activation."""
+        return set().union(
+            *(
+                _mentioned_names(value)
+                for each in names
+                if isinstance(value := self._local(each), sp.Basic)
+            )
+        )
+
+    def _global(self, name: str) -> bool:
+        """Whether `name` names a global with a value, or a function."""
+        context = self.context
+        return (
+            given(context.store, name) is not None
+            or context.assigned(name) is not None
+            or context.function(name) is not None
         )
 
     def _taken_by(
@@ -3319,10 +3432,17 @@ class _Evaluator(Converter):
         `SELECT` test is for each value, so a test on elements of the elements decides.
         If a test is undecided, the call stands with `p` evaluated with the variables
         free. None if `x` and `y` aren't names; the call is then made like any other.
+        The variables are renamed apart from a caller's, as those of a binding function
+        are (see `_apart`).
         """
         collection, test, *variables = arguments
         if any(variable.kind is not Kind.NAME for variable in variables):
             return None
+        if self.env.foreign:
+            renaming = self._renaming([test], variables, arguments)
+            if renaming:
+                test = _renamed(test, renaming)
+                variables = [_renamed(variable, renaming) for variable in variables]
         indexed = [self._index(variable) for variable in variables]
         symbols = [index for index, _, _ in indexed]
         if any(type(symbol) is not sp.Symbol for symbol in symbols):
@@ -3333,6 +3453,7 @@ class _Evaluator(Converter):
             self.env,
             bindings={n: v for n, v in self.env.bindings.items() if n not in shadowed},
             bound=self.env.bound | names,
+            dummies=self.env.dummies | names,
             written=_unwritten(self.env.written, names),
         )
         taken = self._taken(collection)
@@ -5124,10 +5245,17 @@ def _binding_scope(
     `variable`. They depend on the environment, the globals (which `Store.version`
     tells apart) and the local of the variable's name, so they are remembered for an
     evaluator while the globals stay as they are and the variable is no local with a
-    value of its own."""
+    value of its own. None also where the variable is to be renamed apart from a
+    caller's (see `_Evaluator._apart`)."""
     names = frozenset({variable})
+    arguments = list(node.children[1:])
 
     def scope(evaluator: _Evaluator) -> tuple | None:
+        if (
+            evaluator.env.foreign
+            and evaluator._apart(name, arguments) is not arguments
+        ):
+            return None
         store = evaluator.context.store
         scopes = evaluator.scopes
         if scopes is None:
@@ -5148,7 +5276,7 @@ def _binding_scope(
             if type(index) is not sp.Symbol or bound != names:
                 made = None
             else:
-                inner = evaluator._scope(name, bound, shadowed)
+                inner = evaluator._scope(name, bound, shadowed, dummy=True)
                 made = (index, bound, shadowed, inner, evaluator.within(inner))
         scopes[id(node)] = (node, store.version, made)
         return made
@@ -7426,6 +7554,60 @@ def _dummy_binding(name: str, rest: int) -> bool:
     if name in ("DIF", "TAYLOR"):
         return False
     return name != "INT" or rest >= 2
+
+
+def _names_written(nodes: Sequence[Node]) -> frozenset[str]:
+    """The names written in `nodes`, other than those of functions called."""
+    found = set()
+    pending = list(nodes)
+    while pending:
+        node = pending.pop()
+        if node.kind is Kind.NAME:
+            found.add(str(node.value))
+        children = node.children
+        if node.kind in _APPLYING and children:
+            children = children[1:]
+        pending.extend(children)
+    return frozenset(found)
+
+
+def _renamed(node: Node, renaming: Mapping[str, str]) -> Node:
+    """`node` with each name of `renaming` written as the name it maps to; the name of a
+    function called is left alone. Remembered for the trees renamed last, so that a body
+    renamed at each call is one tree, whose evaluation is compiled once (see
+    `_native`)."""
+    key = (id(node), frozenset(renaming.items()))
+    found = _RENAMED.get(key)
+    if found is not None and found[0] is node:
+        return found[1]
+    made = _renamed_tree(node, renaming)
+    if len(_RENAMED) >= _FREE_SYMBOLS_KEPT:
+        _RENAMED.clear()
+    _RENAMED[key] = (node, made)
+    return made
+
+
+_RENAMED: dict[tuple, tuple[Node, Node]] = {}
+forgotten(_RENAMED.clear)
+
+
+def _renamed_tree(node: Node, renaming: Mapping[str, str]) -> Node:
+    """`_renamed`, not remembered."""
+    if node.kind is Kind.NAME:
+        new = renaming.get(str(node.value))
+        if new is None:
+            return node
+        return dataclasses.replace(node, value=new, surface=None)
+    if not node.children:
+        return node
+    children = list(node.children)
+    first = 1 if node.kind in _APPLYING else 0
+    children[first:] = [_renamed_tree(child, renaming) for child in children[first:]]
+    return dataclasses.replace(node, children=tuple(children))
+
+
+#: The kinds of node whose first child names the function applied.
+_APPLYING = frozenset((Kind.CALL, Kind.APPLY, Kind.FUNCPOW))
 
 
 def _taken(
