@@ -250,7 +250,13 @@ STRINGS = [
     ("STRING(x/y)", '["/", x, y]'),
     ("STRING(x <= 1)", '["≤", x, 1]'),
     ("STRING(x = 1)", '["=", x, 1]'),
-    ("STRING(a AND b AND c)", '["∧", a, b AND c]'),
+    # A conjunction is one operator over all its operands, as a sum is, as Derive 6.10
+    # gives `[∧, a = 1, b = 2, c = 3]`. A disjunction is not checked in Derive, but it
+    # is stored as a conjunction is, so it is flat too.
+    ("STRING(a AND b AND c)", '["∧", a, b, c]'),
+    ("STRING(a = 1 AND b = 2 AND c = 3)", '["∧", a = 1, b = 2, c = 3]'),
+    ("STRING(a OR b OR c)", '["∨", a, b, c]'),
+    ("STRING((a OR b) AND c)", '["∧", a OR b, c]'),
     ("STRING(SIGN(x - 1))", '["SIGN", x - 1]'),
     ("STRING(INT(1/SQRT(1 - x^4), x))", '["∫", 1/SQRT(1 - x^4), x]'),
     ("STRING(pi)", '"pi"'),

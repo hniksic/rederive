@@ -5310,6 +5310,11 @@ def _string_head(node: Node) -> tuple[str, list]:
         return "+", terms
     if kind is Kind.PRODUCT:
         return "·", children
+    if kind in (Kind.AND, Kind.OR):
+        # A conjunction or disjunction is one operator over all its operands, as a sum
+        # is: `STRING(a=1 AND b=2 AND c=3)` is `["∧", a = 1, b = 2, c = 3]`, as in
+        # Derive 6.10.
+        return _STRING_LOGICAL[kind], _flattened(node, kind)
     if kind in _STRING_LOGICAL:
         return _STRING_LOGICAL[kind], children
     if kind is Kind.ABS:
@@ -5329,6 +5334,18 @@ def _string_head(node: Node) -> tuple[str, list]:
     if head is None:
         raise TypeError("no operator")
     return head, children
+
+
+def _flattened(node: Node, kind: Kind) -> list[Node]:
+    """The operands of the `kind` operator at the top of `node`, an operand that is itself
+    of that kind taken apart in turn."""
+    operands = []
+    for child in node.children:
+        if child.kind is kind:
+            operands.extend(_flattened(child, kind))
+        else:
+            operands.append(child)
+    return operands
 
 
 def _shown_number(value: sp.Rational, context: Context) -> str | None:
