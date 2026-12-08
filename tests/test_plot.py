@@ -225,6 +225,31 @@ def test_a_closure_evaluates_the_other_functions_of_the_reals_alone():
         assert list(closure(text)(np.array([-1.5, 1.5]))) == answers
 
 
+@pytest.mark.parametrize(
+    ("text", "answers"),
+    [
+        ("5*MOD(x, 2)", [2.5, 2.5, 2.5, 8.5]),
+        ("MOD(x, 2)^2", [0.25, 0.25, 0.25, 2.89]),
+        ("-MOD(x, 2)", [-0.5, -0.5, -0.5, -1.7]),
+        ("MOD(x, 2)/2", [0.25, 0.25, 0.25, 0.85]),
+        ("2^MOD(x, 2)", [2**0.5, 2**0.5, 2**0.5, 2**1.7]),
+        ("5*MODS(x, 2)", [2.5, 2.5, 2.5, -1.5]),
+        ("MODS(x, 2)^2", [0.25, 0.25, 0.25, 0.09]),
+        ("-MODS(x, 2)", [-0.5, -0.5, -0.5, 0.3]),
+        ("MODS(x, 2)/2", [0.25, 0.25, 0.25, -0.15]),
+    ],
+)
+def test_a_closure_evaluates_a_residue_inside_an_operation(text, answers):
+    # The residue's code is its definition, a sum, so it must keep to itself under a
+    # product, power or minus. Both the vectorized code and the mpmath code each point
+    # falls back to are printed from it.
+    places = [-1.5, 0.5, 2.5, 3.7]
+    f = closure(text)
+    assert np.allclose(f(np.array(places)), answers)
+    exact = evaluate._exact(f._expression, f._symbols)
+    assert np.allclose([complex(exact[0](place)) for place in places], answers)
+
+
 def test_a_closure_answers_nan_where_the_value_is_not_finite():
     values = closure("1/x")(np.array([-1.0, 0.0, 1.0]))
     assert list(values[[0, 2]]) == [-1.0, 1.0]

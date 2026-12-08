@@ -323,8 +323,12 @@ class Modulo(sp.Function):
         return value - modulus * self.whole()
 
     def _numpycode(self, printer: object) -> str:
-        """The definition's code, for evaluating at many points at once to plot."""
-        return printer._print(self.as_floors())
+        """The definition's code, for evaluating at many points at once to plot.
+
+        Parenthesized, since the printer takes a function call for an atom and writes
+        `5*MOD(x, 2)` as `5*` followed by this code without parentheses of its own.
+        """
+        return f"({printer._print(self.as_floors())})"
 
     _mpmathcode = _numpycode
     _lambdacode = _numpycode
