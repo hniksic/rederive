@@ -174,6 +174,10 @@ RUN = re.compile(
     r'[^>]*>)(?P<body>[^<]*)</text>'
 )
 FILL = re.compile(r"fill: (#[0-9a-fA-F]{6})")
+#: Fira Code has no italic face, and Inkscape doesn't synthesize one, so italic runs are
+#: slanted by this angle about their baseline, as terminals and fontconfig slant a font
+#: that lacks one (a shear of 0.2).
+SLANT = 11.3
 
 #: Rich's screen geometry: cell width and height, and the baseline offset from the top
 #: of the cell.
@@ -271,8 +275,17 @@ def _vectorized(match: re.Match, styles: dict[str, str]) -> tuple[str, str]:
     return f"{match.group('head')}{body}</text>", path
 
 
+def _slanted(match: re.Match, styles: dict[str, str]) -> str:
+    """Return a text run, slanted about its baseline if its style is italic."""
+    if "font-style: italic" not in styles[match.group("class")]:
+        return match.group(0)
+    x, y = match.group("x"), match.group("y")
+    transform = f' transform="translate({x} {y}) skewX(-{SLANT}) translate(-{x} -{y})"'
+    return match.group(0).replace("<text ", "<text" + transform + " ", 1)
+
+
 def redraw(svg: str) -> str:
-    """Prepare one frame for rasterizing: no web fonts, box drawing as strokes.
+    """Prepare one frame for rasterizing: no web fonts, box drawing as strokes, slant.
 
     Rich prefixes ids with a content hash, which is normalized away. The black rects
     per run of cells meet at fractional coordinates and show seams, so they're replaced
@@ -297,6 +310,7 @@ def redraw(svg: str) -> str:
         return text
 
     content = RUN.sub(vectorize, content)
+    content = RUN.sub(lambda match: _slanted(match, styles), content)
     # The strokes belong to the terminal's group, which is the last to close.
     at = content.rindex("</g>")
     backdrop = f'<rect fill="#000000" x="0" y="0" width="{width}" height="{height}"/>'
