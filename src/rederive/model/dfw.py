@@ -40,7 +40,8 @@ unnoticed: the references that follow would fail to resolve, or the archive woul
 end exactly with a well-formed trailer, and either refuses the whole file.
 
 Text is decoded here, so callers see Unicode. Version 6 writes Windows code page 1252,
-and characters beyond it as `\\x7fXXXX` escapes, as in its math files. Version 5 writes
+and characters beyond it as `\\x7fXXXX` escapes, as in its math files; the escape of a
+quote in a string is left for the lexer (see `QUOTE_ESCAPE`). Version 5 writes
 its own font's codes; see `DERIVE_CHARACTERS`.
 """
 
@@ -56,7 +57,7 @@ from typing import ClassVar
 
 from rederive.model import prose
 from rederive.syntax.names import SETTINGS
-from rederive.syntax.source import unescaped
+from rederive.syntax.source import QUOTE_ESCAPE, string_text, unescaped
 
 #: The banner that identifies a worksheet, up to and including the end marker.
 _BANNER = re.compile(
@@ -418,7 +419,7 @@ class _Archive:
         else:
             decoded = _version5_text(line)
         decoded = unescaped(decoded)
-        return None if "\x7f" in decoded else decoded
+        return None if "\x7f" in decoded.replace(QUOTE_ESCAPE, "") else decoded
 
     def rectangle(self) -> None:
         self.skip(16)
@@ -457,7 +458,7 @@ class _Archive:
     def _expression(self) -> Expression:
         self.rectangle()
         self.byte()
-        annotation = self.text(self.string())
+        annotation = string_text(self.text(self.string()))
         self.double()
         number = self.dword()
         self.dword()

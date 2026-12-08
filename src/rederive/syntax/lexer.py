@@ -16,7 +16,7 @@ from fractions import Fraction
 
 from rederive.syntax import names
 from rederive.syntax.errors import UNEXPECTED_CHARACTER, DeriveSyntaxError
-from rederive.syntax.source import Source
+from rederive.syntax.source import Source, string_text
 from rederive.syntax.state import InputMode, ParseState
 from rederive.syntax.tokens import Token, TokenKind
 
@@ -239,9 +239,10 @@ class Lexer:
     def _string(self, pos: int) -> Token:
         """A string literal, or a quoted name where a name is expected.
 
-        There are no escapes, so `"a""b"` is two adjacent strings, and a backslash is a
-        backslash. An unterminated string is not an error; Derive closes it at end of
-        input. A string can't hold a line end.
+        The one escape is the one Derive 6's files write for a quote in a string, DEL and
+        `0022` (see `string_text`). Otherwise `"a""b"` is two adjacent strings, and a
+        backslash is a backslash. An unterminated string is not an error; Derive
+        closes it at end of input. A string can't hold a line end.
         """
         end = self.text.find('"', pos + 1)
         if end < 0 or end >= self.limit:
@@ -252,7 +253,9 @@ class Lexer:
         )
         if broken is not None:
             raise self.error(pos + 1 + broken, "'\"'")
-        return Token(TokenKind.STRING, pos, min(end + 1, self.limit), contents)
+        return Token(
+            TokenKind.STRING, pos, min(end + 1, self.limit), string_text(contents)
+        )
 
     def _arbitrary_constant(self, pos: int) -> Token:
         """`@1`, an arbitrary constant, or a bare `@`, which older files use as a name."""

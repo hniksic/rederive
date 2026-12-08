@@ -58,7 +58,8 @@ class Source:
         2. normalize CR LF, CR and LF line ends to LF;
         3. join each line ending in `~` to the next, on raw characters, so that a line
            Derive broke inside a name, a number, a string or an escape is whole again;
-        4. expand the `\\x7fXXXX` escapes;
+        4. expand the `\\x7fXXXX` escapes, but for the double quote's (see
+           `QUOTE_ESCAPE`);
         5. classify the lines: a line starting with `;` is an annotation, which applies
            to the next expression line (a later one before it replaces it) and is
            blanked; in any other line a `;` outside strings and square brackets starts a
@@ -87,12 +88,24 @@ class Source:
 #: `\x7f2211` is U+2211, the summation sign. Its math files and worksheets use it.
 _ESCAPE = re.compile("\x7f([0-9A-Fa-f]{4})")
 
+#: The escape of a double quote, which Derive 6 writes for one inside a string:
+#: `"say \x7f0022hi\x7f0022"` is the string `say "hi"`. It is left for the lexer, which
+#: reads it in a string (see `string_text`), since a bare quote would end the string;
+#: the writer writes a quote in a string so too.
+QUOTE_ESCAPE = "\x7f0022"
+
+
+def string_text(written: str) -> str:
+    """The text of a string written `written` between its quotes: each `QUOTE_ESCAPE`
+    the quote it stands for."""
+    return written.replace(QUOTE_ESCAPE, '"')
+
 
 def unescaped(text: str) -> str:
     """`text` with each Derive 6 escape replaced by the character it stands for.
 
     An escape for a control character or a surrogate is left as it is: neither can
-    stand in a line of Derive text.
+    stand in a line of Derive text. So is `QUOTE_ESCAPE`, for the lexer to read.
     """
     return _decode_escapes(text, [])[0] if "\x7f" in text else text
 
@@ -107,7 +120,7 @@ def _decode_escapes(text: str, offsets: list[int]) -> tuple[str, list[int]]:
     index = 0
     for found in _ESCAPE.finditer(text):
         character = chr(int(found.group(1), 16))
-        if unicodedata.category(character) in ("Cc", "Cs"):
+        if character == '"' or unicodedata.category(character) in ("Cc", "Cs"):
             continue
         out.append(text[index : found.start()])
         out.append(character)
@@ -179,7 +192,7 @@ def _classify_lines(
         line = text[start:stop]
         stripped = line.strip()
         if stripped.startswith(COMMENT):
-            pending = stripped[len(COMMENT) :].strip()
+            pending = string_text(stripped[len(COMMENT) :].strip())
         else:
             end = start + _comment_start(line)
             if stripped:

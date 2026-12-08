@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from rederive.model.expr import FOLDING_LEFT, VARIADIC, Kind, Node, is_chain
 from rederive.syntax.names import GREEK_NAMES
+from rederive.syntax.source import QUOTE_ESCAPE
 
 # The parser's precedence levels, loosest first. These differ from the display's levels,
 # which describe how a rendering reads.
@@ -259,7 +260,9 @@ class _Writer:
                 name = str(node.value)
                 return self.leaf(node.kind, name, GREEK_NAMES.get(name, name))
             case Kind.STRING:
-                self.put(f'"{node.value}"')
+                # A quote in a string as Derive 6 writes it, which reads back.
+                value = str(node.value).replace('"', QUOTE_ESCAPE)
+                self.put(f'"{value}"')
                 return self.node(Kind.STRING, start, (), node.value)
             case Kind.SUM:
                 return self.sum(node)

@@ -104,6 +104,8 @@ SPELLINGS = [
     ("SUM(k, k, 1, 10)", "SUM(k, k, 1, 10)"),
     ("IF(x > 0, 1, -1)", "IF(x > 0, 1, -1)"),
     ('"a string"', '"a string"'),
+    # a quote in a string as Derive 6 writes it, DEL and `0022`, which reads back
+    ('"say \x7f0022hi\x7f0022"', '"say \x7f0022hi\x7f0022"'),
     ("x :epsilon Real (0, inf)", "x :epsilon Real (0, inf)"),
     ("[[1,2],[3,4]]", "[[1, 2], [3, 4]]"),
     ("-inf", "-inf"),

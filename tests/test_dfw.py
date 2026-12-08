@@ -172,6 +172,18 @@ def test_derive_6_characters_in_an_expression_are_read(session, file):
     assert texts(session) == ["#e^(#i*x) + SQRT(2)"]
 
 
+async def test_a_quote_in_a_string_of_a_worksheet_is_read(session, file):
+    """Version 6 writes a quote in a string as DEL and `0022`, in the state block and
+    the expressions alike."""
+    state = [b's:="say \x7f0022hi\x7f0022"', *(line.encode() for line in SETTINGS)]
+    Sheet(state=state).expression(b'"a\x7f0022b"').write(file)
+    assert not session.load(file)
+    assert session.entries[0].node.value == 'a"b'
+    assert (await session.simplify("s")).node.value == 'say "hi"'
+    codes = await session.simplify("NAME_TO_CODES(#1)")
+    assert codes.text == "[97, 34, 98]"
+
+
 def test_derive_5_codes_in_an_expression_are_read(session, file):
     Sheet(OLD).expression(b"v\x99 2\x93\xb9").write(file)
     session.load(file)

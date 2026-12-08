@@ -42,7 +42,7 @@ from rederive import platform
 from rederive.model import dfw
 from rederive.model.prose import Paragraph, Prose, markup, paragraph_of, readable
 from rederive.syntax import Source, source_lines
-from rederive.syntax.source import COMMENT
+from rederive.syntax.source import COMMENT, string_text
 
 #: The extension added to a name typed without one.
 SUFFIX = ".mth"
@@ -119,7 +119,7 @@ def text_records(text: Prose) -> list[Record]:
 
 def paragraph_in(line: str) -> Paragraph | None:
     """The paragraph of prose a line of a file holds, if it is a single string."""
-    return paragraph_of(line[1:-1]) if _captioning(line) else None
+    return paragraph_of(string_text(line[1:-1])) if _captioning(line) else None
 
 
 def _continued(text: str, length: int) -> list[str]:
@@ -203,7 +203,7 @@ def steps_of(text: str) -> tuple[tuple[str, str], ...]:
     for start, stop in source_lines(source):
         line = source.text[start:stop].strip()
         if _captioning(line):
-            caption = line[1:-1].strip()
+            caption = string_text(line[1:-1]).strip()
             continue
         steps.append((readable(source.annotations.get(start) or caption), line))
         caption = ""

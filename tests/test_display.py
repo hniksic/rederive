@@ -610,6 +610,8 @@ SINGLE_ROW = [
     # `[a,  , bc]`; the work area draws it in a color of its own.
     ('"hello"', "hello"),
     ('["a", " ", "bc"]', "[a,  , bc]"),
+    # A quote in a string, written as Derive 6 writes it, is shown as a quote.
+    ('"say \x7f0022hi\x7f0022"', 'say "hi"'),
     ("5%+x", "5% + x"),
     ("x:epsilon Real [0,inf)", "x :ε Real [0, ∞)"),
     # Interval bounds are written in linear author notation, so fractions and powers

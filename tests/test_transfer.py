@@ -471,6 +471,29 @@ def test_an_escape_for_a_control_character_is_left_as_written(session, file):
     assert texts(session) == ['"\x7f0001+1"']
 
 
+async def test_a_quote_in_a_string_is_read_and_saved_as_derive_6_writes_it(
+    session, file
+):
+    """Derive 6 writes a quote in a string as DEL and `0022`, as its IntegrationPlus
+    help text does; a bare quote would end the string. It is a quote of the string, and
+    a saved file writes it so again."""
+    file.write_bytes(b's:="say \x7f0022hi\x7f0022 now"\r\n')
+    assert not session.load(file)
+    answer = await session.simplify("s")
+    assert answer.node.value == 'say "hi" now'
+    assert (await session.simplify("STRING?(s)")).text == "true"
+    codes = await session.simplify("NAME_TO_CODES(s)")
+    assert codes.text == "[115, 97, 121, 32, 34, 104, 105, 34, 32, 110, 111, 119]"
+    assert written(session, file).splitlines()[0] == 's := "say \x7f0022hi\x7f0022 now"'
+    session.load(file)
+    assert (await session.simplify("s")).node.value == 'say "hi" now'
+
+
+def test_a_quote_in_a_demonstrations_comment_is_read():
+    text = ';Type \x7f0022a\x7f0022\r\nx\r\n"the \x7f0022b\x7f0022"\r\ny\r\n'
+    assert worksheet.steps_of(text) == (('Type "a"', "x"), ('the "b"', "y"))
+
+
 # -- settings in files -------------------------------------------------------
 
 

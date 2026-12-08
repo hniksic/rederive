@@ -3027,7 +3027,7 @@ class Session:
         """Append a line of a file that can't be read as a string holding its text.
 
         This is what Derive does, so that the line can be corrected and entered again.
-        A double quote in it becomes a single one, as a string can't hold it.
+        A double quote in it becomes a single one, so that the text reads as one string.
         """
         if rename is not None:
             annotation = _rewrite_annotation(annotation, rename)

@@ -94,6 +94,16 @@ def test_escapes_are_expanded_after_lines_are_joined():
     assert source.text == "θ \n"
 
 
+def test_a_quote_escaped_in_a_string_stays_in_the_string():
+    """Derive 6 writes a quote in a string as DEL and `0022`; it is left for the lexer,
+    which reads it as a quote of the string, and a `;` after it is still data."""
+    source = Source.from_file('"a\x7f0~\n022; b" ; comment\n')
+    assert source.text == '"a\x7f0022; b" \n'
+    node = parse(source.text.strip()).node
+    assert node.kind is Kind.STRING
+    assert node.value == 'a"; b'
+
+
 def test_offsets_map_back_to_the_original_text():
     source = Source.from_file("; heading\nx + ~\ny\n")
     offset = source.text.index("y")
