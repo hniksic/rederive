@@ -797,6 +797,13 @@ _WORD = {"input_mode": InputMode.WORD}
         (["Natural?(n):=n>=0", "ok?:=3", "Natural?(ok?)"], {}, "(call Natural? ok?)"),
         # A letter and its underscores, and `@` with its digits, are one name.
         (["2x_+@1+@"], {}, "(+ (juxt 2 x_) @1 @)"),
+        # So is `@n` with its digits, an arbitrary integer, in either mode, ending where
+        # its digits do, as `@1` does; `@N1` is it where case is ignored. Without digits
+        # `@n` is `@` times `n`.
+        (["2@n12x+@n1"], {}, "(+ (juxt 2 @n12 x) @n1)"),
+        (["2@n12x+@n1"], _WORD, "(+ (juxt 2 @n12 x) @n1)"),
+        (["@N1+@n"], {}, "(+ @n1 (juxt @ n))"),
+        (["@N1"], {"case_mode": CaseMode.SENSITIVE}, "(juxt @ N 1)"),
         # Every character from U+0080 on that is not reserved is a letter.
         (["m₀+1"], {}, "(+ (juxt m ₀) 1)"),
         (["m₀+1"], _WORD, "(+ m₀ 1)"),

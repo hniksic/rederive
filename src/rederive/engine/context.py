@@ -22,6 +22,7 @@ from rederive import library
 from rederive.engine.ordering import ORDER_LIST
 from rederive.model.expr import VARIADIC, Kind, Node, parameters
 from rederive.model.settings import FIELDS, Settings
+from rederive.syntax.names import is_arbitrary_integer
 from rederive.syntax.state import Declaration, DomainDeclaration, InputMode, ParseState
 
 _Choice = TypeVar("_Choice", bound=StrEnum)
@@ -131,6 +132,9 @@ NOTATION_FOR: dict[Precision, Notation] = {
 
 #: The domain of an undeclared variable, unless `default` is declared.
 DEFAULT_DOMAIN = Domain()
+
+#: The domain of an undeclared arbitrary integer, `@n1`, whatever `default` is declared.
+INTEGER_DOMAIN = Domain(DomainKind.INTEGER)
 
 #: Name standing for every undeclared variable. `Declare Variable` accepts it, and the
 #: manual uses `default :epsilon Complex` to widen the domain of all variables.
@@ -545,12 +549,16 @@ class Context:
     `Name := Value`), but command answers depend on it, so it belongs here.
     """
     arbitrary_index: int = 1
-    """The next free `@n` for soLve's arbitrary values.
+    """The next free `@k` for soLve's arbitrary values.
 
     Session state, like the order list: `x = x` solves to `x = @1` and the counter
     only increases, so no two solves in a worksheet produce the same constant. It
     lives here so that answers depend only on the tree and the context.
     """
+    integer_index: int = 1
+    """The next free `@k` number for soLve's arbitrary integers, `@n1`, `@n2`, ...,
+    which write the families of solutions of a periodic equation: `SIN(x) = 0` solves to
+    `x = pi*@n1`. Session state with a counter of its own, like the arbitrary index."""
     random_state: int = field(default=RANDOM_START, compare=False)
     """The state of `RANDOM`'s generator when the command starts, a 32-bit number.
 
@@ -683,11 +691,14 @@ class Context:
     def domain(self, name: str) -> Domain:
         """The domain of variable `name`.
 
-        Undeclared variables get the domain declared for `default`, or Real.
+        Undeclared variables get the domain declared for `default`, or Real, but for an
+        arbitrary integer `@n1`, which is an integer without a declaration.
         """
         declared = self.store.domains.get(name) or self.domains.get(name)
         if declared is not None:
             return declared
+        if is_arbitrary_integer(name):
+            return INTEGER_DOMAIN
         return self.domains.get(DEFAULT_NAME, DEFAULT_DOMAIN)
 
     def with_precision(
@@ -716,6 +727,7 @@ class Context:
         *,
         order: Sequence[str] | None = None,
         arbitrary_index: int = 1,
+        integer_index: int = 1,
         random_state: int = RANDOM_START,
         domains: Mapping[str, Domain] | None = None,
         assignments: Mapping[str, Node] | None = None,
@@ -741,6 +753,7 @@ class Context:
             setting_values=settings.values(),
             order=ORDER_LIST if order is None else tuple(order),
             arbitrary_index=arbitrary_index,
+            integer_index=integer_index,
             random_state=random_state,
             domains=declared,
             assignments=dict(assignments or {}),

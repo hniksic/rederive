@@ -42,9 +42,10 @@ splice an answer back into.
 
 `solve` bypasses `_command`, because `_command` appends exactly one entry while soLve
 appends one per solution (possibly none). Like Substitute it works on the whole entry.
-It also owns `arbitrary`, the counter for `@n` values, which advances past every one
+It also owns `arbitrary`, the counter for `@k` values, which advances past every one
 that reaches the worksheet and never goes back, except with an undo that takes the
-entries holding them away.
+entries holding them away, and `integers`, the counter for the arbitrary integers `@n1`,
+`@n2`, ..., which works the same way.
 
 Undo and redo return the whole session, settings included, to how a command found it
 or left it; see `rederive.model.undo`. Which file it is saved to is not part of that.
@@ -137,6 +138,10 @@ LABEL = re.compile(r"#(\d+)")
 #: An arbitrary value, as written by soLve or by Simplify of an authored `SOLVE`. The
 #: session scans every entry for these so its counter never reuses one.
 ARBITRARY = re.compile(r"@(\d+)")
+
+#: An arbitrary integer, as written by soLve for a family of solutions, which the
+#: session scans for in the same way.
+INTEGER = re.compile(r"@n(\d+)")
 
 #: What reading a line of a file may raise when the line can't be read. Besides syntax
 #: errors, that is an expression nested deeper than the parser's recursion allows,
@@ -553,9 +558,11 @@ class Session:
         self.domains: dict[str, engine.Domain] = {}
         #: The variable order list `Manage Ordering` writes, most main first.
         self.order: tuple[str, ...] = engine.ORDER_LIST
-        #: The next free `@n` for soLve's arbitrary values. It only increases, but for an
+        #: The next free `@k` for soLve's arbitrary values. It only increases, but for an
         #: undo: solving `x = x` three times gives `@1`, `@2` and `@3`.
         self.arbitrary = 1
+        #: The next free number of an arbitrary integer `@n1`, kept as `arbitrary` is.
+        self.integers = 1
         #: The state of `RANDOM`'s generator, which each draw steps; a session starts
         #: from the same state, so it draws reproducibly until seeded.
         self.random = engine.RANDOM_START
@@ -603,6 +610,7 @@ class Session:
         other.domains = dict(self.domains)
         other.order = self.order
         other.arbitrary = self.arbitrary
+        other.integers = self.integers
         other.random = self.random
         other._next_number = self._next_number
         return other
@@ -633,6 +641,7 @@ class Session:
             domains=dict(self.domains),
             order=self.order,
             arbitrary=self.arbitrary,
+            integers=self.integers,
             random=self.random,
             next_number=self._next_number,
             unsaved_objects=self._unsaved_objects,
@@ -664,6 +673,7 @@ class Session:
         self.domains = dict(snapshot.domains)
         self.order = snapshot.order
         self.arbitrary = snapshot.arbitrary
+        self.integers = snapshot.integers
         self.random = snapshot.random
         self._next_number = snapshot.next_number
         self._unsaved_objects = snapshot.unsaved_objects
@@ -921,7 +931,8 @@ class Session:
         return entry
 
     def _minted(self, text: str) -> None:
-        """Put the arbitrary-value counter past every `@n` this entry carries.
+        """Put the arbitrary-value counter past every `@k` this entry carries, and the
+        arbitrary-integer counter past every `@nk`.
 
         This applies to every entry, not just soLve's, because a typed `SOLVE` mints them
         through Simplify, and a loaded worksheet carries whatever its session minted. The
@@ -930,6 +941,8 @@ class Session:
         """
         for found in ARBITRARY.finditer(text):
             self.arbitrary = max(self.arbitrary, int(found.group(1)) + 1)
+        for found in INTEGER.finditer(text):
+            self.integers = max(self.integers, int(found.group(1)) + 1)
 
     def _define(self, node: Node, declarations: Iterable[Declaration]) -> None:
         """Record what a line defines: a value, a function body, or a domain.
@@ -1094,6 +1107,7 @@ class Session:
             self.settings,
             order=self.order,
             arbitrary_index=self.arbitrary,
+            integer_index=self.integers,
             random_state=self.random,
             domains=self.domains,
             assignments=self.assignments,

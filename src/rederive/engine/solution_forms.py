@@ -14,7 +14,7 @@ each with its conditions, instead.
 
 `SOLUTIONS(u, x)` is the vector of the values `SOLVE` finds for `x`, or with a vector of
 variables the matrix of the solutions, one row each; a free value is a new arbitrary
-constant `@n`. It holds the solutions found: an equation left unsolved and a condition
+constant `@k`. It holds the solutions found: an equation left unsolved and a condition
 on the parameters found beside the solutions of an equation are left out, so `[]` says
 that none was found, not that there is none. A value that holds under a condition on
 the parameters is `IF(condition, value)`, and a formula in none of the variables is
@@ -56,9 +56,12 @@ from rederive.engine.solving import (
     arbitrary,
     between,
     confined,
+    family_written,
     listed_in_order,
     merged_ranges,
+    merged_values,
     numeric_roots,
+    one_answer,
     outcome,
     parameter_conditions,
     parameter_values,
@@ -557,6 +560,11 @@ def _solve_all(
         found.merge(
             _classified(result, symbols, relations, context, bool(conditions))
         )
+    if len(symbols) == 1 and len(found.rows) > 1:
+        # The families of the solutions of different conjunctions share an arbitrary
+        # integer (see `solving.one_answer`), and may make up one family.
+        values = merged_values([row[0] for row in found.rows])
+        found.rows = [(value,) for value in values]
     found.rows = listed_in_order(found.rows)
     # The conjunctions come in no fixed order, so neither would the branches.
     places = [
@@ -810,6 +818,9 @@ def _equated(symbol: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic:
     trigonometric equation may be an angle in degrees, which stays as it is."""
     if value.has(DEGREE):
         return sp.Eq(symbol, value, evaluate=False)
+    family = family_written(value, context)
+    if family is not None:
+        return sp.Eq(symbol, family, evaluate=False)
     value = normal_form(value, context.order)
     coefficient, rest = value.as_coeff_Mul()
     if context.precision is not Precision.EXACT and coefficient != 1 and rest.is_Add:
@@ -901,8 +912,10 @@ def _solved(
         return None
     symbols = _symbols(formula, names)
     conjunctions = _conditions_written(conjunctions, symbols, context, decide)
-    with _within(call, symbols) as region:
-        found = _solve_all(conjunctions, symbols, context, divisors, call.real, False)
+    with _within(call, symbols) as region, one_answer(context, formula):
+        found = _solve_all(
+            conjunctions, symbols, context, divisors, _real(call), False
+        )
     _polish(found, decide)
     if call.bounds is not None:
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
@@ -1369,10 +1382,18 @@ def _within(
 ) -> AbstractContextManager[Within | None]:
     """Where `call` has bounds on its one variable, the solve confined to them (see
     `solving.within`), so that a periodic equation gives its solutions in the bounds
-    rather than the ones near the origin; elsewhere nothing."""
+    rather than its whole families; elsewhere nothing."""
     if call.bounds is None or len(symbols) != 1 or call.bounds == (-sp.oo, sp.oo):
         return nullcontext()
     return within(call.bounds)
+
+
+def _real(call: _Call) -> bool:
+    """Whether `call` asks for real solutions: by its domain, or by bounds that bound
+    nothing, `-inf` and `inf`, which no solve within bounds confines (see `_within`),
+    so that a family with an imaginary step gives its one real member, `#e^x = 2` the
+    solution `LN(2)`."""
+    return call.real or call.bounds == (-sp.oo, sp.oo)
 
 
 def _bounded(
@@ -1577,8 +1598,8 @@ def _solutions(
         elif decided is sp.false:
             conjunctions = []
     conjunctions = _conditions_written(conjunctions, symbols, context, decide)
-    with _within(call, symbols) as region:
-        found = _solve_all(conjunctions, symbols, context, divisors, call.real, True)
+    with _within(call, symbols) as region, one_answer(context, formula):
+        found = _solve_all(conjunctions, symbols, context, divisors, _real(call), True)
     _polish(found, decide)
     if call.bounds is not None:
         found = _bounded(found, symbols, call.bounds, context, call.real, region)

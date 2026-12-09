@@ -64,6 +64,7 @@ class Snapshot:
     domains: Mapping[str, Any]
     order: tuple[str, ...]
     arbitrary: int
+    integers: int
     random: int
     next_number: int
     unsaved_objects: bool
@@ -89,6 +90,7 @@ class Snapshot:
             and self.domains == other.domains
             and self.order == other.order
             and self.arbitrary == other.arbitrary
+            and self.integers == other.integers
             and self.random == other.random
             and self.next_number == other.next_number
             and self.settings == other.settings

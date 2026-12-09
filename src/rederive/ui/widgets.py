@@ -30,7 +30,7 @@ from textual.widgets import Input, Static, TextArea
 from textual.widgets.text_area import Edit, EditResult, Location
 
 from rederive import memory
-from rederive.display.glyphs import ITALIC
+from rederive.display.glyphs import BOLD, ITALIC
 from rederive.model import prose
 from rederive.display.prose import MARGIN
 from rederive.model.session import WIDTH, Entry, Item, Note, Rect
@@ -55,10 +55,15 @@ _LABEL_WIDTH = 5
 #: Keeping two thirds in place makes it read as a slide rather than a new screen.
 _SCROLL_SHARE = 3
 
-#: The constant glyphs drawn as italic letters, the letters, and their style.
-_GLYPH = re.compile("[" + "".join(ITALIC) + "]")
-_LETTERS = str.maketrans(ITALIC)
-_CONSTANT = Style(italic=True)
+#: The glyphs a row of expressions draws as plain characters in a style, with the
+#: character and the style of each: the constants' as italic letters, and an arbitrary
+#: integer's as bold characters.
+_STYLED: dict[str, tuple[str, Style]] = {
+    glyph: (letter, Style(italic=True)) for glyph, letter in ITALIC.items()
+} | {glyph: (plain, Style(bold=True)) for glyph, plain in BOLD.items()}
+
+#: The constant glyphs alone, which an input line draws as italic letters.
+_CONSTANTS = {glyph: _STYLED[glyph] for glyph in ITALIC}
 
 #: Columns kept visible on either side of a highlight the pane scrolls to follow. Derive
 #: keeps two, which shows the expression continues past the edge.
@@ -257,9 +262,10 @@ class _Rows(Widget):
     most one inverted run each, and the height is simply their count. A row of prose,
     or of an expression with a string, has its styled runs too.
 
-    The `ITALIC` glyphs of a row of expressions are drawn as their letters in italics.
-    The letter takes the glyph's one cell, so columns are the same either way. Prose
-    has no such glyphs: an `ê` in it is a letter.
+    The `ITALIC` glyphs of a row of expressions are drawn as their letters in italics,
+    and the `BOLD` ones as their characters in bold. The character takes the glyph's
+    one cell, so columns are the same either way. Prose has no such glyphs: an `ê` in
+    it is a letter.
     """
 
     def __init__(self, **arguments: Any) -> None:
@@ -299,7 +305,7 @@ class _Rows(Widget):
 
     @property
     def content(self) -> Text:
-        """The rows as a single text, with marked runs, prose and constants styled."""
+        """The rows as a single text, with marked runs, prose and styled glyphs."""
         text = Text(style=self._plain, no_wrap=True)
         for row, line in enumerate(self._lines):
             start = len(text)
@@ -309,9 +315,10 @@ class _Rows(Widget):
             if row in self._prose:
                 text.append(line)
             else:
-                text.append(line.translate(_LETTERS))
-                for glyph in _GLYPH.finditer(line):
-                    text.stylize(_CONSTANT, start + glyph.start(), start + glyph.end())
+                text.append(line.translate(_PLAIN))
+                for glyph in _GLYPHS.finditer(line):
+                    style = _STYLED[glyph[0]][1]
+                    text.stylize(style, start + glyph.start(), start + glyph.end())
             for begin, end, style in self._spans.get(row, ()):
                 text.stylize(style, start + begin, start + min(end, len(line)))
             for begin, end, style in self._runs(row):
@@ -349,14 +356,14 @@ class _Rows(Widget):
         spans = self._spans.get(y)
         if spans is not None or y in self._target:
             styled = Strip(self._styled(line, plain, [*(spans or ()), *self._runs(y)]))
-            return styled if y in self._prose else _italicized(styled)
+            return styled if y in self._prose else _restyled(styled)
         if mark is None:
-            return _italicized(Strip([Segment(line, plain)]))
+            return _restyled(Strip([Segment(line, plain)]))
         begin, end = mark
         marked = base + Style.parse(self._marked)
         pieces = [(line[:begin], plain), (line[begin:end], marked), (line[end:], plain)]
         segments = [Segment(piece, style) for piece, style in pieces if piece]
-        return _italicized(Strip(segments))
+        return _restyled(Strip(segments))
 
     def _styled(
         self, line: str, plain: Style, runs: list[tuple[int, int, Style | str]]
@@ -377,9 +384,20 @@ class _Rows(Widget):
         return segments
 
 
-def _italicized(strip: Strip) -> Strip:
-    """`strip` with its constant glyphs drawn as italic letters."""
-    if not any(_GLYPH.search(segment.text) for segment in strip):
+#: What finds the glyphs of `_STYLED`, and what puts their characters in their place.
+_GLYPHS = re.compile("[" + "".join(_STYLED) + "]")
+_PLAIN = str.maketrans({glyph: plain for glyph, (plain, _) in _STYLED.items()})
+_CONSTANT_GLYPHS = re.compile("[" + "".join(_CONSTANTS) + "]")
+
+
+def _restyled(
+    strip: Strip,
+    styled: dict[str, tuple[str, Style]] = _STYLED,
+    glyphs: re.Pattern[str] = _GLYPHS,
+) -> Strip:
+    """`strip` with its `styled` glyphs, which `glyphs` finds, drawn as their characters
+    in their styles."""
+    if not any(glyphs.search(segment.text) for segment in strip):
         return strip
     segments: list[Segment] = []
     for segment in strip:
@@ -388,12 +406,12 @@ def _italicized(strip: Strip) -> Strip:
             segments.append(segment)
             continue
         start = 0
-        for glyph in _GLYPH.finditer(text):
+        for glyph in glyphs.finditer(text):
             at = glyph.start()
             if at > start:
                 segments.append(Segment(text[start:at], style))
-            italic = _CONSTANT if style is None else style + _CONSTANT
-            segments.append(Segment(ITALIC[glyph[0]], italic))
+            plain, own = styled[glyph[0]]
+            segments.append(Segment(plain, own if style is None else style + own))
             start = at + 1
         if start < len(text):
             segments.append(Segment(text[start:], style))
@@ -409,7 +427,8 @@ class _Constants:
     """
 
     def render_line(self, y: int) -> Strip:
-        return _italicized(super().render_line(y))  # type: ignore[misc]
+        strip = super().render_line(y)  # type: ignore[misc]
+        return _restyled(strip, _CONSTANTS, _CONSTANT_GLYPHS)
 
 
 def _packed(

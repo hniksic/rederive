@@ -162,6 +162,23 @@ SET_OPERATORS: tuple[str, ...] = ("UNION", "INTERSECTION", "\\")
 # set: `[0, 2, ..., 10]`.
 ELLIPSIS = "..."
 
+# The prefix of an arbitrary integer, `@n1`, `@n2`, ...: `@n` and digits are one name in
+# both input modes, as `@1` is. SOLVE writes the families of solutions of a periodic
+# equation with one, `x = pi*@n1`, and the engine takes it for an integer wherever it
+# appears, without a declaration.
+INTEGER_PREFIX = "@n"
+
+
+def is_arbitrary_integer(name: str) -> bool:
+    """Whether `name` is an arbitrary integer, `@n` followed by digits."""
+    return (
+        name.startswith(INTEGER_PREFIX)
+        and len(name) > len(INTEGER_PREFIX)
+        and name[len(INTEGER_PREFIX) :].isascii()
+        and name[len(INTEGER_PREFIX) :].isdigit()
+    )
+
+
 # The apostrophe. Directly after a name and before `(` or another mark it is a derivative
 # mark: `BB'(r)` is the derivative of `BB` at `r`, one mark per order, and the marks are
 # part of the name. Where an operand may start it is the quote, `'u`. So it is not in

@@ -37,7 +37,7 @@ from rederive.display import forms, glyphs
 from rederive.display.layout import ALONE, LINEAR_SCRIPTS
 from rederive.display.options import ASTERISK, DOT, IMPLICIT, DisplayOptions
 from rederive.model.expr import VARIADIC, Kind, Node, is_chain, is_deep
-from rederive.syntax.names import GREEK_NAMES
+from rederive.syntax.names import GREEK_NAMES, is_arbitrary_integer
 
 _DEFAULTS = DisplayOptions()
 
@@ -373,9 +373,13 @@ class _Latex:
 
     @staticmethod
     def name(value: str) -> str:
+        """A name: a constant as its symbol, an arbitrary integer `@n1` as a bold n1, as
+        the screen draws it, and a variable as `_variable` says."""
         constant = _CONSTANTS.get(value)
         if constant is not None:
             return constant
+        if is_arbitrary_integer(value):
+            return rf"\mathbf{{{value[1:]}}}"
         return _variable(value)
 
     @staticmethod

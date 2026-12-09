@@ -17,7 +17,7 @@ from fractions import Fraction
 from rederive.syntax import names
 from rederive.syntax.errors import UNEXPECTED_CHARACTER, DeriveSyntaxError
 from rederive.syntax.source import Source, string_text
-from rederive.syntax.state import InputMode, ParseState
+from rederive.syntax.state import CaseMode, InputMode, ParseState
 from rederive.syntax.tokens import Token, TokenKind
 
 #: Blanks between tokens. A line end is one too, since an expression may be entered over
@@ -258,8 +258,21 @@ class Lexer:
         )
 
     def _arbitrary_constant(self, pos: int) -> Token:
-        """`@1`, an arbitrary constant, or a bare `@`, which older files use as a name."""
+        """`@1`, an arbitrary constant, `@n1`, an arbitrary integer, or a bare `@`, which
+        older files use as a name. `@N1` is `@n1` where case is ignored."""
         end = pos + 1
+        letter = self.text[end] if end < self.limit else ""
+        insensitive = self.state.case_mode == CaseMode.INSENSITIVE
+        if (letter == "n" or letter == "N" and insensitive) and self._digit_follows(
+            end + 1
+        ):
+            end += 1
+            while self._digit_follows(end):
+                end += 1
+            written = self.text[pos:end]
+            canonical = names.INTEGER_PREFIX + written[len(names.INTEGER_PREFIX) :]
+            surface = None if canonical == written else written
+            return Token(TokenKind.NAME, pos, end, canonical, surface)
         while self._digit_follows(end):
             end += 1
         return Token(TokenKind.NAME, pos, end, self.text[pos:end])

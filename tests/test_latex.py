@@ -162,6 +162,11 @@ def test_a_name_is_shown_as_the_screen_shows_it(authored, expected):
     assert latex(authored) == expected
 
 
+def test_an_arbitrary_integer_is_a_bold_n_as_on_screen():
+    assert latex("pi/6 + 2*pi*@n12") == r"\frac{\pi}{6} + 2 \cdot \pi \cdot \mathbf{n12}"
+    assert latex("@n1", input_mode=InputMode.WORD) == r"\mathbf{n1}"
+
+
 def test_a_longer_name_is_one_word_and_not_a_product():
     word = InputMode.WORD
     assert latex("abc + x1", input_mode=word) == r"\mathit{abc} + \mathit{x1}"

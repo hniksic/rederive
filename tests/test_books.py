@@ -359,9 +359,9 @@ CALCULUS_CONCEPTS = [
     (
         "lab 3.4",
         "g(t) := sin t + cos t; L DIF(g(t), t) | t",
-        # The book's Derive gives the first two; Derive 6.10 lists three members of the
-        # solutions of `TAN(t) = 1`, as here.
-        ["t = -3*pi/4", "t = pi/4", "t = 5*pi/4"],
+        # The book's Derive gives `-3*pi/4` and `pi/4`; Derive 6.10 lists three members
+        # of the solutions of `TAN(t) = 1`, of the family here.
+        ["t = pi*@n1 + pi/4"],
     ),
     ("lab 3.4", "g(t) := sin t + cos t; S g(pi/4)", "SQRT(2)"),
     (
@@ -410,16 +410,14 @@ CALCULUS_CONCEPTS = [
         "SET PrecisionDigits 6; X SOLVE([a = 5.3, a #e^(10 r) = 7.2], [a, r])",
         # The book's Derive gives the real solution alone. Derive 6.10 lists three
         # members of the solutions of `#e^r = c`, a turn of `2*pi*#i` apart, alone or in
-        # a system, as here.
-        "[a = 5.3 AND r = 0.0306374, a = 5.3 AND r = 0.0306374 + 0.628318*#i,"
-        " a = 5.3 AND r = 0.0306374 - 0.628318*#i]",
+        # a system; here they are the family of all of them.
+        "[a = 5.3 AND r = 0.0306374 + 0.628318*#i*@n1]",
     ),
     (
         "lab 4.5",
         "S SOLVE(5.3 #e^(190 r) = 248.7, r)",
-        # The book's answer is the last; the others as in the case above.
-        "r = LN(2487/53)/190 - #i*pi/95 OR r = LN(2487/53)/190 + #i*pi/95"
-        " OR r = LN(2487/53)/190",
+        # The book's answer is the member at `@n1 = 0`, as in the case above.
+        "r = LN(2487/53)/190 + #i*pi*@n1/95",
     ),
     # Chapter 5, Newton's method
     ("5.2", "NG(x) := x - (x^2+x-1)/(2x+1); S NG(5)", "26/11"),
@@ -471,21 +469,17 @@ CALCULUS_CONCEPTS = [
     (
         "7.2",
         "L 1/2 = #e^(-k*t) | t",
-        # The book's answer is the first; the members a turn of `2*pi*#i` in the
-        # exponent either side follow, as Derive 6.10 lists three members where the
-        # coefficient is a parameter, as for `SIN(k*x) = 1/2`.
-        ["t = LN(2)/k", "t = (LN(2) - 2*#i*pi)/k", "t = (LN(2) + 2*#i*pi)/k"],
+        # The book's answer is the member at `@n1 = 0`; Derive 6.10 lists those a turn
+        # of `2*pi*#i` in the exponent either side as well, as it lists three members
+        # where the coefficient is a parameter, as for `SIN(k*x) = 1/2`.
+        ["t = LN(2)/k + 2*#i*pi*@n1/k"],
     ),
     (
         "lab 7.6",
         "L 92 = (98.6-64)*#e^(-k*3)+64 | k",
-        # The book's answer is the first; Derive 6.10 lists the members a turn of
-        # `2*pi*#i` in the exponent either side as well.
-        [
-            "k = -LN(140/173)/3",
-            "k = -LN(140/173)/3 + 2*#i*pi/3",
-            "k = -LN(140/173)/3 - 2*#i*pi/3",
-        ],
+        # The book's answer is the member at `@n1 = 0`; Derive 6.10 lists those a turn
+        # of `2*pi*#i` in the exponent either side as well.
+        ["k = -LN(140/173)/3 + 2*#i*pi*@n1/3"],
     ),
     (
         "lab 7.6",
@@ -1430,7 +1424,8 @@ EXPLORING_MATH = [
     (
         "p. 108",
         "L sin(2xdeg)=cos(xdeg) | x",
-        ["x = -90", "x = 30", "x = 90", "x = 150"],
+        # The book's -90, 30, 90 and 150 are the members of these in one turn.
+        ["x = 120*@n1 + 30", "x = 360*@n1 + 90"],
     ),
     (
         "p. 96",
@@ -1439,21 +1434,15 @@ EXPLORING_MATH = [
     ),
     # Chapter 11, Taylor polynomials and trigonometric equations
     ("p. 101", "S TAYLOR(tanx,x,0,7)", "17*x^7/315 + 2*x^5/15 + x^3/3 + x"),
-    # The book's Derive 2 answers the vector [-7*pi/6, pi/6, 5*pi/6], the members
-    # Derive 6.10 lists too, as a disjunction.
-    ("p. 106", "S solve(sinx=1/2,x)", "x = -7*pi/6 OR x = 5*pi/6 OR x = pi/6"),
+    # The book's Derive 2 answers the vector [-7*pi/6, pi/6, 5*pi/6], the members of
+    # these families that Derive 6.10 lists too, as a disjunction.
+    ("p. 106", "S solve(sinx=1/2,x)", "x = 2*pi*@n1 + 5*pi/6 OR x = 2*pi*@n1 + pi/6"),
     (
         "ch. 11",
         "L (sin(x))^2=1/4 | x",
-        # Those of `SIN(x) = 1/2` and `SIN(x) = -1/2`, as in Derive 6.10.
-        [
-            "x = -7*pi/6",
-            "x = -5*pi/6",
-            "x = -pi/6",
-            "x = pi/6",
-            "x = 5*pi/6",
-            "x = 7*pi/6",
-        ],
+        # Those of `SIN(x) = 1/2` and `SIN(x) = -1/2`, of which Derive 6.10 lists three
+        # members each, make two families of a half turn.
+        ["x = pi*@n1 - pi/6", "x = pi*@n1 + pi/6"],
     ),
     (
         "ch. 11",
@@ -1467,7 +1456,7 @@ EXPLORING_MATH = [
     ),
     # The book gives 15 and 75; Derive 6.10 lists the third member of `SIN(u) = 1/2`,
     # `-7*pi/6`, as well.
-    ("p. 108", "L sin(2xdeg)=1/2 | x", ["x = -105", "x = 15", "x = 75"]),
+    ("p. 108", "L sin(2xdeg)=1/2 | x", ["x = 180*@n1 + 15", "x = 180*@n1 + 75"]),
     # Chapter 12, declarations
     (
         "p. 110",

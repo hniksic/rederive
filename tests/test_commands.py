@@ -761,6 +761,35 @@ async def test_unknowns_made_by_solving_identities_are_distinct_under_every_comm
         assert (await command("#3")).text == "[[2, 1]]"
 
 
+async def test_the_arbitrary_integer_counter_is_its_own_and_survives(session):
+    """The families of a periodic equation are written with `@n1`, `@n2`, ..., one per
+    answer, from a counter apart from that of `@1`."""
+    session.author("SIN(x) = 0")
+    assert [entry.text for entry in await session.solve("#1")] == ["x = pi*@n1"]
+    session.author("x = x")
+    assert (await session.solve("#3"))[0].text == "x = @1"
+    session.author("SIN(t) = 1/2")
+    assert [entry.text for entry in await session.solve("#5")] == [
+        "t = 2*pi*@n2 + pi/6",
+        "t = 2*pi*@n2 + 5*pi/6",
+    ]
+    assert (await session.simplify("SOLVE(COS(y) = 1, y)")).text == "y = 2*pi*@n3"
+
+
+async def test_an_authored_arbitrary_integer_moves_the_counter_past_itself(session):
+    session.author("SIN(pi*@n4)")
+    assert (await session.simplify("#1")).text == "0"
+    session.author("SIN(x) = 0")
+    assert [entry.text for entry in await session.solve("#3")] == ["x = pi*@n5"]
+
+
+async def test_each_solve_of_one_simplification_has_an_integer_of_its_own(session):
+    assert (
+        await session.simplify("VECTOR(SOLUTIONS(SIN(x) = 0, x), i, 1, 2)")
+    ).text == "[[pi*@n1], [pi*@n2]]"
+    assert (await session.simplify("SOLUTIONS(SIN(v) = 0, v)")).text == "[pi*@n3]"
+
+
 async def test_solve_mints_no_arbitrary_value(session):
     """An identity solves to `true`, which shows no constant, so none is used up."""
     session.author("SOLVE(z = z, z)")

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from rederive.display.options import ASTERISK, DOT, IMPLICIT
+from rederive.syntax.names import is_arbitrary_integer
 
 #: How the times operator prints, per `options.times`. Implicit is one space.
 TIMES: dict[str, str] = {ASTERISK: "*", DOT: "·", IMPLICIT: " "}
@@ -62,6 +63,18 @@ CONSTANTS: dict[str, str] = {
 #: does, by their glyph above. The text keeps the glyph, since wherever the styling is
 #: lost, such as on the clipboard, the bare letter would read as a variable.
 ITALIC: dict[str, str] = {"ê": "e", "î": "i"}
+
+#: The letter and digits of an arbitrary integer, `@n1`, as the work area draws them:
+#: mathematical bold glyphs, which the work area draws as the plain characters in bold,
+#: the way the TI-Nspire writes the integer of a family of solutions. Where the styling
+#: is lost the glyphs still read as bold, never as the variable `n` times 1.
+BOLD: dict[str, str] = {"\N{MATHEMATICAL BOLD SMALL N}": "n"} | {
+    chr(ord("\N{MATHEMATICAL BOLD DIGIT ZERO}") + digit): str(digit)
+    for digit in range(10)
+}
+
+#: The glyph of each character of an arbitrary integer's name after its `@`.
+_BOLD_GLYPHS = {plain: glyph for glyph, plain in BOLD.items()}
 
 #: The Greek letters by name, each as its own letter: the lower-case name for the small
 #: letter, the capitalized one for the capital.
@@ -176,7 +189,10 @@ _DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
 def name(canonical: str) -> str:
-    """How a name prints. Names not listed here print unchanged."""
+    """How a name prints. Names not listed here print unchanged, but for an arbitrary
+    integer, which is its `BOLD` glyphs without the `@`: `@n1` is a bold n1."""
+    if is_arbitrary_integer(canonical):
+        return "".join(_BOLD_GLYPHS[char] for char in canonical[1:])
     return NAMES.get(canonical, canonical)
 
 

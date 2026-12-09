@@ -2379,9 +2379,29 @@ async def test_the_constants_are_italic_on_the_line_too(app):
         assert italics(line(app).render_line(0)) == ["e", "i"]
 
 
+async def test_an_arbitrary_integer_is_drawn_in_bold(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"#e^@n12+@1", "enter")
+        assert work_area(app) == ["      n12", "#1:  e    + @1"]
+        work = app.work_area.content
+        # Each of its characters one bold cell, the constant italic, `@1` neither.
+        assert bolds(work.render_line(0)) == ["n", "1", "2"]
+        assert italics(work.render_line(1)) == ["e"]
+        assert bolds(work.render_line(1)) == []
+        # The line shows what was typed.
+        await pilot.press("a", *"@n1")
+        assert prompt(app)[1] == "@n1"
+        assert bolds(line(app).render_line(0)) == []
+
+
 def italics(strip):
     """The italic runs of a drawn line."""
     return [cell.text for cell in strip if cell.style and cell.style.italic]
+
+
+def bolds(strip):
+    """The bold runs of a drawn line."""
+    return [cell.text for cell in strip if cell.style and cell.style.bold]
 
 
 async def test_alt_minus_writes_the_plus_or_minus_operator(app):

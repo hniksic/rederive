@@ -14,13 +14,19 @@ does (`_rearranged`); this module never raises on parser output.
 `numeric_roots` is `NSOLVE`'s search, also the last resort of Mixed and Approximate
 precision.
 
-A periodic equation gets a finite sample of its families of solutions near the origin:
-three members of the solutions of each equation in a SIN, COS, TAN or exponential, as
-Derive lists them (`_sample`), and one member of any other family. A periodic
-inequality without bounds is left as it is. The entries come in a stable order, reals
-ascending and then complex ones by angle. Solved `within` bounds, a family gives every
-member in them instead, a periodic inequality every range, and relations that must all
-hold the solutions common to them there.
+A periodic equation gets its families of solutions, each written with an arbitrary
+integer `@n1`, which the alternatives of one answer share: `SIN(x) = 0` is `x = pi*@n1`
+and `SIN(x) = a` is `x = ASIN(a) + 2*pi*@n1 OR x = pi - ASIN(a) + 2*pi*@n1`
+(`_families_written`). The counter of these integers is apart from that of `@1`, and
+works the same way (`Context.integer_index`, `one_answer`). Where a family can't be
+stated exactly, the answer is a finite sample near the origin instead, as Derive gives
+for every periodic equation: three members of the solutions of each equation in a SIN,
+COS, TAN or exponential, as Derive lists them (`_sample`), and one member of any other
+family. A periodic inequality without bounds is left as it is. The entries come in a
+stable order, reals ascending and then complex ones by angle, a family where its offset
+goes. Solved `within` bounds, a family gives every member in them instead, a periodic
+inequality every range, and relations that must all hold the solutions common to them
+there.
 
 Domains don't filter solutions (manual 5.4); solutions are found over the complexes,
 except that an equation in the `ABS` of a real variable is solved over the reals.
@@ -71,6 +77,7 @@ from rederive.engine.to_sympy import (
     arcs_off_the_line,
     arctangent,
 )
+from rederive.syntax.names import INTEGER_PREFIX, is_arbitrary_integer
 
 __all__ = [
     "Outcome",
@@ -80,9 +87,12 @@ __all__ = [
     "between",
     "confined",
     "equations_of",
+    "family_written",
     "listed_in_order",
     "merged_ranges",
+    "merged_values",
     "numeric_roots",
+    "one_answer",
     "oriented",
     "outcome",
     "parameter_conditions",
@@ -117,11 +127,13 @@ _REACH_CAP = 1 << 16
 
 
 class _Constants:
-    """The `@n` counter, handed out in order and never reused."""
+    """The `@k` counter, handed out in order and never reused. In `minting`, it also
+    keeps the command's counter of arbitrary integers `@nk` (see `_Answer`)."""
 
-    def __init__(self, first: int = 1) -> None:
+    def __init__(self, first: int = 1, integer: int = 1) -> None:
         self.next = max(1, first)
         self.minted: list[sp.Symbol] = []
+        self.next_integer = max(1, integer)
 
     def fresh(self) -> sp.Symbol:
         constant = sp.Symbol(f"@{self.next}")
@@ -130,13 +142,13 @@ class _Constants:
         return constant
 
 
-#: The `@n` counter of the command being computed, or None outside `minting`.
+#: The `@k` counter of the command being computed, or None outside `minting`.
 _MINTING: ContextVar[_Constants | None] = ContextVar("minting", default=None)
 
 
 @contextmanager
 def minting(context: Context) -> Iterator[None]:
-    """Run a command whose solves share one `@n` counter, starting at the context's.
+    """Run a command whose solves share one `@k` counter, starting at the context's.
 
     Every solve during the command starts past the values the earlier ones handed out,
     so `VECTOR(SOLVE(w = w, w), i, 1, 3)` gives `@1`, `@2` and `@3` rather than one
@@ -146,15 +158,89 @@ def minting(context: Context) -> Iterator[None]:
     if _MINTING.get() is not None:
         yield
         return
-    token = _MINTING.set(_Constants(context.arbitrary_index))
+    token = _MINTING.set(_Constants(context.arbitrary_index, context.integer_index))
     try:
         yield
     finally:
         _MINTING.reset(token)
 
 
+@dataclass
+class _Answer:
+    """The arbitrary integers of one answer: the next free number, and the integer each
+    variable's families of solutions are written with.
+
+    The alternatives of one answer share their variable's integer, as the TI-Nspire's
+    do: `SIN(x) = a` is `x = ASIN(a) + 2*pi*@n1 OR x = pi - ASIN(a) + 2*pi*@n1`.
+    Variables that vary independently, as two angles of a system, have one each.
+    """
+
+    next: int
+    integers: dict[str, sp.Symbol] = field(default_factory=dict)
+
+
+#: The answer being solved, or None outside `one_answer`.
+_ANSWER: ContextVar[_Answer | None] = ContextVar("answer", default=None)
+
+
+@contextmanager
+def one_answer(context: Context, expression: sp.Basic | None = None) -> Iterator[None]:
+    """Solve what makes up one answer, sharing each variable's arbitrary integer, as
+    `SOLVE` does the conjunctions of a disjunction. The integers start past the
+    command's counter, the context's, and every `@nk` in `expression`, and are taken
+    from the command's counter, so that the next answer starts past them. An answer
+    solved inside another is part of it."""
+    if _ANSWER.get() is not None:
+        yield
+        return
+    minted = _MINTING.get()
+    start = max(context.integer_index, 1 if minted is None else minted.next_integer)
+    if expression is not None:
+        start = max(start, _past_integers(expression))
+    answer = _Answer(start)
+    token = _ANSWER.set(answer)
+    try:
+        yield
+    finally:
+        _ANSWER.reset(token)
+        if minted is not None:
+            minted.next_integer = max(minted.next_integer, answer.next)
+
+
+def _past_integers(expression: sp.Basic) -> int:
+    """The number after the largest of the arbitrary integers in `expression`, or 1."""
+    numbers = [
+        int(symbol.name[len(INTEGER_PREFIX) :])
+        for symbol in expression.free_symbols
+        if is_arbitrary_integer(getattr(symbol, "name", ""))
+    ]
+    return max(numbers, default=0) + 1
+
+
+def _integer_of(variable: sp.Symbol) -> sp.Symbol:
+    """The arbitrary integer `@nk` that the families of solutions for `variable` in the
+    answer being solved are written with, taken from its counter the first time."""
+    answer = _ANSWER.get()
+    if answer is None:
+        answer = _Answer(1)
+    integer = answer.integers.get(variable.name)
+    if integer is None:
+        integer = sp.Symbol(f"{INTEGER_PREFIX}{answer.next}", integer=True)
+        answer.next += 1
+        answer.integers[variable.name] = integer
+    return integer
+
+
+def _is_integer_index(symbol: sp.Basic) -> bool:
+    """Whether `symbol` is an arbitrary integer `@nk`, or the integer a family stands
+    in for while it is found (see `_FAMILY_INDEX`)."""
+    return symbol == _FAMILY_INDEX or (
+        isinstance(symbol, sp.Symbol) and is_arbitrary_integer(symbol.name)
+    )
+
+
 def arbitrary(context: Context) -> sp.Symbol:
-    """A new arbitrary constant `@n` from the command's counter."""
+    """A new arbitrary constant `@k` from the command's counter."""
     minted = _MINTING.get()
     constants = _Constants(
         context.arbitrary_index
@@ -172,7 +258,8 @@ class Within:
     """The real interval `[low, high]` that solutions are wanted in, while a solve
     confined to it runs, the entries left unsolved because they have more solutions in
     it than are listed (`_MOST_LISTED`), and whether the solve met a family of
-    solutions or a periodic inequality, which a solve without bounds samples."""
+    solutions or a periodic inequality, which a solve without bounds writes whole or
+    leaves as it is."""
 
     bounds: tuple[sp.Basic, sp.Basic]
     unlisted: list[sp.Basic] = field(default_factory=list)
@@ -193,7 +280,7 @@ def within(bounds: tuple[sp.Basic, sp.Basic]) -> Iterator[Within]:
     """Solve with the real solutions wanted in `bounds` only, for `SOLVE(u, x, a, b)`.
 
     A periodic equation then gives every member of each family of solutions in the
-    bounds, rather than the one near the origin that would stand for the whole family:
+    bounds, rather than the whole family written with an arbitrary integer:
     `SIN(x) = 0` between 0 and 10 is `0`, `pi`, `2*pi` and `3*pi`. A periodic
     inequality gives its ranges in every period the bounds meet, and relations in the
     variable that must all hold give the solutions in the bounds common to them (see
@@ -240,8 +327,8 @@ def solutions(
 @dataclass(frozen=True)
 class Outcome:
     """What solving found: the entries `solutions` returns, and the arbitrary constants
-    minted for them. An entry `x = @n` with `@n` minted says that every value of `x`
-    is a solution; `@n` in a system's solution is a free value."""
+    minted for them. An entry `x = @k` with `@k` minted says that every value of `x`
+    is a solution; `@k` in a system's solution is a free value."""
 
     entries: tuple[sp.Basic, ...]
     minted: frozenset[sp.Symbol]
@@ -260,7 +347,9 @@ def outcome(
     commit: bool = True,
 ) -> Outcome:
     """`solutions` with the constants it minted. With `commit` off, the constants are not
-    taken from the command's counter, for a caller that shows none of them."""
+    taken from the command's counter, for a caller that shows none of them. The
+    arbitrary integers of families of solutions, which every caller shows, always
+    are (see `one_answer`)."""
     if isinstance(expression, (Assign, FunDef)):
         expression = expression.args[-1]
     context = context or Context()
@@ -276,15 +365,16 @@ def outcome(
         divided = {name for divisor in divisors for name in _named_in(divisor)}
         variables = main_order(divided, context.order)[:1]
     try:
-        found = _solutions(
-            expression,
-            context,
-            tuple(variables),
-            bounds,
-            tuple(divisors),
-            constants,
-            real,
-        )
+        with one_answer(context, expression):
+            found = _solutions(
+                expression,
+                context,
+                tuple(variables),
+                bounds,
+                tuple(divisors),
+                constants,
+                real,
+            )
         if any(_unnamed(answer) for answer in found):
             return Outcome(_unsolvable(expression, context), frozenset())
         if minted is not None and commit:
@@ -497,7 +587,7 @@ def _disjunction(
     if len(sides) == 1 and all(isinstance(entry, sp.Equality) for entry in entries):
         (variable,) = sides
         if isinstance(variable, sp.Symbol):
-            values = _ordered(entry.rhs for entry in entries)
+            values = _ordered(merged_values([entry.rhs for entry in entries]))
             return tuple(_equated(variable, value, context) for value in values)
     if len(variables) == 1:
         (variable,) = _chosen(expression, context, variables, 1)
@@ -514,6 +604,56 @@ def _disjunction(
             rest[places[0] : places[0]] = merged
             return tuple(rest)
     return tuple(entries)
+
+
+def merged_values(values: Sequence[sp.Basic]) -> list[sp.Basic]:
+    """The solutions of one variable found apart, as the disjuncts of a disjunction,
+    with their families merged where they make up families of a shorter step, and the
+    single solutions that are members of a family left in it (see `_merged_families`):
+    `SIN(x) = 0 OR COS(x) = 0` is `x = pi*@n1/2`. Only families written with one
+    arbitrary integer and without a condition are merged; the rest stay as they are,
+    in no particular order."""
+    families: dict[sp.Symbol, list[_Family]] = {}
+    others: list[sp.Basic] = []
+    for value in values:
+        family = _written_family(value)
+        if family is None:
+            others.append(value)
+        else:
+            integer, found = family
+            families.setdefault(integer, []).append(found)
+    if not families:
+        return list(values)
+    merged = []
+    for integer, found in families.items():
+        kept, others = _merged_families(found, others)
+        merged.extend(sp.expand(family.member(integer), log=False) for family in kept)
+    return [*others, *merged]
+
+
+def _written_family(value: sp.Basic) -> tuple[sp.Symbol, _Family] | None:
+    """The arbitrary integer and the family of a solution written as `offset +
+    step*@n1`, or None for any other value."""
+    if isinstance(value, sp.Piecewise) or not isinstance(value, sp.Expr):
+        return None
+    integers = [
+        symbol
+        for symbol in value.free_symbols
+        if isinstance(symbol, sp.Symbol) and is_arbitrary_integer(symbol.name)
+    ]
+    if len(integers) != 1:
+        return None
+    (integer,) = integers
+    try:
+        polynomial = sp.Poly(value, integer)
+    except Exception:
+        return None
+    if polynomial.degree() != 1:
+        return None
+    step, offset = polynomial.all_coeffs()
+    if step.is_zero is not False:
+        return None
+    return integer, _Family(offset, step)
 
 
 def merged_ranges(
@@ -1324,6 +1464,12 @@ def _equation(
                 return False
             return polynomial or not checked or not _fails(residual, variable, value)
 
+        if not polynomial:
+            families = _families_written(
+                found, residual, variable, context, constants, divisors, real, admissible
+            )
+            if families is not None:
+                return families
         if not polynomial and not isinstance(found, sp.FiniteSet) and residual.has(
             *_ARC_RANGES
         ):
@@ -1358,14 +1504,15 @@ def _equation(
             found = sp.FiniteSet(
                 *_points_merged([value for value in guarded if value is not None])
             )
+        # Families not written whole are sampled near the origin, as Derive lists the
+        # solutions of every periodic equation.
         sample = None
         if _WITHIN.get() is None and found.has(sp.ImageSet):
             sample = _sample(residual, variable)
         elif _WITHIN.get() is None and _one_period(found, residual, variable):
             # Sympy lists one period's solutions where the coefficient of the variable
             # is a parameter: `SIN(k*x) = 1/2` gives `pi/(6*k)` and `5*pi/(6*k)`.
-            # They are members of the families the sample stands for, as Derive 6.10
-            # lists them: `-7*pi/(6*k)`, `5*pi/(6*k)` and `pi/(6*k)`.
+            # They are members of the families the sample stands for.
             found = sp.FiniteSet(*_sample(residual, variable))
         entries = _entries(found, variable, context, constants, admissible, sample)
         if entries is not None and not any(_unnamed(entry) for entry in entries):
@@ -3260,10 +3407,11 @@ def _members(
 ) -> list[sp.Basic] | None:
     """The members of a solution set as a finite list, or None.
 
-    Solution families (images of the integers) have no notation. `sample`, where given,
-    holds members that stand for all of them (see `_sample`); otherwise each family
-    contributes one representative near the origin, or `within` bounds its members in
-    them.
+    Solution families (images of the integers) are listed as members here, where
+    `_families_written` can't write them whole, and `within` bounds. `sample`, where
+    given, holds members that stand for all of them (see `_sample`); otherwise each
+    family contributes one representative near the origin, or `within` bounds its
+    members in them.
     """
     if found is sp.S.EmptySet:
         return []
@@ -3313,22 +3461,17 @@ def _remaining(
     For `SOLVE(1 - 2*m/r = 0, r)` sympy answers `Complement({2*m}, {0})`. Undecidable
     isn't excluded, so the answer is the original's `r = 2*m`.
 
-    A family minus another, as where the equation's divisor vanishes at `2*n*pi`, is
-    represented by the member nearest the origin, unless that member is excluded:
-    a family minus some of its members has no notation.
+    Where `_families_written` can't write the families whole, a family minus another,
+    as where the equation's divisor vanishes at `2*n*pi`, is represented by the member
+    nearest the origin, unless that member is excluded.
 
     `within` bounds, a family minus numbers is its members in them that are proved not
     to be one of the numbers: `SIN(x)/x = 0` between -4 and 4 is `-pi` and `pi`.
 
     Families with a `sample` standing for them (see `_sample`) are the sample's members
     not provably excluded: minus families, as where a divisor vanishes, those not
-    provably in them, so that `1/COS(x) = 2` is `pi/3`, `-pi/3` and `5*pi/3`; minus
-    numbers, those proved not to be one of them, where that is decided for each, so
-    that `SIN(x)/x = 0` is `-pi` and `pi`.
-
-    Derive 6.10 gives `x = ±inf OR x = -pi OR x = pi` for `SOLVE(SIN(x)/x = 0, x)`.
-    Rederive leaves out `x = ±inf`: `inf` is not a value `x` can take, as for
-    `SOLVE(1/x = 0, x)` (see `unsatisfiable`).
+    provably in them; minus numbers, those proved not to be one of them, where that is
+    decided for each.
     """
     if sample is not None and _WITHIN.get() is None and inside.has(sp.ImageSet):
         members = _members(inside, sample)
@@ -3399,21 +3542,10 @@ _NEARBY = (0, -1, 1, -2, 2)
 
 
 def _representative(family: sp.ImageSet) -> sp.Basic | None:
-    """The member of one solution family nearest the origin, for a family `_sample`
-    gives no members of: for the family `2*n*pi + 3*pi/2` it is `-pi/2`. A family that
-    can't be compared numerically is sampled at zero.
-
-    Sympy gives the solutions of `SIN(2*x) = COS(3*x)` as six families with the
-    equation's period `2*pi`, so its answer lists the six solutions of one period:
-    `x = 9*pi/10 OR x = -7*pi/10 OR x = -pi/2 OR x = pi/2 OR x = -3*pi/10 OR x =
-    pi/10`. Derive 6.10 gives `x = -3*pi/10 OR x = pi/10 OR x = -5*pi/2 OR x = 3*pi/2
-    OR x = -pi/2 OR x = pi/2`: three members of each of the families `pi/10 +
-    2*n*pi/5` and `-pi/2 + 2*n*pi`, as `_sample` lists for the equations it knows.
-    Rederive keeps the six: Derive's leave out `9*pi/10` and `-7*pi/10`, two of the
-    five values of the first family in a period, so its answer doesn't give every
-    solution up to a multiple of the period, as its three members of `SIN(x) = 1/2` or
-    `TAN(x) = 1` do.
-    """
+    """The member of one solution family nearest the origin, for a family that isn't
+    written whole (see `_families_written`) and that `_sample` gives no members of: for
+    the family `2*n*pi + 3*pi/2` it is `-pi/2`. A family that can't be compared
+    numerically is sampled at zero."""
     members = []
     for index in _NEARBY:
         try:
@@ -3425,6 +3557,837 @@ def _representative(family: sp.ImageSet) -> sp.Basic | None:
     return min(members, key=_distance)
 
 
+# -- families of solutions ----------------------------------------------------------
+
+
+#: The integer a family of solutions is found with, `offset + step*n`, until the answer
+#: writes it with its arbitrary integer (see `_integer_of`).
+_FAMILY_INDEX = sp.Dummy("n", integer=True)
+
+
+@dataclass(frozen=True)
+class _Family:
+    """The solutions `offset + step*n` of a periodic equation, one for each integer `n`.
+    The step is not zero."""
+
+    offset: sp.Basic
+    step: sp.Basic
+
+    def member(self, index: sp.Basic = _FAMILY_INDEX) -> sp.Basic:
+        return self.offset + self.step * index
+
+
+def _families_written(
+    found: sp.Set,
+    residual: sp.Basic,
+    variable: sp.Symbol,
+    context: Context,
+    constants: _Constants,
+    divisors: tuple[sp.Basic, ...],
+    real: bool,
+    admissible: Callable[[sp.Basic], bool],
+) -> tuple[sp.Basic, ...] | None:
+    """The solutions of a periodic equation `residual = 0` without bounds, as its whole
+    families, each `x = offset + step*@n1` with the answer's arbitrary integer; None
+    where they can't be stated exactly, for the caller to list members of them.
+
+    Derive 6.1 lists a sample of the members near the origin instead, as its help says:
+    "Since Derive has no way to represent an infinite number of disjuncts, the solve
+    commands and functions return a representative sample of several solutions near
+    the origin." Its author added an arbitrary integer for this to the version after
+    6.10, which wasn't released (Derive Newsletter #59, 2005, pp. 40-41: `SIN(x) = 0`,
+    which "used to give x = -pi OR x = pi OR x = 0", "will now give x = pi*#Z"). The
+    TI-Nspire writes the integer as a bold n1, as the work area draws `@n1`.
+
+    The families of an equation in SIN, COS, TAN or the exponential of a linear
+    argument are known exactly (see `_kernel_families`), whatever sympy finds, which
+    for `x*TAN(x) = 0` is 0 alone: each member solves the numerator by an identity.
+    Those of any other equation are sympy's, less any proved to fail at every member
+    (`_fails_along`), as a single candidate sympy offers is kept unless proved to
+    fail. Either way a family is checked for the members the equation is undefined at
+    (see `_undefined_along`), by the standard a single solution is: it is dropped
+    where a denominator is proved zero at every member, and kept where one vanishes
+    only for some values of the parameters; members proved to be the ones it is
+    undefined at are left out by a condition. A family that meets a value sympy's
+    solution set leaves out in only some members, or that this can't be decided for,
+    is no family the notation writes, and neither is one under `real` whose step is
+    imaginary and whose one possibly real member isn't known (see `_real_members`).
+    Families that together make one with a shorter step are merged into it
+    (`_merged_families`), as `2*n*pi` and `pi + 2*n*pi` into `n*pi`, and a solution
+    that is a member of a family is left in it.
+
+    Derive 6.10 gives `x = ±inf OR x = -pi OR x = pi` for `SOLVE(SIN(x)/x = 0, x)`.
+    Rederive gives `x = IF(@n1 /= 0, pi*@n1)`, without `x = ±inf`: `inf` is not a value
+    `x` can take, as for `SOLVE(1/x = 0, x)` (see `unsatisfiable`).
+    """
+    if _WITHIN.get() is not None or not _elementary_in(residual, variable):
+        return None
+    kernel = _kernel_families(residual, variable)
+    if kernel is None and not found.has(sp.ImageSet):
+        return None
+    singular = _singular_parts(residual, variable)
+    if singular is None:
+        return None
+    points: list[sp.Basic] = []
+    if kernel is not None:
+        families, others = kernel
+        for factor in others:
+            solved = _equation(
+                factor, variable, context, None, divisors, constants, real
+            )
+            for entry in solved:
+                if not (
+                    isinstance(entry, sp.Equality)
+                    and entry.lhs == variable
+                    and not entry.rhs.has(variable, sp.Piecewise, *constants.minted)
+                ):
+                    return None
+                points.append(entry.rhs)
+    else:
+        parts = _set_families(found)
+        if parts is None:
+            return None
+        families, points = parts
+        rewritten = _in_sines(residual)
+        families = [
+            family
+            for family in families
+            if not _fails_along(rewritten, variable, family)
+        ]
+        guarded = [
+            _guarded(
+                residual, variable, value, principal=context.branch is Branch.PRINCIPAL
+            )
+            for value in points
+        ]
+        if any(value is not None and value is not point for value, point in zip(
+            guarded, points, strict=True
+        )):
+            # A solution under a condition is no plain member of the answer.
+            return None
+        points = [value for value in points if value is not None and admissible(value)]
+    kept: list[_Family] = []
+    excluded: list[sp.Basic] = []
+    for family in families:
+        undefined = _undefined_along(family, variable, singular, divisors)
+        if undefined is None:
+            return None
+        if undefined is True:
+            continue
+        excluded.extend(undefined)
+        if real:
+            parts = _real_members(family)
+            if parts is None:
+                return None
+            for part in parts:
+                if isinstance(part, _Family):
+                    kept.append(part)
+                else:
+                    points.append(part)
+            continue
+        kept.append(family)
+    points = [
+        value
+        for value in dict.fromkeys(points)
+        if not any(_vanishes_at(part, variable, value) is True for part in singular)
+        and not (real and _imaginary(value))
+        and value not in excluded
+    ]
+    kept, points = _merged_families(kept, points)
+    if not kept:
+        # No family is left: the solutions are the points, as for any equation.
+        return _answers(variable, points, context) if points else ()
+    integer = _integer_of(variable)
+    values = []
+    for family in kept:
+        member = family.member(integer)
+        conditions = []
+        for value in excluded:
+            index = _rational_ratio(value - family.offset, family.step)
+            if index is not None:
+                if index.denominator == 1:
+                    conditions.append(sp.Ne(integer, int(index)))
+            elif value.free_symbols - family.member().free_symbols:
+                # A member for some values of the parameters only.
+                if _place_in(value, family) is not False:
+                    conditions.append(_relation(sp.Ne, member, value))
+            elif _place_in(value, family) is not False:
+                return None
+        if conditions:
+            # A family less some of its members, where the equation is undefined:
+            # `SIN(x)/x = 0` is `IF(@n1 /= 0, pi*@n1)`, as a solution that holds under
+            # a condition is written.
+            member = sp.Piecewise((member, sp.And(*conditions)))
+        values.append(member)
+    return _answers(variable, [*points, *values], context)
+
+
+#: The functions of the variable whose equations `_families_written` writes families
+#: of: those whose only singularities are where a denominator or the argument of a
+#: logarithm vanishes, which `_singular_parts` finds.
+_FAMILY_FUNCTIONS = (
+    sp.sin,
+    sp.cos,
+    sp.tan,
+    sp.cot,
+    sp.sec,
+    sp.csc,
+    sp.exp,
+    sp.log,
+    sp.sinh,
+    sp.cosh,
+)
+
+
+def _elementary_in(residual: sp.Basic, variable: sp.Symbol) -> bool:
+    """Whether every function of `variable` in `residual` is one of
+    `_FAMILY_FUNCTIONS`, and every power of it has a rational exponent."""
+    for call in residual.atoms(sp.Function):
+        if call.has(variable) and not isinstance(call, _FAMILY_FUNCTIONS):
+            return False
+    for power in residual.atoms(sp.Pow):
+        if power.base.has(variable) and not power.exp.is_Rational:
+            return False
+    return True
+
+
+def _in_sines(expression: sp.Basic) -> sp.Basic:
+    """`expression` with TAN, COT, SEC and CSC written in SIN and COS, which shows
+    their poles as the zeros of denominators."""
+    return expression.replace(
+        lambda part: isinstance(part, (sp.tan, sp.cot, sp.sec, sp.csc)),
+        lambda part: _IN_COSINE_AND_SINE[type(part)](
+            sp.cos(*part.args), sp.sin(*part.args)
+        ),
+    )
+
+
+# SymPy issue, still in 1.15.0rc3: with `n` an integer symbol, `tan(pi/2 + pi*n)` and
+# `tan(pi/2 + 2*pi*n)` evaluate to 0, where TAN has a pole at every member, so the
+# substitution `_along` does would take a family on the poles for zeros of TAN. The
+# poles of TAN, COT, SEC and CSC are read off their arguments here instead, as zeros
+# of COS and SIN, which evaluate correctly, and `_fails_along` substitutes into the
+# equation written in SIN and COS.
+def _singular_parts(residual: sp.Basic, variable: sp.Symbol) -> list[sp.Basic] | None:
+    """What makes `residual`, an equation in `_FAMILY_FUNCTIONS` of `variable`,
+    undefined where it vanishes: each base in the variable of a power with a negative
+    exponent, the COS of the argument of a TAN or SEC and the SIN of that of a COT or
+    CSC, and each argument of a logarithm; None if a power's sign can't be told.
+
+    They are read off the equation as it is, since `TAN(x)*COS(x)` written in SIN and
+    COS would cancel to `SIN(x)`, which is defined where `TAN(x)` isn't."""
+    parts: list[sp.Basic] = []
+
+    def add(part: sp.Basic) -> None:
+        if part not in parts:
+            parts.append(part)
+
+    for power in residual.atoms(sp.Pow):
+        if not power.base.has(variable):
+            continue
+        negative = power.exp.is_negative
+        if negative is None:
+            return None
+        if negative:
+            add(power.base)
+    for call in residual.atoms(sp.tan, sp.sec, sp.cot, sp.csc, sp.log):
+        if not call.has(variable):
+            continue
+        (argument,) = call.args
+        if isinstance(call, (sp.tan, sp.sec)):
+            add(sp.cos(argument))
+        elif isinstance(call, (sp.cot, sp.csc)):
+            add(sp.sin(argument))
+        else:
+            add(argument)
+    return parts
+
+
+def _kernel_families(
+    residual: sp.Basic, variable: sp.Symbol
+) -> tuple[list[_Family], list[sp.Basic]] | None:
+    """The families of the solutions of `residual = 0`, where every factor of its
+    numerator in a periodic function of `variable` is an equation `F(u) = c` that
+    `_factor_families` solves, and the factors that are in none; None otherwise.
+
+    The equations are those `_sample` gives members of, reduced to equations `F(u) =
+    c` the same way. A factor in no periodic function is solved as an equation of its
+    own, and the equation is defined at its solutions only where it is checked to be.
+
+    Derive 6.10 gives `t = pi*SIGN(a)/2 - ASIN((x - a)/(2*ABS(a))) + 4*pi/3 OR t =
+    pi*SIGN(a)/2 - ASIN((x - a)/(2*ABS(a))) - 2*pi/3 OR t = pi*SIGN(a)/2 + ASIN((x -
+    a)/(2*ABS(a))) + pi/3` for `SOLVE(x = a - a*COS(t) - SQRT(3)*a*SIN(t), t)`.
+    Simplify writes the equation in `SIN(t + pi/6)`, and Rederive gives the families
+    of that equation, `t = -ASIN(1/2 - x/(2*a)) + 2*pi*@n1 + 5*pi/6 OR t = ASIN(1/2
+    - x/(2*a)) + 2*pi*@n1 - pi/6`. Derive's members are members of these for `a < 0`;
+    for `a > 0` two of Derive's are of one family, `2*pi` apart, so which members it
+    lists depends on the sign of `a`. Rederive's form is simpler, and its families are
+    those of a SIN equation for either sign.
+    """
+    residual = residual.replace(
+        lambda part: isinstance(part, (sp.sec, sp.csc, sp.cot)),
+        lambda part: _IN_COSINE_AND_SINE[type(part)](
+            sp.cos(*part.args), sp.sin(*part.args)
+        ),
+    )
+    whole = None if residual.is_Mul else _factor_families(residual, variable)
+    if whole is not None:
+        # The equation as written where it is one in a single function: `x + #e^(-y)` is
+        # solved through `#e^(-y) = -x`, not its numerator's `#e^y = -1/x`.
+        return whole, []
+    try:
+        numerator = sp.fraction(sp.together(residual))[0]
+        factors = [factor for factor, _ in sp.factor_list(numerator)[1]]
+    except Exception:
+        return None
+    families: list[_Family] = []
+    others: list[sp.Basic] = []
+    for factor in factors:
+        if not factor.has(variable):
+            continue
+        if not _in_periodic_function(factor, variable):
+            others.append(factor)
+            continue
+        found = _factor_families(factor, variable)
+        if found is None:
+            return None
+        families.extend(found)
+    if not families:
+        return None
+    return families, others
+
+
+def _factor_families(factor: sp.Basic, variable: sp.Symbol) -> list[_Family] | None:
+    """The families of the solutions of `factor = 0`, where it is an equation that
+    `_factor_members` reduces to equations `F(u) = c` with `u` linear in `variable`,
+    or None.
+
+    The solutions in `u` are those `_principal_families` gives; with `u = a*x + b`, a
+    family `p + s*n` of them is `(p - b)/a + s/a*n` in `x`. The coefficient `a` may be
+    a parameter, as in `SIN(k*x) = 1/2`.
+    """
+    kernels = _kernels(factor, variable)
+    if kernels is None:
+        return None
+    families: list[_Family] = []
+    for function, argument, value in kernels:
+        slope = sp.diff(argument, variable)
+        offset = sp.expand(argument - slope * variable)
+        if slope.has(variable) or offset.has(variable) or slope.is_zero is True:
+            return None
+        for principal, period in _principal_families(function, value):
+            families.append(
+                _Family(
+                    sp.expand_mul((principal - offset) / slope),
+                    sp.expand_mul(period / slope),
+                )
+            )
+    return families
+
+
+def _kernels(
+    factor: sp.Basic, variable: sp.Symbol
+) -> list[tuple[type, sp.Basic, sp.Basic]] | None:
+    """The equations `F(u) = c` that `factor = 0` holds exactly where one of does, each
+    as `(F, u, c)`, or None where it isn't of a form `_factor_members` knows: a
+    polynomial in one call `F(u)` of SIN, COS, TAN or the exponential, each of its
+    roots an equation, or `a*SIN(u) + b*COS(u) + c` as `_sine_and_cosine` says. A
+    power `b^u` of a positive number or a parameter is `#e^(u*LN(b))`."""
+    rewritten = factor.replace(
+        lambda part: (
+            part.is_Pow
+            and part.exp.has(variable)
+            and not part.base.has(variable)
+            and (part.base.is_positive is True or not part.base.is_number)
+        ),
+        lambda part: sp.exp(part.exp * sp.log(part.base)),
+    )
+    calls = {
+        call
+        for call in rewritten.atoms(TrigonometricFunction, sp.exp)
+        if call.has(variable)
+    }
+    if any(not isinstance(call, _SAMPLED_FUNCTIONS) for call in calls) or any(
+        power.exp.has(variable) for power in rewritten.atoms(sp.Pow)
+    ):
+        return None
+    if len(calls) == 1:
+        (call,) = calls
+        unknown = sp.Dummy("u")
+        written = rewritten.xreplace({call: unknown})
+        if written.has(variable):
+            return None
+        polynomial = _polynomial(written, unknown)
+        if polynomial is None or polynomial.degree() < 1:
+            return None
+        roots = _values(written, unknown)
+        if not isinstance(roots, sp.FiniteSet):
+            return None
+        return [(type(call), call.args[0], root) for root in roots.args]
+    kernel = _sine_and_cosine(rewritten, calls, variable)
+    return None if kernel is None else [kernel]
+
+
+def _principal_families(
+    function: type, value: sp.Basic
+) -> list[tuple[sp.Basic, sp.Basic]]:
+    """The families of the solutions of `function(u) = value`, each as its principal
+    member and its step, by the identities that hold for every complex `value`:
+
+    - SIN: `ASIN(c) + 2*n*pi` and `pi - ASIN(c) + 2*n*pi`;
+    - COS: `ACOS(c) + 2*n*pi` and `-ACOS(c) + 2*n*pi`;
+    - TAN: `ATAN(c) + n*pi`, none where `c` is `#i` or `-#i`, at which it has no value;
+    - the exponential: `LN(c) + 2*n*pi*#i`, none where `c` is 0.
+
+    Where `value` is the function of some `w` itself, `w` takes the place of the
+    inverse: `SIN(x) = SIN(y)` is `x = y + 2*n*pi` or `x = pi - y + 2*n*pi`, which the
+    identities give for every `y`, where `ASIN(SIN(y))` is `y` only between `-pi/2`
+    and `pi/2`. The principal value is the one Derive writes (see `_sampled_members`).
+    """
+    turn = 2 * sp.pi
+    if isinstance(value, function) and function is not sp.exp:
+        (principal,) = value.args
+    elif function is sp.exp and isinstance(value, sp.exp):
+        principal = value.args[0]
+    elif function is sp.sin:
+        principal = arcs_off_the_line(sp.asin(value))
+    elif function is sp.cos:
+        principal = arcs_off_the_line(sp.acos(value))
+    elif function is sp.tan:
+        principal = arctangent(value)
+        if principal.has(sp.oo, sp.zoo, sp.nan):
+            return []
+    else:
+        if value.is_zero:
+            return []
+        principal = sp.log(value)
+    if function is sp.sin:
+        return [(principal, turn), (sp.pi - principal, turn)]
+    if function is sp.cos:
+        return [(principal, turn), (-principal, turn)]
+    if function is sp.tan:
+        return [(principal, sp.pi)]
+    return [(principal, turn * sp.I)]
+
+
+def _set_families(found: sp.Set) -> tuple[list[_Family], list[sp.Basic]] | None:
+    """The families and the single solutions of a solution set sympy gives, or None
+    where it is anything but a union of them, each perhaps less some values that are
+    proved to be in none of its families or in all of a family's members."""
+    if found is sp.S.EmptySet:
+        return [], []
+    if isinstance(found, sp.FiniteSet):
+        return [], list(found.args)
+    if isinstance(found, sp.ImageSet):
+        family = _from_image(found)
+        return None if family is None else ([family], [])
+    if isinstance(found, sp.Union):
+        families: list[_Family] = []
+        points: list[sp.Basic] = []
+        for piece in found.args:
+            parts = _set_families(piece)
+            if parts is None:
+                return None
+            families.extend(parts[0])
+            points.extend(parts[1])
+        return families, points
+    if isinstance(found, sp.Complement):
+        inside, excluded = found.args
+        parts = _set_families(inside)
+        if parts is None:
+            return None
+        families = []
+        for family in parts[0]:
+            outside = _outside_of(excluded, family)
+            if outside is None:
+                return None
+            if outside:
+                families.append(family)
+        points = []
+        for value in parts[1]:
+            if _provably_holds(excluded, value):
+                continue
+            if isinstance(excluded, sp.FiniteSet):
+                kept = _not_excluded([value], excluded)
+                if kept is None:
+                    return None
+                points.extend(kept)
+            else:
+                points.append(value)
+        return families, points
+    return None
+
+
+def _from_image(image: sp.ImageSet) -> _Family | None:
+    """The family a sympy image of the integers is, where it is linear in the integer,
+    with the offset simplified as a solution is written."""
+    if image.base_sets != (sp.S.Integers,):
+        return None
+    (index,) = image.lamda.variables
+    member = image.lamda.expr
+    try:
+        step = sp.expand(member.diff(index), log=False)
+        offset = sp.expand(member.xreplace({index: sp.S.Zero}), log=False)
+    except Exception:
+        return None
+    if step.has(index) or step.is_zero is not False:
+        return None
+    # As a solution is written (see `_equated`): sympy gives `pi/10` as the arctangent
+    # of a nest of radicals, which no ratio to the step shows rational.
+    if offset.has(sp.atan):
+        offset = sp.expand(offset.replace(sp.atan, arctangent), log=False)
+    return _Family(offset, step)
+
+
+def _outside_of(excluded: sp.Set, family: _Family) -> bool | None:
+    """True where no member of `family` is in `excluded`, False where every member
+    is, None where that isn't decided or only some members are."""
+    pieces = excluded.args if isinstance(excluded, sp.Union) else (excluded,)
+    images = []
+    for piece in pieces:
+        if isinstance(piece, sp.FiniteSet):
+            for value in piece.args:
+                place = _place_in(value, family)
+                if place is not False:
+                    return None
+        elif isinstance(piece, sp.ImageSet):
+            image = _from_image(piece)
+            if image is None:
+                return None
+            images.append(image)
+        elif piece is not sp.S.EmptySet:
+            return None
+    if not images:
+        return True
+    lattice = _lattice([family, *images])
+    if lattice is None:
+        return None
+    _, _, _, residues = lattice
+    own, others = residues[0], set().union(*residues[1:])
+    if not own & others:
+        return True
+    if own <= others:
+        return False
+    return None
+
+
+def _place_in(value: sp.Basic, family: _Family) -> bool | None:
+    """Whether `value` is proved a member of `family` (True) or proved not one
+    (False), or None."""
+    try:
+        index = sp.simplify((value - family.offset) / family.step)
+    except Exception:
+        return None
+    return _is_integer(index) if index.is_number else index.is_integer
+
+
+def _fails_along(residual: sp.Basic, variable: sp.Symbol, family: _Family) -> bool:
+    """Whether `residual` is proved nonzero at every member of `family`."""
+    value = _along(residual, variable, family)
+    if value is None:
+        return False
+    try:
+        return sp.simplify(value).is_zero is False
+    except Exception:
+        return False
+
+
+def _along(
+    expression: sp.Basic, variable: sp.Basic, family: _Family
+) -> sp.Basic | None:
+    """`expression` at the members of `family`, with the arguments of its periodic
+    functions multiplied out, so that the multiples of their periods come off: `SIN(x)`
+    at `pi/6 + 2*n*pi` is `1/2`."""
+    try:
+        value = expression.xreplace({variable: family.member()})
+        return value.replace(
+            lambda part: isinstance(part, (TrigonometricFunction, sp.exp))
+            and part.has(_FAMILY_INDEX),
+            lambda part: part.func(*(sp.expand(argument) for argument in part.args)),
+        )
+    except Exception:
+        return None
+
+
+def _undefined_along(
+    family: _Family,
+    variable: sp.Symbol,
+    singular: list[sp.Basic],
+    divisors: tuple[sp.Basic, ...],
+) -> list[sp.Basic] | bool | None:
+    """The members of `family` at which the equation is undefined, where one of the
+    `singular` parts or of the `divisors` vanishes: a list of them, True where it is
+    undefined at every member, None where that isn't decided. A member may be one for
+    some values of the parameters only, as `a` is of `n*pi` (see `_zeros_along`)."""
+    parts = list(singular)
+    for divisor in divisors:
+        named = {
+            symbol: variable
+            for symbol in divisor.free_symbols
+            if getattr(symbol, "name", None) == variable.name
+        }
+        if named:
+            parts.append(divisor.xreplace(named))
+    excluded: list[sp.Basic] = []
+    for part in parts:
+        zeros = _zeros_along(part, variable, family)
+        if zeros is None or zeros is True:
+            return zeros
+        for index in zeros:
+            member = sp.expand(family.member(index), log=False)
+            if member not in excluded:
+                excluded.append(member)
+    return excluded
+
+
+def _zeros_along(
+    part: sp.Basic, variable: sp.Symbol, family: _Family
+) -> list[sp.Basic] | bool | None:
+    """The `n` at whose members `part` vanishes: a list, empty where it is nonzero at
+    every member, True where it vanishes at every one, None where that isn't decided.
+
+    A value that doesn't depend on the member is decided as for a single solution:
+    it vanishes only where it is proved zero. Otherwise it must be proved nonzero, or
+    be a polynomial in the integer, whose roots are the integers it vanishes at where
+    they are proved integers or proved not to be. A root that depends on the
+    parameters is listed too: `x - a` vanishes on `n*pi` at `n = a/pi`, a member
+    where `a` is a multiple of `pi`.
+    """
+    value = _along(part, variable, family)
+    if value is None or value.has(sp.nan, sp.zoo, sp.oo, -sp.oo):
+        return None
+    try:
+        if value.has(_FAMILY_INDEX):
+            if value.is_zero is False:
+                return []
+            value = sp.simplify(value)
+        # A factor in the integer that is never zero, as `(-1)^n`, doesn't count:
+        # `COS(x)` on `y + n*pi` is `(-1)^n*COS(y)`, zero only where `COS(y)` is.
+        value = sp.Mul(
+            *(
+                factor
+                for factor in sp.Mul.make_args(value)
+                if not (factor.has(_FAMILY_INDEX) and factor.is_zero is False)
+            )
+        )
+        if not value.has(_FAMILY_INDEX):
+            return sp.simplify(value).is_zero is True or []
+        if value.is_zero is False:
+            return []
+        polynomial = sp.Poly(value, _FAMILY_INDEX)
+        roots = sp.roots(polynomial)
+    except Exception:
+        return None
+    if sum(roots.values()) != polynomial.degree():
+        return None
+    zeros = []
+    for root in roots:
+        if root.free_symbols:
+            zeros.append(root)
+            continue
+        integer = _is_integer(root)
+        if integer is None:
+            return None
+        if integer:
+            zeros.append(root)
+    return zeros
+
+
+def _is_integer(value: sp.Basic) -> bool | None:
+    """Whether the number `value` is an integer, as sympy decides it or, for a real
+    number, an enclosure proves it strictly between two integers: `(1 - pi)/(2*pi)`
+    is not one. None where undecided."""
+    integer = value.is_integer
+    if integer is not None:
+        return integer
+    if _imaginary(value):
+        return False
+    low, high = proved_floor(value), proved_ceiling(value)
+    if low is not None and high is not None and low != high:
+        return False
+    return None
+
+
+def _real_members(family: _Family) -> list[_Family | sp.Basic] | None:
+    """What of `family` may be real, for a solve over the reals: the family where its
+    step is real and its offset not proved non-real, nothing where the offset is, and
+    where the step is imaginary the one member that may be real, every other being
+    proved to have an imaginary component; None where that member isn't known.
+
+    With a number for an offset, that member is the one whose imaginary parts cancel,
+    if any: `#e^x = 2` has `LN(2)` alone. Otherwise the offset must be a principal
+    logarithm plus a real number, over the step's `2*pi*#i` (see
+    `_within_half_a_turn`): the imaginary part of a principal logarithm is in `(-pi,
+    pi]`, so a whole turn added or taken leaves a nonzero imaginary part, whatever the
+    parameters are, and `#e^x = a` has `LN(a)` alone, as Derive 6.1 answers it. That
+    member stays, as `x = SQRT(a)` stays, being real for some values of `a`."""
+    step, offset = family.step, family.offset
+    if step.is_extended_real:
+        return [] if _imaginary(offset) else [family]
+    turning = step / sp.I
+    if not (turning.is_extended_real and turning.is_zero is False):
+        return None
+    if offset.free_symbols:
+        return [offset] if _within_half_a_turn(offset, turning) else None
+    real_part, imaginary_part = _coordinates(offset)
+    if imaginary_part is None or not turning.is_number:
+        return None
+    only = sp.simplify(-imaginary_part / turning)
+    if not only.is_Rational:
+        return None
+    return [family.member(only)] if only.is_Integer else []
+
+
+def _within_half_a_turn(offset: sp.Basic, turning: sp.Basic) -> bool:
+    """Whether the imaginary part of `offset` is proved within half of `turning` of
+    zero, more than half a turn down and at most half a turn up: where `offset`
+    times `2*pi/turning` is a real number, or a principal logarithm plus one, whose
+    imaginary part is in `(-pi, pi]`. `LN(a)/LN(2)` is, with a turning of
+    `2*pi/LN(2)`."""
+    try:
+        scaled = sp.expand(offset * 2 * sp.pi / turning, log=False)
+    except Exception:
+        return False
+    logarithms = [
+        term for term in sp.Add.make_args(scaled) if isinstance(term, sp.log)
+    ]
+    rest = scaled - sp.Add(*logarithms)
+    return len(logarithms) <= 1 and rest.is_extended_real is True
+
+
+#: The most residues of a family's period that `_lattice` keeps families on: more
+#: than any merge of an ordinary equation's families needs.
+_LATTICE = 720
+
+
+def _lattice(
+    families: Sequence[_Family],
+) -> tuple[sp.Basic, sp.Basic, int, list[set[int]]] | None:
+    """The common lattice of `families`, whose steps and offsets differ by rational
+    multiples of one another's, proved exactly: the offset `o` and unit `u` of a
+    lattice of `D` residues, and the residues of each family, so that a family is the
+    numbers `o + (r + D*n)*u` for its residues `r`. None where the families aren't so
+    related or need more than `_LATTICE` residues."""
+    first = families[0]
+    ratios: list[tuple[Fraction, Fraction]] = []
+    for family in families:
+        step = _rational_ratio(family.step, first.step)
+        shift = _rational_ratio(family.offset - first.offset, first.step)
+        if step is None or shift is None or step == 0:
+            return None
+        ratios.append((shift, abs(step)))
+    denominator = math.lcm(*(part.denominator for pair in ratios for part in pair))
+    shifts = [int(shift * denominator) for shift, _ in ratios]
+    steps = [int(step * denominator) for _, step in ratios]
+    grain = math.gcd(*shifts, *steps)
+    period = math.lcm(*steps)
+    size = period // grain
+    if size > _LATTICE:
+        return None
+    residues = []
+    for shift, step in zip(shifts, steps, strict=True):
+        start, stride = shift // grain, step // grain
+        residues.append({(start + stride * j) % size for j in range(size // stride)})
+    unit = first.step * sp.Rational(grain, denominator)
+    return first.offset, unit, size, residues
+
+
+def _rational_ratio(numerator: sp.Basic, denominator: sp.Basic) -> Fraction | None:
+    """`numerator/denominator` where it is proved a rational number, or None."""
+    try:
+        ratio = sp.cancel(sp.expand(numerator / denominator, log=False))
+        if not ratio.is_Rational:
+            ratio = sp.simplify(ratio)
+    except Exception:
+        return None
+    if not ratio.is_Rational:
+        return None
+    return Fraction(int(ratio.p), int(ratio.q))
+
+
+def _merged_families(
+    families: list[_Family], points: list[sp.Basic]
+) -> tuple[list[_Family], list[sp.Basic]]:
+    """The families with those that together make up families of a shorter step
+    merged into them, the same family listed once, each written with its member
+    nearest the origin, and the `points` that are in none of them.
+
+    The families are merged on their common lattice (see `_lattice`), as few as
+    cover their members: `SIN(x)*COS(x) = 0` has `n*pi` and `pi/2 + n*pi`, which are
+    `n*pi/2`; of the six families sympy gives `SIN(2*x) = COS(3*x)`, each with a step
+    of `2*pi`, five are `pi/10 + 2*n*pi/5`, the sixth `-pi/2 + 2*n*pi`, as Derive 6.10
+    lists its members. Families whose offsets don't differ by a rational multiple of
+    their steps, as `ASIN(a)` and `pi - ASIN(a)`, stay apart."""
+    classes: list[list[_Family]] = []
+    for family in families:
+        for members in classes:
+            if _lattice([*members, family]) is not None:
+                members.append(family)
+                break
+        else:
+            classes.append([family])
+    merged: list[_Family] = []
+    for members in classes:
+        covered = _covered(members) if len(members) > 1 else members
+        for family in covered:
+            written = _normalized(family)
+            if written not in merged:
+                merged.append(written)
+    kept = [
+        value
+        for value in points
+        if not any(_place_in(value, family) is True for family in merged)
+    ]
+    return merged, kept
+
+
+def _covered(members: list[_Family]) -> list[_Family]:
+    """Families of one lattice (see `_lattice`) as the fewest families with the same
+    members that a greedy cover finds, the longest runs first."""
+    lattice = _lattice(members)
+    if lattice is None:
+        return members
+    offset, unit, size, residues = lattice
+    left = set().union(*residues)
+    counts = [count for count in range(size, 0, -1) if size % count == 0]
+    covered = []
+    for count in counts:
+        stride = size // count
+        for start in sorted(left):
+            if start >= stride and count > 1:
+                break
+            run = {(start + stride * j) % size for j in range(count)}
+            if run <= left:
+                left -= run
+                covered.append(_Family(offset + start * unit, stride * unit))
+    return covered
+
+
+def _normalized(family: _Family) -> _Family:
+    """`family` with a step that is written without a leading minus, positive where it
+    is a real or imaginary number, and its offset the member nearest the origin (see
+    `_nearest`)."""
+    step = family.step
+    if step.could_extract_minus_sign():
+        step = -step
+    return _Family(_nearest(family.offset, step), step)
+
+
+def _nearest(offset: sp.Basic, step: sp.Basic) -> sp.Basic:
+    """The member of the family `offset + step*n` to write it with: the one whose
+    terms that are rational multiples of the step add up to more than half a step down
+    and at most half a step up. `3*pi/2 + 2*n*pi` is written with `-pi/2`, `pi + 2*n*pi`
+    with `pi`, and `5*pi/6 + 1 + 2*n*pi` with `5*pi/6 + 1`, the member of the principal
+    value `pi/6` of the SIN it solves, though `1 - 7*pi/6` is nearer the origin."""
+    multiple = Fraction(0)
+    for term in sp.Add.make_args(sp.expand(offset, log=False)):
+        ratio = _rational_ratio(term, step)
+        if ratio is not None:
+            multiple += ratio
+    shift = -math.ceil(multiple - Fraction(1, 2))
+    return sp.expand(offset + shift * step, log=False) if shift else offset
+
+
 #: How many members of the solutions of `F(u) = c` a solve without bounds lists.
 _SAMPLED = 3
 
@@ -3434,8 +4397,8 @@ _SAMPLED_FUNCTIONS = (sp.sin, sp.cos, sp.tan, sp.exp)
 
 def _sample(residual: sp.Basic, variable: sp.Symbol) -> list[sp.Basic] | None:
     """The members that stand for the families of solutions of `residual = 0` in a solve
-    without bounds, as Derive 6.10 lists them, or None where the equation isn't of a form
-    whose members are known.
+    without bounds that can't write them whole (see `_families_written`), as Derive 6.10
+    lists them, or None where the equation isn't of a form whose members are known.
 
     Derive lists three members of the solutions of each equation `F(u) = c`, where `F` is
     SIN, COS, TAN or the exponential and `u` is linear in the variable; `_sampled_members`
@@ -3447,16 +4410,6 @@ def _sample(residual: sp.Basic, variable: sp.Symbol) -> list[sp.Basic] | None:
     periodic function adds nothing here: its solutions are not families. Each member
     solves its factor by an identity that holds for every value of `c`, and one where
     the equation's denominator provably vanishes is dropped.
-
-    Derive 6.10 gives `t = pi*SIGN(a)/2 - ASIN((x - a)/(2*ABS(a))) + 4*pi/3 OR t =
-    pi*SIGN(a)/2 - ASIN((x - a)/(2*ABS(a))) - 2*pi/3 OR t = pi*SIGN(a)/2 + ASIN((x -
-    a)/(2*ABS(a))) + pi/3` for `SOLVE(x = a - a*COS(t) - SQRT(3)*a*SIN(t), t)`.
-    Simplify writes the equation in `SIN(t + pi/6)`, and Rederive gives the members of
-    that equation, `t = -ASIN(1/2 - x/(2*a)) - 7*pi/6 OR t = 5*pi/6 - ASIN(1/2 -
-    x/(2*a)) OR t = ASIN(1/2 - x/(2*a)) - pi/6`. These are Derive's members for `a <
-    0`; for `a > 0` two of Derive's are of one family, `2*pi` apart, so which members
-    it lists depends on the sign of `a`. Rederive's form is simpler, and its members
-    are those of a SIN equation for either sign.
     """
     residual = residual.replace(
         lambda part: isinstance(part, (sp.sec, sp.csc, sp.cot)),
@@ -3519,46 +4472,12 @@ def _factor_members(factor: sp.Basic, variable: sp.Symbol) -> list[sp.Basic] | N
     """The members `_sample` gives for one factor of an equation's numerator, or None.
 
     The factor is a polynomial in one call `F(u)`, or `a*SIN(u) + b*COS(u) + c` solved
-    as one equation in TAN or SIN, as `_sine_and_cosine` says. The variable's
-    coefficient in `u` may be a parameter, by which the members are divided. A power
-    `b^u` of a positive number or a parameter is `#e^(u*LN(b))`.
+    as one equation in TAN or SIN, as `_kernels` says. The variable's coefficient in
+    `u` may be a parameter, by which the members are divided.
     """
-    rewritten = factor.replace(
-        lambda part: (
-            part.is_Pow
-            and part.exp.has(variable)
-            and not part.base.has(variable)
-            and (part.base.is_positive is True or not part.base.is_number)
-        ),
-        lambda part: sp.exp(part.exp * sp.log(part.base)),
-    )
-    calls = {
-        call
-        for call in rewritten.atoms(TrigonometricFunction, sp.exp)
-        if call.has(variable)
-    }
-    if any(not isinstance(call, _SAMPLED_FUNCTIONS) for call in calls) or any(
-        power.exp.has(variable) for power in rewritten.atoms(sp.Pow)
-    ):
+    kernels = _kernels(factor, variable)
+    if kernels is None:
         return None
-    unknown = sp.Dummy("u")
-    if len(calls) == 1:
-        (call,) = calls
-        written = rewritten.xreplace({call: unknown})
-        if written.has(variable):
-            return None
-        polynomial = _polynomial(written, unknown)
-        if polynomial is None or polynomial.degree() < 1:
-            return None
-        roots = _values(written, unknown)
-        if not isinstance(roots, sp.FiniteSet):
-            return None
-        kernels = [(type(call), call.args[0], root) for root in roots.args]
-    else:
-        kernel = _sine_and_cosine(rewritten, calls, variable)
-        if kernel is None:
-            return None
-        kernels = [kernel]
     members: list[sp.Basic] = []
     for function, argument, value in kernels:
         slope = sp.diff(argument, variable)
@@ -3992,8 +4911,8 @@ def _unequal(
     """`u /= v`, solved as every real value but the real solutions of `u = v`:
     `x^2 /= 4` is `x /= -2 AND x /= 2`. An equation without solutions makes it hold
     everywhere, an identity nowhere, and an unsolved one leaves it unsolved. So does a
-    periodic one without bounds, whose solutions are families that the members listed
-    for an equation only stand for: `SIN(x) /= 0` is not `x /= 0 AND x /= pi`.
+    periodic one without bounds, whose solutions are families, which no conjunction of
+    inequations excludes: `SIN(x) /= 0` is not `x /= 0 AND x /= pi`.
 
     Derive 6.10 gives `x /= -pi AND x /= pi AND x /= 0` for `SOLVE(SIN(x) /= 0, x)`,
     the equation's three members excluded. Rederive leaves `SIN(x) /= 0` as it is:
@@ -4088,7 +5007,7 @@ def confined(
     `entry` standing for every value: `x > 2` in `[0, 5]` is `2 < x <= 5`, and every
     value in `[1, 3]` is `1 <= x <= 3`. A value or a range that ends at a parameter, or
     an end that can't be compared with a bound exactly, gives None. Every value between
-    infinite bounds is `x = @n`, from `constants`."""
+    infinite bounds is `x = @k`, from `constants`."""
     low, high = bounds
     try:
         found = sp.Interval(low, high)
@@ -4467,20 +5386,25 @@ def _one_at_a_time(
     equation is solved, and the others at each of its solutions; None where the system
     has no such equation, or isn't solved this way to the end.
 
-    So each family gives the members a single equation gives (see `_sample`), as in
-    Derive 6.10: `[TAN(x) = 1, y = x]` is solved for `x` and `y` with `x` `pi/4`,
-    `-3*pi/4` and `5*pi/4`, and `[#e^x = 2, y = x]` with `x` `LN(2)`, `LN(2) + 2*pi*#i`
-    and `LN(2) - 2*pi*#i`. Derive 6.10 leaves `[SIN(x) = 0, COS(y) = 1]` unsolved; here it
-    has the nine solutions that pair the members of each equation's families. That is a
-    correct answer where Derive gives none, as for the other systems Derive leaves
-    unsolved that Rederive solves.
+    So each family is written as a single equation writes it (see
+    `_families_written`): `[TAN(x) = 1, y = x]` is solved for `x` and `y` with `x =
+    pi/4 + n*pi` and `y` the same, and `[#e^x = 2, y = x]` with `x = LN(2) +
+    2*n*pi*#i`. Each variable with families has an arbitrary integer of its own: Derive
+    6.10 leaves `[SIN(x) = 0, COS(y) = 1]` unsolved, and here it is `x = pi*@n1` and `y
+    = 2*pi*@n2`. That is a correct answer where Derive gives none, as for the other
+    systems Derive leaves unsolved that Rederive solves.
     """
-    if _WITHIN.get() is not None or not any(
-        _in_periodic_function(residual, variable)
-        for residual in residuals
+    periodic = [
+        variable
         for variable in chosen
-    ):
+        if any(_in_periodic_function(residual, variable) for residual in residuals)
+    ]
+    if _WITHIN.get() is not None or not periodic:
         return None
+    for variable in periodic:
+        # The arbitrary integers in the order of the variables, whichever is solved
+        # for first.
+        _integer_of(variable)
     angles = [
         variable
         for variable in chosen
@@ -4491,8 +5415,8 @@ def _one_at_a_time(
         )
     ]
     if len(angles) == 1:
-        # A system in the cosine and sine of one angle gives each family as one equation
-        # in a function of it does (see `_members_on_circle`).
+        # A system in the cosine and sine of one angle gives the family of each of its
+        # solutions on the unit circle (see `_on_circles`).
         circled = _on_circles(residuals, chosen, context.precision is not Precision.EXACT)
         if circled is not None:
             return circled[0]
@@ -4508,8 +5432,9 @@ def _triangular(
 ) -> list[dict[sp.Symbol, sp.Basic]] | None:
     """`_one_at_a_time` without its checks: the equations solved one at a time, the first
     in one variable alone first. An equation in a periodic function of its variable is
-    solved this way only where it has no parameters and `_sample` gives members of its
-    families."""
+    solved this way only where it has no parameters but the arbitrary integers of the
+    solutions put into it, and is of a form whose families are known (see
+    `_kernel_families`)."""
     if not residuals:
         return None if chosen else [{}]
     for index, residual in enumerate(residuals):
@@ -4517,14 +5442,17 @@ def _triangular(
         if len(own) != 1:
             continue
         (variable,) = own
+        parameters = {
+            symbol for symbol in residual.free_symbols if not _is_integer_index(symbol)
+        }
         if _in_periodic_function(residual, variable) and (
-            residual.free_symbols != {variable} or not _sample(residual, variable)
+            parameters != {variable} or _kernel_families(residual, variable) is None
         ):
-            # Its families of solutions have no members that stand for them, or it has
-            # parameters, and the general solver gives Derive's solutions: the two of the
+            # Its families of solutions aren't known, or it has parameters, and the
+            # general solver gives Derive's solutions: the two of the
             # Reuleaux triangle's `[x = a - a*COS(t) - SQRT(3)*a*SIN(t), y = ...]` (DUG
             # Newsletter 108), where Simplify writes the first equation in `SIN(t +
-            # pi/6)`, which solved for `t` has three members.
+            # pi/6)`, which solved for `t` has two families.
             return None
         values = []
         for entry in _equation(residual, variable, context, None, (), constants, real):
@@ -4997,7 +5925,7 @@ def _with_arbitrary_values(
     chosen: tuple[sp.Symbol, ...],
     constants: _Constants,
 ) -> dict[sp.Symbol, sp.Basic]:
-    """A solution with each chosen variable it leaves free given a fresh `@n` constant,
+    """A solution with each chosen variable it leaves free given a fresh `@k` constant,
     in its own entry and in the values written in it: `[x^2 + y^2 = t^2]` solved for
     `x`, `y` and `t` has `x = @1, y = @2, t = SQRT(@1^2 + @2^2)`.
     """
@@ -5057,7 +5985,7 @@ def _linear(
 
     The variables are passed in reverse because `linsolve` leaves the last one free and
     the original parametrizes the first: `[x + 3*y = 1, 2*x + 6*y = 2]` is `[x = @1, y
-    = (1 - @1)/3]`. Free variables become fresh `@n` constants.
+    = (1 - @1)/3]`. Free variables become fresh `@k` constants.
     """
     try:
         found = sp.linsolve(residuals, list(reversed(chosen)))
@@ -5188,17 +6116,16 @@ def _on_circles(
     an integer multiple of `k*t` plus a constant, for a number `k`. The multiples are
     expanded into powers of the cosine `c` and sine `s` of `k*t`, and `c^2 + s^2 = 1`
     joins the system: each of its solutions has exactly one angle up to a multiple of
-    `2*pi`, the one whose `#e^(#i*k*t)` is `c + #i*s`. With one such variable, the
-    families of the solutions give the members `_members_on_circle` lists, so
-    `[a*COS(b) = 1, a*SIN(b) = 1]` is `a = SQRT(2), b = pi/4`, `a = -SQRT(2), b =
-    -3*pi/4` and `a = -SQRT(2), b = 5*pi/4`. With several, each angle is the one in
-    `(-pi, pi]`, near the origin, or where the system doesn't change under adding `pi`
-    to the angle, as in `TAN(t)`, the one in `(-pi/2, pi/2]`, two solutions a half turn
-    apart being one family.
+    `2*pi`, the one whose `#e^(#i*k*t)` is `c + #i*s`. So each solution gives the
+    family of the angle in `(-pi, pi]` and its multiples of `2*pi`, each angle with its
+    own arbitrary integer, and families of one angle with the same other values are
+    merged (see `_merged_along`): `[a*COS(b) = 1, a*SIN(b) = 1]` is `a = SQRT(2), b =
+    pi/4 + 2*n*pi` and `a = -SQRT(2), b = -3*pi/4 + 2*n*pi`, and in `[TAN(t) = 1, y =
+    2]` the solutions a half turn apart make `t = pi/4 + n*pi`. Within bounds, each
+    angle is the one in `(-pi, pi]`, for the caller to place.
 
     Derive 6.10 leaves `SOLVE([a*COS(b) = 1, a*SIN(b) = 1], [a, b])` unsolved. Rederive
-    gives the three solutions above, `a = SQRT(2) AND b = pi/4, a = -SQRT(2) AND b =
-    -3*pi/4, a = -SQRT(2) AND b = 5*pi/4`: a correct answer, each solution checkable by
+    gives the solutions above: a correct answer, each solution checkable by
     substitution, where Derive gives none. This departure is the maintainer's decision,
     made after reviewing Derive's answer; don't change it to follow Derive without asking.
     """
@@ -5264,16 +6191,6 @@ def _on_circles(
         for residual in written
     ):
         return None
-    halved = {}
-    for variable, (_, cosine, sine) in angles.items():
-        turned = {cosine: -cosine, sine: -sine}
-        try:
-            halved[variable] = all(
-                sp.cancel(residual.xreplace(turned) - residual) == 0
-                for residual in written
-            )
-        except Exception:
-            return None
     circles = [cosine**2 + sine**2 - 1 for _, cosine, sine in angles.values()]
     found = _nonlinear([*written, *circles], unknowns, numeric)
     if found is None or found[1]:
@@ -5296,184 +6213,65 @@ def _on_circles(
             variable: value for variable, value in mapping.items() if variable in chosen
         }
         points.append((solution, mapping))
-    solutions: list[dict[sp.Symbol, sp.Basic]] = []
-    if len(angles) == 1:
-        ((variable, (step, cosine, sine)),) = angles.items()
-        placed = _members_on_circle(
-            [(solution, mapping[cosine], mapping[sine]) for solution, mapping in points]
-        )
-        if placed is None:
-            return None
-        for solution, turn in placed:
-            solution = {**solution, variable: turn / step}
+    if _WITHIN.get() is not None:
+        # Each angle in `(-pi, pi]`, for the caller to place in the bounds.
+        solutions: list[dict[sp.Symbol, sp.Basic]] = []
+        for solution, mapping in points:
+            for variable, (step, cosine, sine) in angles.items():
+                turn = _angle(mapping[cosine], mapping[sine], False)
+                if turn is None:
+                    return None
+                solution[variable] = turn / step
             if solution not in solutions:
                 solutions.append(solution)
         return solutions, []
+    found: list[dict[sp.Symbol, sp.Basic | _Family]] = []
     for solution, mapping in points:
+        placed: dict[sp.Symbol, sp.Basic | _Family] = dict(solution)
         for variable, (step, cosine, sine) in angles.items():
-            turn = _angle(mapping[cosine], mapping[sine], halved[variable])
+            turn = _angle(mapping[cosine], mapping[sine], False)
             if turn is None:
                 return None
-            solution[variable] = turn / step
+            placed[variable] = _Family(
+                sp.expand_mul(turn / step), sp.expand_mul(2 * sp.pi / step)
+            )
+        found.append(placed)
+    for variable in angles:
+        found = _merged_along(found, variable)
+    solutions = []
+    for placed in found:
+        solution = {
+            variable: value.member(_integer_of(variable))
+            if isinstance(value, _Family)
+            else value
+            for variable, value in placed.items()
+        }
         if solution not in solutions:
             solutions.append(solution)
     return solutions, []
 
 
-#: How the cosine and sine of the angle of one solution are negated in the other of a
-#: pair that one equation in a function of the angle gives, the function's members
-#: listed by `_members_from`: a half turn apart for TAN, mirrored in the cosine for SIN
-#: (`t` and `pi - t`), and in the sine for COS (`t` and `-t`).
-_PAIRS = ((sp.tan, -1, -1), (sp.sin, -1, 1), (sp.cos, 1, -1))
-
-
-def _members_on_circle(
-    points: list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic, sp.Basic]],
-) -> list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic]] | None:
-    """The solutions of a system in one angle, each the values of the other variables,
-    the cosine and the sine of the angle, as the values of the other variables and the
-    angle of each member listed of their families; None where an angle can't be placed.
-
-    Each family gives the members it gives for a single equation (see `_members_from`), as
-    in Derive 6.10: two solutions half a turn apart are those of a TAN, `[y = SIN(x), y =
-    COS(x)]` giving `pi/4`, `-3*pi/4` and `5*pi/4`; two with angles `t` and `pi - t` those
-    of a SIN, and two with angles `t` and `-t` those of a COS, `[COS(x) = 0, y = 1]`
-    giving `pi/2`, `-pi/2` and `3*pi/2`. A solution with a sine of zero alone is one of a
-    COS, and one with a cosine of zero one of a SIN: `[SIN(x) = 1, y = x]` gives `pi/2`,
-    `-3*pi/2` and `5*pi/2`. The first member is the one in the solution whose angle is the
-    principal value; the others are in the other solution of the pair, a whole number of
-    turns away. A pair with a non-real angle is placed as `_nonreal_family` says. Any
-    other solution, or one with a non-real angle or an angle whose signs can't be told,
-    gives the one member with its angle in `(-pi, pi]`. The values of the other variables
-    are those of the solution a member is in, a whole number of turns from it.
-
-    Derive 6.10 gives `[s = 1 AND t = pi/2, s = 2 AND t = pi, s = 2 AND t = -pi]` for
-    `SOLVE([2 - s = SIN(t), s - 1 = -COS(t)], [s, t])`: one member of the first family
-    and two of the second. Rederive lists three of each, `pi/2`, `-3*pi/2` and `5*pi/2`
-    with `s = 1`, `pi`, `-pi` and `-3*pi` with `s = 2`, as Derive does for the families
-    of `[COS(x) = 0, y = 1]` and of the single equations `SIN(t) = 1` and `COS(t) =
-    -1` that the two solutions satisfy: Derive's own answer gives the two families
-    different numbers of members.
-    """
-    placed: list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic]] = []
-    taken: set[int] = set()
-    for index, (solution, cosine, sine) in enumerate(points):
-        if index in taken:
-            continue
-        taken.add(index)
-        if _imaginary(cosine) or _imaginary(sine):
-            family = _nonreal_family(points, index, taken)
-            if family is not None:
-                partner, members = family
-                taken.add(partner)
-                placed.extend(members)
-                continue
-        turn = _angle(cosine, sine, False)
-        if turn is None:
-            return None
-        across, up = _angle_sign(cosine), _angle_sign(sine)
-        if across is None or up is None:
-            placed.append((solution, turn))
-            continue
-        partner = None
-        for function, along, upward in _PAIRS:
-            partner = next(
-                (
-                    other
-                    for other in range(index + 1, len(points))
-                    if other not in taken
-                    and _same(points[other][1], along * cosine)
-                    and _same(points[other][2], upward * sine)
-                ),
-                None,
-            )
-            if partner is not None:
+def _merged_along(
+    found: list[dict[sp.Symbol, sp.Basic | _Family]], variable: sp.Symbol
+) -> list[dict[sp.Symbol, sp.Basic | _Family]]:
+    """Solutions of a system with the families of `variable` merged where the other
+    values are the same (see `_merged_families`): `[SIN(x)^2 = 1, y = 2]` has the
+    solutions `x = pi/2 + 2*n*pi` and `x = -pi/2 + 2*n*pi` with `y = 2`, which are `x =
+    pi/2 + n*pi` with `y = 2`."""
+    groups: list[tuple[dict[sp.Symbol, sp.Basic | _Family], list[_Family]]] = []
+    for solution in found:
+        others = {key: value for key, value in solution.items() if key != variable}
+        for group, families in groups:
+            if group == others:
+                families.append(solution[variable])
                 break
-        if partner is None:
-            if across == 0:
-                function = sp.sin
-            elif up == 0:
-                function = sp.cos
-            else:
-                placed.append((solution, turn))
-                continue
-            placed.extend((solution, member) for member in _members_from(function, turn))
-            continue
-        taken.add(partner)
-        other = points[partner][0]
-        principal = {
-            sp.tan: across > 0 or (across == 0 and up > 0),
-            sp.sin: across > 0,
-            sp.cos: up > 0,
-        }[function]
-        if not principal:
-            turn = _angle(points[partner][1], points[partner][2], False)
-            if turn is None:
-                return None
-            solution, other = other, solution
-        first, *rest = _members_from(function, turn)
-        placed.append((solution, first))
-        placed.extend((other, member) for member in rest)
-    return placed
-
-
-def _nonreal_family(
-    points: list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic, sp.Basic]],
-    index: int,
-    taken: set[int],
-) -> tuple[int, list[tuple[dict[sp.Symbol, sp.Basic], sp.Basic]]] | None:
-    """The partner of the solution at `index` in `points`, whose angle isn't real, and
-    the members of their family, where the two are a pair of a SIN or a COS (see
-    `_PAIRS`); None otherwise.
-
-    The members are those of the single equation in that function (see
-    `_sampled_members`), as in Derive 6.10: `[y = SIN(x), y = 2]` gives `x` the members
-    of `SIN(x) = 2`, `pi/2 + #i*LN(SQRT(3) + 2)`, `pi/2 - #i*LN(SQRT(3) + 2)` and
-    `-3*pi/2 + #i*LN(SQRT(3) + 2)`. The principal value of SIN, `ASIN(s)`, has the
-    cosine `SQRT(1 - s^2)` for every `s`, and that of COS, `ACOS(c)`, the sine `SQRT(1
-    - c^2)`, which tells the solution it is in; a member a whole number of turns from
-    it is in the same solution, and the others in its partner.
-    """
-    solution, cosine, sine = points[index]
-    for function, along, upward in _PAIRS:
-        if function is sp.tan:
-            continue
-        partner = next(
-            (
-                other
-                for other in range(index + 1, len(points))
-                if other not in taken
-                and _same(points[other][1], along * cosine)
-                and _same(points[other][2], upward * sine)
-            ),
-            None,
-        )
-        if partner is None:
-            continue
-        other = points[partner][0]
-        if function is sp.sin:
-            value, own, principal = sine, cosine, arcs_off_the_line(sp.asin(sine))
         else:
-            value, own, principal = cosine, sine, arcs_off_the_line(sp.acos(cosine))
-        companion = sp.sqrt(1 - value**2)
-        if _same(points[partner][2 if function is sp.cos else 1], companion):
-            solution, other = other, solution
-        elif not _same(own, companion):
-            return None
-        members = []
-        for member in _sampled_members(function, value):
-            turns = sp.simplify((member - principal) / (2 * sp.pi))
-            members.append((solution if turns.is_integer else other, member))
-        return partner, members
-    return None
-
-
-def _same(one: sp.Basic, other: sp.Basic) -> bool:
-    """Whether two values are proved equal."""
-    try:
-        return sp.expand(one - other).is_zero is True
-    except Exception:
-        return False
+            groups.append((others, [solution[variable]]))
+    merged = []
+    for others, families in groups:
+        for family in _merged_families(families, [])[0]:
+            merged.append({**others, variable: family})
+    return merged
 
 
 def _angle_step(
@@ -5512,8 +6310,7 @@ def _angle(cosine: sp.Basic, sine: sp.Basic, halved: bool) -> sp.Basic | None:
     `(pi/2, 3*pi/2)`: a member of its family, if not the one nearest the origin.
     """
     if _imaginary(cosine) or _imaginary(sine):
-        # The angle whose `#e^(#i*t)` is `c + #i*s`, with its real part in `(-pi, pi]`.
-        return sp.expand_mul(-sp.I * sp.log(cosine + sp.I * sine))
+        return _nonreal_angle(cosine, sine)
     across = _angle_sign(cosine)
     if across is None:
         return None
@@ -5526,6 +6323,34 @@ def _angle(cosine: sp.Basic, sine: sp.Basic, halved: bool) -> sp.Basic | None:
     if across > 0 or halved:
         return slope
     return slope - sp.pi if _angle_sign(sine) == -1 else slope + sp.pi
+
+
+def _nonreal_angle(cosine: sp.Basic, sine: sp.Basic) -> sp.Basic:
+    """A non-real angle with `cosine` and `sine`: of the values a single equation in SIN
+    or COS gives (see `_principal_families`), the first proved to have both, those of
+    the function with the real value first, as `pi/2 - #i*LN(SQRT(3) + 2)` for a sine of
+    2; otherwise the angle whose
+    `#e^(#i*t)` is `c + #i*s`, with its real part in `(-pi, pi]`, which has both by
+    construction."""
+    sine_arc = arcs_off_the_line(sp.asin(sine))
+    cosine_arc = arcs_off_the_line(sp.acos(cosine))
+    candidates = [sine_arc, sp.pi - sine_arc, cosine_arc, -cosine_arc]
+    if _imaginary(sine):
+        # Those of the real cosine first, which are written with its logarithm.
+        candidates = candidates[2:] + candidates[:2]
+    for angle in candidates:
+        try:
+            if all(
+                sp.simplify(
+                    sp.expand_complex(function(angle) - value).rewrite(sp.exp)
+                ).is_zero
+                is True
+                for function, value in ((sp.cos, cosine), (sp.sin, sine))
+            ):
+                return angle
+        except Exception:
+            continue
+    return sp.expand_mul(-sp.I * sp.log(cosine + sp.I * sine))
 
 
 def _angle_sign(value: sp.Basic) -> int | None:
@@ -7498,7 +8323,38 @@ def _equated(variable: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic
     writes them, an arctangent that is a rational multiple of pi written as one and
     logarithms of rationals joined: a root of `SIN(2*x) = COS(3*x)` is `pi/10`, not the
     arctangent of a nest of radicals, and `LN(72/53)/10` isn't split into the
-    logarithms of primes."""
+    logarithms of primes. A family of solutions is its offset so written, plus its
+    multiples of the step, each in normal form: `pi/4 + pi*@n1`, not `pi*(@n1 + 1/4)`,
+    and `1 + #i*pi/LN(2) + 2*#i*pi*@n1/LN(2)`, not one quotient."""
+    return _relation(sp.Eq, variable, _value_written(value, context))
+
+
+def family_written(value: sp.Basic, context: Context) -> sp.Basic | None:
+    """A family of solutions, written with arbitrary integers, as `_equated` writes it,
+    or None for any other value."""
+    if not any(_is_integer_index(symbol) for symbol in value.free_symbols):
+        return None
+    if not isinstance(value, sp.Expr) or isinstance(value, sp.Piecewise):
+        return None
+    return _value_written(value, context)
+
+
+def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
+    """A solution as `_equated` writes it."""
+    integers = [symbol for symbol in value.free_symbols if _is_integer_index(symbol)]
+    if integers and isinstance(value, sp.Expr) and not isinstance(value, sp.Piecewise):
+        spread = sp.expand(value, log=False)
+        offset = spread.xreplace({integer: sp.S.Zero for integer in integers})
+        steps = spread - offset
+        if not steps.has(*integers) or offset.has(*integers):
+            return normal_form(value, context.order)
+        terms = [
+            normal_form(sp.Add(*parts), context.order)
+            for parts in _by_integer(steps, integers)
+        ]
+        if offset != 0:
+            terms.insert(0, _value_written(offset, context))
+        return sp.Add(*terms)
     if value.has(sp.atan):
         value = value.replace(sp.atan, arctangent)
     if value.has(sp.log):
@@ -7507,7 +8363,20 @@ def _equated(variable: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic
         joined = logarithms_joined(spread)
         if joined != spread:
             value = joined
-    return _relation(sp.Eq, variable, normal_form(value, context.order))
+    return normal_form(value, context.order)
+
+
+def _by_integer(steps: sp.Basic, integers: list[sp.Symbol]) -> list[list[sp.Basic]]:
+    """The terms of the multiples of the steps of a family, by the arbitrary integer
+    they are in, in the order of the integers' names."""
+    groups: dict[sp.Symbol, list[sp.Basic]] = {}
+    for term in sp.Add.make_args(steps):
+        owner = min(
+            (integer for integer in integers if term.has(integer)),
+            key=lambda integer: integer.name,
+        )
+        groups.setdefault(owner, []).append(term)
+    return [groups[integer] for integer in sorted(groups, key=lambda i: i.name)]
 
 
 def _relation(func, left: sp.Basic, right: sp.Basic) -> sp.Basic:
@@ -7592,18 +8461,42 @@ def _ordered(values: Iterable[sp.Basic]) -> list[sp.Basic]:
     return sorted(seen, key=_rank)
 
 
-def _rank(value: sp.Basic) -> tuple[int, float, float, object]:
+def _rank(value: sp.Basic) -> tuple[int, float, float, tuple]:
+    """The place of a solution in output order. A family of solutions goes where its
+    offset would, after a solution equal to it and before a family of a longer step
+    (see `_family_parts`)."""
+    parts = _family_parts(value)
+    if parts is not None:
+        offset, size = parts
+        kind, first, second, rest = _rank(offset)
+        return (kind, first, second, (rest[0], 1, size))
     number = _complex(value)
     if number is None:
         # The members of one family keep the order they are listed in (see `_family`).
-        return (2, 0.0, 0.0, sp.default_sort_key(_family(value) or value))
+        return (2, 0.0, 0.0, (sp.default_sort_key(_family(value) or value), 0, 0.0))
     if not number.imag:
-        return (0, number.real, 0.0, ())
+        return (0, number.real, 0.0, ((), 0, 0.0))
     # Sort by angle from the positive real axis, with the positive-imaginary conjugate
     # first, as the original prints a pair: `x = #i`, then `x = -#i`. The angle is
     # rounded so a pair differing in the last bit still sorts together.
     angle = round(abs(cmath.phase(number)), 9)
-    return (1, angle, 0.0 if number.imag > 0 else 1.0, (abs(number),))
+    return (1, angle, 0.0 if number.imag > 0 else 1.0, ((abs(number),), 0, 0.0))
+
+
+def _family_parts(value: sp.Basic) -> tuple[sp.Basic, float] | None:
+    """The offset of a family of solutions written with arbitrary integers, the value
+    with each of them 0, and the size of its step, by which families of one offset are
+    ordered; None for a value without an arbitrary integer."""
+    if isinstance(value, sp.Piecewise) and len(value.args) == 1:
+        # A family less some of its members.
+        value = value.args[0][0]
+    integers = [symbol for symbol in value.free_symbols if _is_integer_index(symbol)]
+    if not integers:
+        return None
+    offset = value.xreplace({integer: sp.S.Zero for integer in integers})
+    steps = (value - offset).xreplace({integer: sp.S.One for integer in integers})
+    step = _approximately(steps)
+    return offset, 0.0 if step is None else round(abs(step), 9)
 
 
 def _imaginary(value: sp.Basic) -> bool:
@@ -7710,16 +8603,38 @@ def _value_order(values: Iterable[sp.Basic]) -> list[sp.Basic]:
        positive imaginary part comes first: `[1 + 2*#i, 1 - 2*#i, -1 + #i, -1 - #i, #i,
        -#i, 2*#i, -2*#i]`.
 
+    A family of solutions goes where its offset does, after a value equal to the offset
+    and before a family of a longer step there (see `_family_parts`): `[2*pi*@n1 +
+    pi/6, 2*pi*@n1 + 5*pi/6]`.
+
     The size of an irrational number is approximated, which only picks an order. The
     order was taken from Derive 6.10's answers. Where two roots of the same radicand have
     different indices Derive's order wasn't observed; the smaller index comes first.
     """
+    values = list(dict.fromkeys(values))
+    families = {value: _family_parts(value) for value in values}
+    if any(parts is not None for parts in families.values()):
+        # A family of solutions goes where its offset does (see `_rank`).
+        offsets = {
+            value: value if parts is None else parts[0]
+            for value, parts in families.items()
+        }
+        ordered = _value_order(offsets.values())
+        places = {offset: ordered.index(offset) for offset in ordered}
+        return sorted(
+            values,
+            key=lambda value: (
+                places[offsets[value]],
+                families[value] is not None,
+                0.0 if families[value] is None else families[value][1],
+            ),
+        )
     rational: list[sp.Basic] = []
     surds: list[sp.Basic] = []
     reals: list[sp.Basic] = []
     nonreal: list[tuple[sp.Basic, complex]] = []
     symbolic: list[sp.Basic] = []
-    for value in dict.fromkeys(values):
+    for value in values:
         if value.is_Rational:
             rational.append(value)
             continue

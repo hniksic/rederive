@@ -184,6 +184,18 @@ async def test_an_undone_solve_gives_its_arbitrary_values_back(session, history)
     assert "@1" in first.text and again.text == first.text
 
 
+async def test_an_undone_solve_gives_its_arbitrary_integers_back(session, history):
+    authored(history, session, "SIN(x) = 0")
+    history.begin(session, "Solve")
+    [first] = await session.solve("#1")
+    assert session.integers == 2
+    undone(history)
+    assert session.integers == 1
+    history.begin(session, "Solve")
+    [again] = await session.solve("#1")
+    assert first.text == again.text == "x = pi*@n1"
+
+
 async def test_undoing_a_simplify_restores_the_selection_it_found(session, history):
     authored(history, session, "(1 + 1)*x")
     assert session.move_right()
