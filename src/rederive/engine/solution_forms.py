@@ -66,6 +66,7 @@ from rederive.engine.solving import (
     parameter_conditions,
     parameter_values,
     solved_range,
+    under_conditions,
     unsatisfiable,
     unsolved_equation,
     within,
@@ -640,8 +641,17 @@ def _conditioned(
     other relations are solved, and each of their solutions holds where the conditions
     do. `2*y*COS(t) = 3*SIN(2*t) AND SIN(2*t) = 0` solved for `y` is `y = ... AND SIN(2*t)
     = 0`. The conditions are written as given; `SOLUTIONS` lists such a solution as
-    `IF(conditions, value)`."""
+    `IF(conditions, value)`. A solution found under a condition of its own that the
+    conditions imply is written without it, and one under a condition they contradict
+    is dropped (see `solving.under_conditions`): `x^2 = a AND a > 0` solved for `x`
+    over the reals is `(x = -SQRT(a) OR x = SQRT(a)) AND a > 0`."""
     inner = _solve_all([relations], symbols, context, divisors, real, listing)
+    rows = []
+    for row in inner.rows:
+        values = tuple(under_conditions(value, conditions, context) for value in row)
+        if None not in values and values not in rows:
+            rows.append(values)
+    inner.rows = rows
     found = _Found(minted=inner.minted)
     if inner.everything or inner.rows or inner.others:
         found.others.append(_Branch(tuple(conditions), inner))
@@ -1439,10 +1449,12 @@ def _bounded(
         return kept
     for row in found.rows:
         inside = _inside(row[0], low, high)
-        if inside:
+        (value,) = row
+        if inside or (inside is None and not between(value, bounds)):
+            # Between infinite bounds, a solution is in them where it is real, which
+            # the solve over the reals has said.
             kept.rows.append(row)
         elif inside is None:
-            (value,) = row
             kept.others.append(
                 InOrder(_equated(symbol, value, context), *between(value, bounds))
             )

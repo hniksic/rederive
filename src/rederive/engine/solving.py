@@ -30,8 +30,11 @@ there.
 
 Domains don't filter solutions (manual 5.4); solutions are found over the complexes,
 except that an equation in the `ABS` of a real variable is solved over the reals.
-`SOLVE(u, x, Real)` drops solutions known to have an imaginary component (manual 6.1);
-`x = SQRT(a)`, ranges and residual equations stay.
+`SOLVE(u, x, Real)` drops solutions known to have an imaginary component (manual 6.1),
+and writes one that is real for some values of the parameters only under the exact
+condition that it is: `x^2 = a` gives `x = IF(a >= 0, SQRT(a))` (`_real_where`). Where
+that condition can't be stated exactly the solution stays as it is, and so do ranges
+and residual equations.
 """
 
 from __future__ import annotations
@@ -71,6 +74,7 @@ from rederive.engine.to_sympy import (
     Converter,
     FunDef,
     InOrder,
+    InOrderOr,
     Modulo,
     PlusMinus,
     Vector,
@@ -101,6 +105,7 @@ __all__ = [
     "solved_range",
     "solutions",
     "solution_variables",
+    "under_conditions",
     "unsolved_equation",
     "within",
 ]
@@ -312,7 +317,9 @@ def solutions(
     inequality: an equation is searched for numerically, and an identity or a range is
     cut to them. None leaves the search to the precision mode. `divisors` are what the
     equation divided by before Simplify cancelled anything: a value making one zero is
-    not a solution. `real` drops solutions known to have an imaginary component.
+    not a solution. `real` drops solutions known to have an imaginary component, and
+    writes one that is real for some values of the parameters only under the condition
+    that it is (see `_real_where`).
 
     A solution written with a function the notation has no name for, such as sympy's
     inverse error function, is no answer, since it couldn't be typed back: the
@@ -377,6 +384,8 @@ def outcome(
             )
         if any(_unnamed(answer) for answer in found):
             return Outcome(_unsolvable(expression, context), frozenset())
+        if real and variables:
+            found = _real_where(found, variables, context, expression, divisors)
         if minted is not None and commit:
             minted.next = constants.next
         return Outcome(found, frozenset(constants.minted))
@@ -612,18 +621,23 @@ def merged_values(values: Sequence[sp.Basic]) -> list[sp.Basic]:
     single solutions that are members of a family left in it (see `_merged_families`):
     `SIN(x) = 0 OR COS(x) = 0` is `x = pi*@n1/2`. Only families written with one
     arbitrary integer and without a condition are merged; the rest stay as they are,
-    in no particular order."""
+    in no particular order. A family under a condition, `IF(c, v)`, is written as the
+    others are, multiplied out."""
     families: dict[sp.Symbol, list[_Family]] = {}
     others: list[sp.Basic] = []
     for value in values:
         family = _written_family(value)
         if family is None:
+            inner = _family_guarded(value)
+            if inner is not value and _written_family(inner) is not None:
+                ((_, condition),) = value.args
+                value = sp.Piecewise((sp.expand(inner, log=False), condition))
             others.append(value)
         else:
             integer, found = family
             families.setdefault(integer, []).append(found)
     if not families:
-        return list(values)
+        return others
     merged = []
     for integer, found in families.items():
         kept, others = _merged_families(found, others)
@@ -3666,6 +3680,11 @@ def _families_written(
             # A solution under a condition is no plain member of the answer.
             return None
         points = [value for value in points if value is not None and admissible(value)]
+    samples = Converter(context).samples
+
+    def defined(zero: dict[sp.Symbol, sp.Basic]) -> bool | None:
+        return _defined_with(residual, divisors, zero, samples)
+
     kept: list[_Family] = []
     excluded: list[sp.Basic] = []
     for family in families:
@@ -3676,7 +3695,7 @@ def _families_written(
             continue
         excluded.extend(undefined)
         if real:
-            parts = _real_members(family)
+            parts = _real_members(family, defined)
             if parts is None:
                 return None
             for part in parts:
@@ -4208,9 +4227,12 @@ def _is_integer(value: sp.Basic) -> bool | None:
     return None
 
 
-def _real_members(family: _Family) -> list[_Family | sp.Basic] | None:
+def _real_members(
+    family: _Family, defined: _Defined
+) -> list[_Family | sp.Basic] | None:
     """What of `family` may be real, for a solve over the reals: the family where its
-    step is real and its offset not proved non-real, nothing where the offset is, and
+    step is real wherever it is defined, as `2*pi/k` is, and its offset not proved
+    non-real, nothing where the offset is, and
     where the step is imaginary the one member that may be real, every other being
     proved to have an imaginary component; None where that member isn't known.
 
@@ -4220,12 +4242,19 @@ def _real_members(family: _Family) -> list[_Family | sp.Basic] | None:
     `_within_half_a_turn`): the imaginary part of a principal logarithm is in `(-pi,
     pi]`, so a whole turn added or taken leaves a nonzero imaginary part, whatever the
     parameters are, and `#e^x = a` has `LN(a)` alone, as Derive 6.1 answers it. That
-    member stays, as `x = SQRT(a)` stays, being real for some values of `a`."""
+    member stays, being real for some values of `a`, and the answer states which (see
+    `_real_where`). A step with a parameter qualifies where it is real, and nonzero
+    wherever the equation is defined, which `defined` says: `#e^(k*x) = a` has the step
+    `2*#i*pi/k` and `#e^(x/k) = a` the step `2*#i*pi*k`, zero only at `k = 0`, where
+    the equation is undefined, and they have `LN(a)/k` and `k*LN(a)` alone."""
     step, offset = family.step, family.offset
-    if step.is_extended_real:
+    if _real_wherever(step, defined):
         return [] if _imaginary(offset) else [family]
     turning = step / sp.I
-    if not (turning.is_extended_real and turning.is_zero is False):
+    if not (
+        _real_wherever(turning, defined)
+        and _vanishing_where_defined(turning, defined) is sp.false
+    ):
         return None
     if offset.free_symbols:
         return [offset] if _within_half_a_turn(offset, turning) else None
@@ -8315,6 +8344,561 @@ def _absolute(values):
     return mpmath.iv.mpf([0, max(-real.a, real.b)])
 
 
+# -- solutions over the reals ------------------------------------------------------
+
+
+def _real_where(
+    entries: tuple[sp.Basic, ...],
+    names: Sequence[str],
+    context: Context,
+    expression: sp.Basic,
+    divisors: Sequence[sp.Basic],
+) -> tuple[sp.Basic, ...]:
+    """The entries of a solve of `expression` over the reals, with each solution that
+    is real for some values of the parameters only written under the condition that it
+    is: `x^2 = a`
+    gives `x = IF(a >= 0, -SQRT(a))` and `x = IF(a >= 0, SQRT(a))`, `SIN(x) = a` its two
+    families under `-1 <= a <= 1`, and `#e^x = a` the solution `IF(a > 0, LN(a))`.
+
+    The condition is exact: it holds for precisely the values of the parameters, each
+    in its declared domain, at which the solution is real (see `_reality`). A solution
+    real at every such value stays as it is, and one real at none is dropped. Where the
+    exact condition can't be stated, as for a parameter not declared real, the
+    solution stays as it is too. The solution of a system is real where all its values
+    are, and each value is written under that condition; a solution already under a
+    condition is written under both. A solution that is real at isolated values of a
+    parameter only, where another solution has the same value, is left in that one
+    (see `_points_merged`): of the cube roots of `a`, only `a^(1/3)` and the one that
+    is `-(-a)^(1/3)` for a negative `a` are ever real, and the third only at 0.
+
+    Derive 6.1 writes no condition: `SOLVE(x^2 = a, x, Real)` is `x = -SQRT(a) OR x =
+    SQRT(a)`, though for a negative `a` neither is a real solution, and `SOLVE(#e^x =
+    a, x, Real)` is `x = LN(a)`. Rederive states the condition, as the TI-Nspire does,
+    in the form Derive itself gives a solution that holds under a condition on the
+    parameters: Derive 6.1 answers `SOLVE(SQRT(x) = a, x)` with `x = IF(a > 0, a^2)`.
+    This departure is the maintainer's decision, made after reviewing Derive's answer;
+    don't change it to follow Derive without asking.
+    """
+    samples = Converter(context).samples
+
+    def defined(zero: dict[sp.Symbol, sp.Basic]) -> bool | None:
+        return _defined_with(expression, divisors, zero, samples)
+
+    written: list[sp.Basic] = []
+    for entry in entries:
+        try:
+            found = _entry_over_reals(entry, names, context, defined)
+        except Exception:
+            found = entry
+        if found is not None:
+            written.append(found)
+    places = [
+        index
+        for index, entry in enumerate(written)
+        if isinstance(entry, sp.Equality) and _solves(entry, names)
+    ]
+    variables = {written[index].lhs for index in places}
+    if len(variables) != 1 or not any(
+        _isolated_points(written[index].rhs) for index in places
+    ):
+        return tuple(written)
+    (variable,) = variables
+    values = _points_merged([written[index].rhs for index in places])
+    merged = [_equated(variable, value, context) for value in values]
+    rest = [entry for index, entry in enumerate(written) if index not in places]
+    rest[places[0] : places[0]] = merged
+    return tuple(rest)
+
+
+def _solves(relation: sp.Basic, names: Sequence[str]) -> bool:
+    """Whether `relation` is a solution `x = value` for one of the variables `names`."""
+    return (
+        isinstance(relation, sp.Equality)
+        and isinstance(relation.lhs, sp.Symbol)
+        and relation.lhs.name in names
+        and not any(
+            getattr(symbol, "name", None) in names
+            for symbol in relation.rhs.free_symbols
+        )
+    )
+
+
+def _entry_over_reals(
+    entry: sp.Basic, names: Sequence[str], context: Context, defined: _Defined
+) -> sp.Basic | None:
+    """`entry` under the condition that it is a real solution, as `_real_where` writes
+    it, or None where it is real for no value of the parameters."""
+    if isinstance(entry, Vector):
+        relations = list(entry.args[: len(names)])
+        rest = list(entry.args[len(names) :])
+    else:
+        relations, rest = [entry], []
+    if not all(_solves(relation, names) for relation in relations):
+        return entry
+    parts = []
+    conditions = []
+    for relation in relations:
+        value, given = relation.rhs, sp.true
+        if isinstance(value, sp.Piecewise):
+            if len(value.args) != 1:
+                return entry
+            ((value, given),) = value.args
+        if all(_is_integer_index(symbol) for symbol in value.free_symbols):
+            # A number, decided real or not where the solutions were found.
+            parts.append((relation, value, given, value))
+            continue
+        found = _reality(value, defined)
+        if found is None:
+            return entry
+        condition, rewritten = found
+        conditions.append(condition)
+        parts.append((relation, value, given, rewritten))
+    values = [value for _, value, _, _ in parts]
+    condition = _condition_stated(sp.And(*conditions), context, values)
+    if condition is None or condition is sp.true:
+        return entry
+    if condition is sp.false:
+        return None
+    relations = []
+    for relation, value, given, rewritten in parts:
+        both = _condition_stated(sp.And(given, condition), context)
+        if both is None:
+            both = sp.And(given, condition)
+        if both is sp.false:
+            return None
+        if rewritten != value:
+            value = _value_written(rewritten, context)
+        guarded = value if both is sp.true else sp.Piecewise((value, both))
+        relations.append(_equated(relation.lhs, guarded, context))
+    if isinstance(entry, Vector):
+        return Vector(*relations, *rest)
+    (relation,) = relations
+    return relation
+
+
+#: The inverse functions that are real only where their argument is real, each with
+#: the real arguments at which it is real. Each `g` has a function `f` real on the
+#: reals with `f(g(w)) = w`, as SIN for ASIN and `#e^w` for LN, so a real `g(w)` makes
+#: `w` real.
+_REAL_PREIMAGES: dict[type, Callable[[sp.Basic], sp.Basic]] = {
+    sp.log: lambda w: sp.Gt(w, 0),
+    sp.asin: lambda w: sp.And(sp.Le(-1, w), sp.Le(w, 1)),
+    sp.acos: lambda w: sp.And(sp.Le(-1, w), sp.Le(w, 1)),
+    sp.atan: lambda w: sp.true,
+    sp.acot: lambda w: sp.true,
+    sp.asec: lambda w: sp.Or(sp.Le(w, -1), sp.Ge(w, 1)),
+    sp.acsc: lambda w: sp.Or(sp.Le(w, -1), sp.Ge(w, 1)),
+    sp.asinh: lambda w: sp.true,
+    sp.acosh: lambda w: sp.Ge(w, 1),
+    sp.atanh: lambda w: sp.And(sp.Lt(-1, w), sp.Lt(w, 1)),
+    sp.acoth: lambda w: sp.Or(sp.Lt(w, -1), sp.Gt(w, 1)),
+}
+
+
+#: Whether the equation being solved is defined, for some value of its variable, where
+#: the parameters take the values a substitution gives them: True if it is, False if
+#: it is undefined for every value, None if undecided (see `_defined_with`).
+_Defined = Callable[[dict[sp.Symbol, sp.Basic]], bool | None]
+
+
+def _reality(value: sp.Basic, defined: _Defined) -> tuple[sp.Basic, sp.Basic] | None:
+    """The condition on the real parameters of `value` under which it is real, and
+    `value` written as it is there, or None where the exact condition isn't found.
+    `defined` says where the equation `value` solves is defined.
+
+    The condition is exact, both necessary and sufficient, because it is read off
+    the structure of `value` where the structure decides it: a sum with one term that
+    may not be real is real where that term is, and so is a product with one such
+    factor, the others real, or where the real factors vanish and the equation is
+    defined (see `_vanishing_where_defined`): `SQRT(a)*b` solves `x^2 = a*b^2` at `b =
+    0` for every `a`, while `SQRT(a)*k` solves `x/k = SQRT(a)` at no `k = 0`. A root
+    `w^(1/n)` is real exactly where `w` is real and not negative, since its `n`th power
+    is `w`, and the principal root of a negative number is not real; `LN(w)`, `ASIN(w)`
+    and the other inverse functions in `_REAL_PREIMAGES` are real exactly where `w` is
+    real and in the range of the function they invert. A complex number times a root
+    of a real `w` is real where the root's argument, 0 for a positive `w` and `pi/n`
+    for a negative one, turns the number onto the real axis, or where `w` is 0, and it
+    is written as a real root there: `-(1 - SQRT(3)*#i)*a^(1/3)/2` is `-(-a)^(1/3)`
+    where `a <= 0`. Anything else, as two terms that may not be real (`SQRT(a) -
+    SQRT(b)` is real where `a = b < 0`) or a function of a value that may not be real
+    (`COS(SQRT(a))` is real for every `a`), is not decided.
+    """
+    if value.is_extended_real is True:
+        return sp.true, value
+    if any(symbol.is_extended_real is not True for symbol in value.free_symbols):
+        return None
+    try:
+        if isinstance(value, sp.Add):
+            unknown = [
+                term for term in value.args if not _real_wherever(term, defined)
+            ]
+            if not unknown:
+                return sp.true, value
+            if len(unknown) != 1:
+                return None
+            (term,) = unknown
+            found = _reality(term, defined)
+            if found is None:
+                return None
+            condition, rewritten = found
+            return condition, value - term + rewritten
+        if isinstance(value, sp.Mul):
+            return _product_reality(value, defined)
+        if isinstance(value, sp.Pow):
+            return _power_reality(value, defined)
+        preimage = _REAL_PREIMAGES.get(type(value))
+        if preimage is not None and len(value.args) == 1:
+            found = _reality(value.args[0], defined)
+            if found is None:
+                return None
+            condition, argument = found
+            return sp.And(condition, preimage(argument)), value.func(argument)
+    except Exception:
+        return None
+    return None
+
+
+def _real_wherever(value: sp.Basic, defined: _Defined) -> bool:
+    """Whether `value` is real wherever it is defined, as `1/a` is."""
+    if value.is_extended_real is True:
+        return True
+    if not value.free_symbols:
+        return False
+    found = _reality(value, defined)
+    return found is not None and found[0] is sp.true
+
+
+def _nonzero_wherever(value: sp.Basic) -> bool:
+    """Whether `value` is nonzero wherever it is defined: a product of factors proved
+    nonzero and of reciprocals, as `2*pi/k` is."""
+    if value.is_zero is False:
+        return True
+    return all(
+        factor.is_zero is False
+        or (isinstance(factor, sp.Pow) and factor.exp.is_negative is True)
+        for factor in sp.Mul.make_args(value)
+    )
+
+
+def _vanishing_where_defined(value: sp.Basic, defined: _Defined) -> sp.Basic | None:
+    """The condition on the parameters under which `value`, in them alone, is 0 and
+    the equation is defined, `false` where there are no such values, or None where
+    that isn't decided: the zeros of each factor of its numerator are listed exactly,
+    and the equation must be defined at all of a factor's zeros or at none of them.
+    `k` vanishes at `k = 0`, where `x/k = 1` is undefined, so the condition for it is
+    `false`."""
+    if _nonzero_wherever(value):
+        return sp.false
+    try:
+        numerator = sp.fraction(sp.together(value))[0]
+        factors = sp.factor_list(numerator)[1]
+    except Exception:
+        return None
+    alternatives = []
+    for factor, _ in factors:
+        if not factor.free_symbols:
+            continue
+        zeros = _real_zeros(factor)
+        if zeros is None:
+            return None
+        found = {defined(zero) for zero in zeros}
+        if found <= {False}:
+            continue
+        if found != {True}:
+            return None
+        alternatives.append(sp.Eq(factor, 0))
+    return sp.Or(*alternatives)
+
+
+def _real_zeros(factor: sp.Basic) -> list[dict[sp.Symbol, sp.Basic]] | None:
+    """The zeros of `factor`, in real parameters, as substitutions, or None if they
+    can't be listed exactly: those of a factor linear in a parameter (see
+    `_listed_zeros`), and the real values of one parameter, solved for it."""
+    parameters = sorted(factor.free_symbols, key=sp.default_sort_key)
+    zeros = _listed_zeros(factor, parameters)
+    if zeros is not None or len(parameters) != 1:
+        return zeros
+    (parameter,) = parameters
+    try:
+        found = sp.solveset(factor, parameter, sp.S.Reals)
+    except Exception:
+        return None
+    if not isinstance(found, sp.FiniteSet):
+        return None
+    return [{parameter: value} for value in found.args]
+
+
+def _defined_with(
+    expression: sp.Basic,
+    divisors: Sequence[sp.Basic],
+    zero: dict[sp.Symbol, sp.Basic],
+    samples: Samples,
+) -> bool | None:
+    """Whether the equation `expression`, which divided by `divisors` as written, is
+    defined for some value of its variable where the parameters take the values
+    `zero`: False where it is undefined for every value, as `x/k = 1` is at `k = 0`,
+    True where it is shown defined, and None where neither is shown. A conjunction is
+    undefined where one of its relations is, and a disjunction where all are."""
+    named = {symbol.name: value for symbol, value in zero.items()}
+
+    def put(part: sp.Basic) -> sp.Basic:
+        return part.xreplace(
+            {
+                symbol: named[symbol.name]
+                for symbol in part.free_symbols
+                if getattr(symbol, "name", None) in named
+            }
+        )
+
+    def relation(part: sp.Basic) -> bool | None:
+        if isinstance(part, (sp.Or, sp.And, Vector)):
+            found = [relation(each) for each in part.args]
+            if isinstance(part, sp.Or):
+                return True if True in found else False if all(
+                    each is False for each in found
+                ) else None
+            return False if False in found else True if all(found) else None
+        if isinstance(part, Relational):
+            part = part.lhs - part.rhs
+        if not isinstance(part, sp.Expr):
+            return None
+        part = put(part)
+        if part.has(sp.nan, sp.zoo):
+            return False
+        shown = True
+        for power in part.atoms(sp.Pow):
+            if power.exp.is_negative is False:
+                continue
+            if vanishes(power.base) is True:
+                return False
+            if not _not_identically_zero(power.base, samples):
+                shown = None
+        return shown
+
+    try:
+        found = relation(expression)
+        if found is False:
+            return False
+        for divisor in divisors:
+            placed = put(divisor)
+            if placed.has(sp.nan, sp.zoo) or vanishes(placed) is True:
+                return False
+            if not _not_identically_zero(placed, samples):
+                found = None
+    except Exception:
+        return None
+    return found
+
+
+def _product_reality(
+    value: sp.Mul, defined: _Defined
+) -> tuple[sp.Basic, sp.Basic] | None:
+    """`_reality` for a product."""
+    known = [factor for factor in value.args if _real_wherever(factor, defined)]
+    unknown = [factor for factor in value.args if not _real_wherever(factor, defined)]
+    scale = sp.Mul(*known)
+    if not unknown:
+        return sp.true, value
+    vanishing = _vanishing_where_defined(scale, defined)
+    if vanishing is None:
+        return None
+    if len(unknown) == 1 and not unknown[0].free_symbols:
+        # A number that isn't real, times a real value, is real where that is 0.
+        real = _real_number(unknown[0])
+        if real is None:
+            return None
+        return (sp.true if real else vanishing), value
+    if len(unknown) == 1:
+        found = _reality(unknown[0], defined)
+        if found is None:
+            return None
+        condition, rewritten = found
+        return sp.Or(condition, vanishing), scale * rewritten
+    numbers = [factor for factor in unknown if not factor.free_symbols]
+    others = [factor for factor in unknown if factor.free_symbols]
+    if len(others) != 1 or scale.free_symbols:
+        return None
+    return _turned_root(scale * sp.Mul(*numbers), others[0])
+
+
+def _turned_root(number: sp.Basic, root: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
+    """`_reality` for a complex number times a root of a real value: `number*w^r` for a
+    rational `r` that is no integer. The principal root of a negative `w` has the
+    argument `pi*r`."""
+    if not isinstance(root, sp.Pow):
+        return None
+    base, exponent = root.args
+    if not exponent.is_Rational or exponent.is_Integer:
+        return None
+    if base.is_extended_real is not True:
+        return None
+    turned = sp.simplify(sp.expand_complex(number * sp.exp(sp.I * sp.pi * exponent)))
+    positive, negative = _real_number(number), _real_number(turned)
+    if positive is None or negative is None:
+        return None
+    alternatives = []
+    if positive:
+        alternatives.append(sp.Gt(base, 0))
+    if negative:
+        alternatives.append(sp.Lt(base, 0))
+    if exponent.is_positive:
+        alternatives.append(sp.Eq(base, 0))
+    condition = sp.Or(*alternatives)
+    if negative and not positive:
+        return condition, turned * (-base) ** exponent
+    return condition, number * root
+
+
+def _real_number(number: sp.Basic) -> bool | None:
+    """Whether the number `number` is real, decided exactly, or None."""
+    if number.is_extended_real is not None:
+        return bool(number.is_extended_real)
+    part = sp.simplify(sp.im(sp.expand_complex(number)))
+    return None if part.is_zero is None else bool(part.is_zero)
+
+
+def _power_reality(
+    value: sp.Pow, defined: _Defined
+) -> tuple[sp.Basic, sp.Basic] | None:
+    """`_reality` for a power: of a reciprocal, real where its base is, of another
+    integer power of a real base, real wherever defined, and of a root, real where the
+    base is real and not negative, or positive for a negative exponent. A root of a
+    power, `w^(2/3)`, is decided for a real base only, since it may be real for some
+    that aren't."""
+    base, exponent = value.args
+    if exponent == -1:
+        found = _reality(base, defined)
+        if found is None:
+            return None
+        condition, rewritten = found
+        return condition, 1 / rewritten
+    if exponent.is_Integer:
+        found = _reality(base, defined)
+        if found is None or found[0] is not sp.true:
+            return None
+        return sp.true, value
+    if not exponent.is_Rational:
+        return None
+    if abs(exponent.p) != 1 and base.is_extended_real is not True:
+        return None
+    found = _reality(base, defined)
+    if found is None:
+        return None
+    condition, rewritten = found
+    sign = sp.Ge(rewritten, 0) if exponent.is_positive else sp.Gt(rewritten, 0)
+    return sp.And(condition, sign), rewritten**exponent
+
+
+def _condition_stated(
+    condition: sp.Basic, context: Context, values: Sequence[sp.Basic] = ()
+) -> sp.Basic | None:
+    """`condition`, on the parameters of a solution, as an answer states it: in a
+    single real parameter, solved for it, `true` where it holds for every value of
+    the parameter's declared domain and `false` where it holds for none; in several,
+    as it is. None where a condition in one parameter can't be solved exactly.
+
+    A value of the parameter at which one of `values`, the solution's, is undefined
+    is not held against the condition, since there is no solution there to state it
+    for: `LN(a^2)` is real wherever it is defined."""
+    if isinstance(condition, BooleanAtom):
+        return condition
+    symbols = condition.free_symbols
+    if len(symbols) != 1:
+        return condition
+    (parameter,) = symbols
+    if parameter.is_extended_real is not True:
+        return None
+    holds = _holding(condition, parameter)
+    if holds is None:
+        return None
+    declared = Converter(context).declared_range(parameter)
+    if declared.is_subset(holds) is True:
+        return sp.true
+    fails = sp.Complement(declared, holds)
+    if (
+        values
+        and isinstance(fails, sp.FiniteSet)
+        and all(
+            any(_undefined_at(value, {parameter: point}) for value in values)
+            for point in fails.args
+        )
+    ):
+        return sp.true
+    narrowed = sp.Intersection(holds, declared)
+    if narrowed is sp.S.EmptySet:
+        return sp.false
+    written = _along_the_line(holds, parameter)
+    if narrowed != holds and not narrowed.has(sp.Intersection, sp.Complement):
+        shorter = _along_the_line(narrowed, parameter)
+        if sp.count_ops(shorter) < sp.count_ops(written):
+            return shorter
+    return written
+
+
+def under_conditions(
+    value: sp.Basic, conditions: Sequence[sp.Basic], context: Context
+) -> sp.Basic | None:
+    """A solution `IF(c, v)` found for a relation that holds where `conditions`, on the
+    parameters, do: `v` where they imply `c`, None where they contradict it, and the
+    solution as it is otherwise or where that isn't decided. Both are solved exactly
+    for their one real parameter, in its declared domain: under `a > 0` the solution
+    `IF(a >= 0, SQRT(a))` of `x^2 = a` is `SQRT(a)`, and under `a < 0` none."""
+    if not (isinstance(value, sp.Piecewise) and len(value.args) == 1):
+        return value
+    ((inner, condition),) = value.args
+    given = sp.And(*conditions)
+    symbols = condition.free_symbols | given.free_symbols
+    if len(symbols) != 1:
+        return value
+    (parameter,) = symbols
+    if parameter.is_extended_real is not True:
+        return value
+    holds, granted = _holding(condition, parameter), _holding(given, parameter)
+    if holds is None or granted is None:
+        return value
+    try:
+        granted = sp.Intersection(granted, Converter(context).declared_range(parameter))
+        if granted.is_subset(holds) is True:
+            return inner
+        if sp.Intersection(granted, holds) is sp.S.EmptySet:
+            return None
+    except Exception:
+        return value
+    return value
+
+
+def _along_the_line(holds: sp.Set, parameter: sp.Symbol) -> sp.Basic:
+    """The relation saying that `parameter` is in `holds`, a union of intervals and
+    points, each piece in order along the real line: `a <= -2 OR a >= 2`."""
+    pieces = holds.args if isinstance(holds, sp.Union) else (holds,)
+    ordered = sorted(pieces, key=lambda piece: piece.inf)
+    return InOrderOr(*(piece.as_relational(parameter) for piece in ordered))
+
+
+def _holding(condition: sp.Basic, parameter: sp.Symbol) -> sp.Set | None:
+    """The real values of `parameter` at which `condition` holds, solved exactly, or
+    None."""
+    if condition is sp.true:
+        return sp.S.Reals
+    if condition is sp.false:
+        return sp.S.EmptySet
+    if isinstance(condition, (sp.And, sp.Or)):
+        parts = [_holding(part, parameter) for part in condition.args]
+        if any(part is None for part in parts):
+            return None
+        join = sp.Intersection if isinstance(condition, sp.And) else sp.Union
+        return join(*parts)
+    if not isinstance(condition, Relational):
+        return None
+    try:
+        holds = sp.solveset(condition, parameter, sp.S.Reals)
+    except Exception:
+        return None
+    if holds.has(sp.ConditionSet) or not holds.is_subset(sp.S.Reals):
+        return None
+    return holds
+
+
 # -- formatting answers -------------------------------------------------------
 
 
@@ -8331,16 +8915,35 @@ def _equated(variable: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic
 
 def family_written(value: sp.Basic, context: Context) -> sp.Basic | None:
     """A family of solutions, written with arbitrary integers, as `_equated` writes it,
-    or None for any other value."""
+    or None for any other value. A family under a condition, `IF(c, v)`, is written
+    as `v` is."""
     if not any(_is_integer_index(symbol) for symbol in value.free_symbols):
         return None
-    if not isinstance(value, sp.Expr) or isinstance(value, sp.Piecewise):
+    inner = _family_guarded(value)
+    if not isinstance(inner, sp.Expr) or isinstance(inner, sp.Piecewise):
+        return None
+    if not any(_is_integer_index(symbol) for symbol in inner.free_symbols):
         return None
     return _value_written(value, context)
 
 
+def _family_guarded(value: sp.Basic) -> sp.Basic:
+    """`v` for a value `IF(c, v)`, and any other value as it is."""
+    if isinstance(value, sp.Piecewise) and len(value.args) == 1:
+        return value.args[0][0]
+    return value
+
+
 def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
     """A solution as `_equated` writes it."""
+    inner = _family_guarded(value)
+    if inner is not value and any(
+        _is_integer_index(symbol) for symbol in inner.free_symbols
+    ):
+        ((_, condition),) = value.args
+        return sp.Piecewise(
+            (_value_written(inner, context), normal_form(condition, context.order))
+        )
     integers = [symbol for symbol in value.free_symbols if _is_integer_index(symbol)]
     if integers and isinstance(value, sp.Expr) and not isinstance(value, sp.Piecewise):
         spread = sp.expand(value, log=False)
@@ -8572,7 +9175,7 @@ def listed_in_order(rows: Sequence[tuple[sp.Basic, ...]]) -> list[tuple[sp.Basic
     places = []
     for column in range(width):
         values = [row[column] if column < len(row) else sp.S.Zero for row in rows]
-        ordered = _value_order(values)
+        ordered = _under_one_condition(_value_order(values), values)
         places.append({value: place for place, value in enumerate(ordered)})
     return sorted(
         rows,
@@ -8580,6 +9183,36 @@ def listed_in_order(rows: Sequence[tuple[sp.Basic, ...]]) -> list[tuple[sp.Basic
             places[column].get(value, 0) for column, value in enumerate(row[:width])
         ),
     )
+
+
+def _under_one_condition(
+    ordered: list[sp.Basic], listed: Sequence[sp.Basic]
+) -> list[sp.Basic]:
+    """`ordered` with the values under the same condition, `IF(c, v)`, in the places
+    they hold, in the order of the values `v`, as `_value_order` puts them when they
+    come as in `listed`: `[IF(a >= 0, SQRT(a)), IF(a >= 0, -SQRT(a))]`, as `[SQRT(a),
+    -SQRT(a)]`."""
+    groups: dict[sp.Basic, list[int]] = {}
+    for index, value in enumerate(ordered):
+        if isinstance(value, sp.Piecewise) and len(value.args) == 1:
+            groups.setdefault(value.args[0][1], []).append(index)
+    reordered = list(ordered)
+    for condition, places in groups.items():
+        if len(places) < 2:
+            continue
+        inner = {ordered[index].args[0][0]: ordered[index] for index in places}
+        if len(inner) != len(places):
+            continue
+        values = [
+            value.args[0][0]
+            for value in dict.fromkeys(listed)
+            if isinstance(value, sp.Piecewise)
+            and len(value.args) == 1
+            and value.args[0][1] == condition
+        ]
+        for index, value in zip(places, _value_order(values), strict=True):
+            reordered[index] = inner[value]
+    return reordered
 
 
 def _value_order(values: Iterable[sp.Basic]) -> list[sp.Basic]:

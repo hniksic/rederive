@@ -1839,6 +1839,27 @@ class Converter:
             found = list(_REAL_SAMPLES)
         return [value for value in found if _admits(symbol, value)]
 
+    def declared_range(self, symbol: sp.Symbol) -> sp.Set:
+        """The real numbers the real variable `symbol` may take by its declared domain:
+        its interval where the bounds are numbers, cut to the sign its assumptions give.
+        An integer's range is the interval around its values."""
+        domain = self.context.domain(symbol.name)
+        found: sp.Set = sp.S.Reals
+        low, high = self._bound(domain.low), self._bound(domain.high)
+        if low is not None:
+            found = found & sp.Interval(low, sp.oo, not domain.closed_low, True)
+        if high is not None:
+            found = found & sp.Interval(-sp.oo, high, True, not domain.closed_high)
+        if symbol.is_positive:
+            found = found & sp.Interval.open(0, sp.oo)
+        elif symbol.is_nonnegative:
+            found = found & sp.Interval(0, sp.oo)
+        if symbol.is_negative:
+            found = found & sp.Interval.open(-sp.oo, 0)
+        elif symbol.is_nonpositive:
+            found = found & sp.Interval(-sp.oo, 0)
+        return found
+
     # -- operators ----------------------------------------------------------
 
     def over_equations(

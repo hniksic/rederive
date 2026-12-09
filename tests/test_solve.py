@@ -753,13 +753,14 @@ def test_a_real_solve_keeps_the_real_members_of_a_family():
     """A family with a real step is real or not as its offset is. One with an
     imaginary step has at most one real member: the one whose imaginary parts cancel,
     or, for a principal logarithm, the member at 0, every other one having a nonzero
-    imaginary part whatever the parameters are. Derive 6.1 answers `SOLVE(#e^x = a, x,
-    Real)` with `x = LN(a)`."""
-    assert simp("SOLVE(#e^x = a, x, Real)") == "x = LN(a)"
-    assert simp("SOLVE(2^x = a, x, Real)") == "x = LN(a)/LN(2)"
-    assert simp("SOLVE(#e^(2*x) = a, x, Real)") == "x = LN(a)/2"
+    imaginary part whatever the parameters are. That member is real where its
+    parameter allows, which the answer states: Derive 6.1 answers `SOLVE(#e^x = a, x,
+    Real)` with `x = LN(a)`, which for `a <= 0` is no real solution."""
+    assert simp("SOLVE(#e^x = a, x, Real)") == "x = IF(a > 0, LN(a))"
+    assert simp("SOLVE(2^x = a, x, Real)") == "x = IF(a > 0, LN(a)/LN(2))"
+    assert simp("SOLVE(#e^(2*x) = a, x, Real)") == "x = IF(a > 0, LN(a)/2)"
     assert simp("SOLVE(COSH(x) = a, x, Real)") == (
-        "x = LN(SQRT(a^2 - 1) + a) OR x = LN(a - SQRT(a^2 - 1))"
+        "x = IF(a >= 1, LN(SQRT(a^2 - 1) + a)) OR x = IF(a >= 1, LN(a - SQRT(a^2 - 1)))"
     )
     assert simp("SOLVE(#e^(#i*x) = 1, x, Real)") == "x = 2*pi*@n1"
     assert simp("SOLVE(SIN(x) = 1/2, x, Real)") == (
@@ -2673,7 +2674,8 @@ def test_solutions_of_an_inequality_lists_points_only():
 # -- domains and bounds -----------------------------------------------------------
 #
 # `SOLVE(u, x, Real)`, Derive 6's third argument, keeps solutions without an imaginary
-# component. Only solutions known to have one are dropped.
+# component. Solutions known to have one are dropped, and one that is real for some
+# values of the parameters only is written under the condition that it is.
 
 REAL = [
     ("SOLVE(x^3 + x^2 + x + 1, x, Real)", {"x = -1"}),
@@ -2686,8 +2688,8 @@ REAL = [
     # A family of complex values is dropped; one with a real representative stays.
     ("SOLVE(EXP(x) = -2, x, Real)", {"false"}),
     ("SOLVE(EXP(x) = 2, x, Real)", {"x = LN(2)"}),
-    # A solution with a parameter may be real, so it stays.
-    ("SOLVE(x^2 = a, x, Real)", {"x = -SQRT(a)", "x = SQRT(a)"}),
+    # A solution with a parameter is real where the parameter allows.
+    ("SOLVE(x^2 = a, x, Real)", {"x = IF(a >= 0, -SQRT(a))", "x = IF(a >= 0, SQRT(a))"}),
     # Answers that aren't values are not filtered: an identity, a range, and an
     # unsolved equation.
     ("SOLVE(x = x, x, Real)", {"true"}),
@@ -2722,6 +2724,242 @@ def test_a_real_root_written_through_the_imaginary_unit_is_kept():
 
 def test_real_filters_complex_roots_however_they_are_written():
     assert simp("SOLVE(x^4 + x + 1 = 0, x, Real)") == "false"
+
+
+#: A solution over the reals that is real for some values of the parameters only is
+#: written under the condition that it is, which holds at exactly those values, an end
+#: included where the solution is real there. Derive 6.1 writes no condition, giving
+#: `x = -SQRT(a) OR x = SQRT(a)` for `SOLVE(x^2 = a, x, Real)`; the TI-Nspire states it.
+REAL_WHERE = [
+    ("SOLVE(x^2 = a, x, Real)", "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a))"),
+    ("SOLUTIONS(x^2 = a, x, Real)", "[IF(a >= 0, SQRT(a)), IF(a >= 0, -SQRT(a))]"),
+    ("SOLVE(x^4 = a, x, Real)", "x = IF(a >= 0, -a^(1/4)) OR x = IF(a >= 0, a^(1/4))"),
+    ("SOLVE(x^2 = -a, x, Real)", "x = IF(a <= 0, -SQRT(-a)) OR x = IF(a <= 0, SQRT(-a))"),
+    (
+        "SOLVE(x^2 + a*x + 1 = 0, x, Real)",
+        "x = IF(a <= -2 OR a >= 2, -(SQRT(a^2 - 4) + a)/2)"
+        " OR x = IF(a <= -2 OR a >= 2, (SQRT(a^2 - 4) - a)/2)",
+    ),
+    (
+        "SOLVE(x^2 = LN(a), x, Real)",
+        "x = IF(a >= 1, -SQRT(LN(a))) OR x = IF(a >= 1, SQRT(LN(a)))",
+    ),
+    # Of the cube roots, the principal one is real for `a >= 0`, the one at an angle
+    # of `2*pi/3` from it for `a <= 0`, where it is the real cube root, and the third
+    # only at 0, where it is the first.
+    ("SOLVE(x^3 = a, x, Real)", "x = IF(a <= 0, -(-a)^(1/3)) OR x = IF(a >= 0, a^(1/3))"),
+    ("SOLUTIONS(x^3 = a, x, Real)", "[IF(a >= 0, a^(1/3)), IF(a <= 0, -(-a)^(1/3))]"),
+    ("SOLVE(x^5 = a, x, Real)", "x = IF(a <= 0, -(-a)^(1/5)) OR x = IF(a >= 0, a^(1/5))"),
+    # `#i*a` is real only where it is 0.
+    ("SOLVE(x^2 + a^2 = 0, x, Real)", "x = IF(a = 0, 0)"),
+    # A family is real or not as its offset is.
+    (
+        "SOLVE(SIN(x) = a, x, Real)",
+        "x = IF(-1 <= a <= 1, -ASIN(a) + 2*pi*@n1 + pi)"
+        " OR x = IF(-1 <= a <= 1, ASIN(a) + 2*pi*@n1)",
+    ),
+    (
+        "SOLUTIONS(SIN(x) = a, x, Real)",
+        "[IF(-1 <= a <= 1, ASIN(a) + 2*pi*@n1),"
+        " IF(-1 <= a <= 1, -ASIN(a) + 2*pi*@n1 + pi)]",
+    ),
+    (
+        "SOLVE(COS(x) = a, x, Real)",
+        "x = IF(-1 <= a <= 1, 2*pi*@n1 - ACOS(a))"
+        " OR x = IF(-1 <= a <= 1, ACOS(a) + 2*pi*@n1)",
+    ),
+    (
+        "SOLVE(SIN(x)^2 = a, x, Real)",
+        "x = IF(0 <= a <= 1, pi*@n1 - ASIN(SQRT(a)))"
+        " OR x = IF(0 <= a <= 1, ASIN(SQRT(a)) + pi*@n1)",
+    ),
+    ("SOLVE(TAN(x) = a, x, Real)", "x = ATAN(a) + pi*@n1"),
+    ("SOLVE(TAN(x) = SQRT(a), x, Real)", "x = IF(a >= 0, ATAN(SQRT(a)) + pi*@n1)"),
+    ("SOLVE(TANH(x) = a, x, Real)", "x = IF(-1 < a < 1, LN(-2/(a - 1) - 1)/2)"),
+    # A step `2*#i*pi/k` is nonzero wherever it is defined, so only the member at 0
+    # may be real.
+    ("SOLVE(#e^(k*x) = a, x, Real)", "x = IF(a > 0, LN(a)/k)"),
+    ("SOLVE(#e^(k*t) = 2, t, Real)", "t = LN(2)/k"),
+    ("SOLVE(#e^(k^2*x) = a, x, Real)", "x = IF(a > 0, LN(a)/k^2)"),
+    ("SOLVE(#e^(k*x) = a, x)", "x = LN(a)/k + 2*#i*pi*@n1/k"),
+    # So is a step `2*#i*pi*k`, which is 0 only where the equation is undefined.
+    ("SOLVE(#e^(x/k) = a, x, Real)", "x = IF(a > 0, k*LN(a))"),
+    ("SOLVE(#e^(-x/k) = a, x, Real)", "x = IF(a > 0, -k*LN(a))"),
+    ("SOLVE(#e^(x/k) = a, x)", "x = k*LN(a) + 2*#i*pi*@n1*k"),
+    # A value that is real where a parameter makes it 0 is real there only where the
+    # equation is defined: none of these is at `k = 0`, while `x^2 = a*b^2` is solved
+    # by 0 at `b = 0` below.
+    ("SOLVE(x/k = SQRT(a), x, Real)", "x = IF(a >= 0, SQRT(a)*k)"),
+    (
+        "SOLVE(x^2/k^2 = a, x, Real)",
+        "x = IF(a >= 0, -SQRT(a)*k) OR x = IF(a >= 0, SQRT(a)*k)",
+    ),
+    (
+        "SOLVE(SIN(x/k) = a, x, Real)",
+        "x = IF(-1 <= a <= 1, -k*ASIN(a) + 2*pi*@n1*k + pi*k)"
+        " OR x = IF(-1 <= a <= 1, k*ASIN(a) + 2*pi*@n1*k)",
+    ),
+    # A step real wherever it is defined gives the families a solve without Real does.
+    (
+        "SOLVE(SIN(k*x) = 1/2, x, Real)",
+        "x = 2*pi*@n1/k + 5*pi/(6*k) OR x = 2*pi*@n1/k + pi/(6*k)",
+    ),
+    (
+        "SOLVE(SIN(k*x) = a, x, Real)",
+        "x = IF(-1 <= a <= 1, 2*pi*@n1/k + (pi - ASIN(a))/k)"
+        " OR x = IF(-1 <= a <= 1, ASIN(a)/k + 2*pi*@n1/k)",
+    ),
+    (
+        "SOLUTIONS(SIN(k*x) = a, x, Real)",
+        "[IF(-1 <= a <= 1, ASIN(a)/k + 2*pi*@n1/k),"
+        " IF(-1 <= a <= 1, -ASIN(a)/k + 2*pi*@n1/k + pi/k)]",
+    ),
+    ("SOLVE(TAN(k*x) = a, x, Real)", "x = ATAN(a)/k + pi*@n1/k"),
+    ("SOLVE(COS(k*x) = 1, x, Real)", "x = 2*pi*@n1/k"),
+    (
+        "SOLVE(SIN(x/k) = 1/2, x, Real)",
+        "x = 2*pi*@n1*k + 5*pi*k/6 OR x = 2*pi*@n1*k + pi*k/6",
+    ),
+    ("SOLVE(SINH(x) = a, x, Real)", "x = LN(SQRT(a^2 + 1) + a)"),
+    # Several parameters: the condition stays as it is.
+    (
+        "SOLVE(x^2 = a - b, x, Real)",
+        "x = IF(a - b >= 0, -SQRT(a - b)) OR x = IF(a - b >= 0, SQRT(a - b))",
+    ),
+    (
+        "SOLVE(x^2 + b*x + c = 0, x, Real)",
+        "x = IF(b^2 - 4*c >= 0, -(SQRT(b^2 - 4*c) + b)/2)"
+        " OR x = IF(b^2 - 4*c >= 0, (SQRT(b^2 - 4*c) - b)/2)",
+    ),
+    # `SQRT(a)*b` is real where `a >= 0`, and where `b = 0`, whatever `a` is.
+    (
+        "SOLVE(x^2 = a*b^2, x, Real)",
+        "x = IF(a >= 0 OR b = 0, -SQRT(a)*b) OR x = IF(a >= 0 OR b = 0, SQRT(a)*b)",
+    ),
+    # A family already under a condition on its integer is under both.
+    (
+        "SOLVE(SIN(x - SQRT(a))/(x - SQRT(a)) = 0, x, Real)",
+        "x = IF(@n1 /= 0 AND a >= 0, pi*@n1 + SQRT(a))",
+    ),
+    # The solutions of factors, and of disjuncts.
+    (
+        "SOLVE((x^2 - a)*(x - b) = 0, x, Real)",
+        "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a)) OR x = b",
+    ),
+    (
+        "SOLVE(SIN(x)*(x^2 - a) = 0, x, Real)",
+        "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a)) OR x = pi*@n1",
+    ),
+    (
+        "SOLVE(x^2 = a OR #e^x = b, x, Real)",
+        "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a)) OR x = IF(b > 0, LN(b))",
+    ),
+    # A system's solution is real where all its values are.
+    (
+        "SOLVE([x^2 = a, y = x], [x, y], Real)",
+        "[x = IF(a >= 0, SQRT(a)) AND y = IF(a >= 0, SQRT(a)),"
+        " x = IF(a >= 0, -SQRT(a)) AND y = IF(a >= 0, -SQRT(a))]",
+    ),
+    (
+        "SOLUTIONS([x^2 = a, y = x], [x, y], Real)",
+        "[[IF(a >= 0, SQRT(a)), IF(a >= 0, SQRT(a))],"
+        " [IF(a >= 0, -SQRT(a)), IF(a >= 0, -SQRT(a))]]",
+    ),
+    (
+        "SOLVE([x^2 = a, y^2 = b], [x, y], Real)",
+        "[x = IF(a >= 0 AND b >= 0, SQRT(a)) AND y = IF(a >= 0 AND b >= 0, SQRT(b)),"
+        " x = IF(a >= 0 AND b >= 0, SQRT(a)) AND y = IF(a >= 0 AND b >= 0, -SQRT(b)),"
+        " x = IF(a >= 0 AND b >= 0, -SQRT(a)) AND y = IF(a >= 0 AND b >= 0, SQRT(b)),"
+        " x = IF(a >= 0 AND b >= 0, -SQRT(a)) AND y = IF(a >= 0 AND b >= 0, -SQRT(b))]",
+    ),
+    # Conditions given with the equation that decide the solution's.
+    ("SOLVE(x^2 = a AND a > 0, x, Real)", "(x = -SQRT(a) OR x = SQRT(a)) AND a > 0"),
+    (
+        "SOLUTIONS(x^2 = a AND a > 0, x, Real)",
+        "[IF(a > 0, SQRT(a)), IF(a > 0, -SQRT(a))]",
+    ),
+    ("SOLVE(x^2 = a AND a < 0, x, Real)", "false"),
+    (
+        "SOLVE(x^2 = a AND a > -1, x, Real)",
+        "(x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a))) AND a > -1",
+    ),
+    ("SOLVE(SQRT(x) = a AND a > 0, x)", "x = a^2 AND a > 0"),
+    # Bounds that bound nothing ask for the real solutions too.
+    (
+        "SOLVE(x^2 = a, x, -inf, inf)",
+        "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a))",
+    ),
+    ("SOLUTIONS(x^2 = a, x, -inf, inf)", "[IF(a >= 0, SQRT(a)), IF(a >= 0, -SQRT(a))]"),
+    # Without Real nothing is filtered, and a solution real wherever it is defined, or
+    # already under its condition, stays as it is.
+    ("SOLVE(x^2 = a, x)", "x = -SQRT(a) OR x = SQRT(a)"),
+    ("SOLVE(SIN(x) = a, x)", "x = -ASIN(a) + 2*pi*@n1 + pi OR x = ASIN(a) + 2*pi*@n1"),
+    ("SOLVE(SQRT(x) = a, x, Real)", "x = IF(a >= 0, a^2)"),
+    ("SOLVE(ASIN(x) = a, x, Real)", "x = IF(-pi/2 <= a <= pi/2, SIN(a))"),
+    ("SOLVE(LN(x) = a, x, Real)", "x = #e^a"),
+    ("SOLVE(SIN(x) = 2, x, Real)", "false"),
+    # Where the exact condition isn't found, the solution stays as it is:
+    # `SQRT(a) - SQRT(b)` is real where `a = b < 0` too, `COS(SQRT(a))` for every `a`.
+    ("SOLVE(x = SQRT(a) - SQRT(b), x, Real)", "x = SQRT(a) - SQRT(b)"),
+    ("SOLVE(x = COS(SQRT(a)), x, Real)", "x = COS(SQRT(a))"),
+    (
+        "SOLVE(x^2 = SQRT(a) + SQRT(b), x, Real)",
+        "x = -SQRT(SQRT(a) + SQRT(b)) OR x = SQRT(SQRT(a) + SQRT(b))",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), REAL_WHERE, ids=str)
+def test_a_real_solution_states_where_it_is_real(text, expected):
+    assert simp(text) == expected
+
+
+#: Declared domains decide the condition where they can: a solution real at every value
+#: of the domain has none, one real at none is dropped, and a parameter declared
+#: complex leaves the solution as it is.
+REAL_WHERE_DECLARED = [
+    (
+        "a :epsilon Real (0, inf)",
+        "SOLVE(x^2 = a, x, Real)",
+        "x = -SQRT(a) OR x = SQRT(a)",
+    ),
+    ("a :epsilon Real [0, inf)", "SOLVE(x^2 = a, x, Real)", "x = -SQRT(a) OR x = SQRT(a)"),
+    ("a :epsilon Real (1, 5)", "SOLVE(x^2 = a, x, Real)", "x = -SQRT(a) OR x = SQRT(a)"),
+    ("a :epsilon Real (-inf, 0)", "SOLVE(x^2 = a, x, Real)", "false"),
+    ("a :epsilon Complex", "SOLVE(x^2 = a, x, Real)", "x = -SQRT(a) OR x = SQRT(a)"),
+    (
+        "a :epsilon Integer",
+        "SOLVE(x^2 = a, x, Real)",
+        "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a))",
+    ),
+    (
+        "a :epsilon Real (-1/2, 1/2)",
+        "SOLVE(SIN(x) = a, x, Real)",
+        "x = -ASIN(a) + 2*pi*@n1 + pi OR x = ASIN(a) + 2*pi*@n1",
+    ),
+    (
+        "a :epsilon Complex",
+        "SOLVE(SIN(x) = a, x, Real)",
+        "x = -ASIN(a) + 2*pi*@n1 + pi OR x = ASIN(a) + 2*pi*@n1",
+    ),
+    ("a :epsilon Real (-inf, 0)", "SOLVE(#e^x = a, x, Real)", "false"),
+    (
+        "a :epsilon Real (0, inf)",
+        "SOLVE(x^2 + a*x + 1 = 0, x, Real)",
+        "x = IF(a >= 2, -(SQRT(a + 2)*SQRT(a - 2) + a)/2)"
+        " OR x = IF(a >= 2, (SQRT(a + 2)*SQRT(a - 2) - a)/2)",
+    ),
+    # `#i*SQRT(a)` is real only where `a = 0`, where both solutions are 0.
+    ("a :epsilon Real [0, inf)", "SOLVE(x^2 + a = 0, x, Real)", "x = IF(a = 0, 0)"),
+]
+
+
+@pytest.mark.parametrize(("declaration", "text", "expected"), REAL_WHERE_DECLARED, ids=str)
+def test_a_declared_domain_decides_where_a_real_solution_is_real(
+    declaration, text, expected
+):
+    name, domain = domain_of_node(parse(declaration))
+    assert simp(text, Context(domains={name: domain})) == expected
 
 
 def test_real_is_answered_in_every_precision_mode():
@@ -3862,26 +4100,26 @@ def test_a_candidate_holds_on_the_side_of_zero_where_its_root_is_written():
     # The real candidates hold for `x >= 0`, the complex ones, where `v^2 + 1` is a
     # cube root of unity times `ABS(x)^(2/3)`, for `x <= 0`.
     assert simp("SOLUTIONS((v^2 + 1)^(3/2) = x, v)") == (
-        "[IF(x <= 0, -SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
-        "IF(x <= 0, SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
-        "IF(x <= 0, -SQRT(2)*SQRT(-(1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
+        "[IF(x <= 0, SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
+        "IF(x <= 0, -SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
         "IF(x <= 0, SQRT(2)*SQRT(-(1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
-        "IF(x >= 0, -SQRT(x^(2/3) - 1)), IF(x >= 0, SQRT(x^(2/3) - 1))]"
+        "IF(x <= 0, -SQRT(2)*SQRT(-(1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
+        "IF(x >= 0, SQRT(x^(2/3) - 1)), IF(x >= 0, -SQRT(x^(2/3) - 1))]"
     )
     # At `x = 0` the candidates are undefined, though the equation evaluates to 0.
     assert simp("SOLUTIONS(x - 2/(v^2 + 1)^(3/2) = 0, v)") == (
-        "[IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
+        "[IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
-        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
-        " - 2)/2), "
-        "IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
+        "IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
         "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
-        "IF(x > 0, -SQRT(2^(2/3)/x^(2/3) - 1)), IF(x > 0, SQRT(2^(2/3)/x^(2/3) - 1))]"
+        "IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
+        " - 2)/2), "
+        "IF(x > 0, SQRT(2^(2/3)/x^(2/3) - 1)), IF(x > 0, -SQRT(2^(2/3)/x^(2/3) - 1))]"
     )
     assert simp("SOLUTIONS(SQRT(v^2 + 1) = x, v)") == (
-        "[IF(x >= 0, -SQRT(x^2 - 1)), IF(x >= 0, SQRT(x^2 - 1))]"
+        "[IF(x >= 0, SQRT(x^2 - 1)), IF(x >= 0, -SQRT(x^2 - 1))]"
     )
 
 
@@ -3889,19 +4127,19 @@ def test_a_principal_power_of_a_root_of_unity_is_decided_exactly():
     # `v^(5/2)` is real for `v` at an angle of 0 or `+-4*pi/5` where `x >= 0`, and at
     # `+-2*pi/5` where `x <= 0`.
     assert simp("SOLVE(x = v^(5/2), v)") == (
-        "v = IF(x <= 0, #i*(SQRT(2)*SQRT(SQRT(5) + 5) - SQRT(5)*#i + #i)*(-x)^(2/5)/4)"
-        " OR v = IF(x <= 0, -#i*(SQRT(2)*SQRT(SQRT(5) + 5) + SQRT(5)*#i - #i)"
+        "v = IF(x <= 0, -#i*(SQRT(2)*SQRT(SQRT(5) + 5) + SQRT(5)*#i - #i)"
         "*(-x)^(2/5)/4)"
+        " OR v = IF(x <= 0, #i*(SQRT(2)*SQRT(SQRT(5) + 5) - SQRT(5)*#i + #i)*(-x)^(2/5)/4)"
+        " OR v = IF(x >= 0, x^(2/5))"
         " OR v = IF(x >= 0, -#i*(SQRT(2)*SQRT(5 - SQRT(5)) - SQRT(5)*#i - #i)"
         "*x^(2/5)/4)"
         " OR v = IF(x >= 0, #i*(SQRT(2)*SQRT(5 - SQRT(5)) + SQRT(5)*#i + #i)*x^(2/5)/4)"
-        " OR v = IF(x >= 0, x^(2/5))"
     )
     assert simp("SOLVE(x = v^(7/2), v)") == (
-        "v = IF(x <= 0, (COS(2*pi/7) + #i*SIN(2*pi/7))*(-x)^(2/7))"
-        " OR v = IF(x <= 0, (COS(2*pi/7) - #i*SIN(2*pi/7))*(-x)^(2/7))"
-        " OR v = IF(x <= 0, -(COS(pi/7) + #i*SIN(pi/7))*(-x)^(2/7))"
+        "v = IF(x <= 0, -(COS(pi/7) + #i*SIN(pi/7))*(-x)^(2/7))"
         " OR v = IF(x <= 0, -(COS(pi/7) - #i*SIN(pi/7))*(-x)^(2/7))"
+        " OR v = IF(x <= 0, (COS(2*pi/7) + #i*SIN(2*pi/7))*(-x)^(2/7))"
+        " OR v = IF(x <= 0, (COS(2*pi/7) - #i*SIN(2*pi/7))*(-x)^(2/7))"
         " OR v = IF(x >= 0, -(COS(3*pi/7) + #i*SIN(3*pi/7))*x^(2/7))"
         " OR v = IF(x >= 0, -(COS(3*pi/7) - #i*SIN(3*pi/7))*x^(2/7))"
         " OR v = IF(x >= 0, x^(2/7))"
