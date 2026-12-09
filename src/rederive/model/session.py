@@ -771,7 +771,7 @@ class Session:
         if editing is not None and not editing.whole:
             return False
         state = self.state if editing is None else editing.state
-        return parse_expression(text, state).node.kind is Kind.SHOWVALUE
+        return self._parse(text, state).node.kind is Kind.SHOWVALUE
 
     def unfinished(self, text: str, editing: Editing | None = None) -> bool:
         """Whether `text` is the start of an expression, still to be continued.
@@ -788,7 +788,7 @@ class Session:
         if text.rstrip().endswith(":="):
             return True
         try:
-            parse_expression(text, self.state if editing is None else editing.state)
+            self._parse(text, None if editing is None else editing.state)
         except DeriveSyntaxError as error:
             return error.offset >= len(text)
         return False

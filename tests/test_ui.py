@@ -2534,6 +2534,14 @@ async def test_a_trailing_operator_leaves_the_expression_unfinished(app):
         assert entries(app) == ["23 + 45"]
 
 
+async def test_a_line_can_refer_to_an_entry(app):
+    async with app.run_test() as pilot:
+        await author(pilot, "10!")
+        await author(pilot, "#1+10")
+        await pilot.press("a", *"#2 +", "enter", *"1", "enter")
+        assert entries(app) == ["10!", "10! + 10", "10! + 10 + 1"]
+
+
 async def test_a_mistake_before_the_end_is_refused_rather_than_continued(app):
     async with app.run_test() as pilot:
         await pilot.press("a", *"1 +* 2", "enter")

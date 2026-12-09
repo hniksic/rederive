@@ -177,6 +177,16 @@ def test_a_trailing_equals_is_what_shows_a_value(session):
         session.shows_value("2^3 +")
 
 
+def test_a_reference_reads_as_the_entry_it_names_when_asking_about_a_line(session):
+    """The Author line asks these before it enters the line, and must not refuse a
+    reference the line itself would accept."""
+    session.author("10!")
+    assert not session.shows_value("#1 + 10")
+    assert session.shows_value("#1 + 10=")
+    assert session.unfinished("#1 +")
+    assert not session.unfinished("#1 + 10")
+
+
 @pytest.mark.parametrize(
     "text", ["f(x", "LOOP(IF(n = 1, RETURN k)", "23 +", "[1, 2;\n3", "2^"]
 )
