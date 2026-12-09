@@ -3453,6 +3453,101 @@ def test_an_export_names_only_the_surfaces_in_the_picture(deep, space, monkeypat
     assert written == [one.named]
 
 
+def test_an_export_writes_the_names_in_a_strip_above_the_picture(deep, space):
+    from pyqtgraph.Qt import QtGui
+
+    deep.add(_surface("x + y", label="#1"))
+    picture = QtGui.QImage(200, 100, QtGui.QImage.Format.Format_RGB32)
+    picture.fill(QtGui.QColor("#123456"))
+    named = deep._name_surfaces(picture)
+    # The picture stands whole under a strip as tall as the names need, so nothing
+    # written there can fall on the box or what it holds.
+    scale = picture.height() / max(deep.view.height(), 1)
+    strip = round((space.NAME_TOP + space.NAME_LINE) * scale)
+    assert named.height() == picture.height() + strip
+    assert named.pixelColor(0, strip).name() == "#123456"
+    assert named.pixelColor(0, named.height() - 1).name() == "#123456"
+    assert named.pixelColor(0, 0).name() == "#ffffff"
+    # Without names there is no strip.
+    deep._toggle_legend()
+    assert deep._name_surfaces(picture).height() == picture.height()
+
+
+def _camera(elevation, azimuth, distance=23.0):
+    up, around = np.radians(elevation), np.radians(azimuth)
+    return (
+        distance * np.cos(up) * np.cos(around),
+        distance * np.cos(up) * np.sin(around),
+        distance * np.sin(up),
+    )
+
+
+@pytest.mark.parametrize(
+    ("elevation", "azimuth", "corner"),
+    [
+        # The starting view, from in front and to the right: the left edge is at -x,
+        # -y, nearer the camera than the far corner the numbers used to stand on.
+        (30.0, -60.0, (-1.0, -1.0)),
+        (30.0, 30.0, (1.0, -1.0)),
+        (30.0, 150.0, (1.0, 1.0)),
+        (30.0, -150.0, (-1.0, 1.0)),
+        # From below the left edge is the same as from above.
+        (-35.0, -60.0, (-1.0, -1.0)),
+        # Facing the xz and yz planes, the front edge on the left: the one behind it
+        # stands inside the outline.
+        (0.0, -90.0, (-1.0, -1.0)),
+        (0.0, 0.0, (1.0, -1.0)),
+    ],
+)
+def test_the_z_axis_stands_on_the_left_edge_of_the_outline(
+    solid, elevation, azimuth, corner
+):
+    assert solid.upright(_camera(elevation, azimuth), (0.0, 0.0, 0.0)) == corner
+
+
+def test_the_z_axis_edge_holds_until_another_is_clearly_further_left(solid):
+    # Turning through the line where two edges change places, the numbers stay on
+    # the edge they were on until the other is left of it by more than the slack.
+    target = (0.0, 0.0, 0.0)
+    before = solid.upright(_camera(30.0, -15.0), target)
+    after = solid.upright(_camera(30.0, -14.0), target)
+    assert before != after
+    assert solid.upright(_camera(30.0, -14.0), target, before) == before
+    assert solid.upright(_camera(30.0, -10.0), target, before) == after
+    # Turning back, the same holds the other way.
+    assert solid.upright(_camera(30.0, -15.0), target, after) == after
+    # Looking straight down, the edge kept is the one held.
+    assert solid.upright((0.0, 0.0, 23.0), target, (1.0, 1.0)) == (1.0, 1.0)
+
+
+def test_the_floor_numbers_stand_on_the_edges_at_the_bottom_of_the_picture(solid):
+    # From above, the floor edges nearest the camera; from below, those farthest.
+    assert solid.floored(_camera(30.0, -60.0)) == (-1.0, 1.0)
+    assert solid.floored(_camera(-35.0, -60.0)) == (1.0, -1.0)
+
+
+def test_every_number_and_name_stands_outside_the_box(deep, space):
+    deep.add(_shape(SPHERE))
+    for elevation, azimuth in ((30.0, -60.0), (30.0, 150.0), (-35.0, 40.0)):
+        deep.view.setCameraPosition(elevation=elevation, azimuth=azimuth)
+        written = [
+            item.pos
+            for item in deep.labels + deep.names
+            if item.text
+        ]
+        assert written
+        for where in written:
+            assert max(abs(where[0]), abs(where[1])) > space.HALF + 0.3
+        # The z axis is on the edge `upright` picks.
+        assert deep._upright == space.upright(
+            tuple(
+                getattr(deep.view.cameraPosition(), axis)() for axis in ("x", "y", "z")
+            ),
+            (0.0, 0.0, 0.0),
+            deep._upright,
+        )
+
+
 def test_a_wire_hides_behind_a_solid_painted_in_the_canvas(deep, solid, space):
     import pyqtgraph as pg
 

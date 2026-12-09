@@ -91,11 +91,15 @@ const PANE_HEIGHT = 620;
 // The three axes, in the order the box reports its ticks and its names in.
 const AXES = ['x', 'y', 'z'];
 
-// How the plot list is written into an exported picture: the size of the words
-// and how far in from the corner they stand, in logical pixels. The card is a
-// picture of the scene alone, and the legend is a floating element over it, so
-// an export that did not write the names would be a picture that had lost half
-// of what it showed.
+// The four upright edges of the box, by the signs of their x and y, in the order
+// `plot/surface.py` lists them, which decides a tie the same way.
+const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+
+// How the plot list is written into an exported picture, in a strip above it:
+// the size of the words and how far in from the strip's edges they stand, in
+// logical pixels. The card is a picture of the scene alone, and the legend is a
+// floating element over it, so an export that did not write the names would be a
+// picture that had lost half of what it showed.
 const LEGEND_PX = 12;
 const LEGEND_MARGIN_PX = 10;
 
@@ -243,6 +247,8 @@ class Solid {
     this.plots = new Map();
     this.order = [];
     this.standing = null;
+    // The upright edge the z axis was last put on, kept as the camera turns.
+    this.upright = null;
     this.listed = true;
     this.boxed = true;
     // Whether the numbers along the box edges and the names of the axes are
@@ -829,11 +835,13 @@ class Solid {
 
   // Put the tick marks and the numbers on the box edges nearest the camera.
   //
-  // Three edges carry them: the two bottom edges of the side the camera is on,
-  // which is where a number sits in front of the picture rather than behind it,
-  // and for the upright axis the vertical edge farthest from the camera. Which
-  // edges those are changes as the view turns, so this runs on every camera
-  // move; it is a few dozen positions.
+  // Three edges carry them, all on the box's outline as the camera sees it, where
+  // nothing in the box stands in front of a number or under it: two floor edges
+  // at the bottom of the picture (the two nearest the camera, or seen from below
+  // the floor the two farthest, as `plot/surface.py`'s `floored` says), and for
+  // the upright axis the left of the two upright edges on the outline (see
+  // `_upright`). Which edges those are changes as the view turns, so this runs
+  // on every camera move; it is a few dozen positions.
   //
   // An axis pointing at the camera is left unnumbered. Facing the xy plane
   // makes the whole z axis one point of the screen, and five numbers stacked on
@@ -852,15 +860,18 @@ class Solid {
     const half = box.world / 2;
     const floor = -half;
     const at = this.camera.position;
-    const nearY = at.y < 0 ? -half : half;
-    const nearX = at.x < 0 ? -half : half;
-    const farX = -nearX;
-    const farY = -nearY;
+    // Below the floor, the floor edges on the outline are the far ones.
+    const flip = at.z < -half ? -1 : 1;
+    const nearY = (at.y < 0 ? -half : half) * flip;
+    const nearX = (at.x < 0 ? -half : half) * flip;
+    this.upright = this._upright(half, this.upright);
+    const sideX = this.upright[0] * half;
+    const sideY = this.upright[1] * half;
     const outY = Math.sign(nearY);
     const outX = Math.sign(nearX);
     // The upright edge is a corner, so its numbers stand out along both floor
-    // directions at once rather than along either.
-    const up = [Math.sign(farX) * 0.7, Math.sign(farY) * 0.7];
+    // directions at once, away from the box.
+    const up = [this.upright[0] * 0.7, this.upright[1] * 0.7];
     const headOn = this._headOn();
     const ticks = box.ticks || {};
     const segments = [];
@@ -875,16 +886,49 @@ class Solid {
     };
     ruler('x', (value) => [value, nearY, floor], [0, outY, 0]);
     ruler('y', (value) => [nearX, value, floor], [outX, 0, 0]);
-    ruler('z', (value) => [farX, farY, value], [up[0], up[1], 0]);
+    ruler('z', (value) => [sideX, sideY, value], [up[0], up[1], 0]);
     const names = [
       [0, nearY + outY * look.out.name, floor],
       [nearX + outX * look.out.name, 0, floor],
-      [farX + up[0] * look.out.label, farY + up[1] * look.out.label, half + look.out.rise],
+      [sideX + up[0] * look.out.name, sideY + up[1] * look.out.name, 0],
     ];
     this.axes.forEach((name, axis) => {
       if (name) written.push({ where: names[axis], text: name, name: true });
     });
     this._write(segments, written);
+  }
+
+  // The upright edge that carries the z axis, as the signs of its x and y: the
+  // left of the two on the box's outline, kept while no other stands farther
+  // left by more than the slack, so the numbers don't flicker where two edges
+  // change places. This is `plot/surface.py`'s `upright` step for step, written
+  // here because the page turns its camera without asking Python; the two must
+  // stay in step, which the tests hold them to.
+  _upright(half, held) {
+    const at = this.camera.position;
+    const target = this.controls.target;
+    let aheadX = target.x - at.x;
+    let aheadY = target.y - at.y;
+    const length = Math.hypot(aheadX, aheadY);
+    if (length < 1e-9) return held || CORNERS[0];
+    aheadX /= length;
+    aheadY /= length;
+    const rightX = aheadY;
+    const rightY = -aheadX;
+    const spots = CORNERS.map(([signX, signY]) => {
+      const awayX = signX * half - at.x;
+      const awayY = signY * half - at.y;
+      return [awayX * rightX + awayY * rightY, awayX * aheadX + awayY * aheadY];
+    });
+    const bearings = spots.every(([, ahead]) => ahead > 0)
+      ? spots.map(([side, ahead]) => side / ahead)
+      : spots.map(([side]) => side / half);
+    const least = Math.min(...bearings);
+    const kept = held
+      ? CORNERS.findIndex(([x, y]) => x === held[0] && y === held[1])
+      : -1;
+    if (kept >= 0 && bearings[kept] <= least + look.slack) return CORNERS[kept];
+    return CORNERS[bearings.indexOf(least)];
   }
 
   // Which axes point so nearly at the camera that they have no length on the
@@ -1163,28 +1207,48 @@ class Solid {
   //
   // The card is painted on paper and read back in the same task, then painted
   // dark again, so the screen never shows the paper colors. The numbers and names
-  // on the box and the legend are DOM over the card, so they are written onto the
-  // copy afterwards, where `_write` last put them. A pane with no card answers
-  // with nothing, and the caller says so.
+  // on the box are DOM over the card, so they are written onto the copy
+  // afterwards, where `_write` last put them. The plot list goes in a strip of
+  // its own above the picture rather than over it: a name is often as wide as
+  // the pane allows, and the top of the picture is where the box, its z axis and
+  // tall surfaces reach. A pane with no card answers with nothing, and the caller
+  // says so.
   _photograph() {
     if (this.renderer === undefined) return null;
     const source = this.renderer.domElement;
+    const ratio = source.width / Math.max(source.clientWidth, 1);
+    const named = this._named();
+    const strip = named.length
+      ? Math.round((2 * LEGEND_MARGIN_PX + LEGEND_PX * 1.4 * named.length) * ratio)
+      : 0;
     const shot = document.createElement('canvas');
     shot.width = source.width;
-    shot.height = source.height;
+    shot.height = source.height + strip;
     const ctx = shot.getContext('2d');
+    ctx.fillStyle = look.sheet.ground;
+    ctx.fillRect(0, 0, shot.width, strip);
     this._onPaper(true);
     try {
       this._paint();
-      ctx.drawImage(source, 0, 0);
+      ctx.drawImage(source, 0, strip);
     } finally {
       this._onPaper(false);
       this._paint();
     }
-    const ratio = shot.width / Math.max(source.clientWidth, 1);
+    ctx.save();
+    ctx.translate(0, strip);
     this._letter(ctx, ratio);
-    this._namePlots(ctx, ratio);
+    ctx.restore();
+    this._namePlots(ctx, ratio, named);
     return shot;
+  }
+
+  // The plots a photograph names: those drawn, while the legend is shown.
+  _named() {
+    if (!this.listed) return [];
+    return this.order
+      .map((serial) => this.plots.get(serial))
+      .filter((plot) => plot !== undefined && !plot.hidden);
   }
 
   // The card's colors switched between the screen's and paper's: the ground, the
@@ -1223,17 +1287,16 @@ class Solid {
     ctx.restore();
   }
 
-  _namePlots(ctx, ratio) {
-    if (!this.listed || this.order.length === 0) return;
+  // The plot list, written into the strip above the picture, each name in its
+  // paper color.
+  _namePlots(ctx, ratio, named) {
     const size = LEGEND_PX * ratio;
     ctx.save();
     ctx.font = `${size}px "DejaVu Sans", "Liberation Sans", system-ui, sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     let down = LEGEND_MARGIN_PX * ratio;
-    for (const serial of this.order) {
-      const plot = this.plots.get(serial);
-      if (plot === undefined || plot.hidden) continue;
+    for (const plot of named) {
       ctx.fillStyle = plot.paper;
       ctx.fillText(plot.name, LEGEND_MARGIN_PX * ratio, down);
       down += size * 1.4;

@@ -1854,9 +1854,11 @@ def _look() -> Any:
                 "tick": appearance.TICK_OUT,
                 "label": appearance.LABEL_OUT,
                 "name": appearance.NAME_OUT,
-                "rise": appearance.NAME_RISE,
             },
             "edge": appearance.EDGE_ON,
+            # How much farther left another upright edge must stand before the z
+            # axis moves to it (see `surface.upright`).
+            "slack": appearance.UPRIGHT_SLACK,
         }
     )
 

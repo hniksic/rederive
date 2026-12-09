@@ -49,7 +49,6 @@ from rederive.plot.appearance import (
     EDGE_ON,
     LABEL_OUT,
     NAME_OUT,
-    NAME_RISE,
     PAPER_BOX,
     PAPER_GROUND,
     PAPER_RAY,
@@ -87,9 +86,11 @@ from rederive.plot.surface import (
     brightened,
     drawing,
     extents,
+    floored,
     rays,
     spanned,
     ticks,
+    upright,
 )
 from rederive.plot.view import DEFAULT_DOMAIN, DEFAULT_GRID, DEFAULT_ZRANGE
 from rederive.syntax import ParseState
@@ -111,6 +112,12 @@ WIRE_OCCLUDER = {
 #: Maximum tick marks per axis. The pool of text items is created once and never
 #: grown, since items can't be added to the view while it is painting.
 MAX_TICKS = 9
+
+#: Where the plot list of an exported image writes its first name (the baseline, in
+#: logical pixels from the top), and how far apart the names stand. The strip above
+#: the picture is as tall as the list.
+NAME_TOP = 20
+NAME_LINE = 14
 
 #: Message shown when OpenGL is unusable, with the toolkit's error as the reason.
 NO_OPENGL = "3D drawing is not available: {reason}"
@@ -275,6 +282,9 @@ class Window3D(QtWidgets.QMainWindow):
         #: The axis names, taken from the first surface.
         self.axis_names = ("x", "y", "z")
         self._fixed: view.Spans | None = None
+        #: The upright edge carrying the z axis, kept from one camera move to the next
+        #: (see `surface.upright`).
+        self._upright: tuple[float, float] | None = None
         #: The parse state and context for bounds typed in the domain fields: those
         #: of the last added surface.
         self._state = ParseState()
@@ -862,12 +872,15 @@ class Window3D(QtWidgets.QMainWindow):
         surface.item.setVisible(surface.visible)
 
     def _anchor(self) -> None:
-        """Place the tick marks and labels on the box edges facing the camera.
+        """Place the tick marks and labels on the box edges on its outline.
 
-        The x and y ticks go on the two bottom edges on the camera's side, in front of
-        the picture, and the z ticks on the vertical edge farthest from the camera.
-        These change as the view rotates, so this runs on every camera move; it only
-        updates a few dozen positions.
+        The x and y ticks go on the two floor edges `surface.floored` picks, at the
+        bottom of the picture, and the z ticks and name on the upright edge
+        `surface.upright` picks: the left one of the two on the box's outline. Edges
+        on the outline have nothing of the box in front of them, so no surface hides
+        their numbers or stands under them. Each axis name stands beyond its numbers
+        at the middle of its edge. These change as the view rotates, so this runs on
+        every camera move; it only updates a few dozen positions.
 
         An axis pointing at the camera gets no tick labels, since they would all pile
         up on one point, but keeps its name.
@@ -875,10 +888,16 @@ class Window3D(QtWidgets.QMainWindow):
         box = self.box_now
         floor = -HALF
         camera = self.view.cameraPosition()
+        center = self.view.cameraParams()["center"]
         head_on = self._head_on()
-        near_y = -HALF if camera.y() < 0 else HALF
-        near_x = -HALF if camera.x() < 0 else HALF
-        far_x, far_y = -near_x, -near_y
+        sign_y, sign_x = floored((camera.x(), camera.y(), camera.z()))
+        near_y, near_x = sign_y * HALF, sign_x * HALF
+        self._upright = upright(
+            (camera.x(), camera.y(), camera.z()),
+            (center.x(), center.y(), center.z()),
+            self._upright,
+        )
+        side_x, side_y = self._upright[0] * HALF, self._upright[1] * HALF
         out_y, out_x = np.sign(near_y), np.sign(near_x)
         segments: list[tuple[float, float, float]] = []
         numbered: list[tuple[tuple[float, float, float], str]] = []
@@ -897,18 +916,20 @@ class Window3D(QtWidgets.QMainWindow):
                 (near_x + out_x * TICK_OUT, at, floor),
             ]
             numbered.append(((near_x + out_x * LABEL_OUT, at, floor), written(value)))
-        upright = np.sign(far_x) * 0.7, np.sign(far_y) * 0.7
+        # The upright edge is a corner, so its ticks stand out along both floor
+        # directions at once, away from the box.
+        slant = self._upright[0] * 0.7, self._upright[1] * 0.7
         for value in self._ticks(self.zrange) if not head_on[2] else ():
             at = float(box.up(value))
             segments += [
-                (far_x, far_y, at),
-                (far_x + upright[0] * TICK_OUT, far_y + upright[1] * TICK_OUT, at),
+                (side_x, side_y, at),
+                (side_x + slant[0] * TICK_OUT, side_y + slant[1] * TICK_OUT, at),
             ]
             numbered.append(
                 (
                     (
-                        far_x + upright[0] * LABEL_OUT,
-                        far_y + upright[1] * LABEL_OUT,
+                        side_x + slant[0] * LABEL_OUT,
+                        side_y + slant[1] * LABEL_OUT,
                         at,
                     ),
                     written(value),
@@ -930,11 +951,7 @@ class Window3D(QtWidgets.QMainWindow):
         places = (
             (0.0, near_y + out_y * NAME_OUT, floor),
             (near_x + out_x * NAME_OUT, 0.0, floor),
-            (
-                far_x + upright[0] * LABEL_OUT,
-                far_y + upright[1] * LABEL_OUT,
-                HALF + NAME_RISE,
-            ),
+            (side_x + slant[0] * NAME_OUT, side_y + slant[1] * NAME_OUT, 0.0),
         )
         for item, where, name in zip(self.names, places, self.axis_names):
             item.setData(
@@ -1310,35 +1327,51 @@ class Window3D(QtWidgets.QMainWindow):
         """The view as an image, rendered in paper colors on a white background.
 
         `readQImage` captures only the frame buffer, which lacks the legend (a Qt
-        widget over the view), so the plot list is painted onto the image afterwards.
+        widget over the view), so the plot list is written into a strip of its own
+        above the picture.
         """
         if self.view.broken:
             self.say(NO_OPENGL.format(reason=self.view.broken))
             return None
         with _on_paper(self):
             image = self.view.readQImage()
-            self._name_surfaces(image)
-        return image
+        return self._name_surfaces(image)
 
-    def _name_surfaces(self, image: Any) -> None:
-        """Paint the plot list into the corner of an exported image.
+    def _name_surfaces(self, image: Any) -> Any:
+        """An exported image with the plot list in a strip above the picture.
 
-        Only the surfaces in the picture are named; one switched off in the legend
-        isn't drawn, so it isn't listed.
+        The names are written outside the picture rather than over it, since a plot's
+        name is often as wide as the window allows and the top of the picture is where
+        the box, its z axis and tall surfaces reach. Only the surfaces in the picture
+        are named; one switched off in the legend isn't drawn, so it isn't listed.
+        Without names the image is returned as it is.
         """
         shown = [surface for surface in self.plots if not surface.hidden]
         if not self._legend or not shown:
-            return
-        painter = QtGui.QPainter(image)
+            return image
         # The frame buffer is in device pixels and the widget in logical ones, so
         # scale for high-DPI displays.
-        painter.scale(*([image.height() / max(self.view.height(), 1)] * 2))
+        scale = image.height() / max(self.view.height(), 1)
+        strip = NAME_TOP + NAME_LINE * len(shown)
+        named = QtGui.QImage(
+            image.width(), image.height() + round(strip * scale), image.format()
+        )
+        named.fill(pg.mkColor(PAPER_GROUND))
+        painter = QtGui.QPainter(named)
+        # Placed by its pixels: the frame buffer's image carries the screen's pixel
+        # ratio, and drawn at a point it would shrink by it.
+        painter.drawImage(
+            QtCore.QRectF(0, round(strip * scale), image.width(), image.height()),
+            image,
+        )
+        painter.scale(scale, scale)
         painter.setFont(QtGui.QFont("Helvetica", 9))
         painter.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
         for index, surface in enumerate(shown):
             painter.setPen(pg.mkColor(surface.paper))
-            painter.drawText(16, 20 + index * 14, surface.named)
+            painter.drawText(16, NAME_TOP + index * NAME_LINE, surface.named)
         painter.end()
+        return named
 
     # -- keys --------------------------------------------------------------
 

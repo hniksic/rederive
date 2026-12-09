@@ -41,7 +41,7 @@ from typing import Any
 import numpy as np
 
 from rederive.plot import evaluate
-from rederive.plot.appearance import LIGHT
+from rederive.plot.appearance import LIGHT, UPRIGHT_SLACK
 from rederive.plot.protocol import PlotKind
 from rederive.plot.view import PERCENTILES, Span, Spans, pooled
 
@@ -59,7 +59,9 @@ __all__ = [
     "place",
     "rays",
     "spanned",
+    "floored",
     "ticks",
+    "upright",
     "wire",
 ]
 
@@ -1049,6 +1051,82 @@ def _boxed(
             if len(polygon) < 3:
                 return []
     return polygon
+
+
+def floored(camera: Sequence[float]) -> tuple[float, float]:
+    """The floor edges that carry the x and y axes: the sign of the y of the edge
+    along x, and of the x of the edge along y.
+
+    Seen from above the floor, these are the two edges nearest the camera, at the
+    bottom of the picture and on the box's outline. Seen from below, those two meet at
+    the corner nearest the camera, which is in the middle of the picture with the box
+    all round it, so the edges on the outline there are the two farthest from the
+    camera, again at the bottom of the picture.
+    """
+    near_x = -1.0 if float(camera[0]) < 0 else 1.0
+    near_y = -1.0 if float(camera[1]) < 0 else 1.0
+    if float(camera[2]) < -HALF:
+        return -near_y, -near_x
+    return near_y, near_x
+
+
+#: The four upright edges of the box, by the signs of their x and y.
+CORNERS = ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))
+
+
+def upright(
+    camera: Sequence[float],
+    target: Sequence[float],
+    held: tuple[float, float] | None = None,
+) -> tuple[float, float]:
+    """The upright edge of the box that carries the z axis: the left one of the two on
+    its outline as the camera sees it, as the signs of its x and y.
+
+    An edge on the outline has nothing of the box in front of it, so a shape standing
+    in the box can't cover its numbers, which ignore depth. Of the two, the left is
+    where most plotters put a vertical scale.
+
+    An edge's place across the picture is its bearing from the camera: how far it
+    stands to the side of the line of sight, over how far ahead. That is what the
+    perspective projection does with it, so the edge with the least bearing is the
+    leftmost. From a camera over the box's floor, looking steeply down, some edges are
+    behind the camera's horizontal position and bearings mean nothing, so the edges
+    are compared by how far to the side they stand alone. Looking straight down, the
+    z axis points at the camera and has no numbers anyway, and `held` is kept.
+
+    `held` is the edge chosen last. It is kept unless another stands farther left by
+    more than `UPRIGHT_SLACK`, so the numbers don't flicker between two edges while
+    the camera turns through the line where they change places. Both backends choose
+    by this rule: the page, which moves its camera without asking Python, follows it
+    step for step in its own `_upright`.
+    """
+    ahead_x = float(target[0]) - float(camera[0])
+    ahead_y = float(target[1]) - float(camera[1])
+    length = float(np.hypot(ahead_x, ahead_y))
+    if length < 1e-9:
+        return held if held is not None else CORNERS[0]
+    ahead_x, ahead_y = ahead_x / length, ahead_y / length
+    # To the right of the line of sight, seen with z up.
+    right_x, right_y = ahead_y, -ahead_x
+    spots = []
+    for sign_x, sign_y in CORNERS:
+        away_x = sign_x * HALF - float(camera[0])
+        away_y = sign_y * HALF - float(camera[1])
+        spots.append(
+            (
+                away_x * right_x + away_y * right_y,
+                away_x * ahead_x + away_y * ahead_y,
+            )
+        )
+    if all(ahead > 0.0 for _, ahead in spots):
+        bearings = [side / ahead for side, ahead in spots]
+    else:
+        bearings = [side / HALF for side, _ in spots]
+    least = min(bearings)
+    if held is not None and held in CORNERS:
+        if bearings[CORNERS.index(held)] <= least + UPRIGHT_SLACK:
+            return held
+    return CORNERS[bearings.index(least)]
 
 
 def rays(box: Box) -> np.ndarray:

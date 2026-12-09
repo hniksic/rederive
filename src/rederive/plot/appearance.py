@@ -24,6 +24,7 @@ __all__ = [
     "CLICK_SLOP_PX",
     "CURVE_WIDTH",
     "EDGE_ON",
+    "UPRIGHT_SLACK",
     "GRID_ALPHA",
     "HAIRLINE_ALPHA",
     "HIT_PX",
@@ -33,7 +34,6 @@ __all__ = [
     "MARKER_PX",
     "MARKER_WIDTH",
     "NAME_OUT",
-    "NAME_RISE",
     "NUDGE_FAST_PX",
     "NUDGE_PX",
     "PAPER_AXIS",
@@ -138,18 +138,22 @@ PAPER_TEXT = "#000000"
 WIRE_OFFSET = (1.0, 2.0)
 
 #: How far tick marks, tick labels and axis names stand out from the box, in world
-#: units. The z name stands above the top z tick label rather than out from the edge,
-#: since out from that edge is mostly away from the camera and would put the name over
-#: the label.
+#: units. Each name stands beyond its tick labels at the middle of its edge, so all
+#: three are clear of the picture, and the z name of the legend over its top corner.
 TICK_OUT = 0.35
 LABEL_OUT = 1.05
 NAME_OUT = 2.3
-NAME_RISE = 0.6
 
 #: Cosine of the angle (about five degrees) below which an axis pointing at the camera
 #: loses its tick labels. Facing the xy plane, for example, collapses the z axis to a
 #: point, and its labels would just pile up.
 EDGE_ON = 0.996
+
+#: How much farther to the left another upright edge of the box must stand, as the
+#: tangent of its bearing from the camera, before the z axis moves to it. Two edges
+#: change places on the box's outline where they line up, and without the slack the z
+#: numbers would jump between them as the camera turns through that line.
+UPRIGHT_SLACK = 0.02
 
 #: Direction of the light used to shade surfaces. `plot/surface.py` bakes it into the
 #: vertex colors, which makes folds visible in both backends; both draw those colors

@@ -574,7 +574,6 @@ def test_neither_drawing_module_is_left_a_color_or_a_length_of_its_own(
         "tick": appearance.TICK_OUT,
         "label": appearance.LABEL_OUT,
         "name": appearance.NAME_OUT,
-        "rise": appearance.NAME_RISE,
     }
 
 
@@ -1041,10 +1040,11 @@ def test_the_legend_card_stands_in_the_corner_a_plot_window_stands_it_in():
 def test_the_names_written_into_an_exported_picture_stand_where_the_card_does(
     module, named, fake
 ):
-    """Exported pictures paint the plot names in the same corner as the legend card.
+    """Exported pictures paint the plot names at the left, as the legend card stands.
 
     The card is a DOM element, not part of the canvas, so the names are painted
-    separately when exporting.
+    separately when exporting: over a 2D picture's corner, and in a strip above a 3D
+    picture.
     """
     body = _method(_drawing(module, named), "_namePlots")
     assert "ctx.textAlign = 'left';" in body
@@ -2265,3 +2265,30 @@ async def test_a_pane_shows_the_domain_fields_only_while_they_matter(session, so
 async def test_a_fresh_pane_offers_its_whole_domain_strip(session, solids):
     session.add(_plotted("SIN(x y)"))
     assert solids.panes[1].offered_groups == (True, True, True)
+
+
+def test_the_page_puts_the_z_axis_on_the_edge_python_would():
+    """The page chooses the z axis's edge itself, since it turns the camera without
+    asking Python; its `_upright` is `surface.upright` written again, and must keep the
+    same corners in the same order and the same slack."""
+    from rederive.plot import surface
+
+    source = (PAGE / "plot3d.js").read_text(encoding="utf-8")
+    corners = re.search(r"const CORNERS = (\[.*?\]);\n", source).group(1)
+    assert corners == str([list(map(int, one)) for one in surface.CORNERS])
+    body = _method(_drawing("plot3d.js", "Solid"), "_upright")
+    assert "look.slack" in body
+    assert "side / ahead" in body and "side / half" in body
+    anchor = _method(_drawing("plot3d.js", "Solid"), "_anchor")
+    assert "at.z < -half" in anchor
+
+
+def test_the_page_writes_its_export_names_above_the_picture():
+    body = _method(_drawing("plot3d.js", "Solid"), "_photograph")
+    assert "shot.height = source.height + strip;" in body
+    assert "ctx.drawImage(source, 0, strip);" in body
+    assert "ctx.translate(0, strip);" in body
+
+
+async def test_the_page_is_handed_the_slack_of_the_z_axis_edge(session, page):
+    assert page.look["slack"] == appearance.UPRIGHT_SLACK
