@@ -19,7 +19,7 @@ kinds of window it opens.
 | u = v | the curve where the two sides are equal |
 | an inequality | the area where it holds: `x^2 + y^2 < 9` |
 | [u, v] | a parametric curve: `[3SIN(3t), 3SIN(4t)]` |
-| [u, v, w] and longer | each as it is: `[x = 4, x - 6, x^2]` |
+| [u, v, w] with an equation or inequality among them, or of numbers; longer vectors | each as it is: `[x = 4, x - 6, x^2]` |
 | [a, b] of numbers | a point; a vector of pairs draws them all |
 | vectors of those | a line of points for each, as ISOMETRICS gives |
 
@@ -28,10 +28,21 @@ kinds of window it opens.
 | two variables | a surface: `1/(9 + x^2 + y^2)` |
 | z = f(x, y) | a surface, z on the vertical axis |
 | a vector of either form | a surface for each, in one picture |
+| [u, v, w] in two variables | a parametric surface, the points [x, y, z]: `[2COS(s)SIN(t), 2SIN(s)SIN(t), 2COS(t)]` |
+| [u, v, w] in one variable | a space curve: `[2COS(s), 2SIN(s), s/2]` |
+| a vector of those | one for each: `[[s*COS(t), s*SIN(t), SQRT(s^2 - 1)], [s*COS(t), s*SIN(t), -SQRT(s^2 - 1)]]` |
+
+The three expressions of a parametric surface together depend on the two variables, so
+some may depend on one or none, as in `[2, s, t]`. Written as equations, three
+expressions are plotted each as it is: `[y = x, y = x^2, y = x^3]` is three curves and
+`[z = x*y, z = x + y, z = x - y]` three surfaces. Shapes such as SPHERE and TORUS from
+the graphics utility functions plot as parametric surfaces.
 
 To draw two curves together, Plot each expression in turn. Plotting an expression again
 replaces its old curve rather than adding one. An expression in three or more variables
-cannot be plotted. The axes take their names from the expression's own variables.
+cannot be plotted. The axes take their names from the expression's own variables, except
+that a parametric surface or space curve has its parameters as variables, which name no
+axis, so its axes are x, y and z.
 
 The expression is simplified first, so a program it calls runs before anything is drawn.
 Where that leaves no formula, as with a program whose tests depend on the variable, the
@@ -119,6 +130,14 @@ The surfaces are computed over the domain given in the fields at the top, on a g
 given fineness; changing either recomputes them. The view... button shows the plotted
 region and the camera as numbers you can edit. A surface running off to infinity has its
 spike cut short, so that the rest of the shape stays visible.
+
+A parametric surface or space curve is computed over its own parameters rather than the
+domain: each runs from -π to π (in degrees, -180 to 180) until you type other bounds, as
+expressions, into the fields for them at the top. They show the plot last added, or the
+one whose legend entry was last right-clicked. A parametric surface uses the grid's
+fineness. With one in the window, the box fits everything drawn and has the same scale
+on all three axes, so a sphere is round. Where a parametric surface has no real value it
+has a hole, and a space curve a gap.
 
 The grid and the wire or shaded drawing chosen here, and the joining and size of points
 chosen in a 2D window, become the defaults for new plots.

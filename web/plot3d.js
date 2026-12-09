@@ -10,9 +10,9 @@
 // That is also why turning a surface costs nothing. The mesh is built once per
 // domain and grid; every orbit, every wheel click and every preset is a camera
 // move over vertices that have not changed, and nothing the mouse can do starts
-// an evaluation. The two fields in the tool row are the only things that do,
-// because they are the two that change what was computed rather than where it
-// is looked at from.
+// an evaluation. The fields in the tool row are the only things that do - the
+// domain, the grid and the ranges of a parametric surface's parameters - because
+// they change what was computed rather than where it is looked at from.
 //
 // Nothing here renders an expression and nothing here evaluates one. A
 // surface's name is the line Python wrote with the syntax writer, and the
@@ -184,8 +184,8 @@ function holding() {
 // One pane, opened where the plot session asked for one. What comes back is
 // what the session's window handle calls into: everything here is a method
 // Python names, and nothing else on this side is reachable from there.
-export function open(number, commands, strip, form, handlers) {
-  const pane = new Solid(number, commands, strip, form, handlers);
+export function open(number, commands, strip, ranges, form, handlers) {
+  const pane = new Solid(number, commands, strip, ranges, form, handlers);
   panes.set(number, pane);
   return pane;
 }
@@ -225,7 +225,7 @@ export function heard(message) {
 // -- one pane -------------------------------------------------------------------
 
 class Solid {
-  constructor(number, commands, strip, form, handlers) {
+  constructor(number, commands, strip, ranges, form, handlers) {
     this.number = number;
     // What this pane offers, as `plot/controls.py` describes it: the keys, the
     // buttons and the words are read off this and are spelled nowhere here.
@@ -234,6 +234,11 @@ class Solid {
     // as a form: both are `plot/forms.py`'s, and neither is laid out here.
     this.description = strip;
     this.viewForm = form;
+    // The parameter ranges of a parametric surface or a space curve, also a strip
+    // of `plot/forms.py`'s, and the plot they are about while one is: Python says
+    // which, since the plot list is its.
+    this.rangeDescription = ranges;
+    this.parametric = null;
     this.say = handlers;
     this.plots = new Map();
     this.order = [];
@@ -339,8 +344,9 @@ class Solid {
     });
   }
 
-  // The domain, the grid, and the buttons the description gives a word to.
-  // Everything else about a 3D pane is the camera, and the camera is the mouse.
+  // The domain, the grid, the ranges of a parametric surface's parameters, and
+  // the buttons the description gives a word to. Everything else about a 3D pane
+  // is the camera, and the camera is the mouse.
   //
   // The strip is `plot/forms.py`'s, down to the word standing in front of each
   // field and the hairline between one answer and the next: a domain in x, a
@@ -349,6 +355,8 @@ class Solid {
   _toolbar() {
     this.strip = sheets.strip(this.tools, this.description, () => this._framed());
     this.fields = this.description.fields.map((one) => one.name);
+    this.ranges = sheets.strip(this.tools, this.rangeDescription, () => this._reranged());
+    this.ranges.show(false);
     // The keyboard is taken back from the button before the command runs rather
     // than after it, so that `view...` keeps the focus it gives to the first
     // field of the inspector it raises.
@@ -609,14 +617,43 @@ class Solid {
     this.element.classList.toggle('current', Boolean(current));
   }
 
-  // The six numbers of the tool row, as Python spells them and in the order the
-  // description stands its fields in. It owns the domain and the grid; these
+  // The six numbers of the domain and the grid, as Python spells them and in the
+  // order the description stands its fields in. It owns the domain and the grid; these
   // fields show what it has and hand back what was typed.
   domain(...values) {
     this.fields.forEach((name, at) => {
       const edit = this.strip.fields.get(name);
       if (edit !== undefined) edit.value = values[at];
     });
+  }
+
+  // Which plot the parameter fields are about, the names of its parameters and
+  // their bounds as Python spells them, two to a parameter; no plot at all hides
+  // the fields. A space curve has one parameter, and the second group of fields,
+  // with the hairline after it, stands down for it.
+  parametrized(serial, names, bounds) {
+    this.parametric = serial === null || serial === undefined ? null : serial;
+    this.ranges.show(this.parametric !== null);
+    if (this.parametric === null) return;
+    const fields = this.ranges.fields;
+    const one = names.length < 2;
+    grouped(fields.get('v0'), !one);
+    this.ranges.rename('first', { first: names[0] });
+    if (!one) this.ranges.rename('second', { second: names[1] });
+    ['u0', 'u1', 'v0', 'v1'].forEach((name, at) => {
+      const edit = fields.get(name);
+      if (at < bounds.length && !edit.matches(':focus')) edit.value = bounds[at];
+    });
+  }
+
+  // Which groups of the domain strip - x, y and the grid - can change the
+  // picture, as Python decides from the plot list; the others stand down, since a
+  // field that can change nothing is no control.
+  offered(across, along, grid) {
+    const fields = this.strip.fields;
+    grouped(fields.get('x0'), across);
+    grouped(fields.get('y0'), along);
+    grouped(fields.get('nx'), grid);
   }
 
   // What the three axes are called, which is the first surface's own reading of
@@ -698,10 +735,13 @@ class Solid {
     this.said(message.words || '');
     this._relabel();
     this._paint();
-    // What the surface's values measure in z, and the box it was drawn in. The
-    // pane on the Python side is what pools the first into the second, since
-    // one box for the window is a rule about a picture and not about a surface.
-    this.say.stood(message.plot, message.span, message.zrange);
+    // What the surface's values measure, the box it was drawn in, and the
+    // parameter ranges it was sampled over. The pane on the Python side is what
+    // pools the first into the second, since one box for the window is a rule
+    // about a picture and not about a surface.
+    this.say.stood(
+      message.plot, message.span, message.ranges, message.parameters,
+    );
   }
 
   // The box every surface in the pane stands in, as the answer just described
@@ -980,6 +1020,18 @@ class Solid {
   }
 
   // -- the fields, the toggles and the keyboard ---------------------------------
+
+  // A parameter field was left or Enter was pressed in one: hand the bounds
+  // over as they were typed, two to a parameter. What they read as is Python's.
+  _reranged() {
+    if (this.parametric === null) return;
+    this.say.ranged(
+      this.parametric,
+      ...['u0', 'u1', 'v0', 'v1'].map(
+        (name) => this.ranges.fields.get(name).value.trim(),
+      ),
+    );
+  }
 
   _framed() {
     this.say.framed(
@@ -1267,6 +1319,7 @@ class Standing {
     this.generation = 0;
     this.vertices = 0;
     this.triangles = 0;
+    this.strandPoints = 0;
     this.geometry = new THREE.BufferGeometry();
     this.strands = new THREE.BufferGeometry();
     this.solid = new THREE.MeshBasicMaterial({
@@ -1372,6 +1425,7 @@ class Standing {
 
   _strands(message) {
     const points = typed(message.wire, this.label);
+    this.strandPoints = points.length / 3;
     const colors = typed(message.wirecolors, this.label);
     this.wireTints = [colors, typed(message.paperwirecolors, this.label)];
     const position = this.strands.attributes.position;
@@ -1406,7 +1460,8 @@ class Standing {
   _shown() {
     const drawn = !this.hidden && this.triangles > 0;
     this.mesh.visible = drawn;
-    this.lines.visible = !this.hidden && this.wire && this.vertices > 0;
+    // A space curve is lines with no triangles, so the lines are counted alone.
+    this.lines.visible = !this.hidden && this.wire && this.strandPoints > 0;
   }
 }
 
@@ -1423,6 +1478,18 @@ function typed(array, label, kind = Float32Array) {
     return kind.from(array || []);
   }
   return array;
+}
+
+// Show or hide the group of a strip one field is in: the run of words and fields
+// it stands in, and the hairline closing the group.
+function grouped(field, on) {
+  if (field === undefined) return;
+  const run = field.parentElement;
+  run.style.display = on ? '' : 'none';
+  const after = run.nextElementSibling;
+  if (after && after.classList.contains('plot-divider')) {
+    after.style.display = on ? '' : 'none';
+  }
 }
 
 // A camera angle as the inspector shows one. The numbers of the box are spelled

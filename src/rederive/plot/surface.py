@@ -8,7 +8,9 @@ ends, and how bright each vertex is. Windows just upload the result, so another 
 **The box is a fixed cube, not shaped by the data.** Each of the three ranges is
 stretched onto it independently. So a surface with a tiny or huge z range still reads
 as a shape, `f` and `100*f` look the same, and a camera framing one surface frames
-any. The numbers along the box edges show the actual values.
+any. The numbers along the box edges show the actual values. Parametric surfaces and
+space curves are shapes in space rather than heights, so a window holding one gives
+the three ranges one length (see `view.boxed`), and they are drawn at one scale.
 
 **The z range follows the data, within reason.** It autoscales to the finite values of
 all surfaces in the window, but if a spike would flatten everything else, it is clipped
@@ -18,7 +20,16 @@ dropped like non-real ones, so the spike isn't drawn flattened against the lid.
 **Holes are holes, and the mesh ends where the surface does.** `SQRT(1-x^2-y^2)` is a
 dome over the unit disc and nothing outside it. Faces are kept only where the surface
 is real, and cells crossed by the domain's edge are filled up to the boundary refined
-by the sampler, so the dome's rim is a circle rather than a staircase.
+by the sampler, so the dome's rim is a circle rather than a staircase. A parametric
+surface is meshed the same way over its parameters, with a cell kept where its point is
+real, and its edge refined in the parameters.
+
+**A parametric surface has no up side.** A height field's normal points up, so its
+light comes from its slopes. A parametric surface's normal comes from its parameter
+grid, and points to one side or the other depending on how it is parametrized; a
+sphere over a full turn of both angles covers itself twice, once each way. So its
+light depends only on the angle between the normal and the light, not on the side it
+falls on, and the two coverings, like the two sides of a sheet, are lit alike.
 """
 
 from __future__ import annotations
@@ -31,13 +42,20 @@ import numpy as np
 
 from rederive.plot import evaluate
 from rederive.plot.appearance import LIGHT
-from rederive.plot.view import PERCENTILES, Span, pooled
+from rederive.plot.protocol import PlotKind
+from rederive.plot.view import PERCENTILES, Span, Spans, pooled
 
 __all__ = [
     "Box",
+    "Drawing",
     "brightened",
+    "drawing",
     "extent",
+    "extents",
     "mesh",
+    "patch",
+    "patch_wire",
+    "path",
     "place",
     "rays",
     "spanned",
@@ -89,6 +107,10 @@ class Box:
     def lengths(self) -> tuple[float, float, float]:
         return tuple(float(high - low) for low, high in (self.x, self.y, self.z))
 
+    @property
+    def spans(self) -> Spans:
+        return self.x, self.y, self.z
+
     def across(self, values: Any) -> np.ndarray:
         return place(values, self.x, WORLD)
 
@@ -128,6 +150,21 @@ def spanned(values: np.ndarray) -> Span | None:
         inner_low=float(inner[0]),
         inner_high=float(inner[1]),
     )
+
+
+def extents(points: np.ndarray) -> tuple[Span, Span, Span] | None:
+    """The x, y and z spans of a parametric surface's or space curve's points.
+
+    `view.boxed` pools them over the window into its box. Returns None if no point is
+    real.
+    """
+    flat = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    flat = flat[np.isfinite(flat).all(axis=1)]
+    if not len(flat):
+        return None
+    x, y, z = (spanned(flat[:, axis]) for axis in range(3))
+    assert x is not None and y is not None and z is not None
+    return x, y, z
 
 
 def extent(arrays: Sequence[np.ndarray]) -> tuple[tuple[float, float], bool] | None:
@@ -558,6 +595,460 @@ def _lit(upright: np.ndarray) -> np.ndarray:
         slope_x**2 + slope_y**2 + 1.0
     )
     return AMBIENT + (1.0 - AMBIENT) * np.clip(facing, 0.0, 1.0)
+
+
+# -- parametric surfaces and space curves ---------------------------------------
+#
+# Their values are points `[x, y, z]`, arrays with a last axis of three, over a grid of
+# two parameters or along one. Points are kept in data coordinates, with a shade as a
+# fourth component, until they are placed in the box at the end.
+
+
+@dataclass(frozen=True)
+class Drawing:
+    """Everything a window draws of one plot: the triangles of the solid with a shade
+    per vertex, and line segments, as consecutive pairs of points, with a shade per
+    point. A space curve has only segments."""
+
+    vertexes: np.ndarray
+    faces: np.ndarray
+    shading: np.ndarray
+    points: np.ndarray
+    shades: np.ndarray
+
+
+def drawing(
+    kind: PlotKind,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    values: np.ndarray,
+    box: Box,
+    boundary: evaluate.Boundary | None = None,
+    wired: bool = True,
+) -> Drawing:
+    """The geometry of one plot of any 3D kind, placed in `box`.
+
+    For a surface, `xs` and `ys` are the domain's samples and `values` the heights; for
+    a parametric surface they are the parameters' samples and the points; for a space
+    curve `values` are its points and the rest is unused. The wireframe is built only
+    if `wired`, since a window draws it only then; a space curve is always lines.
+    """
+    if kind is PlotKind.SPACE_CURVE:
+        points, shades = path(values, box)
+        return Drawing(_no_vertexes(), _no_faces(), np.empty(0), points, shades)
+    if kind is PlotKind.PARAMETRIC_SURFACE:
+        vertexes, faces, shading = patch(xs, ys, values, box, boundary)
+        lines = patch_wire(xs, ys, values, box, boundary) if wired else _no_lines()
+    else:
+        vertexes, faces, shading = mesh(xs, ys, values, box, boundary)
+        lines = wire(xs, ys, values, box, boundary) if wired else _no_lines()
+    return Drawing(vertexes, faces, shading, *lines)
+
+
+#: The brightness of a vertex whose normal is undefined, where the surface folds to a
+#: point or a line, as a fraction of the light's range: neither lit nor in shadow.
+UNLIT = 0.5
+
+
+def patch(
+    us: np.ndarray,
+    vs: np.ndarray,
+    values: np.ndarray,
+    box: Box,
+    boundary: evaluate.Boundary | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A parametric surface's vertices in the box, its faces, and per-vertex shading.
+
+    The counterpart of `mesh` for a grid of points over the parameters `us` and `vs`. A
+    cell whose four points are real and inside the box is two triangles. A cell crossed
+    by the edge of the parameters' domain is filled from its real corners and the
+    crossings in `boundary`, as `mesh` does in the floor (without `boundary` it is
+    dropped, leaving a hole a cell wide), and a triangle that leaves the box is clipped
+    to it, on whichever of its six walls it crosses.
+
+    The shading mixes the point's height in the box with a light from the surface's
+    true normal, as `mesh` does with a height field's (see the module on its sides).
+    """
+    points = np.asarray(values, dtype=np.float64)
+    if points.ndim != 3 or points.shape[0] < 2 or points.shape[1] < 2:
+        return _no_vertexes(), _no_faces(), np.empty(0)
+    finite = np.isfinite(points).all(axis=-1)
+    world = _placed(points, box)
+    lit = _sheet_lit(world)
+    shading = _shaded(points[..., 2], box, lit)
+    inside = finite & _within(points, box)
+    vertexes = np.where(finite[..., None], world, 0.0).reshape(-1, 3)
+    shape = finite.shape
+    index = np.arange(finite.size).reshape(shape)
+    whole = inside[:-1, :-1] & inside[1:, :-1] & inside[1:, 1:] & inside[:-1, 1:]
+    corners = [
+        index[:-1, :-1][whole],
+        index[1:, :-1][whole],
+        index[1:, 1:][whole],
+        index[:-1, 1:][whole],
+    ]
+    faces = np.concatenate(
+        [
+            np.stack(corners[:3], axis=1),
+            np.stack([corners[0], corners[2], corners[3]], axis=1),
+        ]
+    )
+    some = finite[:-1, :-1] | finite[1:, :-1] | finite[1:, 1:] | finite[:-1, 1:]
+    quads = finite[:-1, :-1] & finite[1:, :-1] & finite[1:, 1:] & finite[:-1, 1:]
+    cells = some & ~whole & ~_beyond(points, finite, box)
+    if boundary is None:
+        cells &= quads
+    gained: list[tuple[float, float, float, float]] = []
+    patches: list[tuple[int, int, int]] = []
+    offset = finite.size
+    for i, j in zip(*np.nonzero(cells)):
+        filled = _cell(
+            int(i), int(j), us, vs, points, finite, shading, lit, boundary, box
+        )
+        for polygon in filled:
+            for triangle in _fanned(polygon):
+                clipped = _boxed(triangle, box)
+                if len(clipped) < 3:
+                    continue
+                base = offset + len(gained)
+                gained.extend(clipped)
+                patches.extend(
+                    (base, base + k, base + k + 1) for k in range(1, len(clipped) - 1)
+                )
+    flat = np.nan_to_num(shading, nan=DIM).reshape(-1)
+    if gained:
+        extra = np.array(gained, dtype=np.float64)
+        vertexes = np.concatenate([vertexes, _placed(extra[:, :3], box)])
+        flat = np.concatenate([flat, extra[:, 3]])
+        patched = np.array(patches, dtype=np.int64)
+        faces = np.concatenate([faces, patched]) if faces.size else patched
+    return (
+        vertexes.astype(np.float32),
+        faces.astype(np.uint32) if faces.size else _no_faces(),
+        flat,
+    )
+
+
+def patch_wire(
+    us: np.ndarray,
+    vs: np.ndarray,
+    values: np.ndarray,
+    box: Box,
+    boundary: evaluate.Boundary | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """A parametric surface as a wireframe of its parameter lines, with shading.
+
+    The counterpart of `wire`: about `WIRE_LINES` lines along each parameter, at full
+    sample resolution, as segments for a `'lines'` item with a shade per point. A
+    segment with one end non-real ends at the refined crossing from `boundary`, and is
+    dropped without one; every segment is clipped to the box. Hidden lines are removed
+    by the window, which draws the solid under them as for any surface.
+    """
+    points = np.asarray(values, dtype=np.float64)
+    if points.ndim != 3 or points.shape[0] < 2 or points.shape[1] < 2:
+        return _no_lines()
+    finite = np.isfinite(points).all(axis=-1)
+    lit = _sheet_lit(_placed(points, box))
+    shading = _shaded(points[..., 2], box, lit)
+    data = np.concatenate([points, shading[..., None]], axis=-1)
+    starts: list[np.ndarray] = []
+    ends: list[np.ndarray] = []
+    rows = _drawn(points.shape[0])
+    columns = _drawn(points.shape[1])
+    # Lines of constant first parameter run along the second, and the other way round.
+    for along, picked in ((True, rows), (False, columns)):
+        if along:
+            first, second = data[picked, :-1], data[picked, 1:]
+            here, there = finite[picked, :-1], finite[picked, 1:]
+        else:
+            first, second = data[:-1, picked], data[1:, picked]
+            here, there = finite[:-1, picked], finite[1:, picked]
+        both = here & there
+        starts.append(first[both])
+        ends.append(second[both])
+        if boundary is None:
+            continue
+        for i, j in zip(*np.nonzero(here != there)):
+            row, column = (picked[i], j) if along else (i, picked[j])
+            crossing = _sheet_crossing(row, column, along, us, vs, lit, boundary, box)
+            if crossing is None:
+                continue
+            kept = (first if here[i, j] else second)[i, j]
+            starts.append(kept[None, :])
+            ends.append(np.array([crossing]))
+    a = np.concatenate(starts) if starts else np.empty((0, 4))
+    b = np.concatenate(ends) if ends else np.empty((0, 4))
+    return _segments(a, b, box)
+
+
+def path(values: np.ndarray, box: Box) -> tuple[np.ndarray, np.ndarray]:
+    """A space curve as line segments in the box, with a shade per point.
+
+    Consecutive real points are joined, so a NaN point is a gap, and each segment is
+    clipped to the box. A curve has no surface to light, so its shade is its height in
+    the box, kept bright enough to read as a line.
+    """
+    points = np.asarray(values, dtype=np.float64).reshape(-1, 3)
+    if len(points) < 2:
+        return _no_lines()
+    finite = np.isfinite(points).all(axis=1)
+    shade = _shaded(points[:, 2], box, np.ones(len(points)))
+    data = np.concatenate([points, shade[:, None]], axis=1)
+    joined = finite[:-1] & finite[1:]
+    return _segments(data[:-1][joined], data[1:][joined], box)
+
+
+def _segments(
+    a: np.ndarray, b: np.ndarray, box: Box
+) -> tuple[np.ndarray, np.ndarray]:
+    """Segments `a`-`b` (rows of x, y, z and shade in data coordinates) clipped to the
+    box, as consecutive pairs of placed points and their shades.
+
+    Clipped by the parametric line form of each wall (Liang-Barsky), for all segments
+    at once, interpolating the shade with the position.
+    """
+    if not len(a):
+        return _no_lines()
+    first = np.zeros(len(a))
+    last = np.ones(len(a))
+    kept = np.ones(len(a), dtype=bool)
+    with np.errstate(all="ignore"):
+        for axis, (low, high) in enumerate((box.x, box.y, box.z)):
+            for bound, sign in ((low, 1.0), (high, -1.0)):
+                into_a = sign * (a[:, axis] - bound)
+                into_b = sign * (b[:, axis] - bound)
+                kept &= (into_a >= 0.0) | (into_b >= 0.0)
+                at = into_a / (into_a - into_b)
+                entering = (into_a < 0.0) & (into_b >= 0.0)
+                leaving = (into_b < 0.0) & (into_a >= 0.0)
+                first = np.where(entering, np.maximum(first, at), first)
+                last = np.where(leaving, np.minimum(last, at), last)
+    kept &= last > first
+    a, b, first, last = a[kept], b[kept], first[kept, None], last[kept, None]
+    start = a + first * (b - a)
+    end = a + last * (b - a)
+    data = np.stack([start, end], axis=1).reshape(-1, 4)
+    return _placed(data[:, :3], box).astype(np.float32), data[:, 3]
+
+
+def _no_vertexes() -> np.ndarray:
+    return np.empty((0, 3), dtype=np.float32)
+
+
+def _no_lines() -> tuple[np.ndarray, np.ndarray]:
+    return np.empty((0, 3), dtype=np.float32), np.empty(0)
+
+
+def _placed(points: np.ndarray, box: Box) -> np.ndarray:
+    """Points in data coordinates, placed in the box's world coordinates."""
+    return np.stack(
+        [box.across(points[..., 0]), box.along(points[..., 1]), box.up(points[..., 2])],
+        axis=-1,
+    )
+
+
+def _within(points: np.ndarray, box: Box) -> np.ndarray:
+    """Which points lie inside the box, walls included."""
+    inside = np.ones(points.shape[:-1], dtype=bool)
+    with np.errstate(invalid="ignore"):
+        for axis, (low, high) in enumerate((box.x, box.y, box.z)):
+            inside &= (points[..., axis] >= low) & (points[..., axis] <= high)
+    return inside
+
+
+def _beyond(points: np.ndarray, finite: np.ndarray, box: Box) -> np.ndarray:
+    """Which cells have all four corners real and past one wall of the box, so that
+    nothing of them is drawn."""
+    gone = np.zeros((points.shape[0] - 1, points.shape[1] - 1), dtype=bool)
+    quads = finite[:-1, :-1] & finite[1:, :-1] & finite[1:, 1:] & finite[:-1, 1:]
+    with np.errstate(invalid="ignore"):
+        for axis, (low, high) in enumerate((box.x, box.y, box.z)):
+            for past in (points[..., axis] < low, points[..., axis] > high):
+                gone |= past[:-1, :-1] & past[1:, :-1] & past[1:, 1:] & past[:-1, 1:]
+    return gone & quads
+
+
+def _shaded(heights: np.ndarray, box: Box, lit: np.ndarray) -> np.ndarray:
+    """A shade per point from its height in the box and the light it gets, mixed as
+    `mesh` mixes them."""
+    low, high = box.z
+    with np.errstate(invalid="ignore"):
+        ramp = np.clip((heights - low) / (high - low), 0.0, 1.0)
+    return HEIGHT_SHARE * (DIM + (1.0 - DIM) * ramp) + (1.0 - HEIGHT_SHARE) * lit
+
+
+def _sheet_lit(world: np.ndarray) -> np.ndarray:
+    """The light each point of a parametric surface gets, from its true normal.
+
+    A face's normal is the cross product of its cell's diagonals, which stays defined
+    where two corners meet, as at a sphere's pole, and a point's normal is the sum of
+    those of the faces around it, so the faces beside a hole still give it one. The
+    light is the same on either side (see the module), so the normal's direction along
+    its line doesn't matter. In world coordinates, since that is the shape seen.
+
+    The faces around a point need not agree on a side, though: where a parametrization
+    folds back, as a sphere over a full turn of both angles does at its poles, or
+    crosses itself, as a Klein bottle does along its seam, neighboring faces turn their
+    normals opposite ways, and summed as they are they would cancel. So each face's
+    normal is first turned to the side of the largest of them.
+    """
+    rising = world[1:, 1:] - world[:-1, :-1]
+    falling = world[:-1, 1:] - world[1:, :-1]
+    faces = np.nan_to_num(np.cross(rising, falling), nan=0.0, posinf=0.0, neginf=0.0)
+    nu, nv = world.shape[:2]
+    # The four faces around each point, zero where a point has fewer.
+    around = np.zeros((4, nu, nv, 3))
+    around[0, :-1, :-1] = faces
+    around[1, 1:, :-1] = faces
+    around[2, :-1, 1:] = faces
+    around[3, 1:, 1:] = faces
+    sizes = np.linalg.norm(around, axis=-1)
+    largest = np.take_along_axis(
+        around, np.argmax(sizes, axis=0)[None, ..., None], axis=0
+    )[0]
+    sides = np.where(np.einsum("kijc,ijc->kij", around, largest) < 0.0, -1.0, 1.0)
+    normals = (around * sides[..., None]).sum(axis=0)
+    length = np.linalg.norm(normals, axis=-1)
+    light = np.asarray(LIGHT, dtype=np.float64)
+    light = light / np.linalg.norm(light)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        facing = np.abs(normals @ light) / length
+    facing = np.where(length > 0.0, facing, UNLIT)
+    facing = np.clip(np.nan_to_num(facing, nan=UNLIT), 0.0, 1.0)
+    return AMBIENT + (1.0 - AMBIENT) * facing
+
+
+def _sheet_crossing(
+    i: int,
+    j: int,
+    along: bool,
+    us: np.ndarray,
+    vs: np.ndarray,
+    lit: np.ndarray,
+    boundary: evaluate.Boundary,
+    box: Box,
+) -> tuple[float, float, float, float] | None:
+    """The refined point where a parametric surface stops being real, on the grid edge
+    from point `(i, j)` to the next along the second parameter (`along`) or the first,
+    with its shade, or None if the edge has no crossing.
+
+    The light is interpolated between the edge's ends, as `_crossing` does.
+    """
+    if along:
+        at, point = float(boundary.along[i, j]), boundary.along_z[i, j]
+        ends = (float(lit[i, j]), float(lit[i, j + 1]))
+        low, high = float(vs[j]), float(vs[j + 1])
+    else:
+        at, point = float(boundary.across[i, j]), boundary.across_z[i, j]
+        ends = (float(lit[i, j]), float(lit[i + 1, j]))
+        low, high = float(us[i]), float(us[i + 1])
+    if not np.isfinite(at) or not np.isfinite(point).all():
+        return None
+    t = min(max((at - low) / (high - low), 0.0), 1.0) if high != low else 0.5
+    light = (1.0 - t) * ends[0] + t * ends[1]
+    shade = float(_shaded(np.array([point[2]]), box, np.array([light]))[0])
+    return (float(point[0]), float(point[1]), float(point[2]), shade)
+
+
+def _cell(
+    i: int,
+    j: int,
+    us: np.ndarray,
+    vs: np.ndarray,
+    points: np.ndarray,
+    finite: np.ndarray,
+    shading: np.ndarray,
+    lit: np.ndarray,
+    boundary: evaluate.Boundary | None,
+    box: Box,
+) -> list[list[tuple[float, float, float, float]]]:
+    """The marching-squares fill of a partial cell of a parametric surface.
+
+    As `_filled` does in the floor: the real corners in perimeter order, with the
+    refined crossing on each edge that straddles the domain's edge; the ambiguous case
+    becomes two triangles; an edge with no crossing leaves the cell unfilled. The
+    polygon is convex in the parameters, so it fans into triangles there.
+    """
+    kept = [bool(finite[i + di, j + dj]) for di, dj in CELL]
+    corner = [
+        (
+            float(points[i + di, j + dj, 0]),
+            float(points[i + di, j + dj, 1]),
+            float(points[i + di, j + dj, 2]),
+            float(shading[i + di, j + dj]),
+        )
+        for di, dj in CELL
+    ]
+    crossing: list[tuple[float, float, float, float] | None] = [None] * 4
+    for k in range(4):
+        if kept[k] == kept[(k + 1) % 4]:
+            continue
+        if boundary is None:
+            return []
+        # Edge k runs from corner k to k+1: along the first parameter for k = 0 and 2,
+        # along the second for k = 1 and 3.
+        if k == 0:
+            found = _sheet_crossing(i, j, False, us, vs, lit, boundary, box)
+        elif k == 1:
+            found = _sheet_crossing(i + 1, j, True, us, vs, lit, boundary, box)
+        elif k == 2:
+            found = _sheet_crossing(i, j + 1, False, us, vs, lit, boundary, box)
+        else:
+            found = _sheet_crossing(i, j, True, us, vs, lit, boundary, box)
+        if found is None:
+            return []
+        crossing[k] = found
+    if sum(kept) == 2 and kept[0] == kept[2]:
+        first = 0 if kept[0] else 1
+        return [
+            [crossing[(c + 3) % 4], corner[c], crossing[c]]  # type: ignore[list-item]
+            for c in (first, first + 2)
+        ]
+    polygon: list[tuple[float, float, float, float]] = []
+    for k in range(4):
+        if kept[k]:
+            polygon.append(corner[k])
+        if crossing[k] is not None:
+            polygon.append(crossing[k])  # type: ignore[arg-type]
+    return [polygon] if len(polygon) >= 3 else []
+
+
+def _fanned(
+    polygon: list[tuple[float, float, float, float]],
+) -> list[list[tuple[float, float, float, float]]]:
+    """A polygon as a fan of triangles from its first vertex."""
+    return [
+        [polygon[0], polygon[k], polygon[k + 1]] for k in range(1, len(polygon) - 1)
+    ]
+
+
+def _boxed(
+    polygon: list[tuple[float, float, float, float]], box: Box
+) -> list[tuple[float, float, float, float]]:
+    """A flat convex polygon (here a triangle) clipped to the box, wall by wall.
+
+    `_trimmed` does this for z alone; a parametric surface can leave the box through
+    any wall. The result is still flat and convex, so a fan can triangulate it.
+    """
+    for axis, (low, high) in enumerate((box.x, box.y, box.z)):
+        for bound, sign in ((low, 1.0), (high, -1.0)):
+            kept: list[tuple[float, float, float, float]] = []
+            for at, point in enumerate(polygon):
+                previous = polygon[at - 1]
+                in_point = sign * (point[axis] - bound) >= 0.0
+                in_previous = sign * (previous[axis] - bound) >= 0.0
+                if in_point != in_previous:
+                    t = (bound - previous[axis]) / (point[axis] - previous[axis])
+                    x, y, z, shade = (
+                        (1.0 - t) * p + t * q for p, q in zip(previous, point)
+                    )
+                    kept.append((x, y, z, shade))
+                if in_point:
+                    kept.append(point)
+            polygon = kept
+            if len(polygon) < 3:
+                return []
+    return polygon
 
 
 def rays(box: Box) -> np.ndarray:

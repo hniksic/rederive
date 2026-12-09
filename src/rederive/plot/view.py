@@ -8,8 +8,8 @@ where axis lines go when the origin is off screen, polar coordinates, and the vi
 history. Windows decide what to do with the results (aspect lock, padding, drawing).
 
 A 3D window is framed by its domain, since the mouse only rotates it. This module has
-its default domain, sampling grid, and the shared z range of several surfaces. They are
-here so that both backends open on the same picture.
+its default domain, sampling grid, and the box several surfaces share. They are here so
+that both backends open on the same picture.
 
 Numpy is imported only inside the functions that take sample arrays, so the rest can be
 used from the browser's main thread without loading numpy.
@@ -36,6 +36,7 @@ __all__ = [
     "History",
     "Span",
     "axis_at",
+    "boxed",
     "fitting",
     "framing",
     "home_range",
@@ -65,6 +66,9 @@ CLIP_FACTOR = 4.0
 
 #: A 2D range: (x bounds, y bounds).
 Ranges = tuple[tuple[float, float], tuple[float, float]]
+
+#: A 3D window's box: x, y and z bounds.
+Spans = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,63 @@ def pooled(spans: Sequence[Span]) -> tuple[tuple[float, float], bool] | None:
         # A plane would give the box zero height, which can't be divided by.
         low, high = low - 1.0, high + 1.0
     return (low, high), clipped
+
+
+def boxed(
+    xdomain: tuple[float, float],
+    ydomain: tuple[float, float],
+    heights: Sequence[Span],
+    shapes: Sequence[tuple[Span, Span, Span]],
+    fixed: Spans | None = None,
+) -> tuple[Spans, bool] | None:
+    """The box of a 3D window, and whether it was clipped.
+
+    `heights` are the z spans of its surfaces, which stand over the domain, and
+    `shapes` the x, y and z spans of its parametric surfaces and space curves.
+    `fixed` is a box typed in the inspector.
+
+    Surfaces alone stand in a box whose floor is the domain, with the z range pooled
+    over them, as `pooled` says: each axis is stretched onto the cube independently.
+
+    A parametric surface or a space curve is a shape in space, which only looks like
+    itself at the same scale on all three axes: a sphere has to be round and a torus
+    flat. So a window holding one fits the box to everything in it, each axis pooled
+    like z (surfaces bring the domain's x and y), and then gives every axis the length
+    of the longest, around its own middle. Surfaces in such a window are drawn at that
+    scale too, which keeps the picture one picture.
+
+    A typed box is the box as typed when shapes are in the window. Otherwise only its z
+    is used, since the floor of a window of surfaces is the domain, which typing the box
+    moved there.
+
+    Returns None if nothing has a finite value. Uses no numpy, so the browser's main
+    thread can call it.
+    """
+    if fixed is not None:
+        if shapes:
+            return fixed, False
+        return (xdomain, ydomain, fixed[2]), False
+    if not shapes:
+        found = pooled(heights)
+        if found is None:
+            return None
+        zrange, clipped = found
+        return (xdomain, ydomain, zrange), clipped
+    columns: list[list[Span]] = [[shape[axis] for shape in shapes] for axis in range(3)]
+    if heights:
+        columns[0].append(Span(*xdomain, *xdomain))
+        columns[1].append(Span(*ydomain, *ydomain))
+        columns[2].extend(heights)
+    spans = []
+    clipped = False
+    for column in columns:
+        found = pooled(column)
+        assert found is not None
+        spans.append(found[0])
+        clipped |= found[1]
+    side = max(high - low for low, high in spans)
+    x, y, z = ((mid - side / 2, mid + side / 2) for mid in (sum(s) / 2 for s in spans))
+    return (x, y, z), clipped
 
 
 def home_range(width: float, height: float) -> Ranges:

@@ -15,9 +15,9 @@ The sampling jobs come unchanged from `plot/resample.py`. The record built here 
 same fields as the desktop window's, so both backends sample identically and differ
 only in where the result is drawn.
 
-For surfaces, the answer is the geometry from `plot/surface.py` (triangles, wireframe
-and per-vertex colors) rather than the sampled grid; the page only displays and rotates
-it.
+For surfaces, parametric surfaces and space curves, the answer is the geometry from
+`plot/surface.py` (triangles, wireframe and per-vertex colors) rather than the sampled
+grid; the page only displays and rotates it.
 
 Two things the desktop gets from pyqtgraph are implemented here: marching squares for
 the zero contour of an implicit plot, and region shading sent as the boolean grid
@@ -45,9 +45,10 @@ from rederive.plot.model import (
     pointed,
     reading,
     roughly,
+    unreal,
     written,
 )
-from rederive.plot.protocol import PARAMETRIZED, PlotKind
+from rederive.plot.protocol import PARAMETRIZED, SPATIAL, PlotKind
 from rederive.plot.web import protocol
 from rederive.plot.web.protocol import Features, Grid, Numbers, Sample, Trace
 
@@ -323,9 +324,10 @@ def _gridded(held: Closures, request: Grid) -> dict[str, Any]:
         work = resample.grid_job(
             surface, request.xdomain, request.ydomain, request.grid
         )
-        made, xs, ys, values, boundary = work(_nothing)
+        made, xs, ys, values, boundary, ranges = work(_nothing)
         _remember(held, surface, made)
-        return answer | _built(surface, xs, ys, values, boundary, request)
+        sampled = {"parameters": [float(value) for pair in ranges for value in pair]}
+        return answer | sampled | _built(surface, xs, ys, values, boundary, request)
     except Exception as error:  # reported as the surface's trouble
         return answer | {"trouble": _said(error)}
 
@@ -340,40 +342,51 @@ def _built(
 ) -> dict[str, Any]:
     """Build the mesh, wireframe and shading of one grid, placed in one box.
 
-    Three z ranges are returned. The box is where the vertices were placed (the pane's,
-    if it has one); `wanted` is the box this surface would use alone; and `span`
-    summarizes its values, which the pane pools across surfaces to choose the box. For
-    a single surface all three agree.
+    Three boxes are described. The box is where the vertices were placed (the pane's,
+    if it has one); `wanted` is the box this surface would use alone, by `view.boxed`;
+    and `span` summarizes its values, which the pane pools across surfaces to choose
+    the box: four numbers for a surface's z, twelve for the x, y and z of a parametric
+    surface's or space curve's points. For a single surface all three agree.
     """
-    span = geometry.spanned(values)
-    if span is None:
-        return _undrawn() | {
-            "empty": True,
-            "words": f"{surface.label}: no real values over this domain",
-        }
-    found = view.pooled([span])
-    assert found is not None
-    wanted, clipped = found
-    zrange = wanted if request.zrange is None else request.zrange
+    spatial = surface.kind in SPATIAL
+    shape = geometry.extents(values) if spatial else None
+    height = None if spatial else geometry.spanned(values)
+    spans = shape or ((height,) if height is not None else None)
+    if spans is None:
+        return _undrawn() | {"empty": True, "words": unreal(surface)}
+    heights = [] if height is None else [height]
+    shapes = [] if shape is None else [shape]
+    framed = view.boxed(request.xdomain, request.ydomain, heights, shapes)
+    assert framed is not None
+    wanted, clipped = framed
+    spanned = wanted if request.box is None else request.box
     said = ""
-    if clipped and request.zrange is None:
-        said = actions.clipped(*wanted)
-    box = geometry.Box(request.xdomain, request.ydomain, zrange)
-    vertexes, faces, shading = geometry.mesh(xs, ys, values, box, boundary)
-    points, shades = geometry.wire(xs, ys, values, box, boundary)
+    if clipped and request.box is None:
+        said = actions.clipping(wanted, spatial)
+    box = geometry.Box(*spanned)
+    drawn = geometry.drawing(surface.kind, xs, ys, values, box, boundary)
     return {
-        "vertices": _placed(vertexes),
-        "faces": np.ascontiguousarray(faces, dtype=np.uint32).ravel(),
-        "colors": _tinted(shading, surface.color),
-        "papercolors": _tinted(shading, surface.paper),
-        "wire": _placed(points),
-        "wirecolors": _tinted(shades, surface.color),
-        "paperwirecolors": _tinted(shades, surface.paper),
-        "wanted": [float(wanted[0]), float(wanted[1])],
-        "span": [span.low, span.high, span.inner_low, span.inner_high],
+        "vertices": _placed(drawn.vertexes),
+        "faces": np.ascontiguousarray(drawn.faces, dtype=np.uint32).ravel(),
+        "colors": _tinted(drawn.shading, surface.color),
+        "papercolors": _tinted(drawn.shading, surface.paper),
+        "wire": _placed(drawn.points),
+        "wirecolors": _tinted(drawn.shades, surface.color),
+        "paperwirecolors": _tinted(drawn.shades, surface.paper),
+        "wanted": _flat(wanted),
+        "span": [
+            value
+            for span in spans
+            for value in (span.low, span.high, span.inner_low, span.inner_high)
+        ],
         "clipped": bool(clipped),
         "words": said,
     } | _box(box)
+
+
+def _flat(spans: view.Spans) -> list[float]:
+    """A box as six numbers, the low and high of x, y and z."""
+    return [float(value) for span in spans for value in span]
 
 
 def _about_solid(request: Grid) -> dict[str, Any]:
@@ -404,6 +417,7 @@ def _box(box: geometry.Box) -> dict[str, Any]:
         "center": [float(value) for value in box.center],
         "lengths": [float(value) for value in box.lengths],
         "zrange": [float(box.z[0]), float(box.z[1])],
+        "ranges": _flat(box.spans),
         "reading": {
             "center": [written(value) for value in box.center],
             "lengths": [written(value) for value in box.lengths],
@@ -669,6 +683,8 @@ def _remember(held: Closures, plot: Riding, made: Any, pair: Any = None) -> None
 
 def _names(plot: Plot) -> tuple[str, ...]:
     """Return the variables of a plot's closure, in axis order."""
+    if isinstance(plot, Surface) and plot.spatial:
+        return plot.parameters
     if plot.kind in FIELDS or plot.kind in SOLIDS:
         return plot.axes
     if plot.kind in PARAMETRIZED:
@@ -690,6 +706,8 @@ def _reading_of(plot: Plot) -> str:
         return "difference"
     if plot.kind is PlotKind.PARAMETRIC:
         return "pair"
+    if plot.kind in SPATIAL:
+        return "points"
     return "closure"
 
 

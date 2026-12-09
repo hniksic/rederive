@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from rederive.engine.context import Context
 from rederive.model.expr import Node
 from rederive.plot.model import Plot, Surface
+from rederive.plot.view import Spans
 
 __all__ = ["DRAWING", "Features", "Grid", "Numbers", "Sample", "Trace"]
 
@@ -116,13 +117,16 @@ class Grid:
 
     The only 3D request. Rotating the camera needs no evaluation; only typing a new
     domain does. The answer is `plot/surface.py`'s geometry (vertices, triangles,
-    wireframe and per-vertex colors), the same as pyqtgraph gets on the desktop.
+    wireframe and per-vertex colors), the same as pyqtgraph gets on the desktop. A
+    parametric surface or a space curve is asked for the same way, and sampled over
+    the parameter ranges its model carries rather than over the domain.
 
-    `grid` is the number of samples along each domain axis. Unlike curves, which are
-    sampled to match pixels, surfaces use the requested grid.
+    `grid` is the number of samples along each domain axis, or parameter. Unlike
+    curves, which are sampled to match pixels, surfaces use the requested grid.
 
-    `zrange` is the pane's existing box, so that several surfaces share one box. It is
-    `None` for the first surface in a pane, whose box is computed from its values.
+    `box` is the pane's existing box (x, y and z bounds), so that several surfaces
+    share one box. It is `None` for the first surface in a pane, whose box is computed
+    from its values.
     """
 
     pane: int
@@ -132,4 +136,4 @@ class Grid:
     xdomain: tuple[float, float]
     ydomain: tuple[float, float]
     grid: tuple[int, int]
-    zrange: tuple[float, float] | None = None
+    box: Spans | None = None

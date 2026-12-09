@@ -594,6 +594,10 @@ def _solid(one: Control, state: Solid, page: bool) -> Entry | None:
     pointed = state.pointed
     if one.name in ("plot.remove", "surface.wire") and pointed is None:
         return None
+    # A space curve is a line, with no solid to draw instead.
+    if one.name == "surface.wire" and pointed is not None:
+        if pointed.kind is PlotKind.SPACE_CURVE:
+            return None
     checked = {
         "camera.spin": state.spinning,
         "mesh": state.wired,

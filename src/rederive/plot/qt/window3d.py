@@ -2,8 +2,9 @@
 
 Surfaces are understood by rotating them, so the window makes that free. The mesh is
 built once per domain and grid; orbiting, zooming and presets only move the camera, and
-nothing the mouse does triggers evaluation. Only the toolbar's domain and grid fields
-do, since they change what is computed.
+nothing the mouse does triggers evaluation. Only the toolbar's fields do (the domain,
+the grid, and the parameter ranges of a parametric surface or space curve), since they
+change what is computed.
 
 **The geometry comes from `plot.surface`.** The box, triangles, wireframe and shading
 are computed there as toolkit-independent arrays; this module feeds them to a
@@ -39,7 +40,7 @@ from pyqtgraph.opengl.GLGraphicsItem import GLOptions
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
 from rederive.engine.context import Context
-from rederive.plot import actions, controls, evaluate, forms, protocol, resample
+from rederive.plot import actions, controls, evaluate, forms, protocol, resample, view
 from rederive.plot.appearance import (
     BACKGROUND,
     BOX_COLOR,
@@ -59,7 +60,15 @@ from rederive.plot.appearance import (
     TICK_OUT,
     WIRE_OFFSET,
 )
-from rederive.plot.model import SOLID_PALETTE, SOLID_PAPER, Surface, written
+from rederive.plot.model import (
+    SOLID_PALETTE,
+    SOLID_PAPER,
+    Surface,
+    axis_names,
+    kept_ranges,
+    unreal,
+    written,
+)
 from rederive.plot.qt import theme
 from rederive.plot.qt.window2d import (
     Legend,
@@ -76,11 +85,11 @@ from rederive.plot.surface import (
     WORLD,
     Box,
     brightened,
-    extent,
-    mesh,
+    drawing,
+    extents,
     rays,
+    spanned,
     ticks,
-    wire,
 )
 from rederive.plot.view import DEFAULT_DOMAIN, DEFAULT_GRID, DEFAULT_ZRANGE
 from rederive.syntax import ParseState
@@ -114,8 +123,10 @@ class Drawn(Surface):
     The fields inherited from `Surface` come from the session; the ones added here
     belong to evaluation and drawing.
 
-    `values` is kept because the mesh is rebuilt whenever the z range changes, e.g.
-    when another surface is added.
+    `values` is kept because the mesh is rebuilt whenever the box changes, e.g. when
+    another surface is added. For a parametric surface `xs` and `ys` are its
+    parameters' samples and `values` its points; for a space curve `xs` holds its
+    parameter's samples and `values` its points.
     """
 
     item: Any = None
@@ -255,12 +266,15 @@ class Window3D(QtWidgets.QMainWindow):
         #: Whether new surfaces are drawn as wireframes: initially the sticky
         #: preference, then this window's `mesh` box.
         self.wired = bool(wire)
-        #: The current z range, and the one typed in the inspector, if any. A typed
-        #: range is not autoscaled away when a surface is added.
+        #: The current z range, the whole box (whose x and y are the domain unless a
+        #: parametric surface or space curve is in the window, see `view.boxed`), and
+        #: the box typed in the inspector, if any. A typed box is not autoscaled away
+        #: when a surface is added.
         self.zrange = DEFAULT_ZRANGE
+        self.spans: view.Spans | None = None
         #: The axis names, taken from the first surface.
         self.axis_names = ("x", "y", "z")
-        self._fixed: tuple[float, float] | None = None
+        self._fixed: view.Spans | None = None
         #: The parse state and context for bounds typed in the domain fields: those
         #: of the last added surface.
         self._state = ParseState()
@@ -310,13 +324,17 @@ class Window3D(QtWidgets.QMainWindow):
         """The view between the toolbar and the status line.
 
         The toolbar has the domain and grid fields, the `mesh` toggle, the inspector
-        button and Clear. Everything else is the camera, controlled with the mouse.
+        button and Clear. The parameter ranges of a parametric surface or space curve
+        have a row of their own under it, shown while there is one: the toolbar alone
+        fills the window's width, and fields pushed into its overflow menu would be
+        out of sight. Everything else is the camera, controlled with the mouse.
         """
         holder = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(holder)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self._toolbar())
+        layout.addWidget(self._parameter_bar())
         layout.addWidget(self.view, 1)
         self.status = QtWidgets.QLabel("")
         self.status.setStyleSheet(f"color: {theme.STATUS_TEXT}; background: transparent;")
@@ -333,21 +351,27 @@ class Window3D(QtWidgets.QMainWindow):
         return holder
 
     def _toolbar(self) -> QtWidgets.QWidget:
-        """The toolbar: domain and grid fields, followed by the buttons.
+        """The toolbar: domain and grid fields, parameter ranges, and the buttons.
 
-        The fields are in three groups separated by dividers: x domain, y domain and
-        grid.
+        The domain fields are in three groups separated by dividers: x domain, y domain
+        and grid, each shown only while it can change the picture (see
+        `forms.domaining`).
         """
         bar = QtWidgets.QToolBar()
         bar.setMovable(False)
         self.fields: dict[str, QtWidgets.QLineEdit] = {}
+        self._domain_groups: tuple[list[Any], list[Any], list[Any]] = ([], [], [])
+        group = 0
         for piece in forms.DOMAIN.pieces:
             if piece.divider:
-                bar.addWidget(theme.divider())
+                action = bar.addWidget(theme.divider())
             elif piece.entry:
-                bar.addWidget(self._field(forms.DOMAIN.field(piece.entry)))
+                action = bar.addWidget(self._field(forms.DOMAIN.field(piece.entry)))
             else:
-                bar.addWidget(QtWidgets.QLabel(piece.word))
+                action = bar.addWidget(QtWidgets.QLabel(piece.word))
+            self._domain_groups[group].append(action)
+            if piece.divider:
+                group += 1
         self._show_domain()
         handlers = self._handlers()
         self.mesh_action = self._button(bar, "mesh", self._mesh_mode)
@@ -355,6 +379,46 @@ class Window3D(QtWidgets.QMainWindow):
         self.inspect = self._button(bar, "view.inspect", handlers["view.inspect"])
         self.clear_action = self._button(bar, "clear", handlers["clear"])
         theme.dangerous(bar, self.clear_action)
+        return bar
+
+    def _parameter_bar(self) -> QtWidgets.QWidget:
+        """The row of parameter range fields, hidden until a parametric surface or
+        space curve is in the window.
+
+        Their layout and labels come from `plot.forms`. The actions are kept in two
+        groups, one per parameter, since a space curve has only the first.
+        """
+        bar = QtWidgets.QToolBar()
+        bar.setMovable(False)
+        self.parameter_bar = bar
+        self.parameter_fields: dict[str, QtWidgets.QLineEdit] = {}
+        self._parameter_names: dict[str, tuple[QtWidgets.QLabel, str]] = {}
+        self._parameter_groups: tuple[list[Any], list[Any]] = ([], [])
+        group = 0
+        pieces = forms.PARAMETERS.pieces
+        for piece in pieces:
+            if piece.divider and piece is pieces[-1]:
+                # The row ends here, so the closing hairline would separate nothing.
+                continue
+            if piece.divider:
+                action = bar.addWidget(theme.divider())
+            elif piece.entry:
+                one = forms.PARAMETERS.field(piece.entry)
+                edit = theme.field(one.width)
+                edit.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
+                edit.editingFinished.connect(self._parameters_edited)
+                self.parameter_fields[one.name] = edit
+                action = bar.addWidget(edit)
+            else:
+                label = QtWidgets.QLabel(piece.word)
+                if piece.name:
+                    self._parameter_names[piece.name] = (label, piece.word)
+                action = bar.addWidget(label)
+            action.setVisible(False)
+            self._parameter_groups[group].append(action)
+            if piece.divider:
+                group = 1
+        bar.setVisible(False)
         return bar
 
     def _button(self, bar: Any, name: str, handler: Callable[..., None]) -> Any:
@@ -542,6 +606,7 @@ class Window3D(QtWidgets.QMainWindow):
             # replaces, so re-plotting doesn't change the picture's look.
             surface.color, surface.paper = existing.color, existing.paper
             surface.wire = existing.wire
+            surface.ranges = kept_ranges(existing, surface)
             self.remove(existing)
         else:
             index = self._counter % len(SOLID_PALETTE)
@@ -575,6 +640,8 @@ class Window3D(QtWidgets.QMainWindow):
         self._relabel()
         self.retitle()
         self._name_axes()
+        self._show_parameters()
+        self._offer_domain()
         self._start(surface)
         if self.view.broken:
             self._quiet()
@@ -597,9 +664,13 @@ class Window3D(QtWidgets.QMainWindow):
             surface.wires = None
         if surface in self.plots:
             self.plots.remove(surface)
+        if self._pointed is surface:
+            self._pointed = None
         self._relabel()
         self.retitle()
         self._name_axes()
+        self._show_parameters()
+        self._offer_domain()
         self._frame()
 
     def clear(self) -> None:
@@ -625,17 +696,8 @@ class Window3D(QtWidgets.QMainWindow):
         self.legend.setVisible(self._legend and bool(self.plots))
 
     def _name_axes(self) -> None:
-        """Set the axis names from the first surface.
-
-        These are the expression's variables in the engine's canonical order, and the
-        vertical name if an equation gave one. If surfaces use different variables, the
-        first one names the axes.
-        """
-        surface = self.plots[0] if self.plots else None
-        if surface is None:
-            self.axis_names = ("x", "y", "z")
-        else:
-            self.axis_names = (*surface.axes, surface.vertical)
+        """Set the axis names from the first surface, as `model.axis_names` says."""
+        self.axis_names = axis_names(self.plots)
         self._anchor()
 
     # -- evaluation --------------------------------------------------------
@@ -654,13 +716,19 @@ class Window3D(QtWidgets.QMainWindow):
         )
 
     def _sampled(self, surface: Drawn, generation: int, answer: Any) -> None:
-        """Handle a sampled grid: reframe the box, and report problems."""
+        """Handle a sampled grid: reframe the box, and report problems.
+
+        A parametric surface or space curve also reports the parameter ranges it was
+        sampled over, which is how typed bounds that came to no range revert.
+        """
         if surface.generation != generation or surface not in self.plots:
             return
         if isinstance(answer, Exception):
             surface.trouble = str(answer)
+            surface.bounds = None
             self.session.trouble(self.number, surface.label, str(answer))
             self.say(f"{surface.label}: {answer}")
+            self._show_parameters()
             return
         (
             surface.closure,
@@ -668,12 +736,16 @@ class Window3D(QtWidgets.QMainWindow):
             surface.ys,
             surface.values,
             surface.boundary,
+            ranges,
         ) = answer
+        if surface.spatial:
+            surface.ranges, surface.bounds = ranges, None
+            self._show_parameters()
         # Clear messages about the previous domain before reporting on the new one.
         self._quiet()
         self._frame()
         if evaluate.finite_fraction(surface.values) == 0.0:
-            self.say(f"{surface.label}: no real values over this domain")
+            self.say(unreal(surface))
 
     def reevaluate(self) -> None:
         """Resample every surface, after a domain or grid change."""
@@ -683,33 +755,54 @@ class Window3D(QtWidgets.QMainWindow):
     # -- the box -----------------------------------------------------------
 
     def _frame(self) -> None:
-        """Compute the box's z range, and rebuild every mesh for it.
+        """Compute the box, and rebuild every mesh for it.
 
-        All surfaces share one box so they can be compared on the same vertical scale.
-        So adding a surface rebuilds the other meshes, without re-evaluation.
+        All surfaces share one box so they can be compared on the same vertical scale,
+        and parametric surfaces and space curves on the same scale along every axis
+        (see `view.boxed`). So adding a surface rebuilds the other meshes, without
+        re-evaluation.
         """
-        shown = [
-            surface.values
-            for surface in self.plots
-            if surface.visible and surface.values.size
-        ]
-        found = extent(shown)
+        heights: list[view.Span] = []
+        shapes: list[tuple[view.Span, view.Span, view.Span]] = []
+        for surface in self.plots:
+            if not surface.visible or not surface.values.size:
+                continue
+            if surface.spatial:
+                found = extents(surface.values)
+                if found is not None:
+                    shapes.append(found)
+            else:
+                span = spanned(surface.values)
+                if span is not None:
+                    heights.append(span)
+        framed = view.boxed(self.xdomain, self.ydomain, heights, shapes, self._fixed)
         clipped = False
-        if self._fixed is not None:
-            self.zrange = self._fixed
-        elif found is not None:
-            self.zrange, clipped = found
+        if framed is not None:
+            self.spans, clipped = framed
+            self.zrange = self.spans[2]
+        else:
+            self.spans = None
         self._reshape()
         for surface in self.plots:
             self._draw(surface)
         self._anchor()
         if clipped:
-            self.say(actions.clipped(*self.zrange))
+            self.say(actions.clipping(self.box_now.spans, bool(shapes)))
 
     @property
     def box_now(self) -> Box:
-        """The current x, y and z ranges as a `Box`."""
+        """The current x, y and z ranges as a `Box`.
+
+        Until something is sampled, and in a window of surfaces, x and y are the
+        domain.
+        """
+        if self.spans is not None and self._spatial():
+            return Box(*self.spans)
         return Box(self.xdomain, self.ydomain, self.zrange)
+
+    def _spatial(self) -> bool:
+        """Whether a parametric surface or space curve is in the window."""
+        return any(surface.spatial for surface in self.plots)
 
     def _reshape(self) -> None:
         """Place the axis rays at the data's origin, clamped to the box.
@@ -729,17 +822,25 @@ class Window3D(QtWidgets.QMainWindow):
 
         The lines lie exactly on the faces they are depth-tested against, so the
         occluder is pushed slightly back by the polygon offset to let the lines win.
+
+        A space curve is only lines, drawn as a wireframe with nothing to occlude.
         """
         if surface.item is None:
             return
         color = surface.paper if self._papered else surface.color
-        vertexes, faces, shading = mesh(
-            surface.xs, surface.ys, surface.values, self.box_now, surface.boundary
+        lined = surface.wire or surface.kind is protocol.PlotKind.SPACE_CURVE
+        drawn = drawing(
+            surface.kind,
+            surface.xs,
+            surface.ys,
+            surface.values,
+            self.box_now,
+            surface.boundary,
+            wired=lined,
         )
-        if surface.wire:
-            points, shades = wire(
-                surface.xs, surface.ys, surface.values, self.box_now, surface.boundary
-            )
+        vertexes, faces, shading = drawn.vertexes, drawn.faces, drawn.shading
+        if lined:
+            points, shades = drawn.points, drawn.shades
             surface.wires.setData(pos=points, color=brightened(shades, color))
             surface.wires.setVisible(surface.visible and bool(points.size))
             surface.item.setGLOptions(WIRE_OCCLUDER)
@@ -782,14 +883,14 @@ class Window3D(QtWidgets.QMainWindow):
         segments: list[tuple[float, float, float]] = []
         numbered: list[tuple[tuple[float, float, float], str]] = []
 
-        for value in self._ticks(self.xdomain) if not head_on[0] else ():
+        for value in self._ticks(box.x) if not head_on[0] else ():
             at = float(box.across(value))
             segments += [
                 (at, near_y, floor),
                 (at, near_y + out_y * TICK_OUT, floor),
             ]
             numbered.append(((at, near_y + out_y * LABEL_OUT, floor), written(value)))
-        for value in self._ticks(self.ydomain) if not head_on[1] else ():
+        for value in self._ticks(box.y) if not head_on[1] else ():
             at = float(box.along(value))
             segments += [
                 (near_x, at, floor),
@@ -957,24 +1058,116 @@ class Window3D(QtWidgets.QMainWindow):
     ) -> None:
         """Apply a box typed in the inspector.
 
-        A typed z range overrides autoscaling from then on: a user who asked for -1 to
-        1 wants the surface cut off at 1, even after the next plot. An unedited z field
-        changes nothing, so applying a camera change doesn't freeze the autoscaled
-        range.
+        A typed box overrides autoscaling from then on: a user who asked for -1 to 1
+        wants the surface cut off at 1, even after the next plot. In a window of
+        surfaces that is the z range, since x and y are the domain, which moves to the
+        typed ones; with a parametric surface or space curve in the window, it is the
+        whole box as typed, and the domain still moves with it. Unedited fields change
+        nothing, so applying a camera change doesn't freeze the autoscaled box.
         """
+        typed = (xdomain, ydomain, zrange)
+        edited = self._edited_box(typed)
+        if not edited:
+            return
         moved = (xdomain, ydomain) != (self.xdomain, self.ydomain)
         self.xdomain, self.ydomain = xdomain, ydomain
         self._show_domain()
-        if zrange[1] > zrange[0] and not forms.alike(zrange, self.zrange):
-            self._fixed = zrange
+        if zrange[1] > zrange[0] and (
+            self._spatial() or not forms.alike(zrange, self.zrange)
+        ):
+            self._fixed = typed
         if moved:
             self.reevaluate()
         self._frame()
 
+    def _edited_box(self, typed: view.Spans) -> bool:
+        """Whether a box typed in the inspector differs from the current one, up to
+        the rounding of the fields."""
+        return not all(
+            forms.alike(one, other)
+            for one, other in zip(typed, self.box_now.spans, strict=True)
+        )
+
     def autoscale_z(self) -> None:
-        """Return to an autoscaled z range, undoing a typed one."""
+        """Return to an autoscaled box, undoing a typed one."""
         self._fixed = None
         self._frame()
+
+    # -- the parameter ranges ----------------------------------------------
+
+    def _ranged(self) -> Drawn | None:
+        """The parametric surface or space curve the parameter fields apply to.
+
+        That is the one whose legend row was last right-clicked, as in the 2D window
+        it is the traced curve; otherwise the last one added.
+        """
+        pointed = self._pointed
+        if pointed is not None and pointed in self.plots and pointed.spatial:
+            return pointed
+        for surface in reversed(self.plots):
+            if surface.spatial:
+                return surface
+        return None
+
+    def _offer_domain(self) -> None:
+        """Show the groups of domain fields that can change the picture, as
+        `forms.domaining` says, and hide the rest."""
+        shown = forms.domaining(surface.kind for surface in self.plots)
+        for on, group in zip(shown, self._domain_groups, strict=True):
+            for action in group:
+                action.setVisible(on)
+
+    def _show_parameters(self) -> None:
+        """Show the selected plot's parameter ranges, or hide their row if none.
+
+        A space curve has one parameter, so only the first group shows. A field being
+        edited is left alone, so a resample doesn't overwrite typing.
+        """
+        plot = self._ranged()
+        names = plot.parameters if plot is not None else ()
+        self.parameter_bar.setVisible(plot is not None)
+        for group, actions_ in enumerate(self._parameter_groups):
+            for action in actions_:
+                action.setVisible(len(names) > group)
+        if plot is None:
+            return
+        for (name, (label, word)), parameter in zip(
+            self._parameter_names.items(), names
+        ):
+            label.setText(word.format(**{name: parameter}))
+        for (low, high), (first, second) in zip(
+            plot.limits, (("u0", "u1"), ("v0", "v1"))
+        ):
+            for field_name, value in ((first, low), (second, high)):
+                edit = self.parameter_fields[field_name]
+                if not edit.hasFocus():
+                    edit.setText(written(value))
+
+    def _parameters_edited(self) -> None:
+        """Resample the selected plot over the parameter ranges typed in the fields.
+
+        The fields accept expressions such as `-π`, parsed with the plot's parse state
+        and evaluated on the sampling thread in the plot's context, as in the 2D
+        window's range fields. Text that doesn't parse is reverted; a bound that parses
+        but doesn't make a range reverts when sampling finishes.
+        """
+        plot = self._ranged()
+        if plot is None:
+            return
+        names = ("u0", "u1", "v0", "v1")[: 2 * len(plot.parameters)]
+        bounds = forms.parsed(
+            [self.parameter_fields[name].text() for name in names], plot.state
+        )
+        if bounds is None:
+            self._show_parameters()
+            self.say(
+                forms.PARAMETER_EXPRESSIONS.format(
+                    parameter=forms.named(plot.parameters)
+                )
+            )
+            return
+        plot.bounds = bounds
+        self._start(plot)
 
     # -- the camera --------------------------------------------------------
 
@@ -1022,6 +1215,7 @@ class Window3D(QtWidgets.QMainWindow):
         surface = self.plots[row]
         if button == QtCore.Qt.MouseButton.RightButton:
             self._pointed = surface
+            self._show_parameters()
             handlers = self._handlers()
             menu = QtWidgets.QMenu(self)
             for entry in controls.card(self.snapshot()):

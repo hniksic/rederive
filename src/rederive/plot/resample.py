@@ -32,7 +32,7 @@ from collections.abc import Callable
 from typing import Any
 
 from rederive.plot.model import DEFAULT_TURN, DEFAULT_TURN_DEGREES, FIELDS, Plot
-from rederive.plot.protocol import PARAMETRIZED, PlotKind
+from rederive.plot.protocol import PARAMETRIZED, SPATIAL, PlotKind
 
 __all__ = ["grid_job", "job", "keyed", "wanted"]
 
@@ -106,13 +106,20 @@ def grid_job(
     ydomain: tuple[float, float],
     grid: tuple[int, int],
 ) -> Callable[..., Any]:
-    """The sampling job for a surface over a domain.
+    """The sampling job for a 3D plot: a surface over a domain, or a parametric
+    surface or space curve over its own parameters.
 
     This is the only evaluation in a 3D window. Camera moves never re-evaluate; only
-    typing a new domain does.
+    typing a new domain, grid or parameter range does.
+
+    The answer is the closure, the samples of the two horizontal axes or the
+    parameters, the values (heights, or points with a last axis of three), the refined
+    boundary, and the parameter ranges sampled over (none for a surface).
     """
     from rederive.plot import evaluate
 
+    if surface.kind in SPATIAL:
+        return _spatial(surface, grid)
     node, context, names = surface.node, surface.context, surface.axes
     pointwise = getattr(surface, "pointwise", False)
     made = surface.closure
@@ -127,7 +134,49 @@ def grid_job(
         evaluate.budgeted(f)
         xs, ys, values = evaluate.grid_eval(f, xdomain, ydomain, nx, ny)
         boundary = evaluate.grid_boundary(f, xs, ys, values)
-        return f, xs, ys, values, boundary
+        return f, xs, ys, values, boundary, ()
+
+    return work
+
+
+def _spatial(plot: Any, grid: tuple[int, int]) -> Callable[..., Any]:
+    """The sampling job for a parametric surface or a space curve.
+
+    Each is sampled over its own parameter ranges, not the window's domain: a surface
+    over the window's grid, a space curve adaptively (see `evaluate.sample_space`).
+    Bounds typed in the parameter fields arrive as expressions and are evaluated here,
+    and a pair that is no range keeps the one before.
+    """
+    from rederive.plot import evaluate
+
+    node, context = plot.node, plot.context
+    pointwise = getattr(plot, "pointwise", False)
+    names = plot.parameters
+    made = getattr(plot, "closure", None)
+    known, pending = plot.limits, plot.bounds
+    curve = plot.kind is PlotKind.SPACE_CURVE
+    nu, nv = grid
+    if pointwise:
+        nu, nv = min(nu, POINTWISE_SURFACE), min(nv, POINTWISE_SURFACE)
+
+    def work(_report: Callable[..., None]) -> Any:
+        f = made
+        if f is None:
+            f = evaluate.spatial(node, context, names, pointwise)
+        evaluate.budgeted(f)
+        ranges = list(known)
+        if pending is not None:
+            for at, (low, high) in enumerate(ranges):
+                lower = evaluate.number(pending[2 * at], context, low)
+                upper = evaluate.number(pending[2 * at + 1], context, high)
+                if upper > lower:
+                    ranges[at] = (lower, upper)
+        if curve:
+            ts, points = evaluate.sample_space(f, ranges[0])
+            return f, ts, None, points, None, tuple(ranges)
+        us, vs, points = evaluate.grid_eval(f, ranges[0], ranges[1], nu, nv)
+        boundary = evaluate.grid_boundary(f, us, vs, points)
+        return f, us, vs, points, boundary, tuple(ranges)
 
     return work
 

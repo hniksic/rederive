@@ -38,6 +38,7 @@ from rederive.plot.web import protocol as asking
 from rederive.plot.web import backend, sampler
 from rederive.plot.web.backend import WebBackend, WorkerExecutor
 from rederive.syntax import ParseState, parse_expression
+from rederive.syntax.writer import write_expression
 
 bridge()
 
@@ -1610,6 +1611,7 @@ def _solid(text, label="#1", variables=("x", "y"), context=None):
 
 
 def _grid(text, grid=(16, 16), domain=(-5.0, 5.0), zrange=None, **keywords):
+    """A grid request; a given `zrange` stands in a box whose floor is the domain."""
     return asking.Grid(
         pane=1,
         plot=1,
@@ -1618,8 +1620,12 @@ def _grid(text, grid=(16, 16), domain=(-5.0, 5.0), zrange=None, **keywords):
         xdomain=domain,
         ydomain=domain,
         grid=grid,
-        zrange=zrange,
+        box=None if zrange is None else (domain, domain, zrange),
     )
+
+
+#: The default domain of a pane, as the six numbers of a box begin.
+DOMAIN = (-5.0, 5.0, -5.0, 5.0)
 
 
 def _standing(request):
@@ -1655,7 +1661,7 @@ async def test_a_surface_is_asked_for_over_the_domain_the_pane_opens_on(
     assert request.ydomain == (-5.0, 5.0)
     assert request.grid == (64, 64)
     # A lone surface determines its own box, so it needs only one evaluation.
-    assert request.zrange is None
+    assert request.box is None
     assert solids.panes[1].started == [(1, 1)]
 
 
@@ -1783,7 +1789,7 @@ async def test_one_surface_in_a_pane_is_drawn_in_the_box_it_asked_for(
     engine.sent.clear()
     # After drawing, the page reports the z extent and the box used. For a lone
     # surface they agree, so nothing is re-requested.
-    solids.panes[1].say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [-1.0, 1.0])
+    solids.panes[1].say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [*DOMAIN, -1.0, 1.0])
     await settle()
     assert engine.sent == []
 
@@ -1793,15 +1799,16 @@ async def test_two_surfaces_are_drawn_in_one_box(session, solids, engine):
     session.add(_plotted("x^2 - y^2", "#2"))
     pane = solids.panes[1]
     await settle()
-    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [-1.0, 1.0])
+    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [*DOMAIN, -1.0, 1.0])
     await answered(solids, engine)
     at = len(engine.sent)
     # The second surface reaches higher, so the box grows and both meshes are
     # requested again for the new box.
-    pane.say["stood"](2, [-25.0, 25.0, -25.0, 25.0], [-1.0, 1.0])
+    pane.say["stood"](2, [-25.0, 25.0, -25.0, 25.0], [*DOMAIN, -1.0, 1.0])
     await answered(solids, engine)
     asked = engine.sent[at:]
-    assert asked and all(one[2].zrange == (-25.0, 25.0) for one in asked)
+    assert asked and all(one[2].box[2] == (-25.0, 25.0) for one in asked)
+    assert all(one[2].box[:2] == ((-5.0, 5.0), (-5.0, 5.0)) for one in asked)
 
 
 async def test_a_pooled_box_that_cuts_a_spike_says_so_in_the_desktops_words(
@@ -1811,7 +1818,7 @@ async def test_a_pooled_box_that_cuts_a_spike_says_so_in_the_desktops_words(
     pane = solids.panes[1]
     # The full range far exceeds the middle 98%, i.e. a spike. The box uses the
     # middle, and the message comes from `plot/actions.py`, shared with the desktop.
-    pane.say["stood"](1, [-500.0, 500.0, -3.0, 3.0], [-500.0, 500.0])
+    pane.say["stood"](1, [-500.0, 500.0, -3.0, 3.0], [*DOMAIN, -500.0, 500.0])
     assert pane.message == "z clipped to the 1st-99th percentile: -3 to 3"
 
 
@@ -1889,7 +1896,7 @@ async def test_a_typed_z_outranks_the_data_until_autoscale_gives_it_back(
 ):
     session.add(_plotted("SIN(x y)"))
     pane = solids.panes[1]
-    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [-1.0, 1.0])
+    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [*DOMAIN, -1.0, 1.0])
     await drain(page_of(solids), engine)
     engine.sent.clear()
     # A typed z range of -4 to 4 is used for the mesh and not autoscaled away by
@@ -1898,15 +1905,15 @@ async def test_a_typed_z_outranks_the_data_until_autoscale_gives_it_back(
         "view", ["0", "0", "0", "10", "10", "8", "0", "0", "20"], "apply"
     )
     await settle()
-    assert engine.sent[0][2].zrange == (-4.0, 4.0)
+    assert engine.sent[0][2].box == ((-5.0, 5.0), (-5.0, 5.0), (-4.0, 4.0))
     assert pane.inspected == ("0", "0", "0", "10", "10", "8")
-    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [-4.0, 4.0])
+    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [*DOMAIN, -4.0, 4.0])
     await drain(page_of(solids), engine)
     engine.sent.clear()
     # `Autoscale z` returns control to the data, and the surface is re-requested.
     pane.say["typed"]("view", [""] * 9, "reset")
     await settle()
-    assert engine.sent[0][2].zrange is None
+    assert engine.sent[0][2].box is None
     assert pane.inspected == ("0", "0", "0", "10", "10", "2")
 
 
@@ -2047,7 +2054,7 @@ def test_a_surface_placed_in_a_box_it_was_given_asks_for_nothing():
     # values' own extent is only reported.
     answer = _standing(_grid("SIN(x y)", zrange=(-4.0, 4.0)))
     assert answer["zrange"] == pytest.approx([-4.0, 4.0])
-    assert answer["wanted"] == pytest.approx([-1.0, 1.0], abs=1e-4)
+    assert answer["wanted"] == pytest.approx([-5.0, 5.0, -5.0, 5.0, -1.0, 1.0], abs=1e-4)
     assert answer["clipped"] is False
 
 
@@ -2093,3 +2100,168 @@ def test_an_expression_evaluated_point_by_point_is_sampled_in_the_worker():
     assert kept.all()
     expected = np.where(xs < 0, 0.0, np.where(xs < 1, xs, 1.0))
     assert np.allclose(ys, expected, atol=1e-6)
+
+
+# -- parametric surfaces and space curves in a pane ----------------------------------
+
+SPHERE = "[2*COS(s)*SIN(t), 2*SIN(s)*SIN(t), 2*COS(t)]"
+HELIX = "[2*COS(s), 2*SIN(s), s/2]"
+TURN = ("-3.14159", "3.14159")
+
+
+def _shaped(text, label="#1", kind=PlotKind.PARAMETRIC_SURFACE, variables=("s", "t")):
+    return _landing(text, label=label, kind=kind, variables=variables)
+
+
+async def test_a_shapes_parameter_fields_show_its_names_and_one_turn(session, solids):
+    session.add(_plotted("SIN(x y)"))
+    pane = solids.panes[1]
+    assert pane.parametric is None
+    session.add(_shaped(SPHERE, "#2"))
+    assert pane.parametric == (2, ("s", "t"), TURN + TURN)
+    assert pane.axes == ("x", "y", "z")
+    session.add(_shaped(HELIX, "#3", PlotKind.SPACE_CURVE, ("s",)))
+    assert pane.parametric == (3, ("s",), TURN)
+    # A space curve is lines, whatever the pane's mesh setting.
+    assert pane.plots[3]["wire"] is True
+    session.add(_plotted("x^2 - y^2", "#1"))
+    assert pane.axes == ("x", "y", "z")
+
+
+async def test_typed_parameter_bounds_go_to_the_worker_as_trees(session, solids, engine):
+    session.add(_shaped(SPHERE))
+    pane = solids.panes[1]
+    await drain(page_of(solids), engine)
+    engine.sent.clear()
+    pane.say["ranged"](1, "-π", "π", "-1.3", "13/10")
+    await settle()
+    model = engine.sent[-1][2].model
+    assert [write_expression(node) for node in model.bounds] == [
+        "-pi",
+        "pi",
+        "-1.3",
+        "13/10",
+    ]
+    # The page reports the ranges the worker used, which the fields then show.
+    pane.say["stood"](
+        1, [-2.0, 2.0, -2.0, 2.0] * 3, [-2.0, 2.0] * 3, [-np.pi, np.pi, -1.3, 1.3]
+    )
+    assert pane.parametric == (1, ("s", "t"), TURN + ("-1.3", "1.3"))
+    # Text that doesn't parse is refused and the fields are filled again.
+    pane.say["ranged"](1, "*", "π", "0", "1")
+    assert pane.message == "The s and t bounds are expressions, like -π or 2π"
+    assert pane.parametric == (1, ("s", "t"), TURN + ("-1.3", "1.3"))
+
+
+async def test_a_shape_in_a_pane_makes_its_box_one_scale(session, solids, engine):
+    session.add(_plotted("SIN(x y)"))
+    session.add(_shaped(SPHERE, "#2"))
+    pane = solids.panes[1]
+    await settle()
+    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [*DOMAIN, -1.0, 1.0])
+    await answered(solids, engine)
+    at = len(engine.sent)
+    pane.say["stood"](2, [-2.0, 2.0, -2.0, 2.0] * 3, [-2.0, 2.0] * 3, [0, 1, 0, 1])
+    await answered(solids, engine)
+    asked = engine.sent[at:]
+    # Both are asked for again in the box that holds the domain, the surface and the
+    # sphere at one scale.
+    assert asked and all(
+        one[2].box == ((-5.0, 5.0), (-5.0, 5.0), (-5.0, 5.0)) for one in asked
+    )
+
+
+def _shape_grid(text, kind=PlotKind.PARAMETRIC_SURFACE, variables=("s", "t"), **more):
+    model = Surface(
+        worksheet=1,
+        label="#1",
+        text=text,
+        kind=kind,
+        node=parsed(text),
+        context=Context(),
+        options=plots.Options(variables=variables),
+        **more,
+    )
+    return asking.Grid(
+        pane=1,
+        plot=1,
+        generation=1,
+        model=model,
+        xdomain=(-5.0, 5.0),
+        ydomain=(-5.0, 5.0),
+        grid=(16, 16),
+    )
+
+
+def test_a_parametric_surface_crosses_as_plot_surface_builds_it():
+    from rederive.plot import evaluate
+    from rederive.plot import view as framing
+    from rederive.plot.surface import Box, drawing, extents
+
+    answer = _standing(_shape_grid(SPHERE))
+    assert answer["trouble"] == ""
+    f = evaluate.spatial(parsed(SPHERE), Context(), ("s", "t"))
+    us, vs, points = evaluate.grid_eval(f, (-np.pi, np.pi), (-np.pi, np.pi), 16, 16)
+    boundary = evaluate.grid_boundary(f, us, vs, points)
+    box, _ = framing.boxed((-5.0, 5.0), (-5.0, 5.0), [], [extents(points)])
+    built = drawing(PlotKind.PARAMETRIC_SURFACE, us, vs, points, Box(*box), boundary)
+    assert np.array_equal(answer["vertices"], built.vertexes.ravel())
+    assert np.array_equal(answer["faces"], built.faces.ravel())
+    assert np.array_equal(answer["wire"], built.points.ravel())
+    # Twelve numbers of span, a box of one length each way, and the ranges used.
+    assert len(answer["span"]) == 12
+    lengths = answer["lengths"]
+    assert lengths[0] == pytest.approx(lengths[1]) == pytest.approx(lengths[2])
+    assert answer["ranges"] == pytest.approx([value for span in box for value in span])
+    assert answer["parameters"] == pytest.approx([-np.pi, np.pi, -np.pi, np.pi])
+
+
+def test_a_space_curve_crosses_as_lines_alone():
+    answer = _standing(_shape_grid(HELIX, PlotKind.SPACE_CURVE, ("s",)))
+    assert answer["trouble"] == ""
+    assert answer["faces"].size == 0
+    assert answer["wire"].size and answer["wire"].size % 6 == 0
+    assert answer["wirecolors"].size == answer["wire"].size
+    assert answer["parameters"] == pytest.approx([-np.pi, np.pi])
+
+
+def test_the_worker_evaluates_typed_parameter_bounds():
+    bounds = tuple(parsed(text) for text in ("-π", "π", "-1.3", "1.3"))
+    answer = _standing(
+        _shape_grid("[SIN(s)/COS(t), COS(s)/COS(t), SIN(t)]", bounds=bounds)
+    )
+    assert answer["parameters"] == pytest.approx([-np.pi, np.pi, -1.3, 1.3])
+
+
+def test_a_shape_with_no_real_points_says_so_in_its_own_words():
+    answer = _standing(_shape_grid("[s, t, SQRT(-1 - s^2)]"))
+    assert answer["empty"] is True
+    assert answer["words"] == "#1: no real points over its parameter ranges"
+
+
+async def test_a_legend_row_picks_the_shape_its_fields_are_about(session, solids):
+    session.add(_shaped(SPHERE))
+    session.add(_shaped(HELIX, "#2", PlotKind.SPACE_CURVE, ("s",)))
+    pane = solids.panes[1]
+    assert pane.parametric[0] == 2
+    # A space curve's legend menu has no wire to toggle: it is only lines.
+    assert _labels(pane.say["card"](_deep(pointed=2))) == [f"Remove #2  {HELIX}"]
+    pane.say["card"](_deep(pointed=1))
+    assert pane.parametric == (1, ("s", "t"), TURN + TURN)
+
+
+async def test_a_pane_shows_the_domain_fields_only_while_they_matter(session, solids):
+    session.add(_shaped(HELIX, "#1", PlotKind.SPACE_CURVE, ("s",)))
+    pane = solids.panes[1]
+    assert pane.offered_groups == (False, False, False)
+    session.add(_shaped(SPHERE, "#2"))
+    assert pane.offered_groups == (False, False, True)
+    session.add(_plotted("x^2 - y^2", "#3"))
+    assert pane.offered_groups == (True, True, True)
+    pane.say["command"]("clear", None)
+    assert pane.offered_groups == (True, True, True)
+
+
+async def test_a_fresh_pane_offers_its_whole_domain_strip(session, solids):
+    session.add(_plotted("SIN(x y)"))
+    assert solids.panes[1].offered_groups == (True, True, True)

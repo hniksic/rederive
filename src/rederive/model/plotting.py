@@ -7,10 +7,14 @@ The variables come from `session.variables`, which resolves labels, assigned
 variables and defined functions, so `#3` classifies by what it refers to. The rest
 is read from the pure-Python `Node`, so this module is testable without an engine.
 
-The rules follow section 5's table, first match wins. Two precedence choices
+The rules follow section 5's table, first match wins. Some precedence choices
 stand out: `[SIN(t), COS(t)]` is a parametric pair rather than a two-curve family
 (two curves are just two Plot commands into the same window), and `[x+y, x-y]` is
-a pair of surfaces, since parametric needs exactly one variable.
+a pair of surfaces, since parametric needs exactly one variable. A vector of three
+expressions in one or two variables is one space curve or one parametric surface, as
+Derive reads it, rather than three curves or three surfaces; written as equations
+(`[y = x, y = x^2, y = x^3]`, `[z = x*y, z = x + y, z = x - y]`), its members are
+plotted one by one again.
 
 An expression matching no rule is refused with a message explaining why, never
 just a beep.
@@ -59,11 +63,13 @@ class Plotted:
     """What to send: the plot kind and its options.
 
     `variables` is in axis order: the abscissa or parameter first, and for a
-    surface the two horizontal axes in the engine's canonical (arrival) order.
+    surface the two horizontal axes in the engine's canonical (arrival) order, as are
+    the two parameters of a parametric surface.
 
     `node` is what to evaluate when it isn't the tree classified: the right side of
     `y = u(x)` or `z = f(x, y)`, or a vector with such members replaced by their right
-    sides. `members` classifies each member of a family or a vector of surfaces.
+    sides. `members` classifies each member of a family or a vector of surfaces, or
+    each row of a vector of space curves and parametric surfaces.
     """
 
     kind: PlotKind
@@ -171,9 +177,11 @@ def _region(node: Node, names: tuple[str, ...]) -> Plotted | None:
 def _vector(node: Node, names: tuple[str, ...]) -> Plotted | None:
     """The interpretations of a vector, in the order they are tried.
 
-    A pair of plain expressions is a point or a parametric curve, and constant points,
-    alone or in vectors nested to any depth, are a data plot. Otherwise each member is
-    plotted as what it is (see `_members`).
+    A pair of plain expressions is a point or a parametric curve, and three are a space
+    curve or a parametric surface (see `_spatial`). Constant points, alone or in vectors
+    nested to any depth, are a data plot, and a vector of such triples is one space
+    curve or parametric surface per row. Otherwise each member is plotted as what it is
+    (see `_members`).
     """
     if node.kind is not Kind.VECTOR or not node.children:
         return None
@@ -184,11 +192,51 @@ def _vector(node: Node, names: tuple[str, ...]) -> Plotted | None:
             return Plotted(PlotKind.DATA, names)
         if len(names) == 1:
             return Plotted(PlotKind.PARAMETRIC, names)
+    spatial = _spatial(node, names)
+    if spatial is not None:
+        return spatial
     if not names and _points(node):
         return Plotted(PlotKind.DATA, names)
+    if names and all(child.kind is Kind.VECTOR for child in children):
+        return _rows(node, names)
     if len(children) < 2 or any(child.kind is Kind.VECTOR for child in children):
         return None
     return _members(node, names)
+
+
+def _spatial(node: Node, names: tuple[str, ...]) -> Plotted | None:
+    """`[x, y, z]`: three plain expressions that together hold one or two variables.
+
+    In one variable it is a space curve, and in two a parametric surface, as in Derive,
+    whose help says that "a three element vector will be plotted as a single parametric
+    expression, rather than three separate expressions". Together is what counts: in
+    `[2, s, t]` or `[s, t, s^2 - t^2]` some components hold fewer variables or none.
+    A constant triple is left to the readings of constants.
+    """
+    children = node.children
+    if len(children) != 3 or not all(_component(child) for child in children):
+        return None
+    if len(names) == 1:
+        return Plotted(PlotKind.SPACE_CURVE, names)
+    if len(names) == 2:
+        return Plotted(PlotKind.PARAMETRIC_SURFACE, names)
+    return None
+
+
+def _rows(node: Node, names: tuple[str, ...]) -> Plotted | None:
+    """A vector of triples, such as a matrix of three columns: one plot per row.
+
+    Each row is read alone, in the variables it holds, so a row in one variable is a
+    space curve beside surfaces in two. A row that is no such triple refuses the whole.
+    """
+    members = []
+    for row in node.children:
+        held = _names_in(row)
+        member = _spatial(row, tuple(name for name in names if name in held))
+        if member is None:
+            return None
+        members.append(member)
+    return _family(node, PlotKind.SURFACES, names, "", members)
 
 
 def _members(node: Node, names: tuple[str, ...]) -> Plotted | None:
@@ -279,6 +327,17 @@ def _family(
 def _plain(node: Node) -> bool:
     """Whether `node` is an expression rather than a vector, relation or statement."""
     return node.kind not in (Kind.VECTOR, Kind.REL, *COMBINATIONS)
+
+
+def _component(node: Node) -> bool:
+    """Whether `node` can be a coordinate of a point: a plain expression, not a
+    statement or a string."""
+    return _plain(node) and node.kind not in (
+        Kind.ASSIGN,
+        Kind.FUNDEF,
+        Kind.STRING,
+        Kind.DOMAIN,
+    )
 
 
 def _points(node: Node) -> bool:

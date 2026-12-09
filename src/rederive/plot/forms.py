@@ -1,10 +1,11 @@
 """Plot dialogs described as fields, along with their validation messages.
 
 `Set range...`, the 3D domain and grid, the parameter range of parametric and polar
-plots, and the 3D inspector are all sets of named text fields that are read, validated
-and applied. Only their rendering differs (a dialog on the desktop, an overlay in the
-page), so the fields, labels, layout and error messages are defined here and each
-backend renders them.
+plots, the parameter ranges of parametric surfaces and space curves, and the 3D
+inspector are all sets of named text fields that are read, validated and applied. Only
+their rendering differs (a dialog on the desktop, an overlay in the page), so the
+fields, labels, layout and error messages are defined here and each backend renders
+them.
 
 Bounds are parsed as expressions rather than floats, so users can type `-π`. This module
 only parses the text into nodes; evaluating them is up to the caller, and the resulting
@@ -17,12 +18,13 @@ and a backend may lay out a form its own way.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
 from rederive.model.expr import Node
 from rederive.plot.model import roughly
+from rederive.plot.protocol import SPATIAL, PlotKind
 from rederive.plot.view import MAX_GRID
 from rederive.syntax import DeriveSyntaxError, ParseState, parse_expression
 
@@ -35,6 +37,7 @@ __all__ = [
     "GRID_NUMBERS",
     "NOT_NUMBERS",
     "NUMBERS",
+    "PARAMETERS",
     "PARAMETER_EXPRESSIONS",
     "RANGE",
     "TRANGE",
@@ -50,8 +53,10 @@ __all__ = [
     "alike",
     "counts",
     "domained",
+    "domaining",
     "evaluating",
     "framed",
+    "named",
     "numbers",
     "parsed",
     "showing",
@@ -273,6 +278,50 @@ TRANGE = Strip(
 )
 
 
+def domaining(kinds: Iterable[PlotKind]) -> tuple[bool, bool, bool]:
+    """Which of the `DOMAIN` strip's three groups (x, y and the grid) are shown in a 3D
+    window holding plots of these kinds.
+
+    A field shows only while it can change the picture. The domain is what surfaces
+    are evaluated over, so a window of parametric surfaces and space curves, which have
+    their own parameter ranges, hides it. The grid also sets how finely a parametric
+    surface is sampled, but a space curve is sampled adaptively, so a window of space
+    curves alone hides it too. An empty window shows everything, ready for the next
+    plot.
+    """
+    held = set(kinds)
+    if not held:
+        return True, True, True
+    floor = bool(held - SPATIAL)
+    return floor, floor, bool(held - {PlotKind.SPACE_CURVE})
+
+
+#: The parameter ranges of the selected parametric surface or space curve in a 3D
+#: window, each labeled with its parameter's name. A space curve has one parameter, so
+#: the second group is hidden for it.
+PARAMETERS = Strip(
+    name="parameters",
+    fields=(
+        Field("u0", width=64),
+        Field("u1", width=64),
+        Field("v0", width=64),
+        Field("v1", width=64),
+    ),
+    pieces=(
+        Piece(word="{first}: ", name="first"),
+        Piece(entry="u0"),
+        Piece(word=" … "),
+        Piece(entry="u1"),
+        Piece(divider=True),
+        Piece(word="{second}: ", name="second"),
+        Piece(entry="v0"),
+        Piece(word=" … "),
+        Piece(entry="v1"),
+        Piece(divider=True),
+    ),
+)
+
+
 # -- validation messages -------------------------------------------------------
 
 EXPRESSIONS = "The bounds are expressions, like -π or 2π"
@@ -346,6 +395,11 @@ def showing(left: float, right: float, bottom: float, top: float) -> str:
         bottom=roughly(bottom),
         top=roughly(top),
     )
+
+
+def named(parameters: Sequence[str]) -> str:
+    """The parameters of a plot, named together in a message, as in `s and t`."""
+    return " and ".join(parameters)
 
 
 def evaluating(grid: tuple[int, int]) -> str:

@@ -49,6 +49,7 @@ __all__ = [
     "Windows",
     "DRAWN",
     "PARAMETRIZED",
+    "SPATIAL",
     "UNDRAWN",
     "dimension",
     "titled",
@@ -67,6 +68,10 @@ class PlotKind(StrEnum):
     That's why a 3D family is its own kind: one `Add` carries one expression, and the
     kind says how to read it.
 
+    A parametric surface and a space curve are three-vectors `[x, y, z]` in two
+    parameters and in one; unlike a surface, they are drawn as points in space rather
+    than as a height over the floor.
+
     Classification never produces `POLAR`, and no `Add` carries it. Polar is a mode of
     the 2D view that reads every univariate curve as `r = f(θ)`; the kind marks which
     plots in the window's list are read that way.
@@ -81,6 +86,8 @@ class PlotKind(StrEnum):
     REGION = "region"
     SURFACE = "surface"
     SURFACES = "surfaces"
+    PARAMETRIC_SURFACE = "parametric surface"
+    SPACE_CURVE = "space curve"
 
 
 class WindowKind(StrEnum):
@@ -102,6 +109,8 @@ DIMENSION: dict[PlotKind, WindowKind] = {
     PlotKind.REGION: WindowKind.TWO_D,
     PlotKind.SURFACE: WindowKind.THREE_D,
     PlotKind.SURFACES: WindowKind.THREE_D,
+    PlotKind.PARAMETRIC_SURFACE: WindowKind.THREE_D,
+    PlotKind.SPACE_CURVE: WindowKind.THREE_D,
 }
 
 
@@ -111,13 +120,18 @@ def dimension(kind: PlotKind) -> WindowKind:
 
 
 #: The kinds windows can draw, currently all of them. Both sides refuse plots of other
-#: kinds. It is kept so that future kinds (a parametric surface, a slider) can be
-#: recognized before they are drawable and named in the refusal.
+#: kinds. It is kept so that future kinds (such as a slider) can be recognized before
+#: they are drawable and named in the refusal.
 DRAWN = frozenset(PlotKind)
 
 #: Kinds drawn over a parameter, to which the 2D window's range fields apply. They are
 #: drawn over one turn until the fields say otherwise.
 PARAMETRIZED = frozenset({PlotKind.PARAMETRIC, PlotKind.POLAR})
+
+#: Kinds drawn as points in space over their own parameters, to which the 3D window's
+#: parameter fields apply. Each parameter runs over one turn until the fields say
+#: otherwise.
+SPATIAL = frozenset({PlotKind.PARAMETRIC_SURFACE, PlotKind.SPACE_CURVE})
 
 #: Refusal for a kind not in `DRAWN`, naming the recognized kind.
 UNDRAWN = "{kind} plots are not implemented yet"
@@ -162,7 +176,9 @@ class Member:
     """How one member of a family or a vector of surfaces is drawn.
 
     The kind and variables are those of the member alone, so `x = 4` in
-    `[x = 4, x - 6, x^2]` is an implicit curve beside two functions of x.
+    `[x = 4, x - 6, x^2]` is an implicit curve beside two functions of x, and each row
+    of a matrix of three columns is a parametric surface or a space curve in its own
+    parameters.
     """
 
     kind: PlotKind
@@ -175,8 +191,9 @@ class Options:
     """Optional per-kind extras of an `Add`.
 
     `variables` are the expression's variables in axis order: the abscissa of a curve,
-    the parameter of a parametric or polar curve, or the two horizontal axes of a
-    surface. The host lambdifies over them, and the window labels axes with them.
+    the parameter of a parametric or polar curve, the two horizontal axes of a surface,
+    or the parameters of a parametric surface or space curve. The host lambdifies over
+    them, and the window labels axes with those that are axes.
 
     `vertical` is the vertical axis name if the expression gives one, like the `z` of
     `z = x^2 + y^2`.

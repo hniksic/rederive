@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from rederive.plot import view
 from rederive.plot.model import written
-from rederive.plot.view import Ranges
+from rederive.plot.view import Ranges, Spans
 
 if TYPE_CHECKING:
     import numpy as np
@@ -31,6 +31,7 @@ __all__ = [
     "AUTOSCALED_Y",
     "CAMERA",
     "CLIPPED",
+    "CLIPPED_POINTS",
     "FACING",
     "FRAMED_ALL",
     "NOTHING_FRAMED",
@@ -47,6 +48,7 @@ __all__ = [
     "Framed",
     "Framing",
     "clipped",
+    "clipping",
     "facing",
 ]
 
@@ -241,6 +243,7 @@ ROTATING = "Rotating - {key} stops it"
 #: Message shown when spikes caused the 3D box to be clipped to the middle of the value
 #: range, so the user knows part of the surface is cut away.
 CLIPPED = "z clipped to the 1st-99th percentile: {low} to {high}"
+CLIPPED_POINTS = "The box is clipped to the 1st-99th percentile of the points"
 
 
 def facing(plane: str) -> Camera:
@@ -251,3 +254,12 @@ def facing(plane: str) -> Camera:
 def clipped(low: float, high: float) -> str:
     """The message for a clipped box, with numbers formatted as the window shows them."""
     return CLIPPED.format(low=written(low), high=written(high))
+
+
+def clipping(box: Spans, spatial: bool) -> str:
+    """The message for a box clipped by `view.boxed`.
+
+    Only z is clipped in a window of surfaces. With parametric surfaces or space
+    curves any axis may be, and the box's numbers are on its edges.
+    """
+    return CLIPPED_POINTS if spatial else clipped(*box[2])

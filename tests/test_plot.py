@@ -27,6 +27,7 @@ from fakeplot import FakeBackend, InlineExecutor, offered, ticked
 from screen import band, content, highlighted, message, prompt
 
 from rederive.engine.context import Context
+from rederive.model.expr import Kind
 from rederive.model.plotting import Unplottable, classify
 from rederive.model.session import Session
 from rederive.plot import actions, controls, evaluate, resample
@@ -82,9 +83,15 @@ def kind_of(text, variables=()):
         ("[[1, 2], [3, 4], [5, 6]]", (), PlotKind.DATA),
         ("[SIN(t), COS(t)]", ("t",), PlotKind.PARAMETRIC),
         ("[x + y, x - y]", ("x", "y"), PlotKind.SURFACES),
-        ("[x, x^2, x^3]", ("x",), PlotKind.FAMILY),
+        ("[x, x^2, x^3]", ("x",), PlotKind.SPACE_CURVE),
         ("[1, 2, 3]", (), PlotKind.FAMILY),
-        ("[x*y, x + y, x - y]", ("x", "y"), PlotKind.SURFACES),
+        ("[x*y, x + y, x - y]", ("x", "y"), PlotKind.PARAMETRIC_SURFACE),
+        ("[x, x^2, x^3, x^4]", ("x",), PlotKind.FAMILY),
+        ("[y = x, y = x^2, y = x^3]", ("x", "y"), PlotKind.FAMILY),
+        ("[z = x*y, z = x + y, z = x - y]", ("x", "y", "z"), PlotKind.SURFACES),
+        ("[2, s, t]", ("s", "t"), PlotKind.PARAMETRIC_SURFACE),
+        ("[s, t, s^2 - t^2]", ("s", "t"), PlotKind.PARAMETRIC_SURFACE),
+        ("[2*COS(s), 2*SIN(s), s/2]", ("s",), PlotKind.SPACE_CURVE),
     ],
 )
 def test_the_classification_table_reads_the_shape_off_the_tree(text, variables, kind):
@@ -878,7 +885,7 @@ def test_a_surface_evaluated_point_by_point_is_sampled_on_a_coarser_grid():
         pointwise=True,
     )
     surface.closure = None
-    _, xs, ys, values, _ = resample.grid_job(surface, VIEW, VIEW, (64, 64))(None)
+    _, xs, ys, values, _, _ = resample.grid_job(surface, VIEW, VIEW, (64, 64))(None)
     assert values.shape == (32, 32)
     assert np.isfinite(values).all()
 
@@ -1304,6 +1311,408 @@ def test_a_wire_segment_beyond_the_clip_is_trimmed_to_it(solid):
     assert points[:, 2].min() >= -top - 1e-5
     assert points[:, 2].max() <= top + 1e-5
     assert points[:, 2].min() == pytest.approx(-top, abs=1e-5)
+
+
+# -- parametric surfaces and space curves -----------------------------------------
+#
+# A three-vector is a point in space: in two parameters a parametric surface, in one a
+# space curve, as Derive reads it. The examples are Derive's own: the help's
+# hyperboloid, the newsletters' sphere, torus, helix and knots.
+
+SPHERE = "[2*COS(s)*SIN(t), 2*SIN(s)*SIN(t), 2*COS(t)]"
+TRIMMED = "[s*COS(t), s*SIN(t), SQRT(s^2 - 1)]"
+HELIX = "[2*COS(s), 2*SIN(s), s/2]"
+
+
+def test_a_triple_in_two_variables_together_is_one_surface_however_spread():
+    # A component may hold one of the two variables, or none.
+    for text in ("[2, s, t]", "[s, t, s^2 - t^2]", "[s, t, 0]"):
+        plotted = kind_of(text, ("s", "t"))
+        assert (plotted.kind, plotted.variables) == (
+            PlotKind.PARAMETRIC_SURFACE,
+            ("s", "t"),
+        )
+        assert plotted.members == ()
+
+
+def test_a_triple_is_read_as_one_plot_whatever_its_parameters_are_called():
+    plotted = kind_of("[u*v, u + v, u - v]", ("u", "v"))
+    assert (plotted.kind, plotted.variables) == (PlotKind.PARAMETRIC_SURFACE, ("u", "v"))
+    assert kind_of("[SIN(3*t), SIN(4*t), COS(5*t)]", ("t",)).kind is PlotKind.SPACE_CURVE
+
+
+def test_a_constant_triple_and_a_constant_matrix_keep_their_old_readings():
+    assert kind_of("[1, 2, 3]", ()).kind is PlotKind.FAMILY
+    with pytest.raises(Unplottable):
+        kind_of("[[1, 2, 3], [4, 5, 6]]", ())
+
+
+def test_a_triple_with_a_relation_in_it_is_plotted_member_by_member():
+    plotted = kind_of("[y = x, x^2, x^3]", ("x", "y"))
+    assert plotted.kind is PlotKind.FAMILY
+    assert [member.kind for member in plotted.members] == [PlotKind.CURVE] * 3
+
+
+def test_a_vector_of_triples_is_one_shape_per_row_each_in_its_own_parameters():
+    from rederive.plot.session import curves
+
+    text = "[[s*COS(t), s*SIN(t), s], [COS(u), SIN(u), u]]"
+    plotted = kind_of(text, ("s", "t", "u"))
+    assert plotted.kind is PlotKind.SURFACES
+    assert [(member.kind, member.variables) for member in plotted.members] == [
+        (PlotKind.PARAMETRIC_SURFACE, ("s", "t")),
+        (PlotKind.SPACE_CURVE, ("u",)),
+    ]
+    request = plots.Add(
+        worksheet=0,
+        node=parsed(text),
+        context=Context(),
+        kind=plotted.kind,
+        label="#1",
+        options=plotted.options,
+    )
+    made = curves(request)
+    assert [plot.label for plot in made] == ["#1.1", "#1.2"]
+    assert [plot.kind for plot in made] == [
+        PlotKind.PARAMETRIC_SURFACE,
+        PlotKind.SPACE_CURVE,
+    ]
+    assert [plot.parameters for plot in made] == [("s", "t"), ("u",)]
+
+
+def test_a_vector_with_a_row_that_is_no_triple_is_refused():
+    with pytest.raises(Unplottable):
+        kind_of("[[s, t, s*t], [s, t]]", ("s", "t"))
+    with pytest.raises(Unplottable):
+        kind_of("[[s, t, s*t], [1, 2, 3]]", ("s", "t"))
+
+
+def _located(text, variables=("s", "t"), context=None):
+    return evaluate.spatial(parsed(text), context or Context(), variables)
+
+
+def test_a_point_with_any_coordinate_not_real_is_no_point_at_all():
+    f = _located("[s, t, SQRT(s)]")
+    points = f(np.array([-1.0, 4.0]), np.array([2.0, 3.0]))
+    assert points.shape == (2, 3)
+    assert np.isnan(points[0]).all()
+    assert points[1].tolist() == [4.0, 3.0, 2.0]
+
+
+def test_a_constant_coordinate_is_spread_over_the_grid():
+    f = _located("[2, s, t]")
+    us, vs, points = evaluate.grid_eval(f, (0.0, 1.0), (0.0, 1.0), 3, 4)
+    assert points.shape == (3, 4, 3)
+    assert (points[..., 0] == 2.0).all()
+
+
+def test_the_helix_is_sampled_onto_its_cylinder_from_end_to_end():
+    ts, points = evaluate.sample_space(_located(HELIX, ("s",)), (-np.pi, np.pi))
+    assert len(ts) == len(points) and points.shape[1] == 3
+    assert np.allclose(np.hypot(points[:, 0], points[:, 1]), 2.0)
+    assert points[0, 2] == pytest.approx(-np.pi / 2)
+    assert points[-1, 2] == pytest.approx(np.pi / 2)
+    assert np.isfinite(points).all()
+
+
+def test_a_knot_that_winds_many_times_is_sampled_finely_enough_to_be_smooth():
+    knot = "[(8 + 3*COS(27*t))*COS(16*t), (8 + 3*COS(27*t))*SIN(16*t), 5*SIN(27*t)]"
+    f = _located(knot, ("t",))
+    ts, points = evaluate.sample_space(f, (-np.pi, np.pi))
+    assert len(points) > evaluate.SPACE_POINTS
+    # Each segment is within a fraction of a "pixel" (the knot's size of 22 over
+    # `SPACE_PIXELS`) of the curve halfway along it, so it is drawn as a curve.
+    halfway = f((ts[:-1] + ts[1:]) / 2.0)
+    chords = (points[:-1] + points[1:]) / 2.0
+    off = np.linalg.norm(halfway - chords, axis=1)
+    assert off.max() < 22.0 / evaluate.SPACE_PIXELS
+
+
+def test_a_space_curve_through_a_pole_has_a_gap_there():
+    _, points = evaluate.sample_space(_located("[t, 1/t, 0]", ("t",)), (-1.0, 1.0))
+    gaps = np.nonzero(np.isnan(points[:, 0]))[0]
+    assert gaps.size
+    finite = points[np.isfinite(points[:, 0])]
+    assert (np.abs(finite[:, 1]) >= 1.0 - 1e-9).all()
+
+
+def test_a_space_curve_with_no_real_points_is_all_gap():
+    f = _located("[t, SQRT(-1 - t^2), t]", ("t",))
+    ts, points = evaluate.sample_space(f, (-1, 1))
+    assert len(ts) and np.isnan(points).all()
+
+
+def test_a_space_curve_evaluated_point_by_point_runs_its_program_at_each_point():
+    session = programmed_session()
+    node = session_parsed(session, "[COS(t), SIN(t), stp(t)]")
+    f = evaluate.spatial(node, session.context, ("t",), pointwise=True)
+    ts = np.array([-1.0, 0.5, 2.0])
+    points = f(ts)
+    assert points[:, 2].tolist() == [0.0, 0.5, 1.0]
+    assert np.allclose(points[:, 0], np.cos(ts))
+
+
+def _shape(text, kind=PlotKind.PARAMETRIC_SURFACE, variables=("s", "t"), **keywords):
+    return Surface(
+        worksheet=1,
+        label=keywords.pop("label", "#1"),
+        text=text,
+        kind=kind,
+        node=parsed(text),
+        context=keywords.pop("context", Context()),
+        options=plots.Options(variables=variables),
+        state=ParseState(),
+        **keywords,
+    )
+
+
+def test_a_parametric_surface_is_sampled_over_one_turn_of_each_parameter():
+    f, us, vs, points, boundary, ranges = resample.grid_job(
+        _shape(SPHERE), VIEW, VIEW, (16, 12)
+    )(None)
+    assert ranges == ((-np.pi, np.pi), (-np.pi, np.pi))
+    assert (us[0], us[-1], len(us), len(vs)) == (-np.pi, np.pi, 16, 12)
+    assert points.shape == (16, 12, 3)
+    assert np.allclose(np.linalg.norm(points, axis=-1), 2.0)
+    assert isinstance(boundary, evaluate.Boundary)
+
+
+def test_in_degree_mode_one_turn_is_three_hundred_and_sixty_degrees():
+    from rederive.engine.context import Angle
+
+    degrees = Context(angle=Angle.DEGREE)
+    shape = _shape(SPHERE, context=degrees)
+    assert shape.limits == ((-180.0, 180.0), (-180.0, 180.0))
+    curve = _shape(HELIX, PlotKind.SPACE_CURVE, ("s",), context=degrees)
+    *_, ranges = resample.grid_job(curve, VIEW, VIEW, (8, 8))(None)
+    assert ranges == ((-180.0, 180.0),)
+
+
+def test_typed_parameter_bounds_are_expressions_and_a_backwards_pair_is_ignored():
+    shape = _shape(
+        "[SIN(s)/COS(t), COS(s)/COS(t), SIN(t)]",
+        bounds=tuple(parsed(text) for text in ("-π", "π", "-1.3", "1.3")),
+    )
+    *_, ranges = resample.grid_job(shape, VIEW, VIEW, (8, 8))(None)
+    assert np.allclose(ranges, ((-np.pi, np.pi), (-1.3, 1.3)))
+    shape.ranges, shape.bounds = ranges, tuple(
+        parsed(text) for text in ("0", "1", "2", "1")
+    )
+    *_, ranges = resample.grid_job(shape, VIEW, VIEW, (8, 8))(None)
+    assert np.allclose(ranges, ((0.0, 1.0), (-1.3, 1.3)))
+
+
+def test_a_space_curve_is_sampled_over_its_parameter_and_not_the_domain():
+    curve = _shape(HELIX, PlotKind.SPACE_CURVE, ("s",))
+    f, ts, nothing, points, boundary, ranges = resample.grid_job(
+        curve, (100.0, 200.0), VIEW, (8, 8)
+    )(None)
+    assert nothing is None and boundary is None
+    assert ranges == ((-np.pi, np.pi),)
+    assert (ts[0], ts[-1]) == (-np.pi, np.pi)
+    assert points.shape == (len(ts), 3)
+
+
+def test_a_parametric_surface_evaluated_point_by_point_uses_the_coarser_grid():
+    session = programmed_session()
+    shape = Surface(
+        worksheet=1,
+        label="#1",
+        text="[s, t, ring(s, t)]",
+        kind=PlotKind.PARAMETRIC_SURFACE,
+        node=session_parsed(session, "[s, t, ring(s, t)]"),
+        context=session.context,
+        options=plots.Options(variables=("s", "t")),
+        pointwise=True,
+    )
+    _, us, vs, points, _, _ = resample.grid_job(shape, VIEW, VIEW, (64, 64))(None)
+    assert points.shape == (32, 32, 3)
+    assert np.isfinite(points).all()
+
+
+def _sheet(text, urange=(-np.pi, np.pi), vrange=(-np.pi, np.pi), n=33):
+    f = _located(text)
+    us, vs, points = evaluate.grid_eval(f, urange, vrange, n, n)
+    return us, vs, points, evaluate.grid_boundary(f, us, vs, points)
+
+
+def _fitted(solid, *shapes):
+    from rederive.plot import view as framing
+
+    spans = [solid.extents(points) for points in shapes]
+    found = framing.boxed((-5.0, 5.0), (-5.0, 5.0), [], spans)
+    return solid.Box(*found[0])
+
+
+def _data(solid, box, world):
+    """World coordinates back in data coordinates."""
+    return np.stack(
+        [
+            low + (np.asarray(world)[:, axis] / solid.WORLD + 0.5) * (high - low)
+            for axis, (low, high) in enumerate(box.spans)
+        ],
+        axis=1,
+    )
+
+
+def test_a_box_with_a_shape_in_it_has_one_scale_on_all_three_axes(solid):
+    from rederive.plot import view as framing
+
+    _, _, torus, _ = _sheet("[(3 + COS(t))*COS(s), (3 + COS(t))*SIN(s), SIN(t)]")
+    box = _fitted(solid, torus)
+    assert len({round(length, 9) for length in box.lengths}) == 1
+    assert box.lengths[0] == pytest.approx(8.0, abs=0.05)
+    # So the torus is drawn flat: four times as wide as it is tall.
+    vertexes, faces, _ = solid.patch(*_sheet(
+        "[(3 + COS(t))*COS(s), (3 + COS(t))*SIN(s), SIN(t)]"
+    )[:3], box)
+    used = vertexes[faces.reshape(-1)]
+    extent = used.max(axis=0) - used.min(axis=0)
+    assert extent[0] / extent[2] == pytest.approx(4.0, rel=0.02)
+    # Surfaces alone stand in the box they always had: the domain, and their own z.
+    spans = [solid.spanned(np.linspace(0.0, 50.0, 100))]
+    assert framing.boxed((-5.0, 5.0), (-2.0, 2.0), spans, []) == (
+        ((-5.0, 5.0), (-2.0, 2.0), (0.0, 50.0)),
+        False,
+    )
+
+
+def test_a_surface_beside_a_shape_is_drawn_at_the_shapes_scale(solid):
+    from rederive.plot import view as framing
+
+    _, _, sphere, _ = _sheet(SPHERE)
+    heights = [solid.spanned(np.linspace(-25.0, 25.0, 100))]
+    (x, y, z), clipped = framing.boxed(
+        (-5.0, 5.0), (-5.0, 5.0), heights, [solid.extents(sphere)]
+    )
+    # The box holds the surface's domain and heights and the sphere, at one scale.
+    assert x == pytest.approx((-25.0, 25.0), abs=0.01)
+    assert y == x and z == pytest.approx((-25.0, 25.0))
+    assert not clipped
+
+
+def test_a_typed_box_is_the_box_with_a_shape_and_only_its_z_without_one(solid):
+    from rederive.plot import view as framing
+
+    _, _, sphere, _ = _sheet(SPHERE)
+    typed = ((0.0, 1.0), (0.0, 2.0), (0.0, 3.0))
+    shapes = [solid.extents(sphere)]
+    assert framing.boxed(VIEW, VIEW, [], shapes, typed) == (typed, False)
+    heights = [solid.spanned(np.linspace(0.0, 1.0, 10))]
+    assert framing.boxed(VIEW, VIEW, heights, [], typed) == (
+        (VIEW, VIEW, (0.0, 3.0)),
+        False,
+    )
+
+
+def test_a_sphere_is_meshed_on_its_sphere_and_lit_by_its_true_normals(solid):
+    us, vs, points, boundary = _sheet(SPHERE)
+    box = _fitted(solid, points)
+    vertexes, faces, shading = solid.patch(us, vs, points, box, boundary)
+    assert faces.size and np.isfinite(shading).all()
+    used = _data(solid, box, vertexes[np.unique(faces.reshape(-1))])
+    assert np.allclose(np.linalg.norm(used, axis=1), 2.0, atol=1e-6)
+    # A sphere's normal is along its radius, so the light a point gets is the cosine
+    # of its radius with the light, whichever side the normal points to. Height adds
+    # its own share, as for a height field.
+    _, _, fine, _ = _sheet(SPHERE, n=129)
+    lit = solid._sheet_lit(solid._placed(fine, box))
+    light = np.asarray(solid.LIGHT) / np.linalg.norm(solid.LIGHT)
+    facing = np.abs(fine.reshape(-1, 3) @ light) / 2.0
+    expected = solid.AMBIENT + (1.0 - solid.AMBIENT) * facing
+    assert lit.reshape(-1) == pytest.approx(expected, abs=0.02)
+
+
+def test_a_surface_is_lit_alike_whichever_way_it_is_parametrized(solid):
+    # Swapping the parameters turns every normal around, which must not change the
+    # picture: a sheet has no up side, and a closed surface covers itself both ways.
+    us, vs, points, _ = _sheet("[s, t, s^2 - t^2]", (-1.0, 1.0), (-1.0, 1.0))
+    box = _fitted(solid, points)
+    swapped = np.swapaxes(points, 0, 1)
+    flipped = solid.patch(vs, us, swapped, box)[2].reshape(33, 33)
+    assert flipped == pytest.approx(solid.patch(us, vs, points, box)[2].reshape(33, 33).T)
+
+
+def test_a_sphere_has_light_at_its_poles_where_two_corners_meet(solid):
+    us, vs, points, _ = _sheet(SPHERE)
+    box = _fitted(solid, points)
+    lit = solid._sheet_lit(solid._placed(points, box))
+    # t = 0 is a pole, a whole row of the grid at one point.
+    pole = np.argmin(np.abs(vs))
+    assert np.isfinite(lit[:, pole]).all()
+    assert lit[:, pole] == pytest.approx(lit[0, pole])
+
+
+def test_a_trimmed_surface_has_a_hole_that_ends_on_its_rim(solid):
+    # `SQRT(s^2 - 1)` is real only for |s| >= 1, so the surface of revolution has a
+    # hole where it would have its waist, and its edge is the circle of radius 1.
+    us, vs, points, boundary = _sheet(TRIMMED)
+    box = _fitted(solid, points)
+    vertexes, faces, _ = solid.patch(us, vs, points, box, boundary)
+    used = _data(solid, box, vertexes[np.unique(faces.reshape(-1))])
+    radius = np.hypot(used[:, 0], used[:, 1])
+    step = us[1] - us[0]
+    assert radius.min() >= 1.0 - 1e-6
+    assert radius.min() <= 1.0 + step / 8
+    # Without the refined edge, the hole is a whole cell wider.
+    coarse, coarse_faces, _ = solid.patch(us, vs, points, box)
+    reach = _data(solid, box, coarse[np.unique(coarse_faces.reshape(-1))])
+    assert np.hypot(reach[:, 0], reach[:, 1]).min() > 1.0 + step / 8
+
+
+def test_a_shape_larger_than_its_box_is_clipped_on_every_wall(solid):
+    us, vs, points, boundary = _sheet(SPHERE)
+    whole = _fitted(solid, points)
+    small = solid.Box((-1.5, 1.5), (-3.0, 3.0), (-3.0, 3.0))
+    vertexes, faces, _ = solid.patch(us, vs, points, small, boundary)
+    used = vertexes[np.unique(faces.reshape(-1))]
+    assert faces.size
+    assert np.abs(used).max() <= solid.HALF + 1e-4
+    # The cut ends on the walls rather than a cell short of them.
+    assert used[:, 0].max() == pytest.approx(solid.HALF, abs=1e-4)
+    assert len(faces) != len(solid.patch(us, vs, points, whole, boundary)[1])
+    lines, shades = solid.patch_wire(us, vs, points, small, boundary)
+    assert len(lines) == len(shades) and len(lines) % 2 == 0
+    assert np.abs(lines).max() <= solid.HALF + 1e-4
+
+
+def test_a_parametric_wire_follows_both_parameters_and_stops_at_the_hole(solid):
+    us, vs, points, boundary = _sheet(TRIMMED)
+    box = _fitted(solid, points)
+    lines, shades = solid.patch_wire(us, vs, points, box, boundary)
+    assert len(lines) and len(lines) == len(shades)
+    placed = _data(solid, box, lines)
+    assert np.hypot(placed[:, 0], placed[:, 1]).min() >= 1.0 - 1e-6
+    # About `WIRE_LINES` lines each way, each along a whole parameter line.
+    segments = placed.reshape(-1, 2, 3)
+    assert len(segments) > solid.WIRE_LINES * 32
+
+
+def test_a_space_curve_is_segments_with_gaps_clipped_to_the_box(solid):
+    points = np.array(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [np.nan] * 3, [2.0, 0.0, 0.0], [4.0, 0.0, 1.0]]
+    )
+    box = solid.Box((-1.0, 3.0), (-2.0, 2.0), (-2.0, 2.0))
+    lines, shades = solid.path(points, box)
+    data = _data(solid, box, lines).reshape(-1, 2, 3)
+    # Two segments: the one across the gap is not drawn, and the last is cut at x = 3.
+    assert len(data) == 2
+    assert np.allclose(data[0], [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], atol=1e-5)
+    assert np.allclose(data[1], [[2.0, 0.0, 0.0], [3.0, 0.0, 0.5]], atol=1e-5)
+    assert ((shades > 0.0) & (shades <= 1.0)).all()
+
+
+def test_the_drawing_of_any_kind_is_the_one_its_own_builder_makes(solid):
+    xs, ys, values = _grid(lambda x, y: x * y, n=9)
+    box = solid.Box((-2.0, 2.0), (-2.0, 2.0), (-4.0, 4.0))
+    drawn = solid.drawing(PlotKind.SURFACE, xs, ys, values, box)
+    assert np.array_equal(drawn.faces, solid.mesh(xs, ys, values, box)[1])
+    assert np.array_equal(drawn.points, solid.wire(xs, ys, values, box)[0])
+    us, vs, points, boundary = _sheet(SPHERE, n=9)
+    drawn = solid.drawing(PlotKind.PARAMETRIC_SURFACE, us, vs, points, box, boundary)
+    assert np.array_equal(drawn.faces, solid.patch(us, vs, points, box, boundary)[1])
+    curve = solid.drawing(PlotKind.SPACE_CURVE, None, None, points[0], box)
+    assert not curve.faces.size and curve.points.size
 
 
 # -- window titles ---------------------------------------------------------------
@@ -2666,6 +3075,193 @@ def test_an_edited_grid_hands_the_new_count_back_to_the_host(deep):
     assert deep.session.adjustments == {"grid": 48}
 
 
+def test_a_shape_stands_in_a_box_of_one_scale_with_axes_named_x_y_z(deep):
+    torus = deep.add(
+        _shape(
+            "[(3 + COS(v))*COS(u), (3 + COS(v))*SIN(u), SIN(v)]",
+            variables=("u", "v"),
+        )
+    )
+    assert deep.axis_names == ("x", "y", "z")
+    lengths = deep.box_now.lengths
+    assert lengths[0] == pytest.approx(lengths[1]) == pytest.approx(lengths[2])
+    assert torus.values.shape == (64, 64, 3)
+    assert torus.wires.visible() and torus.item.visible()
+    # The window's domain is the surfaces', and stays as it was.
+    assert (deep.xdomain, deep.ydomain) == ((-5.0, 5.0), (-5.0, 5.0))
+
+
+def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep):
+    def shown():
+        first, second = deep._parameter_groups
+        return (
+            all(action.isVisible() for action in first),
+            all(action.isVisible() for action in second),
+        )
+
+    assert shown() == (False, False)
+    deep.add(_surface("x*y"))
+    assert shown() == (False, False)
+    sphere = deep.add(_shape(SPHERE))
+    assert shown() == (True, True)
+    assert [deep._parameter_names[name][0].text() for name in ("first", "second")] == [
+        "s: ",
+        "t: ",
+    ]
+    assert [deep.parameter_fields[name].text() for name in ("u0", "u1", "v0", "v1")] == [
+        "-3.14159",
+        "3.14159",
+        "-3.14159",
+        "3.14159",
+    ]
+    curve = _shape("[2*COS(w), 2*SIN(w), w/2]", PlotKind.SPACE_CURVE, ("w",), label="#2")
+    deep.add(curve)
+    assert shown() == (True, False)
+    assert deep._parameter_names["first"][0].text() == "w: "
+    # The plot whose legend row was right-clicked is the one the fields are about.
+    deep._pointed = sphere
+    deep._show_parameters()
+    assert shown() == (True, True)
+    deep.remove(sphere)
+    assert shown() == (True, False)
+
+
+def test_the_domain_fields_show_only_while_they_can_change_the_picture(deep):
+    def shown():
+        return tuple(
+            all(action.isVisible() for action in group)
+            for group in deep._domain_groups
+        )
+
+    assert shown() == (True, True, True)
+    curve = deep.add(_shape(HELIX, PlotKind.SPACE_CURVE, ("s",)))
+    # A space curve has its own parameter, sampled adaptively: no field of the domain
+    # strip can change it.
+    assert shown() == (False, False, False)
+    sphere = deep.add(_shape(SPHERE, label="#2"))
+    # A parametric surface is sampled on the grid, but not over the domain.
+    assert shown() == (False, False, True)
+    surface = deep.add(_surface("x*y", label="#3"))
+    assert shown() == (True, True, True)
+    deep.remove(surface)
+    deep.remove(sphere)
+    assert shown() == (False, False, False)
+    deep.remove(curve)
+    assert shown() == (True, True, True)
+
+
+def test_the_rule_for_the_domain_fields_is_one_for_both_backends():
+    from rederive.plot import forms
+
+    assert forms.domaining([]) == (True, True, True)
+    assert forms.domaining([PlotKind.SPACE_CURVE]) == (False, False, False)
+    assert forms.domaining([PlotKind.PARAMETRIC_SURFACE]) == (False, False, True)
+    assert forms.domaining([PlotKind.SURFACE, PlotKind.SPACE_CURVE]) == (
+        True,
+        True,
+        True,
+    )
+
+
+def test_the_parameter_fields_have_a_row_of_their_own_under_the_toolbar(deep):
+    # The toolbar's row is full with the domain, the grid and the buttons, and fields
+    # added to it would go into its overflow menu, out of sight.
+    toolbar = deep.mesh_action.associatedObjects()[0]
+    fields = set(deep.parameter_fields.values())
+    assert not fields & {toolbar.widgetForAction(one) for one in toolbar.actions()}
+    assert deep.parameter_bar.isHidden()
+    deep.add(_shape(SPHERE))
+    assert not deep.parameter_bar.isHidden()
+    deep.remove(deep.plots[0])
+    assert deep.parameter_bar.isHidden()
+
+
+def test_typed_parameter_bounds_resample_the_shape_and_bad_ones_revert(deep):
+    shape = deep.add(_shape("[SIN(s)/COS(t), COS(s)/COS(t), SIN(t)]"))
+    deep.parameter_fields["v0"].setText("-1.3")
+    deep.parameter_fields["v1"].setText("13/10")
+    deep._parameters_edited()
+    assert np.allclose(shape.ranges, ((-np.pi, np.pi), (-1.3, 1.3)))
+    assert shape.bounds is None
+    assert deep.parameter_fields["v1"].text() == "1.3"
+    assert shape.ys[0] == pytest.approx(-1.3)
+    # Text that doesn't parse reverts, and says what the fields want.
+    deep.parameter_fields["u0"].setText("*")
+    deep._parameters_edited()
+    assert deep.parameter_fields["u0"].text() == "-3.14159"
+    assert deep.status.text() == "The s and t bounds are expressions, like -π or 2π"
+    # A range that runs backwards is no range, and the old one comes back.
+    deep.parameter_fields["u0"].setText("2")
+    deep.parameter_fields["u1"].setText("1")
+    deep._parameters_edited()
+    assert shape.ranges[0] == pytest.approx((-np.pi, np.pi))
+    assert deep.parameter_fields["u0"].text() == "-3.14159"
+
+
+def test_a_replotted_shape_keeps_the_ranges_typed_for_it(deep):
+    shape = deep.add(_shape(SPHERE))
+    deep.parameter_fields["v0"].setText("0")
+    deep._parameters_edited()
+    again = deep.add(_shape(SPHERE))
+    assert again is not shape
+    assert again.ranges[1] == pytest.approx((0.0, np.pi))
+
+
+def test_a_space_curve_is_lines_in_solid_mode_too_and_has_no_wire_toggle(deep):
+    deep.mesh_action.trigger()
+    assert not deep.wired
+    curve = deep.add(_shape(HELIX, PlotKind.SPACE_CURVE, ("s",)))
+    assert curve.wires.visible()
+    assert not curve.item.visible()
+    deep._pointed = curve
+    assert [entry.name for entry in controls_card(deep)] == ["plot.remove"]
+    sphere = deep.add(_shape(SPHERE, label="#2"))
+    deep._pointed = sphere
+    assert [entry.name for entry in controls_card(deep)] == [
+        "surface.wire",
+        "plot.remove",
+    ]
+
+
+def controls_card(window):
+    from rederive.plot import controls
+
+    return controls.card(window.snapshot())
+
+
+def test_a_surface_beside_a_shape_names_the_axes_and_shares_its_scale(deep):
+    surface = Surface(
+        worksheet=1,
+        label="#1",
+        text="p*q",
+        kind=PlotKind.SURFACE,
+        node=parsed("p*q"),
+        context=Context(),
+        options=plots.Options(variables=("p", "q")),
+        state=ParseState(),
+    )
+    deep.add(_shape(SPHERE, label="#2"))
+    assert deep.axis_names == ("x", "y", "z")
+    deep.add(surface)
+    assert deep.axis_names == ("p", "q", "z")
+    box = deep.box_now
+    # The surface's heights run from -25 to 25 over the domain, and set the scale.
+    assert box.z == pytest.approx((-25.0, 25.0))
+    assert box.x == box.y == pytest.approx((-25.0, 25.0), abs=0.01)
+    deep.remove(deep.plots[0])
+    # Alone again, the surface stands over its domain as it always did.
+    assert deep.box_now.spans == ((-5.0, 5.0), (-5.0, 5.0), (-25.0, 25.0))
+
+
+def test_a_box_typed_with_a_shape_in_the_window_is_kept_as_typed(deep):
+    deep.add(_shape(SPHERE))
+    deep.reframe((-1.0, 1.0), (-2.0, 2.0), (-3.0, 3.0))
+    assert deep.box_now.spans == ((-1.0, 1.0), (-2.0, 2.0), (-3.0, 3.0))
+    deep.autoscale_z()
+    lengths = deep.box_now.lengths
+    assert lengths[0] == pytest.approx(lengths[2]) == pytest.approx(4.0, abs=0.01)
+
+
 def test_a_surfaces_boundary_arrives_beside_its_arrays(deep):
     # The boundary is refined on the sampling thread along with `grid_eval` and cached
     # on the surface for the mesh and the wire.
@@ -3679,11 +4275,85 @@ async def test_a_plot_is_sent_without_asking_any_window_its_mode(app):
 
 async def test_a_family_carries_the_text_of_every_element(app):
     async with app.run_test() as pilot:
-        await authored(pilot, app, "[x, x^2, x^3]")
+        await authored(pilot, app, "[x, x^2, x^3, x^4]")
         await pilot.press("p", "p")
         request = app.plots.sent[0]
         assert request.kind is PlotKind.FAMILY
-        assert request.options.texts == ("x", "x^2", "x^3")
+        assert request.options.texts == ("x", "x^2", "x^3", "x^4")
+
+
+async def test_three_expressions_in_one_variable_are_sent_as_one_space_curve(app):
+    async with app.run_test() as pilot:
+        await authored(pilot, app, "[x, x^2, x^3]")
+        await pilot.press("p", "p")
+        request = app.plots.sent[0]
+        assert request.kind is PlotKind.SPACE_CURVE
+        assert request.options.variables == ("x",)
+        assert request.options.texts == ()
+
+
+async def test_three_equations_are_still_a_family_of_three_curves(app):
+    # Written as equations, the members of a three-vector are plotted one by one, which
+    # is how to get three curves rather than a space curve.
+    async with app.run_test() as pilot:
+        await authored(pilot, app, "[y = x, y = x^2, y = x^3]")
+        await pilot.press("p", "p")
+        request = app.plots.sent[0]
+        assert request.kind is PlotKind.FAMILY
+        assert request.options.texts == ("y = x", "y = x^2", "y = x^3")
+        assert [member.kind for member in request.options.members] == [
+            PlotKind.CURVE
+        ] * 3
+
+
+async def test_three_solved_equations_are_still_three_surfaces(app):
+    async with app.run_test() as pilot:
+        await authored(pilot, app, "[z = x*y, z = x + y, z = x - y]")
+        await pilot.press("p", "p")
+        request = app.plots.sent[0]
+        assert request.kind is PlotKind.SURFACES
+        assert request.options.texts == ("z = x*y", "z = x + y", "z = x - y")
+        assert [member.kind for member in request.options.members] == [
+            PlotKind.SURFACE
+        ] * 3
+
+
+async def test_a_matrix_of_triples_carries_the_text_of_every_row(app):
+    async with app.run_test() as pilot:
+        await authored(
+            pilot,
+            app,
+            "[[s*COS(t), s*SIN(t), SQRT(s^2 - 1)], [s*COS(t), s*SIN(t), -SQRT(s^2 - 1)]]",
+        )
+        await pilot.press("p", "p")
+        request = app.plots.sent[0]
+        assert request.kind is PlotKind.SURFACES
+        assert len(request.options.texts) == 2
+        assert [member.kind for member in request.options.members] == [
+            PlotKind.PARAMETRIC_SURFACE
+        ] * 2
+        assert {member.variables for member in request.options.members} == {
+            ("s", "t")
+        }
+
+
+@pytest.mark.parametrize(
+    "text", ["SPHERE(2, s, t)", "TORUS(3, 1, s, t)", "CYLINDER(1, s, t)"]
+)
+async def test_a_shape_from_the_graphics_functions_is_one_parametric_surface(
+    app, text
+):
+    # The utility file's shapes return three-vectors in their two angles, which plot
+    # as the shape itself, in a box of one scale.
+    async with app.run_test() as pilot:
+        await authored(pilot, app, text)
+        await pilot.press("p", "p")
+        assert message(app) == "Plotting #1"
+        request = app.plots.sent[0]
+        assert request.kind is PlotKind.PARAMETRIC_SURFACE
+        assert request.options.variables == ("s", "t")
+        assert request.node.kind is Kind.VECTOR
+        assert not request.pointwise
 
 
 async def test_a_highlighted_subexpression_is_what_gets_plotted(app):

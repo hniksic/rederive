@@ -30,7 +30,8 @@ There are separate samplers for functions and parametric curves, because for the
 latter a midpoint's error is a distance in the plane rather than a height, and an
 interval is narrow when its ends land on the same pixel rather than when its
 parameters are close. Otherwise (tolerance, depth cap, gaps at jumps) they work the
-same.
+same. A space curve is sampled the same way in space, where there are no pixels until
+the box is known, so distances are measured against the curve's own size instead.
 
 `features` finds roots and extrema on the drawn samples and then refines them on the
 closure, so they are accurate to full precision rather than to a pixel.
@@ -67,6 +68,7 @@ __all__ = [
     "Boundary",
     "Cancelled",
     "Feature",
+    "Located",
     "Sampled",
     "Unplottable",
     "budgeted",
@@ -79,10 +81,13 @@ __all__ = [
     "mask",
     "number",
     "pair",
+    "parts",
     "points",
     "polar_pair",
     "sample_adaptive",
     "sample_curve",
+    "sample_space",
+    "spatial",
 ]
 
 #: How small a value's imaginary part must be, relative to its magnitude, to count as
@@ -219,26 +224,73 @@ def pair(
 
     Evaluated `pointwise`, the two are evaluated together at each point, once for both.
     """
+    first, second = parts(node, context, variables, 2, pointwise)
+    return first, second
+
+
+#: Words for the number of components a parametric plot needs, for its refusal.
+COUNTED = {2: "two", 3: "three"}
+
+
+def parts(
+    node: Node,
+    context: Context,
+    variables: Sequence[str],
+    count: int,
+    pointwise: bool = False,
+) -> tuple[Callable[..., np.ndarray], ...]:
+    """The closures of the `count` components of a vector, converted together once.
+
+    These are the coordinates of a parametric pair `[x(t), y(t)]` or of a point in
+    space `[x, y, z]`. Evaluated `pointwise`, the components are evaluated together at
+    each point, once for all of them.
+    """
     from rederive.engine.vectors import Vector
 
+    refusal = f"a parametric plot needs {COUNTED.get(count, count)} expressions"
     if pointwise:
-        if node.kind is not Kind.VECTOR or len(node.children) != 2:
-            raise Unplottable("a parametric plot needs two expressions")
+        if node.kind is not Kind.VECTOR or len(node.children) != count:
+            raise Unplottable(refusal)
         batch = _batch(node.children, context, variables)
-        return (
-            _Pointwise(batch, lambda values: values[0]),
-            _Pointwise(batch, lambda values: values[1]),
+        return tuple(
+            _Pointwise(batch, lambda values, at=at: values[at]) for at in range(count)
         )
     expression = _converted(node, context)
     if not isinstance(expression, Vector):
-        raise Unplottable("a parametric plot needs two expressions")
+        raise Unplottable(refusal)
     elements = list(expression.args)
-    if len(elements) != 2 or any(isinstance(e, Vector) for e in elements):
-        raise Unplottable("a parametric plot needs two expressions")
-    return (
-        _lambdified(elements[0], variables),
-        _lambdified(elements[1], variables),
-    )
+    if len(elements) != count or any(isinstance(e, Vector) for e in elements):
+        raise Unplottable(refusal)
+    return tuple(_lambdified(element, variables) for element in elements)
+
+
+class Located:
+    """The point `[x, y, z]` of a parametric surface or a space curve, as one function.
+
+    Given the parameters' arrays, it returns the points stacked along a last axis of
+    three. A point with any coordinate non-real is not on the plot, so all three of its
+    coordinates are NaN, and a NaN in one place means a hole or a gap.
+    """
+
+    def __init__(self, closures: Sequence[Callable[..., np.ndarray]]) -> None:
+        self.closures = tuple(closures)
+
+    def __call__(self, *arguments: np.ndarray) -> np.ndarray:
+        values = [
+            np.asarray(closure(*arguments), dtype=np.float64)
+            for closure in self.closures
+        ]
+        shape = np.broadcast(*values, *arguments).shape
+        stacked = np.stack([np.broadcast_to(value, shape) for value in values], -1)
+        stacked[~np.isfinite(stacked).all(axis=-1)] = np.nan
+        return stacked
+
+
+def spatial(
+    node: Node, context: Context, variables: Sequence[str] = (), pointwise: bool = False
+) -> Located:
+    """The point function of a three-vector `[x, y, z]` in its parameters."""
+    return Located(parts(node, context, variables, 3, pointwise))
 
 
 def polar_pair(
@@ -604,6 +656,9 @@ def budgeted(f: Callable[..., Any]) -> Callable[..., Any]:
     `POINTWISE_SECONDS`), as each sampling job does before it samples."""
     if isinstance(f, _Pointwise):
         f.batch.started = None
+    if isinstance(f, Located):
+        for closure in f.closures:
+            budgeted(closure)
     return f
 
 
@@ -1030,6 +1085,83 @@ def _cut_curve(
     )
 
 
+#: How finely a space curve is sampled, as a fraction of its size. The curve has no
+#: pixels until the box is known, so its largest extent stands for the width of a
+#: canvas this many pixels wide, and the tolerances of the plane apply to that.
+SPACE_PIXELS = 800.0
+
+#: Points in a space curve's initial uniform pass. More than a plane curve's, since a
+#: curve that winds many times, like a torus knot, needs several points per winding
+#: before refinement can tell where it bends.
+SPACE_POINTS = 513
+
+
+def sample_space(
+    f: Callable[..., np.ndarray], trange: tuple[float, float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample the space curve `f(t)`, a `Located`, over `trange`.
+
+    Like `sample_curve`, but in space and measured against the curve's size (see
+    `SPACE_PIXELS`): an interval is bisected while its midpoint is off the chord or its
+    ends are apart, and one that stays apart at the depth cap is a jump and gets a gap.
+    Returns the parameter values and the points, an array of shape (n, 3), with NaN
+    rows where the curve has no real point and at jumps.
+    """
+    a, b = float(trange[0]), float(trange[1])
+    if not np.isfinite(a) or not np.isfinite(b) or b <= a:
+        return np.empty(0), np.empty((0, 3))
+    ts = np.linspace(a, b, SPACE_POINTS)
+    points = np.asarray(f(ts), dtype=np.float64)
+    finite = points[np.isfinite(points).all(axis=1)]
+    if len(finite) < 2:
+        return ts, points
+    size = float(np.max(finite.max(axis=0) - finite.min(axis=0)))
+    scale = SPACE_PIXELS / size if size > 0 else 0.0
+    flags = np.ones(len(ts) - 1, dtype=bool)
+    held = flags.copy()
+    for _ in range(MAX_DEPTH):
+        if len(ts) > MAX_POINTS:
+            break
+        reach = _distance(points[:-1], points[1:], scale)
+        splitting = np.nonzero(flags & (reach > NARROWEST_PX))[0]
+        if not splitting.size:
+            break
+        middles = (ts[splitting] + ts[splitting + 1]) / 2.0
+        found = np.asarray(f(middles), dtype=np.float64)
+        chords = (points[splitting] + points[splitting + 1]) / 2.0
+        strayed = _distance(found, chords, scale) > TOLERANCE_PX
+        here = np.isfinite(found).all(axis=1)
+        left = np.isfinite(points[splitting]).all(axis=1)
+        right = np.isfinite(points[splitting + 1]).all(axis=1)
+        edges = left & right
+        straddling = (left != right) | (edges != here)
+        children = np.where(edges & here, strayed, straddling)
+        reaches, kept = reach[splitting], held[splitting]
+        second = _distance(found, points[splitting + 1], scale)
+        first = _distance(points[splitting], found, scale)
+        held[splitting] = kept & (second > HELD_FRACTION * reaches)
+        held = np.insert(held, splitting, kept & (first > HELD_FRACTION * reaches))
+        flags[splitting] = children
+        flags = np.insert(flags, splitting, children)
+        ts = np.insert(ts, splitting + 1, middles)
+        points = np.insert(points, splitting + 1, found, axis=0)
+    away = _distance(points[:-1], points[1:], scale)
+    ends = np.isfinite(points).all(axis=1)
+    cutting = np.nonzero(flags & held & ends[:-1] & ends[1:] & (away > JUMP_PX))[0]
+    if cutting.size:
+        middles = (ts[cutting] + ts[cutting + 1]) / 2.0
+        ts = np.insert(ts, cutting + 1, middles)
+        points = np.insert(points, cutting + 1, np.nan, axis=0)
+    return ts, points
+
+
+def _distance(one: np.ndarray, other: np.ndarray, scale: float) -> np.ndarray:
+    """The distances between two arrays of points, scaled; NaN points are infinitely
+    far apart, as in `_apart`."""
+    away = np.linalg.norm(np.asarray(other) - np.asarray(one), axis=-1) * scale
+    return np.where(np.isnan(away), np.inf, away)
+
+
 def grid_eval(
     f: Callable[..., np.ndarray],
     xrange: tuple[float, float],
@@ -1041,7 +1173,8 @@ def grid_eval(
 
     Returns the two axis vectors and the `nx` by `ny` value array indexed `[i, j]` for
     x[i], y[j], as `isocurve`, `ImageItem` and the surface mesh expect. Non-real and
-    non-finite values are NaN, leaving holes in contours and meshes.
+    non-finite values are NaN, leaving holes in contours and meshes. For a `Located`,
+    x and y are the parameters and each value is a point, with a last axis of three.
     """
     xs = np.linspace(float(xrange[0]), float(xrange[1]), max(int(nx), 2))
     ys = np.linspace(float(yrange[0]), float(yrange[1]), max(int(ny), 2))
@@ -1063,6 +1196,9 @@ class Boundary:
     along y (indexed `[i, j]` for the edge from y[j] to y[j+1] at x[i]). The `_z` arrays
     hold the surface's value there, on the defined side. Edges that don't straddle the
     boundary hold NaN. The mesh and wireframe place their boundary vertices on these.
+
+    For a parametric surface, x and y are its two parameters and the value is its
+    point, so the `_z` arrays have a last axis of three.
     """
 
     across: np.ndarray
@@ -1086,19 +1222,25 @@ def grid_boundary(
     cached with its arrays.
     """
     zs = np.asarray(values, dtype=np.float64)
-    if zs.ndim != 2:
+    if zs.ndim not in (2, 3):
         empty = np.empty((0, 0))
         return Boundary(empty, empty, empty, empty)
-    defined = np.isfinite(zs)
-    nx, ny = zs.shape
+    # A parametric surface's values are points; a point is defined if all of it is.
+    defined = np.isfinite(zs) if zs.ndim == 2 else np.isfinite(zs).all(axis=-1)
+    nx, ny = defined.shape
+    point = zs.shape[2:]
     across = np.full((max(nx - 1, 0), ny), np.nan)
-    across_z = np.full_like(across, np.nan)
+    across_z = np.full((max(nx - 1, 0), ny, *point), np.nan)
     along = np.full((nx, max(ny - 1, 0)), np.nan)
-    along_z = np.full_like(along, np.nan)
+    along_z = np.full((nx, max(ny - 1, 0), *point), np.nan)
+
+    def lifted(flags: np.ndarray) -> np.ndarray:
+        return flags.reshape(flags.shape + (1,) * len(point))
+
     ii, jj = np.nonzero(defined[:-1, :] != defined[1:, :])
     if ii.size:
         first = defined[ii, jj]
-        starts = np.where(first, zs[ii, jj], zs[ii + 1, jj])
+        starts = np.where(lifted(first), zs[ii, jj], zs[ii + 1, jj])
         found, worth = _bisected(
             lambda middle: f(middle, ys[jj]),
             np.where(first, xs[ii], xs[ii + 1]),
@@ -1109,7 +1251,7 @@ def grid_boundary(
     ii, jj = np.nonzero(defined[:, :-1] != defined[:, 1:])
     if ii.size:
         first = defined[ii, jj]
-        starts = np.where(first, zs[ii, jj], zs[ii, jj + 1])
+        starts = np.where(lifted(first), zs[ii, jj], zs[ii, jj + 1])
         found, worth = _bisected(
             lambda middle: f(xs[ii], middle),
             np.where(first, ys[jj], ys[jj + 1]),
@@ -1130,13 +1272,18 @@ def _bisected(
 
     Each halving is one vectorized call over all edges. Returns the final real ends and
     the surface's values there, which are always real, since an end only moves to a
-    midpoint with a real value.
+    midpoint with a real value. The values may be points, with a last axis of three.
     """
     for _ in range(BOUNDARY_BISECTIONS):
         middle = (real + lost) / 2.0
         answered = np.asarray(f(middle), dtype=np.float64)
-        settled = np.isfinite(answered)
-        values = np.where(settled, answered, values)
+        finite = np.isfinite(answered)
+        if answered.ndim > middle.ndim:
+            settled = finite.all(axis=-1)
+            values = np.where(settled[..., None], answered, values)
+        else:
+            settled = finite
+            values = np.where(settled, answered, values)
         real, lost = np.where(settled, middle, real), np.where(settled, lost, middle)
     return real, values
 

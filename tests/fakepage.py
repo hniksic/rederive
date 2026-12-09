@@ -178,13 +178,20 @@ class FakePage:
 class FakeSolid:
     """A 3D pane that records the calls the backend makes on it."""
 
-    def __init__(self, number, commands, strip, form, handlers):
+    def __init__(self, number, commands, strip, ranges, form, handlers):
         self.number = number
         #: The commands the pane may offer, as described by `plot/controls.py`.
         self.commands = commands
-        #: The domain strip and the inspector, as `plot/forms.py` describes them.
+        #: The domain strip, the parameter strip and the inspector, as
+        #: `plot/forms.py` describes them.
         self.strip = strip
+        self.ranges = ranges
         self.form = form
+        #: What the parameter fields show: the plot, its parameters' names and the
+        #: bounds, or None while they are hidden.
+        self.parametric = None
+        #: Which groups of the domain strip are shown: x, y and the grid.
+        self.offered_groups = None
         self.say = handlers
         self.plots = {}
         self.order = []
@@ -273,6 +280,14 @@ class FakeSolid:
     def domain(self, *fields):
         self.fields = fields
 
+    def offered(self, across, along, grid):
+        self.offered_groups = (bool(across), bool(along), bool(grid))
+
+    def parametrized(self, serial, names, bounds):
+        self.parametric = (
+            None if serial is None else (serial, tuple(names), tuple(bounds))
+        )
+
     def said(self, message):
         self.message = message
 
@@ -294,8 +309,8 @@ class FakeSolids:
     def dress(self, description):
         self.look = description
 
-    def open(self, number, commands, strip, form, handlers):
-        pane = FakeSolid(number, commands, strip, form, handlers)
+    def open(self, number, commands, strip, ranges, form, handlers):
+        pane = FakeSolid(number, commands, strip, ranges, form, handlers)
         self.panes[number] = pane
         return pane
 

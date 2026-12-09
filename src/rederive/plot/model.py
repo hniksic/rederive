@@ -14,11 +14,12 @@ data point style, surface wireframe).
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from rederive.engine.context import Context
+from rederive.engine.context import Angle, Context
 from rederive.model.expr import Node
-from rederive.plot.protocol import Options, PlotKind
+from rederive.plot.protocol import SPATIAL, Options, PlotKind
 from rederive.syntax import ParseState
 
 __all__ = [
@@ -31,10 +32,14 @@ __all__ = [
     "SOLID_PAPER",
     "Plot",
     "Surface",
+    "axis_names",
+    "kept_ranges",
     "naming",
     "pointed",
     "reading",
     "roughly",
+    "turns",
+    "unreal",
     "written",
 ]
 
@@ -95,6 +100,13 @@ FIELDS = frozenset({PlotKind.IMPLICIT, PlotKind.REGION})
 #: Kinds drawn as a height over a rectangle, held by 3D windows. They are evaluated
 #: over a grid like fields, as functions of two variables.
 SOLIDS = frozenset({PlotKind.SURFACE, PlotKind.SURFACES})
+
+
+def turns(context: Context, count: int) -> tuple[tuple[float, float], ...]:
+    """The default ranges of `count` parameters: one turn each, in the angle unit of
+    the worksheet the plot came from."""
+    turn = DEFAULT_TURN_DEGREES if context.angle is Angle.DEGREE else DEFAULT_TURN
+    return ((-turn, turn),) * count
 
 
 def naming(label: str, text: str) -> str:
@@ -175,9 +187,10 @@ class Plot:
     #: The parse state of the expression, used to parse bounds typed in the range fields.
     state: ParseState = field(default_factory=ParseState)
     #: The current parameter range, and bounds typed in the range fields that are yet
-    #: to be evaluated (as expressions, since the user may type `-π`).
+    #: to be evaluated (as expressions, since the user may type `-π`), a low and a high
+    #: one per parameter.
     trange: tuple[float, float] = (-DEFAULT_TURN, DEFAULT_TURN)
-    bounds: tuple[Node, Node] | None = None
+    bounds: tuple[Node, ...] | None = None
     #: Data plot style, set from the request and sticky preferences when the plot is
     #: added, and changed from its right-click menu.
     connected: bool = False
@@ -246,6 +259,11 @@ class Surface(Plot):
 
     Adds wireframe display and visibility. (A 2D plot's visibility is kept by its
     drawing item instead.)
+
+    A parametric surface or a space curve also has its parameters' ranges, which
+    belong to it rather than to the window: `ranges` holds the ones last sampled over,
+    one per parameter, and is empty until then, when `limits` gives the default.
+    Typed bounds wait in `bounds`, as for a 2D parametric curve.
     """
 
     color: str = SOLID_PALETTE[0]
@@ -254,10 +272,29 @@ class Surface(Plot):
     #: `mesh` box sets it for every surface, and the legend's right-click menu for one.
     wire: bool = False
     hidden: bool = False
+    ranges: tuple[tuple[float, float], ...] = ()
 
     @property
     def visible(self) -> bool:
         return not self.hidden
+
+    @property
+    def spatial(self) -> bool:
+        """Whether this is drawn as points in space: a parametric surface or a space
+        curve, rather than a height over the floor."""
+        return self.kind in SPATIAL
+
+    @property
+    def parameters(self) -> tuple[str, ...]:
+        """The names of a parametric surface's two parameters or a space curve's one."""
+        count = 2 if self.kind is PlotKind.PARAMETRIC_SURFACE else 1
+        names = self.options.variables
+        return tuple(names[:count]) + ("s", "t")[len(names[:count]) : count]
+
+    @property
+    def limits(self) -> tuple[tuple[float, float], ...]:
+        """The ranges of the parameters: the last sampled, or else one turn each."""
+        return self.ranges or turns(self.context, len(self.parameters))
 
     @property
     def axes(self) -> tuple[str, str]:
@@ -271,3 +308,32 @@ class Surface(Plot):
     def vertical(self) -> str:
         """The vertical axis name: from the expression, as in `z = x^2 + y^2`, or `z`."""
         return self.options.vertical or "z"
+
+
+def kept_ranges(existing: Surface, replacing: Surface) -> tuple[tuple[float, float], ...]:
+    """The parameter ranges a replotted surface starts with: those it replaces, if both
+    are parametric in as many parameters, so replotting doesn't undo typed ranges."""
+    if existing.spatial and replacing.spatial and existing.kind is replacing.kind:
+        return existing.ranges
+    return replacing.ranges
+
+
+def unreal(surface: Surface) -> str:
+    """The message for a 3D plot with no real values where it was sampled."""
+    if surface.spatial:
+        return f"{surface.label}: no real points over its parameter ranges"
+    return f"{surface.label}: no real values over this domain"
+
+
+def axis_names(surfaces: Sequence[Surface]) -> tuple[str, str, str]:
+    """The names of a 3D window's axes, from the first surface that has axes.
+
+    A surface's axes are its expression's variables and the vertical name an equation
+    gave; with surfaces in different variables, the first one names them. The
+    parameters of a parametric surface or space curve name no axis, so a window holding
+    only those labels its axes x, y and z.
+    """
+    for surface in surfaces:
+        if not surface.spatial:
+            return (*surface.axes, surface.vertical)
+    return ("x", "y", "z")

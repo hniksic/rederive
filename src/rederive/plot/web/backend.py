@@ -30,15 +30,17 @@ name. The view stays on the page, where drags can reach it directly, and the lab
 stay in Python.
 
 Input forms work the same way, defined in `plot/forms.py`: view bounds, a curve's
-parameter range, a surface's domain, and the 3D inspector's box and camera are fields,
+parameter range, a surface's domain, the parameter ranges of a parametric surface or
+space curve, and the 3D inspector's box and camera are fields,
 labels and error messages that the page renders as an overlay and tool row, like the
 desktop's dialogs and toolbars. Typed text comes back as text, is parsed here, and is
 evaluated by the worker, so `-π` works as a bound while the main thread stays free of
 math.
 
-The one number a 3D pane computes itself is the z range of its box, using
-`plot/view.py`'s rule for combining each surface's four-number span. So browser and
-desktop clip surfaces at the same height.
+The one number a 3D pane computes itself is its box, using `plot/view.py`'s rule for
+combining each surface's spans (four numbers for a surface's z, twelve for the x, y and
+z of a parametric surface's or space curve's points). So browser and desktop clip
+surfaces at the same height and draw shapes at the same scale.
 """
 
 from __future__ import annotations
@@ -58,6 +60,8 @@ from rederive.plot.model import (
     SOLID_PAPER,
     Plot,
     Surface,
+    axis_names,
+    kept_ranges,
     roughly,
     written,
 )
@@ -113,18 +117,19 @@ class Shown(Plot):
 class Standing(Surface):
     """A surface as a 3D pane holds it, the counterpart of `Shown`.
 
-    Surfaces in a pane share one z range, since separate vertical scales would
-    misrepresent them. So each keeps its own span and the box it was last built in; when
-    the pane's box differs, the mesh is rebuilt.
+    Surfaces in a pane share one box, since separate scales would misrepresent them. So
+    each keeps its own spans and the box it was last built in; when the pane's box
+    differs, the mesh is rebuilt.
     """
 
     serial: int = 0
     #: Current evaluation generation. The page drops answers for older generations.
     generation: int = 0
-    #: The z span of this surface's values once evaluated, and the z range its mesh was
-    #: last built for. `plot/view.py` pools the spans of all surfaces into the latter.
-    span: view.Span | None = None
-    standing: tuple[float, float] | None = None
+    #: The spans of this plot's values once evaluated (a surface's z, or the x, y and z
+    #: of a parametric surface's or space curve's points), and the box its mesh was
+    #: last built in. `plot/view.py` pools the spans of all plots into the latter.
+    spans: tuple[view.Span, ...] | None = None
+    standing: view.Spans | None = None
 
 
 class WebBackend:
@@ -938,12 +943,13 @@ class Solid:
 
     Like `Pane` but simpler: there's no view to move, trace marker or framing. It owns
     the domain, the grid resolution, the wireframe setting and the shared box. Only
-    the domain and grid trigger evaluation, as on the desktop, so rotating costs
-    nothing.
+    the domain, the grid and the parameter ranges of a parametric surface or space
+    curve trigger evaluation, as on the desktop, so rotating costs nothing.
 
     All surfaces in a pane share one box so they can be compared honestly.
-    `plot/view.py` pools each surface's span into the box, and a surface whose mesh was
-    built for a different box is rebuilt. A pane with one surface evaluates it once.
+    `plot/view.py` pools each surface's spans into the box, and a surface whose mesh
+    was built for a different box is rebuilt. A pane with one surface evaluates it
+    once.
     """
 
     kind = WindowKind.THREE_D
@@ -969,10 +975,13 @@ class Solid:
         #: Whether surfaces are drawn as wireframe: initially the sticky setting, then
         #: this pane's toggle.
         self.wired = bool(wire)
-        #: The box's z range, and the one typed into the inspector, if any. A typed range
-        #: isn't autoscaled away by the next surface.
+        #: The box's z range, the whole box (whose x and y are the domain unless a
+        #: parametric surface or space curve is in the pane, see `view.boxed`), and the
+        #: box typed into the inspector, if any. A typed box isn't autoscaled away by
+        #: the next surface.
         self.zrange = view.DEFAULT_ZRANGE
-        self._fixed: tuple[float, float] | None = None
+        self.box: view.Spans | None = None
+        self._fixed: view.Spans | None = None
         #: Parse state and context for typed bounds, taken from the last surface added.
         self._state = ParseState()
         self._context = Context()
@@ -987,6 +996,7 @@ class Solid:
             number,
             _controls(controls.SOLID, self.commands()),
             _strip(forms.DOMAIN),
+            _strip(forms.PARAMETERS),
             _form(forms.VIEW, number),
             backend.handed(
                 {
@@ -994,6 +1004,7 @@ class Solid:
                     "touched": self.touched,
                     "stepped": self.stepped,
                     "framed": self.framed,
+                    "ranged": self.ranged,
                     "stood": self.stood,
                     "hide": self.hide,
                     "menu": self.menu,
@@ -1006,6 +1017,7 @@ class Solid:
             ),
         )
         self._show()
+        self._offered()
         self._axes()
         self.page.lit("mesh", self.wired)
         # Initial camera from `plot/actions.py`, so it matches the desktop.
@@ -1023,6 +1035,7 @@ class Solid:
             # reshuffle the picture.
             standing.color, standing.paper = existing.color, existing.paper
             standing.wire = existing.wire
+            standing.ranges = kept_ranges(existing, standing)
             self.remove(existing)
         else:
             index = self._counter % len(SOLID_PALETTE)
@@ -1037,6 +1050,8 @@ class Solid:
         self.page.add(standing.serial, self._spec(standing))
         self.retitle()
         self._axes()
+        self._parameters()
+        self._offered()
         self._start(standing)
         return standing
 
@@ -1049,6 +1064,8 @@ class Solid:
             self._pointed = None
         self.retitle()
         self._axes()
+        self._parameters()
+        self._offered()
         self._rebox()
 
     def clear(self) -> None:
@@ -1145,10 +1162,11 @@ class Solid:
     def framed(self, *typed: Any) -> None:
         """Handle a domain and grid typed into the tool row.
 
-        This is the only typing in a 3D pane that changes what is computed. Domain fields
-        are expressions such as `-π` or `2π`, parsed with the last surface's grammar and
-        evaluated by the worker; the domain changes when the numbers come back. The grid
-        is a pair of counts. Unreadable fields are reset to their current values.
+        This and the parameter ranges (see `ranged`) are the only typing in a 3D pane
+        that changes what is computed. Domain fields are expressions such as `-π` or
+        `2π`, parsed with the last surface's grammar and evaluated by the worker; the
+        domain changes when the numbers come back. The grid is a pair of counts.
+        Unreadable fields are reset to their current values.
         """
         texts = [str(one) for one in typed]
         grid = forms.counts(texts[4:6])
@@ -1205,19 +1223,49 @@ class Solid:
             self.page.said(forms.evaluating(grid))
             self.reevaluate()
 
-    def stood(self, serial: Any, span: Any, drawn: Any) -> None:
-        """Record a drawn surface's value span and the z range it was built for.
+    def stood(self, serial: Any, span: Any, drawn: Any, parameters: Any = None) -> None:
+        """Record a drawn plot's value spans and the box it was built in.
 
-        The page passes these on from the answer it drew. They're pooled into the
-        pane's box via `plot/view.py`, and any mesh built for a different box is
-        rebuilt.
+        The page passes these on from the answer it drew, with the parameter ranges a
+        parametric surface or space curve was sampled over, which the parameter fields
+        then show; that is how typed bounds that came to no range revert. The spans are
+        pooled into the pane's box via `plot/view.py`, and any mesh built for a
+        different box is rebuilt.
         """
         plot = self._plot(serial)
         if plot is None:
             return
-        plot.span = _span(span)
-        plot.standing = _pair(drawn)
+        plot.spans = _spans(span)
+        plot.standing = _box(drawn)
+        ranges = _ranges(parameters)
+        if plot.spatial and ranges:
+            plot.ranges, plot.bounds = ranges, None
+            self._parameters()
         self._rebox()
+
+    def ranged(self, serial: Any, *typed: Any) -> None:
+        """Resample a parametric surface or space curve over the ranges typed into its
+        parameter fields, two bounds per parameter.
+
+        Parsed like the domain. Unparsable text is reported and the fields revert to
+        the plot's current ranges; bounds that parse but make no range revert when the
+        sampling answers.
+        """
+        plot = self._plot(serial)
+        if plot is None or not plot.spatial:
+            return
+        texts = [str(one) for one in typed][: 2 * len(plot.parameters)]
+        bounds = forms.parsed(texts, plot.state)
+        if bounds is None or len(bounds) != 2 * len(plot.parameters):
+            self._parameters()
+            self.page.said(
+                forms.PARAMETER_EXPRESSIONS.format(
+                    parameter=forms.named(plot.parameters)
+                )
+            )
+            return
+        plot.bounds = bounds
+        self._start(plot)
 
     def rewire(self, wired: Any) -> None:
         """Switch every surface between wireframe and solid (the `mesh` control).
@@ -1299,6 +1347,8 @@ class Solid:
         the page.
         """
         self._pointed = pointed = self._plot(_field(state, "pointed"))
+        if pointed is not None and pointed.spatial:
+            self._parameters()
         return controls.Solid(
             spinning=bool(_field(state, "spinning")),
             wired=self.wired,
@@ -1366,7 +1416,7 @@ class Solid:
 
     def _reading(self) -> tuple[float, ...]:
         """Return the box as the inspector shows it: center and length per axis."""
-        spans = (self.xdomain, self.ydomain, self.zrange)
+        spans = self._current()
         return (
             *((low + high) / 2 for low, high in spans),
             *(high - low for low, high in spans),
@@ -1409,22 +1459,36 @@ class Solid:
     ) -> None:
         """Apply a box typed into the inspector.
 
-        A typed z range overrides autoscaling from then on, so later plots don't reframe
-        it. An unedited z field changes nothing, so applying a camera change doesn't
-        freeze the autoscaled range.
+        A typed box overrides autoscaling from then on, so later plots don't reframe
+        it. In a pane of surfaces that is the z range, since x and y are the domain,
+        which moves to the typed ones; with a parametric surface or space curve in the
+        pane, it is the whole box as typed, and the domain still moves with it.
+        Unedited fields change nothing, so applying a camera change doesn't freeze the
+        autoscaled box.
         """
+        typed = (xdomain, ydomain, zrange)
+        if all(
+            forms.alike(one, other)
+            for one, other in zip(typed, self._current(), strict=True)
+        ):
+            return
         moved = (xdomain, ydomain) != (self.xdomain, self.ydomain)
         self.xdomain, self.ydomain = xdomain, ydomain
         self._show()
-        if zrange[1] > zrange[0] and not forms.alike(zrange, self.zrange):
-            self._fixed = self.zrange = zrange
+        if zrange[1] > zrange[0] and (
+            self._spatial() or not forms.alike(zrange, self.zrange)
+        ):
+            self._fixed = typed
+            self.zrange = zrange
+            if self._spatial():
+                self.box = typed
         if moved:
             self.reevaluate()
         else:
             self._rebox()
 
     def autoscale_z(self) -> None:
-        """Return the z range to autoscaling, undoing a typed one."""
+        """Return the box to autoscaling, undoing a typed one."""
         self._fixed = None
         self._rebox()
 
@@ -1453,7 +1517,7 @@ class Solid:
             xdomain=self.xdomain,
             ydomain=self.ydomain,
             grid=self.grid,
-            zrange=self._box(plot),
+            box=self._box(plot),
         )
         self.page.starting(plot.serial, plot.generation)
         self.session.sample(
@@ -1462,40 +1526,60 @@ class Solid:
             lambda answer: self._answered(plot, answer),
         )
 
-    def _box(self, plot: Standing) -> tuple[float, float] | None:
-        """Return the z range to place this surface in, or None to use its own.
+    def _box(self, plot: Standing) -> view.Spans | None:
+        """Return the box to place this surface in, or None to use its own.
 
         A surface alone in the pane determines the box. One added beside others is
-        drawn in their box and may change it once evaluated. A typed range overrides
+        drawn in their box and may change it once evaluated. A typed box overrides
         both.
         """
         if self._fixed is not None:
-            return self._fixed
+            if self._spatial():
+                return self._fixed
+            return (self.xdomain, self.ydomain, self._fixed[2])
         others = [
             one
             for one in self.plots
             if one is not plot and one.visible and one.standing is not None
         ]
-        return self.zrange if others else None
+        return self._current() if others else None
+
+    def _current(self) -> view.Spans:
+        """The pane's box as it stands: x and y are the domain in a pane of surfaces."""
+        if self.box is not None and self._spatial():
+            return self.box
+        return (self.xdomain, self.ydomain, self.zrange)
+
+    def _spatial(self) -> bool:
+        """Whether a parametric surface or space curve is in the pane."""
+        return any(plot.spatial for plot in self.plots)
 
     def _rebox(self) -> None:
         """Recompute the shared box and rebuild meshes built for a different one.
 
         Spans are pooled with `plot/view.py`, as on the desktop.
         """
-        asked = [
-            plot.span for plot in self.plots if plot.visible and plot.span is not None
-        ]
-        found = (self._fixed, False) if self._fixed is not None else view.pooled(asked)
+        heights: list[view.Span] = []
+        shapes: list[tuple[view.Span, view.Span, view.Span]] = []
+        for plot in self.plots:
+            if not plot.visible or not plot.spans:
+                continue
+            if len(plot.spans) == 3:
+                x, y, z = plot.spans
+                shapes.append((x, y, z))
+            else:
+                heights.extend(plot.spans)
+        found = view.boxed(self.xdomain, self.ydomain, heights, shapes, self._fixed)
         if found is None:
             return
-        zrange, clipped = found
-        moved, self.zrange = zrange != self.zrange, zrange
+        box, clipped = found
+        moved = box != self.box
+        self.box, self.zrange = box, box[2]
         for plot in self.plots:
-            if plot.visible and plot.standing not in (None, zrange):
+            if plot.visible and plot.standing not in (None, box):
                 self._start(plot)
         if clipped and moved:
-            self.page.said(actions.clipped(*zrange))
+            self.page.said(actions.clipping(box, bool(shapes)))
 
     def _answered(self, plot: Standing, answer: Any) -> None:
         """Handle a finished evaluation, as reported by the page.
@@ -1519,14 +1603,17 @@ class Solid:
         return None
 
     def _spec(self, plot: Standing) -> Any:
-        """Describe how the page should draw one surface: appearance and name."""
+        """Describe how the page should draw one surface: appearance and name.
+
+        A space curve is only lines, so it is always drawn as a wireframe.
+        """
         return _js(
             {
                 "label": plot.label,
                 "name": plot.named,
                 "color": plot.color,
                 "paper": plot.paper,
-                "wire": bool(plot.wire),
+                "wire": bool(plot.wire) or plot.kind is PlotKind.SPACE_CURVE,
                 "hidden": bool(plot.hidden),
             }
         )
@@ -1543,15 +1630,40 @@ class Solid:
         )
 
     def _axes(self) -> None:
-        """Name the three axes after the first surface.
+        """Name the three axes after the first surface, as `model.axis_names` says."""
+        self.page.named(*axis_names(self.plots))
 
-        The names are the two domain variables in the engine's canonical order and the
-        vertical variable if an equation named one. With surfaces of different
-        variables, the first one's names win.
+    def _offered(self) -> None:
+        """Tell the page which groups of domain fields can change the picture (x, y
+        and the grid), as `forms.domaining` says, so it shows only those."""
+        self.page.offered(*forms.domaining(plot.kind for plot in self.plots))
+
+    def _parameters(self) -> None:
+        """Tell the page which plot the parameter fields describe, if any.
+
+        That's the parametric surface or space curve whose legend row was last
+        right-clicked, or else the last one added, as on the desktop. Its parameters'
+        names and bounds are sent, bounds formatted here with `written`.
         """
-        first = self.plots[0] if self.plots else None
-        names = ("x", "y", "z") if first is None else (*first.axes, first.vertical)
-        self.page.named(*names)
+        plot = self._ranged_plot()
+        if plot is None:
+            self.page.parametrized(None, _js([]), _js([]))
+            return
+        self.page.parametrized(
+            plot.serial,
+            _js(list(plot.parameters)),
+            _js([written(value) for pair in plot.limits for value in pair]),
+        )
+
+    def _ranged_plot(self) -> Standing | None:
+        """Return the plot the parameter fields describe, or None."""
+        pointed = self._pointed
+        if pointed is not None and pointed in self.plots and pointed.spatial:
+            return pointed
+        for plot in reversed(self.plots):
+            if plot.spatial:
+                return plot
+        return None
 
     def copied(self, text: Any, trouble: Any) -> None:
         """Report the result of copying the picture to the clipboard."""
@@ -1920,20 +2032,43 @@ def _grid(count: Any) -> int:
     return int(min(max(int(count), 2), view.MAX_GRID))
 
 
-def _pair(values: Any) -> tuple[float, float] | None:
-    """Return a pair of numbers from the page, or None if it sent none.
+def _numbers(values: Any) -> list[float]:
+    """The numbers of a list the page sent, or none for nothing at all."""
+    if values is None or isinstance(values, (str, bytes)):
+        return []
+    try:
+        return [float(value) for value in values]
+    except TypeError:  # JS null or undefined
+        return []
 
-    A surface with no real values sends no z range, and the box is then set by the
-    other surfaces.
+
+def _box(values: Any) -> view.Spans | None:
+    """Return a box from the six numbers the page sent, or None if it sent none.
+
+    A surface with no real values sends no box, and the box is then set by the other
+    surfaces.
     """
-    numbers = [float(value) for value in values] if values is not None else []
-    return (numbers[0], numbers[1]) if len(numbers) == 2 else None
+    numbers = _numbers(values)
+    if len(numbers) != 6:
+        return None
+    return (numbers[0], numbers[1]), (numbers[2], numbers[3]), (numbers[4], numbers[5])
 
 
-def _span(values: Any) -> view.Span | None:
-    """Build a surface's z `Span` from the four numbers the page sent."""
-    numbers = [float(value) for value in values] if values is not None else []
-    return view.Span(*numbers) if len(numbers) == 4 else None
+def _spans(values: Any) -> tuple[view.Span, ...] | None:
+    """Build a plot's `Span`s from the numbers the page sent, four per span: one for
+    a surface's z, three for the x, y and z of a parametric surface's points."""
+    numbers = _numbers(values)
+    if len(numbers) not in (4, 12):
+        return None
+    return tuple(view.Span(*numbers[at : at + 4]) for at in range(0, len(numbers), 4))
+
+
+def _ranges(values: Any) -> tuple[tuple[float, float], ...]:
+    """The parameter ranges a sampling reports, from their bounds in pairs."""
+    numbers = _numbers(values)
+    if len(numbers) % 2:
+        return ()
+    return tuple(zip(numbers[::2], numbers[1::2], strict=True))
 
 
 def _applying(role: Any) -> bool:
