@@ -341,7 +341,9 @@ class _Rows(Widget):
         base = self.rich_style
         if y >= len(self._lines):
             return Strip.blank(self.size.width, base)
-        line = self._lines[y]
+        # Only what fits is drawn: Textual measures a strip cell by cell to crop it, so
+        # a render thousands of columns wide would cost that on every row and frame.
+        line = self._lines[y][: self.size.width]
         plain = base + Style.parse(self._plain)
         mark = self._marks.get(y)
         spans = self._spans.get(y)
