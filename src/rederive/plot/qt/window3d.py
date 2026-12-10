@@ -14,11 +14,17 @@ garbage triangles around a dome.
 
 Since there is essentially one box to look at, `Home` is a fixed camera position.
 
+**A surface is drawn with its mesh lines, solid or wire.** Solid, the default, is the
+shaded faces with the lines drawn on them in a dark shade of the surface's color, so
+the shape reads from the shading and its curvature from the lines. Wire is the lines
+alone, in the surface's shaded color.
+
 **Wireframes hide what is behind them**, as Derive's hidden-line plots did. A
 see-through grid is hard to read: the far side of a dome shows through, and two
 surfaces blend together. So the wireframe is drawn over its own solid, painted in the
-canvas color and pushed back slightly by the polygon offset, which hides the lines
-behind it.
+canvas color, which hides the lines behind it. The faces, shaded or in the canvas
+color, are pushed back slightly by the polygon offset, so the lines on them win the
+depth test.
 
 **A window that can't get an OpenGL context says so.** The context is created when the
 window is first shown, inside the Qt event loop, where an exception would kill the
@@ -85,6 +91,7 @@ from rederive.plot.surface import (
     Box,
     brightened,
     drawing,
+    edged,
     extents,
     floored,
     rays,
@@ -101,8 +108,9 @@ __all__ = ["Drawn", "Window3D"]
 #: are in `plot.appearance`, shared with the page.
 TEXT_COLOR = "#d0d0d0"
 
-#: GL state of the wireframe's occluding solid: the stock opaque state used by all
-#: other items, plus the polygon offset.
+#: GL state of a surface's faces, under its mesh lines: the stock opaque state used by
+#: all other items, plus the polygon offset. In wire mode they are the occluder hiding
+#: the lines behind them.
 WIRE_OCCLUDER = {
     **GLOptions["opaque"],
     GL.GL_POLYGON_OFFSET_FILL: True,
@@ -137,8 +145,9 @@ class Drawn(Surface):
     """
 
     item: Any = None
-    #: The wireframe line item, shown over `item` while `wire` is on; `item` remains as
-    #: the occluder hiding lines behind it.
+    #: The mesh line item, shown over `item`: dark over the shaded faces, or, while
+    #: `wire` is on, shaded over faces in the canvas color that hide the lines behind
+    #: them.
     wires: Any = None
     #: The lambdified closure, once the sampling thread has built one.
     closure: Callable[..., np.ndarray] | None = None
@@ -257,7 +266,7 @@ class Window3D(QtWidgets.QMainWindow):
     """A top-level 3D plot window."""
 
     def __init__(
-        self, number: int, session: Any, *, grid: int = DEFAULT_GRID, wire: bool = True
+        self, number: int, session: Any, *, grid: int = DEFAULT_GRID, wire: bool = False
     ) -> None:
         super().__init__()
         self.number = number
@@ -630,9 +639,9 @@ class Window3D(QtWidgets.QMainWindow):
         # drawn on the next frame.
         surface.item.setVisible(False)
         self.view.addItem(surface.item)
-        # The wireframe, shown over the solid while `wire` is on. Opaque rather than
-        # blended, so the depth buffer sorts it against all solids, including its
-        # own. GL measures line width in device pixels, so the device pixel ratio is
+        # The mesh lines, shown over the solid. Opaque rather than blended, so the
+        # depth buffer sorts them against all solids, including their own. GL
+        # measures line width in device pixels, so the device pixel ratio is
         # multiplied in, as for the 2D pen. The width is best-effort: a core
         # forward-compatible GL profile only supports width one, and pyqtgraph skips
         # setting it there.
@@ -823,15 +832,18 @@ class Window3D(QtWidgets.QMainWindow):
         self.rays.setData(pos=rays(self.box_now))
 
     def _draw(self, surface: Drawn) -> None:
-        """Build a surface's mesh, and its wireframe if it has one.
+        """Build a surface's faces and its mesh lines.
 
-        Wireframes have hidden lines removed, as in Derive's plotter. The solid is still
-        drawn with the same triangles, but in the canvas color, so it is invisible but
-        hides the lines behind it, of this and other surfaces and the box, via the
-        depth buffer.
+        A solid surface is its shaded faces with the lines drawn on them in a dark
+        shade of its color (`surface.edged`). A wire surface is the lines alone, in
+        their own shading, with hidden lines removed, as in Derive's plotter: the faces
+        are still drawn, but in the canvas color, so they are invisible but hide the
+        lines behind them, of this and other surfaces and the box, via the depth
+        buffer.
 
-        The lines lie exactly on the faces they are depth-tested against, so the
-        occluder is pushed slightly back by the polygon offset to let the lines win.
+        The lines lie exactly on the faces they are depth-tested against, so in either
+        mode the faces are pushed slightly back by the polygon offset to let the lines
+        win.
 
         A space curve is only lines, drawn as a wireframe with nothing to occlude.
         """
@@ -846,30 +858,23 @@ class Window3D(QtWidgets.QMainWindow):
             surface.values,
             self.box_now,
             surface.boundary,
-            wired=lined,
         )
         vertexes, faces, shading = drawn.vertexes, drawn.faces, drawn.shading
-        if lined:
-            points, shades = drawn.points, drawn.shades
-            surface.wires.setData(pos=points, color=brightened(shades, color))
-            surface.wires.setVisible(surface.visible and bool(points.size))
-            surface.item.setGLOptions(WIRE_OCCLUDER)
+        points, shades = drawn.points, drawn.shades
+        tint = brightened if lined else edged
+        surface.wires.setData(pos=points, color=tint(shades, color))
+        surface.wires.setVisible(surface.visible and bool(points.size))
+        surface.item.setGLOptions(WIRE_OCCLUDER)
+        if faces.size and lined:
             # The occluder gets no vertex colors, since those would override the flat
             # canvas color it should be drawn in.
             surface.item.setColor(pg.mkColor(PAPER_GROUND if self._papered else BACKGROUND))
-            if faces.size:
-                surface.item.setMeshData(vertexes=vertexes, faces=faces)
-            surface.item.setVisible(surface.visible and bool(faces.size))
-            return
-        surface.wires.setVisible(False)
-        surface.item.setGLOptions("opaque")
-        if not faces.size:
-            surface.item.setVisible(False)
-            return
-        surface.item.setMeshData(
-            vertexes=vertexes, faces=faces, vertexColors=brightened(shading, color)
-        )
-        surface.item.setVisible(surface.visible)
+            surface.item.setMeshData(vertexes=vertexes, faces=faces)
+        elif faces.size:
+            surface.item.setMeshData(
+                vertexes=vertexes, faces=faces, vertexColors=brightened(shading, color)
+            )
+        surface.item.setVisible(surface.visible and bool(faces.size))
 
     def _anchor(self) -> None:
         """Place the tick marks and labels on the box edges on its outline.

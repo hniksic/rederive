@@ -757,7 +757,7 @@ async def test_a_solids_legend_row_offers_the_menu_about_that_surface(session, s
     pane = solids.panes[1]
     # Same entries, labels, and order as the desktop's legend menu.
     assert _labels(pane.say["card"](_deep(pointed=1))) == [
-        "Draw solid",
+        "Draw as wire mesh",
         "Remove #1  SIN(x y)",
     ]
     pane.say["command"]("plot.remove", None)
@@ -773,22 +773,22 @@ async def test_one_surfaces_wire_is_its_own_exception_and_not_the_panes(
     session.add(_plotted("x^2 - y^2", "#2"))
     pane = solids.panes[1]
     pane.say["command"]("mesh", None)
-    assert [spec["wire"] for spec in pane.plots.values()] == [False, False]
+    assert [spec["wire"] for spec in pane.plots.values()] == [True, True]
     heard.clear()
     # The row menu flips only this surface: the `mesh` button is unchanged and the
     # sticky preferences aren't updated, since a per-surface exception shouldn't
     # apply to the next surface.
     pane.say["card"](_deep(pointed=1))
     assert _labels(pane.say["card"](_deep(pointed=1))) == [
-        "Draw as wire mesh",
+        "Draw solid",
         "Remove #1  SIN(x y)",
     ]
     pane.say["command"]("surface.wire", None)
-    assert [spec["wire"] for spec in pane.plots.values()] == [True, False]
-    assert pane.buttons["mesh"] is False
+    assert [spec["wire"] for spec in pane.plots.values()] == [False, True]
+    assert pane.buttons["mesh"] is True
     assert heard == []
     # The entry label then reflects the surface's new state.
-    assert _labels(pane.say["card"](_deep(pointed=1)))[0] == "Draw solid"
+    assert _labels(pane.say["card"](_deep(pointed=1)))[0] == "Draw as wire mesh"
 
 
 async def test_del_clears_a_solid_pane_and_takes_the_axis_names_with_it(
@@ -1767,7 +1767,13 @@ async def test_the_mesh_box_flips_every_surface_and_is_sticky(session, solids):
     session.add(_plotted("SIN(x y)"))
     session.add(_plotted("x^2 - y^2", "#2"))
     pane = solids.panes[1]
+    # Solid is the default look, so the pane opens with the button off.
+    assert [spec["wire"] for spec in pane.plots.values()] == [False, False]
+    assert pane.buttons["mesh"] is False
+    pane.say["command"]("mesh", None)
     assert [spec["wire"] for spec in pane.plots.values()] == [True, True]
+    assert pane.buttons["mesh"] is True
+    assert heard[-1] == plots.Preferred(plots.Prefer(wire=True))
     pane.say["command"]("mesh", None)
     assert [spec["wire"] for spec in pane.plots.values()] == [False, False]
     assert pane.buttons["mesh"] is False
@@ -1946,7 +1952,7 @@ class _Landing:
 def _geometry(text, grid=(16, 16), domain=(-5.0, 5.0), zrange=None, color="#ffff55"):
     """Build a surface the way the desktop window does."""
     from rederive.plot import evaluate
-    from rederive.plot.surface import Box, brightened, extent, mesh, wire
+    from rederive.plot.surface import Box, brightened, edged, extent, mesh, wire
 
     node = parsed(text)
     closure = evaluate.closure(node, Context(), ("x", "y"))
@@ -1965,6 +1971,7 @@ def _geometry(text, grid=(16, 16), domain=(-5.0, 5.0), zrange=None, color="#ffff
         "colors": brightened(shading, color),
         "wire": points,
         "wirecolors": brightened(shades, color),
+        "edgecolors": edged(shades, color),
     }
 
 
@@ -1989,6 +1996,30 @@ def test_a_surface_crosses_with_its_shading_in_paper_colors_too():
     assert paper != request.model.color
     assert np.array_equal(answer["papercolors"], built["colors"][:, :3].ravel())
     assert np.array_equal(answer["paperwirecolors"], built["wirecolors"][:, :3].ravel())
+    assert np.array_equal(answer["paperedgecolors"], built["edgecolors"][:, :3].ravel())
+
+
+def test_a_surface_crosses_with_the_dark_lines_of_its_solid_look():
+    from rederive.plot.surface import EDGE
+
+    # A solid surface is drawn with its mesh lines on it, in its own color darkened to
+    # one brightness all along them, so the page gets a color for every point of the
+    # same lines a wire surface uses.
+    request = _grid("SIN(x y)")
+    answer = _standing(request)
+    built = _geometry("SIN(x y)", color=request.model.color)
+    edges = answer["edgecolors"]
+    assert np.array_equal(edges, built["edgecolors"][:, :3].ravel())
+    assert edges.size == answer["wire"].size == answer["wirecolors"].size
+    assert edges.dtype == np.float32
+    rgb = edges.reshape(-1, 3)
+    assert np.allclose(rgb, rgb[0])
+    assert rgb[0].max() == pytest.approx(EDGE * max(_channels(request.model.color)))
+    assert answer["paperedgecolors"].size == edges.size
+
+
+def _channels(color):
+    return [int(color[at : at + 2], 16) / 255 for at in (1, 3, 5)]
 
 
 def test_a_surfaces_box_is_the_one_the_desktops_inspector_reads():
@@ -2288,6 +2319,65 @@ def test_the_page_writes_its_export_names_above_the_picture():
     assert "shot.height = source.height + strip;" in body
     assert "ctx.drawImage(source, 0, strip);" in body
     assert "ctx.translate(0, strip);" in body
+
+
+def test_the_page_draws_a_surfaces_lines_over_it_in_either_look():
+    """A solid surface keeps its mesh lines, dark, as on the desktop: the lines are
+    shown whatever the look, the lit triangles are pushed back under them as the
+    occluder is, and the look picks which of the colors Python sent the lines take."""
+    body = _drawing("plot3d.js", "Standing")
+    constructor = _method(body, "constructor")
+    for material in ("this.solid", "this.occluder"):
+        made = constructor[constructor.index(f"{material} = new") :]
+        made = made[: made.index("});")]
+        assert "polygonOffset: true" in made
+        assert "look.wire.offset[0]" in made and "look.wire.offset[1]" in made
+    assert "this.lines.visible = !this.hidden && this.strandPoints > 0;" in body
+    tints = _method(body, "_strandTints")
+    assert "this.wire ? this.wireTints : this.edgeTints" in tints
+    strands = _method(body, "_strands")
+    assert "message.edgecolors" in strands and "message.paperedgecolors" in strands
+
+
+def test_the_page_draws_its_lines_as_wide_as_the_desktop_does():
+    """A surface's mesh and a space curve are `CURVE_WIDTH` CSS pixels wide, as the
+    desktop draws them in logical pixels. WebGL draws its own lines a pixel wide
+    whatever width is asked for, so they are three.js's wide lines, which measure their
+    width against the size of the card: it is handed to them before every frame, so a
+    resized pane and a picture of it keep the width."""
+    import importlib.util
+
+    source = (PAGE / "plot3d.js").read_text(encoding="utf-8")
+    vendored = ("LineSegments2", "LineSegmentsGeometry", "LineMaterial")
+    for name in vendored:
+        assert f"import {{ {name} }} from './three/{name}.js';" in source
+    spec = importlib.util.spec_from_file_location(
+        "build_web", PAGE.parent / "tools" / "build_web.py"
+    )
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    assert {f"examples/jsm/lines/{name}.js" for name in vendored} <= set(
+        build.BUNDLED["three"]
+    )
+    body = _drawing("plot3d.js", "Standing")
+    constructor = _method(body, "constructor")
+    assert "this.strands = new LineSegmentsGeometry();" in constructor
+    assert "new LineMaterial({ vertexColors: true, linewidth: look.wire.width })" in (
+        constructor
+    )
+    assert "this.lines.material.resolution.copy(size);" in _method(body, "measure")
+    # three.js draws a wide-line geometry with the number of segments it was first
+    # drawn with until it is disposed, so a longer list of them disposes it first.
+    strands = _method(body, "_strands")
+    assert strands.index("this.strands.dispose();") < strands.index(
+        "this.strands.setPositions("
+    )
+    paint = _method(_drawing("plot3d.js", "Solid"), "_paint")
+    assert paint.index("plot.measure(size)") < paint.index("this.renderer.render(")
+
+
+async def test_the_page_is_handed_the_lines_width_of_the_desktop(session, page):
+    assert page.look["wire"]["width"] == appearance.CURVE_WIDTH
 
 
 async def test_the_page_is_handed_the_slack_of_the_z_axis_edge(session, page):

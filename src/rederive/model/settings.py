@@ -372,7 +372,7 @@ PLOT_FIELDS: tuple[Field, ...] = (
         "How a new surface is drawn",
         "PlotMesh",
         ("Solid", "Wire"),
-        "Wire",
+        "Solid",
         recorded=False,
     ),
 )

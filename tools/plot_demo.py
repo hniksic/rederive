@@ -52,9 +52,12 @@ from rederive.ui.app import RederiveApp
 #: the worksheet, enough for the tallest expression in the script.
 ROWS = 13
 
-#: Plot window size in logical pixels. Landscape, to sit under a terminal of the same
-#: width and stay readable at half size in the README.
-WINDOW = (900, 520)
+#: Plot window size in logical pixels. Wide, to sit under a terminal of the same width
+#: and stay readable at half size in the README, and tall enough for a 3D window's
+#: starting view to show the whole box with its numbers: the size of that view follows
+#: the window's width, so a window much wider than it is tall cuts off the top and
+#: bottom of the box. The seashell's window, with a second row of fields, needs most.
+WINDOW = (900, 780)
 
 #: Camera rotation per spin frame, in degrees, and the frame duration. Rotation shows
 #: the surface is 3D, but each such frame is stored nearly whole and costs as much as a
@@ -176,10 +179,10 @@ class Standin(PlotProxy):
 async def play(rec: Recorder) -> None:
     """The session the animation shows.
 
-    Six expressions of different kinds: a function, an equation, a parametric pair, a
-    curve switched to polar, and two surfaces. Each gets its own window, showing that
-    Rederive plots each according to what it is. Two are familiar pictures, so the
-    others stand out.
+    Seven expressions of different kinds: a function, an equation, a parametric pair,
+    a curve switched to polar, two surfaces, and a parametric surface. Each gets its
+    own window, showing that Rederive plots each according to what it is. Two are
+    familiar pictures, so the others stand out.
     """
     # The empty worksheet, and the plot window waiting under it.
     rec.snap(READ)
@@ -206,8 +209,16 @@ async def play(rec: Recorder) -> None:
     await rec.plot()
     rec.spin(8)
 
-    # A sombrero closes the show, turning while the loop pauses.
+    # A sombrero, the classic surface.
     await rec.author("cos((x^2 + y^2)/4)/(3 + x^2 + y^2)")
+    await rec.plot(new=True)
+    rec.spin(8)
+
+    # Three expressions in two parameters are the points of a surface in space. A
+    # seashell closes the show, turning while the loop pauses: a tube winding three
+    # times around the axis as it grows. Written as a scalar times a vector, it fits
+    # the terminal's width.
+    await rec.author("(3/2)^s [(1 + cos t) cos(3s), (1 + cos t) sin(3s), sin t - 3]")
     await rec.plot(new=True)
     rec.spin(16, last=FINALE)
 
@@ -300,7 +311,7 @@ def photograph(
 
     def shoot(window: Any) -> None:
         path = directory / f"{len(shots):04d}.png"
-        window.grab().save(str(path))
+        pictured(window).save(str(path))
         shots.append((path, window.windowTitle(), pointer))
 
     def hover(window: Any, under: bool) -> tuple[float, float] | None:
@@ -350,6 +361,43 @@ def photograph(
             quiet(TURN)
         shoot(window)
     return shots
+
+
+def pictured(window: Any) -> Any:
+    """A window as the screen shows it, as an image.
+
+    `grab` renders a window's widgets into a pixmap, and a 3D view's OpenGL picture into
+    it from the view's frame buffer. That picture's tick numbers and axis names are
+    pyqtgraph text items, which paint with a QPainter opened on the view while it draws.
+    During a grab that painter is redirected into the pixmap, under the OpenGL picture
+    laid over it afterwards, so the numbers are lost. The frame buffer read on its own
+    has them, as an exported image does, so it is laid over the grab, and the widgets
+    standing on the view (the legend) are rendered over it again.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtOpenGLWidgets, QtWidgets
+
+    image = window.grab().toImage()
+    painter = QtGui.QPainter(image)
+    for view in window.findChildren(QtOpenGLWidgets.QOpenGLWidget):
+        if not view.isVisible():
+            continue
+        at = view.mapTo(window, QtCore.QPoint(0, 0))
+        painter.drawImage(
+            QtCore.QRectF(at.x(), at.y(), view.width(), view.height()),
+            view.grabFramebuffer(),
+        )
+        for child in view.findChildren(
+            QtWidgets.QWidget, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly
+        ):
+            if child.isVisible():
+                child.render(
+                    painter,
+                    at + child.pos(),
+                    QtGui.QRegion(),
+                    QtWidgets.QWidget.RenderFlag.DrawChildren,
+                )
+    painter.end()
+    return image
 
 
 def framed(picture: Path, title: str, pointer: tuple[float, float] | None) -> str:

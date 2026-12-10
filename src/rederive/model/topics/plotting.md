@@ -119,7 +119,7 @@ The mouse and keys move only the camera.
 | Home or 0 | back to the starting view |
 | 1, 2, 3 | look straight at the xy, xz or yz plane |
 | R | spin slowly; R again stops |
-| M | draw the surfaces as wire mesh, or shaded |
+| M | draw the surfaces as wire mesh alone, or shaded with the mesh on them |
 | B | show or hide the box around the surfaces |
 | X | show or hide the numbers and names along the box edges |
 | L | show or hide the legend |

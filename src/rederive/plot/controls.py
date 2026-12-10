@@ -169,7 +169,7 @@ class Solid:
     """
 
     spinning: bool = False
-    wired: bool = True
+    wired: bool = False
     boxed: bool = True
     named: bool = True
     legend: bool = True
@@ -432,7 +432,7 @@ SOLID: tuple[Control, ...] = (
         web=("m",),
         menu=False,
         bar="mesh",
-        hint="Draw every surface as the wire grid of its samples (M)",
+        hint="Draw every surface as the wire grid of its samples alone (M)",
     ),
     Control(
         name="box",

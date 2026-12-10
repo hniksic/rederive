@@ -99,8 +99,11 @@ NPM = (
 
 #: Files the page loads from each package: the UMD and IIFE builds meant for plain
 #: `<script>` tags. three.js ships only as modules, so it contributes the minified
-#: module, its core, and the one control the panes use from the examples tree; the rest
-#: of that tree is megabytes of unneeded loaders and effects.
+#: module, its core, and what the panes use from the examples tree: the camera control,
+#: and the wide lines a surface's mesh and a space curve are drawn with, since WebGL
+#: draws its own lines one pixel wide whatever width is asked for. The rest of that
+#: tree is megabytes of unneeded loaders and effects. The wide lines import each other
+#: by relative path, so they are served from one directory.
 BUNDLED = {
     "@xterm/xterm": ("lib/xterm.js", "css/xterm.css"),
     "@xterm/addon-fit": ("lib/addon-fit.js",),
@@ -112,6 +115,9 @@ BUNDLED = {
         "build/three.module.min.js",
         "build/three.core.min.js",
         "examples/jsm/controls/OrbitControls.js",
+        "examples/jsm/lines/LineSegments2.js",
+        "examples/jsm/lines/LineSegmentsGeometry.js",
+        "examples/jsm/lines/LineMaterial.js",
     ),
     "@fontsource/dejavu-mono": (
         "files/dejavu-mono-latin-400-normal.woff2",

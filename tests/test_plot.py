@@ -3208,7 +3208,6 @@ def test_a_replotted_shape_keeps_the_ranges_typed_for_it(deep):
 
 
 def test_a_space_curve_is_lines_in_solid_mode_too_and_has_no_wire_toggle(deep):
-    deep.mesh_action.trigger()
     assert not deep.wired
     curve = deep.add(_shape(HELIX, PlotKind.SPACE_CURVE, ("s",)))
     assert curve.wires.visible()
@@ -3342,20 +3341,24 @@ def _pressed_m(window):
 
 def test_the_mesh_box_and_the_m_key_flip_every_surface(deep):
     # The toolbar box (key M) toggles every surface between wire and solid, and the
-    # result is sent back as the sticky value.
+    # result is sent back as the sticky value. Solid is the default, with the box
+    # unchecked.
     one = _surface("x*y")
     two = _surface("x+y", label="#2")
     one = deep.add(one)
     two = deep.add(two)
-    assert one.wire and two.wire
-    deep.mesh_action.trigger()
+    assert not deep.mesh_action.isChecked()
     assert not one.wire and not two.wire
-    assert deep.session.adjustments == {"wire": False}
-    assert one.item.visible() and not one.wires.visible()
-    _pressed_m(deep)
+    # A solid surface has its mesh lines too.
+    assert one.item.visible() and one.wires.visible()
+    deep.mesh_action.trigger()
     assert one.wire and two.wire
     assert deep.session.adjustments == {"wire": True}
     # The solid stays visible under the wire, for hidden-line removal.
+    assert one.item.visible() and one.wires.visible()
+    _pressed_m(deep)
+    assert not one.wire and not two.wire
+    assert deep.session.adjustments == {"wire": False}
     assert one.item.visible() and one.wires.visible()
 
 
@@ -3371,34 +3374,49 @@ def test_the_wire_draws_at_the_curves_weight(deep):
 
 def test_the_legend_override_moves_one_surface_and_nothing_sticky(deep):
     # As with data plot points, the per-surface right-click is a one-off override:
-    # one surface goes solid, the other stays wire, and nothing sticky is sent back.
+    # one surface goes wire, the other stays solid, and nothing sticky is sent back.
     one = _surface("x*y")
     two = _surface("x+y", label="#2")
     one = deep.add(one)
     two = deep.add(two)
     deep.toggle_wire(one)
-    assert not one.wire and two.wire
-    assert one.item.visible() and two.wires.visible()
+    assert one.wire and not two.wire
+    assert not deep.mesh_action.isChecked()
+    assert one.wires.visible() and two.item.visible() and two.wires.visible()
+    assert not one.item.opts["meshdata"].hasVertexColor()
+    assert two.item.opts["meshdata"].hasVertexColor()
     assert deep.session.adjustments == {}
     deep.toggle_wire(one)
-    assert one.wire
+    assert not one.wire
     assert deep.session.adjustments == {}
 
 
 def test_a_surface_arrives_in_the_look_the_window_was_left_in(space):
-    # Sticky per section 7: a window created solid (wire is the default) opens with
-    # the box unchecked and draws new surfaces solid, while a replacement keeps the
+    # Sticky per section 7: a window created wire (solid is the default) opens with
+    # the box checked and draws new surfaces wire, while a replacement keeps the
     # look of the surface it replaces.
-    window = space.Window3D(1, InlineSession(), wire=False)
+    window = space.Window3D(1, InlineSession(), wire=True)
     try:
-        assert not window.mesh_action.isChecked()
+        assert window.mesh_action.isChecked()
         one = _surface("x*y")
         one = window.add(one)
-        assert not one.wire
+        assert one.wire
         window.toggle_wire(one)
         replaced = _surface("x^2-y^2")
         replaced = window.add(replaced)
-        assert replaced.wire
+        assert not replaced.wire
+    finally:
+        window.close()
+
+
+def test_a_window_opens_solid_unless_told_otherwise(space):
+    # Solid is the default look, of the window and of the preference it is opened
+    # with, so a window opened with none draws its surfaces shaded.
+    window = space.Window3D(1, InlineSession())
+    try:
+        assert not window.wired and not window.mesh_action.isChecked()
+        assert not plots.Prefer().wire
+        assert not window.add(_surface("x*y")).wire
     finally:
         window.close()
 
@@ -3406,6 +3424,7 @@ def test_a_surface_arrives_in_the_look_the_window_was_left_in(space):
 def test_the_wire_darkens_for_export_like_every_other_color(deep, solid, space):
     surface = _surface("x*y")
     surface = deep.add(surface)
+    deep.toggle_wire(surface)
     points, shades = solid.wire(
         surface.xs, surface.ys, surface.values, deep.box_now, surface.boundary
     )
@@ -3415,6 +3434,32 @@ def test_the_wire_darkens_for_export_like_every_other_color(deep, solid, space):
     deep._papered = False
     deep._draw(surface)
     assert np.allclose(surface.wires.color, solid.brightened(shades, surface.color))
+
+
+def test_a_solid_has_the_wires_lines_drawn_dark_on_it(deep, solid, space):
+    # A solid surface is its shaded faces with the same mesh lines a wire has, in its
+    # own color darkened to one brightness, on screen and in an export.
+    surface = deep.add(_surface("SQRT(4-x^2-y^2)"))
+    assert not surface.wire
+    points, shades = solid.wire(
+        surface.xs, surface.ys, surface.values, deep.box_now, surface.boundary
+    )
+    assert np.array_equal(surface.wires.pos, points)
+    assert surface.wires.visible() and surface.item.visible()
+    assert np.allclose(surface.wires.color, solid.edged(shades, surface.color))
+    assert np.allclose(surface.wires.color[:, :3], solid.EDGE * _rgb(surface.color))
+    with space._on_paper(deep):
+        assert np.allclose(surface.wires.color, solid.edged(shades, surface.paper))
+    assert np.allclose(surface.wires.color, solid.edged(shades, surface.color))
+    # The lines darken whatever lies under them: brighter than nothing, and darker
+    # than the dimmest face.
+    assert 0.0 < solid.EDGE < solid.HEIGHT_SHARE * solid.DIM + (
+        1.0 - solid.HEIGHT_SHARE
+    ) * solid.AMBIENT
+
+
+def _rgb(color):
+    return np.array([int(color[at : at + 2], 16) / 255 for at in (1, 3, 5)])
 
 
 def _gl_state(item):
@@ -3555,6 +3600,7 @@ def test_a_wire_hides_behind_a_solid_painted_in_the_canvas(deep, solid, space):
     # pushed back by a polygon offset, so it hides lines behind it but not lines on it.
     surface = _surface("x^2+y^2")
     surface = deep.add(surface)
+    deep.toggle_wire(surface)
     assert surface.item.visible() and surface.wires.visible()
     assert surface.item.opts["color"] == pg.mkColor(space.BACKGROUND)
     # The flat color is used only when a mesh has no vertex colors, so the occluder
@@ -3577,31 +3623,33 @@ def test_the_occluder_goes_white_with_the_canvas_for_an_export(deep, solid, spac
     # surface.
     surface = _surface("x^2+y^2")
     surface = deep.add(surface)
+    deep.toggle_wire(surface)
     with space._on_paper(deep):
         assert surface.item.opts["color"] == pg.mkColor("w")
     assert surface.item.opts["color"] == pg.mkColor(space.BACKGROUND)
 
 
-def test_a_surface_drawn_solid_again_is_the_stock_item_it_was(deep, solid, space):
-    from pyqtgraph.opengl.GLGraphicsItem import GLOptions
-
-    # The occluder setup applies only while the wire is on. Back to solid, the item
-    # uses the stock opaque state and its shaded colors, however often it is toggled.
+def test_a_surface_drawn_solid_again_is_shaded_under_its_lines(deep, solid, space):
+    # A solid surface's faces are shaded, and pushed back by the polygon offset as the
+    # wire's occluder is, so the lines on them win the depth test. Back from wire, the
+    # faces get their shaded colors again, however often the look is toggled.
     surface = _surface("x^2+y^2")
     surface = deep.add(surface)
+    shading = solid.mesh(
+        surface.xs, surface.ys, surface.values, deep.box_now, surface.boundary
+    )[2]
     for _ in range(2):
-        deep.toggle_wire(surface)
-        assert _gl_state(surface.item) == GLOptions["opaque"]
-        assert surface.item.visible() and not surface.wires.visible()
-        shading = solid.mesh(
-            surface.xs, surface.ys, surface.values, deep.box_now, surface.boundary
-        )[2]
+        assert not surface.wire
+        assert _gl_state(surface.item) == space.WIRE_OCCLUDER
+        assert surface.item.visible() and surface.wires.visible()
         assert np.allclose(
             surface.item.opts["meshdata"].vertexColors(),
             solid.brightened(shading, surface.color),
         )
         deep.toggle_wire(surface)
-        assert space.GL.GL_POLYGON_OFFSET_FILL in _gl_state(surface.item)
+        assert _gl_state(surface.item) == space.WIRE_OCCLUDER
+        assert not surface.item.opts["meshdata"].hasVertexColor()
+        deep.toggle_wire(surface)
 
 
 def test_the_wire_loses_the_pixels_behind_the_surface(qt, deep):
@@ -3609,6 +3657,7 @@ def test_the_wire_loses_the_pixels_behind_the_surface(qt, deep):
     # the occluder than without, because its far side is hidden.
     surface = _surface("x^2+y^2")
     surface = deep.add(surface)
+    deep.toggle_wire(surface)
     deep.resize(400, 300)
     deep.show()
     qt.processEvents()

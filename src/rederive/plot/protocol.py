@@ -289,7 +289,7 @@ class Prefer:
     grid: int = 64
     connected: bool = False
     point_size: float = 5.0
-    wire: bool = True
+    wire: bool = False
 
 
 @dataclass(frozen=True)

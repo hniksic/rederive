@@ -50,6 +50,7 @@ __all__ = [
     "Drawing",
     "brightened",
     "drawing",
+    "edged",
     "extent",
     "extents",
     "mesh",
@@ -83,6 +84,11 @@ HEIGHT_SHARE = 0.5
 #: be gray fuzz, so only every k-th row and column is drawn, each at full sample
 #: resolution. A finer grid therefore makes lines smoother rather than more numerous.
 WIRE_LINES = 20
+
+#: Brightness of the mesh lines drawn over a shaded surface: its own color, dark, the
+#: same along every line, so the lines read as drawn on the faces rather than lit with
+#: them.
+EDGE = 0.16
 
 #: Target number of tick marks per axis.
 TICKS = 5
@@ -626,24 +632,24 @@ def drawing(
     values: np.ndarray,
     box: Box,
     boundary: evaluate.Boundary | None = None,
-    wired: bool = True,
 ) -> Drawing:
     """The geometry of one plot of any 3D kind, placed in `box`.
 
     For a surface, `xs` and `ys` are the domain's samples and `values` the heights; for
     a parametric surface they are the parameters' samples and the points; for a space
-    curve `values` are its points and the rest is unused. The wireframe is built only
-    if `wired`, since a window draws it only then; a space curve is always lines.
+    curve `values` are its points and the rest is unused. A surface has both triangles
+    and mesh lines, since it is drawn with its lines whether it is wire or solid; a
+    space curve is only lines.
     """
     if kind is PlotKind.SPACE_CURVE:
         points, shades = path(values, box)
         return Drawing(_no_vertexes(), _no_faces(), np.empty(0), points, shades)
     if kind is PlotKind.PARAMETRIC_SURFACE:
         vertexes, faces, shading = patch(xs, ys, values, box, boundary)
-        lines = patch_wire(xs, ys, values, box, boundary) if wired else _no_lines()
+        lines = patch_wire(xs, ys, values, box, boundary)
     else:
         vertexes, faces, shading = mesh(xs, ys, values, box, boundary)
-        lines = wire(xs, ys, values, box, boundary) if wired else _no_lines()
+        lines = wire(xs, ys, values, box, boundary)
     return Drawing(vertexes, faces, shading, *lines)
 
 
@@ -1152,6 +1158,13 @@ def brightened(shading: np.ndarray, color: str) -> np.ndarray:
     colors = np.ones((int(np.size(shading)), 4), dtype=np.float32)
     colors[:, :3] = rgb * scale
     return colors
+
+
+def edged(shades: np.ndarray, color: str) -> np.ndarray:
+    """Per-point colors of the mesh lines drawn over a shaded surface: the surface's
+    color at `EDGE` brightness, one per point of `shades` (the lines' wire shading,
+    which they don't follow)."""
+    return brightened(np.full(int(np.size(shades)), EDGE), color)
 
 
 def _channels(color: str) -> tuple[float, float, float]:

@@ -373,6 +373,8 @@ def _built(
         "wire": _placed(drawn.points),
         "wirecolors": _tinted(drawn.shades, surface.color),
         "paperwirecolors": _tinted(drawn.shades, surface.paper),
+        "edgecolors": _rgb(geometry.edged(drawn.shades, surface.color)),
+        "paperedgecolors": _rgb(geometry.edged(drawn.shades, surface.paper)),
         "wanted": _flat(wanted),
         "span": [
             value
@@ -460,6 +462,8 @@ def _undrawn() -> dict[str, Any]:
         "wire": np.empty(0, dtype=np.float32),
         "wirecolors": np.empty(0, dtype=np.float32),
         "paperwirecolors": np.empty(0, dtype=np.float32),
+        "edgecolors": np.empty(0, dtype=np.float32),
+        "paperedgecolors": np.empty(0, dtype=np.float32),
         "wanted": [],
         "span": [],
         "clipped": False,
@@ -476,12 +480,17 @@ def _placed(points: np.ndarray) -> np.ndarray:
 
 
 def _tinted(shading: np.ndarray, color: str) -> np.ndarray:
-    """Return per-vertex RGB colors: the surface color scaled by brightness.
+    """Return per-vertex RGB colors: the surface color scaled by brightness."""
+    return _rgb(geometry.brightened(shading, color))
 
-    The alpha from `brightened` is dropped, since surfaces are opaque.
+
+def _rgb(colors: np.ndarray) -> np.ndarray:
+    """Flatten RGBA colors to RGB, three floats per vertex, as a `BufferAttribute`
+    reads them.
+
+    The alpha is dropped, since surfaces are opaque.
     """
-    colors = geometry.brightened(shading, color)[:, :3]
-    return np.ascontiguousarray(colors, dtype=np.float32).ravel()
+    return np.ascontiguousarray(colors[:, :3], dtype=np.float32).ravel()
 
 
 # -- tracing and features ------------------------------------------------------

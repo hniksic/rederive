@@ -286,10 +286,10 @@ def test_undoing_options_defaults_restores_every_setting_and_the_order(
 def test_a_plot_preference_is_not_part_of_a_step(session, history):
     authored(history, session, "x")
     # As a plot window reports it, while the last command is still the open one.
-    session.settings.apply({"PlotMesh": "Solid"})
+    session.settings.apply({"PlotMesh": "Wire"})
     undone(history)
     assert session.entries == []
-    assert session.settings["PlotMesh"] == "Solid"
+    assert session.settings["PlotMesh"] == "Wire"
 
 
 # -- several windows -----------------------------------------------------------

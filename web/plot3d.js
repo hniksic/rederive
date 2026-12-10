@@ -48,6 +48,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from './three/OrbitControls.js';
+import { LineSegments2 } from './three/LineSegments2.js';
+import { LineSegmentsGeometry } from './three/LineSegmentsGeometry.js';
+import { LineMaterial } from './three/LineMaterial.js';
 import * as controls from './controls.js';
 import * as sheets from './forms.js';
 import * as keys from './keys.js';
@@ -787,8 +790,13 @@ class Solid {
 
   // -- drawing ----------------------------------------------------------------
 
+  // The wide lines measure their width against the size of the card in CSS
+  // pixels, which a resize changes, so they are told it before every frame,
+  // including the one a picture of the pane is read from.
   _paint() {
     if (this.renderer === undefined) return;
+    const size = this.renderer.getSize(new THREE.Vector2());
+    for (const plot of this.plots.values()) plot.measure(size);
     this.renderer.render(this.world, this.camera);
   }
 
@@ -1367,15 +1375,19 @@ class Solid {
 // A surface as the card holds it: two drawings of one set of numbers.
 //
 // The solid is the triangles, colored a vertex at a time and lit; the lines are
-// the wire grid of the samples. Both are uploaded whichever look is on, because
-// the toggle between them has to be a toggle - a round trip to the worker to
-// see the same numbers drawn differently would be a wait for nothing.
+// the wire grid of the samples, drawn over it in either look. Solid is the lit
+// triangles with the lines on them in a dark shade of the surface's color; wire
+// is the lines alone, lit as the triangles would be. Every color either look
+// needs is uploaded whichever is on, because the toggle between them has to be
+// a toggle - a round trip to the worker to see the same numbers drawn
+// differently would be a wait for nothing.
 //
 // A wire surface has its hidden lines removed, the way Derive's plotter removed
 // them: a see-through grid is a shape a reader has to solve rather than see.
-// The solid stays under the lines as an occluder, painted in the color of the
-// canvas and shoved a hair back by the polygon offset - an invisible body for
-// the depth buffer to hide the far lines behind.
+// The triangles stay under the lines as an occluder, painted in the color of
+// the canvas - an invisible body for the depth buffer to hide the far lines
+// behind. In either look they are shoved a hair back by the polygon offset, so
+// the lines lying on them win the depth test.
 class Standing {
   constructor(serial, spec) {
     this.serial = serial;
@@ -1384,10 +1396,13 @@ class Standing {
     this.triangles = 0;
     this.strandPoints = 0;
     this.geometry = new THREE.BufferGeometry();
-    this.strands = new THREE.BufferGeometry();
+    this.strands = new LineSegmentsGeometry();
     this.solid = new THREE.MeshBasicMaterial({
       vertexColors: true,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: look.wire.offset[0],
+      polygonOffsetUnits: look.wire.offset[1],
     });
     this.occluder = new THREE.MeshBasicMaterial({
       color: new THREE.Color(look.ground),
@@ -1398,14 +1413,17 @@ class Standing {
     });
     this.mesh = new THREE.Mesh(this.geometry, this.solid);
     this.mesh.visible = false;
-    // three.js scales `linewidth` by the renderer's pixel ratio, so the wire is
-    // `look.wire.width` CSS pixels wide, like a 2D curve. A browser may cap line width
-    // (ALIASED_LINE_WIDTH_RANGE), down to a hairline where its maximum is 1.
-    this.lines = new THREE.LineSegments(
+    // The lines are `look.wire.width` CSS pixels wide, like a 2D curve and like
+    // the desktop's, at any pixel ratio. WebGL draws its own lines one pixel wide
+    // whatever width is asked for, so these are three.js's wide lines: each
+    // segment a strip of two triangles turned to face the camera, at the depth
+    // of the line, so the depth test treats them as it would a line.
+    this.lines = new LineSegments2(
       this.strands,
-      new THREE.LineBasicMaterial({ vertexColors: true, linewidth: look.wire.width }),
+      new LineMaterial({ vertexColors: true, linewidth: look.wire.width }),
     );
     this.lines.visible = false;
+    this.papered = false;
     this.respec(spec);
   }
 
@@ -1417,12 +1435,18 @@ class Standing {
     this.wire = Boolean(spec.wire);
     this.hidden = Boolean(spec.hidden);
     this.mesh.material = this.wire ? this.occluder : this.solid;
+    this._strandTints();
     this._shown();
   }
 
   enter(world) {
     world.add(this.mesh);
     world.add(this.lines);
+  }
+
+  // The size of the card in CSS pixels, which the lines' width is measured in.
+  measure(size) {
+    this.lines.material.resolution.copy(size);
   }
 
   leave() {
@@ -1489,34 +1513,53 @@ class Standing {
   _strands(message) {
     const points = typed(message.wire, this.label);
     this.strandPoints = points.length / 3;
-    const colors = typed(message.wirecolors, this.label);
-    this.wireTints = [colors, typed(message.paperwirecolors, this.label)];
-    const position = this.strands.attributes.position;
-    if (position !== undefined && position.array.length === points.length) {
-      position.array.set(points);
-      position.needsUpdate = true;
-      const color = this.strands.attributes.color;
-      color.array.set(colors);
-      color.needsUpdate = true;
+    this.wireTints = [
+      typed(message.wirecolors, this.label),
+      typed(message.paperwirecolors, this.label),
+    ];
+    this.edgeTints = [
+      typed(message.edgecolors, this.label),
+      typed(message.paperedgecolors, this.label),
+    ];
+    // Each segment's two ends are one instance of the strip; the buffers hold
+    // them as the pairs of points Python sent, so they are written through when
+    // their number stays the same. Otherwise the old buffers are let go first:
+    // three.js keeps the number of instances it first drew a geometry with until
+    // the geometry is disposed, and would draw only that many of a longer list.
+    const start = this.strands.attributes.instanceStart;
+    if (start !== undefined && start.data.array.length === points.length) {
+      start.data.array.set(points);
+      start.data.needsUpdate = true;
+      this.strands.computeBoundingBox();
+      this.strands.computeBoundingSphere();
     } else {
-      this.strands.setAttribute('position', new THREE.BufferAttribute(points, 3));
-      this.strands.setAttribute('color', new THREE.BufferAttribute(colors.slice(), 3));
+      this.strands.dispose();
+      this.strands.setPositions(points.slice());
+      this.strands.setColors(new Float32Array(points.length));
     }
-    this.strands.computeBoundingSphere();
+    this._strandTints();
+  }
+
+  // The lines' colors for the look and the ground they are on: lit as a wire,
+  // or dark over the lit triangles, on the screen or on paper.
+  _strandTints() {
+    const color = this.strands.attributes.instanceColorStart;
+    const tints = this.wire ? this.wireTints : this.edgeTints;
+    if (color === undefined || tints === undefined) return;
+    color.data.array.set(tints[this.papered ? 1 : 0]);
+    color.data.needsUpdate = true;
   }
 
   // The surface in its paper colors, or back in its screen colors. The wire's
   // occluder takes the ground's color, so it hides what is behind on either.
   onPaper(on) {
-    const pick = on ? 1 : 0;
-    for (const [attribute, tints] of [
-      [this.geometry.attributes.color, this.tints],
-      [this.strands.attributes.color, this.wireTints],
-    ]) {
-      if (attribute === undefined || tints === undefined) continue;
-      attribute.array.set(tints[pick]);
-      attribute.needsUpdate = true;
+    this.papered = on;
+    const color = this.geometry.attributes.color;
+    if (color !== undefined && this.tints !== undefined) {
+      color.array.set(this.tints[on ? 1 : 0]);
+      color.needsUpdate = true;
     }
+    this._strandTints();
     this.occluder.color.set(on ? look.sheet.ground : look.ground);
   }
 
@@ -1524,7 +1567,7 @@ class Standing {
     const drawn = !this.hidden && this.triangles > 0;
     this.mesh.visible = drawn;
     // A space curve is lines with no triangles, so the lines are counted alone.
-    this.lines.visible = !this.hidden && this.wire && this.strandPoints > 0;
+    this.lines.visible = !this.hidden && this.strandPoints > 0;
   }
 }
 
