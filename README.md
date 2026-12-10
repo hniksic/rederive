@@ -165,10 +165,10 @@ should probably turn to SymPy (or Mathematica) directly. Within its chosen scope
 Rederive strives to be small and dependable. That trade-off defined the original: a system
 simple but powerful enough to be useful, especially in the classroom.
 
-## Differences from Derive
+## Departure from Derive
 
-Wherever possible, Rederive tries to follow the behavior of Derive 6. In a few places it
-deliberately gives a different answer:
+Wherever possible, Rederive tries to be compatible with Derive 6. In a few places it
+deliberately differs.
 
 **Approximation.** Derive approximates in fixed precision: every intermediate value is
 rounded to the digits asked for, and the rounding errors add up, most visibly where nearly
@@ -179,6 +179,11 @@ exact value truncated to the requested precision. At six digits:
 SQRT(10001) - 100              0.00499987          Derive: 0.00499722
 SQRT(10^200 + 1) - 10^100      5.00000*10^-101     Derive: 0
 ```
+
+**Arbitrary integer.** Rederive extends Derive's arbitrary values `@1`, `@2`, ... with
+arbitrary integers `@n1`, `@n2`, ..., as on the TI-Nspire CAS. They are used to give all
+solutions of a periodic equation: `SOLVE(SIN(x) = 0, x)` simplifies to `x = π·@n1`, where
+Derive gives only `x = -π ∨ x = π ∨ x = 0`.
 
 **Integrals through a pole.** A definite integral across a pole inside the interval is
 `inf` or `?`, not the difference of the antiderivative's values at the ends:
