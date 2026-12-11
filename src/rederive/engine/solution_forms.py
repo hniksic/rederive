@@ -51,7 +51,9 @@ from rederive.engine.sets import is_set
 from rederive.engine.solving import (
     Outcome,
     Within,
+    _bounds_read,
     _cancels,
+    _ordered,
     absorbed_points,
     arbitrary,
     between,
@@ -447,6 +449,9 @@ class _Found:
     #: The system each solution with free values was found from, as the conjunction of
     #: its relations, for `SOLVE`'s reduced form.
     reduced: dict[tuple[sp.Basic, ...], sp.Basic] = field(default_factory=dict)
+    #: Whether the solutions are listed along the real line, by `SOLVE` as well as by
+    #: `SOLUTIONS` (see `_ascending`).
+    ascending: bool = False
 
     def merge(self, other: _Found) -> None:
         self.everything = self.everything or other.everything
@@ -930,6 +935,8 @@ def _solved(
     if call.bounds is not None:
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
+    if _in_an_interval(call, conjunctions, symbols):
+        _ascending(found)
     _joined(found, symbols, context)
     if context.angle is Angle.DEGREE and formula.has(TrigonometricFunction):
         # The angles of a trigonometric equation are shown in degrees.
@@ -940,6 +947,42 @@ def _solved(
     if disjuncts == [(sp.true, ())]:
         return sp.true
     return _either(_disjuncts(found, symbols, context, arranged=True))
+
+
+def _in_an_interval(
+    call: _Call, conjunctions: list[list[sp.Basic]], symbols: tuple[sp.Symbol, ...]
+) -> bool:
+    """Whether the solutions of the one variable are sought in an interval: that of the
+    bounds of `SOLVE(u, x, a, b)`, other than the whole line, or one that inequalities
+    in every conjunction confine the variable to, as in `SIN(x) = 1/2 AND -3 < x <= 10`
+    (see `solving._bounds_read`)."""
+    if len(symbols) != 1:
+        return False
+    if call.bounds is not None:
+        return call.bounds != (-sp.oo, sp.oo)
+    (symbol,) = symbols
+    relations = [
+        tuple(relation for relation in conjunction if relation.has(symbol))
+        for conjunction in conjunctions
+    ]
+    relations = [conjunction for conjunction in relations if conjunction]
+    return bool(relations) and all(
+        _bounds_read(conjunction, symbol) is not None for conjunction in relations
+    )
+
+
+def _ascending(found: _Found) -> None:
+    """List the values of the one variable in `found` along the real line, those under
+    conditions on the parameters too, for a solve in an interval: `SOLVE(TAN(x) = 1, x,
+    -3, 10)` is `x = -3*pi/4 OR x = pi/4 OR x = 5*pi/4 OR x = 9*pi/4`, and `SOLUTIONS`
+    lists them in the same order. In an interval the solutions are a sweep of it, as
+    `NSOLVE` gives them there, rather than the solutions of an equation in Derive's
+    order (see `solving.listed_in_order`)."""
+    found.ascending = True
+    found.rows = [(value,) for value in _ordered(row[0] for row in found.rows)]
+    for part in found.others:
+        if isinstance(part, _Branch):
+            _ascending(part.found)
 
 
 def _joined(found: _Found, symbols: tuple[sp.Symbol, ...], context: Context) -> None:
@@ -1111,7 +1154,8 @@ def _disjuncts(
     conditions on the parameters it holds under: `[(true, ())]` for everything.
 
     They come in the order they were found, the order of `SOLUTIONS` and of the vector
-    form, or `arranged` in the order of the disjunction (see `_in_derive_order`).
+    form, or `arranged` in the order of the disjunction (see `_in_derive_order`), which
+    keeps the order of solutions listed along the real line.
     """
     if found.everything:
         return [(sp.true, ())]
@@ -1134,6 +1178,7 @@ def _disjuncts(
                 )
             )
         blocks.append((_POINT, [(written, ())]))
+    listed = len(blocks) if found.ascending else 0
     for part in found.others:
         if isinstance(part, _Branch):
             inner = _disjuncts(part.found, symbols, context, arranged)
@@ -1151,7 +1196,7 @@ def _disjuncts(
         if part is not sp.false:
             blocks.append((_kind(part, symbols), [(part, ())]))
     ordered = (
-        _in_derive_order(blocks, symbols)
+        _in_derive_order(blocks, symbols, listed)
         if arranged
         else [block for _, block in blocks]
     )
@@ -1187,7 +1232,9 @@ def _kind(part: sp.Basic, symbols: tuple[sp.Symbol, ...]) -> int:
 
 
 def _in_derive_order(
-    blocks: list[tuple[int, list[_Disjunct]]], symbols: tuple[sp.Symbol, ...]
+    blocks: list[tuple[int, list[_Disjunct]]],
+    symbols: tuple[sp.Symbol, ...],
+    listed: int = 0,
 ) -> list[list[_Disjunct]]:
     """The disjuncts, in blocks of their kinds, in the order of `SOLVE`'s disjunction:
     the kinds from `_OTHER` to `_CONDITION`, each in Derive 6's order.
@@ -1203,12 +1250,20 @@ def _in_derive_order(
     conditions on the parameters come last, in a fixed order: `Ieff = -SQRT(2)*Imax/2
     OR Ieff = SQRT(2)*Imax/2 OR R = 0 OR T = 0` (14/scheuer3.dfw) and `c = -1 OR t =
     -5 OR t = 0` (77/A Wronskian calculation question.dfw), as Derive 6.10 saved them.
+
+    The first `listed` blocks are solutions in an interval, which go along the line in
+    the order of `SOLUTIONS`, as `NSOLVE` gives them there (see `_ascending`). They come
+    after the solutions that hold where the parameters put them in the interval, `x =
+    SQRT(a) AND -10 <= SQRT(a) AND SQRT(a) <= 10`, which can't be placed on the line
+    and are written back to front as without an interval, and so are the solutions
+    under conditions.
     """
     of_kind: dict[int, list[list[_Disjunct]]] = {kind: [] for kind in range(4)}
-    for kind, block in blocks:
+    for kind, block in blocks[listed:]:
         of_kind[kind].append(block)
     points = sorted(
-        reversed(of_kind[_POINT]), key=lambda block: _lead(block[0][0], symbols)
+        [*reversed(of_kind[_POINT]), *(block for _, block in blocks[:listed])],
+        key=lambda block: _lead(block[0][0], symbols),
     )
     conditions = sorted(
         of_kind[_CONDITION],
@@ -1616,6 +1671,8 @@ def _solutions(
     if call.bounds is not None:
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
+    if _in_an_interval(call, conjunctions, symbols):
+        _ascending(found)
     # Derive 6.10 gives `[]` for `SOLUTIONS(x^2 < 4, x)` and for `SOLUTIONS(x^2 /= 4, x)`.
     # Rederive leaves each call as written: their solutions are intervals, which no vector
     # of values lists, and `[]` would say that there is no solution, though every `x`

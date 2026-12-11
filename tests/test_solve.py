@@ -7,8 +7,9 @@ expectation.
 Almost every value was checked against the original; the rest are quoted from the 3.14
 manual and the 6.1 help. Where the engine deliberately differs, its answer is recorded
 and the case says why; nothing is weakened to make a test pass. The deliberate
-differences are: the order of the soLve command's solutions, and the last digit of a
-rounded root.
+differences are: the order of the soLve command's solutions, the order of the solutions
+`SOLVE` and `SOLUTIONS` find in an interval, which go along the real line, and the last
+digit of a rounded root.
 """
 
 from __future__ import annotations
@@ -275,7 +276,7 @@ def test_an_equation_in_powers_of_a_number_has_its_real_solutions_on_the_real_li
         "x = 2*#i*pi*@n1/LN(3)",
         "x = 2 + 2*#i*pi*@n1/LN(3)",
     ]
-    assert simp("SOLVE(9^x - 10*3^x + 9 = 0, x, -10, 10)") == "x = 2 OR x = 0"
+    assert simp("SOLVE(9^x - 10*3^x + 9 = 0, x, -10, 10)") == "x = 0 OR x = 2"
     assert simp("SOLVE(9^x - 10*3^x + 9 = 0, x, Real)") == "x = 2 OR x = 0"
 
 
@@ -3014,25 +3015,52 @@ def test_bounds_search_for_a_root_in_them_not_near_the_origin(context):
 #: meet. Where the members can't be placed
 #: exactly, or there are more than 100 of them, the relation is left unsolved.
 BOUNDED_FAMILIES = [
-    ("SOLVE(SIN(x) = 0, x, 0, 10)", "x = 3*pi OR x = 2*pi OR x = pi OR x = 0"),
+    ("SOLVE(SIN(x) = 0, x, 0, 10)", "x = 0 OR x = pi OR x = 2*pi OR x = 3*pi"),
     ("SOLUTIONS(SIN(x) = 0, x, 0, 10)", "[0, pi, 2*pi, 3*pi]"),
     ("SOLVE(SIN(x) = 0, x, -10, -1)", "x = -3*pi OR x = -2*pi OR x = -pi"),
-    ("SOLVE(SIN(x) = 0, x, pi, 2*pi)", "x = 2*pi OR x = pi"),
-    ("SOLVE(SIN(x) = 0, x, SQRT(2), 7)", "x = 2*pi OR x = pi"),
+    ("SOLVE(SIN(x) = 0, x, pi, 2*pi)", "x = pi OR x = 2*pi"),
+    ("SOLVE(SIN(x) = 0, x, SQRT(2), 7)", "x = pi OR x = 2*pi"),
     ("SOLVE(SIN(x) = 0, x, 4, 6)", "false"),
     ("SOLVE(SIN(x) = 0, x, 10, 0)", "false"),
-    ("SOLVE(COS(x) = 0, x, 0, 10)", "x = 5*pi/2 OR x = 3*pi/2 OR x = pi/2"),
-    ("SOLVE(TAN(x) = 1, x, 0, 10)", "x = 9*pi/4 OR x = 5*pi/4 OR x = pi/4"),
+    ("SOLVE(COS(x) = 0, x, 0, 10)", "x = pi/2 OR x = 3*pi/2 OR x = 5*pi/2"),
+    ("SOLVE(TAN(x) = 1, x, 0, 10)", "x = pi/4 OR x = 5*pi/4 OR x = 9*pi/4"),
+    # Within bounds the solutions go along the real line, in SOLUTIONS as in SOLVE.
+    (
+        "SOLVE(TAN(x) = 1, x, -3, 10)",
+        "x = -3*pi/4 OR x = pi/4 OR x = 5*pi/4 OR x = 9*pi/4",
+    ),
+    ("SOLUTIONS(TAN(x) = 1, x, -3, 10)", "[-3*pi/4, pi/4, 5*pi/4, 9*pi/4]"),
+    (
+        "SOLVE([TAN(x) = 1], x, -3, 10)",
+        "[x = -3*pi/4, x = pi/4, x = 5*pi/4, x = 9*pi/4]",
+    ),
+    ("SOLVE(x^3 = x, x, -2, 2)", "x = -1 OR x = 0 OR x = 1"),
+    ("SOLUTIONS(x^2 = 4, x, -10, 10)", "[-2, 2]"),
+    # Solutions that the parameters put in the bounds or not can't be placed on the
+    # line: SOLVE writes them back to front, as without bounds, before those that can.
+    (
+        "SOLVE(x^3 - a*x = 0, x, -10, 10)",
+        "x = -SQRT(a) AND -10 <= -SQRT(a) AND -SQRT(a) <= 10"
+        " OR x = SQRT(a) AND -10 <= SQRT(a) AND SQRT(a) <= 10 OR x = 0",
+    ),
+    (
+        "SOLVE((x^2 - a)*SIN(x) = 0, x, -4, 4)",
+        "x = -SQRT(a) AND -4 <= -SQRT(a) AND -SQRT(a) <= 4"
+        " OR x = SQRT(a) AND -4 <= SQRT(a) AND SQRT(a) <= 4"
+        " OR x = -pi OR x = 0 OR x = pi",
+    ),
+    # Solutions under conditions are ordered by their conditions, as without bounds.
+    ("SOLVE(SIN(x) = 0 AND x = a, x, 0, 4)", "x = pi AND a = pi OR x = 0 AND a = 0"),
     (
         "SOLVE(SIN(2*x) = 1/2, x, 0, 10)",
-        "x = 37*pi/12 OR x = 29*pi/12 OR x = 25*pi/12 OR x = 17*pi/12"
-        " OR x = 13*pi/12 OR x = 5*pi/12 OR x = pi/12",
+        "x = pi/12 OR x = 5*pi/12 OR x = 13*pi/12 OR x = 17*pi/12"
+        " OR x = 25*pi/12 OR x = 29*pi/12 OR x = 37*pi/12",
     ),
     (
         "SOLVE(COS(x) = 1/2, x, -7, 7)",
-        "x = -5*pi/3 OR x = 5*pi/3 OR x = -pi/3 OR x = pi/3",
+        "x = -5*pi/3 OR x = -pi/3 OR x = pi/3 OR x = 5*pi/3",
     ),
-    ("SOLVE((x - 5)*SIN(x) = 0, x, 0, 7)", "x = 2*pi OR x = pi OR x = 5 OR x = 0"),
+    ("SOLVE((x - 5)*SIN(x) = 0, x, 0, 7)", "x = 0 OR x = pi OR x = 5 OR x = 2*pi"),
     # The members where the equation is undefined are left out.
     ("SOLVE(SIN(x)/x = 0, x, -4, 4)", "x = -pi OR x = pi"),
     # A family with an imaginary step has one real member at most, and one with an
@@ -3042,7 +3070,7 @@ BOUNDED_FAMILIES = [
     ("SOLVE(SIN(x) = 2, x, 0, 10)", "false"),
     (
         "SOLVE(SIN(x) = 1/2 AND a = b, x, 0, 10)",
-        "(x = 17*pi/6 OR x = 13*pi/6 OR x = 5*pi/6 OR x = pi/6) AND a = b",
+        "(x = pi/6 OR x = 5*pi/6 OR x = 13*pi/6 OR x = 17*pi/6) AND a = b",
     ),
     # 96 members are listed, 106 are too many.
     ("DIMENSION(SOLUTIONS(SIN(x) = 0, x, 0, 300))", "96"),
@@ -3079,31 +3107,31 @@ def test_bounds_hold_every_member_of_a_family_of_solutions_in_them(text, expecte
 BOUNDED_CONJUNCTIONS = [
     (
         "SOLVE(SIN(x) = 0 AND COS(x) = 1, x, 0, 20)",
-        "x = 6*pi OR x = 4*pi OR x = 2*pi OR x = 0",
+        "x = 0 OR x = 2*pi OR x = 4*pi OR x = 6*pi",
     ),
     ("SOLUTIONS(SIN(x) = 0 AND COS(x) = 1, x, 0, 20)", "[0, 2*pi, 4*pi, 6*pi]"),
     (
         "SOLVE([SIN(x) = 0, COS(x) = 1], x, 0, 20)",
         "[x = 0, x = 2*pi, x = 4*pi, x = 6*pi]",
     ),
-    ("SOLVE(SIN(x) = 0 AND x > 1, x, 0, 10)", "x = 3*pi OR x = 2*pi OR x = pi"),
+    ("SOLVE(SIN(x) = 0 AND x > 1, x, 0, 10)", "x = pi OR x = 2*pi OR x = 3*pi"),
     ("SOLUTIONS(SIN(x) = 0 AND x > 1, x, 0, 10)", "[pi, 2*pi, 3*pi]"),
     (
         "SOLVE(SIN(x) = 0 AND COS(x) = 1 AND x > 1, x, 0, 20)",
-        "x = 6*pi OR x = 4*pi OR x = 2*pi",
+        "x = 2*pi OR x = 4*pi OR x = 6*pi",
     ),
     (
         "SOLVE(SIN(x) = 1/2 AND COS(x) > 0, x, 0, 14)",
-        "x = 25*pi/6 OR x = 13*pi/6 OR x = pi/6",
+        "x = pi/6 OR x = 13*pi/6 OR x = 25*pi/6",
     ),
     (
         "SOLVE(SIN(x) = SQRT(2)/2 AND COS(x) = SQRT(2)/2, x, -10, 10)",
-        "x = 9*pi/4 OR x = -7*pi/4 OR x = pi/4",
+        "x = -7*pi/4 OR x = pi/4 OR x = 9*pi/4",
     ),
-    ("SOLVE(SIN(x) = 0 AND x /= pi, x, 0, 10)", "x = 3*pi OR x = 2*pi OR x = 0"),
+    ("SOLVE(SIN(x) = 0 AND x /= pi, x, 0, 10)", "x = 0 OR x = 2*pi OR x = 3*pi"),
     (
         "SOLVE((SIN(x) = 0 OR COS(x) = 0) AND x > 2, x, 0, 7)",
-        "x = 2*pi OR x = 3*pi/2 OR x = pi",
+        "x = pi OR x = 3*pi/2 OR x = 2*pi",
     ),
     # TAN is undefined at the zeros of COS.
     ("SOLVE(COS(x) = 0 AND TAN(x) > 0, x, 0, 10)", "false"),
@@ -3113,7 +3141,7 @@ BOUNDED_CONJUNCTIONS = [
     ("SOLVE(SIN(x) = 0 AND x = a, x, 0, 4)", "x = pi AND a = pi OR x = 0 AND a = 0"),
     (
         "SOLVE(SIN(x) = 0 AND a = b AND x > 1, x, 0, 10)",
-        "(x = 3*pi OR x = 2*pi OR x = pi) AND a = b",
+        "(x = pi OR x = 2*pi OR x = 3*pi) AND a = b",
     ),
     (
         "SOLVE(SIN(x) >= 0 AND COS(x) <= 0, x, -7, 7)",
@@ -3145,27 +3173,33 @@ def test_bounds_hold_every_solution_of_a_periodic_conjunction_in_them(text, expe
 CONJUNCTIONS_BOUNDED_BY_INEQUALITIES = [
     (
         "SOLVE(SIN(x) = 1/2 AND -3 < x <= 10, x)",
-        "x = 17*pi/6 OR x = 13*pi/6 OR x = 5*pi/6 OR x = pi/6",
+        "x = pi/6 OR x = 5*pi/6 OR x = 13*pi/6 OR x = 17*pi/6",
     ),
     ("SOLUTIONS(SIN(x) = 1/2 AND -3 < x <= 10, x)", "[pi/6, 5*pi/6, 13*pi/6, 17*pi/6]"),
-    ("SOLVE(SIN(x) = 0 AND 0 < x <= 2*pi, x)", "x = 2*pi OR x = pi"),
-    ("SOLVE(SIN(x) = 0 AND 0 <= x < 2*pi, x)", "x = pi OR x = 0"),
+    ("SOLVE(SIN(x) = 0 AND 0 < x <= 2*pi, x)", "x = pi OR x = 2*pi"),
+    ("SOLVE(SIN(x) = 0 AND 0 <= x < 2*pi, x)", "x = 0 OR x = pi"),
     ("SOLVE(SIN(x) = 0 AND 3 - x > 0 AND x >= -4, x)", "x = -pi OR x = 0"),
     # The nearest end on each side bounds.
     (
         "SOLVE(SIN(x) = 0 AND 1 < x AND x > SQRT(2) AND 2*x < 20 AND x < 7, x)",
-        "x = 2*pi OR x = pi",
+        "x = pi OR x = 2*pi",
     ),
     ("SOLVE(SIN(x) = 0 AND x > 5 AND x < 1, x)", "false"),
+    # The solutions go along the real line, as within bounds given.
+    (
+        "SOLVE(TAN(x) = 1 AND -3 < x < 10, x)",
+        "x = -3*pi/4 OR x = pi/4 OR x = 5*pi/4 OR x = 9*pi/4",
+    ),
+    ("SOLUTIONS(TAN(x) = 1 AND -3 < x < 10, x)", "[-3*pi/4, pi/4, 5*pi/4, 9*pi/4]"),
     ("SOLVE(SIN(x) >= 0 AND 0 < x < 2*pi, x)", "0 < x <= pi"),
     ("SOLVE(SIN(x) > 0 AND 0 <= x <= 10, x)", "0 < x < pi OR 2*pi < x < 3*pi"),
     (
         "SOLVE(SIN(x) = 1/2 AND -3 < x <= 10 AND a = b, x)",
-        "(x = 17*pi/6 OR x = 13*pi/6 OR x = 5*pi/6 OR x = pi/6) AND a = b",
+        "(x = pi/6 OR x = 5*pi/6 OR x = 13*pi/6 OR x = 17*pi/6) AND a = b",
     ),
     ("SOLVE(SIN(x) = 0 AND x > a AND 0 < x < 4, x)", "x = pi AND a < pi"),
     # Bounds given are the ones solved in.
-    ("SOLVE(SIN(x) = 0 AND 0 < x < 10, x, 4, 20)", "x = 3*pi OR x = 2*pi"),
+    ("SOLVE(SIN(x) = 0 AND 0 < x < 10, x, 4, 20)", "x = 2*pi OR x = 3*pi"),
     # An end in a parameter, or on one side only, bounds nothing, and too many solutions
     # aren't listed.
     ("SOLVE(SIN(x) = 0 AND 0 < x < a, x)", "SIN(x) = 0 AND -x < 0 AND x - a < 0"),
@@ -3184,7 +3218,7 @@ def test_inequalities_bound_a_periodic_conjunction(text, expected):
 @pytest.mark.parametrize("context", [APPROXIMATE, MIXED], ids=lambda c: str(c.precision))
 def test_inequalities_bound_a_conjunction_in_every_precision_mode(context):
     assert simp("SOLVE(SIN(x) = 1/2 AND -3 < x <= 10, x)", context) == (
-        "x = 8.901179185 OR x = 6.806784082 OR x = 2.617993877 OR x = 0.5235987755"
+        "x = 0.5235987755 OR x = 2.617993877 OR x = 6.806784082 OR x = 8.901179185"
     )
     assert sol("SIN(x) = 1/2 AND -3 < x <= 10", context=context) == [
         "x = 0.5235987755",
@@ -3197,7 +3231,7 @@ def test_inequalities_bound_a_conjunction_in_every_precision_mode(context):
 @pytest.mark.parametrize("context", [APPROXIMATE, MIXED], ids=lambda c: str(c.precision))
 def test_bounds_list_every_solution_of_a_conjunction_in_every_precision_mode(context):
     assert simp("SOLVE(SIN(x) = 0 AND x > 1, x, 0, 10)", context) == (
-        "x = 9.424777960 OR x = 6.283185307 OR x = 3.141592653"
+        "x = 3.141592653 OR x = 6.283185307 OR x = 9.424777960"
     )
     assert simp("SOLUTIONS(SIN(x) = 0 AND COS(x) = 1, x, 0, 20)", context) == (
         "[0, 6.283185307, 12.56637061, 18.84955592]"
@@ -3227,7 +3261,7 @@ def test_bounds_on_several_variables_leave_the_call_as_written(text):
 @pytest.mark.parametrize("context", [APPROXIMATE, MIXED], ids=lambda c: str(c.precision))
 def test_bounds_list_the_members_of_a_family_in_every_precision_mode(context):
     assert simp("SOLVE(SIN(x) = 0, x, 0, 10)", context) == (
-        "x = 9.424777960 OR x = 6.283185307 OR x = 3.141592653 OR x = 0"
+        "x = 0 OR x = 3.141592653 OR x = 6.283185307 OR x = 9.424777960"
     )
     assert simp("SOLVE(SIN(x)/x = 0, x, -4, 4)", context) == (
         "x = -3.141592653 OR x = 3.141592653"

@@ -9219,7 +9219,9 @@ def listed_in_order(rows: Sequence[tuple[sp.Basic, ...]]) -> list[tuple[sp.Basic
     """The solutions of `SOLUTIONS` (one value per variable in each row) in the order
     Derive lists them: programs take the k-th solution, so the order is part of the
     answer. The rows are ordered lexicographically by their values, each variable's
-    values in `_value_order`. `SOLVE` writes its disjunction in the reverse order."""
+    values in `_value_order`. `SOLVE` writes its disjunction in the reverse order. In an
+    interval both list the solutions along the real line instead (see
+    `solution_forms._ascending`)."""
     rows = list(dict.fromkeys(rows))
     if len(rows) < 2:
         return rows

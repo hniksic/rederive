@@ -1525,7 +1525,9 @@ EXPLORING_MATH = [
     ("App. A", "S CHARPOLY([[1,2],[3,4]],x)", "x^2 - 5*x - 2"),
     ("App. A", "S GRAD(x^2*y*z)", "[2*x*y*z, x^2*z, x^2*y]"),
     ("App. A", "S DIV([x^2,y^2,z^2])", "2*x + 2*y + 2*z"),
-    ("App. A", "S SOLVE(x^3=x,x,0,2)", "x = 1 OR x = 0"),
+    # The book's Derive lists 1 before 0; in an interval this program lists the
+    # solutions along the real line.
+    ("App. A", "S SOLVE(x^3=x,x,0,2)", "x = 0 OR x = 1"),
 ]
 
 
