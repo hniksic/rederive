@@ -171,6 +171,7 @@ class Solid:
     spinning: bool = False
     wired: bool = False
     boxed: bool = True
+    axes: bool = True
     named: bool = True
     legend: bool = True
     surfaces: tuple[str, ...] = ()
@@ -442,6 +443,15 @@ SOLID: tuple[Control, ...] = (
         web=("b",),
         menu=False,
     ),
+    # O rather than A, which is View all in a 2D window and in the 3D window's inspector.
+    Control(
+        name="axes",
+        kind=Kind.TOGGLE,
+        label="Axes",
+        keys=("O",),
+        web=("o",),
+        menu=False,
+    ),
     Control(
         name="names",
         kind=Kind.TOGGLE,
@@ -602,6 +612,7 @@ def _solid(one: Control, state: Solid, page: bool) -> Entry | None:
         "camera.spin": state.spinning,
         "mesh": state.wired,
         "box": state.boxed,
+        "axes": state.axes,
         "names": state.named,
         "legend": state.legend,
     }.get(one.name, False)

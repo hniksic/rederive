@@ -491,7 +491,13 @@ def _flat(pointed=jsnull, **fields):
 
 def _deep(pointed=jsnull, **fields):
     """The same for a 3D pane."""
-    state = {"spinning": False, "boxed": True, "names": True, "legend": True}
+    state = {
+        "spinning": False,
+        "boxed": True,
+        "axes": True,
+        "names": True,
+        "legend": True,
+    }
     return types.SimpleNamespace(pointed=pointed, **{**state, **fields})
 
 
@@ -809,6 +815,17 @@ async def test_the_axes_of_a_solid_are_named_by_the_first_surfaces_expression(
     # variables.
     session.add(_landing("u^2 + v^2", kind=PlotKind.SURFACE, variables=("u", "v")))
     assert solids.panes[1].axes == ("u", "v", "z")
+
+
+async def test_a_solids_box_and_axes_are_toggled_apart_by_their_keys(session, solids):
+    # The page has a key and a method for each, as the desktop does.
+    session.add(_plotted("SIN(x y)"))
+    pane = solids.panes[1]
+    keyed = {one["name"]: one["keys"] for one in pane.commands}
+    assert (keyed["box"], keyed["axes"]) == (["b"], ["o"])
+    for name in ("box", "axes"):
+        pane.say["command"](name, None)
+    assert pane.done[-2:] == ["box", "axes"]
 
 
 async def test_a_solids_picture_leaves_the_pane_and_says_what_happened(

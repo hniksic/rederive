@@ -254,6 +254,9 @@ class Solid {
     this.upright = null;
     this.listed = true;
     this.boxed = true;
+    // Whether the axis rays are drawn, which the box's own toggle leaves alone.
+    // Not `axes`, which is what the three axes are called, below.
+    this.lined = true;
     // Whether the numbers along the box edges and the names of the axes are
     // drawn, which is the one furnishing with nothing else to say its state.
     // Spelled apart from `named` below, which is what Python calls to say what
@@ -792,7 +795,7 @@ class Solid {
     rays.array.set(message.rays);
     rays.needsUpdate = true;
     this.rays.geometry.computeBoundingSphere();
-    this.rays.visible = this.boxed;
+    this.rays.visible = this.lined;
     this._anchor();
   }
 
@@ -1126,9 +1129,18 @@ class Solid {
     this.boxed = !this.boxed;
     if (this.frame !== undefined) {
       this.frame.visible = this.boxed && this.standing !== null;
-      this.rays.visible = this.frame.visible;
     }
     this._anchor();
+    this._paint();
+  }
+
+  // The axis rays, on or off, apart from the box: like the box they wait for
+  // the numbers of an answer.
+  lining() {
+    this.lined = !this.lined;
+    if (this.rays !== undefined) {
+      this.rays.visible = this.lined && this.standing !== null;
+    }
     this._paint();
   }
 
@@ -1348,6 +1360,7 @@ class Solid {
     return {
       spinning: this.spinning !== null,
       boxed: this.boxed,
+      axes: this.lined,
       names: this.lettered,
       legend: this.listed,
       pointed,

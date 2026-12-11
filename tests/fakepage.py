@@ -237,6 +237,9 @@ class FakeSolid:
     def box(self):
         self.done.append("box")
 
+    def lining(self):
+        self.done.append("axes")
+
     def naming(self):
         self.done.append("names")
 

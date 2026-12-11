@@ -3546,6 +3546,33 @@ def test_the_mesh_box_and_the_m_key_flip_every_surface(deep):
     assert one.item.visible() and one.wires.visible()
 
 
+def test_the_box_and_the_axes_are_hidden_apart(deep):
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    def press(key):
+        deep.keyPressEvent(
+            QtGui.QKeyEvent(
+                QtCore.QEvent.Type.KeyPress, key, QtCore.Qt.KeyboardModifier.NoModifier
+            )
+        )
+
+    # B takes the box and its tick marks away and leaves the axes, so they can be shown
+    # alone; O takes the axes alone.
+    deep.add(_surface("x*y"))
+    keys = QtCore.Qt.Key
+    press(keys.Key_B)
+    assert not deep.box.visible() and not deep.marks.visible()
+    assert deep.rays.visible()
+    assert not deep.snapshot().boxed and deep.snapshot().axes
+    press(keys.Key_O)
+    assert not deep.rays.visible() and not deep.snapshot().axes
+    press(keys.Key_B)
+    assert deep.box.visible() and deep.marks.visible()
+    assert not deep.rays.visible()
+    press(keys.Key_O)
+    assert deep.rays.visible() and deep.snapshot().axes
+
+
 def test_the_wire_draws_at_the_curves_weight(deep):
     from rederive.plot.qt.window2d import CURVE_WIDTH
 

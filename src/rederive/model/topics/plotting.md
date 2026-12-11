@@ -121,6 +121,7 @@ The mouse and keys move only the camera.
 | R | spin slowly; R again stops |
 | M | draw the surfaces as wire mesh alone, or shaded with the mesh on them |
 | B | show or hide the box around the surfaces |
+| O | show or hide the axis lines |
 | X | show or hide the numbers and names along the box edges |
 | L | show or hide the legend |
 | Del | remove every surface |

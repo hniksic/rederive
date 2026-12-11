@@ -307,9 +307,10 @@ class Window3D(QtWidgets.QMainWindow):
         #: What the box last said about clipping or cutting surfaces, taken back when
         #: it no longer holds.
         self._framed = ""
-        #: Visibility of the box and ticks, the tick labels and axis names, and the
-        #: legend.
+        #: Visibility of the box and ticks, the axis rays, the tick labels and axis
+        #: names, and the legend.
         self._boxed = True
+        self._axial = True
         self._named = True
         self._legend = True
         self._papered = False
@@ -558,6 +559,7 @@ class Window3D(QtWidgets.QMainWindow):
             "close": self.close,
             "mesh": lambda: self.mesh_action.trigger(),
             "box": self._toggle_box,
+            "axes": self._toggle_axes,
             "names": self._toggle_names,
             "legend": self._toggle_legend,
             "surface.wire": self._wire_pointed,
@@ -602,6 +604,7 @@ class Window3D(QtWidgets.QMainWindow):
             spinning=self._spin.isActive(),
             wired=self.wired,
             boxed=self._boxed,
+            axes=self._axial,
             named=self._named,
             legend=self._legend,
             surfaces=tuple(surface.named for surface in self.plots),
@@ -1334,13 +1337,18 @@ class Window3D(QtWidgets.QMainWindow):
             self.remove(self._pointed)
             self._pointed = None
 
-    # -- box, labels and legend toggles --------------------------------------
+    # -- box, axes, labels and legend toggles --------------------------------
 
     def _toggle_box(self) -> None:
-        """Toggle the box, its axis rays and its tick marks."""
+        """Toggle the box and its tick marks."""
         self._boxed = not self._boxed
-        for item in (self.box, self.rays, self.marks):
+        for item in (self.box, self.marks):
             item.setVisible(self._boxed)
+
+    def _toggle_axes(self) -> None:
+        """Toggle the axis rays."""
+        self._axial = not self._axial
+        self.rays.setVisible(self._axial)
 
     def _toggle_names(self) -> None:
         """Toggle the tick labels and axis names."""
@@ -1435,10 +1443,10 @@ class Window3D(QtWidgets.QMainWindow):
         """Handle the window's keys.
 
         Keys shown in the menu are dispatched through the menu's own table, so they
-        can't fire twice. Keys of controls without menu entries (the box, label and
-        legend toggles, and `mesh`) use a second table, matched on the key alone. The
-        arrows, which orbit the camera, and Esc, which closes the window, are handled
-        directly.
+        can't fire twice. Keys of controls without menu entries (the box, axes, label
+        and legend toggles, and `mesh`) use a second table, matched on the key alone.
+        The arrows, which orbit the camera, and Esc, which closes the window, are
+        handled directly.
 
         During a demonstration step, other keys are forwarded to the program, since
         the desktop may have given this window focus: Space and Enter advance the
