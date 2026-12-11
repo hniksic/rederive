@@ -11,6 +11,7 @@ from collections.abc import Iterable
 import unicodedata
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import lru_cache
 
 from rederive import library
 from rederive.syntax import names
@@ -501,16 +502,32 @@ class ParseState:
         index: dict[str, NameInfo] = {}
         folded: dict[str, NameInfo] = {}
         for name in self.functions:
-            info = NameInfo(name, is_function=True)
-            index[normalize(name)] = info
-            folded.setdefault(fold(name), info)
+            exact, loose, info = _declared_function(name)
+            index[exact] = info
+            folded.setdefault(loose, info)
         for name in self.variables:
-            info = NameInfo(name)
-            index[normalize(name)] = info
-            folded.setdefault(fold(name), info)
+            exact, loose, info = _declared_variable(name)
+            index[exact] = info
+            folded.setdefault(loose, info)
         self._index = index
         self._folded = folded
         self._index_stamp = stamp
+
+
+@lru_cache(maxsize=4096)
+def _declared_function(name: str) -> tuple[str, str, NameInfo]:
+    """The exact and the folded lookup key of a declared function, and what they find.
+
+    Remembered per name, as for a variable below: the index is rebuilt whenever the
+    tables change, which reading a definition does for each of its parameters, and the
+    names in them are nearly all the ones that were there before."""
+    return normalize(name), fold(name), NameInfo(name, is_function=True)
+
+
+@lru_cache(maxsize=4096)
+def _declared_variable(name: str) -> tuple[str, str, NameInfo]:
+    """The exact and the folded lookup key of a declared variable, and what they find."""
+    return normalize(name), fold(name), NameInfo(name)
 
 
 def _is_word_operator(info: NameInfo) -> bool:

@@ -535,13 +535,16 @@ def _factor_key(factor: sp.Basic, order: Sequence[str]) -> tuple:
     """The sort key of one factor of a product: its kind, its variable, then a tiebreaker.
 
     Exponents of plain variables are ignored (`x^3*y^5*z^2`), while powers of sums sort
-    by `_shape_key`. Constants keep sympy's order.
+    by `_shape_key`. Constants keep sympy's order, but a held value with a variable in
+    it, or a power of one, comes after them, as a variable does: `'(2 + 3)*'(x + x)` in
+    that order.
     """
     if factor.is_Number:
         return (_A_NUMBER, str(factor))
     kind, base, exponent, head = _kernel_parts(factor)
     if kind == _A_CONSTANT_KERNEL:
-        return (_A_CONSTANT,)
+        held = factor.as_base_exp()[0]
+        return (_A_CONSTANT, isinstance(held, HeldBase) and type(held).variable)
     place, within = _factor_variable_key(base, order)
     if _is_exponential(factor):
         # Derive 6.10 writes an exponential before the other factors but variables:
@@ -830,11 +833,12 @@ class HeldBase(AppliedUndef):
     products of it without looking inside: it has no free symbols and is no number.
     Equal trees are one class (see `to_sympy.held`), so two equal held values are the
     same term. Its tree in an answer is the held tree; `precedence` is how tightly
-    that binds, on sympy's scale.
+    that binds, on sympy's scale, and `variable` whether the tree has a variable in it.
     """
 
     node: Node
     precedence: int
+    variable: bool
 
 
 def has_held(expression: object) -> bool:

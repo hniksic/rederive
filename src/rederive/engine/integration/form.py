@@ -10,6 +10,7 @@ from collections.abc import Callable
 
 import sympy as sp
 
+from rederive.engine.enclosure import proved_sign
 from rederive.engine.integration.proof import differentiates_back, holds, proved_zero
 from rederive.engine.printer import is_written
 from rederive.engine.rational import over_a_parametric_quadratic
@@ -404,17 +405,30 @@ def _shorter_by_the_manual_rules(
     return manual if holds(manual, integrand, variable) else value
 
 
+# SymPy slowness in 1.14, gone in 1.15.0rc3: `manualintegrate(1/(x*(a**2 - x**2)**3), x)`
+# takes 7 seconds, and 0.2 seconds in 1.15.0rc3. Check with 1.15 whether the manual rules
+# are worth skipping at all.
 def _plainly_rational(value: sp.Basic, integrand: sp.Basic, variable: sp.Basic) -> bool:
-    """Whether the integrand is rational over a parametric quadratic with no linear term,
-    and the answer's logarithms are all of plain polynomials.
+    """Whether the integrand is rational and the answer is one the manual rules have
+    nothing shorter for: its logarithms are all of plain polynomials, and either the
+    rest of it is a rational function of the variable and the integrand has no factor
+    in the parameters alone, or the integrand is over a parametric quadratic with no
+    linear term.
 
-    The manual rules only improve on logarithms of roots the rational integrator
-    couldn't tell were complex (`x^2 + a`). For a real quadratic like `x^2 + a^2` they
-    find nothing shorter and can spend ten seconds doing it.
+    The manual rules improve on logarithms of roots the rational integrator couldn't
+    tell were complex (`x^2 + a`), and they join the logarithms of an answer that is
+    nothing else into one: `INT(1/(x*(a^2 - x^2)), x)` is `-LN(1 - a^2/x^2)/(2*a^2)`.
+    Beside a rational part they only take the integrand apart into partial fractions,
+    and for a real quadratic like `x^2 + a^2` they find nothing shorter; either can
+    take them ten seconds. Two answers are still offered to them: one with an arc
+    tangent as well, since theirs for `INT(1/((x^2 + 1)^2*(x + a)), x)` is a quarter
+    shorter, and that of an integrand with a factor in the parameters alone, which
+    they leave in front of the answer.
     """
-    if not over_a_parametric_quadratic(integrand, variable, binomials=True):
+    if integrand.is_rational_function(variable) is not True:
         return False
-    for call in value.atoms(sp.log):
+    logarithms = value.atoms(sp.log)
+    for call in logarithms:
         argument = call.args[0]
         if argument.has(sp.I) or argument.is_polynomial(variable) is not True:
             return False
@@ -424,7 +438,14 @@ def _plainly_rational(value: sp.Basic, integrand: sp.Basic, variable: sp.Basic) 
                 for power in coefficient.atoms(sp.Pow)
             ):
                 return False
-    return True
+    beside = value.xreplace(dict.fromkeys(logarithms, sp.S.Zero))
+    if (
+        beside.has(variable)
+        and beside.is_rational_function(variable) is True
+        and not _split(integrand, variable)[0].free_symbols
+    ):
+        return True
+    return over_a_parametric_quadratic(integrand, variable, binomials=True)
 
 
 def continuous(value: sp.Basic, variable: sp.Basic | None) -> sp.Basic:
@@ -795,16 +816,62 @@ def _never_positive(argument: sp.Basic, variable: sp.Basic) -> bool:
 def _without_flat_logarithms(terms: list[sp.Basic], variable: sp.Basic) -> list:
     """The terms without their logarithms, if those sum to a constant, as `LN(x^2)/2 -
     LN(x)` does in sympy's `INT(SIN(x)/x^2, x)`.
+
+    They do if the derivative of their sum simplifies to zero. A derivative proved
+    nonzero at some point doesn't, and isn't simplified.
     """
     logarithms = [term for term in terms if _is_logarithm_term(term, variable)]
     if len(logarithms) < 2:
         return terms
-    derivative = attempt(
-        sp.Add(*logarithms), lambda s: sp.simplify(sp.diff(s, variable))
-    )
-    if derivative != 0:
+    derivative = attempt(sp.Add(*logarithms), lambda s: sp.diff(s, variable))
+    if derivative is None or _nonzero_somewhere(derivative):
+        return terms
+    if attempt(derivative, sp.simplify) != 0:
         return terms
     return [term for term in terms if not _is_logarithm_term(term, variable)]
+
+
+# SymPy slowness, still in 1.15.0rc3: `simplify` takes 9 seconds to leave the derivative
+# of the five logarithms of `INT(1/(x^9 + 1), x)`, whose arguments have coefficients like
+# `cos(pi/9)`, nonzero.
+def _nonzero_somewhere(expression: sp.Basic) -> bool:
+    """Whether `expression` is proved nonzero for some values of its symbols, by its
+    value at one rational point.
+
+    Each symbol is given a rational number that its assumptions allow, which makes the
+    value an exact number, and `proved_sign` encloses that number between bounds that
+    leave zero out. A value it doesn't bound (a complex one, or one at a pole) proves
+    nothing, and neither does a symbol that none of the numbers tried suits: False means
+    undecided, not zero.
+    """
+    point = {}
+    symbols = sorted(expression.free_symbols, key=sp.default_sort_key)
+    for place, symbol in enumerate(symbols):
+        fraction = sp.Rational(2 * place + 3, 2 * place + 7)
+        whole = sp.Integer(place + 2)
+        suited = [
+            number
+            for number in (fraction, -fraction, whole, -whole)
+            if _suits(number, symbol)
+        ]
+        if not suited:
+            return False
+        point[symbol] = suited[0]
+    value = attempt(expression, lambda e: e.subs(point))
+    if value is None or value.is_number is not True:
+        return False
+    try:
+        return proved_sign(value) is not None
+    except Exception:
+        return False
+
+
+def _suits(number: sp.Rational, symbol: sp.Symbol) -> bool:
+    """Whether the number is a value the symbol's assumptions allow."""
+    return all(
+        getattr(number, f"is_{fact}", None) is truth
+        for fact, truth in symbol.assumptions0.items()
+    )
 
 
 def _is_logarithm_term(term: sp.Basic, variable: sp.Basic) -> bool:

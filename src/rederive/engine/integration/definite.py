@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextvars import ContextVar
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import sympy as sp
 from sympy.core.relational import Relational
@@ -28,6 +28,7 @@ from rederive.engine.integration.proof import (
 )
 from rederive.engine import budget
 from rederive.engine.budget import within
+from rederive.engine.fresh import forgotten
 from rederive.engine.reach import expands_within_reach
 from rederive.engine.rewriting import attempt
 from rederive.engine.signs import folded_signs
@@ -57,6 +58,38 @@ __all__ = [
     "with_moving_poles",
     "within_each_case",
 ]
+
+
+# SymPy issue, still in 1.15.0rc3: `expand` distributes an integral between finite limits
+# over the terms of its integrand, so `Integral(1/sin(x) - 1/x, (x, 0, 1)).expand()` is
+# two integrals that both diverge at 0. `factor`, `cancel` and `combsimp` expand what
+# they are given, and so does `Integral.doit` where it found no antiderivative.
+def _expanded_whole(self: sp.Integral, **hints: Any) -> sp.Basic:
+    """Sympy's expansion of an integral, with an integral between limits kept whole: one
+    integral of the expanded integrand, not one integral per term.
+
+    The integral of a sum is the sum of the integrals only where each of them exists.
+    `INT((#e^(-t) - 1)*t^(z - 1), t, 0, w)` converges for `z > -1`, its integrand being
+    near `-t^z` at 0, while the integrals of `#e^(-t)*t^(z - 1)` and of `t^(z - 1)`
+    both diverge there unless `z > 0`. Sympy keeps an integral whole only where a limit
+    is infinite. Whether every term's integral exists is for integration to find out
+    (see `indefinite._by_linearity`), so here none is assumed to.
+
+    An antiderivative is distributed as sympy does it, since the antiderivative of a
+    sum is the sum of the antiderivatives wherever the integrand is defined.
+    """
+    if all(len(limit) == 1 for limit in self.limits):
+        return _sympy_expand_basic(self, **hints)
+    integrand = self.function.expand(**hints)
+    if isinstance(integrand, sp.MatrixBase):
+        return integrand.applyfunc(lambda entry: self.func(entry, *self.limits))
+    return self if integrand == self.function else self.func(integrand, *self.limits)
+
+
+# Sympy expands an integral wherever one is among the operands of what it multiplies
+# out, cancels or factors, so only the integral's own expansion sees every such place.
+_sympy_expand_basic = sp.Integral._eval_expand_basic
+sp.Integral._eval_expand_basic = _expanded_whole
 
 
 # SymPy issue, still in 1.15.0rc3: `integrate(log(x)/(x + 1), (x, 0, 1))` is
@@ -2305,17 +2338,22 @@ def _thresholds(
     bare: bool = True,
 ) -> list[sp.Basic]:
     """The quantities an integral's answer may depend on, each the parameter plus a
-    number, most likely first. The parameter itself is the last, unless not `bare`."""
-    candidates = [power.exp for power in value.atoms(sp.Pow) if _zero_power(power)]
-    candidates += [gamma.args[0] for gamma in value.atoms(sp.uppergamma)]
+    number, most likely first. The parameter itself is the last, unless not `bare`.
+
+    Those of one kind come in sympy's canonical order, not in the order a set happens
+    to hold them in: the first threshold may be the only one split on."""
+    candidates = [
+        power.exp for power in sp.ordered(value.atoms(sp.Pow)) if _zero_power(power)
+    ]
+    candidates += [gamma.args[0] for gamma in sp.ordered(value.atoms(sp.uppergamma))]
     candidates += [
         relation.lhs - relation.rhs
-        for relation in value.atoms(Relational)
+        for relation in sp.ordered(value.atoms(Relational))
         if relation.free_symbols == {parameter}
     ]
     candidates += [
         power.exp + 1
-        for power in head.function.atoms(sp.Pow)
+        for power in sp.ordered(head.function.atoms(sp.Pow))
         if power.base == variable and power.exp.has(parameter)
     ]
     if bare:
@@ -2348,7 +2386,11 @@ def _on_each_side(
     on `x`.
     """
     shift = threshold - parameter
-    size = sp.Dummy("p", positive=True)
+    size = _SIZES.get((head, parameter, threshold))
+    if size is None:
+        if len(_SIZES) >= _SIZES_KEPT:
+            _SIZES.clear()
+        size = _SIZES[head, parameter, threshold] = sp.Dummy("p", positive=True)
     answers = []
     for point in (size - shift, -size - shift, -shift):
         answer = attempt(head, lambda h: indefinite.integral(h.subs(parameter, point)))
@@ -2377,6 +2419,19 @@ def _on_each_side(
     return _split_at(
         parameter, -shift, above.subs(size, threshold), below.subs(size, -threshold), at
     )
+
+
+#: The positive dummy that stands for the distance of a parameter from a threshold in
+#: `_on_each_side`, for each integral, parameter and threshold split on during this
+#: command. An integral is split on one threshold both whole and, after a side had no
+#: clean answer, with that side left standing; written with one dummy, the sides the
+#: first split answered are remembered for the second (see `indefinite.integral`).
+_SIZES: dict[tuple[sp.Basic, sp.Basic, sp.Basic], sp.Dummy] = {}
+forgotten(_SIZES.clear)
+
+#: The most dummies `_SIZES` keeps: a command of a program may split thousands of
+#: integrals. A split asked again past them is computed again.
+_SIZES_KEPT = 1000
 
 
 def _split_at(

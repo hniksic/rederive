@@ -33,7 +33,8 @@ from sexpr import to_sexpr
 from simplifying import COMPLEX_X, POSITIVE_X, declared, declaring, parse, simp
 from test_approximate import APPROXIMATED
 from test_calculus import CALCULUS, INFINITE_SUMS
-from test_functions import INDICATOR_AND_NORMAL, SPECIAL
+from test_functions import INDICATOR_AND_NORMAL, INDICATOR_AND_NORMAL_NOT_HELD, SPECIAL
+from test_idempotence import SETTLED
 from test_logic import CONDITIONALS, LOGIC, TRUTH_TABLES
 from test_matrices import (
     DECOMPOSITION,
@@ -779,6 +780,88 @@ def test_the_rewrites_hold_a_power_past_reach_as_a_symbol():
         start = time.perf_counter()
         assert simp(text) == expected
         assert time.perf_counter() - start < 5
+
+
+def _rule_tables():
+    directed = pipeline._DIRECTED.values()
+    return [
+        pipeline._IDENTITIES,
+        *(rules for directions in directed for rules in directions.values()),
+    ]
+
+
+def test_no_rewrite_changes_a_lone_variable_or_a_rational_number():
+    """Every rule of the kernel layer rewrites a call, a power, a sum or a product, or a
+    constant such as `#i`: each returns a lone variable or a rational number as it is,
+    under any setting. `_rewritten` relies on this to return one without the rules."""
+    lone = [
+        sp.Symbol("x", real=True),
+        sp.Symbol("z"),
+        sp.Symbol("n", integer=True, positive=True),
+        sp.Dummy("answer"),
+        sp.Integer(0),
+        sp.Integer(-7),
+        sp.Rational(22, 7),
+    ]
+    contexts = [
+        Context(),
+        Context(precision=Precision.APPROXIMATE),
+        Context(branch=Branch.ANY),
+    ]
+    logarithmic = [
+        rule
+        for rules in pipeline._DIRECTED["logarithm"].values()
+        for rule in rules
+    ]
+    for value in lone:
+        assert pipeline._complex_constants(value) is value
+        assert pipeline._symmetries(value) is value
+        assert pipeline._by_definition(value) is value
+        assert pipeline._powers_of_logarithms(value, Context().order) is value
+        for rule in logarithmic:
+            assert pipeline._numbers_held(rule.rewrite)(value) is value
+        for context in contexts:
+            for table in _rule_tables():
+                assert pipeline._applied(value, table, context) is value
+
+
+def test_a_lone_variable_or_a_rational_number_goes_through_no_rewrite(monkeypatch):
+    def applied(expression, rules, context):
+        raise AssertionError(f"a rule was applied to {expression}")
+
+    monkeypatch.setattr(pipeline, "_applied", applied)
+    for value in (sp.Symbol("x", real=True), sp.Dummy("answer"), sp.Rational(-3, 2)):
+        for context in (Context(), Context(logarithm=Direction.EXPAND)):
+            assert pipeline._rewritten(value, context) is value
+    with pytest.raises(AssertionError, match="a rule was applied"):
+        pipeline._rewritten(sp.I, Context())
+
+
+def test_roots_are_looked_for_before_a_walk_that_rewrites_only_them(monkeypatch):
+    """`_denested` rewrites roots, and `_flattened` constants with a root of a number
+    that is no rational: an expression without them is returned without the walk over
+    its every part."""
+    x = sp.Symbol("x", real=True)
+    walked = []
+    replace = sp.Basic.replace
+
+    def recorded(self, *args, **kwargs):
+        walked.append(self)
+        return replace(self, *args, **kwargs)
+
+    monkeypatch.setattr(sp.Basic, "replace", recorded)
+    rootless = sp.sin(x) / (x + 1) + sp.exp(2 * x)
+    assert pipeline._denested(rootless) is rootless
+    flat = sp.sqrt(2) * x + sp.cbrt(x) + sp.sqrt(3) / 2 + sp.sqrt(6)
+    assert pipeline._flattened(flat) is flat
+    assert walked == []
+    # A root of a sum of surds is still walked, and found in the field of its surds.
+    nested = (sp.sqrt(sp.sqrt(3) + 1) + sp.sqrt(3 * sp.sqrt(3) + 3)) / sp.sqrt(
+        24 * sp.sqrt(3) + 40
+    )
+    assert pipeline._flattened(x + nested) == x + sp.Rational(1, 2)
+    assert pipeline._denested(sp.sqrt(5 + sp.sqrt(24)) + x) == sp.sqrt(2) + sp.sqrt(3) + x
+    assert walked
 
 
 def test_a_power_common_to_both_sides_cancels_at_once():
@@ -2915,17 +2998,26 @@ def test_every_builtin_survives_being_simplified(name):
 #: many cheaper cases.
 SLOW_TO_STAND = {"INT(SIN(m*x)*SIN(2*x), x, 0, pi)"}
 
-#: Every input this module and its siblings simplify, with its context, except those
-#: above.
+#: Every case this module and its siblings state, except those above: the input, the
+#: expected answer, the context, and the functions declared when its test reads it.
 EVERY_CASE = [
-    *((text, None) for text, _ in ARITHMETIC + RATIONAL + RADICALS + COMBINATORIAL),
-    *((text, context) for text, _, context in DOMAINS if text not in SLOW_TO_STAND),
-    *((text, context) for text, _, context in TRIGONOMETRY),
-    *((text, context) for text, _, context in LOGARITHMS),
-    *((text, context) for text, _, context in POWERS_OF_LOGARITHMS),
     *(
-        (text, None)
-        for text, _ in CALCULUS
+        (text, expected, None, ())
+        for text, expected in ARITHMETIC + RATIONAL + RADICALS + COMBINATORIAL
+    ),
+    *(
+        (text, expected, context, tuple(context.functions) if context else ())
+        for text, expected, context in (
+            *(case for case in DOMAINS if case[0] not in SLOW_TO_STAND),
+            *TRIGONOMETRY,
+            *LOGARITHMS,
+            *POWERS_OF_LOGARITHMS,
+            *CONDITIONALS,
+        )
+    ),
+    *(
+        (text, expected, None, ())
+        for text, expected in CALCULUS
         + INFINITE_SUMS
         + SPECIAL
         + VECTORS
@@ -2943,10 +3035,9 @@ EVERY_CASE = [
         + TRUTH_TABLES
         + INERT
         + APPROXIMATED
+        + DEMO
     ),
-    *((text, context) for text, _, context in CONDITIONALS),
-    *((text, None) for text in OPAQUE),
-    *((text, None) for text, _ in DEMO),
+    *((text, text, None, OPAQUE_FUNCTIONS) for text in OPAQUE),
 ]
 
 
@@ -2954,24 +3045,90 @@ EVERY_CASE = [
 #: `test_a_heading_heads_its_column_only_while_it_is_a_heading`.
 HEADED = {text for text, _ in TRUTH_TABLES}
 
+#: The inputs whose answer is not the expected text, their tests being marked as
+#: failing.
+UNHELD = set(INDICATOR_AND_NORMAL_NOT_HELD)
 
-@pytest.mark.parametrize(("text", "context"), EVERY_CASE, ids=str)
-def test_a_result_is_a_fixed_point_of_printing_and_of_simplify(text, context):
+
+def _every_answer() -> list[tuple[str, Context | None, tuple[str, ...], bool]]:
+    """The distinct answers of `EVERY_CASE`: the expected text, the context, the
+    functions declared, and whether a second Simplify of it is still to be checked.
+
+    It is not where a case's own test has checked it, having the answer as its input,
+    nor where `test_idempotence.py` shows it, which simplifies the expected texts of the
+    default context that it finds (one it expects to change is not shown, and is checked
+    here); nor for a heading.
+    """
+    answers: dict[tuple[str, tuple[str, ...]], list[tuple[Context | None, list[str]]]]
+    answers = {}
+    for text, expected, context, functions in EVERY_CASE:
+        if text in UNHELD:
+            continue
+        under = answers.setdefault((expected, functions), [])
+        inputs = next((inputs for other, inputs in under if other == context), None)
+        if inputs is None:
+            under.append((context, inputs := []))
+        inputs.append(text)
+    return [
+        (
+            expected,
+            context,
+            functions,
+            not (
+                expected in inputs
+                or (context is None and (expected, functions) in SETTLED)
+                or HEADED.intersection(inputs)
+            ),
+        )
+        for (expected, functions), under in answers.items()
+        for context, inputs in under
+    ]
+
+
+EVERY_ANSWER = _every_answer()
+
+
+def _is_a_fixed_point_of_printing(node, text, context):
+    twice = from_sympy(to_sympy(node, context), context)
+    assert twice.text == text
+    assert to_sexpr(twice.node) == to_sexpr(node)
+
+
+@pytest.mark.parametrize(
+    ("answer", "context", "functions", "unsettled"),
+    EVERY_ANSWER,
+    ids=[f"{answer}-{context}" for answer, context, _, _ in EVERY_ANSWER],
+)
+def test_a_result_is_a_fixed_point_of_printing_and_of_simplify(
+    answer, context, functions, unsettled
+):
     """An answer survives print/parse unchanged, and a second Simplify doesn't change it.
 
     The first is what the worksheet relies on: results are stored as text and read
     back, so a change would make a label refer to a different expression than the
-    one shown. The second is what "fully simplified" means. Both are checked on one
-    answer since computing it is most of the cost.
+    one shown. The second is what "fully simplified" means.
+
+    The answer isn't computed here. Its text is the expected text of the cases that
+    state it, and it reads back as its tree, which `simp` checks where a case computes
+    it; so the tree read here, as the case's test reads its input, is the answer's.
+    It is simplified again only if `unsettled` (see `_every_answer`).
     """
     context = context or Context()
-    state = declaring(*OPAQUE_FUNCTIONS)
-    once = simplify(parse(text, state), context, state)
-    twice = from_sympy(to_sympy(once.node, context), context)
-    assert twice.text == once.text
-    assert to_sexpr(twice.node) == to_sexpr(once.node)
-    if text not in HEADED:
-        assert simplify(once.node, context, state).text == once.text
+    state = declaring(*functions)
+    node = parse(answer, state)
+    _is_a_fixed_point_of_printing(node, answer, context)
+    if unsettled:
+        assert simplify(node, context, state).text == answer
+
+
+@pytest.mark.parametrize("text", sorted(UNHELD), ids=str)
+def test_a_result_its_case_does_not_expect_is_a_fixed_point_too(text):
+    """The two invariants of the test above, for an answer that is not its case's
+    expected text and has to be computed."""
+    context = Context()
+    once = simplify(parse(text), context)
+    _is_a_fixed_point_of_printing(once.node, once.text, context)
+    assert simplify(once.node, context).text == once.text
 
 
 def test_a_heading_heads_its_column_only_while_it_is_a_heading():

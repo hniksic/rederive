@@ -934,12 +934,14 @@ _STATEMENT_CALLS = PROGRAM_FUNCTIONS | {"MAP", "DISPLAY", "WRITE", "LOAD"}
 
 def as_written(node: Node) -> sp.Basic:
     """`node` as an atom that prints as written (see `WrittenBase`), one class per
-    written text, so equal trees are the same atom."""
+    written text, so equal trees are the same atom.
+
+    The class is named by the text, as that of a held value is (see `held`)."""
     text = write_expression(node)
     cls = _WRITTEN.get(text)
     if cls is None:
         cls = _WRITTEN[text] = UndefinedFunction(
-            f"WRITTEN_{len(_WRITTEN)}", bases=(WrittenBase,), __dict__={"node": node}
+            f"WRITTEN_{_spelled(text)}", bases=(WrittenBase,), __dict__={"node": node}
         )
     return cls()
 
@@ -950,21 +952,56 @@ _WRITTEN: dict[str, type] = {}
 
 def held(node: Node) -> sp.Basic:
     """The held value of the tree `node` (see `HeldBase`), one class per written text,
-    so equal trees are the same atom."""
+    so equal trees are the same atom.
+
+    Sympy orders the terms of a sum and the factors of a product that are such atoms
+    by the names of their classes, and takes two such classes of one name for the same
+    function. So the name is made of what the value holds, and of nothing else: named
+    by a count of the classes made so far, two held values would be written in an
+    order that depended on what the process held before. A value with a variable in it
+    comes before one without, as a term with a variable is written before a constant,
+    `'(11*(x - 2/11)^2) + '(-13 - 11*4/121)` in that order; two of a kind are in the
+    order of their texts (see `_spelled`).
+    """
     text = write_expression(node)
     cls = _HELD.get(text)
     if cls is None:
         level = _HELD_PRECEDENCE[writer_precedence(node)]
+        variable = _has_variable(node)
         cls = _HELD[text] = UndefinedFunction(
-            f"HELD_{len(_HELD)}",
+            f"HELD_{'A' if variable else 'B'}_{_spelled(text)}",
             bases=(HeldBase,),
-            __dict__={"node": node, "precedence": level},
+            __dict__={"node": node, "precedence": level, "variable": variable},
         )
     return cls()
 
 
 #: The classes `held` made, by written text.
 _HELD: dict[str, type] = {}
+
+
+def _spelled(text: str) -> str:
+    """`text` as a part of a class name, the hexadecimal digits of its UTF-8 bytes.
+
+    Sympy's code printers write a function's name into the source they generate as it
+    is, so a name holds only letters, digits and underscores. The digits sort as the
+    text does: UTF-8 keeps the order of code points, and two digits per byte that of
+    the bytes.
+    """
+    return text.encode().hex()
+
+
+def _has_variable(node: Node) -> bool:
+    """Whether the tree `node` has a variable in it: a name that is neither a constant
+    nor the function a call applies."""
+    if node.kind is Kind.NAME:
+        return node.value not in CONSTANTS
+    operands = node.children
+    if node.kind in (Kind.CALL, Kind.APPLY, Kind.FUNCPOW) and operands:
+        if operands[0].kind is Kind.NAME:
+            operands = operands[1:]
+    return any(_has_variable(operand) for operand in operands)
+
 
 #: The sympy precedence a held value prints at, by the writer's precedence of its tree.
 _HELD_PRECEDENCE = {

@@ -23,7 +23,7 @@ from test_programs import *  # noqa: F403 - the program tests, run again uncompi
 
 from rederive.engine import evaluate, pipeline
 from rederive.engine.client import EngineError
-from rederive.engine.context import Context, Precision
+from rederive.engine.context import Context, Direction, Precision
 from rederive.engine.vectors import Vector
 from rederive.model.session import Session
 from rederive.syntax import write_expression
@@ -1654,6 +1654,115 @@ async def test_extending_a_table_of_expressions_simplifies_no_old_element(
         assert (await session.simplify("te(300)")).text == "301"
         assert len(seen) < 2 * 300
         assert max((seen.count(expression) for expression in seen), default=0) <= 2
+
+
+_X = sp.Symbol("x", real=True)
+
+
+def asked_of_simplify(monkeypatch) -> list[tuple[sp.Basic, Context]]:
+    """Collect each value a program has Simplify simplify as it stores it, with the
+    context it is simplified under (see `_Evaluator._settled` in evaluate.py). The
+    command's answer is simplified once more at the end, under the settings then in
+    force, so what a program left out as it stored a value doesn't show in the answer;
+    it shows here."""
+    asked = []
+    simplified = pipeline._argument
+
+    def recorded(value, context, *args, **kwargs):
+        asked.append((value, context))
+        return simplified(value, context, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "_argument", recorded)
+    return asked
+
+
+@pytest.mark.parametrize("compiled", [True, False])
+async def test_extending_a_table_goes_through_no_old_row(monkeypatch, compiled):
+    """A row of a table that storing it left as it was is not gone through again at the
+    next pass that extends the table, so Simplify is asked about each row as it is
+    stored, and a table of `n` rows doesn't ask it `n^2/2` times."""
+    monkeypatch.setattr(evaluate, "COMPILED", compiled)
+    asked = asked_of_simplify(monkeypatch)
+    session = Session()
+    session.author(
+        "tg(n, t, k) := PROG(t := [[SQRT(2), 1]], k := 1, LOOP(IF(k > n, "
+        "RETURN(DIM(t))), t := APPEND(t, [[k, k*SQRT(k)]]), k :+ 1))"
+    )
+    assert (await session.simplify("tg(100)")).text == "101"
+    assert len(asked) < 4 * 100
+
+
+@pytest.mark.parametrize(
+    "change", ["Trigonometry := Expand", "x :epsilon Real (0, 1)", "f(y) := y"]
+)
+@pytest.mark.parametrize("compiled", [True, False])
+async def test_a_row_of_a_table_is_gone_through_anew_under_other_settings(
+    monkeypatch, compiled, change
+):
+    """A row that storing left as it was is left so only under the settings,
+    declarations and definitions it was stored under: once a program changes any, the
+    row is simplified again as the table is next stored."""
+    monkeypatch.setattr(evaluate, "COMPILED", compiled)
+    asked = asked_of_simplify(monkeypatch)
+    row = Vector(sp.sin(2 * _X) + sp.Abs(_X), 1)
+    times = []
+    for between in ("", f"{change}, "):
+        session = Session()
+        session.author(
+            "tw(t) := PROG(t := [[SIN(2*x) + ABS(x), 1]], t := APPEND(t, [[2, 2]]), "
+            f"{between}t := APPEND(t, [[3, 3]]), DIM(t))"
+        )
+        asked.clear()
+        assert (await session.simplify("tw()")).text == "3"
+        times.append([value for value, _ in asked].count(row))
+    assert times[1] == times[0] + 1
+
+
+@pytest.mark.parametrize(
+    ("program", "anew"),
+    [
+        # A row written through another variable that holds it: the table doesn't
+        # answer for the rows it shares.
+        (
+            "r := [x + y, 1], t := [r, 5], s := t, Trigonometry := Expand, "
+            "r SUB 1 := SIN(2*x), Trigonometry := Auto, s := t",
+            2 * sp.sin(_X) * sp.cos(_X),
+        ),
+        # An element of the table itself written.
+        (
+            "r := [x + y, 1], t := [r, 5], s := t, Trigonometry := Expand, "
+            "t SUB 1 := SIN(2*x), Trigonometry := Auto, s := t",
+            2 * sp.sin(_X) * sp.cos(_X),
+        ),
+        # A table that storing it under other settings changed.
+        (
+            "t := [[SIN(2*x), 1]], s := t, Trigonometry := Expand, s := t, "
+            "Trigonometry := Auto, s := t",
+            Vector(Vector(2 * sp.sin(_X) * sp.cos(_X), 1)),
+        ),
+        # A table left as it was as a whole, then read element by element: its
+        # elements are simplified each by itself.
+        (
+            "t := [SIN(2*x) + ABS(x), 1], s := t, u := t SUB 2, s := t",
+            sp.sin(2 * _X) + sp.Abs(_X),
+        ),
+    ],
+)
+@pytest.mark.parametrize("compiled", [True, False])
+async def test_a_table_changed_since_it_was_stored_is_gone_through_anew(
+    monkeypatch, compiled, program, anew
+):
+    """What storing a table found of its elements holds for the elements it found it
+    of: once the table or a row of it is written, or made anew, storing it again has
+    Simplify asked about `anew`, under the settings then in force."""
+    monkeypatch.setattr(evaluate, "COMPILED", compiled)
+    asked = asked_of_simplify(monkeypatch)
+    session = Session()
+    session.author(f"tv(t, r, s, u) := PROG({program}, DIM(s))")
+    await session.simplify("tv()")
+    assert (anew, Direction.AUTO) in [
+        (value, context.trigonometry) for value, context in asked
+    ]
 
 
 @pytest.mark.parametrize(

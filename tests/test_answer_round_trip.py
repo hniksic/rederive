@@ -9,118 +9,29 @@ all.
 The values are the answers to a sample of the corpus, under the notations, bases and
 settings the engine writes differently, and values made directly for the heads the
 corpus doesn't reach.
+
+Most of the sample is answered and read back in `test_simplify_corpus.py`, by the test
+that computes a line's answer anyway (see `_sampled` there), which also reads back the
+answer to every other line it runs, under the default settings. What is read back here
+is the rest of the sample: the lines with no case of their text there.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pytest
 import sympy as sp
-from test_simplify_corpus import GROUPS
+from reading_back import SETTINGS, has_decimal, line_reads_back, reads_back
+from test_simplify_corpus import SAMPLE_LEFT
 
-from rederive.engine.computing import Context, from_sympy, simplify
-from rederive.engine.context import Notation
+from rederive.engine.computing import from_sympy
 from rederive.engine.to_sympy import PlusMinus, StringLiteral, Transposed, Vector
-from rederive.model.expr import Kind, Node
-from rederive.syntax import (
-    DeriveSyntaxError,
-    FunctionDeclaration,
-    ParseState,
-    VariableDeclaration,
-    is_name,
-    parse_expression,
-    reserved,
-    write_expression,
-)
-
-#: Every how many corpus lines one is taken, which keeps the run to a few seconds.
-_EVERY = 12
-
-#: The settings that change how an answer is written.
-CONTEXTS = {
-    "exact": Context(),
-    "decimal": Context(notation=Notation.DECIMAL, notation_digits=6),
-    "mixed": Context(notation=Notation.MIXED),
-    "scientific": Context(notation=Notation.SCIENTIFIC, notation_digits=4),
-    "hexadecimal": Context(input_base=16),
-}
+from rederive.syntax import ParseState
 
 
-def _sample() -> list[tuple[str, ParseState]]:
-    lines = [line for group in GROUPS.values() for line in group]
-    return lines[::_EVERY]
-
-
-SAMPLE = _sample()
-
-
-def _knowing(state: ParseState, node: Node) -> ParseState:
-    """A copy of `state` that also knows the names `node` mentions, as the session
-    whose answer it is knows them: variables, and functions where they are called."""
-    known = replace(
-        state, functions=dict(state.functions), variables=dict(state.variables)
-    )
-    _declare(known, node)
-    return known
-
-
-def _declare(state: ParseState, node: Node) -> None:
-    if node.kind is Kind.NAME:
-        name = str(node.value)
-        if is_name(name) and not reserved(name) and state.resolve(name) is None:
-            state.declare(VariableDeclaration(name))
-        return
-    children = node.children
-    if node.kind is Kind.CALL:
-        name = str(children[0].value)
-        if is_name(name) and state.resolve(name) is None:
-            arity = len(children) - 1
-            parameters = tuple(f"_{index}" for index in range(arity))
-            state.declare(FunctionDeclaration(name, parameters, has_body=False))
-        children = children[1:]
-    for child in children:
-        _declare(state, child)
-
-
-def _has_decimal(node: Node) -> bool:
-    """Whether `node` has a decimal in it. A decimal is written in base ten whatever
-    the input base, and reads back in the input base, so outside base ten it doesn't
-    read back as itself."""
-    if node.kind is Kind.NUMBER:
-        return "." in str(node.surface or node.value)
-    return any(_has_decimal(child) for child in node.children)
-
-
-def _reads_back(node: Node, text: str, state: ParseState) -> None:
-    known = _knowing(state, node)
-    assert parse_expression(text, known).node == node, text
-
-
-@pytest.mark.parametrize("setting", list(CONTEXTS))
+@pytest.mark.parametrize("setting", list(SETTINGS))
 def test_an_answer_reads_back_as_its_tree(setting):
-    context = CONTEXTS[setting]
-    for text, original in SAMPLE:
-        state = replace(
-            original,
-            functions=dict(original.functions),
-            variables=dict(original.variables),
-            input_base=context.input_base,
-        )
-        try:
-            parsed = parse_expression(text, state)
-        except DeriveSyntaxError:
-            continue
-        for declaration in parsed.declarations:
-            state.declare(declaration)
-        computing = replace(context, withdrawn=state.withdrawn)
-        answer = simplify(parsed.node, computing, state)
-        if context.input_base != 10 and _has_decimal(answer.node):
-            continue
-        _reads_back(answer.node, answer.text, state)
-        if answer.value is not None:
-            exact = write_expression(answer.value)
-            _reads_back(answer.value, exact, state)
+    for text, state in SAMPLE_LEFT:
+        line_reads_back(text, state, SETTINGS[setting])
 
 
 x, y, k = sp.symbols("x y k", real=True)
@@ -159,9 +70,9 @@ VALUES = [
 @pytest.mark.parametrize("value", VALUES, ids=str)
 @pytest.mark.parametrize("setting", ["exact", "decimal", "hexadecimal"])
 def test_a_value_reads_back_as_its_tree(value, setting, unreadable_answers):
-    context = CONTEXTS[setting]
+    context = SETTINGS[setting]
     answer = from_sympy(value, context)
-    if context.input_base != 10 and _has_decimal(answer.node):
+    if context.input_base != 10 and has_decimal(answer.node):
         return
-    _reads_back(answer.node, answer.text, ParseState(input_base=context.input_base))
+    reads_back(answer.node, answer.text, ParseState(input_base=context.input_base))
 

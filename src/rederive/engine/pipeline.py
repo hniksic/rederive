@@ -2925,7 +2925,7 @@ def _integral_by_pieces(head: sp.Integral) -> sp.Basic | None:
         return None
     span = sp.Interval(low, high)
     try:
-        pairs = folded.as_expr_set_pairs(span)
+        pairs = _cases_by_region(folded, span)
     except Exception:
         return None
     # The intervals each case applies on, leaving out the points it applies at alone.
@@ -2952,6 +2952,91 @@ def _integral_by_pieces(head: sp.Integral) -> sp.Basic | None:
         total += part
     return total if orientation else -total
 
+
+# SymPy slowness, still in 1.15.0rc3: `Piecewise.as_expr_set_pairs` turns each condition
+# into a set with `as_set`, which looks for a period of each comparison in it and then
+# runs the general inequality solver on it, about 4 ms for `x > 2`. Folding a product of
+# step functions leaves a hundred conditions, each a conjunction of such comparisons.
+def _cases_by_region(
+    cases: sp.Piecewise, span: sp.Interval
+) -> list[tuple[sp.Basic, sp.Set]]:
+    """`cases.as_expr_set_pairs(span)` for a real interval `span`: each case with the
+    part of `span` it applies on, where it applies anywhere, a case taking only what
+    the cases before it left.
+
+    The set where a condition holds is `_where_linear` of it, and sympy's `as_set` of
+    any condition that has none. Raises what sympy raises: for conditions on more than
+    one variable, and what `as_set` does for a condition it can't turn into a set.
+    """
+    found: dict[sp.Basic, sp.Set | None] = {}
+    pairs = []
+    remaining: sp.Set = span
+    variables: set[sp.Basic] = set()
+    for case, test in cases.args:
+        variables |= test.free_symbols
+        if len(variables) > 1:
+            raise NotImplementedError("conditions on more than one variable")
+        where = _where_linear(test, found)
+        if where is None:
+            where = test.as_set()
+        region = remaining.intersect(where)
+        remaining = remaining - region
+        if region != sp.S.EmptySet:
+            pairs.append((case, region))
+    return pairs
+
+
+def _where_linear(
+    test: sp.Basic, found: dict[sp.Basic, sp.Set | None]
+) -> sp.Set | None:
+    """The set of reals where `test` holds, as sympy's `as_set` gives it, for a test
+    that combines with `AND`, `OR` and `NOT` only inequalities whose sides differ by
+    `k*x + c` with rational `k` and `c`, all in one variable `x`; None for any other.
+    `found` remembers the set of each test and part of one, for the other tests of the
+    same conditional.
+
+    The set of such an inequality is the ray on one side of `-c/k`, which `as_set`
+    finds by solving it, and that of a combination is the intersection, union or
+    complement of its parts' sets, as `as_set` builds it.
+    """
+    if test in found:
+        return found[test]
+    where: sp.Set | None = None
+    if isinstance(test, (sp.And, sp.Or, sp.Not)):
+        parts = [_where_linear(part, found) for part in test.args]
+        if None not in parts:
+            if isinstance(test, sp.And):
+                where = sp.Intersection(*parts)
+            elif isinstance(test, sp.Or):
+                where = sp.Union(*parts)
+            else:
+                where = parts[0].complement(sp.S.Reals)
+    elif isinstance(test, _INEQUALITIES) and len(test.free_symbols) == 1:
+        (variable,) = test.free_symbols
+        difference = attempt(test, lambda t: sp.Poly(t.lhs - t.rhs, variable))
+        if (
+            difference is not None
+            and difference.degree() == 1
+            and all(c.is_Rational for c in difference.all_coeffs())
+        ):
+            slope, offset = difference.all_coeffs()
+            above = isinstance(test, (sp.StrictGreaterThan, sp.GreaterThan))
+            strict = isinstance(test, (sp.StrictGreaterThan, sp.StrictLessThan))
+            if above == (slope > 0):
+                where = sp.Interval(-offset / slope, sp.oo, strict, True)
+            else:
+                where = sp.Interval(-sp.oo, -offset / slope, True, strict)
+    found[test] = where
+    return where
+
+
+#: The comparisons `_where_linear` reads.
+_INEQUALITIES = (
+    sp.StrictGreaterThan,
+    sp.GreaterThan,
+    sp.StrictLessThan,
+    sp.LessThan,
+)
 
 #: The functions whose argument's sign picks a case, which `_integral_by_pieces` splits
 #: at on an infinite interval.
@@ -6302,11 +6387,25 @@ def _denested(expression: sp.Basic) -> sp.Basic:
 
     `sqrtdenest` only handles square roots. Section 3.8's other example, a cube root of
     a sum of surds, is handled by `_flat_root`.
+
+    An expression without a root is returned at once, as the walk would return it:
+    only a root is rewritten.
     """
+    if not any(map(_is_root, expression.atoms(sp.Pow))):
+        return expression
     return expression.replace(
-        lambda e: isinstance(e, sp.Pow) and e.exp.is_Rational and e.exp.q > 1,
+        _is_root,
         lambda e: sp.sqrtdenest(e) if e.exp is sp.S.Half else _flat_root(e),
         simultaneous=False,
+    )
+
+
+def _is_root(expression: sp.Basic) -> bool:
+    """Whether `expression` is a power with a fractional exponent."""
+    return (
+        isinstance(expression, sp.Pow)
+        and bool(expression.exp.is_Rational)
+        and expression.exp.q > 1
     )
 
 
@@ -6408,7 +6507,18 @@ def _flattened(expression: sp.Basic) -> sp.Basic:
 
     Only constants with nested roots are tried. Sympy already combines roots of
     rationals, so the minimal polynomial would only confirm that at a cost.
+
+    An expression without a root of a number that is no rational is returned at once.
+    `_flat_value` changes only a constant in which `_radical_field` finds such a root,
+    and the constant is a part of the expression or the product of numeric factors of
+    one, where sympy makes such a root only from one: it adds the exponents of one
+    base, and joins the roots of rationals into a root of a rational.
     """
+    if not any(
+        _is_root(power) and power.is_number and not power.base.is_Rational
+        for power in expression.atoms(sp.Pow)
+    ):
+        return expression
     return expression.replace(
         lambda part: isinstance(part, sp.Add | sp.Mul), _flat_part, simultaneous=False
     )
@@ -9214,7 +9324,15 @@ def _rewritten(expression: sp.Basic, context: Context) -> sp.Basic:
 
     Works on the vocabulary `_by_definition` produces, and runs before the normal form,
     which tidies up the sums the rules leave.
+
+    A lone variable or rational number is returned at once. It is no kernel and holds
+    none: every rule here rewrites a call, a power, a sum or a product, or a constant
+    such as `#i` or `pi`, and leaves anything else as it is. A test whose sides differ
+    by a variable, as `x = 0` does, asks for just that, and a program asks it at each
+    pass of a loop.
     """
+    if isinstance(expression, sp.Symbol) or expression.is_Rational:
+        return expression
     if expression.has(sp.MatrixExpr, Vector):
         return forced(expression, _distributed)
     # Before the definitions, which turn its hyperbolic leftovers into exponentials.

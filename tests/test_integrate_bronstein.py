@@ -16,7 +16,8 @@ so a failure may be a correct answer written differently; check it by differenti
 An id is the book's entry number (`D` for the definite table, `pNNN.k` for unnumbered
 entries on page NNN). `@n=3` marks a concrete instance of an entry with a symbolic
 exponent, used to test reduction formulas, whose general form stays unevaluated because
-the book's right-hand side contains another integral.
+the book's right-hand side contains another integral. Entries that state the same
+integral are one test, named by all of them (`p386.17+57a`).
 
 Entries that Simplify doesn't answer, answers wrongly, or takes over ten seconds on are
 omitted; `BRONSTEIN-FAILURES.md` lists them.
@@ -510,9 +511,8 @@ CASES = [
     (
         "68b@n=3",
         "INT(x^2/(a^2 - x^2)^(3 + 1), x)",
-        "(3*x^6*LN(x - a) - 3*x^6*LN(x + a) - 9*a^2*x^4*LN(x - a) + 9*a^2*x^4*LN(x + a) "
-        "+ 9*a^4*x^2*LN(x - a) - 9*a^4*x^2*LN(x + a) - 3*a^6*LN(x - a) + 3*a^6*LN(x + a) "
-        "+ 6*a*x^5 - 16*a^3*x^3 - 6*a^5*x)/(96*a^5*(x^2 - a^2)^3)",
+        "(LN(x - a) - LN(x + a))/(32*a^5) + x*(3*x^4 - 8*a^2*x^2 - 3*a^4)/(48*a^4*(x^2 "
+        "- a^2)^3)",
     ),
     ("69a", "INT(x^3/(a^2 + x^2), x)", "x^2/2 - a^2*LN(x^2 + a^2)/2"),
     ("69b", "INT(x^3/(a^2 - x^2), x)", "-a^2*LN(x^2 - a^2)/2 - x^2/2"),
@@ -594,8 +594,8 @@ CASES = [
     (
         "80b",
         "INT(1/(x^3*(a^2 - x^2)^2), x)",
-        "-(2*x^4*LN(a^2 - x^2) - 4*x^4*LN(ABS(x)) - 2*a^2*x^2*LN(a^2 - x^2) + "
-        "4*a^2*x^2*LN(ABS(x)) + 2*a^2*x^2 - a^4)/(2*a^6*x^2*(x^2 - a^2))",
+        "-(2*x^4*LN(x^2 - a^2) - 2*a^2*x^2*LN(x^2 - a^2) - 4*x^4*LN(x) + 4*a^2*x^2*LN(x)"
+        " + 2*a^2*x^2 - a^4)/(2*a^6*x^2*(x^2 - a^2))",
     ),
     (
         "81a",
@@ -606,9 +606,8 @@ CASES = [
     (
         "81b",
         "INT(1/(x^3*(a^2 - x^2)^3), x)",
-        "-(6*x^6*LN(a^2 - x^2) - 12*x^6*LN(ABS(x)) - 12*a^2*x^4*LN(a^2 - x^2) + "
-        "24*a^2*x^4*LN(ABS(x)) + 6*a^4*x^2*LN(a^2 - x^2) - 12*a^4*x^2*LN(ABS(x)) + "
-        "6*a^2*x^4 - 9*a^4*x^2 + 2*a^6)/(4*a^8*x^2*(x^2 - a^2)^2)",
+        "-3*LN(x^2 - a^2)/(2*a^8) + 3*LN(x)/a^8 - (6*x^4 - 9*a^2*x^2"
+        " + 2*a^4)/(4*a^6*x^2*(x^2 - a^2)^2)",
     ),
     (
         "82a",
@@ -2669,9 +2668,23 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [pytest.param(text, expected, id=id_) for id_, text, expected in CASES],
-)
+def _integrals() -> list:
+    """One case for each integral of `CASES`, under the ids of all the entries that
+    state it, as in `p386.17+57a`.
+
+    The book states some integrals more than once (in the basic table and again in the
+    numbered one, or once for each sign of a parameter, where the answer here is one
+    form), and the instance of a reduction formula can be another entry.
+    """
+    entries: dict[tuple[str, str], list[str]] = {}
+    for id_, text, expected in CASES:
+        entries.setdefault((text, expected), []).append(id_)
+    return [
+        pytest.param(text, expected, id="+".join(ids))
+        for (text, expected), ids in entries.items()
+    ]
+
+
+@pytest.mark.parametrize(("text", "expected"), _integrals())
 def test_bronstein_integral(text, expected):
     assert simp(text) == expected

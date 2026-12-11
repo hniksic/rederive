@@ -21,10 +21,12 @@ import re
 import mpmath
 import pytest
 import sympy as sp
+import sympy.integrals.manualintegrate as sympy_manual
 from simplifying import declared, declaring, parse, simp
 
-from rederive.engine import rational
+from rederive.engine import pipeline, rational
 from rederive.engine.computing import Context, simplify, to_sympy
+from rederive.engine.integration import definite, form, indefinite
 from rederive.engine.integration.definite import between_the_ends
 from rederive.engine.integration.indefinite import by_a_positive_substitution
 from rederive.engine.integration.proof import unbroken
@@ -1066,6 +1068,331 @@ def test_a_root_is_paired_only_with_a_lone_conjugate_by_value():
     assert rational._conjugate_by_value(sp.sqrt(2), [-sp.sqrt(2)]) is None
 
 
+def test_logarithms_are_proved_to_vary_by_their_derivative_at_a_point():
+    """The logarithms of an antiderivative are kept unless they sum to a constant. That
+    they don't is proved by a value of their derivative that an enclosure shows nonzero,
+    at numbers the symbols may take; a derivative it shows nothing of is undecided."""
+    x, a = sp.symbols("x a", real=True)
+    n = sp.Symbol("n", integer=True)
+    assert form._nonzero_somewhere(sp.diff(sp.log(x + a) - sp.log(x - a), x))
+    assert form._nonzero_somewhere(sp.cos(sp.pi / 9) / (x**2 + 1) - 1 / (x + a))
+    # A constant sum: the derivative is zero everywhere.
+    assert not form._nonzero_somewhere(sp.diff(sp.log(x**2) / 2 - sp.log(x), x))
+    # Zero at every integer, though not at the fractions between them.
+    assert form._nonzero_somewhere(sp.sin(sp.pi * a / 2) * sp.cos(sp.pi * a / 2))
+    assert not form._nonzero_somewhere(sp.sin(sp.pi * n / 2) * sp.cos(sp.pi * n / 2))
+    # A pole at the point tried, and a value that isn't real.
+    assert not form._nonzero_somewhere(sp.diff(sp.log(7 * x - 3) + sp.log(x), x))
+    assert not form._nonzero_somewhere(1 / (x + sp.I))
+
+
+def test_plain_logarithms_beside_a_rational_part_are_not_searched_for_a_shorter_form(
+    monkeypatch,
+):
+    """Sympy's manual rules take seconds over a rational integrand whose answer has
+    plain logarithms beside a rational part, and only take it apart into partial
+    fractions, so such an answer isn't offered to them. An answer that is logarithms
+    alone is: they join them into one."""
+    offered = []
+    rules = form._by_the_manual_rules
+
+    def recorded(head, *rest):
+        offered.append(head)
+        return rules(head, *rest)
+
+    monkeypatch.setattr(form, "_by_the_manual_rules", recorded)
+    indefinite._integral.forget()
+    assert simp("INT(1/(x*(a^2 - x^2)^2), x)") == (
+        "-LN(x^2 - a^2)/(2*a^4) + LN(x)/a^4 - 1/(2*a^2*(x^2 - a^2))"
+    )
+    assert not offered
+    assert simp("INT(1/(x*(a^2 - x^2)), x)") == "-LN(1 - a^2/x^2)/(2*a^2)"
+    assert len(offered) == 1
+
+
+def test_an_answer_the_manual_rules_can_shorten_is_offered_to_them():
+    """An answer is kept from the manual rules only where its logarithms are of plain
+    polynomials and the rest of it is rational. They shorten one with an arc tangent,
+    as that of `INT(1/((x^2 + 1)^2*(x + a)), x)`, one whose logarithms the rational
+    integrator wrote over a quotient of parameters, and one of an integrand with a
+    factor in the parameters, which they leave in front."""
+    x, a, b = sp.symbols("x a b", real=True)
+    log, atan = sp.log, sp.atan
+    plain = log(x) / a**4 - log(x**2 - a**2) / (2 * a**4)
+    assert form._plainly_rational(
+        plain - 1 / (2 * a**2 * (x**2 - a**2)), 1 / (x * (a**2 - x**2) ** 2), x
+    )
+    assert not form._plainly_rational(
+        log(x) / a**2 - log(x**2 - a**2) / (2 * a**2), 1 / (x * (a**2 - x**2)), x
+    )
+    assert not form._plainly_rational(
+        a * (a**2 + 3) * atan(x) / (2 * (a**2 + 1) ** 2)
+        + (2 * log(x + a) - log(x**2 + 1)) / (2 * (a**2 + 1) ** 2)
+        + (a * x + 1) / (2 * (a**2 + 1) * (x**2 + 1)),
+        1 / ((x**2 + 1) ** 2 * (x + a)),
+        x,
+    )
+    assert not form._plainly_rational(
+        1 / (a * b * x + b**2) + (log(x) - log(x + b / a)) / b**2,
+        1 / (x * (a * x + b) ** 2),
+        x,
+    )
+    assert not form._plainly_rational(
+        (2 * a + 2) * (log(x + 1) - log(x)) - (a + 1) * (2 * x + 1) / (x * (x + 1)),
+        (a + 1) / (x**2 * (x + 1) ** 2),
+        x,
+    )
+
+
+def test_the_manual_rules_search_an_integrand_once_in_a_command(monkeypatch):
+    """Sympy runs its manual rules on what its other methods leave each time it is asked
+    for an integral, and it is asked by the bounded methods and again by the full ones.
+    The rules' answer is remembered, so they search an integrand once."""
+    searched = []
+    rules = indefinite._sympy_manualintegrate
+
+    def recorded(integrand, variable):
+        searched.append((integrand, variable))
+        return rules(integrand, variable)
+
+    monkeypatch.setattr(indefinite, "_sympy_manualintegrate", recorded)
+    indefinite._integral.forget()
+    assert simp("INT(x^n*#e^x, x)") == "INT(x^n*#e^x, x)"
+    assert searched
+    assert len(searched) == len(set(searched))
+
+
+def test_the_manual_rules_start_each_search_afresh():
+    """Sympy's manual rules give up on an integrand they meet while integrating it, and
+    on one taken apart by parts too often, by records they empty only as a search ends.
+    A search that raised or was interrupted leaves them, and the next would give up on
+    what they hold; each search starts with them empty."""
+    x = sp.Symbol("x", real=True)
+    integrand = sp.exp(x) * sp.sin(x)
+    being_integrated, _ = indefinite._SEARCHING
+    being_integrated[integrand.xreplace({x: sympy_manual._cache_dummy})] = None
+    assert indefinite._sympy_manualintegrate(integrand, x) == sp.Integral(integrand, x)
+    indefinite._MANUAL.clear()
+    assert sympy_manual.manualintegrate(integrand, x) == (
+        sp.exp(x) * sp.sin(x) / 2 - sp.exp(x) * sp.cos(x) / 2
+    )
+    assert not any(indefinite._SEARCHING)
+
+
+def test_the_manual_rules_search_an_integrand_once_whichever_dummy_it_is_over(
+    monkeypatch,
+):
+    """Sympy integrates a definite integral over a dummy it makes anew at each call, so
+    the bounded methods and the Meijer G route search one integrand over two. The first
+    dummy of its assumptions stands in for the later ones, and the answer is written
+    back over the dummy asked for."""
+    searched = []
+    rules = indefinite._sympy_manualintegrate
+
+    def recorded(integrand, variable):
+        searched.append((integrand, variable))
+        return rules(integrand, variable)
+
+    monkeypatch.setattr(indefinite, "_sympy_manualintegrate", recorded)
+    assert simp("0") == "0"  # A command starts, with nothing remembered.
+    first, second = sp.Dummy(positive=True), sp.Dummy(positive=True)
+    answer = indefinite._by_the_manual_rules_once(first * sp.exp(first), first)
+    again = indefinite._by_the_manual_rules_once(second * sp.exp(second), second)
+    assert searched == [(first * sp.exp(first), first)]
+    assert answer == first * sp.exp(first) - sp.exp(first)
+    assert again == second * sp.exp(second) - sp.exp(second)
+    # A dummy of other assumptions, or of a name, is searched over on its own.
+    plain, named = sp.Dummy(), sp.Dummy("x", positive=True)
+    for variable in (plain, named):
+        integrand = variable * sp.exp(variable)
+        found = indefinite._by_the_manual_rules_once(integrand, variable)
+        assert found == integrand - sp.exp(variable)
+    assert [variable for _, variable in searched] == [first, plain, named]
+    # So is one whose integrand holds the stand-in as a parameter.
+    assert indefinite._by_the_manual_rules_once(first * second, second) == (
+        first * second**2 / 2
+    )
+    assert searched[-1] == (first * second, second)
+    # Another command has no stand-in yet.
+    assert simp("0") == "0"
+    indefinite._by_the_manual_rules_once(second * sp.exp(second), second)
+    assert searched[-1] == (second * sp.exp(second), second)
+
+
+def test_a_command_searches_no_integrand_again_over_another_dummy(monkeypatch):
+    """`INT(#e^(-x)/x, x, 1, a)` is asked whether the manual rules reach it for each
+    integral it is split into, over a dummy made for the question: they search once."""
+    searched = []
+    rules = indefinite._sympy_manualintegrate
+
+    def recorded(integrand, variable):
+        if isinstance(variable, sp.Dummy):
+            kind = (variable.name, tuple(sorted(variable.assumptions0.items())))
+            searched.append((integrand.xreplace({variable: sp.Symbol("v")}), kind))
+        return rules(integrand, variable)
+
+    monkeypatch.setattr(indefinite, "_sympy_manualintegrate", recorded)
+    indefinite._integral.forget()
+    indefinite.within_reach.forget()
+    assert simp("INT(#e^(-x)/x, x, 1, a)") == (
+        "IF(a < 0, ?, IF(a = 0, -inf, INT(#e^(-x)/x, x, 1, a)))"
+    )
+    assert searched
+    assert len(searched) == len(set(searched))
+
+
+def test_a_split_asked_again_at_one_threshold_writes_its_sides_as_before(monkeypatch):
+    """An integral split at a threshold of a parameter, and then again with the sides
+    that have no answer left standing, asks for the same integrals both times: the
+    distance from the threshold is one dummy, so the second split is answered from
+    memory."""
+    x, n = sp.Symbol("x", real=True), sp.Symbol("n", real=True)
+    head = sp.Integral(x**n, (x, 0, 1))
+    asked = []
+    integral = indefinite.integral
+
+    def recorded(side):
+        asked.append(side)
+        return integral(side)
+
+    monkeypatch.setattr(indefinite, "integral", recorded)
+    whole = definite._on_each_side(head, n, n + 1)
+    first = list(asked)
+    assert len(first) == 3
+    assert definite._on_each_side(head, n, n + 1, True) == whole
+    assert asked[3:] == first
+    # Another threshold, and another command, has a dummy of its own. (The third side
+    # is at the threshold, and has none.)
+    definite._on_each_side(head, n, n)
+    assert not set(asked[6:]) & set(first)
+    assert simp("0") == "0"
+    definite._on_each_side(head, n, n + 1)
+    assert not set(asked[-3:-1]) & set(first)
+
+
+def test_an_integral_left_standing_over_a_positive_variable_is_not_asked_its_parity(
+    monkeypatch,
+):
+    """Where sympy finds nothing for an even integrand over a positive variable, the
+    integral it returns is no answer, and whether it is odd (a simplification that can
+    take as long as the search) is not asked."""
+    x = sp.Symbol("x", real=True)
+    integrand = sp.sqrt(x**2 + 1) * sp.cos(x) ** 2
+
+    def odd(expression, variable):
+        raise AssertionError(f"asked the parity of {expression}")
+
+    monkeypatch.setattr(indefinite, "_odd", odd)
+    monkeypatch.setattr(sp.Integral, "doit", lambda self, **hints: self)
+    assert by_a_positive_substitution(integrand, x) is None
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (
+            "INT(1/((x - a)*(x - b)*(x - c)), x)",
+            "LN(x - c)/((a - c)*(b - c)) - LN(x - b)/((a - b)*(b - c)) "
+            "+ LN(x - a)/((a - b)*(a - c))",
+        ),
+        (
+            "INT(1/(x*(a*x + b)*(c*x + d)), x)",
+            "LN(x)/(b*d) - a*LN(a*x + b)/(b*(a*d - b*c)) "
+            "+ c*LN(c*x + d)/(d*(a*d - b*c))",
+        ),
+        (
+            "INT(1/(x^2*(x - 1)*(x - a)), x)",
+            "(a + 1)*LN(x)/a^2 - 1/(a*x) + LN(x - a)/(a^2*(a - 1)) - LN(x - 1)/(a - 1)",
+        ),
+        (
+            "INT(1/(x*(x^2 + a^2)*(x + b)), x)",
+            "LN(x)/(a^2*b) - ATAN(x/ABS(a))/((a^2 + b^2)*ABS(a)) "
+            "- b*LN(x^2 + a^2)/(2*a^2*(a^2 + b^2)) - LN(x + b)/(b*(a^2 + b^2))",
+        ),
+        # A quadratic of real roots has a logarithm for each, as it has by itself.
+        (
+            "INT(1/((x - a)*(x^2 - 2)), x)",
+            "LN(x - a)/(a^2 - 2) - (2*LN(x^2 - 2) + SQRT(2)*a*LN(x - SQRT(2)) "
+            "- SQRT(2)*a*LN(x + SQRT(2)))/(4*(a^2 - 2))",
+        ),
+    ],
+)
+def test_a_denominator_of_several_parametric_factors_is_integrated_factor_by_factor(
+    text, expected
+):
+    """Factors with parameters, other than two linear ones, are integrated as partial
+    fractions over the factors, each a logarithm, or a logarithm and an arctangent, as
+    the tables write them. Sympy's logarithmic part finds the residues as the roots of
+    one polynomial in the parameters, which takes it minutes for the first of these."""
+    assert simp(text) == expected
+
+
+def test_a_quadratic_of_real_roots_beside_a_parametric_factor_is_written_by_them():
+    """A quadratic factor whose roots are proved real has a logarithm for each beside
+    a factor with a parameter, as its integral has by itself, whether its discriminant
+    is a rational, another number, or positive by a declared domain. A parameter under
+    a root in the denominator is no factor to count."""
+    assert simp("INT(1/((x - a)*(x^2 - pi)), x)") == (
+        "LN(x - a)/(a^2 - pi) - (LN(x^2 - pi) + a*LN(x - SQRT(pi))/SQRT(pi) "
+        "- a*LN(x + SQRT(pi))/SQRT(pi))/(2*(a^2 - pi))"
+    )
+    positive = declared("a :epsilon Real (0, inf)")
+    assert simp("INT(1/(x^2 - a), x)", positive) == (
+        "(LN(x - SQRT(a)) - LN(x + SQRT(a)))/(2*SQRT(a))"
+    )
+    assert simp("INT(1/((x - b)*(x^2 - a)), x)", positive) == (
+        "LN(x^2 - a)/(2*(a - b^2)) - LN(x - b)/(a - b^2) "
+        "+ b*(LN(x - SQRT(a)) - LN(x + SQRT(a)))/(2*SQRT(a)*(a - b^2))"
+    )
+    # `SQRT(a)` beside `x^2 - a` is no second factor: the quadratic is the whole
+    # denominator, and is integrated as it is by itself, without `SQRT(-a)`.
+    assert simp("INT(1/((x - SQRT(a))*(x^2 - a)), x)") == (
+        "(LN(x + SQRT(a)) - LN(x - SQRT(a)))/(4*a) - 1/(2*SQRT(a)*(x - SQRT(a)))"
+    )
+
+
+def test_partial_fractions_over_parametric_factors_need_no_resultant(monkeypatch):
+    """The factor-by-factor integral differentiates back to the integrand exactly, and
+    is found without `ratint_logpart`. That is asked only for a quadratic of real
+    numeric roots, by itself, and for the whole of a denominator of two linear factors,
+    of factors without parameters, or with a factor beyond a quadratic."""
+    x, a, b, c = sp.symbols("x a b c", real=True)
+    asked = []
+    logpart = rational.ratint_logpart
+
+    def refused(numerator, denominator, *rest):
+        raise AssertionError(f"asked the logarithmic part over {denominator}")
+
+    def recorded(numerator, denominator, *rest):
+        asked.append(denominator.as_expr())
+        return logpart(numerator, denominator, *rest)
+
+    def proved(integrand):
+        found = rational._antiderivative(integrand, x)
+        assert not found.has(sp.RootSum)
+        assert sp.radsimp(sp.cancel(sp.diff(found, x) - integrand)) == 0
+
+    monkeypatch.setattr(rational, "ratint_logpart", refused)
+    proved((x**2 + 1) / ((b + c * x) * (a**2 - x**2)))
+    proved(1 / ((b + c * x) * (a**2 + x**2)))
+    proved(1 / ((x - a) * (x - b) * (x - c)))
+    proved(1 / ((x - a) * (x - b) * (x**2 + 1)))
+    proved(1 / (x**2 * (x - 1) ** 2 * (x - a)))
+    monkeypatch.setattr(rational, "ratint_logpart", recorded)
+    wholes = [(x - a) * (x - b), (x - 1) * (x - 2) * (x - 3)]
+    for whole in wholes:
+        proved(1 / whole)
+    # A quadratic proved to have real roots, by itself: by its numbers, by an
+    # enclosure of them, or by what is known of its parameters.
+    positive = sp.Symbol("p", positive=True)
+    for quadratic in (x**2 - 2, x**2 - sp.pi, x**2 - positive):
+        proved(1 / ((x - a) * quadratic))
+        wholes.append(quadratic)
+    assert [sp.expand(over) for over in asked] == [sp.expand(over) for over in wholes]
+    one, beyond = sp.Poly(1, x), sp.Poly((x - a) * (x**3 + 2), x)
+    assert rational._over_each_factor(one, beyond, x) is None
+
+
 def test_an_antiderivative_pairs_roots_whose_radicals_are_written_apart():
     """The roots of `16777216*t^8 + 1` each come back in a different radical form, so
     no root's conjugate is written as the conjugate of its expression. Pairs are found
@@ -1605,7 +1932,7 @@ def test_a_convergence_condition_is_settled_by_the_declared_interval(
         ("INT(LN(1 + x)/(x^2 + 1), x, 1, 2)", "INT(LN(x + 1)/(x^2 + 1), x, 1, 2)"),
         ("INT(LN(x)*LN(1 - x), x, 0, 1)", "INT(LN(x)*LN(1 - x), x, 0, 1)"),
         # The terms of a sum needn't converge where the sum does.
-        ("INT((x^t - x^s)/LN(x), x, 0, 1)", "-INT((x^s - x^t)/LN(x), x, 0, 1)"),
+        ("INT((x^t - x^s)/LN(x), x, 0, 1)", "INT((x^t - x^s)/LN(x), x, 0, 1)"),
         # Integrals the methods can do are still found.
         ("INT(LN(1 + x)/x, x, 0, 1)", "pi^2/12"),
         ("INT(LN(x)/(x^2 + 1), x, 0, inf)", "0"),
@@ -1616,6 +1943,119 @@ def test_a_definite_integral_with_no_antiderivative_in_reach_stands(text, expect
     its manual rules search for minutes without finding one. Each must come back
     unevaluated within a few seconds."""
     assert simp(text) == expected
+
+
+def test_expanding_keeps_an_integral_between_limits_whole():
+    """Sympy's `expand` makes one integral of each term of an integrand between finite
+    limits, though each may diverge where the integral of their sum converges, and
+    `factor`, `cancel` and `combsimp` expand what they are given. An integrand is still
+    multiplied out, and an antiderivative taken term by term."""
+    x, a = sp.Symbol("x", real=True), sp.Symbol("a", real=True)
+    whole = sp.Integral(1 / sp.sin(x) - 1 / x, (x, 0, 1))
+    assert sp.expand(whole) == whole
+    assert sp.expand(whole, force=True) == whole
+    for spread in (
+        sp.expand((a + 1) * whole),
+        sp.factor(a * whole + whole),
+        sp.cancel(whole / a),
+        sp.combsimp(whole / sp.gamma(a)),
+    ):
+        assert spread.atoms(sp.Integral) == {whole}
+    product = sp.Integral(x * (sp.sin(x) + 1), (x, 0, 1))
+    assert sp.expand(product) == sp.Integral(x * sp.sin(x) + x, (x, 0, 1))
+    antiderivative = sp.Integral(1 / sp.sin(x) - 1 / x, x)
+    assert sp.expand(antiderivative) == sp.Integral(1 / sp.sin(x), x) + sp.Integral(
+        -1 / x, x
+    )
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # Sympy takes the factor out of the integral it didn't evaluate and factors
+        # the product, which expands it.
+        ("INT(a*(SIN(x)^x - 1)/x, x, 0, 1)", "INT((SIN(x)^x - 1)/x, x, 0, 1)*a"),
+        ("DIF(INT(a*(SIN(x)^x - 1)/x, x, 0, 1), a)", "INT((SIN(x)^x - 1)/x, x, 0, 1)"),
+        # The factorials are combined by `combsimp`, which factors.
+        (
+            "n!*INT((SIN(x)^x - 1)/x, x, 0, 1)/(n - 1)!",
+            "INT((SIN(x)^x - 1)/x, x, 0, 1)*n",
+        ),
+        # Sympy integrates the cosine, and takes each other term between the limits.
+        (
+            "INT((#e^(#e^x) - #e^(#e^(2*x)))/x + COS(x), x, 0, 1)",
+            "SIN(1) + INT(#e^#e^x/x - #e^#e^(2*x)/x, x, 0, 1)",
+        ),
+    ],
+)
+def test_a_convergent_integral_is_not_split_into_divergent_ones(text, expected):
+    """Each integrand is finite at 0, where two of its terms cancel each other's
+    poles, so the integral converges, while the integral of either term alone is
+    infinite: split, the integral would be undefined, and its derivative 0."""
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (
+            "INT((#e^(#e^x) - #e^(#e^(2*x)))/x, x, 0, 1)",
+            "INT((#e^#e^x - #e^#e^(2*x))/x, x, 0, 1)",
+        ),
+        (
+            "INT((#e^(#e^(-x)) - #e^(#e^(-2*x)))/x, x, 0, inf)",
+            "INT((#e^#e^(-x) - #e^#e^(-2*x))/x, x, 0, inf)",
+        ),
+        (
+            "INT(x^(s - 1) + (F(x) - F(0))/x, x, 0, 1)",
+            "INT((F(x) - F(0))/x + x^(s - 1), x, 0, 1)",
+        ),
+        (
+            "INT(x^(s - 1) + x + (F(x) - F(0))/x, x, 0, 1)",
+            "INT((F(x) - F(0))/x + x^(s - 1), x, 0, 1) + 1/2",
+        ),
+    ],
+)
+def test_an_integral_sympy_leaves_stands_as_written(text, expected):
+    """Sympy gives an integral it doesn't evaluate as minus the integral of the negated
+    integrand, multiplied out, or as one integral per term; the integral stands as
+    written, less the pieces with a finite value."""
+    assert simp(text, state=declaring("F")) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # No piece is evaluated, so the integral stands as written.
+        ("INT((F(x) - F(0))/x, x, 0, 1)", "INT((F(x) - F(0))/x, x, 0, 1)"),
+        ("INT(a*(F(x) - F(0))/x, x, 0, 1)", "INT((F(x) - F(0))/x, x, 0, 1)*a"),
+        # The pieces left unevaluated may each diverge, so they stay one integral.
+        ("INT((x^2 + F(x) - F(0))/x, x, 0, 1)", "INT((F(x) - F(0))/x, x, 0, 1) + 1/2"),
+        (
+            "INT((x*SIN(x) + F(x) - F(0))/SIN(x), x, 0, 1)",
+            "INT((F(x) - F(0))/SIN(x), x, 0, 1) + 1/2",
+        ),
+        # So do the infinite ones: the two here are of opposite signs.
+        ("INT((x^2 + SIN(x)^x - 1)/x, x, 0, 1)", "INT((SIN(x)^x - 1)/x, x, 0, 1) + 1/2"),
+        # The integral of what is left splits in turn, where a piece of it is finite.
+        (
+            "INT((x + F(x) - F(0))/x^2, x, 1, 2)",
+            "LN(2) - F(0)/2 + INT(F(x)/x^2, x, 1, 2)",
+        ),
+        # A sum is split as a quotient with a sum above the bar is.
+        ("INT(x + x^x, x, 0, 1)", "INT(x^x, x, 0, 1) + 1/2"),
+        ("INT(a*F(x) + b*x^3, x, 0, 1)", "INT(F(x), x, 0, 1)*a + b/4"),
+        # One infinite piece beside finite ones is the whole integral's verdict.
+        ("INT(x + F(x) + 1/x, x, 0, 1)", "INT(F(x) + 1/x, x, 0, 1) + 1/2"),
+        ("INT((x^3 + x - 1)/x^2, x, 0, 1)", "-inf"),
+    ],
+)
+def test_only_finite_pieces_are_taken_out_of_a_definite_integral(text, expected):
+    """With `F` differentiable, `(F(x) - F(0))/x` is finite at 0 and its integral
+    converges, while the integrals of `F(x)/x` and of `F(0)/x` diverge there unless
+    `F(0)` is 0. The pieces taken out are finite, so the integral of the rest converges
+    where the whole one does."""
+    assert simp(text, state=declaring("F")) == expected
 
 
 @pytest.mark.parametrize(
@@ -1869,13 +2309,27 @@ _PIECES = (
 )
 
 
+def _agrees_with_the_integral(integrand, antiderivative, low, high):
+    """Whether the difference of `antiderivative` between `low` and `high` equals the
+    definite integral of `integrand`, which is computed piece by piece between the
+    jumps."""
+    at = {end: re.sub(r"\bx\b", f"({end})", antiderivative) for end in (low, high)}
+    integral = f"INT({integrand}, x, {low}, {high})"
+    return simp(f"{at[high]} - ({at[low]}) - {integral}") == "0"
+
+
 @pytest.mark.parametrize("integrand", [_PIECES, f"{_PIECES}*COS(x)"])
 def test_a_function_in_pieces_is_integrated_with_its_own_arguments(integrand):
     """Each step's coefficient is integrated over `x` itself, so no `ABS(x - 5)` ends up
-    inside a sine or a cosine."""
+    inside a sine or a cosine, and the antiderivative agrees with the integral across
+    each of the jumps, at 0, 2 and 5 (see
+    `test_a_step_antiderivative_agrees_with_the_integral_far_from_the_origin`). The
+    antiderivative takes seconds, so all of it is asked of the one computed here."""
     answer = simp(f"INT({integrand}, x)")
     assert "INT" not in answer
     assert not re.search(r"(SIN|COS)\([^()]*ABS", answer)
+    for low, high in (("-1", "1"), ("1", "3"), ("3", "6")):
+        assert _agrees_with_the_integral(integrand, answer, low, high), (low, high)
 
 
 POLYNOMIAL_KINKS = [
@@ -1921,12 +2375,6 @@ def test_an_absolute_value_of_a_polynomial_is_integrated_across_its_zeros(
         ("SIGN(SIN(x))", "-41/3", "-1/7"),
         ("x*ABS(SIN(x))", "-13", "17"),
         ("COS(x)*ABS(x - 1)*SIGN(x + 1)", "-2", "3"),
-        (_PIECES, "-1", "1"),
-        (_PIECES, "1", "3"),
-        (_PIECES, "3", "6"),
-        (f"{_PIECES}*COS(x)", "-1", "1"),
-        (f"{_PIECES}*COS(x)", "1", "3"),
-        (f"{_PIECES}*COS(x)", "3", "6"),
         ("ABS(x^2 + 5*x + 6)", "-4", "1"),
         ("ABS(x^2 - 2)", "-3", "5/2"),
         ("ABS(x^4 - 5*x^2 + 4)", "-3", "3"),
@@ -1942,9 +2390,54 @@ def test_a_step_antiderivative_agrees_with_the_integral_far_from_the_origin(
     """The antiderivative's difference equals the definite integral, which is computed
     piece by piece between the jumps."""
     antiderivative = simp(f"INT({integrand}, x)")
-    at = {end: re.sub(r"\bx\b", f"({end})", antiderivative) for end in (low, high)}
-    integral = f"INT({integrand}, x, {low}, {high})"
-    assert simp(f"{at[high]} - ({at[low]}) - {integral}") == "0"
+    assert _agrees_with_the_integral(integrand, antiderivative, low, high)
+
+
+_X = sp.Symbol("x", real=True)
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [
+        sp.Piecewise((1, _X < 1), (2, (_X > 0) & (_X < 4)), (3, True)),
+        sp.Piecewise((1, (_X < -1) | (_X >= 2)), (2, ~(_X <= 0)), (3, True)),
+        sp.Piecewise((_X, 2 * _X + 1 > 3 - _X / 2), (4, 0 >= -_X), (0, True)),
+        sp.Piecewise((1, (_X > 0) & (_X > 2) & (_X < 2)), (2, _X > 5), (0, True)),
+        # Conditions left to sympy: not linear, not rational, or not an inequality.
+        sp.Piecewise((1, _X**2 < 2), (2, _X <= 5), (3, True)),
+        sp.Piecewise((1, _X < sp.pi), (2, sp.sqrt(2) * _X < 5), (3, True)),
+        sp.Piecewise((1, sp.Eq(_X, 1)), (2, sp.Ne(_X, 3) & (_X < 4)), (0, True)),
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize(
+    "span",
+    [sp.Interval(0, 3), sp.Interval(-2, sp.Rational(9, 2)), sp.Interval(-sp.oo, sp.oo)],
+    ids=str,
+)
+def test_the_cases_of_a_conditional_are_set_out_as_sympy_sets_them_out(cases, span):
+    """An integral of a function defined by cases is taken over the part of the interval
+    each case applies on. The parts are those sympy's `as_expr_set_pairs` gives, which
+    turns a comparison of the variable with a number into a ray by solving it; here
+    the ray is written down."""
+    assert pipeline._cases_by_region(cases, span) == cases.as_expr_set_pairs(span)
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [
+        sp.Piecewise((1, sp.sin(_X) > 0), (0, True)),
+        # Conditions on more than one variable.
+        sp.Piecewise((1, _X < 1), (2, sp.Symbol("y", real=True) < 2), (3, True)),
+    ],
+    ids=str,
+)
+def test_conditions_sympy_sets_out_no_cases_for_have_none(cases):
+    span = sp.Interval(0, 3)
+    with pytest.raises(NotImplementedError):
+        cases.as_expr_set_pairs(span)
+    with pytest.raises(NotImplementedError):
+        pipeline._cases_by_region(cases, span)
 
 
 @pytest.mark.parametrize(

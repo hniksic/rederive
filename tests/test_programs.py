@@ -2582,6 +2582,24 @@ async def test_completing_the_square_step_by_step():
         assert (await session.simplify("step")).text == expected
 
 
+async def test_held_values_are_written_in_an_order_of_their_own():
+    """Held values in a sum, a product or a set are in the order of what they hold,
+    whatever the process held before: one with a variable where a term or a factor
+    with a variable goes, two of a kind in the order of their texts. Sympy orders
+    them by the names of their classes, so names that counted the held values made so
+    far would put the tenth and the eleventh in the opposite order to the first and the
+    second."""
+    cases = (
+        ("'(d + c) + '(b + a)", "b + a + d + c"),
+        ("'(-13 - 11*4/121) + '(11*(x - 2/11)^2)", "11*(x - 2/11)^2 - 13 - 11*4/121"),
+        ("'(x + x)*'(2 + 3)", "(2 + 3)*(x + x)"),
+        ("'(x + x)^2*'(#e + pi)*'(a + a)", "(#e + pi)*(a + a)*(x + x)^2"),
+        ("{'(d + c), '(b + a)}", "{b + a, d + c}"),
+    )
+    earlier = [(f"'(p + {count})", f"p + {count}") for count in range(12)]
+    await run(*cases, *earlier, *cases, ("'(n + m) + '(l + k)", "l + k + n + m"))
+
+
 async def test_random_equations_through_a_given_point():
     await run(
         "> InputMode := Word",

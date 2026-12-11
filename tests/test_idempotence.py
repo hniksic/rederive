@@ -1,10 +1,11 @@
 """Check that Simplify's answers are fixed points of Simplify, across the whole suite.
 
-`test_simplify.py` checks this for its `EVERY_CASE` inputs. This module checks that the
-expected text of every default-context `simp(text) == expected` in the suite simplifies
-to itself, whether in a parametrized list or an inline assert, across
-`test_simplify.py`, `test_calculus.py`, `test_matrices.py`, `test_logic.py`,
-`test_approximate.py`, `test_functions.py`, `test_integrate.py` and `test_manual.py`.
+`test_simplify.py` checks this for the cases of `EVERY_CASE` that this module doesn't
+reach, those stated with a context. This module checks that the expected text of every
+default-context `simp(text) == expected` in the suite simplifies to itself, whether in a
+parametrized list or an inline assert, across `test_simplify.py`, `test_calculus.py`,
+`test_matrices.py`, `test_logic.py`, `test_approximate.py`, `test_functions.py`,
+`test_integrate.py` and `test_manual.py`.
 Expected values are written by hand, and a form the engine wouldn't keep is one it could
 never have produced.
 
@@ -13,6 +14,11 @@ enough. Answers are simplified a second time only for cases their files mark as 
 (`NEVER_TO_HOLD` and `NOT_YET_HELD` in `test_manual.py`, and the strict xfails in
 `test_functions.py`), since their answers differ from the expected text. Doing it for
 every case would just simplify every input twice.
+
+An expected text is simplified once, however many cases expect it, and not at all
+where a case's own test has done it: a passing case whose input is its expected text
+(an integral that stands, say, which can take many seconds to stand) shows there that
+the text simplifies to itself.
 
 The pairs are parsed from the files' source rather than imported, so new cases are
 covered without being listed twice. The failing-case lists are imported, so a case
@@ -93,17 +99,60 @@ def _functions_read_with(
     return None
 
 
-def _pairs_in(path: Path) -> list[Pair]:
-    """The default-context cases stated in one test file.
+def _parameters(decorator: ast.Call) -> list[str]:
+    """The parameter names a `parametrize` decorator gives, where it spells them out."""
+    names = decorator.args[0] if decorator.args else None
+    if _is_text(names):
+        return [name.strip() for name in names.value.split(",")]
+    if isinstance(names, ast.Tuple | ast.List) and all(map(_is_text, names.elts)):
+        return [name.value for name in names.elts]
+    return []
+
+
+def _asserts(function: ast.FunctionDef, text: str, expected: str) -> bool:
+    """Whether a test asserts, in a statement of its own that every run reaches, that
+    `simp` of its parameter `text` is its parameter `expected`."""
+    for statement in function.body:
+        if not (isinstance(statement, ast.Assert) and _compares(statement.test)):
+            continue
+        operands = (*statement.test.left.args, *statement.test.comparators)
+        if [getattr(operand, "id", None) for operand in operands] == [text, expected]:
+            return True
+    return False
+
+
+def _compares(test: ast.expr) -> bool:
+    """Whether `test` is `simp(...) == ...`, `simp` being given the text alone or with
+    a state."""
+    return (
+        isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Call)
+        and getattr(test.left.func, "id", None) == "simp"
+        and len(test.left.args) == 1
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.Eq)
+    )
+
+
+def _pairs_in(path: Path) -> tuple[list[Pair], set[Pair]]:
+    """The default-context cases stated in one test file, and those of them that their
+    own test is seen to assert.
 
     A list counts if a parametrized test consumes it and calls `simp` with just the
     text; an inline assert counts if it compares `simp` of a literal with a literal.
     Inline asserts may pass a state built by `declaring` in the same test. List cases
     get pytest's id (test name plus the `ids=str` of both texts); inline asserts get
     just the test name.
+
+    A case is seen to be asserted where a statement of the test itself, which every
+    run of it reaches, asserts that `simp` of the text is the expected text: an inline
+    assert that is such a statement, and a list case whose test asserts so of its two
+    parameters. Anywhere else (an assert under a condition, an answer held in a
+    variable first) the case counts as stated only.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     consumed: dict[str, str] = {}
+    asserting: set[str] = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef):
             continue
@@ -112,16 +161,21 @@ def _pairs_in(path: Path) -> list[Pair]:
             continue
         for decorator in node.decorator_list:
             if isinstance(decorator, ast.Call):
-                consumed.update(
-                    (argument.id, node.name)
+                lists = [
+                    argument.id
                     for argument in decorator.args
                     if isinstance(argument, ast.Name)
-                )
+                ]
+                consumed.update((name, node.name) for name in lists)
+                parameters = _parameters(decorator)
+                if len(parameters) == 2 and _asserts(node, *parameters):
+                    asserting.update(lists)
     pairs = []
+    asserted = set()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.List)):
             continue
-        names = (getattr(target, "id", None) for target in node.targets)
+        names = [getattr(target, "id", None) for target in node.targets]
         tests = [consumed[name] for name in names if name in consumed]
         if not tests:
             continue
@@ -133,6 +187,8 @@ def _pairs_in(path: Path) -> list[Pair]:
             ):
                 text, expected = (part.value for part in element.elts)
                 pairs.append((text, expected, (), f"{tests[0]}[{text}-{expected}]"))
+                if asserting.issuperset(names):
+                    asserted.add(pairs[-1])
     for function in ast.walk(tree):
         if not isinstance(function, ast.FunctionDef):
             continue
@@ -153,13 +209,19 @@ def _pairs_in(path: Path) -> list[Pair]:
             if functions is not None:
                 expected = node.test.comparators[0].value
                 pairs.append((left.args[0].value, expected, functions, function.name))
-    return pairs
+                if any(node is statement for statement in function.body):
+                    asserted.add(pairs[-1])
+    return pairs, asserted
+
+
+#: The cases each file states, and those of them its tests are seen to assert.
+_STATED = {name: _pairs_in(_HERE / name) for name in _SOURCES}
 
 
 def _every_pair() -> list[Pair]:
     seen: dict[tuple[str, str, tuple[str, ...]], Pair] = {}
-    for name in _SOURCES:
-        for pair in _pairs_in(_HERE / name):
+    for pairs, _ in _STATED.values():
+        for pair in pairs:
             seen.setdefault(pair[:3], pair)
     return list(seen.values())
 
@@ -180,6 +242,36 @@ def _unheld(pair: Pair) -> bool:
 
 #: Cases whose own tests say the answer is not the expected text.
 UNHELD_PAIRS = [pair for pair in EVERY_PAIR if _unheld(pair)]
+
+#: An expected text and the functions declared when it is read.
+Answer = tuple[str, tuple[str, ...]]
+
+#: The files whose `simp` simplifies under the default context, as `simp` does here.
+#: `test_manual.py` simplifies at the manual's digits.
+_DEFAULT_SOURCES = tuple(name for name in _SOURCES if name != "test_manual.py")
+
+#: The expected texts a passing case has as its input: its own test simplifies the text
+#: under the default context, with the same functions declared, and finds it unchanged.
+#: Only a case its test is seen to assert counts (see `_pairs_in`).
+STANDING: set[Answer] = {
+    (expected, functions)
+    for name in _DEFAULT_SOURCES
+    for text, expected, functions, test_id in _STATED[name][1]
+    if text == expected and not _unheld((text, expected, functions, test_id))
+}
+
+
+def _every_answer() -> dict[Answer, list[str]]:
+    """The expected texts to simplify here, each with the inputs of the cases that
+    expect it."""
+    inputs: dict[Answer, list[str]] = {}
+    for text, expected, functions, _ in EVERY_PAIR:
+        if (expected, functions) not in STANDING:
+            inputs.setdefault((expected, functions), []).append(text)
+    return inputs
+
+
+EVERY_ANSWER = _every_answer()
 
 _TRUTH_TABLE = "TRUTH_TABLE(p, q, p AND q, p OR q, p XOR q, p IMP q)"
 
@@ -244,6 +336,22 @@ CONFLICTING_SPELLINGS = {
 }
 
 
+def _reason(answer: Answer, inputs: list[str]) -> str | None:
+    """Why the expected text `answer`, expected of `inputs`, doesn't simplify to
+    itself, or None if it does."""
+    settling = [SETTLES_LATER[text] for text in inputs if text in SETTLES_LATER]
+    spellings = MANUAL_SPELLINGS | CONFLICTING_SPELLINGS | SHOWN_APPROXIMATIONS
+    return settling[0] if settling else spellings.get(answer[0])
+
+
+#: The expected texts shown to simplify to themselves: by the test below, where it is
+#: not expected to fail, or by the test of a case that has the text as its input.
+#: `test_simplify.py` leaves these to this module.
+SETTLED: set[Answer] = STANDING | {
+    answer for answer, inputs in EVERY_ANSWER.items() if _reason(answer, inputs) is None
+}
+
+
 def simp(text: str, functions: tuple[str, ...] = ()) -> str:
     state = ParseState()
     for name in functions:
@@ -251,18 +359,23 @@ def simp(text: str, functions: tuple[str, ...] = ()) -> str:
     return simplify(parse_expression(text, state).node, Context(), state).text
 
 
-def _marked(
-    pairs: list[Pair],
-    inputs: dict[str, str],
-    expectations: dict[str, str] | None = None,
-) -> list:
-    expectations = expectations or {}
-    cases = []
-    for text, expected, functions, _ in pairs:
-        reason = inputs.get(text) or expectations.get(expected)
-        marks = pytest.mark.xfail(reason=reason, strict=True) if reason else ()
-        cases.append(pytest.param(text, expected, functions, marks=marks))
-    return cases
+def _expected_to_fail(reason: str | None):
+    return pytest.mark.xfail(reason=reason, strict=True) if reason else ()
+
+
+def _marked_pairs(pairs: list[Pair], inputs: dict[str, str]) -> list:
+    return [
+        pytest.param(text, expected, functions, marks=_expected_to_fail(inputs.get(text)))
+        for text, expected, functions, _ in pairs
+    ]
+
+
+def _marked_answers(answers: dict[Answer, list[str]]) -> list:
+    """A case for each of `answers`, expected to fail where there is a reason."""
+    return [
+        pytest.param(*answer, marks=_expected_to_fail(_reason(answer, inputs)))
+        for answer, inputs in answers.items()
+    ]
 
 
 def test_the_pairs_are_found():
@@ -270,10 +383,13 @@ def test_the_pairs_are_found():
     failing-case lists are matched against the collected ids."""
     assert len(EVERY_PAIR) > 500
     assert len(UNHELD_PAIRS) > 5
+    assert len(EVERY_ANSWER) > 500
 
 
 @pytest.mark.parametrize(
-    ("text", "expected", "functions"), _marked(UNHELD_PAIRS, SETTLES_LATER), ids=str
+    ("text", "expected", "functions"),
+    _marked_pairs(UNHELD_PAIRS, SETTLES_LATER),
+    ids=str,
 )
 def test_simplifying_an_unheld_answer_again_changes_nothing(text, expected, functions):
     once = simp(text, functions)
@@ -281,13 +397,7 @@ def test_simplifying_an_unheld_answer_again_changes_nothing(text, expected, func
 
 
 @pytest.mark.parametrize(
-    ("text", "expected", "functions"),
-    _marked(
-        EVERY_PAIR,
-        SETTLES_LATER,
-        MANUAL_SPELLINGS | CONFLICTING_SPELLINGS | SHOWN_APPROXIMATIONS,
-    ),
-    ids=str,
+    ("expected", "functions"), _marked_answers(EVERY_ANSWER), ids=str
 )
-def test_an_expected_answer_simplifies_to_itself(text, expected, functions):
+def test_an_expected_answer_simplifies_to_itself(expected, functions):
     assert simp(expected, functions) == expected

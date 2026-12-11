@@ -6,7 +6,7 @@ terminal UIO over over a SymPy-based engine. Python 3.14+, managed with `uv`.
 ## Commands
 
 - `uv run rederive` - run the app
-- `uv run pytest` - the whole suite, in parallel (under a minute)
+- `uv run pytest` - the whole suite, in parallel (a few minutes)
 - `uv run pytest -n0 tests/test_simplify.py -k name` - one test, serially, for readable
   output
 

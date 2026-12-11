@@ -92,12 +92,10 @@ packaging = ["pyinstaller>=6.21"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 # One run is the whole suite: `uv run pytest`. Simplify over the whole corpus
-# is the heaviest thing in it and used to sit behind a marker, but the only
-# change it can catch a regression in is a change to the engine, and anyone
-# making one runs it - so what the marker bought was a green run that had not
-# asked the question. Across every core the two together are three quarters of
-# a minute; `-n0` turns the cores off, which a single failing test is easier to
-# read under.
+# used to sit behind a marker, but the only change it can catch a regression in
+# is a change to the engine, and anyone making one runs it - so what the marker
+# bought was a green run that had not asked the question. `-n0` turns the cores
+# off, which a single failing test is easier to read under.
 #
 # Work stealing rather than the default share-out, because the cost of a case
 # here spans five orders of magnitude: dealing the tests out up front leaves

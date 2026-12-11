@@ -1609,19 +1609,38 @@ class _Evaluator(Converter):
         The value is simplified exactly, and under Approximate rounded only as any value
         carried from one step to the next is (see `carried`): the precision's
         approximation is the last step of the command, and a statement after this one
-        may need the exact value, as a limit at a root of the denominator does."""
+        may need the exact value, as a limit at a root of the denominator does.
+
+        A native vector whose elements this left as they were is not gone through again
+        under the same `_settling`, which would leave them so again: only the native
+        vectors among them are, as other holders may have written those. So a loop that
+        extends a table simplifies each element when it is stored, not at each pass."""
         if type(value) is NativeVector:
             # Settled where it is held, so its holders share it settled.
+            if value.items is not None and not value.symbolic:
+                return value
+            under = self._settling()
+            found = under is not None and value.settled == under
             if value.items is None:
-                settled = self._settled(value.made)
-                if settled is not value.made and _shareable(settled):
-                    value.fill(settled)
-            elif value.symbolic:
+                if not found:
+                    made = value.made
+                    settled = self._settled(made)
+                    if settled is not made and _shareable(settled):
+                        value.fill(settled)
+                    if under is not None and settled == made:
+                        value.settled = under
+            else:
+                same = True
                 for place, item in enumerate(value.items):
-                    if type(item) not in SCALARS:
-                        settled = self._settled(item)
-                        if settled is not item:
-                            value.put(place, native_of(settled))
+                    kind = type(item)
+                    if kind in SCALARS or (found and kind is not NativeVector):
+                        continue
+                    settled = self._settled(item)
+                    if settled is not item:
+                        value.put(place, native_of(settled))
+                        same = same and settled == item
+                if same and under is not None:
+                    value.settled = under
             return value
         value = _value_of(value)
         if is_simple(value) or self._approximated(value):
@@ -1634,6 +1653,19 @@ class _Evaluator(Converter):
             except Exception:
                 pass
         return carried(value, self.context)
+
+    def _settling(self) -> tuple | None:
+        """What the outcome of `_settled` depends on besides the value: the context,
+        whose compared fields are the settings and the session's declarations and
+        definitions, the declarations and definitions the command has made so far,
+        each a dict that `Store` replaces rather than changes, and whether and with
+        what values are simplified here. None under Approximate, where a value is
+        rounded, and its rounding noted, each time it is stored."""
+        context = self.context
+        if context.precision is Precision.APPROXIMATE:
+            return None
+        env, store = self.env, context.store
+        return (context, store.domains, store.functions, env.simplify, env.writing)
 
     def _approximated(self, value: sp.Basic) -> bool:
         """Whether `value` is a number, or a vector of such values, that Approximate

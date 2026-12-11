@@ -8,6 +8,13 @@ parsed back and simplified again. It catches breakage no inline case covers. A f
 line is a starting point, not a diagnosis; the fix is usually a new inline case in the
 relevant file, then the code to pass it.
 
+An answer is computed here once, so what else is asked of it is asked here too: that its
+text reads back as its tree (see `reading_back.py`), which `test_answer_round_trip.py`
+asks of a sample of the corpus under further settings. The sampled lines are answered
+under those settings here as well, where the costly parts of an answer, its integrals,
+are computed once for all of them (the engine remembers an integral for the rest of the
+process; `INCOMPLETE_GAMMA`'s takes most of a minute).
+
 It takes about twenty seconds across all cores (the rest of the suite takes
 twenty-five) and runs by default, since skipping it would give green runs that never
 checked.
@@ -34,14 +41,23 @@ from __future__ import annotations
 
 import re
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 
 import expr_cases
 import pytest
+from reading_back import (
+    EXACT,
+    SETTINGS,
+    answer_reads_back,
+    line_reads_back,
+    read_as_entered,
+)
 
 from rederive import library
 from rederive.engine.computing import (
     Context,
+    Result,
     authored_conditionals,
     from_sympy,
     simplify,
@@ -80,8 +96,8 @@ UNSETTLED: tuple[str, ...] = (
 def _library() -> dict[str, list[tuple[str, ParseState]]]:
     """The shipped utility file lines, grouped by their `##` header.
 
-    Every line is parsed with a fresh state, as a line of a file: in Word mode, with the
-    functions the file defines known. The files define their own names, so the
+    Every line is parsed with a state of its own, as a line of a file: in Word mode,
+    with the functions the file defines known. The files define their own names, so the
     pre-defined library is withdrawn: a line of `BESSEL.MTH` calls the file's
     `BESSEL_J`, which the replay does not define, not the library's.
     """
@@ -92,10 +108,17 @@ def _library() -> dict[str, list[tuple[str, ParseState]]]:
             current = groups.setdefault(line[2:].strip(), [])
         elif line.strip() and not line.startswith("#"):
             current.append(line)
+    states = {group: _file_state(lines) for group, lines in groups.items()}
     return {
-        group: [(line, _file_state(lines)) for line in lines]
+        group: [(line, _copy(states[group])) for line in lines]
         for group, lines in groups.items()
     }
+
+
+def _copy(state: ParseState) -> ParseState:
+    return replace(
+        state, functions=dict(state.functions), variables=dict(state.variables)
+    )
 
 
 def _file_state(lines: list[str]) -> ParseState:
@@ -139,30 +162,18 @@ def _groups() -> dict[str, list[tuple[str, ParseState]]]:
 GROUPS = _groups()
 
 
-def _settles(text: str, state: ParseState) -> bool:
-    """Whether simplifying `text` reaches a stable form.
+def _settles(once: Result, context: Context, state: ParseState) -> bool:
+    """Whether the answer `once`, computed under `context` in a session of `state`, is
+    a stable form.
 
     Checks both invariants: the answer's printed form round-trips, and simplifying it
-    again changes nothing. The same `state` parses the line and the reprinted answer,
-    as in one session. Lines the parser rejects are skipped; `test_expr_library.py`
-    covers those.
+    again changes nothing. The state that parsed the line reads the reprinted answer,
+    as in one session.
 
     Printing passes the answer's authored conditionals along: an undecidable `IF` is
     shown as written, not as converted, and its original spelling can't be recovered
     from the converted form.
     """
-    try:
-        parsed = parse_expression(text, state)
-    except DeriveSyntaxError:
-        return True
-    # Apply the line's declarations before simplifying, as a session does:
-    # `X := ELEMENT(x, 1)` declares `X`, and only then is its `x` known to be the
-    # same variable.
-    for declaration in parsed.declarations:
-        state.declare(declaration)
-    node = parsed.node
-    context = Context(withdrawn=state.withdrawn)
-    once = simplify(node, context, state)
     authored = authored_conditionals(once.node, context)
     printed = from_sympy(to_sympy(once.node, context), context, authored).text
     return printed == once.text == simplify(once.node, context, state).text
@@ -271,18 +282,83 @@ CASES = _representatives(
 )
 
 
+#: Every how many corpus lines one is taken for `SAMPLE`.
+_EVERY = 12
+
+#: The lines whose answers are read back under every one of `SETTINGS`, where the
+#: other lines' are under the default ones only: a sample, which keeps the run to a
+#: few seconds.
+SAMPLE = [line for group in GROUPS.values() for line in group][::_EVERY]
+
+
+Line = tuple[str, ParseState]
+
+
+def _sampled(cases: list[Case]) -> tuple[list[list[ParseState]], list[Line]]:
+    """Which test answers each line of `SAMPLE` under every setting: for each of
+    `cases`, the states of the sampled lines its test answers, and then the sampled
+    lines that are left to `test_answer_round_trip.py`.
+
+    A sampled line is answered by the test of the case it is. One that is no case (its
+    shape is another line's) is answered by the test of the first case with its text,
+    if there is one: a line that two files share has the same integrals in both, and
+    the engine remembers them only within one process.
+    """
+    own = {id(state): index for index, (_, _, state) in enumerate(cases)}
+    first: dict[str, int] = {}
+    for index, (_, text, _) in enumerate(cases):
+        first.setdefault(text, index)
+    answered: list[list[ParseState]] = [[] for _ in cases]
+    left = []
+    for text, state in SAMPLE:
+        index = own.get(id(state), first.get(text))
+        if index is None:
+            left.append((text, state))
+        else:
+            answered[index].append(state)
+    return answered, left
+
+
+_SAMPLED, SAMPLE_LEFT = _sampled(CASES)
+
+
 @pytest.mark.parametrize(
-    ("group", "text", "state"),
-    CASES,
+    ("group", "text", "state", "sampled"),
+    [(*case, states) for case, states in zip(CASES, _SAMPLED, strict=True)],
     ids=[f"{group}: {text[:60]}" for group, text, _ in CASES],
 )
-def test_a_shipped_expression_settles(group: str, text: str, state: ParseState) -> None:
-    """Both invariants for one expression, plus that Simplify never raises.
+def test_a_shipped_expression_settles(
+    group: str, text: str, state: ParseState, sampled: list[ParseState]
+) -> None:
+    """Both invariants for one expression, plus that Simplify never raises and that
+    the answer reads back as its tree.
 
     Exceptions aren't caught, so Simplify raising on a parsed line fails with its
-    traceback.
+    traceback. A line the parser rejects has no answer and counts as settled;
+    `test_expr_library.py` covers those.
+
+    `sampled` are the states of the lines of this text in `SAMPLE` (see `_sampled`),
+    each answered under every setting and read back. The case's own answer under the
+    default settings is the one computed for the invariants.
     """
-    assert _settles(text, state) is not text.startswith(UNSETTLED)
+    read = read_as_entered(text, state)
+    if read is None:
+        assert not text.startswith(UNSETTLED)
+    else:
+        node, session = read
+        context = Context(withdrawn=session.withdrawn)
+        once = simplify(node, context, session)
+        assert _settles(once, context, session) is not text.startswith(UNSETTLED)
+        answer_reads_back(once, session, EXACT)
+    for line in sampled:
+        for setting, context in SETTINGS.items():
+            if line is state and context is EXACT:
+                continue
+            try:
+                line_reads_back(text, line, context)
+            except AssertionError as failure:
+                failure.add_note(f"under the {setting} settings")
+                raise
 
 
 def test_the_record_of_unsettled_expressions_is_current() -> None:

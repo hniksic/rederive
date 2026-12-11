@@ -24,8 +24,8 @@ module and `_of_a_rational_function` in `integration.indefinite` can go, and rat
 integrands can use sympy's `doit`. Two differences need keeping or upstreaming first:
 `_real_form` gives up on a root with no conjugate that isn't known real, whereas
 upstream assumes it real and puts `#i` into the answer for `1/(x^4 + x + 1)`; and
-`ratint` doesn't avoid the roots of parametric quadratics, as
-`_over_parametric_quadratics` does.
+`ratint` doesn't avoid the roots of parametric quadratics, as `_over_each_factor`
+does.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ from sympy.core.evalf import PrecisionExhausted
 from sympy.core.sorting import ordered
 from sympy.integrals.rationaltools import log_to_atan, ratint_logpart, ratint_ratpart
 from sympy.polys.polyroots import roots
+
+from rederive.engine.enclosure import proved_sign
 
 __all__ = ["formal_root", "over_a_parametric_quadratic", "rational_antiderivative"]
 
@@ -121,8 +123,8 @@ def _antiderivative(
     polynomial, numerator = numerator.div(denominator)
     result += rational + polynomial.integrate(variable).as_expr()
     if not numerator.is_zero:
-        pieces = _over_parametric_quadratics(numerator, denominator, variable, binomials)
-        if pieces is None and surds:
+        split = _over_each_factor(numerator, denominator, variable, binomials)
+        if split is None and surds:
             result += sum(
                 (
                     _logarithmic(n, factor, variable)
@@ -132,11 +134,15 @@ def _antiderivative(
                 ),
                 sp.S.Zero,
             )
-        elif pieces is None:
+        elif split is None:
             result += _logarithmic(numerator, denominator, variable)
         else:
+            pieces, by_roots = split
             result += _merged(
-                sum(_of_a_factor(n, factor, variable, formal) for n, factor in pieces),
+                sum(
+                    _of_a_factor(n, factor, variable, formal, by_roots)
+                    for n, factor in pieces
+                ),
                 variable,
             )
     return coefficient * result
@@ -183,21 +189,51 @@ def _over_a_factor(h: sp.Poly, factor: sp.Poly, x: sp.Basic, t: sp.Basic) -> sp.
     return sp.RootSum(factor, sp.Lambda(t, t * sp.log(h.as_expr())), quadratic=True)
 
 
-def _over_parametric_quadratics(
+# SymPy limitation, much reduced in 1.15.0rc3: `ratint_logpart` takes seconds to minutes
+# over a denominator of several factors with parameters: for `1/((x - a)*(x - b)*(x -
+# c))` 94 seconds in 1.14 and 3.4 in 1.15.0rc3, for `1/((b + c*x)*(a**2 - x**2))` 4.7 and
+# 0.1.
+def _over_each_factor(
     numerator: sp.Poly, denominator: sp.Poly, x: sp.Basic, binomials: bool = False
-) -> list[tuple[sp.Poly, sp.Poly]] | None:
+) -> tuple[list[tuple[sp.Poly, sp.Poly]], bool] | None:
     """The proper fraction split into partial fractions over the irreducible factors of
-    its squarefree denominator, as (numerator, factor) pairs, or None if no factor is a
-    `_parametric_quadratic`.
+    its squarefree denominator, as (numerator, factor) pairs, with whether a quadratic
+    proved to have real roots is to be integrated over them (see `_of_a_factor`); or
+    None where the integral is left to `_logarithmic` as a whole.
 
-    The roots of `a*x^2 + b*x + c` are radicals in its coefficients, and a logarithmic
-    part over them is a page of nested square roots that takes later steps many
-    seconds to process. Partial fractions over the irreducible factors, as in integral
-    tables, need no quadratic roots.
+    The fraction is split where a factor is a `_parametric_quadratic`. The roots of
+    `a*x^2 + b*x + c` are radicals in its coefficients, and a logarithmic part over
+    them is a page of nested square roots that takes later steps many seconds to
+    process. Partial fractions over the irreducible factors, as in integral tables,
+    need no quadratic roots. Every quadratic beside such a factor is written by the
+    formula too: over the roots of `x^2 - 2`, `INT(1/((x^2 + a*x + b)*(x^2 - 2)), x)`
+    takes five times as long, for a longer answer.
+
+    It is also split where the factors have a parameter and none is beyond a
+    quadratic, unless they are two linear ones. `ratint_logpart` finds the residues as
+    the roots of one polynomial, by a resultant with the parameters in its
+    coefficients, which takes seconds for `INT(1/((b + c*x)*(a^2 - x^2)), x)` and
+    minutes for `INT(1/((x - a)*(x - b)*(x - c)), x)`, and leaves each logarithm an
+    argument of pages to cancel. Over the factors each residue is one division, and
+    each integral a logarithm, or a logarithm and an arctangent. Two linear factors
+    are left to it: it is quick there, and writes their logarithms as it does where the
+    parameters are numbers, as `LN(x + b/a)`. A quadratic proved to have real roots is
+    integrated over them here, as it is by itself.
     """
     _, factors = sp.factor_list(denominator.as_expr(), x)
     factors = [sp.Poly(factor, x, field=True) for factor, _ in factors]
-    if not any(_parametric_quadratic(factor, binomials) for factor in factors):
+    # A parameter that is no polynomial, as `SQRT(a)`, comes out as a factor of its
+    # own, which is none of the fraction's.
+    factors = [factor for factor in factors if factor.degree() > 0]
+    quadratic = any(_parametric_quadratic(factor, binomials) for factor in factors)
+    degrees = sorted(factor.degree() for factor in factors)
+    several = (
+        len(factors) > 1
+        and degrees[-1] <= 2
+        and degrees != [1, 1]
+        and any(not c.is_number for factor in factors for c in factor.all_coeffs())
+    )
+    if not quadratic and not several:
         return None
     numerator = sp.Poly(numerator.as_expr(), x, field=True)
     denominator = sp.Poly(denominator.as_expr(), x, field=True)
@@ -211,7 +247,7 @@ def _over_parametric_quadratics(
         piece = sp.Poly(sp.cancel(piece.as_expr() / scale), x, field=True)
         if not piece.is_zero:
             pieces.append((piece, factor))
-    return pieces
+    return pieces, not quadratic
 
 
 # SymPy limitation, still in 1.15.0rc3: polynomials with a surd such as `sqrt(2)` in
@@ -293,7 +329,7 @@ def _merged(value: sp.Basic, x: sp.Basic) -> sp.Basic:
 
     The two differ by a multiple of `2*pi*#i`, constant wherever `u` and `v` are
     nonzero, so both are antiderivatives. This rejoins factors that
-    `_over_parametric_quadratics` split apart, as in `-LN(x^3 + a^3)/3`.
+    `_over_each_factor` split apart, as in `-LN(x^3 + a^3)/3`.
     """
     groups: dict[sp.Basic, list[sp.Basic]] = {}
     others = []
@@ -313,7 +349,11 @@ def _merged(value: sp.Basic, x: sp.Basic) -> sp.Basic:
 
 
 def _of_a_factor(
-    numerator: sp.Poly, factor: sp.Poly, x: sp.Basic, formal: bool = False
+    numerator: sp.Poly,
+    factor: sp.Poly,
+    x: sp.Basic,
+    formal: bool = False,
+    by_roots: bool = False,
 ) -> sp.Basic:
     """The integral of a partial fraction over one irreducible factor.
 
@@ -322,14 +362,20 @@ def _of_a_factor(
     + b)/SQRT(d))/SQRT(d)`. For negative `d` this is the `ATANH` form, via the
     arctangent of an imaginary argument, and still an antiderivative between the
     factor's real roots. Where `a` or `d` is zero it is undefined rather than wrong.
+
+    With `by_roots`, a quadratic whose `d` is proved negative, so that its roots are
+    real, is left to `_logarithmic`, which writes a logarithm for each root:
+    `LN(x - SQRT(2))` for `x^2 - 2`, as the integral of `1/(x^2 - 2)` has it.
     """
     if factor.degree() == 1:
-        return numerator.LC() / factor.LC() * sp.log(factor.as_expr())
+        return sp.factor(numerator.LC() / factor.LC()) * sp.log(factor.as_expr())
     if factor.degree() != 2:
         return _logarithmic(numerator, factor, x)
     a, b, c = factor.all_coeffs()
     m, n = numerator.all_coeffs() if numerator.degree() == 1 else (0, numerator.LC())
     d = sp.expand(4 * a * c - b**2)
+    if by_roots and _proved_negative(d):
+        return _logarithmic(numerator, factor, x)
     result = sp.factor(m / (2 * a)) * sp.log(factor.as_expr())
     if formal and b == 0:
         # d/dx ATAN(r_a*x/r_c)/(r_a*r_c) = 1/(r_c^2 + r_a^2*x^2), for any roots r_a, r_c
@@ -339,6 +385,16 @@ def _of_a_factor(
     root = formal_root(d) if formal else sp.sqrt(d)
     result += sp.factor((2 * a * n - b * m) / a) * sp.atan((2 * a * x + b) / root) / root
     return result
+
+
+def _proved_negative(value: sp.Basic) -> bool:
+    """Whether `value` is negative for every value of its parameters: a number by an
+    enclosure that holds it below zero (see `enclosure.proved_sign`), an expression
+    with parameters by what is known of them, as `-4*a` for a positive `a` and
+    `-4*a^2 - 4` for a real one."""
+    if value.is_number:
+        return proved_sign(value) == -1
+    return value.is_negative is True
 
 
 def formal_root(value: sp.Basic) -> sp.Basic:

@@ -129,9 +129,16 @@ class NativeVector:
     changes the vector (see `fixed`). `vector()` is remembered until a native vector is
     next written, since this one may hold it; that of a vector made from a sympy one is
     that one until its elements are needed.
+
+    `settled` is what the elements were last found simplified under, as a program
+    stores them (see `_Evaluator._settled` in evaluate.py), or None: storing the vector
+    again under the same leaves them as they are. It is found of the elements as they
+    are held, so it is None again once the vector is written or its elements are made
+    native, and it says nothing of the native vectors among them, which other holders
+    may write.
     """
 
-    __slots__ = ("items", "kept", "made", "stamp", "symbolic")
+    __slots__ = ("items", "kept", "made", "settled", "stamp", "symbolic")
 
     def __init__(
         self, items: list | None, made: Vector | None = None, kept: bool = False
@@ -139,6 +146,7 @@ class NativeVector:
         self.items = items
         self.kept = kept
         self.made = made
+        self.settled: object = None
         self.stamp = _WRITES[0]
         self.symbolic = (
             -1 if items is None else sum(1 for item in items if type(item) not in SCALARS)
@@ -158,6 +166,7 @@ class NativeVector:
             assert self.made is not None
             items = self.items = [native_of(element) for element in self.made.args]
             self.symbolic = sum(1 for item in items if type(item) not in SCALARS)
+            self.settled = None
         return items
 
     def fixed(self) -> bool:
@@ -184,6 +193,7 @@ class NativeVector:
             type(items[place]) not in SCALARS
         )
         items[place] = value
+        self.settled = None
         _WRITES[0] += 1
 
     def fill(self, vector: Vector) -> None:
@@ -191,6 +201,7 @@ class NativeVector:
         self.items = None
         self.made = vector
         self.symbolic = -1
+        self.settled = None
         _WRITES[0] += 1
 
 

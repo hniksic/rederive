@@ -20,6 +20,7 @@ either.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -29,12 +30,12 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 from sympy.functions.elementary.hyperbolic import HyperbolicFunction
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
-from sympy.integrals.manualintegrate import manualintegrate
+from sympy.integrals import manualintegrate as sympy_manual
 from sympy.integrals.risch import NonElementaryIntegral, risch_integrate
 from sympy.simplify.fu import TR8
 
 from rederive.engine.approximation import by_quadrature
-from rederive.engine.fresh import remembered
+from rederive.engine.fresh import forgotten, remembered
 from rederive.engine.integration.definite import (
     CONVERGENT,
     UNDECIDED,
@@ -2224,39 +2225,61 @@ def _term_by_term(head: sp.Basic) -> Candidate | None:
 
 def _by_linearity(head: sp.Basic) -> sp.Basic:
     """An integral sympy left unevaluated, as a sum of integrals where its integrand is a
-    disguised sum, each evaluated where it can be.
+    sum or a disguised one, each evaluated where it can be.
 
     Sympy integrates a literal sum term by term, but one non-integrable term sinks a
     quotient like `(x*G(x) + F(x))/G(x)`, which Derive splits. So a quotient with a sum
     numerator becomes one integral per term. A denominator polynomial in one sine or
     cosine is split into partial fractions over it, but only for indefinite integrals.
+    Between limits one non-integrable term sinks a literal sum too, so there a sum is
+    split as well.
 
     The split is kept only if some piece is evaluated, so an integral that no method
-    answers stays whole. A definite integral is split only if moreover none is
-    infinite, since the pieces of a convergent integral need not converge: `INT((x^t -
-    x^s)/LN(x), x, 0, 1)` converges, while its two pieces don't.
+    answers stays whole.
+
+    The pieces of a convergent definite integral need not converge: `INT((x^t -
+    x^s)/LN(x), x, 0, 1)` converges, while its two pieces don't. So only the pieces
+    with a finite value are taken out of a definite integral, and the others, infinite
+    or left unevaluated and so not known to converge, stay one integral: `INT((x^2 +
+    F(x) - F(0))/x, x, 0, 1)` is `1/2` plus the integral of `(F(x) - F(0))/x`, which
+    converges for a differentiable `F` though the integrals of `F(x)/x` and of `F(0)/x`
+    diverge. The pieces taken out being finite, that integral converges where the whole
+    one does. It is integrated again as one, and may split in turn. A single infinite
+    piece beside finite ones leaves the integral whole, for the verdicts on its ends
+    to answer.
     """
     integrand = head.function
+    denominator = sp.S.One
     if isinstance(integrand, sp.Add):
-        return head
-    numerator, denominator = integrand.as_numer_denom()
-    if isinstance(numerator, sp.Add):
-        terms = [term / denominator for term in numerator.args]
+        if not definite(head):
+            return head
+        terms = list(integrand.args)
     else:
-        terms = _partial_fractions(head, denominator)
+        numerator, denominator = integrand.as_numer_denom()
+        if isinstance(numerator, sp.Add):
+            terms = [term / denominator for term in numerator.args]
+        else:
+            terms = _partial_fractions(head, denominator)
+            denominator = sp.S.One
     if len(terms) < 2:
         return head
-    pieces = [head.func(term, *head.limits) for term in terms]
-    values = [integral(piece) for piece in pieces]
-    if all(value.has(sp.Integral) for value in values):
+    values = [integral(head.func(term, *head.limits)) for term in terms]
+    standing = [value.has(sp.Integral) for value in values]
+    if all(standing):
         return head
-    if definite(head) and any(
-        value.has(sp.oo, -sp.oo, sp.zoo, sp.nan)
-        for value in values
-        if not value.has(sp.Integral)
-    ):
+    if not definite(head):
+        return sp.Add(*values)
+    left = [
+        unevaluated or value.has(sp.oo, -sp.oo, sp.zoo, sp.nan)
+        for unevaluated, value in zip(standing, values)
+    ]
+    if all(left) or (left.count(True) == 1 and not any(standing)):
         return head
-    return sp.Add(*values)
+    if left.count(True) < 2:
+        return sp.Add(*values)
+    finite = [value for value, stays in zip(values, left) if not stays]
+    rest = [term * denominator for term, stays in zip(terms, left) if stays]
+    return sp.Add(*finite, integral(head.func(sp.Add(*rest) / denominator, *head.limits)))
 
 
 def _partial_fractions(head: sp.Basic, denominator: sp.Basic) -> list[sp.Basic]:
@@ -2416,6 +2439,88 @@ def _by_the_full_methods(head: sp.Basic) -> Candidate | None:
     if found is None or found == head:
         return None
     return Candidate(found, retries=_RETRIES)
+
+
+# SymPy limitation, still in 1.15.0rc3: `Integral.doit` gives each term its other methods
+# leave to the manual rules, whatever its hints, so each `doit` on an integral searches
+# them again: for `integrate(log(x + sqrt(x**2 + 1))/x**2, x)` three seconds each time,
+# in vain. A definite integral between limits of one sign it searches over a dummy it
+# makes for that call, still in 1.15.0rc3.
+def _by_the_manual_rules_once(integrand: sp.Basic, variable: sp.Symbol) -> sp.Basic:
+    """Sympy's `manualintegrate`, which stands in for it: an integrand it has integrated
+    over the same variable during this command is answered from memory.
+
+    The bounded methods, the full methods, the retries and the search for a shorter
+    form each have sympy integrate the head, and sympy runs its manual rules each
+    time. What the rules give depends only on the integrand and the variable, with its
+    assumptions, once `_SEARCHING` is empty, so they run once for each.
+
+    The variable sympy makes for a definite integral is a new dummy at each call, and
+    so is the plain one `within_reach` asks over. Which dummy it is can't matter to an
+    answer: a dummy differs from another of its name and assumptions only by its
+    index, which counts the dummies the process has made, from a number drawn at
+    random as it starts. So the first dummy of each name and assumptions that a
+    command integrates over stands in for the later ones, whose integrands are
+    searched, and remembered, as written over it. A dummy sympy names by its count is
+    of one name with the others it names so.
+    """
+    stand_in = _stand_in(integrand, variable)
+    if stand_in is not variable:
+        over_it = integrand.xreplace({variable: stand_in})
+        return _by_the_manual_rules_once(over_it, stand_in).xreplace({stand_in: variable})
+    key = (integrand, variable)
+    if key in _MANUAL:
+        return _MANUAL[key]
+    for record in _SEARCHING:
+        record.clear()
+    found = _sympy_manualintegrate(integrand, variable)
+    if len(_MANUAL) >= _MANUAL_KEPT:
+        _MANUAL.clear()
+    _MANUAL[key] = found
+    return found
+
+
+def _stand_in(integrand: sp.Basic, variable: sp.Symbol) -> sp.Symbol:
+    """The dummy the manual rules integrate over in place of the dummy `variable` (see
+    `_by_the_manual_rules_once`), or `variable` itself if it is no dummy, or is the
+    stand-in, or the integrand has the stand-in already, as a variable of its own."""
+    if not isinstance(variable, sp.Dummy):
+        return variable
+    name = "" if _COUNTED.fullmatch(variable.name) else variable.name
+    kind = (name, frozenset(variable.assumptions0.items()))
+    stand_in = _STAND_INS.setdefault(kind, variable)
+    if stand_in in integrand.atoms(sp.Dummy):
+        return variable
+    return stand_in
+
+
+#: The name sympy gives a dummy made without one: its count among the dummies made.
+_COUNTED = re.compile(r"Dummy_\d+")
+
+#: What the manual rules gave for each integrand and variable during this command.
+_MANUAL: dict[tuple[sp.Basic, sp.Symbol], sp.Basic] = {}
+forgotten(_MANUAL.clear)
+
+#: The dummy that stands in for each dummy variable of its name and assumptions during
+#: this command (see `_stand_in`).
+_STAND_INS: dict[tuple[str, frozenset], sp.Dummy] = {}
+forgotten(_STAND_INS.clear)
+
+#: The most results `_MANUAL` keeps.
+_MANUAL_KEPT = 1000
+
+# SymPy issue in 1.14, gone in 1.15.0rc3, whose manual rules keep no such records: a
+# search that raises, or is interrupted, leaves them as they were, and the next search
+# takes what they hold for its own, giving up on an integrand it finds there.
+#: Sympy's records of the search its manual rules are making: the integrands being
+#: integrated, which it gives up on when it meets them again, and how often each was
+#: taken apart by parts. It empties them as a search ends; they are emptied before each,
+#: so that what a search gives doesn't depend on how the one before it ended. Read here,
+#: so that a sympy without them fails as the engine is loaded.
+_SEARCHING = (sympy_manual._integral_cache, sympy_manual._parts_u_cache)
+
+_sympy_manualintegrate = sympy_manual.manualintegrate
+sympy_manual.manualintegrate = _by_the_manual_rules_once
 
 
 # SymPy limitation, still in 1.15.0rc3: `integrate(1/(sin(1/y) + y**3), y)` searches for
@@ -2663,12 +2768,17 @@ def within_reach(head: sp.Basic) -> dict[str, bool]:
         return {}
     if elementary != 0 or nonelementary == 0:
         return {}
-    manual = attempt(integrand, lambda f: manualintegrate(f, plain))
+    manual = attempt(integrand, lambda f: _by_the_manual_rules_once(f, plain))
     if manual is None or manual.has(sp.Integral):
         return {"risch": False, "manual": False}
     return {}
 
 
+# SymPy issue, still in 1.15.0rc3: where `integrate` finds no antiderivative of some terms
+# of an integrand, it takes the integral of each such term between the limits, though
+# the integrals of two terms can diverge where that of their sum converges:
+# `integrate((exp(exp(x)) - exp(exp(2*x)))/x + cos(x), (x, 0, 1))` is `sin(1)` less the
+# integrals of `-exp(exp(x))/x` and of `exp(exp(2*x))/x`, both infinite.
 def _standing(head: sp.Basic, value: sp.Basic | None) -> sp.Basic | None:
     """`value`, or the head itself if `value` is the same integral in another guise.
 
@@ -2678,9 +2788,12 @@ def _standing(head: sp.Basic, value: sp.Basic | None) -> sp.Basic | None:
     Neither compares equal to the head, so it would be mistaken for an answer, and
     integrated again. The roots are joined to compare, which at worst takes a different
     integral for the head, and leaves it unevaluated.
+
+    Between limits, the integrals sympy left of single terms are joined into one (see
+    `_joined`).
     """
     if not isinstance(value, sp.Integral):
-        return value
+        return _joined(head, value) if value is not None and definite(head) else value
     if value.args == head.args or isinstance(value, NonElementaryIntegral):
         return head
     if value.limits == head.limits:
@@ -2693,6 +2806,52 @@ def _standing(head: sp.Basic, value: sp.Basic | None) -> sp.Basic | None:
         if joined[0] == joined[1]:
             return head
     return value
+
+
+def _joined(head: sp.Basic, value: sp.Basic) -> sp.Basic:
+    """Sympy's answer to a definite integral, with the integrals between the head's
+    limits that it holds joined into one integral of the sum of their integrands.
+
+    Sympy integrates a sum term by term, and takes a term it found no antiderivative of
+    as its own integral between the limits. Such integrals needn't converge where the
+    head does: the head's integrand may be finite where two of its terms cancel each
+    other's poles. Their sum is what remains of the head once the evaluated terms, which
+    are finite where the answer is, are taken from it, so as one integral it converges
+    where the head does.
+
+    Where nothing else is in the answer, that one integral is the head: sympy also
+    takes a sign or a number out of an integral it didn't evaluate, and multiplies out
+    what it leaves inside, so that `INT((F(x) - F(0))/x, x, 0, 1)` comes back as minus
+    the integral of `F(0)/x - F(x)/x`. The head then stands as written, with the
+    factors free of the variable that its integrand shows outside it. A factor that
+    sympy took out of a sum stays where sympy put it.
+    """
+    variable = head.limits[0][0]
+    outside, inside, evaluated = [], [], []
+    for term in sp.Add.make_args(value):
+        constant, integral_ = term.as_independent(sp.Integral, as_Add=False)
+        if (
+            isinstance(integral_, sp.Integral)
+            and integral_.limits == head.limits
+            and variable not in constant.free_symbols
+        ):
+            outside.append(constant)
+            inside.append(integral_.function)
+        else:
+            evaluated.append(term)
+    if not inside or (evaluated and len(inside) == 1):
+        return value
+    rest = sp.Add(*(c * function for c, function in zip(outside, inside)))
+    if evaluated:
+        return sp.Add(*evaluated, head.func(rest, *head.limits))
+    if attempt(rest - head.function, lambda d: sp.expand(sp.powsimp(d))) != 0:
+        return value if len(inside) == 1 else head.func(rest, *head.limits)
+    if len(inside) > 1:
+        return head
+    constant, dependent = head.function.as_independent(variable, as_Add=False)
+    if not (outside[0] / constant).is_Number:
+        return value
+    return head if constant is sp.S.One else constant * head.func(dependent, *head.limits)
 
 
 def _over_a_positive_variable(head: sp.Basic) -> Candidate | None:
@@ -2774,7 +2933,8 @@ def _positive_antiderivative(
         if _unaffordable(positive):
             return None
         found = attempt(positive, lambda h: h.doit(deep=False))
-        if found is None or not _odd(found, substitute):
+        # An integral left standing is no answer, whatever its parity.
+        if found is None or found.has(sp.Integral) or not _odd(found, substitute):
             return None
         if not differentiates_back(found, positive.function, substitute):
             return None

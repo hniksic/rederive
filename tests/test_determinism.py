@@ -85,3 +85,37 @@ def test_answers_are_the_same_under_every_hash_seed():
     assert len(first) == len(CASES)
     for other in others:
         assert other == first
+
+
+_THRESHOLDS = """
+import sympy as sp
+from rederive.engine.integration import definite
+t, w, z = (sp.Symbol(name, real=True) for name in "twz")
+head = sp.Integral(t ** (z - 1) * (sp.exp(-t) - 1), (t, 0, w))
+value = (
+    0**z / z
+    + 0 ** (1 - z) * 0 ** (z - 1) * sp.uppergamma(z, 0)
+    - w**z / z
+    - w ** (1 - z) * w ** (z - 1) * sp.uppergamma(z, w)
+)
+print(definite._thresholds(head, value, z, t))
+"""
+
+
+def test_an_integral_is_split_at_the_same_threshold_under_every_hash_seed():
+    """Sympy answers INCOMPLETE_GAMMA's integral `INT(t^(z - 1)*(#e^(-t) - 1), t, 0,
+    w)` with the powers of zero `0^z`, `0^(1 - z)` and `0^(z - 1)`, whose exponents
+    give the thresholds `z` and `z - 1`. Only the first is split on where no split
+    answers every side, so in the order a set holds them the answer would have the
+    case `z = 0` under one seed and `z = 1` under another."""
+    processes = [
+        subprocess.Popen(
+            [sys.executable, "-c", _THRESHOLDS],
+            env=dict(os.environ, PYTHONHASHSEED=seed),
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for seed in ("0", "1", "2", "3", "4")
+    ]
+    found = [process.communicate(timeout=600)[0] for process in processes]
+    assert found == ["[z, z - 1]\n"] * len(processes)

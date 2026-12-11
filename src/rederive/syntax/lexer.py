@@ -33,7 +33,16 @@ _SUBSCRIPT_GLYPHS = tuple(
 _OPENERS = "([{"
 _CLOSERS = ")]}"
 _MARK_CATEGORIES = frozenset(("Mn", "Mc"))
-_OPERATORS_BY_LENGTH = tuple(sorted(names.OPERATORS, key=len, reverse=True))
+#: The operators that start with each character, longest first, so that the first one
+#: found at a position is the longest there.
+_OPERATORS_BY_START: dict[str, tuple[str, ...]] = {
+    start: tuple(
+        operator
+        for operator in sorted(names.OPERATORS, key=len, reverse=True)
+        if operator[0] == start
+    )
+    for start in {operator[0] for operator in names.OPERATORS}
+}
 _PLUS_MINUS = '"+-"'
 #: The token value of the quote operator.
 QUOTE = names.PRIME_MARK
@@ -670,7 +679,7 @@ class Lexer:
     # -- operators ----------------------------------------------------------
 
     def _operator(self, pos: int) -> Token:
-        for op in _OPERATORS_BY_LENGTH:
+        for op in _OPERATORS_BY_START.get(self.text[pos], ()):
             if not self.at(pos, op):
                 continue
             if op == "~":
