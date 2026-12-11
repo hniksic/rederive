@@ -5232,16 +5232,25 @@ def _system(
         return _scalar(equations[0], context, names, bounds, (), constants, real)
     region = _WITHIN.get()
     if (
-        region is not None
-        and len(chosen) == 1
+        len(chosen) == 1
         and len(equations) > 1
         and all(equation.has(*chosen) for equation in equations)
     ):
-        found = _conjunction_within(
-            equations, chosen[0], context, constants, real, region.bounds
+        # Without bounds given, a periodic conjunction is bounded by its own
+        # inequalities: `SIN(x) = 1/2 AND -3 < x <= 10` as between -3 and 10.
+        interval = (
+            region.bounds
+            if region is not None
+            else _bounds_read(equations, chosen[0])
+            if any(periodic(equation, chosen[0]) for equation in equations)
+            else None
         )
-        if found is not None:
-            return found
+        if interval is not None:
+            found = _conjunction_within(
+                equations, chosen[0], context, constants, real, interval
+            )
+            if found is not None:
+                return found
     if not all(isinstance(equation, sp.Equality) for equation in equations):
         sides = [relation for relation in equations if not relation.has(*chosen)]
         # The inequalities are taken apart first, so that equations left in the
@@ -5537,8 +5546,9 @@ def _conjunction_within(
     bounds: tuple[sp.Basic, sp.Basic],
 ) -> tuple[sp.Basic, ...] | None:
     """Relations in one variable that must all hold, one of them with a family of
-    solutions or a periodic inequality, solved `within` `bounds`; None for relations
-    with neither, which are solved as a system.
+    solutions or a periodic inequality, solved `within` `bounds`, those given to the
+    solve or read from the inequalities among them (see `_bounds_read`); None for
+    relations with neither, which are solved as a system.
 
     Solved as a system, such a relation would give its solutions near the origin
     only. Here each relation is solved on its own, exactly, and what they solve to in
@@ -5565,6 +5575,48 @@ def _conjunction_within(
         relations, solved, variable, context, constants, scratch, bounds
     )
     return _unsolvable(Vector(*relations), context) if found is None else found
+
+
+def _bounds_read(
+    relations: tuple[Relational, ...], variable: sp.Symbol
+) -> tuple[sp.Basic, sp.Basic] | None:
+    """The closed interval that the inequalities among `relations` linear in `variable`
+    with number ends confine it to, as the bounds of `SOLVE(u, x, a, b)`: `-3 < x AND x
+    <= 10` gives -3 and 10. None where they don't bound it on both sides, or where two
+    ends on one side can't be compared exactly. Whether an end is itself a solution is
+    left to the inequality, which `_conjunction_within` solves with the others."""
+    ends: dict[bool, sp.Basic] = {}
+    for relation in relations:
+        if not isinstance(
+            relation,
+            (sp.StrictLessThan, sp.LessThan, sp.StrictGreaterThan, sp.GreaterThan),
+        ):
+            continue
+        difference = relation.lhs - relation.rhs
+        if difference.free_symbols != {variable}:
+            continue
+        polynomial = difference.as_poly(variable)
+        if polynomial is None or polynomial.degree() != 1:
+            continue
+        slope, offset = polynomial.all_coeffs()
+        sign = proved_sign(slope)
+        end = -offset / slope
+        if sign is None or end.is_extended_real is not True or not end.is_finite:
+            continue
+        # `slope*x + offset < 0` with a positive slope bounds `x` from above.
+        upper = isinstance(relation, (sp.StrictLessThan, sp.LessThan)) == (sign > 0)
+        if upper not in ends:
+            ends[upper] = end
+            continue
+        nearer = proved_sign(end - ends[upper])
+        if nearer is None:
+            if not _number_zero(end - ends[upper]):
+                return None
+        elif (nearer < 0) == upper:
+            ends[upper] = end
+    if len(ends) < 2:
+        return None
+    return ends[False], ends[True]
 
 
 def _intersected(

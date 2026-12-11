@@ -3138,6 +3138,62 @@ def test_bounds_hold_every_solution_of_a_periodic_conjunction_in_them(text, expe
     assert simp(text) == expected
 
 
+#: A periodic conjunction without bounds given is bounded by its own inequalities linear
+#: in the variable, which also decide whether an end is a solution:
+#: `SOLVE(SIN(x) = 1/2 AND -3 < x <= 10, x)` is what `SOLVE(SIN(x) = 1/2, x, -3, 10)`
+#: is.
+CONJUNCTIONS_BOUNDED_BY_INEQUALITIES = [
+    (
+        "SOLVE(SIN(x) = 1/2 AND -3 < x <= 10, x)",
+        "x = 17*pi/6 OR x = 13*pi/6 OR x = 5*pi/6 OR x = pi/6",
+    ),
+    ("SOLUTIONS(SIN(x) = 1/2 AND -3 < x <= 10, x)", "[pi/6, 5*pi/6, 13*pi/6, 17*pi/6]"),
+    ("SOLVE(SIN(x) = 0 AND 0 < x <= 2*pi, x)", "x = 2*pi OR x = pi"),
+    ("SOLVE(SIN(x) = 0 AND 0 <= x < 2*pi, x)", "x = pi OR x = 0"),
+    ("SOLVE(SIN(x) = 0 AND 3 - x > 0 AND x >= -4, x)", "x = -pi OR x = 0"),
+    # The nearest end on each side bounds.
+    (
+        "SOLVE(SIN(x) = 0 AND 1 < x AND x > SQRT(2) AND 2*x < 20 AND x < 7, x)",
+        "x = 2*pi OR x = pi",
+    ),
+    ("SOLVE(SIN(x) = 0 AND x > 5 AND x < 1, x)", "false"),
+    ("SOLVE(SIN(x) >= 0 AND 0 < x < 2*pi, x)", "0 < x <= pi"),
+    ("SOLVE(SIN(x) > 0 AND 0 <= x <= 10, x)", "0 < x < pi OR 2*pi < x < 3*pi"),
+    (
+        "SOLVE(SIN(x) = 1/2 AND -3 < x <= 10 AND a = b, x)",
+        "(x = 17*pi/6 OR x = 13*pi/6 OR x = 5*pi/6 OR x = pi/6) AND a = b",
+    ),
+    ("SOLVE(SIN(x) = 0 AND x > a AND 0 < x < 4, x)", "x = pi AND a < pi"),
+    # Bounds given are the ones solved in.
+    ("SOLVE(SIN(x) = 0 AND 0 < x < 10, x, 4, 20)", "x = 3*pi OR x = 2*pi"),
+    # An end in a parameter, or on one side only, bounds nothing, and too many solutions
+    # aren't listed.
+    ("SOLVE(SIN(x) = 0 AND 0 < x < a, x)", "SIN(x) = 0 AND -x < 0 AND x - a < 0"),
+    ("SOLVE(SIN(x) = 0 AND x > 1, x)", "SIN(x) = 0 AND x - 1 > 0"),
+    ("SOLVE(SIN(x) = 0 AND 0 < x < 1000, x)", "SIN(x) = 0 AND -x < 0 AND x - 1000 < 0"),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"), CONJUNCTIONS_BOUNDED_BY_INEQUALITIES, ids=str
+)
+def test_inequalities_bound_a_periodic_conjunction(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize("context", [APPROXIMATE, MIXED], ids=lambda c: str(c.precision))
+def test_inequalities_bound_a_conjunction_in_every_precision_mode(context):
+    assert simp("SOLVE(SIN(x) = 1/2 AND -3 < x <= 10, x)", context) == (
+        "x = 8.901179185 OR x = 6.806784082 OR x = 2.617993877 OR x = 0.5235987755"
+    )
+    assert sol("SIN(x) = 1/2 AND -3 < x <= 10", context=context) == [
+        "x = 0.5235987755",
+        "x = 2.617993877",
+        "x = 6.806784082",
+        "x = 8.901179185",
+    ]
+
+
 @pytest.mark.parametrize("context", [APPROXIMATE, MIXED], ids=lambda c: str(c.precision))
 def test_bounds_list_every_solution_of_a_conjunction_in_every_precision_mode(context):
     assert simp("SOLVE(SIN(x) = 0 AND x > 1, x, 0, 10)", context) == (
