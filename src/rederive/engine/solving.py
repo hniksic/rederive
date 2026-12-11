@@ -283,10 +283,10 @@ _MOST_LISTED = 1000
 
 #: The most ranges a solve within bounds lists: those of a periodic inequality, the
 #: periods the bounds meet and the pieces in them, and the values in the bounds an
-#: inequation excludes. Sympy joins and intersects ranges in time quadratic in their
-#: number or worse: near the most `SIN(x) > 0` takes seconds, and `SIN(x) /= 0`, whose
-#: excluded values are intersected one by one, over ten minutes.
-_MOST_RANGES = 100
+#: inequation excludes. Ranges are joined and intersected in a sort and one sweep (see
+#: `_spans` and `_common`), but placing and writing one takes up to 20 milliseconds, so
+#: the most take a few seconds, `SIN(x) > 0 AND COS(x) > 0` the longest.
+_MOST_RANGES = 200
 
 
 @dataclass
@@ -739,13 +739,165 @@ def merged_ranges(
     regions = [_region(entry, variable) for entry in entries]
     if any(region is None or region.is_FiniteSet for region in regions):
         return None
-    joined = sp.Union(*regions)
+    joined = _swept_union(regions)
     pieces = len(joined.args) if isinstance(joined, sp.Union) else 1
     if pieces >= len(entries):
         return None
     if _is_everything(joined):
         return (sp.true,)
     return _ranges(joined, variable, context, _Constants())
+
+
+def _swept_union(sets: Sequence[sp.Set]) -> sp.Set:
+    """The union of `sets`, intervals and finite sets of real numbers, its pieces in
+    increasing order (see `_spans`), or sympy's union of them where the pieces can't be
+    put in order."""
+    spans = _spans(sets)
+    return sp.Union(*sets) if spans is None else _set_of(spans)
+
+
+@dataclass(frozen=True)
+class _Span:
+    """An interval of real numbers, or a single number, by its ends and whether each is
+    open."""
+
+    low: sp.Basic
+    high: sp.Basic
+    low_open: bool
+    high_open: bool
+
+    @property
+    def set(self) -> sp.Set:
+        return sp.Interval(self.low, self.high, self.low_open, self.high_open)
+
+
+class _Undecided(Exception):
+    """Two ends of intervals that can't be compared exactly."""
+
+
+def _order(low: sp.Basic, high: sp.Basic) -> int:
+    """The sign of `high - low`, ends of intervals that may be infinite, where it is
+    proved (see `_exact_sign`); `_Undecided` where it isn't."""
+    if low == high:
+        return 0
+    if low is sp.S.NegativeInfinity or high is sp.S.Infinity:
+        return 1
+    if low is sp.S.Infinity or high is sp.S.NegativeInfinity:
+        return -1
+    sign = _exact_sign(high - low)
+    if sign is None:
+        raise _Undecided
+    return sign
+
+
+def _spans(sets: Sequence[sp.Set]) -> list[_Span] | None:
+    """The pieces of the union of `sets`, intervals and finite sets of real numbers,
+    disjoint and in increasing order, or None where they can't be told exactly.
+
+    The pieces are put in order by approximations of their left ends, and each is
+    joined with the one before it where the two overlap or touch, which is proved
+    exactly, as is the order. That is a sort and one sweep, where sympy's union takes
+    time quadratic in the number of pieces: the ranges of a periodic inequality in a
+    thousand periods would take it minutes.
+    """
+    pieces: list[_Span] = []
+    for one in sets:
+        for piece in _pieces(one):
+            if isinstance(piece, sp.FiniteSet):
+                pieces.extend(_Span(value, value, False, False) for value in piece.args)
+            elif isinstance(piece, sp.Interval):
+                pieces.append(
+                    _Span(
+                        piece.start,
+                        piece.end,
+                        bool(piece.left_open),
+                        bool(piece.right_open),
+                    )
+                )
+            elif piece is not sp.S.EmptySet:
+                return None
+    starts = []
+    for piece in pieces:
+        number = (
+            -math.inf
+            if piece.low is sp.S.NegativeInfinity
+            else _approximately(piece.low)
+        )
+        if number is None:
+            return None
+        # Of the pieces beginning at one number, the one that holds it comes first, to
+        # join both those that end there and those that begin there open.
+        starts.append((number.real, piece.low_open))
+    order = sorted(range(len(pieces)), key=starts.__getitem__)
+    joined = [pieces[index] for index in order[:1]]
+    try:
+        for index in order[1:]:
+            piece, last = pieces[index], joined[-1]
+            gap = _order(last.high, piece.low)
+            if gap > 0 or gap == 0 and last.high_open and piece.low_open:
+                # A piece past the last one comes after all of them.
+                joined.append(piece)
+                continue
+            # A piece that reaches back to the last one must begin where it does or
+            # after, which the approximations don't prove.
+            begins = _order(last.low, piece.low)
+            if begins < 0:
+                raise _Undecided
+            reach = _order(last.high, piece.high)
+            high, high_open = (
+                (piece.high, piece.high_open)
+                if reach > 0
+                else (last.high, last.high_open and (reach < 0 or piece.high_open))
+            )
+            low_open = last.low_open and (begins > 0 or piece.low_open)
+            joined[-1] = _Span(last.low, high, low_open, high_open)
+    except _Undecided:
+        return None
+    return joined
+
+
+def _set_of(spans: Sequence[_Span]) -> sp.Set:
+    """The union of `spans`, disjoint and in increasing order, written as they are."""
+    pieces = [span.set for span in spans]
+    if not pieces:
+        return sp.S.EmptySet
+    return pieces[0] if len(pieces) == 1 else sp.Union(*pieces, evaluate=False)
+
+
+def _common(one: list[_Span], other: list[_Span]) -> list[_Span] | None:
+    """The pieces of the intersection of two unions given by their pieces as `_spans`
+    gives them, in increasing order, or None where ends can't be compared exactly. Each
+    piece is intersected only with the pieces of the other union that may overlap it,
+    so the time is linear in their number, where sympy's intersection of the unions
+    takes time quadratic in it."""
+    common: list[_Span] = []
+    first = second = 0
+    try:
+        while first < len(one) and second < len(other):
+            left, right = one[first], other[second]
+            begins = _order(left.low, right.low)
+            low, low_open = (
+                (right.low, right.low_open)
+                if begins > 0
+                else (left.low, left.low_open or (begins == 0 and right.low_open))
+            )
+            # The piece that ends first meets no later piece of the other union.
+            ends = _order(left.high, right.high)
+            high, high_open = (
+                (right.high, right.high_open)
+                if ends < 0
+                else (left.high, left.high_open or (ends == 0 and right.high_open))
+            )
+            width = _order(low, high)
+            if width > 0 or width == 0 and not (low_open or high_open):
+                common.append(_Span(low, high, low_open, high_open))
+            if ends >= 0:
+                first += 1
+            if ends <= 0:
+                second += 1
+    except _Undecided:
+        return None
+    return common
 
 
 def absorbed_points(
@@ -773,14 +925,15 @@ def absorbed_points(
     if not all(isinstance(region, sp.Interval) for region in regions):
         # An inequation `x /= 5` would be written as two ranges.
         return None
-    joined = sp.Union(*regions, sp.FiniteSet(*numbers))
-    pieces = joined.args if isinstance(joined, sp.Union) else (joined,)
-    left = [value for piece in pieces if piece.is_FiniteSet for value in piece.args]
-    absorbed = [value for value in numbers if value not in left]
+    joined = _swept_union([*regions, sp.FiniteSet(*numbers)])
+    pieces = _pieces(joined)
+    left = {value for piece in pieces if piece.is_FiniteSet for value in piece.args}
+    absorbed = {value for value in numbers if value not in left}
     if not absorbed:
         return None
-    ranges = sp.Union(*(piece for piece in pieces if not piece.is_FiniteSet))
-    written = _ranges(ranges, variable, context, _Constants())
+    # The pieces are disjoint and in order already.
+    ranges = [piece for piece in pieces if not piece.is_FiniteSet]
+    written = _ranges(sp.Union(*ranges, evaluate=False), variable, context, _Constants())
     if written is None:
         return None
     return [value for value in points if value not in absorbed], written
@@ -4942,17 +5095,27 @@ def _periods_within(
     first, last = proved_floor(low / period), proved_floor(high / period)
     if not (isinstance(first, sp.Integer) and isinstance(last, sp.Integer)):
         return None
-    if _too_many(int(last - first) + 1, _MOST_RANGES):
+    # Every period holds a copy of `found`, its ranges or its values.
+    ranged = any(not piece.is_FiniteSet for piece in _pieces(found))
+    if _too_many(int(last - first) + 1, _MOST_RANGES if ranged else _MOST_LISTED):
         return None
     shifted = [
         _shifted(found, n * period) for n in range(int(first), int(last) + 1)
     ]
     if any(piece is None for piece in shifted):
         return None
-    joined = sp.Union(*shifted)
-    if isinstance(joined, sp.Union) and _too_many(len(joined.args), _MOST_RANGES):
+    joined = _swept_union(shifted)
+    points = [piece for piece in _pieces(joined) if piece.is_FiniteSet]
+    if _too_many(len(_pieces(joined)) - len(points), _MOST_RANGES) or _too_many(
+        sum(len(piece.args) for piece in points)
+    ):
         return None
     return joined
+
+
+def _pieces(found: sp.Set) -> tuple[sp.Set, ...]:
+    """The intervals and finite sets whose union is `found`."""
+    return found.args if isinstance(found, sp.Union) else (found,)
 
 
 def _period(relation: Relational, variable: sp.Symbol) -> sp.Basic | None:
@@ -5104,7 +5267,7 @@ def confined(
             region = _region(entry, variable)
             if region is None:
                 return None
-            found = region.intersect(found)
+            found = _intersection([[region], [found]])
     except Exception:
         return None
     if found.has(sp.Min, sp.Max):
@@ -5195,6 +5358,7 @@ def _region(entry: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     """The real values of `variable` a value or a range of it with number ends holds
     at, or None."""
     region: sp.Set = sp.S.Reals
+    excluded: list[sp.Basic] = []
     for relation in sp.And.make_args(entry):
         if not isinstance(relation, Relational):
             return None
@@ -5206,7 +5370,8 @@ def _region(entry: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
         if isinstance(relation, sp.Equality):
             part: sp.Set = sp.FiniteSet(end)
         elif isinstance(relation, sp.Unequality):
-            part = sp.Union(sp.Interval.open(-sp.oo, end), sp.Interval.open(end, sp.oo))
+            excluded.append(end)
+            continue
         elif isinstance(relation, sp.StrictLessThan):
             part = sp.Interval.open(-sp.oo, end)
         elif isinstance(relation, sp.LessThan):
@@ -5218,6 +5383,26 @@ def _region(entry: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
         else:
             return None
         region = region.intersect(part)
+    if not excluded:
+        return region
+    return _excluding(region, excluded)
+
+
+def _excluding(region: sp.Set, points: list[sp.Basic]) -> sp.Set:
+    """`region` without the real numbers `points`. The points are put in order (see
+    `_spans`), so that the values of a periodic inequation in many periods are left out
+    in a sort and one sweep."""
+    ordered, pieces = _spans([sp.FiniteSet(*points)]), _spans([region])
+    if ordered is not None and pieces is not None:
+        ends = [sp.S.NegativeInfinity, *(point.low for point in ordered), sp.S.Infinity]
+        gaps = [_Span(low, high, True, True) for low, high in itertools.pairwise(ends)]
+        common = _common(pieces, gaps)
+        if common is not None:
+            return _set_of(common)
+    for point in points:
+        region = region.intersect(
+            sp.Union(sp.Interval.open(-sp.oo, point), sp.Interval.open(point, sp.oo))
+        )
     return region
 
 
@@ -5717,7 +5902,7 @@ def _intersected(
             listed, key=lambda pair: any(value.free_symbols for value in pair[1])
         )
         return _values_holding(relations, relation, values, variable, context, bounds)
-    found: sp.Set = sp.S.Reals
+    regions: list[list[sp.Set]] = []
     for relation, entries in zip(relations, solved, strict=True):
         pieces = []
         for entry in entries:
@@ -5730,14 +5915,37 @@ def _intersected(
             if piece is None:
                 return None
             pieces.append(piece)
-        try:
-            found = found.intersect(sp.Union(*pieces))
-        except Exception:
-            return None
+        regions.append(pieces)
+    try:
+        found = _intersection(regions)
+    except Exception:
+        return None
     if found.has(sp.Min, sp.Max):
         # Ends that couldn't be compared.
         return None
     return _ranges(found, variable, context, constants)
+
+
+def _intersection(regions: list[list[sp.Set]]) -> sp.Set:
+    """The values in the union of the sets of each of `regions`, in all of them: by
+    their pieces in order (see `_common`), or as sympy intersects their unions where
+    the pieces can't be told exactly."""
+    common: list[_Span] | None = None
+    for sets in regions:
+        if any(_is_everything(one) for one in sets):
+            continue
+        pieces = _spans(sets)
+        if pieces is not None and common is not None:
+            pieces = _common(common, pieces)
+        if pieces is None:
+            break
+        common = pieces
+    else:
+        return sp.S.Reals if common is None else _set_of(common)
+    found: sp.Set = sp.S.Reals
+    for sets in regions:
+        found = found.intersect(sp.Union(*sets))
+    return found
 
 
 def _values_holding(

@@ -3013,7 +3013,7 @@ def test_bounds_search_for_a_root_in_them_not_near_the_origin(context):
 #: A periodic family is written whole only where no bounds are asked for: within bounds
 #: it is every member in them, and a periodic inequality is solved in every period they
 #: meet. Where the members can't be placed
-#: exactly, or there are more than 1000 of them or more than 100 ranges, the relation
+#: exactly, or there are more than 1000 of them or more than 200 ranges, the relation
 #: is left unsolved, and SOLUTIONS stays as written.
 BOUNDED_FAMILIES = [
     ("SOLVE(SIN(x) = 0, x, 0, 10)", "x = 0 OR x = pi OR x = 2*pi OR x = 3*pi"),
@@ -3098,12 +3098,19 @@ BOUNDED_FAMILIES = [
         "0 < x < pi OR pi < x < 2*pi OR 2*pi < x < 3*pi OR 3*pi < x <= 10",
     ),
     ("SOLVE(SIN(x) > 0, x, 0, inf)", "SIN(x) > 0"),
-    # Ranges in up to 100 periods are listed, those in 101 are too many.
-    ("DIMENSION(SOLVE([SIN(x) > 0], x, 0, 400))", "64"),
-    ("SOLVE(SIN(x) > 0, x, 0, 630)", "SIN(x) > 0"),
-    ("SOLVE(COS(x) >= 0, x, 0, 1000)", "COS(x) >= 0"),
-    ("SOLVE(SIN(x) /= 0, x, 0, 320)", "SIN(x) /= 0"),
-    ("SOLUTIONS(SIN(x) /= 0, x, 0, 320)", "SOLUTIONS(SIN(x) /= 0, x, 0, 320)"),
+    # Ranges in up to 200 periods are listed, those in 201 are too many, and so are
+    # 201 excluded values.
+    ("DIMENSION(SOLVE([SIN(x) > 0], x, 0, 1256))", "200"),
+    ("SOLVE(SIN(x) > 0, x, 0, 1257)", "SIN(x) > 0"),
+    ("SOLVE(COS(x) >= 0, x, 0, 2000)", "COS(x) >= 0"),
+    ("DIMENSION(SOLVE([SIN(x) /= 0], x, 0, 628))", "200"),
+    ("SOLVE(SIN(x) /= 0, x, 0, 629)", "SIN(x) /= 0"),
+    ("SOLUTIONS(SIN(x) /= 0, x, 0, 629)", "SOLUTIONS(SIN(x) /= 0, x, 0, 629)"),
+    # Values count against the most values listed, not the most ranges.
+    ("DIMENSION(SOLVE([(COS(x) - 1/2)^2*SIN(x)^2 <= 0], x, 0, 600))", "382"),
+    ("SOLVE(SIN(x)^2 <= 0, x, 0, 3142)", "SIN(x)^2 <= 0"),
+    # The most ranges, with the values at their ends taken in.
+    ("DIMENSION(SOLVE([SIN(x) <= 0], x, 0, 1250))", "200"),
     # Only the values in the bounds count, and are excluded.
     ("SOLVE(PRODUCT(x - k, k, 1, 101) /= 0, x, 0, 2)", "0 <= x < 1 OR 1 < x < 2"),
 ]
@@ -3170,7 +3177,7 @@ BOUNDED_CONJUNCTIONS = [
         "SOLUTIONS(SIN(x) = 0 AND COS(x) = 1, x, 0, 7000)",
     ),
     # Ranges too many to list don't matter where the values of an equation are checked.
-    ("DIMENSION(SOLUTIONS(SIN(x) = 0 AND COS(x) > 0, x, 0, 1000))", "160"),
+    ("DIMENSION(SOLUTIONS(SIN(x) = 0 AND COS(x) > 0, x, 0, 2000))", "319"),
     ("SOLVE(SIN(x) = 0 AND COS(x) = 1, x, 0, inf)", "SIN(x) = 0 AND COS(x) = 1"),
     ("SOLVE(SIN(x) = a AND x > 1, x, 0, 10)", "SIN(x) - a = 0 AND x - 1 > 0"),
     ("SOLVE(x^5 - x + 1 = 0 AND SIN(x) < 0, x, -2, 2)", "x^5 - x = -1 AND SIN(x) < 0"),
