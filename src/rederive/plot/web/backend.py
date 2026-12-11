@@ -64,6 +64,7 @@ from rederive.plot.model import (
     ends,
     entered,
     kept_ranges,
+    placed,
 )
 from rederive.plot.protocol import PARAMETRIZED, PlotKind, Prefer, WindowKind
 from rederive.plot.session import said
@@ -1046,6 +1047,7 @@ class Solid:
             standing.color, standing.paper = SOLID_PALETTE[index], SOLID_PAPER[index]
             self._counter += 1
             standing.wire = self.wired
+        standing.options = placed(standing, axis_names(self.plots))
         self._serial += 1
         standing.serial = self._serial
         # Typed domains are read with the grammar and context of the last surface added.

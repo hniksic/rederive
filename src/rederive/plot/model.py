@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from rederive.engine.context import Angle, Context
 from rederive.model.expr import Node
@@ -37,6 +37,7 @@ __all__ = [
     "entered",
     "kept_ranges",
     "naming",
+    "placed",
     "pointed",
     "reading",
     "roughly",
@@ -374,3 +375,22 @@ def axis_names(surfaces: Sequence[Surface]) -> tuple[str, str, str]:
         if not surface.spatial:
             return (*surface.axes, surface.vertical)
     return ("x", "y", "z")
+
+
+def placed(surface: Surface, names: Sequence[str]) -> Options:
+    """The options of `surface` with its floor variables on the axes of those names.
+
+    `names` are the axes of the window it goes into, as `axis_names` gives them. A
+    variable named as one of the two horizontal axes goes on that axis, and the other
+    takes the remaining one, so `z = y*t` in a window with the axes x, y and z has t on
+    the first axis and y on the second, lining up with a sphere drawn there. Where
+    neither variable is named so, the engine's order stands.
+    """
+    options = surface.options
+    if surface.spatial or len(options.variables) != 2:
+        return options
+    first, second = options.variables
+    one, two = names[:2]
+    if first != two and second != one:
+        return options
+    return replace(options, variables=(second, first))

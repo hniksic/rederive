@@ -3436,6 +3436,31 @@ def test_a_surface_beside_a_shape_names_the_axes_and_shares_its_scale(deep):
     assert deep.box_now.spans == ((-5.0, 5.0), (-5.0, 5.0), (-25.0, 25.0))
 
 
+def test_a_surface_puts_its_variables_on_the_axes_of_their_names():
+    from rederive.plot.model import placed
+
+    def floor(variables, names=("x", "y", "z"), kind=PlotKind.SURFACE):
+        return placed(_shape("1", kind, variables), names).variables
+
+    assert floor(("y", "t")) == ("t", "y")
+    assert floor(("t", "x")) == ("x", "t")
+    assert floor(("y", "x")) == ("x", "y")
+    assert floor(("x", "t")) == ("x", "t")
+    assert floor(("s", "t")) == ("s", "t")
+    assert floor(("v", "u"), ("u", "v", "w")) == ("u", "v")
+    # A vertical name is no floor axis, and parameters name no axis at all.
+    assert floor(("z", "t")) == ("z", "t")
+    assert floor(("y", "t"), kind=PlotKind.PARAMETRIC_SURFACE) == ("y", "t")
+
+
+def test_a_surface_beside_a_shape_lines_up_with_its_axes(deep):
+    deep.add(_shape(SPHERE))
+    surface = deep.add(_shape("t + 2*y", PlotKind.SURFACE, ("y", "t"), label="#2"))
+    assert surface.axes == ("t", "y")
+    assert deep.axis_names == ("t", "y", "z")
+    assert np.allclose(surface.values, surface.xs[:, None] + 2 * surface.ys[None, :])
+
+
 def test_a_box_typed_with_a_shape_in_the_window_is_kept_as_typed(deep):
     deep.add(_shape(SPHERE))
     deep.reframe((-1.0, 1.0), (-2.0, 2.0), (-3.0, 3.0))

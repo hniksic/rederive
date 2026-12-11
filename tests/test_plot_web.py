@@ -2316,6 +2316,18 @@ async def test_a_shapes_parameter_fields_show_its_names_and_one_turn(session, so
     assert pane.axes == ("x", "y", "z")
 
 
+async def test_a_surface_beside_a_shape_lines_up_with_its_axes(session, solids, engine):
+    # As on the desktop: y goes on the y axis the sphere is drawn in, not first.
+    session.add(_shaped(SPHERE))
+    pane = solids.panes[1]
+    await drain(page_of(solids), engine)
+    engine.sent.clear()
+    session.add(_landing("t + 2*y", "#2", PlotKind.SURFACE, ("y", "t")))
+    assert pane.axes == ("t", "y", "z")
+    await settle()
+    assert engine.sent[-1][2].model.axes == ("t", "y")
+
+
 async def test_typed_parameter_bounds_go_to_the_worker_as_trees(session, solids, engine):
     session.add(_shaped(SPHERE))
     pane = solids.panes[1]

@@ -42,7 +42,9 @@ To draw two curves together, Plot each expression in turn. Plotting an expressio
 replaces its old curve rather than adding one. An expression in three or more variables
 cannot be plotted. The axes take their names from the expression's own variables, except
 that a parametric surface or space curve has its parameters as variables, which name no
-axis, so its axes are x, y and z.
+axis, so its axes are x, y and z. In a 3D window, a surface's variable with the name of
+one of the window's horizontal axes goes on that axis, so `z = y*t` drawn beside a
+sphere has t on the first axis and y on the second, where the sphere has its y.
 
 The expression is simplified first, so a program it calls runs before anything is drawn.
 Where that leaves no formula, as with a program whose tests depend on the variable, the

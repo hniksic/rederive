@@ -73,6 +73,7 @@ from rederive.plot.model import (
     ends,
     entered,
     kept_ranges,
+    placed,
     unreal,
     written,
 )
@@ -640,6 +641,7 @@ class Window3D(QtWidgets.QMainWindow):
             surface.color, surface.paper = SOLID_PALETTE[index], SOLID_PAPER[index]
             self._counter += 1
             surface.wire = self.wired
+        surface.options = placed(surface, axis_names(self.plots))
         surface.item = gl.GLMeshItem(
             smooth=True, computeNormals=False, shader=None, glOptions="opaque"
         )
