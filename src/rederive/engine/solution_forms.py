@@ -81,6 +81,8 @@ from rederive.engine.to_sympy import (
     Logical,
     StringLiteral,
     Vector,
+    conjuncts_of,
+    disjuncts_of,
     in_degrees,
 )
 
@@ -256,15 +258,15 @@ def _conjunctions(formula: sp.Basic) -> list[list[sp.Basic]] | None:
     except Exception:
         return None
     found = []
-    for disjunct in sp.Or.make_args(normal):
+    for disjunct in disjuncts_of(normal):
         if disjunct is sp.true:
             return [[]]
         if disjunct is sp.false:
             continue
         literals = []
-        # A conjunction's operands come in no fixed order; solved in a fixed one, the
-        # elimination is the same every time.
-        for literal in sorted(sp.And.make_args(disjunct), key=sp.default_sort_key):
+        # Solved in the order of their sort keys, the operands give the same elimination
+        # however the conjunction was built.
+        for literal in sorted(conjuncts_of(disjunct), key=sp.default_sort_key):
             if isinstance(literal, sp.Not) and isinstance(literal.args[0], Relational):
                 literal = literal.args[0].negated
             if not isinstance(literal, Relational):
@@ -350,8 +352,8 @@ def _condition_options(
     if rewritten is sp.false:
         return []
     options: list[list[sp.Basic]] = []
-    for disjunct in sp.Or.make_args(rewritten):
-        parts = list(sp.And.make_args(disjunct))
+    for disjunct in disjuncts_of(rewritten):
+        parts = list(conjuncts_of(disjunct))
         if not all(isinstance(part, Relational) for part in parts):
             return [[relation]]
         if len(parts) == 1 and isinstance(parts[0], sp.Equality):
@@ -825,7 +827,7 @@ def _is_interval(entry: sp.Basic, names: list[str]) -> bool:
     variable (all values but some). An inequation in several variables that the solver
     left as it is is unsolved, and like any unsolved relation it is dropped."""
     excluded = sp.Equality if len(names) == 1 else (sp.Equality, sp.Unequality)
-    for part in sp.And.make_args(entry):
+    for part in conjuncts_of(entry):
         if isinstance(part, Relational) and not isinstance(part, excluded):
             if any(
                 getattr(symbol, "name", None) in names for symbol in part.free_symbols
@@ -1224,7 +1226,7 @@ def _kind(part: sp.Basic, symbols: tuple[sp.Symbol, ...]) -> int:
         return _CONDITION
     if _is_interval(part, [symbol.name for symbol in symbols]):
         return _RANGE
-    relations = sp.And.make_args(part)
+    relations = conjuncts_of(part)
     if all(
         not relation.has(*symbols)
         or (
@@ -1306,7 +1308,7 @@ def _lower_end(block: list[_Disjunct], symbol: sp.Symbol) -> sp.Basic | None:
     if len(block) != 1 or block[0][1]:
         return None
     end: sp.Basic = -sp.oo
-    for relation in sp.And.make_args(block[0][0]):
+    for relation in conjuncts_of(block[0][0]):
         if not isinstance(relation, Relational):
             return None
         if relation.rhs == symbol:
@@ -1343,7 +1345,7 @@ def _underdetermined(
     if relations is not None:
         if relations in done:
             return None
-        echelon = _echelon(list(sp.And.make_args(relations)), symbols, context)
+        echelon = _echelon(list(conjuncts_of(relations)), symbols, context)
         if echelon is not None:
             done.append(relations)
             return echelon
@@ -1541,7 +1543,7 @@ def _bounded(
         if _is_interval(part, [symbol.name]) and solved_range(part, symbol):
             cut = confined(part, symbol, bounds, context)
             if cut is None:
-                cut = (InOrder(*sp.And.make_args(part), *between(symbol, bounds)),)
+                cut = (InOrder(*conjuncts_of(part), *between(symbol, bounds)),)
             _cut(kept, cut, symbol)
             continue
         kept.others.append(part)
@@ -1573,7 +1575,7 @@ def _possible(
                 *outer,
                 *(
                     relation
-                    for relation in sp.And.make_args(part)
+                    for relation in conjuncts_of(part)
                     if not relation.has(*symbols)
                 ),
             )

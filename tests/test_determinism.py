@@ -52,6 +52,15 @@ CASES = [
     "x^n*y^n*(x*y)^(-n)",
 ]
 
+#: Inputs whose soLve goes through the steps that choose among equals: a disjunction is
+#: solved disjunct by disjunct, and its entries listed in a fixed order.
+SOLVED = [
+    "x = 1 OR y = 2",
+    "(x = -2 OR x = 2) AND y = 5",
+    "SOLVE((x = 3 AND y = 4) OR (x = 1 AND y = 2), [x, y])",
+    "x < 0 AND y = 1 OR x > 2 AND y = 1",
+]
+
 _SCRIPT = """
 import asyncio, json, sys
 from rederive.model.session import Session
@@ -63,6 +72,10 @@ for text in json.loads(sys.argv[1]):
     entry = session.author(text)
     answer = asyncio.run(session.simplify(f"#{entry.number}"))
     answers.append(write_expression(answer.node))
+for text in json.loads(sys.argv[2]):
+    entry = session.author(text)
+    solved = asyncio.run(session.solve(f"#{entry.number}"))
+    answers.append([each.text for each in solved])
 print(json.dumps(answers))
 """
 
@@ -70,7 +83,7 @@ print(json.dumps(answers))
 def _started(seed: str) -> subprocess.Popen:
     environment = dict(os.environ, PYTHONHASHSEED=seed)
     return subprocess.Popen(
-        [sys.executable, "-c", _SCRIPT, json.dumps(CASES)],
+        [sys.executable, "-c", _SCRIPT, json.dumps(CASES), json.dumps(SOLVED)],
         env=environment,
         stdout=subprocess.PIPE,
         text=True,
@@ -82,7 +95,7 @@ def test_answers_are_the_same_under_every_hash_seed():
     first, *others = (
         json.loads(process.communicate(timeout=600)[0]) for process in processes
     )
-    assert len(first) == len(CASES)
+    assert len(first) == len(CASES) + len(SOLVED)
     for other in others:
         assert other == first
 

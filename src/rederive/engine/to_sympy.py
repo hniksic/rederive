@@ -166,7 +166,9 @@ __all__ = [
     "vector_from",
     "authored_conditionals",
     "chosen_from",
+    "conjuncts_of",
     "connected",
+    "disjuncts_of",
     "divided",
     "dotted",
     "integer_root",
@@ -787,6 +789,20 @@ class InOrderOr(sp.Or):
         disjunction = sp.Basic.__new__(cls, *args)
         disjunction._argset = frozenset(args)
         return disjunction
+
+
+def conjuncts_of(expression: sp.Basic) -> tuple[sp.Basic, ...]:
+    """The operands of a conjunction in its order, or the expression alone: sympy's
+    canonical order, or the order an `InOrder` was given. `sp.And.make_args` gives a
+    frozenset, whose order varies with the process's hash seed, so whatever follows that
+    order would come out differently from run to run."""
+    return expression.args if isinstance(expression, sp.And) else (expression,)
+
+
+def disjuncts_of(expression: sp.Basic) -> tuple[sp.Basic, ...]:
+    """The operands of a disjunction in its order, or the expression alone (see
+    `conjuncts_of`)."""
+    return expression.args if isinstance(expression, sp.Or) else (expression,)
 
 
 class Written(InOrder):

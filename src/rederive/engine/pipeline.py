@@ -131,6 +131,7 @@ from rederive.engine.to_sympy import (
     Vector,
     as_condition,
     authored_conditionals,
+    conjuncts_of,
     connected,
     digit_count,
     in_written_order,
@@ -3433,7 +3434,7 @@ def _hurwitz_zeta_poles(value: sp.Basic) -> sp.Basic:
     cases = []
     for case, condition in value.args:
         if case.has(sp.zeta):
-            tests = sp.And.make_args(condition)
+            tests = conjuncts_of(condition)
             condition = sp.And(*(t for t in tests if not pole(t, tests, case)))
         cases.append((case, condition))
     return sp.Piecewise(*cases)

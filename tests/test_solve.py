@@ -1524,7 +1524,9 @@ DISJUNCTIONS = [
     # equation's.
     ("SOLVE(8*x^3 - 9*x^2 = 0, x)", (), ["x = 0", "x = 9/8"]),
     ("x = 1 OR x^2 = 4", (), ["x = -2", "x = 1", "x = 2"]),
-    ("x = 1 OR x > 3", (), ["x > 3", "x = 1"]),
+    # Values and ranges of one variable are listed along the line, as an inequality's.
+    ("x > 3 OR x = 1", (), ["x = 1", "x > 3"]),
+    ("x = 5 OR x < 3", (), ["x < 3", "x = 5"]),
     ("(x = 1 AND y = 2) OR (x = 3 AND y = 4)", (), ["x = 1 AND y = 2", "x = 3 AND y = 4"]),
     # A solution under conditions is a solution under them each.
     ("(x = -2 OR x = 2) AND a = b", ("x",), ["x = -2 AND a = b", "x = 2 AND a = b"]),

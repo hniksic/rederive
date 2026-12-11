@@ -436,7 +436,8 @@ def differentiates_back(
         earlier.append(condition)
         if where is None:
             return False
-        for region in sp.Or.make_args(where) if where is not sp.false else ():
+        regions = where.args if isinstance(where, sp.Or) else (where,)
+        for region in regions if where is not sp.false else ():
             if not _holds_in(region, case, integrand, variable):
                 return False
     return True
@@ -452,7 +453,7 @@ def _holds_in(
     `a` to 1) or equates it to something free of it. With several solutions, each is
     proved. Equations that pin nothing are ignored.
     """
-    conditions = sp.And.make_args(region)
+    conditions = region.args if isinstance(region, sp.And) else (region,)
     if any(isinstance(c, sp.Eq) and c.has(variable) for c in conditions):
         return True
     choices: list[dict[sp.Basic, sp.Basic]] = [{}]

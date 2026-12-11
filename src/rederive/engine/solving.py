@@ -80,6 +80,8 @@ from rederive.engine.to_sympy import (
     Vector,
     arcs_off_the_line,
     arctangent,
+    conjuncts_of,
+    disjuncts_of,
 )
 from rederive.syntax.names import INTEGER_PREFIX, is_arbitrary_integer
 
@@ -629,13 +631,12 @@ def _disjunction(
     `x = 9/8 OR x = 0` is the entries `x = 0` and `x = 9/8`. Each disjunct is solved
     for the same variables, chosen for the whole as for the largest of them, the
     values of a single variable are listed in the order of an equation's, and ranges
-    of it that contain or overlap one another are joined (see `merged_ranges`)."""
-    disjuncts = sp.Or.make_args(expression)
+    of it that contain or overlap one another are joined (see `merged_ranges`). The
+    entries of a single variable are listed as `_entries_along_the_line` puts them, the
+    entries of several in the order of the disjuncts."""
+    disjuncts = disjuncts_of(expression)
     if not variables:
-        count = max(
-            len(sp.And.make_args(disjunct)) if isinstance(disjunct, sp.And) else 1
-            for disjunct in disjuncts
-        )
+        count = max(len(conjuncts_of(disjunct)) for disjunct in disjuncts)
         chosen = solution_variables(expression, context, count)
         variables = tuple(variable.name for variable in chosen)
     entries: list[sp.Basic] = []
@@ -664,8 +665,27 @@ def _disjunction(
         if merged is not None:
             rest = [entry for index, entry in enumerate(entries) if index not in places]
             rest[places[0] : places[0]] = merged
-            return tuple(rest)
+            entries = rest
+        return tuple(_entries_along_the_line(entries, variable))
     return tuple(entries)
+
+
+def _entries_along_the_line(
+    entries: list[sp.Basic], variable: sp.Symbol
+) -> list[sp.Basic]:
+    """The entries of a disjunction in `variable` in output order: the values and ranges
+    with number ends first, by where they start on the real line and then by where they
+    end (`x < 3`, `x = 5`, `x > 7`), as an inequality's solutions are listed. The other
+    entries follow in the order of their sort keys, as `_ordered` puts values that
+    aren't numbers after the numbers."""
+
+    def place(entry: sp.Basic) -> tuple[int, float, float, tuple]:
+        region = _region(entry, variable)
+        if region is None or region is sp.S.EmptySet:
+            return (1, 0.0, 0.0, sp.default_sort_key(entry))
+        return (0, float(region.inf), float(region.sup), ())
+
+    return sorted(entries, key=place)
 
 
 def merged_values(values: Sequence[sp.Basic]) -> list[sp.Basic]:
@@ -5320,7 +5340,7 @@ def _bounded_ranges(
         elif solved_range(entry, variable):
             cut = confined(entry, variable, bounds, context, constants)
             if cut is None:
-                cut = (InOrder(*sp.And.make_args(entry), *between(variable, bounds)),)
+                cut = (InOrder(*conjuncts_of(entry), *between(variable, bounds)),)
         else:
             cut = (entry,)
         bounded.extend(part for part in cut or () if part not in bounded)
@@ -5350,7 +5370,7 @@ def solved_range(entry: sp.Basic, variable: sp.Symbol) -> bool:
             or relation.rhs == variable
             and not relation.lhs.has(variable)
         )
-        for relation in sp.And.make_args(entry)
+        for relation in conjuncts_of(entry)
     )
 
 
@@ -5359,7 +5379,7 @@ def _region(entry: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     at, or None."""
     region: sp.Set = sp.S.Reals
     excluded: list[sp.Basic] = []
-    for relation in sp.And.make_args(entry):
+    for relation in conjuncts_of(entry):
         if not isinstance(relation, Relational):
             return None
         if relation.rhs == variable:
