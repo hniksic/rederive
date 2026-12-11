@@ -113,6 +113,91 @@ def test_a_surface_solved_for_its_vertical_axis_is_its_other_side():
     assert float(height(np.array([0.0]), np.array([0.0]))[0]) == pytest.approx(100 / 9)
 
 
+@pytest.mark.parametrize(
+    ("text", "variables"),
+    [
+        ("z = y + 1", ("y", "z")),
+        ("z = x^2", ("x", "z")),
+        ("x^2 = z", ("x", "z")),
+        ("z = 5", ("z",)),
+        ("5 = z", ("z",)),
+    ],
+)
+def test_z_solved_in_x_or_y_alone_is_a_surface_over_both(text, variables):
+    # The names decide: `z = y + 1` is a plane, and `z = 5` a level one.
+    plotted = kind_of(text, variables)
+    assert (plotted.kind, plotted.variables, plotted.vertical) == (
+        PlotKind.SURFACE,
+        ("x", "y"),
+        "z",
+    )
+
+
+def test_a_surface_solved_in_one_floor_variable_is_constant_along_the_other():
+    plotted = kind_of("z = y + 1", ("y", "z"))
+    height = evaluate.closure(plotted.node, Context(), plotted.variables)
+    xs, ys = np.meshgrid([-2.0, 0.0, 3.0], [-1.0, 4.0])
+    assert np.array_equal(height(xs, ys), ys + 1)
+
+
+@pytest.mark.parametrize(
+    ("text", "variables", "kind"),
+    [
+        ("w = v + 1", ("v", "w"), PlotKind.CURVE),
+        ("y = z + 1", ("y", "z"), PlotKind.IMPLICIT),
+        ("x = z^2", ("x", "z"), PlotKind.IMPLICIT),
+        ("z = t^2", ("t", "z"), PlotKind.CURVE),
+    ],
+)
+def test_other_equations_in_two_variables_stay_in_the_plane(text, variables, kind):
+    assert kind_of(text, variables).kind is kind
+
+
+@pytest.mark.parametrize(
+    ("text", "variables", "assigned", "kind"),
+    [
+        ("z = 3*y", ("y", "z"), "x", PlotKind.CURVE),
+        ("z = x + 1", ("x", "z"), "y", PlotKind.CURVE),
+        ("z = 5", ("z",), "x", PlotKind.IMPLICIT),
+    ],
+)
+def test_z_solved_in_one_floor_variable_is_no_surface_where_the_other_has_a_value(
+    text, variables, assigned, kind
+):
+    # With `x := 3`, `z = x*y` is `z = 3*y`, and x is no variable to be an axis.
+    plotted = classify(
+        parsed(text), variables, text, None, lambda name: name == assigned
+    )
+    assert plotted.kind is kind
+
+
+@pytest.mark.parametrize(
+    ("text", "variables"),
+    [
+        ("[z = x^2, x = 1]", ("x", "z")),
+        ("[z = y + 1, y = 2]", ("y", "z")),
+        ("[z = x^2, x^2 + z^2 = 4]", ("x", "z")),
+        ("[z = x^2, z < x]", ("x", "z")),
+    ],
+)
+def test_a_vector_whose_members_cannot_all_be_surfaces_is_read_in_the_plane(
+    text, variables
+):
+    plotted = kind_of(text, variables)
+    assert plotted.kind is PlotKind.FAMILY
+    assert plotted.members[0].kind is PlotKind.CURVE
+
+
+def test_a_vector_of_z_solved_in_one_floor_variable_is_surfaces_over_both():
+    plotted = kind_of("[z = y + 1, z = y^2]", ("y", "z"))
+    assert (plotted.kind, plotted.variables, plotted.vertical) == (
+        PlotKind.SURFACES,
+        ("x", "y"),
+        "z",
+    )
+    assert [member.kind for member in plotted.members] == [PlotKind.SURFACE] * 2
+
+
 def test_a_curve_solved_for_its_vertical_axis_gaps_its_pole_like_the_function():
     # `y = 1/x` is the curve `1/x`, so it breaks at the pole where the zero contour of
     # `y - 1/x` would draw a vertical line.
@@ -4523,6 +4608,20 @@ async def test_a_program_the_simplification_cannot_settle_is_sent_as_written(app
         assert request.options.variables == ("x",)
         assert request.pointwise
         assert request.node == app.session.entries[1].node
+
+
+@pytest.mark.parametrize("text", ["z = x*y", "z = g(y)"])
+async def test_an_assigned_x_is_no_axis_of_z_solved_in_y(app, text):
+    # Closed form, `z = x*y` is `z = 3*y`; point by point, `z = g(y)` returns the
+    # assigned x below 15. Neither is a surface over a grid of x.
+    async with app.run_test() as pilot:
+        await authored(pilot, app, "x := 3")
+        await authored(pilot, app, "g(t) := PROG(IF(t < 15, RETURN x), t)")
+        await authored(pilot, app, text)
+        await pilot.press("p", "p")
+        request = app.plots.sent[0]
+        assert request.kind is PlotKind.CURVE
+        assert (request.options.variables, request.options.vertical) == (("y",), "z")
 
 
 async def test_what_simplifies_to_a_closed_form_is_sent_simplified(app):

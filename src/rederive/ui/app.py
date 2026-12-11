@@ -4999,7 +4999,14 @@ class RederiveApp(App[None]):
         form = await self.session.plot_form(request)
         drawn = form.exact
         text = write_expression(target)
-        plotted = classify(drawn, form.variables, text, form.relation)
+        context = self.session.context
+        plotted = classify(
+            drawn,
+            form.variables,
+            text,
+            form.relation,
+            lambda name: context.assigned(name) is not None,
+        )
         kind = plotted.kind
         options = plotted.options
         if kind in (plots.PlotKind.FAMILY, plots.PlotKind.SURFACES):

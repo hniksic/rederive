@@ -26,7 +26,7 @@ kinds of window it opens.
 | In 3D | Drawn as |
 |---|---|
 | two variables | a surface: `1/(9 + x^2 + y^2)` |
-| z = f(x, y) | a surface, z on the vertical axis |
+| z = f(x, y) | a surface, z on the vertical axis; f may hold only x, only y or neither, as in the planes `z = y + 1` and `z = 5` |
 | a vector of either form | a surface for each, in one picture |
 | [u, v, w] in two variables | a parametric surface, the points [x, y, z]: `[2COS(s)SIN(t), 2SIN(s)SIN(t), 2COS(t)]` |
 | [u, v, w] in one variable | a space curve: `[2COS(s), 2SIN(s), s/2]` |

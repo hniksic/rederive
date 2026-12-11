@@ -26,8 +26,9 @@ size), one per direction.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 
 from rederive.model.expr import Kind, Node
 from rederive.model.settings import Settings
@@ -52,6 +53,9 @@ COMBINATIONS = frozenset({Kind.NOT, Kind.AND, Kind.OR, Kind.XOR, Kind.IMP, Kind.
 
 #: The kinds a member of a vector can have in a 2D window.
 FLAT = frozenset({PlotKind.CURVE, PlotKind.IMPLICIT, PlotKind.REGION})
+
+#: The floor of a surface given as `z = f(x)`, `z = f(y)` or `z = c`.
+FLOOR = ("x", "y")
 
 
 class Unplottable(Exception):
@@ -92,7 +96,11 @@ class Plotted:
 
 
 def classify(
-    node: Node, variables: Sequence[str], text: str = "", relation: str | None = None
+    node: Node,
+    variables: Sequence[str],
+    text: str = "",
+    relation: str | None = None,
+    assigned: Callable[[str], bool] | None = None,
 ) -> Plotted:
     """Classify `node` as a plot, given the variables the engine found in it.
 
@@ -100,12 +108,22 @@ def classify(
     tree evaluates to: `IM(u = v)` is a call but plots as the equation. A tree
     written as a relation is classified as written, regardless of evaluation.
 
+    `assigned` tells whether the session gives a name a value. Such a name is no
+    variable, so it can't be an axis that `z = f(y)` adds to the variables it holds.
+
     Raises `Unplottable` if nothing fits, with the message for the message line.
     """
     names = tuple(variables)
     if node.kind is not Kind.REL and relation is not None:
         node = _as_relation(node, relation)
-    for reading in (_solved, _equation, _region, _vector, _scalar):
+    floor = assigned is None or not any(assigned(name) for name in FLOOR)
+    for reading in (
+        partial(_solved, floor=floor),
+        _equation,
+        _region,
+        partial(_vector, floor=floor),
+        _scalar,
+    ):
         plotted = reading(node, names)
         if plotted is not None:
             return plotted
@@ -127,7 +145,7 @@ def _refusal(names: tuple[str, ...], text: str) -> str:
     return NOT_A_PLOT.format(text=text)
 
 
-def _solved(node: Node, names: tuple[str, ...]) -> Plotted | None:
+def _solved(node: Node, names: tuple[str, ...], *, floor: bool) -> Plotted | None:
     """`z = f(x, y)` or `y = u(x)`: an equation solved for the vertical axis.
 
     The lone variable is the vertical axis and the others the abscissa or the floor,
@@ -136,10 +154,15 @@ def _solved(node: Node, names: tuple[str, ...]) -> Plotted | None:
     two variables, the lone one must be the second in axis order: `x = 1/y` gives x
     as a function of y, which is drawn as an implicit curve. This is the only rule
     that accepts three variables.
+
+    With fewer variables, the names decide whether it is a curve or a surface: solved
+    for z with only x, only y or neither on the other side, as in `z = y + 1`, `z = x^2`
+    and `z = 5`, it is a surface over x and y, while `w = v + 1` is a curve. `floor`
+    says whether x and y are free to be those axes, neither having a value.
     """
     if node.kind is not Kind.REL or node.value != "=" or len(node.children) != 2:
         return None
-    if len(names) not in (2, 3):
+    if len(names) not in (1, 2, 3):
         return None
     left, right = node.children
     for side, other in ((left, right), (right, left)):
@@ -148,11 +171,13 @@ def _solved(node: Node, names: tuple[str, ...]) -> Plotted | None:
         name = str(side.value)
         if name not in names or name in _names_in(other):
             continue
-        floor = tuple(found for found in names if found != name)
+        axes = tuple(found for found in names if found != name)
         if len(names) == 3:
-            return Plotted(PlotKind.SURFACE, floor, name, other)
-        if name == names[1]:
-            return Plotted(PlotKind.CURVE, floor, name, other)
+            return Plotted(PlotKind.SURFACE, axes, name, other)
+        if floor and name == "z" and set(axes) < set(FLOOR):
+            return Plotted(PlotKind.SURFACE, FLOOR, name, other)
+        if len(names) == 2 and name == names[1]:
+            return Plotted(PlotKind.CURVE, axes, name, other)
     return None
 
 
@@ -174,7 +199,7 @@ def _region(node: Node, names: tuple[str, ...]) -> Plotted | None:
     return None
 
 
-def _vector(node: Node, names: tuple[str, ...]) -> Plotted | None:
+def _vector(node: Node, names: tuple[str, ...], *, floor: bool) -> Plotted | None:
     """The interpretations of a vector, in the order they are tried.
 
     A pair of plain expressions is a point or a parametric curve, and three are a space
@@ -201,7 +226,7 @@ def _vector(node: Node, names: tuple[str, ...]) -> Plotted | None:
         return _rows(node, names)
     if len(children) < 2 or any(child.kind is Kind.VECTOR for child in children):
         return None
-    return _members(node, names)
+    return _members(node, names, floor=floor)
 
 
 def _spatial(node: Node, names: tuple[str, ...]) -> Plotted | None:
@@ -239,7 +264,7 @@ def _rows(node: Node, names: tuple[str, ...]) -> Plotted | None:
     return _family(node, PlotKind.SURFACES, names, "", members)
 
 
-def _members(node: Node, names: tuple[str, ...]) -> Plotted | None:
+def _members(node: Node, names: tuple[str, ...], *, floor: bool) -> Plotted | None:
     """A vector of things to plot together, each classified as it would be alone.
 
     So `[x = 4, x - 6, x^2]` is a vertical line and two curves. Its members can share
@@ -247,8 +272,20 @@ def _members(node: Node, names: tuple[str, ...]) -> Plotted | None:
     one abscissa. Otherwise they are surfaces over one floor: `z = f(x, y)` or an
     expression in those two variables; a member in fewer variables is a surface that is
     constant along the others, as `x` is in `[x + y, x]`.
+
+    Where `z = x^2` is a surface over x and y (see `_solved`) but its fellows can't all
+    be, the vector is read in the plane: `[z = x^2, x = 1]` is a curve and a line.
     """
-    members = [_member(child, names) for child in node.children]
+    found = _together(node, names, floor=floor)
+    if found is None and floor:
+        return _together(node, names, floor=False)
+    return found
+
+
+def _together(node: Node, names: tuple[str, ...], *, floor: bool) -> Plotted | None:
+    """The members of a vector in one 2D window or over one floor, as `_members`
+    describes, or None where they fit neither."""
+    members = [_member(child, names, floor=floor) for child in node.children]
     if any(member is None for member in members):
         return None
     found = [member for member in members if member is not None]
@@ -271,7 +308,7 @@ def _members(node: Node, names: tuple[str, ...]) -> Plotted | None:
         floors = {names}
     if len(floors) != 1:
         return None
-    floor = floors.pop()
+    common = floors.pop()
 
     def standing(member: Plotted) -> bool:
         """Whether the member is a surface over the floor, or can be read as one."""
@@ -279,23 +316,25 @@ def _members(node: Node, names: tuple[str, ...]) -> Plotted | None:
             return True
         # A plain expression, not `y = u(x)`, which is a curve in the plane.
         plain = member.kind is PlotKind.CURVE and member.node is None
-        return plain and set(member.variables) <= set(floor)
+        return plain and set(member.variables) <= set(common)
 
     if not all(standing(member) for member in found):
         return None
     vertical = next((member.vertical for member in found if member.vertical), "")
-    found = [replace(member, kind=PlotKind.SURFACE, variables=floor) for member in found]
-    return _family(node, PlotKind.SURFACES, floor, vertical, found)
+    found = [
+        replace(member, kind=PlotKind.SURFACE, variables=common) for member in found
+    ]
+    return _family(node, PlotKind.SURFACES, common, vertical, found)
 
 
-def _member(node: Node, names: tuple[str, ...]) -> Plotted | None:
+def _member(node: Node, names: tuple[str, ...], *, floor: bool) -> Plotted | None:
     """One member of a vector, classified as it would be alone.
 
     Solved equations and fields are read in the vector's variables, so they share its
     axes. An expression is read in the variables it holds, so `x^2` beside `y = 1/x` is
     a curve rather than a surface.
     """
-    for reading in (_solved, _equation, _region):
+    for reading in (partial(_solved, floor=floor), _equation, _region):
         plotted = reading(node, names)
         if plotted is not None:
             return plotted
