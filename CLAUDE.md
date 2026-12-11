@@ -44,6 +44,7 @@ terminal UIO over over a SymPy-based engine. Python 3.14+, managed with `uv`.
 - An identity is applied only where it holds for every value the variables may take.
   An undeclared variable is real, so `SQRT(x^2)` is `ABS(x)`, not `x`.
 - Arithmetic is exact: no floating point in computing or representing numbers.
+- A result never depends on machine speed: limit work by counts, never by elapsed time.
 - A symbolic answer rests on exact computation only. Numeric evaluation never decides
   a symbolic fact (that an expression is zero or constant, a sign, an equality,
   independence of a variable); what can't be decided exactly stays undecided. A numeric
