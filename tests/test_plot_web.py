@@ -2502,6 +2502,105 @@ def test_a_shape_with_no_real_points_says_so_in_its_own_words():
     assert answer["words"] == "#1: no real points over its parameter ranges"
 
 
+# -- implicit surfaces in a pane --------------------------------------------------
+
+BALL = "x^2 + y^2 + z^2 = 16"
+CUBE = (VIEW, VIEW, VIEW)
+
+
+def _carved(text=BALL, box=CUBE):
+    request = _shape_grid(text, PlotKind.IMPLICIT_SURFACE, ("x", "y", "z"))
+    return dataclasses.replace(request, box=box)
+
+
+def test_an_implicit_surface_crosses_as_plot_surface_builds_it():
+    from rederive.plot import evaluate
+    from rederive.plot.surface import Box, carved
+
+    box = ((-5.0, 5.0), (-4.0, 6.0), (-5.0, 5.0))
+    answer = _standing(_carved(box=box))
+    assert answer["trouble"] == ""
+    f = evaluate.difference(parsed(BALL), Context(), ("x", "y", "z"))
+    xs, ys, zs, values = evaluate.volume_eval(f, *box, 16)
+    built = carved(xs, ys, zs, values, Box(*box))
+    assert np.array_equal(answer["vertices"], built.vertexes.ravel())
+    assert np.array_equal(answer["faces"], built.faces.ravel())
+    assert np.array_equal(answer["wire"], built.points.ravel())
+    assert answer["colors"].size == answer["vertices"].size
+    # It has no spans to pool and wants the box it was given, which it was drawn in.
+    assert answer["span"] == []
+    assert answer["wanted"] == answer["ranges"] == [v for span in box for v in span]
+    assert (answer["empty"], answer["words"]) == (False, "")
+
+
+def test_an_implicit_surface_with_nothing_in_the_box_says_so():
+    answer = _standing(_carved("x^2 + y^2 + z^2 = 400"))
+    assert (answer["empty"], answer["quiet"]) == (True, True)
+    assert answer["words"] == "#1: no solution found in the box"
+    assert answer["vertices"].size == 0
+    # Sides that only touch are not said to have no solution.
+    touching = dataclasses.replace(_carved("(x + y + z)^2 = 0"), grid=(17, 17))
+    answer = _standing(touching)
+    assert answer["empty"] is True and answer["faces"].size == 0
+    assert answer["words"] == (
+        "#1: the sides meet in the box without crossing, so no surface is drawn"
+    )
+
+
+def test_an_implicit_surface_of_too_many_triangles_says_how_it_was_sampled():
+    answer = _standing(dataclasses.replace(_carved("SIN(x*y*z) = 0"), grid=(128, 128)))
+    assert answer["empty"] is False and answer["quiet"] is True
+    assert re.fullmatch(
+        r"#1: sampled \d+ to a side, since a finer grid makes too many triangles",
+        answer["words"],
+    )
+
+
+def _implicit(text=BALL, label="#1", variables=("x", "y", "z")):
+    return _landing(text, label, PlotKind.IMPLICIT_SURFACE, variables)
+
+
+async def test_an_implicit_surface_is_asked_for_over_the_box_wherever_it_goes(
+    session, solids, engine
+):
+    session.add(_implicit())
+    pane = solids.panes[1]
+    assert pane.axes == ("x", "y", "z")
+    await settle()
+    assert engine.sent[-1][2].box == CUBE
+    pane.say["stood"](1, [], [*DOMAIN, -5.0, 5.0], [], False)
+    await answered(solids, engine)
+    # Drawn in the box it asked for, it is asked for nothing more.
+    at = len(engine.sent)
+    pane.say["stood"](1, [], [*DOMAIN, -5.0, 5.0], [], False)
+    await answered(solids, engine)
+    assert engine.sent[at:] == []
+    # A parametric sphere of radius 7 widens the box, and the implicit surface is asked
+    # for again over the new one, once.
+    session.add(_shaped("[7*COS(s)*SIN(t), 7*SIN(s)*SIN(t), 7*COS(t)]", "#2"))
+    await answered(solids, engine)
+    at = len(engine.sent)
+    pane.say["stood"](2, [-7.0, 7.0, -7.0, 7.0] * 3, [-7.0, 7.0] * 3, [0, 1, 0, 1])
+    pane.say["stood"](2, [-7.0, 7.0, -7.0, 7.0] * 3, [-7.0, 7.0] * 3, [0, 1, 0, 1])
+    await drain(page_of(solids), engine)
+    asked = [one[2] for one in engine.sent[at:] if one[2].plot == 1]
+    assert [one.box for one in asked] == [((-7.0, 7.0),) * 3]
+    assert session.backend.panes[1].box == ((-7.0, 7.0),) * 3
+
+
+async def test_an_implicit_surface_with_no_solutions_keeps_its_words(session, solids):
+    session.add(_plotted("x^2 + 2*y^2 - 3"))
+    session.add(_implicit("x^2 + y^2 + z^2 = 400", "#2"))
+    pane = solids.panes[1]
+    await settle()
+    pane.say["stood"](1, [-3.0, 72.0, -3.0, 70.0], [*DOMAIN, -5.0, 5.0])
+    assert pane.message == "Surfaces are cut at the box"
+    # The page shows the answer's words, and the box's are not said over them.
+    pane.message = "#2: no solution found in the box"
+    pane.say["stood"](2, [], [*DOMAIN, -5.0, 5.0], [], True)
+    assert pane.message == "#2: no solution found in the box"
+
+
 async def test_a_legend_row_picks_the_shape_its_fields_are_about(session, solids):
     session.add(_shaped(SPHERE))
     session.add(_shaped(HELIX, "#2", PlotKind.SPACE_CURVE, ("s",)))

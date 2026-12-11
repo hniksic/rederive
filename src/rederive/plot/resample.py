@@ -31,10 +31,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from rederive.plot import view
 from rederive.plot.model import DEFAULT_TURN, DEFAULT_TURN_DEGREES, FIELDS, Plot
 from rederive.plot.protocol import PARAMETRIZED, SPATIAL, PlotKind
 
-__all__ = ["grid_job", "job", "keyed", "wanted"]
+__all__ = ["grid_job", "job", "keyed", "volume_count", "wanted"]
 
 #: Delay after the last view change before resampling: long enough that a drag causes
 #: one resample rather than sixty, short enough to feel immediate on release.
@@ -52,6 +53,15 @@ MAX_GRID = 512
 #: 4096 points, a 32 by 32 surface 1024.
 POINTWISE_FIELD = 64
 POINTWISE_SURFACE = 32
+
+#: The most samples per axis of an implicit surface, which is sampled over a volume: the
+#: grid fields allow 256, which is 16.7 million points in three dimensions. Evaluated
+#: point by point, a 16 by 16 by 16 volume is 4096 points, as many as a field.
+VOLUME_GRID = 128
+POINTWISE_VOLUME = 16
+
+#: The coarsest grid an implicit surface is sampled on to keep its mesh small.
+COARSEST_VOLUME = 8
 
 
 def keyed(window: int, plot: Plot) -> tuple[int, int]:
@@ -105,21 +115,32 @@ def grid_job(
     xdomain: tuple[float, float],
     ydomain: tuple[float, float],
     grid: tuple[int, int],
+    box: view.Spans | None = None,
 ) -> Callable[..., Any]:
-    """The sampling job for a 3D plot: a surface over a domain, or a parametric
-    surface or space curve over its own parameters.
+    """The sampling job for a 3D plot: a surface over a domain, a parametric surface
+    or space curve over its own parameters, or an implicit surface over the box.
 
     This is the only evaluation in a 3D window. Camera moves never re-evaluate; only
-    typing a new domain, grid or parameter range does.
+    typing a new domain, grid or parameter range does, and for an implicit surface,
+    anything that moves the box.
 
     The answer is the closure, the samples of the two horizontal axes or the
     parameters, the values (heights, or points with a last axis of three), the refined
-    boundary, and the parameter ranges sampled over (none for a surface).
+    boundary, and the parameter ranges sampled over (none for a surface). An implicit
+    surface's answer is the closure, the samples of the three axes, the values of
+    `u - v` over them, and the box it was sampled over: `box`, or without one the box
+    of a window holding it alone.
     """
     from rederive.plot import evaluate
 
     if surface.kind in SPATIAL:
         return _spatial(surface, grid)
+    if surface.kind is PlotKind.IMPLICIT_SURFACE:
+        if box is None:
+            alone = view.boxed(xdomain, ydomain, (), (), implicit=True)
+            assert alone is not None
+            box = alone.spans
+        return _volume(surface, box, grid)
     node, context, names = surface.node, surface.context, surface.axes
     pointwise = getattr(surface, "pointwise", False)
     made = surface.closure
@@ -177,6 +198,51 @@ def _spatial(plot: Any, grid: tuple[int, int]) -> Callable[..., Any]:
         us, vs, points = evaluate.grid_eval(f, ranges[0], ranges[1], nu, nv)
         boundary = evaluate.grid_boundary(f, us, vs, points)
         return f, us, vs, points, boundary, tuple(ranges)
+
+    return work
+
+
+def volume_count(surface: Any, grid: tuple[int, int]) -> int:
+    """The samples per axis an implicit surface is asked for: the finer of the grid's
+    two counts, at most `VOLUME_GRID`, or `POINTWISE_VOLUME` evaluated point by
+    point."""
+    pointwise = getattr(surface, "pointwise", False)
+    return min(max(grid), POINTWISE_VOLUME if pointwise else VOLUME_GRID)
+
+
+def _volume(surface: Any, box: view.Spans, grid: tuple[int, int]) -> Callable[..., Any]:
+    """The sampling job for an implicit surface: `u - v` over the box, with
+    `volume_count` samples on each axis.
+
+    A surface that folds often, such as `SIN(x*y*z) = 0`, or a field that is noise,
+    would make millions of triangles on a fine grid, more than the browser's worker
+    has memory for. So the triangles are counted first, which is cheap, and where
+    there would be more than `surface.MOST_TRIANGLES`, the box is sampled again more
+    coarsely until they fit; the window says so.
+    """
+    from rederive.plot import evaluate
+    from rederive.plot import surface as geometry
+
+    node, context = surface.node, surface.context
+    names = surface.options.variables
+    pointwise = getattr(surface, "pointwise", False)
+    made = getattr(surface, "closure", None)
+    count = volume_count(surface, grid)
+
+    def work(_report: Callable[..., None]) -> Any:
+        f = made
+        if f is None:
+            f = evaluate.difference(node, context, names, pointwise)
+        evaluate.budgeted(f)
+        side = count
+        while True:
+            xs, ys, zs, values = evaluate.volume_eval(f, *box, side)
+            many = geometry.triangles(values)
+            if many <= geometry.MOST_TRIANGLES or side <= COARSEST_VOLUME:
+                return f, xs, ys, zs, values, box
+            # A surface's triangles grow with the square of the samples per side.
+            fewer = int(side * 0.95 * (geometry.MOST_TRIANGLES / many) ** 0.5)
+            side = max(COARSEST_VOLUME, min(side - 1, fewer))
 
     return work
 

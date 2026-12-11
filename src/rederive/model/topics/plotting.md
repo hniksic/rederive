@@ -31,6 +31,7 @@ kinds of window it opens.
 | [u, v, w] in two variables | a parametric surface, the points [x, y, z]: `[2COS(s)SIN(t), 2SIN(s)SIN(t), 2COS(t)]` |
 | [u, v, w] in one variable | a space curve: `[2COS(s), 2SIN(s), s/2]` |
 | a vector of those | one for each: `[[s*COS(t), s*SIN(t), SQRT(s^2 - 1)], [s*COS(t), s*SIN(t), -SQRT(s^2 - 1)]]` |
+| u = v in three variables | the surface where the two sides are equal: `x^2 + y^2 + z^2 = 25` |
 
 The three expressions of a parametric surface together depend on the two variables, so
 some may depend on one or none, as in `[2, s, t]`. Written as equations, three
@@ -39,12 +40,14 @@ expressions are plotted each as it is: `[y = x, y = x^2, y = x^3]` is three curv
 the graphics utility functions plot as parametric surfaces.
 
 To draw two curves together, Plot each expression in turn. Plotting an expression again
-replaces its old curve rather than adding one. An expression in three or more variables
-cannot be plotted. The axes take their names from the expression's own variables, except
-that a parametric surface or space curve has its parameters as variables, which name no
-axis, so its axes are x, y and z. In a 3D window, a surface's variable with the name of
-one of the window's horizontal axes goes on that axis, so `z = y*t` drawn beside a
-sphere has t on the first axis and y on the second, where the sphere has its y.
+replaces its old curve rather than adding one. Other than an equation in three, an
+expression in three or more variables cannot be plotted. The axes take their names from
+the expression's own variables, except that a parametric surface or space curve has its
+parameters as variables, which name no axis, so its axes are x, y and z. In a 3D window,
+a surface's variable with the name of one of the window's horizontal axes goes on that
+axis, so `z = y*t` drawn beside a sphere has t on the first axis and y on the second,
+where the sphere has its y; so does a variable of an equation in three with the name of
+any of the window's axes.
 
 The expression is simplified first, so a program it calls runs before anything is drawn.
 Where that leaves no formula, as with a program whose tests depend on the variable, the
@@ -146,6 +149,19 @@ surfaces are cut where they leave it, unless no more than the highest or lowest
 hundredth of the values of one of them would be inside: then the box fits the surfaces
 too. To see more of a surface that is cut, type a larger box into the view... dialog.
 Where a parametric surface has no real value it has a hole, and a space curve a gap.
+
+An equation in three variables is computed over the box itself, with as many points
+along each axis as the larger of the two grid numbers, at most 128, and it never changes
+the box. A surface that would take too many triangles that finely, such as
+`SIN(x*y*z) = 0`, is computed more coarsely, and the window says how. Like a parametric
+surface, it gives the box the same scale on all three axes. Alone in the window, the box
+stands on the domain, from -5 to 5 on every axis to start with; a parametric surface or
+space curve beside it widens the box to hold them, and a box typed into the view... dialog
+is computed over in turn. Where the points computed show the two sides neither equal nor
+crossing anywhere in the box, the window says it found no solution; where they are equal
+at some points but never cross, as in `(x + y + z)^2 = 0`, it says that instead, since
+there is then no surface between the points to draw. Where the sides have no real value
+there is no surface, and it ends up to a step of the grid short of that.
 
 The grid and the wire or shaded drawing chosen here, and the joining and size of points
 chosen in a 2D window, become the defaults for new plots.

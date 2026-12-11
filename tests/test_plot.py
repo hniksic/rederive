@@ -92,6 +92,7 @@ def kind_of(text, variables=()):
         ("[2, s, t]", ("s", "t"), PlotKind.PARAMETRIC_SURFACE),
         ("[s, t, s^2 - t^2]", ("s", "t"), PlotKind.PARAMETRIC_SURFACE),
         ("[2*COS(s), 2*SIN(s), s/2]", ("s",), PlotKind.SPACE_CURVE),
+        ("x^2 + y^2 + z^2 = 25", ("x", "y", "z"), PlotKind.IMPLICIT_SURFACE),
     ],
 )
 def test_the_classification_table_reads_the_shape_off_the_tree(text, variables, kind):
@@ -229,10 +230,32 @@ def test_each_member_of_a_vector_is_plotted_as_what_it_is():
 
 
 def test_a_variable_on_both_sides_is_not_solved_for_anything():
-    # No reading of `z = x + y + z` names an axis, so it is refused, not read as a
-    # surface.
+    # No reading of `z = x + y + z` names an axis, so it is not the surface over x and
+    # y, but the equation in three variables, drawn where its sides are equal.
+    plotted = kind_of("z = x + y + z", ("x", "y", "z"))
+    assert (plotted.kind, plotted.variables) == (
+        PlotKind.IMPLICIT_SURFACE,
+        ("x", "y", "z"),
+    )
+
+
+def test_an_equation_in_three_variables_is_an_implicit_surface_and_nothing_else_is():
+    plotted = kind_of("x*y*z = 1", ("x", "y", "z"))
+    assert (plotted.kind, plotted.variables, plotted.node) == (
+        PlotKind.IMPLICIT_SURFACE,
+        ("x", "y", "z"),
+        None,
+    )
+    # An expression or an inequality in three variables is refused by name, and so is
+    # an equation in four.
+    for text in ("x*y*z", "x^2 + y^2 + z^2 < 25"):
+        with pytest.raises(Unplottable, match="depends on x, y, z"):
+            kind_of(text, ("x", "y", "z"))
+    with pytest.raises(Unplottable, match="depends on w, x, y, z"):
+        kind_of("w*x*y*z = 1", ("w", "x", "y", "z"))
+    # A member of a vector is not read so.
     with pytest.raises(Unplottable):
-        kind_of("z = x + y + z", ("x", "y", "z"))
+        kind_of("[x^2 + y^2 + z^2 = 25, z = x*y]", ("x", "y", "z"))
 
 
 def test_the_abscissa_of_a_curve_is_the_variable_it_holds():
@@ -1850,6 +1873,219 @@ def test_the_drawing_of_any_kind_is_the_one_its_own_builder_makes(solid):
     assert np.array_equal(drawn.faces, solid.patch(us, vs, points, box, boundary)[1])
     curve = solid.drawing(PlotKind.SPACE_CURVE, None, None, points[0], box)
     assert not curve.faces.size and curve.points.size
+    xs, ys, zs, field = _volume(lambda x, y, z: x**2 + y**2 + z**2 - 4.0, n=9)
+    drawn = solid.drawing(PlotKind.IMPLICIT_SURFACE, xs, ys, field, box, zs=zs)
+    assert np.array_equal(drawn.faces, solid.carved(xs, ys, zs, field, box).faces)
+
+
+# -- implicit surfaces ------------------------------------------------------------
+
+
+def _volume(f, span=(-5.0, 5.0), n=33):
+    """Evaluate `f` over a cube, as the window does for an implicit surface."""
+    axis = np.linspace(span[0], span[1], n)
+    x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
+    with np.errstate(all="ignore"):
+        values = f(x, y, z)
+    return axis, axis, axis, np.where(np.isfinite(values), values, np.nan)
+
+
+def _edges(faces):
+    """How many triangles use each edge of a mesh, by the edge's two vertices."""
+    from collections import Counter
+
+    sides = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    return Counter(map(tuple, np.sort(sides.astype(np.int64), axis=1).tolist()))
+
+
+def test_a_sphere_is_carved_out_of_its_grid_closed_and_on_its_sphere(solid):
+    box = solid.Box(VIEW, VIEW, VIEW)
+    drawn = solid.carved(*_volume(lambda x, y, z: x**2 + y**2 + z**2 - 16.0), box)
+    # Every edge has a triangle on each side, so the surface has no crack or hole, and
+    # it is a sphere: vertices, less edges, plus faces is two.
+    used = _edges(drawn.faces)
+    assert set(used.values()) == {2}
+    assert len(drawn.vertexes) - len(used) + len(drawn.faces) == 2
+    # Radius 4 in a box 10 wide is 4 world units from the middle.
+    radii = np.linalg.norm(drawn.vertexes, axis=1)
+    assert radii == pytest.approx(4.0, abs=0.01)
+    assert len(drawn.shading) == len(drawn.vertexes)
+    assert 0.0 < drawn.shading.min() < drawn.shading.max() <= 1.0
+
+
+def test_no_cube_of_an_implicit_surface_leaves_a_crack_beside_another(solid):
+    # Signs at random take every one of a cube's 256 patterns, the ambiguous faces too.
+    # Neighbors cut a shared face alike, so an edge with one triangle is on a wall.
+    rng = np.random.default_rng(1)
+    axis = np.arange(12.0)
+    field = rng.normal(size=(12, 12, 12))
+    box = solid.Box((0.0, 11.0), (0.0, 11.0), (0.0, 11.0))
+    drawn = solid.carved(axis, axis, axis, field, box)
+    for (one, other), count in _edges(drawn.faces).items():
+        if count == 1:
+            ends = drawn.vertexes[[one, other]]
+            wall = np.isclose(np.abs(ends), solid.HALF).all(axis=0)
+            assert wall.any()
+        else:
+            assert count % 2 == 0
+
+
+def test_an_implicit_surface_is_lit_alike_whichever_side_is_the_greater(solid):
+    box = solid.Box(VIEW, VIEW, VIEW)
+    volume = _volume(lambda x, y, z: x**2 + y**2 + z**2 - 16.0, n=17)
+    outward = solid.carved(*volume, box)
+    inward = solid.carved(*volume[:3], -volume[3], box)
+    assert np.allclose(outward.vertexes, inward.vertexes)
+    assert np.allclose(outward.shading, inward.shading)
+
+
+def test_an_implicit_surface_ends_ragged_where_it_is_not_real(solid):
+    # The plane z = 0 where x is negative, and nothing where SQRT(x) is not real.
+    box = solid.Box(VIEW, VIEW, VIEW)
+    drawn = solid.carved(*_volume(lambda x, y, z: z + 0 * np.sqrt(x), n=11), box)
+    assert drawn.faces.size
+    assert drawn.vertexes[:, 2] == pytest.approx(0.0, abs=1e-6)
+    assert drawn.vertexes[:, 0].min() >= -1e-6
+    # A grid with no real cube, or one that never changes sign, has nothing to draw.
+    for values in (np.full((4, 4, 4), np.nan), np.ones((4, 4, 4))):
+        assert solid.triangles(values) == 0
+        empty = solid.carved(*_volume(lambda x, y, z: x, n=4)[:3], values, box)
+        assert not empty.faces.size and not empty.points.size
+    assert solid.triangles(_volume(lambda x, y, z: x, n=4)[3]) == 18
+
+
+def test_where_the_sides_touch_without_crossing_no_specks_are_drawn(solid):
+    box = solid.Box(VIEW, VIEW, VIEW)
+    # On an odd grid the plane and the point fall on samples that are exactly zero,
+    # where marching cubes makes triangles with their corners at one point.
+    for touching in (
+        lambda x, y, z: (x + y + z) ** 2,
+        lambda x, y, z: x**2 + y**2 + z**2,
+    ):
+        values = _volume(touching)[3]
+        assert solid.touches(values) and solid.triangles(values)
+        drawn = solid.carved(*_volume(touching), box)
+        assert not drawn.faces.size and not drawn.points.size
+    # A cone keeps its sides and loses only the specks at its tip.
+    cone = _volume(lambda x, y, z: x**2 + y**2 - z**2)
+    drawn = solid.carved(*cone, box)
+    corners = drawn.vertexes[drawn.faces.astype(np.int64)].astype(np.float64)
+    sides = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    assert np.linalg.norm(sides, axis=1).min() > 0.0
+    assert 0 < len(drawn.faces) < solid.triangles(cone[3])
+    used = {tuple(point) for point in drawn.vertexes[drawn.faces.ravel()].tolist()}
+    assert all(tuple(point) in used for point in drawn.points.tolist())
+
+
+def test_an_implicit_surfaces_mesh_lines_are_its_sections_by_the_grid_planes(solid):
+    box = solid.Box(VIEW, VIEW, VIEW)
+    xs, ys, zs, field = _volume(lambda x, y, z: x**2 + y**2 + z**2 - 16.0, n=41)
+    drawn = solid.carved(xs, ys, zs, field, box)
+    # Segments in pairs, each on the sphere and each lying in a plane of the grid on
+    # some axis: the planes every second sample, about twenty of them.
+    ends = drawn.points.reshape(-1, 2, 3)
+    assert np.linalg.norm(drawn.points, axis=1) == pytest.approx(4.0, abs=0.01)
+    planes = solid.place(xs[::2], VIEW, solid.WORLD)
+    level = np.isclose(ends[:, 0, :], ends[:, 1, :], atol=1e-5)
+    for segment, flat in zip(ends, level, strict=True):
+        assert any(
+            np.isclose(segment[0, axis], planes, atol=1e-5).any()
+            for axis in np.nonzero(flat)[0]
+        )
+    # The lines end on the triangles' own vertices.
+    used = {tuple(point) for point in drawn.vertexes[drawn.faces.ravel()].tolist()}
+    assert all(tuple(point) in used for point in drawn.points.tolist())
+    assert len(drawn.shades) == len(drawn.points)
+
+
+def test_a_volume_is_evaluated_a_slab_at_a_time_to_the_same_values(monkeypatch):
+    f = evaluate.difference(parsed("x^2 + y*z = 1"), Context(), ("x", "y", "z"))
+    xs, ys, zs, values = evaluate.volume_eval(f, (-1.0, 1.0), (0.0, 2.0), (2.0, 4.0), 9)
+    assert values.shape == (9, 9, 9)
+    assert (xs[0], xs[-1], ys[-1], zs[0]) == (-1.0, 1.0, 2.0, 2.0)
+    x, y, z = np.meshgrid(xs, ys, zs, indexing="ij")
+    assert np.allclose(values, x**2 + y * z - 1)
+    whole = evaluate.volume_eval(f, VIEW, VIEW, VIEW, 9)[3]
+    monkeypatch.setattr(evaluate, "SLAB_POINTS", 100)
+    assert np.array_equal(evaluate.volume_eval(f, VIEW, VIEW, VIEW, 9)[3], whole)
+
+
+def test_an_implicit_surface_is_sampled_over_the_box_at_most_so_finely():
+    surface = _shape(
+        "x^2 + y^2 + z^2 = 25", PlotKind.IMPLICIT_SURFACE, ("x", "y", "z")
+    )
+    box = ((-1.0, 1.0), (0.0, 2.0), (-3.0, 3.0))
+    f, xs, ys, zs, values, sampled = resample.grid_job(
+        surface, VIEW, VIEW, (8, 12), box
+    )(None)
+    assert sampled == box
+    assert values.shape == (12, 12, 12)
+    assert (xs[0], ys[-1], zs[0]) == (-1.0, 2.0, -3.0)
+    # Without a box, the box of a window holding it alone, a cube on the domain.
+    *_, values, sampled = resample.grid_job(surface, VIEW, (0.0, 4.0), (8, 8))(None)
+    assert sampled == ((-5.0, 5.0), (-3.0, 7.0), (-5.0, 5.0))
+    # The grid fields allow 256, far too many in three dimensions.
+    *_, values, _ = resample.grid_job(surface, VIEW, VIEW, (256, 256), box)(None)
+    assert values.shape == (resample.VOLUME_GRID,) * 3
+
+
+def test_an_implicit_surface_of_too_many_triangles_is_sampled_more_coarsely(
+    monkeypatch,
+):
+    from rederive.plot import surface as geometry
+    from rederive.plot.model import carving
+
+    # SIN(x*y*z) = 0 folds so often that 128 to a side would make 1.9 million
+    # triangles; it is sampled again, more coarsely, until its mesh fits.
+    folded = _shape("SIN(x*y*z) = 0", PlotKind.IMPLICIT_SURFACE, ("x", "y", "z"))
+    _, xs, _, _, values, _ = resample.grid_job(folded, VIEW, VIEW, (128, 128))(None)
+    assert 40 < len(xs) < 128
+    assert values.shape == (len(xs),) * 3
+    assert 0.6 * geometry.MOST_TRIANGLES < geometry.triangles(values)
+    assert geometry.triangles(values) <= geometry.MOST_TRIANGLES
+    assert carving(folded, True, False, len(xs), 128) == (
+        f"#1: sampled {len(xs)} to a side, since a finer grid makes too many triangles"
+    )
+    # Never below a floor of its own.
+    monkeypatch.setattr(geometry, "MOST_TRIANGLES", 10)
+    _, xs, *_ = resample.grid_job(folded, VIEW, VIEW, (64, 64))(None)
+    assert len(xs) == resample.COARSEST_VOLUME
+    # What the message says where nothing is drawn is what the sampling found.
+    assert carving(folded, False, False, 64, 64) == "#1: no solution found in the box"
+    assert carving(folded, False, True, 64, 64) == (
+        "#1: the sides meet in the box without crossing, so no surface is drawn"
+    )
+    assert carving(folded, True, True, 64, 64) == ""
+
+
+def test_an_implicit_surface_stands_in_a_cube_on_the_domain_and_does_not_size_it(
+    solid,
+):
+    from rederive.plot import view as framing
+
+    # Alone, a cube on the domain, from -5 to 5 on every axis to start with.
+    found = framing.boxed(VIEW, VIEW, [], [], implicit=True)
+    assert found == framing.Boxed((VIEW, VIEW, VIEW))
+    # Beside z = x^2 + 2*y^2 - 3, whose heights reach 72, it keeps that box, and the
+    # paraboloid is cut at it, as beside a parametric sphere.
+    xs = np.linspace(-5.0, 5.0, 64)
+    x, y = np.meshgrid(xs, xs, indexing="ij")
+    heights = [solid.spanned(x**2 + 2 * y**2 - 3)]
+    found = framing.boxed(VIEW, VIEW, heights, [], implicit=True)
+    assert found.spans == (VIEW, VIEW, VIEW) and found.cut
+    # A surface wholly above that box makes the box hold it.
+    high = [solid.spanned(np.linspace(95.0, 105.0, 100))]
+    assert framing.boxed(VIEW, VIEW, high, [], implicit=True).spans == (
+        VIEW,
+        VIEW,
+        (95.0, 105.0),
+    )
+    # A shape wider than the domain widens it, and a typed box is the box as typed.
+    wide = (framing.Span(-7.0, 7.0, -7.0, 7.0),) * 3
+    found = framing.boxed(VIEW, VIEW, [], [wide], implicit=True)
+    assert found.spans == ((-7.0, 7.0),) * 3
+    typed = ((-1.0, 1.0), (-2.0, 2.0), (-3.0, 3.0))
+    assert framing.boxed(VIEW, VIEW, [], [], typed, implicit=True).spans == typed
 
 
 # -- window titles ---------------------------------------------------------------
@@ -3451,6 +3687,12 @@ def test_a_surface_puts_its_variables_on_the_axes_of_their_names():
     # A vertical name is no floor axis, and parameters name no axis at all.
     assert floor(("z", "t")) == ("z", "t")
     assert floor(("y", "t"), kind=PlotKind.PARAMETRIC_SURFACE) == ("y", "t")
+    # An implicit surface's three variables are placed so on all three axes.
+    implicit = PlotKind.IMPLICIT_SURFACE
+    assert floor(("z", "x", "y"), kind=implicit) == ("x", "y", "z")
+    assert floor(("y", "t", "s"), kind=implicit) == ("t", "y", "s")
+    assert floor(("a", "b", "c"), kind=implicit) == ("a", "b", "c")
+    assert floor(("p", "x", "q"), ("t", "y", "x"), implicit) == ("p", "q", "x")
 
 
 def test_a_surface_beside_a_shape_lines_up_with_its_axes(deep):
@@ -3468,6 +3710,58 @@ def test_a_box_typed_with_a_shape_in_the_window_is_kept_as_typed(deep):
     deep.view_all()
     lengths = deep.box_now.lengths
     assert lengths[0] == pytest.approx(lengths[2]) == pytest.approx(4.0, abs=0.01)
+
+
+def _implicit(text="x^2 + y^2 + z^2 = 16", label="#1", variables=("x", "y", "z")):
+    return _shape(text, PlotKind.IMPLICIT_SURFACE, variables, label=label)
+
+
+def test_an_implicit_surface_is_sampled_over_the_box_wherever_it_goes(deep):
+    sphere = deep.add(_implicit())
+    assert deep.axis_names == ("x", "y", "z")
+    assert deep.box_now.spans == sphere.volume == (VIEW, VIEW, VIEW)
+    assert sphere.values.shape == (64, 64, 64)
+    assert sphere.item.visible() and sphere.wires.visible()
+    assert deep.status.text() == ""
+    # A parametric sphere of radius 7 widens the box, and the implicit sphere is
+    # sampled anew over it.
+    deep.add(_shape("[7*COS(s)*SIN(t), 7*SIN(s)*SIN(t), 7*COS(t)]", label="#2"))
+    assert deep.box_now.x == pytest.approx((-7.0, 7.0), abs=0.05)
+    assert sphere.volume == deep.box_now.spans
+    # So it is in a typed box, and again when View all gives the box back.
+    deep.reframe((-2.0, 2.0), (-2.0, 2.0), (-1.0, 3.0))
+    assert sphere.volume == deep.box_now.spans == ((-2.0, 2.0),) * 2 + ((-1.0, 3.0),)
+    deep.view_all()
+    assert sphere.volume == deep.box_now.spans
+    assert sphere.item.visible()
+
+
+def test_an_implicit_surface_with_no_solution_in_the_box_says_so(deep):
+    far = deep.add(_implicit("x^2 + y^2 + z^2 = 400"))
+    assert deep.status.text() == "#1: no solution found in the box"
+    assert not far.item.visible() and not far.wires.visible()
+    # The sphere of radius 4 has none inside a box from -2 to 2.
+    deep.clear()
+    sphere = deep.add(_implicit())
+    assert sphere.item.visible()
+    deep.reframe((-2.0, 2.0), (-2.0, 2.0), (-2.0, 2.0))
+    assert not sphere.item.visible()
+    assert deep.status.text() == "#1: no solution found in the box"
+    # On an odd grid the plane (x + y + z)^2 = 0 falls on samples that are solutions,
+    # but the sides never cross, which is not the same as no solution.
+    deep.clear()
+    deep.fields["nx"].setText("33")
+    deep.fields["ny"].setText("33")
+    deep._edited()
+    touching = deep.add(_implicit("(x + y + z)^2 = 0"))
+    assert not touching.item.visible()
+    assert deep.status.text() == (
+        "#1: the sides meet in the box without crossing, so no surface is drawn"
+    )
+    # Its axes are its variables, the third upright.
+    deep.clear()
+    deep.add(_implicit("a*b = c", variables=("c", "a", "b")))
+    assert deep.axis_names == ("c", "a", "b")
 
 
 def test_a_surfaces_boundary_arrives_beside_its_arrays(deep):

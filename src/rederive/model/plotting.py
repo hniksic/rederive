@@ -68,7 +68,8 @@ class Plotted:
 
     `variables` is in axis order: the abscissa or parameter first, and for a
     surface the two horizontal axes in the engine's canonical (arrival) order, as are
-    the two parameters of a parametric surface.
+    the two parameters of a parametric surface and the three axes of an implicit
+    surface.
 
     `node` is what to evaluate when it isn't the tree classified: the right side of
     `y = u(x)` or `z = f(x, y)`, or a vector with such members replaced by their right
@@ -120,6 +121,7 @@ def classify(
     for reading in (
         partial(_solved, floor=floor),
         _equation,
+        _implicit,
         _region,
         partial(_vector, floor=floor),
         _scalar,
@@ -152,8 +154,9 @@ def _solved(node: Node, names: tuple[str, ...], *, floor: bool) -> Plotted | Non
     and what is drawn is the other side, so `y = 1/x` is the curve `1/x`, broken at its
     pole, rather than the zero contour of `y - 1/x`, which crosses zero there too. With
     two variables, the lone one must be the second in axis order: `x = 1/y` gives x
-    as a function of y, which is drawn as an implicit curve. This is the only rule
-    that accepts three variables.
+    as a function of y, which is drawn as an implicit curve. With three variables, it
+    is the surface `x = f(y, z)`, `y = f(x, z)` or `z = f(x, y)`, before an equation
+    in three variables is read as an implicit surface.
 
     With fewer variables, the names decide whether it is a curve or a surface: solved
     for z with only x, only y or neither on the other side, as in `z = y + 1`, `z = x^2`
@@ -186,6 +189,18 @@ def _equation(node: Node, names: tuple[str, ...]) -> Plotted | None:
     if node.kind is not Kind.REL or node.value != "=" or len(names) > 2:
         return None
     return Plotted(PlotKind.IMPLICIT, names)
+
+
+def _implicit(node: Node, names: tuple[str, ...]) -> Plotted | None:
+    """`u = v` in three variables: the implicit surface where `u - v` is zero, the 3D
+    counterpart of the implicit curve.
+
+    Only a whole expression is read so, not a member of a vector, and not an
+    inequality, which would be a solid region.
+    """
+    if node.kind is not Kind.REL or node.value != "=" or len(names) != 3:
+        return None
+    return Plotted(PlotKind.IMPLICIT_SURFACE, names)
 
 
 def _region(node: Node, names: tuple[str, ...]) -> Plotted | None:

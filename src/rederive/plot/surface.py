@@ -11,7 +11,9 @@ as a shape, `f` and `100*f` look the same, and a camera framing one surface fram
 any. The numbers along the box edges show the actual values. Parametric surfaces and
 space curves are shapes in space rather than heights, so a window holding one gives
 the three ranges one length (see `view.boxed`), and they are drawn at one scale. The
-box is sized by them and the domain, and surfaces beside them are cut at its walls.
+box is sized by them and the domain, and surfaces beside them are cut at its walls. An
+implicit surface, an equation in three variables, is a shape too, but it is sampled
+over the box rather than sizing it, and cut out of that grid by marching cubes.
 
 **The z range follows the data, within reason.** It autoscales to the finite values of
 all surfaces in the window, but if a spike would flatten everything else, it is clipped
@@ -30,7 +32,9 @@ light comes from its slopes. A parametric surface's normal comes from its parame
 grid, and points to one side or the other depending on how it is parametrized; a
 sphere over a full turn of both angles covers itself twice, once each way. So its
 light depends only on the angle between the normal and the light, not on the side it
-falls on, and the two coverings, like the two sides of a sheet, are lit alike.
+falls on, and the two coverings, like the two sides of a sheet, are lit alike. An
+implicit surface's normal, the gradient of `u - v`, points to whichever side `u` is
+the greater, which says nothing about the shape, so it is lit the same way.
 """
 
 from __future__ import annotations
@@ -41,7 +45,7 @@ from typing import Any
 
 import numpy as np
 
-from rederive.plot import evaluate
+from rederive.plot import contour, evaluate
 from rederive.plot.appearance import LIGHT, UPRIGHT_SLACK
 from rederive.plot.protocol import PlotKind
 from rederive.plot.view import PERCENTILES, Span, Spans, pooled
@@ -50,6 +54,7 @@ __all__ = [
     "Box",
     "Drawing",
     "brightened",
+    "carved",
     "drawing",
     "edged",
     "extent",
@@ -63,6 +68,8 @@ __all__ = [
     "spanned",
     "floored",
     "ticks",
+    "touches",
+    "triangles",
     "upright",
     "wire",
 ]
@@ -633,15 +640,20 @@ def drawing(
     values: np.ndarray,
     box: Box,
     boundary: evaluate.Boundary | None = None,
+    zs: np.ndarray | None = None,
 ) -> Drawing:
     """The geometry of one plot of any 3D kind, placed in `box`.
 
     For a surface, `xs` and `ys` are the domain's samples and `values` the heights; for
     a parametric surface they are the parameters' samples and the points; for a space
-    curve `values` are its points and the rest is unused. A surface has both triangles
-    and mesh lines, since it is drawn with its lines whether it is wire or solid; a
-    space curve is only lines.
+    curve `values` are its points and the rest is unused; for an implicit surface,
+    `xs`, `ys` and `zs` are the samples of the box and `values` those of `u - v` (see
+    `carved`). A surface has both triangles and mesh lines, since it is drawn with its
+    lines whether it is wire or solid; a space curve is only lines.
     """
+    if kind is PlotKind.IMPLICIT_SURFACE:
+        assert zs is not None
+        return carved(xs, ys, zs, values, box)
     if kind is PlotKind.SPACE_CURVE:
         points, shades = path(values, box)
         return Drawing(_no_vertexes(), _no_faces(), np.empty(0), points, shades)
@@ -1058,6 +1070,361 @@ def _boxed(
             if len(polygon) < 3:
                 return []
     return polygon
+
+
+# -- implicit surfaces ----------------------------------------------------------
+#
+# The zero level of `u - v` sampled over the box, a grid of values with an axis per
+# axis of the box. Marching cubes cuts each cube of eight samples whose signs differ,
+# where the values cross zero along its edges; a cube with a sample that is not real is
+# skipped, so the surface ends ragged there, a cube wide of where it stops being real.
+
+#: The corners of a cube of the grid, by number: bit `a` of a corner's number is its
+#: step along axis `a`.
+CUBE = tuple((corner & 1, corner >> 1 & 1, corner >> 2 & 1) for corner in range(8))
+
+#: The twelve edges of a cube, each as its axis and the corner it starts from, the one
+#: with the lower step along that axis.
+CUBE_EDGES = tuple(
+    (axis, corner) for axis in range(3) for corner in range(8) if not corner >> axis & 1
+)
+
+
+def _cube_table() -> np.ndarray:
+    """The triangles of each of the 256 sign patterns of a cube's corners, as the cube
+    edges their corners lie on, padded with -1.
+
+    Built from the faces rather than written out: on each face, the crossings are
+    joined as `contour.CASES` joins them in a cell, the two ambiguous patterns cutting
+    off the negative corners. Neighboring cubes see a shared face's four corners alike,
+    so they cut it alike and the surface has no cracks; and the mesh lines, which are
+    contours of slices made of those faces, lie along the triangles' edges. The
+    segments on a cube's six faces close into loops, since each crossed edge is on two
+    faces, and each loop is fanned into triangles.
+    """
+    edge_of = {
+        frozenset((corner, corner | 1 << axis)): at
+        for at, (axis, corner) in enumerate(CUBE_EDGES)
+    }
+    faces = []
+    for axis in range(3):
+        first, second = (other for other in range(3) if other != axis)
+        for side in (0, 1):
+            faces.append(
+                [
+                    side << axis | step << first | rise << second
+                    for step, rise in ((0, 0), (1, 0), (1, 1), (0, 1))
+                ]
+            )
+    tables: list[list[tuple[int, int, int]]] = []
+    for signs in range(256):
+        joined: dict[int, list[int]] = {}
+        for corners in faces:
+            pattern = sum(
+                1 << k for k, corner in enumerate(corners) if signs >> corner & 1
+            )
+            for one, other in contour.CASES.get(pattern, ()):
+                ends = [
+                    edge_of[frozenset((corners[k], corners[(k + 1) % 4]))]
+                    for k in (one, other)
+                ]
+                joined.setdefault(ends[0], []).append(ends[1])
+                joined.setdefault(ends[1], []).append(ends[0])
+        triangles: list[tuple[int, int, int]] = []
+        left = set(joined)
+        while left:
+            loop = [min(left)]
+            left.discard(loop[0])
+            while True:
+                after = [edge for edge in joined[loop[-1]] if edge in left]
+                if not after:
+                    break
+                loop.append(after[0])
+                left.discard(after[0])
+            triangles.extend(
+                (loop[0], loop[k], loop[k + 1]) for k in range(1, len(loop) - 1)
+            )
+        tables.append(triangles)
+    widest = max(len(triangles) for triangles in tables)
+    table = np.full((256, widest, 3), -1, dtype=np.int8)
+    for signs, triangles in enumerate(tables):
+        if triangles:
+            table[signs, : len(triangles)] = triangles
+    return table
+
+
+_CUBES: tuple[np.ndarray, np.ndarray] | None = None
+
+
+def _cubes() -> tuple[np.ndarray, np.ndarray]:
+    """The table of `_cube_table`, built on first use, and the number of triangles of
+    each pattern."""
+    global _CUBES
+    if _CUBES is None:
+        table = _cube_table()
+        _CUBES = table, (table[..., 0] >= 0).sum(axis=1)
+    return _CUBES
+
+
+def _signs(
+    field: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Which samples are real and which positive, which cubes are real at all eight
+    corners, each cube's sign pattern (bit k for corner k positive), and which real
+    cubes the zero level cuts."""
+    finite = np.isfinite(field)
+    with np.errstate(invalid="ignore"):
+        positive = field > 0.0
+    whole = _all_corners(finite)
+    signs = np.zeros(whole.shape, dtype=np.uint8)
+    for corner, (di, dj, dk) in enumerate(CUBE):
+        signs |= _shifted(positive, di, dj, dk).astype(np.uint8) << corner
+    cut = whole & (signs != 0) & (signs != 255)
+    return finite, positive, whole, signs, cut
+
+
+def triangles(values: np.ndarray) -> int:
+    """How many triangles marching cubes makes of an implicit surface's grid, at most:
+    `carved` drops those of no area. Counted from the cubes' sign patterns alone, so
+    it is cheap next to building them."""
+    field = np.asarray(values, dtype=np.float64)
+    if field.ndim != 3 or min(field.shape) < 2:
+        return 0
+    *_, signs, cut = _signs(field)
+    return int(_cubes()[1][signs[cut]].sum())
+
+
+def touches(values: np.ndarray) -> bool:
+    """Whether some sample of an implicit surface's grid is exactly zero: where the two
+    sides of its equation meet, whether or not they cross there."""
+    return bool((np.asarray(values) == 0.0).any())
+
+
+def carved(
+    xs: np.ndarray,
+    ys: np.ndarray,
+    zs: np.ndarray,
+    values: np.ndarray,
+    box: Box,
+) -> Drawing:
+    """An implicit surface, the zero level of `values` over the samples `xs`, `ys` and
+    `zs`, placed in `box`: its triangles with a shade per vertex, and its mesh lines.
+
+    Only the cubes where the sign changes are visited. A vertex is where an edge of the
+    grid crosses zero, by linear interpolation, and is shared by the triangles of the
+    cubes around that edge. Its light comes from the gradient of the grid, its normal,
+    interpolated along the edge, and is the same on either side, as a parametric
+    surface's is (see the module); it is mixed with its height as for every surface.
+
+    The mesh lines are the surface's sections by about `WIRE_LINES` evenly spaced
+    planes of the grid on each axis, the zero contours of those slices, with ends on
+    the same vertices. A segment is kept where a cube beside it is drawn.
+    """
+    field = np.asarray(values, dtype=np.float64)
+    if field.ndim != 3 or min(field.shape) < 2:
+        return Drawing(_no_vertexes(), _no_faces(), np.empty(0), *_no_lines())
+    axes = [np.asarray(one, dtype=np.float64) for one in (xs, ys, zs)]
+    finite, positive, whole, signs, cut = _signs(field)
+    # The vertices: one on each edge of the grid whose ends are real and differ in
+    # sign, numbered axis by axis.
+    numbers: list[np.ndarray] = []
+    points: list[np.ndarray] = []
+    normals: list[np.ndarray] = []
+    world = (box.across(axes[0]), box.along(axes[1]), box.up(axes[2]))
+    counted = 0
+    for axis in range(3):
+        low = tuple(slice(0, -1) if one == axis else slice(None) for one in range(3))
+        high = tuple(slice(1, None) if one == axis else slice(None) for one in range(3))
+        crossing = (finite[low] & finite[high]) & (positive[low] != positive[high])
+        number = np.full(crossing.shape, -1, dtype=np.int32)
+        at = np.nonzero(crossing)
+        number[at] = np.arange(counted, counted + at[0].size)
+        counted += at[0].size
+        numbers.append(number)
+        start, end = field[low][at], field[high][at]
+        share = start / (start - end)
+        point = np.stack([axes[one][at[one]] for one in range(3)], axis=1)
+        point[:, axis] += share * (axes[axis][at[axis] + 1] - axes[axis][at[axis]])
+        points.append(point)
+        beyond = list(at)
+        beyond[axis] = at[axis] + 1
+        slopes = (
+            _gradient(field, world, at),
+            _gradient(field, world, tuple(beyond)),
+        )
+        normals.append(slopes[0] + share[:, None] * (slopes[1] - slopes[0]))
+    if not counted:
+        return Drawing(_no_vertexes(), _no_faces(), np.empty(0), *_no_lines())
+    located = np.concatenate(points)
+    lit = _normal_lit(np.concatenate(normals))
+    shading = _shaded(located[:, 2], box, lit)
+    ci, cj, ck = np.nonzero(cut)
+    del cut, positive, finite
+    around = np.stack(
+        [
+            numbers[axis][ci + di, cj + dj, ck + dk]
+            for axis, corner in CUBE_EDGES
+            for di, dj, dk in (CUBE[corner],)
+        ],
+        axis=1,
+    )
+    patterns = signs[ci, cj, ck]
+    del ci, cj, ck
+    # One row per triangle: its cube and its place in the cube's list.
+    table, counts = _cubes()
+    many = counts[patterns]
+    cube = np.repeat(np.arange(len(patterns)), many)
+    place = np.arange(len(cube)) - np.repeat(np.cumsum(many) - many, many)
+    faces = around[cube[:, None], table[patterns[cube], place]]
+    del around, cube, place
+    placed = _placed(located, box)
+    faces = faces[_spread(placed, faces)]
+    vertexes = placed.astype(np.float32)
+    used = np.zeros(len(located), dtype=bool)
+    used[faces.ravel()] = True
+    lines = _sections(field, numbers, whole)
+    lines = lines[used[lines].all(axis=1) & (lines[:, 0] != lines[:, 1])]
+    lines = lines[(placed[lines[:, 0]] != placed[lines[:, 1]]).any(axis=1)]
+    return Drawing(
+        vertexes,
+        faces.astype(np.uint32) if faces.size else _no_faces(),
+        shading,
+        vertexes[lines.ravel()] if lines.size else _no_vertexes(),
+        shading[lines.ravel()] if lines.size else np.empty(0),
+    )
+
+
+def _spread(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Which triangles have an area. A vertex on a sample that is exactly zero is
+    shared by the edges meeting there, so where the two sides touch without crossing,
+    as at a cone's tip, or along `(x + y + z)^2 = 0`, marching cubes makes triangles
+    with two or three corners at one point, which would only be drawn as specks."""
+    if not len(faces):
+        return np.zeros(0, dtype=bool)
+    corners = points[faces]
+    normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    size = np.abs(corners - corners[:, :1]).max(axis=(1, 2))
+    return np.linalg.norm(normal, axis=1) > 1e-9 * size**2
+
+
+#: The most triangles of an implicit surface (see `resample`): a mesh at most this
+#: large, with its vertices and lines, fits the memory of the browser's worker.
+MOST_TRIANGLES = 500_000
+
+
+def _shifted(array: np.ndarray, di: int, dj: int, dk: int) -> np.ndarray:
+    """The samples at one corner of every cube of the grid, the cube from `[i, j, k]`
+    taking the one at `[i + di, j + dj, k + dk]`."""
+    return array[
+        di : array.shape[0] - 1 + di,
+        dj : array.shape[1] - 1 + dj,
+        dk : array.shape[2] - 1 + dk,
+    ]
+
+
+def _all_corners(flags: np.ndarray) -> np.ndarray:
+    """Which cubes of the grid have all eight corners flagged."""
+    every = np.ones(tuple(size - 1 for size in flags.shape), dtype=bool)
+    for di, dj, dk in CUBE:
+        every &= _shifted(flags, di, dj, dk)
+    return every
+
+
+def _gradient(
+    field: np.ndarray, world: tuple[np.ndarray, ...], at: tuple[np.ndarray, ...]
+) -> np.ndarray:
+    """The gradient of the grid at the samples `at`, in world coordinates, by central
+    differences inside the grid and one-sided ones at its walls. NaN where a sample it
+    needs is not real."""
+    slopes = []
+    for axis in range(3):
+        size = field.shape[axis]
+        before = list(at)
+        after = list(at)
+        before[axis] = np.maximum(at[axis] - 1, 0)
+        after[axis] = np.minimum(at[axis] + 1, size - 1)
+        run = world[axis][after[axis]] - world[axis][before[axis]]
+        with np.errstate(all="ignore"):
+            slopes.append((field[tuple(after)] - field[tuple(before)]) / run)
+    return np.stack(slopes, axis=1)
+
+
+def _normal_lit(normals: np.ndarray) -> np.ndarray:
+    """The light of points with these normals, the same on either side (see the
+    module), and `UNLIT` where a normal is unknown or zero."""
+    normals = np.nan_to_num(normals, nan=0.0, posinf=0.0, neginf=0.0)
+    length = np.linalg.norm(normals, axis=-1)
+    light = np.asarray(LIGHT, dtype=np.float64)
+    light = light / np.linalg.norm(light)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        facing = np.abs(normals @ light) / length
+    facing = np.where(length > 0.0, facing, UNLIT)
+    facing = np.clip(np.nan_to_num(facing, nan=UNLIT), 0.0, 1.0)
+    return AMBIENT + (1.0 - AMBIENT) * facing
+
+
+def _sections(
+    field: np.ndarray, numbers: list[np.ndarray], whole: np.ndarray
+) -> np.ndarray:
+    """An implicit surface's mesh lines, as pairs of its vertex numbers.
+
+    Each is a zero contour of a slice of the grid, found by `contour.crossed`, on about
+    `WIRE_LINES` slices across each axis. A slice across one axis is a grid over the
+    other two, in their order, so a cell edge of the slice is an edge of the grid along
+    one of them, and its crossing is the vertex `numbers` gives that edge. A segment is
+    kept where one of the two cubes on either side of its cell is real at all eight
+    corners, and so drawn.
+    """
+    pairs: list[np.ndarray] = []
+    for axis in range(3):
+        first, second = (other for other in range(3) if other != axis)
+        for at in _drawn(field.shape[axis]):
+            i, j, one, other = contour.crossed(np.take(field, at, axis=axis))
+            if not i.size:
+                continue
+            beside = np.zeros(i.shape, dtype=bool)
+            for cube in (at - 1, at):
+                if 0 <= cube < whole.shape[axis]:
+                    beside |= np.take(whole, cube, axis=axis)[i, j]
+            i, j, one, other = i[beside], j[beside], one[beside], other[beside]
+            ends = [
+                _edge_number(numbers, axis, at, first, second, i, j, edge)
+                for edge in (one, other)
+            ]
+            pairs.append(np.stack(ends, axis=1))
+    if not pairs:
+        return np.empty((0, 2), dtype=np.int64)
+    found = np.concatenate(pairs)
+    return found[(found >= 0).all(axis=1)]
+
+
+def _edge_number(
+    numbers: list[np.ndarray],
+    axis: int,
+    at: int,
+    first: int,
+    second: int,
+    i: np.ndarray,
+    j: np.ndarray,
+    edge: np.ndarray,
+) -> np.ndarray:
+    """The vertex numbers of the edges `edge` (as `contour` numbers a cell's edges) of
+    the cells `i`, `j` of the slice at `at` across `axis`, whose cells step along
+    `first` and `second`."""
+    found = np.full(i.shape, -1, dtype=np.int64)
+    for side in (contour.BOTTOM, contour.RIGHT, contour.TOP, contour.LEFT):
+        here = edge == side
+        if not here.any():
+            continue
+        along = first if side in (contour.BOTTOM, contour.TOP) else second
+        step = i[here] + (side == contour.RIGHT)
+        rise = j[here] + (side == contour.TOP)
+        index: list[Any] = [None, None, None]
+        index[axis] = at
+        index[first] = step
+        index[second] = rise
+        found[here] = numbers[along][tuple(index)]
+    return found
 
 
 def floored(camera: Sequence[float]) -> tuple[float, float]:

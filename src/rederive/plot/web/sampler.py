@@ -15,13 +15,13 @@ The sampling jobs come unchanged from `plot/resample.py`. The record built here 
 same fields as the desktop window's, so both backends sample identically and differ
 only in where the result is drawn.
 
-For surfaces, parametric surfaces and space curves, the answer is the geometry from
-`plot/surface.py` (triangles, wireframe and per-vertex colors) rather than the sampled
-grid; the page only displays and rotates it.
+For surfaces, parametric surfaces, space curves and implicit surfaces, the answer is
+the geometry from `plot/surface.py` (triangles, wireframe and per-vertex colors) rather
+than the sampled grid; the page only displays and rotates it.
 
-Two things the desktop gets from pyqtgraph are implemented here: marching squares for
-the zero contour of an implicit plot, and region shading sent as the boolean grid
-itself, one byte per cell, for the page to render as an image.
+Two things the desktop gets from pyqtgraph are done here: the zero contour of an
+implicit plot, by the marching squares in `plot/contour.py`, and region shading sent as
+the boolean grid itself, one byte per cell, for the page to render as an image.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from typing import Any
 import numpy as np
 
 from rederive.plot import actions, evaluate, resample, view
+from rederive.plot.contour import contour
 from rederive.plot import surface as geometry
 from rederive.plot.model import (
     FIELDS,
@@ -41,6 +42,7 @@ from rederive.plot.model import (
     SOLIDS,
     Plot,
     Surface,
+    carving,
     naming,
     pointed,
     reading,
@@ -322,8 +324,13 @@ def _gridded(held: Closures, request: Grid) -> dict[str, Any]:
     answer = _about_solid(request)
     try:
         work = resample.grid_job(
-            surface, request.xdomain, request.ydomain, request.grid
+            surface, request.xdomain, request.ydomain, request.grid, request.box
         )
+        if surface.implicit:
+            made, xs, ys, zs, values, box = work(_nothing)
+            _remember(held, surface, made)
+            finest = resample.volume_count(surface, request.grid)
+            return answer | _carved(surface, xs, ys, zs, values, box, finest)
         made, xs, ys, values, boundary, ranges = work(_nothing)
         _remember(held, surface, made)
         sampled = {"parameters": [float(value) for pair in ranges for value in pair]}
@@ -353,7 +360,7 @@ def _built(
     height = None if spatial else geometry.spanned(values)
     spans = shape or ((height,) if height is not None else None)
     if spans is None:
-        return _undrawn() | {"empty": True, "words": unreal(surface)}
+        return _undrawn() | {"empty": True, "quiet": True, "words": unreal(surface)}
     heights = [] if height is None else [height]
     shapes = [] if shape is None else [shape]
     framed = view.boxed(request.xdomain, request.ydomain, heights, shapes)
@@ -365,6 +372,53 @@ def _built(
         said = actions.clipping(framed, spatial)
     box = geometry.Box(*spanned)
     drawn = geometry.drawing(surface.kind, xs, ys, values, box, boundary)
+    return _arrays(surface, drawn) | {
+        "wanted": _flat(wanted),
+        "span": [
+            value
+            for span in spans
+            for value in (span.low, span.high, span.inner_low, span.inner_high)
+        ],
+        "clipped": bool(clipped),
+        "words": said,
+    } | _box(box)
+
+
+def _carved(
+    surface: Gridded,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    zs: np.ndarray,
+    values: np.ndarray,
+    spans: view.Spans,
+    finest: int,
+) -> dict[str, Any]:
+    """Build the triangles, mesh lines and shading of an implicit surface, placed in the
+    box it was sampled over.
+
+    It has no spans to pool, since it is sampled over the pane's box rather than
+    sizing it, and wants that box. Its words say where nothing was drawn, or where it
+    was sampled more coarsely than the `finest` asked for, as `model.carving` words
+    them; the box's own words are not said over them.
+    """
+    box = geometry.Box(*spans)
+    drawn = geometry.drawing(surface.kind, xs, ys, values, box, zs=zs)
+    empty = not drawn.faces.size
+    said = carving(surface, not empty, geometry.touches(values), len(xs), finest)
+    return _arrays(surface, drawn) | {
+        "wanted": _flat(spans),
+        "span": [],
+        "parameters": [],
+        "clipped": False,
+        "empty": empty,
+        "quiet": bool(said),
+        "words": said,
+    } | _box(box)
+
+
+def _arrays(surface: Gridded, drawn: geometry.Drawing) -> dict[str, Any]:
+    """The arrays of a drawing as the page takes them: vertices, triangles, lines and
+    their colors on the screen and on paper."""
     return {
         "vertices": _placed(drawn.vertexes),
         "faces": np.ascontiguousarray(drawn.faces, dtype=np.uint32).ravel(),
@@ -375,15 +429,7 @@ def _built(
         "paperwirecolors": _tinted(drawn.shades, surface.paper),
         "edgecolors": _rgb(geometry.edged(drawn.shades, surface.color)),
         "paperedgecolors": _rgb(geometry.edged(drawn.shades, surface.paper)),
-        "wanted": _flat(wanted),
-        "span": [
-            value
-            for span in spans
-            for value in (span.low, span.high, span.inner_low, span.inner_high)
-        ],
-        "clipped": bool(clipped),
-        "words": said,
-    } | _box(box)
+    }
 
 
 def _flat(spans: view.Spans) -> list[float]:
@@ -401,6 +447,7 @@ def _about_solid(request: Grid) -> dict[str, Any]:
         "trouble": "",
         "words": "",
         "empty": False,
+        "quiet": False,
     }
 
 
@@ -694,6 +741,8 @@ def _names(plot: Plot) -> tuple[str, ...]:
     """Return the variables of a plot's closure, in axis order."""
     if isinstance(plot, Surface) and plot.spatial:
         return plot.parameters
+    if plot.kind is PlotKind.IMPLICIT_SURFACE:
+        return plot.options.variables
     if plot.kind in FIELDS or plot.kind in SOLIDS:
         return plot.axes
     if plot.kind in PARAMETRIZED:
@@ -711,7 +760,7 @@ def _reading_of(plot: Plot) -> str:
     """
     if plot.kind is PlotKind.REGION:
         return "mask"
-    if plot.kind is PlotKind.IMPLICIT:
+    if plot.kind in (PlotKind.IMPLICIT, PlotKind.IMPLICIT_SURFACE):
         return "difference"
     if plot.kind is PlotKind.PARAMETRIC:
         return "pair"
@@ -736,104 +785,3 @@ def _said(error: Exception) -> str:
     """Describe an exception in one line for the message line."""
     text = str(error).strip().splitlines()
     return text[0] if text else type(error).__name__
-
-
-# -- zero contour --------------------------------------------------------------
-
-#: The four edges of a cell. Marching squares crosses at most two, chosen by the signs
-#: of the corners.
-_BOTTOM, _RIGHT, _TOP, _LEFT = 0, 1, 2, 3
-
-#: Edge pairs the contour crosses for each of the sixteen corner sign combinations. The
-#: two ambiguous saddle cases (opposite corners positive) are always resolved the same
-#: way rather than by the center value, so contours don't flicker as the grid changes
-#: during a drag.
-_CASES: dict[int, tuple[tuple[int, int], ...]] = {
-    1: ((_LEFT, _BOTTOM),),
-    2: ((_BOTTOM, _RIGHT),),
-    3: ((_LEFT, _RIGHT),),
-    4: ((_RIGHT, _TOP),),
-    5: ((_LEFT, _TOP), (_BOTTOM, _RIGHT)),
-    6: ((_BOTTOM, _TOP),),
-    7: ((_LEFT, _TOP),),
-    8: ((_TOP, _LEFT),),
-    9: ((_TOP, _BOTTOM),),
-    10: ((_TOP, _RIGHT), (_LEFT, _BOTTOM)),
-    11: ((_TOP, _RIGHT),),
-    12: ((_RIGHT, _LEFT),),
-    13: ((_RIGHT, _BOTTOM),),
-    14: ((_BOTTOM, _LEFT),),
-}
-
-
-def contour(
-    xs: np.ndarray, ys: np.ndarray, values: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Compute the zero contour of a grid as one stroke with gaps between segments.
-
-    Uses vectorized marching squares and returns unjoined segments, since joining them
-    into paths would make no visible difference.
-
-    Cells with any non-finite corner are skipped. Otherwise `SQRT(x) = y` would get a
-    spurious wall along the y axis from comparisons against NaN.
-    """
-    values = np.asarray(values, dtype=np.float64)
-    if values.shape[0] < 2 or values.shape[1] < 2:
-        return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
-    corners = (
-        values[:-1, :-1],
-        values[1:, :-1],
-        values[1:, 1:],
-        values[:-1, 1:],
-    )
-    real = np.isfinite(corners[0])
-    for value in corners[1:]:
-        real &= np.isfinite(value)
-    signs = [np.asarray(value > 0.0) for value in corners]
-    case = signs[0] * 1 + signs[1] * 2 + signs[2] * 4 + signs[3] * 8
-    across = (float(xs[-1]) - float(xs[0])) / (len(xs) - 1)
-    up = (float(ys[-1]) - float(ys[0])) / (len(ys) - 1)
-    edges = _crossings(corners, float(xs[0]), float(ys[0]), across, up)
-    drawn_x: list[np.ndarray] = []
-    drawn_y: list[np.ndarray] = []
-    for number, pairs in _CASES.items():
-        here = real & (case == number)
-        if not here.any():
-            continue
-        i, j = np.nonzero(here)
-        gap = np.full(i.size, np.nan)
-        for first, second in pairs:
-            # Three entries per segment: the two ends and a NaN gap that keeps the next
-            # segment from being joined to it.
-            for along, into in ((0, drawn_x), (1, drawn_y)):
-                ends = (edges[first][along][i, j], edges[second][along][i, j], gap)
-                into.append(np.stack(ends, axis=1).ravel())
-    if not drawn_x:
-        return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
-    return np.concatenate(drawn_x), np.concatenate(drawn_y)
-
-
-def _crossings(
-    corners: tuple[np.ndarray, ...], x0: float, y0: float, across: float, up: float
-) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Linearly interpolate where the contour meets each of a cell's four edges.
-
-    All four are computed for every cell, which is simpler than computing only the
-    ones each case needs, and cheap for grids of at most a quarter million cells.
-    """
-    shape = corners[0].shape
-    i = np.arange(shape[0], dtype=np.float64)[:, None] + np.zeros(shape[1])
-    j = np.arange(shape[1], dtype=np.float64)[None, :] + np.zeros((shape[0], 1))
-    left, bottom = x0 + i * across, y0 + j * up
-
-    def between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-        span = b - a
-        share = np.where(span == 0.0, 0.5, -a / np.where(span == 0.0, 1.0, span))
-        return np.clip(share, 0.0, 1.0)
-
-    return [
-        (left + between(corners[0], corners[1]) * across, bottom),
-        (left + across, bottom + between(corners[1], corners[2]) * up),
-        (left + between(corners[3], corners[2]) * across, bottom + up),
-        (left, bottom + between(corners[0], corners[3]) * up),
-    ]

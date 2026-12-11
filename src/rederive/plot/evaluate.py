@@ -88,6 +88,7 @@ __all__ = [
     "sample_curve",
     "sample_space",
     "spatial",
+    "volume_eval",
 ]
 
 #: How small a value's imaginary part must be, relative to its magnitude, to count as
@@ -1180,6 +1181,40 @@ def grid_eval(
     ys = np.linspace(float(yrange[0]), float(yrange[1]), max(int(ny), 2))
     grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
     return xs, ys, f(grid_x, grid_y)
+
+
+#: The most points of a volume evaluated in one call: a slab of the grid at a time, so
+#: that the complex intermediate arrays of a large grid don't all exist at once.
+SLAB_POINTS = 1 << 18
+
+
+def volume_eval(
+    f: Callable[..., np.ndarray],
+    xrange: tuple[float, float],
+    yrange: tuple[float, float],
+    zrange: tuple[float, float],
+    count: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Evaluate `f` over a box, for an implicit surface: the counterpart of `grid_eval`
+    over three axes, with `count` samples on each.
+
+    Returns the three axis vectors and the value array indexed `[i, j, k]` for x[i],
+    y[j], z[k]; non-real and non-finite values are NaN. The box is evaluated a slab of
+    x at a time (see `SLAB_POINTS`).
+    """
+    count = max(int(count), 2)
+    xs, ys, zs = (
+        np.linspace(float(span[0]), float(span[1]), count)
+        for span in (xrange, yrange, zrange)
+    )
+    values = np.empty((count, count, count), dtype=np.float64)
+    step = max(SLAB_POINTS // (count * count), 1)
+    for start in range(0, count, step):
+        grid_x, grid_y, grid_z = np.meshgrid(
+            xs[start : start + step], ys, zs, indexing="ij"
+        )
+        values[start : start + step] = f(grid_x, grid_y, grid_z)
+    return xs, ys, zs, values
 
 
 #: How many times to halve a cell edge to find where the surface stops being real. Six

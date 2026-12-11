@@ -131,6 +131,7 @@ def boxed(
     heights: Sequence[Span],
     shapes: Sequence[tuple[Span, Span, Span]],
     fixed: Spans | None = None,
+    implicit: bool = False,
 ) -> Boxed | None:
     """The box of a 3D window.
 
@@ -152,28 +153,34 @@ def boxed(
     be outside, leaving at most a sliver or a spike of it in the box, the box fits the
     surfaces' heights too, as it fits the shapes.
 
-    A typed box is the box as typed when shapes are in the window. Otherwise only its z
-    is used, since the floor of a window of surfaces is the domain, which typing the box
-    moved there.
+    `implicit` says that an implicit surface is in the window. It is sampled over the
+    box rather than sizing it, but it is a shape too, drawn at one scale on all three
+    axes, and it stands in the box over the domain. Where nothing else gives the box a
+    height, its middle is at zero: a window of implicit surfaces alone is a cube on the
+    domain, from -5 to 5 on every axis to start with.
+
+    A typed box is the box as typed when shapes or implicit surfaces are in the window.
+    Otherwise only its z is used, since the floor of a window of surfaces is the domain,
+    which typing the box moved there.
 
     Returns None if nothing has a finite value. Uses no numpy, so the browser's main
     thread can call it.
     """
     if fixed is not None:
-        if shapes:
+        if shapes or implicit:
             return Boxed(fixed)
         return Boxed((xdomain, ydomain, fixed[2]))
-    if not shapes:
+    if not shapes and not implicit:
         found = pooled(heights)
         if found is None:
             return None
         zrange, clipped = found
         return Boxed((xdomain, ydomain, zrange), clipped)
     columns: list[list[Span]] = [[shape[axis] for shape in shapes] for axis in range(3)]
-    if heights:
+    if heights or implicit:
         columns[0].append(Span(*xdomain, *xdomain))
         columns[1].append(Span(*ydomain, *ydomain))
-    box = _cubed(columns)
+    box = _cubed([*columns[:2], columns[2] or [Span(*DEFAULT_ZRANGE, *DEFAULT_ZRANGE)]])
     low, high = box.spans[2]
     if all(span.inner_low <= high and span.inner_high >= low for span in heights):
         cut = any(span.low < low or span.high > high for span in heights)

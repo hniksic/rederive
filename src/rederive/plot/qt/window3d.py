@@ -70,6 +70,7 @@ from rederive.plot.model import (
     SOLID_PAPER,
     Surface,
     axis_names,
+    carving,
     ends,
     entered,
     kept_ranges,
@@ -100,6 +101,7 @@ from rederive.plot.surface import (
     rays,
     spanned,
     ticks,
+    touches,
     upright,
 )
 from rederive.plot.view import DEFAULT_DOMAIN, DEFAULT_GRID, DEFAULT_ZRANGE
@@ -144,7 +146,9 @@ class Drawn(Surface):
     `values` is kept because the mesh is rebuilt whenever the box changes, e.g. when
     another surface is added. For a parametric surface `xs` and `ys` are its
     parameters' samples and `values` its points; for a space curve `xs` holds its
-    parameter's samples and `values` its points.
+    parameter's samples and `values` its points. An implicit surface has samples on
+    three axes, the third in `zs`, and is sampled anew whenever the box changes, since
+    the box is what it is sampled over.
     """
 
     item: Any = None
@@ -162,6 +166,13 @@ class Drawn(Surface):
     boundary: evaluate.Boundary | None = None
     #: The evaluation these values came from; results of outdated jobs are dropped.
     generation: int = 0
+    #: An implicit surface's samples along the third axis, the box `values` were
+    #: sampled over, the box its last sampling was asked for, and whether its last
+    #: drawing had any triangles.
+    zs: np.ndarray = field(default_factory=lambda: np.empty(0))
+    volume: view.Spans | None = None
+    asked: view.Spans | None = None
+    faced: bool = False
 
     @classmethod
     def of(cls, surface: Surface) -> Drawn:
@@ -732,15 +743,21 @@ class Window3D(QtWidgets.QMainWindow):
     # -- evaluation --------------------------------------------------------
 
     def _start(self, surface: Drawn) -> None:
-        """Request sampling of this surface over the domain and grid.
+        """Request sampling of this surface over the domain and grid, or for an
+        implicit surface, over the box as it stands.
 
         This is the only place evaluation starts; camera moves never get here.
         """
         surface.generation += 1
         generation = surface.generation
+        box = None
+        if surface.implicit:
+            framed = self._boxed_now(implicit=True)
+            assert framed is not None
+            box = surface.asked = framed.spans
         self.session.sample(
             resample.keyed(self.number, surface),
-            resample.grid_job(surface, self.xdomain, self.ydomain, self.grid),
+            resample.grid_job(surface, self.xdomain, self.ydomain, self.grid, box),
             lambda answer: self._sampled(surface, generation, answer),
         )
 
@@ -759,21 +776,41 @@ class Window3D(QtWidgets.QMainWindow):
             self.say(f"{surface.label}: {answer}")
             self._show_parameters()
             return
-        (
-            surface.closure,
-            surface.xs,
-            surface.ys,
-            surface.values,
-            surface.boundary,
-            ranges,
-        ) = answer
+        if surface.implicit:
+            (
+                surface.closure,
+                surface.xs,
+                surface.ys,
+                surface.zs,
+                surface.values,
+                surface.volume,
+            ) = answer
+        else:
+            (
+                surface.closure,
+                surface.xs,
+                surface.ys,
+                surface.values,
+                surface.boundary,
+                ranges,
+            ) = answer
         if surface.spatial:
             surface.ranges, surface.bounds = ranges, None
             self._show_parameters()
         # Clear messages about the previous domain before reporting on the new one.
         self._quiet()
         self._frame()
-        if evaluate.finite_fraction(surface.values) == 0.0:
+        if surface.implicit:
+            said = carving(
+                surface,
+                surface.faced,
+                touches(surface.values),
+                len(surface.xs),
+                resample.volume_count(surface, self.grid),
+            )
+            if said:
+                self.say(said)
+        elif evaluate.finite_fraction(surface.values) == 0.0:
             self.say(unreal(surface))
 
     def reevaluate(self) -> None:
@@ -789,27 +826,21 @@ class Window3D(QtWidgets.QMainWindow):
         All surfaces share one box so they can be compared on the same vertical scale,
         and parametric surfaces and space curves on the same scale along every axis
         (see `view.boxed`). So adding a surface rebuilds the other meshes, without
-        re-evaluation.
+        re-evaluation, except for implicit surfaces, which are sampled over the box
+        and so are sampled anew when it moves.
         """
-        heights: list[view.Span] = []
-        shapes: list[tuple[view.Span, view.Span, view.Span]] = []
-        for surface in self.plots:
-            if not surface.visible or not surface.values.size:
-                continue
-            if surface.spatial:
-                found = extents(surface.values)
-                if found is not None:
-                    shapes.append(found)
-            else:
-                span = spanned(surface.values)
-                if span is not None:
-                    heights.append(span)
-        framed = view.boxed(self.xdomain, self.ydomain, heights, shapes, self._fixed)
+        heights, shapes, implicit = self._measured()
+        framed = view.boxed(
+            self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit
+        )
         said = ""
         if framed is not None:
             self.spans = framed.spans
             self.zrange = self.spans[2]
             said = actions.clipping(framed, bool(shapes))
+            for surface in self.plots:
+                if surface.implicit and surface.visible and surface.asked != self.spans:
+                    self._start(surface)
         else:
             self.spans = None
         self._reshape()
@@ -821,6 +852,40 @@ class Window3D(QtWidgets.QMainWindow):
         elif self._framed and self._message == self._framed:
             self._quiet()
         self._framed = said
+
+    def _measured(
+        self,
+    ) -> tuple[list[view.Span], list[tuple[view.Span, view.Span, view.Span]], bool]:
+        """What the shown plots give the box, as `view.boxed` takes it: the spans of
+        the surfaces' heights, those of the shapes' points, and whether an implicit
+        surface is shown."""
+        heights: list[view.Span] = []
+        shapes: list[tuple[view.Span, view.Span, view.Span]] = []
+        implicit = False
+        for surface in self.plots:
+            if not surface.visible:
+                continue
+            if surface.implicit:
+                implicit = True
+            elif not surface.values.size:
+                continue
+            elif surface.spatial:
+                found = extents(surface.values)
+                if found is not None:
+                    shapes.append(found)
+            else:
+                span = spanned(surface.values)
+                if span is not None:
+                    heights.append(span)
+        return heights, shapes, implicit
+
+    def _boxed_now(self, implicit: bool = False) -> view.Boxed | None:
+        """The box `view.boxed` gives the plots as they stand, with an implicit
+        surface in the window if `implicit`."""
+        heights, shapes, shown = self._measured()
+        return view.boxed(
+            self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit or shown
+        )
 
     @property
     def box_now(self) -> Box:
@@ -834,8 +899,9 @@ class Window3D(QtWidgets.QMainWindow):
         return Box(self.xdomain, self.ydomain, self.zrange)
 
     def _spatial(self) -> bool:
-        """Whether a parametric surface or space curve is in the window."""
-        return any(surface.spatial for surface in self.plots)
+        """Whether a parametric surface, space curve or implicit surface is in the
+        window, which makes its box one scale on all axes."""
+        return any(surface.shape for surface in self.plots)
 
     def _reshape(self) -> None:
         """Place the axis rays at the data's origin, clamped to the box.
@@ -859,9 +925,15 @@ class Window3D(QtWidgets.QMainWindow):
         mode the faces are pushed slightly back by the polygon offset to let the lines
         win.
 
-        A space curve is only lines, drawn as a wireframe with nothing to occlude.
+        A space curve is only lines, drawn as a wireframe with nothing to occlude. An
+        implicit surface sampled over another box than the window's is not drawn
+        until it has been sampled over this one.
         """
         if surface.item is None:
+            return
+        if surface.implicit and surface.volume != self.box_now.spans:
+            surface.item.setVisible(False)
+            surface.wires.setVisible(False)
             return
         color = surface.paper if self._papered else surface.color
         lined = surface.wire or surface.kind is protocol.PlotKind.SPACE_CURVE
@@ -872,8 +944,10 @@ class Window3D(QtWidgets.QMainWindow):
             surface.values,
             self.box_now,
             surface.boundary,
+            surface.zs,
         )
         vertexes, faces, shading = drawn.vertexes, drawn.faces, drawn.shading
+        surface.faced = bool(faces.size)
         points, shades = drawn.points, drawn.shades
         tint = brightened if lined else edged
         surface.wires.setData(pos=points, color=tint(shades, color))

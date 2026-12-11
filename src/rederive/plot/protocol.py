@@ -49,6 +49,7 @@ __all__ = [
     "Windows",
     "DRAWN",
     "PARAMETRIZED",
+    "SHAPES",
     "SPATIAL",
     "UNDRAWN",
     "dimension",
@@ -70,7 +71,8 @@ class PlotKind(StrEnum):
 
     A parametric surface and a space curve are three-vectors `[x, y, z]` in two
     parameters and in one; unlike a surface, they are drawn as points in space rather
-    than as a height over the floor.
+    than as a height over the floor. An implicit surface is an equation in three
+    variables, drawn where its two sides are equal, as an implicit curve is in two.
 
     Classification never produces `POLAR`, and no `Add` carries it. Polar is a mode of
     the 2D view that reads every univariate curve as `r = f(θ)`; the kind marks which
@@ -88,6 +90,7 @@ class PlotKind(StrEnum):
     SURFACES = "surfaces"
     PARAMETRIC_SURFACE = "parametric surface"
     SPACE_CURVE = "space curve"
+    IMPLICIT_SURFACE = "implicit surface"
 
 
 class WindowKind(StrEnum):
@@ -111,6 +114,7 @@ DIMENSION: dict[PlotKind, WindowKind] = {
     PlotKind.SURFACES: WindowKind.THREE_D,
     PlotKind.PARAMETRIC_SURFACE: WindowKind.THREE_D,
     PlotKind.SPACE_CURVE: WindowKind.THREE_D,
+    PlotKind.IMPLICIT_SURFACE: WindowKind.THREE_D,
 }
 
 
@@ -132,6 +136,11 @@ PARAMETRIZED = frozenset({PlotKind.PARAMETRIC, PlotKind.POLAR})
 #: parameter fields apply. Each parameter runs over one turn until the fields say
 #: otherwise.
 SPATIAL = frozenset({PlotKind.PARAMETRIC_SURFACE, PlotKind.SPACE_CURVE})
+
+#: Kinds that are shapes in space, drawn at one scale on all three axes, so that a
+#: sphere is round: the spatial kinds, and implicit surfaces, which are sampled over
+#: the box (see `view.boxed`).
+SHAPES = SPATIAL | {PlotKind.IMPLICIT_SURFACE}
 
 #: Refusal for a kind not in `DRAWN`, naming the recognized kind.
 UNDRAWN = "{kind} plots are not implemented yet"

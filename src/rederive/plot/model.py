@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 
 from rederive.engine.context import Angle, Context
 from rederive.model.expr import Node
-from rederive.plot.protocol import SPATIAL, Options, PlotKind
+from rederive.plot.protocol import SHAPES, SPATIAL, Options, PlotKind
 from rederive.syntax import ParseState
 
 __all__ = [
@@ -33,6 +33,7 @@ __all__ = [
     "Plot",
     "Surface",
     "axis_names",
+    "carving",
     "ends",
     "entered",
     "kept_ranges",
@@ -302,6 +303,8 @@ class Surface(Plot):
     belong to it rather than to the window: `ranges` holds the ones last sampled over,
     one per parameter, and is empty until then, when `limits` gives the default.
     Typed bounds wait in `bounds`, as for a 2D parametric curve.
+
+    An implicit surface's three variables are its axes, the third the vertical one.
     """
 
     color: str = SOLID_PALETTE[0]
@@ -321,6 +324,17 @@ class Surface(Plot):
         """Whether this is drawn as points in space: a parametric surface or a space
         curve, rather than a height over the floor."""
         return self.kind in SPATIAL
+
+    @property
+    def shape(self) -> bool:
+        """Whether this is a shape in space, drawn at one scale on all three axes: a
+        parametric surface, a space curve or an implicit surface."""
+        return self.kind in SHAPES
+
+    @property
+    def implicit(self) -> bool:
+        """Whether this is an implicit surface, which is sampled over the box."""
+        return self.kind is PlotKind.IMPLICIT_SURFACE
 
     @property
     def parameters(self) -> tuple[str, ...]:
@@ -344,8 +358,12 @@ class Surface(Plot):
 
     @property
     def vertical(self) -> str:
-        """The vertical axis name: from the expression, as in `z = x^2 + y^2`, or `z`."""
-        return self.options.vertical or "z"
+        """The vertical axis name: from the expression, as in `z = x^2 + y^2`, or an
+        implicit surface's third variable, or `z`."""
+        names = self.options.variables
+        if self.options.vertical or len(names) < 3:
+            return self.options.vertical or "z"
+        return names[2]
 
 
 def kept_ranges(existing: Surface, replacing: Surface) -> tuple[tuple[float, float], ...]:
@@ -360,16 +378,46 @@ def unreal(surface: Surface) -> str:
     """The message for a 3D plot with no real values where it was sampled."""
     if surface.spatial:
         return f"{surface.label}: no real points over its parameter ranges"
+    if surface.implicit:
+        return f"{surface.label}: no solution found in the box"
     return f"{surface.label}: no real values over this domain"
+
+
+def carving(
+    surface: Surface, drawn: bool, touched: bool, count: int, finest: int
+) -> str:
+    """The message for an implicit surface sampled `count` to a side, or "".
+
+    Said where nothing was `drawn`: that the sampling found no solution in the box,
+    or, where some sample was exactly a solution (`touched`), that the sides meet
+    without crossing, which leaves no surface between samples of opposite sign to
+    draw, as `(x + y + z)^2 = 0` does. Neither is a claim about the equation, only
+    about its samples. Said where something was drawn: that it was sampled more
+    coarsely than the `finest` the grid asked for, to keep the mesh small enough.
+    """
+    if not drawn and touched:
+        return (
+            f"{surface.label}: the sides meet in the box without crossing,"
+            " so no surface is drawn"
+        )
+    if not drawn:
+        return unreal(surface)
+    if count < finest:
+        return (
+            f"{surface.label}: sampled {count} to a side,"
+            " since a finer grid makes too many triangles"
+        )
+    return ""
 
 
 def axis_names(surfaces: Sequence[Surface]) -> tuple[str, str, str]:
     """The names of a 3D window's axes, from the first surface that has axes.
 
     A surface's axes are its expression's variables and the vertical name an equation
-    gave; with surfaces in different variables, the first one names them. The
-    parameters of a parametric surface or space curve name no axis, so a window holding
-    only those labels its axes x, y and z.
+    gave, and an implicit surface's its three variables; with surfaces in different
+    variables, the first one names them. The parameters of a parametric surface or
+    space curve name no axis, so a window holding only those labels its axes x, y and
+    z.
     """
     for surface in surfaces:
         if not surface.spatial:
@@ -378,19 +426,26 @@ def axis_names(surfaces: Sequence[Surface]) -> tuple[str, str, str]:
 
 
 def placed(surface: Surface, names: Sequence[str]) -> Options:
-    """The options of `surface` with its floor variables on the axes of those names.
+    """The options of `surface` with its variables on the axes of those names.
 
     `names` are the axes of the window it goes into, as `axis_names` gives them. A
-    variable named as one of the two horizontal axes goes on that axis, and the other
-    takes the remaining one, so `z = y*t` in a window with the axes x, y and z has t on
-    the first axis and y on the second, lining up with a sphere drawn there. Where
-    neither variable is named so, the engine's order stands.
+    surface's variable named as one of the two horizontal axes goes on that axis, and
+    the other takes the remaining one, so `z = y*t` in a window with the axes x, y and
+    z has t on the first axis and y on the second, lining up with a sphere drawn there.
+    An implicit surface's variables are placed so on all three axes. The variables not
+    named so keep the engine's order.
     """
     options = surface.options
-    if surface.spatial or len(options.variables) != 2:
+    count = len(options.variables)
+    if surface.spatial or count != (3 if surface.implicit else 2):
         return options
-    first, second = options.variables
-    one, two = names[:2]
-    if first != two and second != one:
-        return options
-    return replace(options, variables=(second, first))
+    axes = list(names[:count])
+    slots: list[str | None] = [None] * count
+    rest = []
+    for name in options.variables:
+        if name in axes:
+            slots[axes.index(name)] = name
+        else:
+            rest.append(name)
+    variables = tuple(slot if slot is not None else rest.pop(0) for slot in slots)
+    return replace(options, variables=variables)

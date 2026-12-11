@@ -133,6 +133,9 @@ class Standing(Surface):
     #: last built in. `plot/view.py` pools the spans of all plots into the latter.
     spans: tuple[view.Span, ...] | None = None
     standing: view.Spans | None = None
+    #: The box an implicit surface's last evaluation was asked for, which is the box
+    #: it is sampled over, so that one already on its way isn't asked for again.
+    asked: view.Spans | None = None
 
 
 class WebBackend:
@@ -1229,14 +1232,23 @@ class Solid:
             self.page.said(forms.evaluating(grid))
             self.reevaluate()
 
-    def stood(self, serial: Any, span: Any, drawn: Any, parameters: Any = None) -> None:
+    def stood(
+        self,
+        serial: Any,
+        span: Any,
+        drawn: Any,
+        parameters: Any = None,
+        quiet: Any = None,
+    ) -> None:
         """Record a drawn plot's value spans and the box it was built in.
 
         The page passes these on from the answer it drew, with the parameter ranges a
         parametric surface or space curve was sampled over, which the parameter fields
-        then show; that is how typed bounds that came to no range revert. The spans are
-        pooled into the pane's box via `plot/view.py`, and any mesh built for a
-        different box is rebuilt.
+        then show; that is how typed bounds that came to no range revert, and whether
+        the answer's own words, such as that it has nothing to draw, must stand rather
+        than the box's. The spans are pooled into the pane's box via `plot/view.py`,
+        and any mesh built for a different box is rebuilt. An implicit surface has no
+        spans, since it is sampled over the box rather than sizing it.
         """
         plot = self._plot(serial)
         if plot is None:
@@ -1247,7 +1259,7 @@ class Solid:
         if plot.spatial and ranges:
             plot.ranges, plot.bounds = ranges, None
             self._parameters()
-        self._rebox(quiet=not plot.spans)
+        self._rebox(quiet=not plot.spans if quiet is None else bool(quiet))
 
     def ranged(self, serial: Any, *typed: Any) -> None:
         """Resample a parametric surface or space curve over the ranges typed into its
@@ -1537,7 +1549,8 @@ class Solid:
             self._start(plot)
 
     def _start(self, plot: Standing) -> None:
-        """Request this surface's geometry over the domain and grid.
+        """Request this surface's geometry over the domain and grid, or for an implicit
+        surface, over the box as it stands.
 
         This is the only thing that starts an evaluation; camera moves never do.
         """
@@ -1552,6 +1565,8 @@ class Solid:
             grid=self.grid,
             box=self._box(plot),
         )
+        if plot.implicit:
+            plot.asked = request.box
         self.page.starting(plot.serial, plot.generation)
         self.session.sample(
             (self.number, plot.serial),
@@ -1564,8 +1579,13 @@ class Solid:
 
         A surface alone in the pane determines the box. One added beside others is
         drawn in their box and may change it once evaluated. A typed box overrides
-        both.
+        both. An implicit surface is sampled over the box the others give, or the
+        domain does.
         """
+        if plot.implicit:
+            found = self._found(implicit=True)
+            assert found is not None
+            return found.spans
         if self._fixed is not None:
             if self._spatial():
                 return self._fixed
@@ -1584,29 +1604,55 @@ class Solid:
         return (self.xdomain, self.ydomain, self.zrange)
 
     def _spatial(self) -> bool:
-        """Whether a parametric surface or space curve is in the pane."""
-        return any(plot.spatial for plot in self.plots)
+        """Whether a parametric surface, space curve or implicit surface is in the
+        pane, which makes its box one scale on all axes."""
+        return any(plot.shape for plot in self.plots)
 
-    def _rebox(self, quiet: bool = False) -> None:
-        """Recompute the shared box and rebuild meshes built for a different one.
-
-        Spans are pooled with `plot/view.py`, as on the desktop, and what the box says
-        about clipping and cutting is said each time, since the page shows each answer's
-        own words first, and taken back once it no longer holds. `quiet` keeps it from
-        replacing the words of an answer with no real value, as the desktop says those
-        after it.
-        """
+    def _measured(
+        self,
+    ) -> tuple[list[view.Span], list[tuple[view.Span, view.Span, view.Span]], bool]:
+        """What the shown plots give the box, as `view.boxed` takes it: the spans of
+        the surfaces' heights, those of the shapes' points, and whether an implicit
+        surface is shown."""
         heights: list[view.Span] = []
         shapes: list[tuple[view.Span, view.Span, view.Span]] = []
+        implicit = False
         for plot in self.plots:
-            if not plot.visible or not plot.spans:
+            if not plot.visible:
                 continue
-            if len(plot.spans) == 3:
+            if plot.implicit:
+                implicit = True
+            elif not plot.spans:
+                continue
+            elif len(plot.spans) == 3:
                 x, y, z = plot.spans
                 shapes.append((x, y, z))
             else:
                 heights.extend(plot.spans)
-        found = view.boxed(self.xdomain, self.ydomain, heights, shapes, self._fixed)
+        return heights, shapes, implicit
+
+    def _found(self, implicit: bool = False) -> view.Boxed | None:
+        """The box `view.boxed` gives the plots as they stand, with an implicit
+        surface in the pane if `implicit`."""
+        heights, shapes, shown = self._measured()
+        return view.boxed(
+            self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit or shown
+        )
+
+    def _rebox(self, quiet: bool = False) -> None:
+        """Recompute the shared box and rebuild meshes built for a different one,
+        sampling implicit surfaces anew over it.
+
+        Spans are pooled with `plot/view.py`, as on the desktop, and what the box says
+        about clipping and cutting is said each time, since the page shows each answer's
+        own words first, and taken back once it no longer holds. `quiet` keeps it from
+        replacing the words of an answer that must stand, such as one with no real
+        value, as the desktop says those after it.
+        """
+        heights, shapes, implicit = self._measured()
+        found = view.boxed(
+            self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit
+        )
         if found is None:
             if self._framed:
                 self.page.unsaid(self._framed)
@@ -1615,7 +1661,13 @@ class Solid:
         box = found.spans
         self.box, self.zrange = box, box[2]
         for plot in self.plots:
-            if plot.visible and plot.standing not in (None, box):
+            if not plot.visible:
+                continue
+            if plot.implicit:
+                # Sampled over the box, which a sampling on its way may already be.
+                if plot.asked != box:
+                    self._start(plot)
+            elif plot.standing not in (None, box):
                 self._start(plot)
         said = actions.clipping(found, bool(shapes))
         if said and not quiet:
