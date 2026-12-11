@@ -878,6 +878,10 @@ class Solid {
       this._write([], []);
       return;
     }
+    // A camera move sets the position and orientation, but the matrices that
+    // `_project` reads are brought up to date only by a render, which comes after
+    // this. Without this the numbers would stand where the previous move left them.
+    this.camera.updateMatrixWorld();
     const half = box.world / 2;
     const floor = -half;
     const at = this.camera.position;
