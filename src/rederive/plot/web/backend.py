@@ -61,9 +61,9 @@ from rederive.plot.model import (
     Plot,
     Surface,
     axis_names,
+    ends,
+    entered,
     kept_ranges,
-    roughly,
-    written,
 )
 from rederive.plot.protocol import PARAMETRIZED, PlotKind, Prefer, WindowKind
 from rederive.plot.session import said
@@ -76,10 +76,12 @@ __all__ = ["Pane", "Shown", "Solid", "Standing", "WebBackend", "WorkerExecutor"]
 #: marker costs one reading rather than one per pixel.
 TRACE = "trace"
 FEATURES = "features"
-#: Keys of the jobs that evaluate typed bounds for a 2D view and a 3D domain, so a form
-#: applied twice before the first answer arrives costs one evaluation.
+#: Keys of the jobs that evaluate typed bounds for a 2D view, a 3D domain and a 3D
+#: inspector, so a form applied twice before the first answer arrives costs one
+#: evaluation.
 RANGE = "range"
 DOMAIN = "domain"
+VIEW = "view"
 
 #: Messages for copying and exporting. These are the only commands each backend
 #: implements entirely on its own, so their messages live here rather than in the
@@ -769,7 +771,7 @@ class Pane:
         (left, right), (low, high) = self._where()
         self.page.ask(
             _form(forms.RANGE, self.number),
-            _js([roughly(one) for one in (left, right, low, high)]),
+            _js([*ends(left, right), *ends(low, high)]),
         )
 
     def _framed(self, answer: Any) -> None:
@@ -817,7 +819,7 @@ class Pane:
         """Tell the page which plot the tool row's range fields describe, if any.
 
         That's the traced curve, or else the last parametrized plot added. Bounds are
-        formatted here with `written`, like all fields and tick labels.
+        formatted here with `ends`, like all fields.
         """
         plot = self._ranged_plot()
         if plot is None:
@@ -826,8 +828,7 @@ class Pane:
         self.page.parametrized(
             plot.serial,
             plot.parameter,
-            written(plot.trange[0]),
-            written(plot.trange[1]),
+            *ends(*plot.trange),
         )
 
     def _ranged_plot(self) -> Shown | None:
@@ -1415,42 +1416,58 @@ class Solid:
         The box is owned here, so its values are formatted here; the camera is owned by
         the page, which fills in those fields itself.
         """
-        self.page.inspect(_js([written(value) for value in self._reading()]))
+        self.page.inspect(_js(self._reading()))
 
-    def _reading(self) -> tuple[float, ...]:
-        """Return the box as the inspector shows it: center and length per axis."""
-        spans = self._current()
-        return (
-            *((low + high) / 2 for low, high in spans),
-            *(high - low for low, high in spans),
-        )
+    def _reading(self) -> list[str]:
+        """Return the box as the inspector shows it: the low and high end of each axis
+        in turn, formatted for the fields."""
+        return [end for span in self._current() for end in ends(*span)]
 
     def typed(self, name: Any, values: Any, role: Any = None) -> None:
         """Handle an inspector button.
 
-        `Autoscale z` returns the z range to the data, undoing a typed one. `Apply`
-        takes nine plain numbers (lengths and angles, not expressions, as on the
-        desktop). Either way the fields are refilled to match the result.
+        `View all` returns the box to the plots, undoing a typed one. `Apply` takes
+        the nine fields, the box's ends and the camera, as expressions such as `-π`:
+        parsed here with the last surface's grammar and evaluated by the worker, as
+        the domain fields are. Either way the box fields are refilled to match the
+        result.
         """
         if str(name) != forms.VIEW.name:
             return
         if str(role or "") == forms.Role.RESET:
-            self.autoscale_z()
+            self.view_all()
             self._showing()
             return
         if not _applying(role):
             return
-        read = forms.numbers([str(one) for one in values])
-        if read is None or len(read) != 9:
-            self.page.said(forms.NUMBERS)
+        texts = [str(one) for one in values]
+        nodes = forms.parsed(texts, self._state) if len(texts) == 9 else None
+        if nodes is None:
+            self.page.said(forms.VIEW_EXPRESSIONS)
             self._showing()
             return
-        spans = [
-            forms.spanned(middle, width)
-            for middle, width in zip(read[:3], read[3:6])
-        ]
-        azimuth, elevation, distance = read[6:]
-        self.reframe(spans[0], spans[1], spans[2])
+        request = asking.Numbers(pane=self.number, nodes=nodes, context=self._context)
+        self.session.sample((self.number, VIEW), lambda _report: request, self._viewed)
+
+    def _viewed(self, answer: Any) -> None:
+        """Apply the evaluated inspector fields, or report why not.
+
+        A field that failed to evaluate comes back as NaN, which `plot/forms.py`
+        rejects. A string answer is the worker's own error and is reported as is.
+        """
+        values = tuple(answer) if isinstance(answer, (tuple, list)) else ()
+        if isinstance(answer, str) and answer:
+            trouble = answer
+        else:
+            trouble = forms.viewed(values)
+        if trouble:
+            self.page.said(trouble)
+            self._showing()
+            return
+        x0, x1, y0, y1, z0, z1, azimuth, elevation, distance = (
+            float(value) for value in values
+        )
+        self.reframe((x0, x1), (y0, y1), (z0, z1))
         self.page.look(elevation, azimuth, max(distance, 0.1))
         self._showing()
 
@@ -1465,7 +1482,7 @@ class Solid:
         A typed box overrides autoscaling from then on, so later plots don't reframe
         it. In a pane of surfaces that is the z range, since x and y are the domain,
         which moves to the typed ones; with a parametric surface or space curve in the
-        pane, it is the whole box as typed, and the domain still moves with it.
+        pane, it is the whole box as typed, and the domain moves with an edited x or y.
         Unedited fields change nothing, so applying a camera change doesn't freeze the
         autoscaled box.
         """
@@ -1475,8 +1492,17 @@ class Solid:
             for one, other in zip(typed, self._current(), strict=True)
         ):
             return
-        moved = (xdomain, ydomain) != (self.xdomain, self.ydomain)
-        self.xdomain, self.ydomain = xdomain, ydomain
+        # An axis left as the box showed it leaves the domain alone: with a shape wider
+        # than the domain, the box is wider than the floor.
+        shown = self._current()
+        floor = tuple(
+            domain if forms.alike(one, was) else one
+            for one, was, domain in zip(
+                (xdomain, ydomain), shown[:2], (self.xdomain, self.ydomain)
+            )
+        )
+        moved = floor != (self.xdomain, self.ydomain)
+        self.xdomain, self.ydomain = floor
         self._show()
         if zrange[1] > zrange[0] and (
             self._spatial() or not forms.alike(zrange, self.zrange)
@@ -1490,14 +1516,14 @@ class Solid:
         else:
             self._rebox()
 
-    def autoscale_z(self) -> None:
+    def view_all(self) -> None:
         """Return the box to autoscaling, undoing a typed one."""
         self._fixed = None
         self._rebox()
 
     def _showing(self) -> None:
         """Refill the inspector's box fields, if it is open."""
-        self.page.showing(_js([written(value) for value in self._reading()]))
+        self.page.showing(_js(self._reading()))
 
     # -- evaluation --------------------------------------------------------
 
@@ -1634,12 +1660,10 @@ class Solid:
     def _show(self) -> None:
         """Fill the domain and grid fields with the pane's current values."""
         self.page.domain(
-            written(self.xdomain[0]),
-            written(self.xdomain[1]),
-            written(self.ydomain[0]),
-            written(self.ydomain[1]),
-            written(self.grid[0]),
-            written(self.grid[1]),
+            *ends(*self.xdomain),
+            *ends(*self.ydomain),
+            entered(self.grid[0]),
+            entered(self.grid[1]),
         )
 
     def _axes(self) -> None:
@@ -1656,7 +1680,7 @@ class Solid:
 
         That's the parametric surface or space curve whose legend row was last
         right-clicked, or else the last one added, as on the desktop. Its parameters'
-        names and bounds are sent, bounds formatted here with `written`.
+        names and bounds are sent, bounds formatted here with `ends`.
         """
         plot = self._ranged_plot()
         if plot is None:
@@ -1665,7 +1689,7 @@ class Solid:
         self.page.parametrized(
             plot.serial,
             _js(list(plot.parameters)),
-            _js([written(value) for pair in plot.limits for value in pair]),
+            _js([text for pair in plot.limits for text in ends(*pair)]),
         )
 
     def _ranged_plot(self) -> Standing | None:

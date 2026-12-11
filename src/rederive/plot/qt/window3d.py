@@ -34,7 +34,7 @@ instead.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, fields
 from typing import Any
 
@@ -70,6 +70,8 @@ from rederive.plot.model import (
     SOLID_PAPER,
     Surface,
     axis_names,
+    ends,
+    entered,
     kept_ranges,
     unreal,
     written,
@@ -1069,15 +1071,9 @@ class Window3D(QtWidgets.QMainWindow):
 
     def _show_domain(self) -> None:
         """Show the window's current domain and grid in the fields."""
-        for name, value in (
-            ("x0", self.xdomain[0]),
-            ("x1", self.xdomain[1]),
-            ("y0", self.ydomain[0]),
-            ("y1", self.ydomain[1]),
-            ("nx", self.grid[0]),
-            ("ny", self.grid[1]),
-        ):
-            self.fields[name].setText(written(value))
+        texts = (*ends(*self.xdomain), *ends(*self.ydomain), *map(entered, self.grid))
+        for name, text in zip(("x0", "x1", "y0", "y1", "nx", "ny"), texts, strict=True):
+            self.fields[name].setText(text)
 
     def reframe(
         self,
@@ -1091,15 +1087,24 @@ class Window3D(QtWidgets.QMainWindow):
         wants the surface cut off at 1, even after the next plot. In a window of
         surfaces that is the z range, since x and y are the domain, which moves to the
         typed ones; with a parametric surface or space curve in the window, it is the
-        whole box as typed, and the domain still moves with it. Unedited fields change
-        nothing, so applying a camera change doesn't freeze the autoscaled box.
+        whole box as typed, and the domain moves with an edited x or y. Unedited fields
+        change nothing, so applying a camera change doesn't freeze the autoscaled box.
         """
         typed = (xdomain, ydomain, zrange)
         edited = self._edited_box(typed)
         if not edited:
             return
-        moved = (xdomain, ydomain) != (self.xdomain, self.ydomain)
-        self.xdomain, self.ydomain = xdomain, ydomain
+        # An axis left as the box showed it leaves the domain alone: with a shape wider
+        # than the domain, the box is wider than the floor.
+        shown = self.box_now.spans
+        floor = tuple(
+            domain if forms.alike(one, was) else one
+            for one, was, domain in zip(
+                (xdomain, ydomain), shown[:2], (self.xdomain, self.ydomain)
+            )
+        )
+        moved = floor != (self.xdomain, self.ydomain)
+        self.xdomain, self.ydomain = floor
         self._show_domain()
         if zrange[1] > zrange[0] and (
             self._spatial() or not forms.alike(zrange, self.zrange)
@@ -1109,6 +1114,45 @@ class Window3D(QtWidgets.QMainWindow):
             self.reevaluate()
         self._frame()
 
+    def viewed(self, texts: Sequence[str], then: Callable[[], None]) -> None:
+        """Apply the nine fields of the inspector: the box's low and high end on each
+        axis, then the camera's azimuth, elevation and distance.
+
+        Like the domain fields, they are expressions such as `-π`, parsed with the last
+        surface's parse state and evaluated on the sampling thread. `then` is called
+        when the answer has been applied or refused, to refill the inspector.
+        """
+        nodes = forms.parsed(texts, self._state)
+        if nodes is None:
+            self.say(forms.VIEW_EXPRESSIONS)
+            then()
+            return
+        context = self._context
+
+        def work(_report: Callable[..., None]) -> Any:
+            return tuple(
+                evaluate.number(node, context, float("nan")) for node in nodes
+            )
+
+        self.session.sample(
+            (self.number, "view"), work, lambda answer: self._viewed(answer, then)
+        )
+
+    def _viewed(self, answer: Any, then: Callable[[], None]) -> None:
+        """Apply the evaluated inspector fields, or report why they are invalid."""
+        trouble = (
+            forms.NOT_NUMBERS if isinstance(answer, Exception) else forms.viewed(answer)
+        )
+        if trouble:
+            self.say(trouble)
+        else:
+            x0, x1, y0, y1, z0, z1, azimuth, elevation, distance = answer
+            self.reframe((x0, x1), (y0, y1), (z0, z1))
+            self.view.setCameraPosition(
+                distance=max(distance, 0.1), elevation=elevation, azimuth=azimuth
+            )
+        then()
+
     def _edited_box(self, typed: view.Spans) -> bool:
         """Whether a box typed in the inspector differs from the current one, up to
         the rounding of the fields."""
@@ -1117,7 +1161,7 @@ class Window3D(QtWidgets.QMainWindow):
             for one, other in zip(typed, self.box_now.spans, strict=True)
         )
 
-    def autoscale_z(self) -> None:
+    def view_all(self) -> None:
         """Return to an autoscaled box, undoing a typed one."""
         self._fixed = None
         self._frame()
@@ -1167,10 +1211,10 @@ class Window3D(QtWidgets.QMainWindow):
         for (low, high), (first, second) in zip(
             plot.limits, (("u0", "u1"), ("v0", "v1"))
         ):
-            for field_name, value in ((first, low), (second, high)):
+            for field_name, text in zip((first, second), ends(low, high)):
                 edit = self.parameter_fields[field_name]
                 if not edit.hasFocus():
-                    edit.setText(written(value))
+                    edit.setText(text)
 
     def _parameters_edited(self) -> None:
         """Resample the selected plot over the parameter ranges typed in the fields.
@@ -1548,13 +1592,13 @@ class Inspector(Sheet):
     Everything here is also reachable with the mouse and toolbar; the dialog adds
     precision, e.g. a z range of exactly -1 to 1, or an azimuth of exactly 45 degrees.
 
-    The fields and layout come from `plot.forms`' `VIEW`. The camera fields follow the
-    camera while the dialog is open, as its subtitle says.
+    The fields and layout come from `plot.forms`' `VIEW`, and take expressions such as
+    `-π`, as the domain fields do. The camera fields follow the camera while the dialog
+    is open, as its subtitle says.
     """
 
-    #: The field names, in three groups.
-    CENTER = ("cx", "cy", "cz")
-    LENGTHS = ("lx", "ly", "lz")
+    #: The field names: the box's two ends on each axis in turn, and the camera.
+    BOX = ("x0", "x1", "y0", "y1", "z0", "z1")
     CAMERA = ("azimuth", "elevation", "distance")
 
     def __init__(self, window: Window3D) -> None:
@@ -1565,12 +1609,11 @@ class Inspector(Sheet):
         """Fill the fields from the window's current state."""
         box = self._window.box_now
         camera = self._window.view.cameraParams()
-        values = dict(zip(self.CENTER, box.center))
-        values.update(zip(self.LENGTHS, box.lengths))
+        texts = dict(zip(self.BOX, (end for span in box.spans for end in ends(*span))))
         for name in self.CAMERA:
-            values[name] = float(camera.get(name, 0.0))
-        for name, value in values.items():
-            self.fields[name].setText(written(value))
+            texts[name] = entered(float(camera.get(name, 0.0)))
+        for name, text in texts.items():
+            self.fields[name].setText(text)
 
     def _camera_moved(self) -> None:
         """Update the camera fields when the camera moves, while the dialog is shown."""
@@ -1578,35 +1621,22 @@ class Inspector(Sheet):
             return
         camera = self._window.view.cameraParams()
         for name in self.CAMERA:
-            self.fields[name].setText(written(float(camera.get(name, 0.0))))
+            self.fields[name].setText(entered(float(camera.get(name, 0.0))))
 
     def answered(self, role: forms.Role) -> None:
-        """Handle a button: autoscale z, close, or apply the typed values."""
+        """Handle a button: fit the box to the plots, close, or apply the typed
+        values."""
         if role is forms.Role.CLOSE:
             self.close()
         elif role is forms.Role.RESET:
-            self._window.autoscale_z()
+            self._window.view_all()
             self.refresh()
         else:
             self._take()
 
     def _take(self) -> None:
-        """Apply the typed box and camera, or report that they aren't numbers."""
-        read = forms.numbers(self.said((*self.CENTER, *self.LENGTHS, *self.CAMERA)))
-        if read is None:
-            self._window.say(forms.NUMBERS)
-            self.refresh()
-            return
-        spans = [
-            forms.spanned(middle, width)
-            for middle, width in zip(read[:3], read[3:6])
-        ]
-        azimuth, elevation, distance = read[6:]
-        self._window.reframe(spans[0], spans[1], spans[2])
-        self._window.view.setCameraPosition(
-            distance=max(distance, 0.1), elevation=elevation, azimuth=azimuth
-        )
-        self.refresh()
+        """Apply the typed box and camera, and refill the fields with the result."""
+        self._window.viewed(self.said((*self.BOX, *self.CAMERA)), self.refresh)
 
 
 class _on_paper:

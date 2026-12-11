@@ -73,6 +73,7 @@ from rederive.plot.model import (
     PALETTE,
     PAPER_PALETTE,
     Plot,
+    ends,
     pointed,
     reading,
     roughly,
@@ -1314,10 +1315,10 @@ class Window2D(QtWidgets.QMainWindow):
             piece for piece in forms.TRANGE.pieces if piece.name == "parameter"
         )
         self.range_name.setText(named.word.format(parameter=plot.parameter))
-        for name, value in (("low", plot.trange[0]), ("high", plot.trange[1])):
+        for name, text in zip(("low", "high"), ends(*plot.trange)):
             edit = self.range_fields[name]
             if not edit.hasFocus():
-                edit.setText(roughly(value))
+                edit.setText(text)
 
     def _range_edited(self) -> None:
         """Resample the selected plot over the range typed in the fields.
@@ -2545,10 +2546,10 @@ class Sheet(QtWidgets.QDialog):
         """The texts of the named fields, in order."""
         return tuple(self.fields[name].text() for name in names)
 
-    def fill(self, values: dict[str, float]) -> None:
-        """Fill fields with numbers, formatted as the window formats them."""
-        for name, value in values.items():
-            self.fields[name].setText(roughly(value))
+    def fill(self, texts: dict[str, str]) -> None:
+        """Fill the named fields with texts."""
+        for name, text in texts.items():
+            self.fields[name].setText(text)
 
 
 class Bounds(Sheet):
@@ -2570,8 +2571,8 @@ class Bounds(Sheet):
 
     def refresh(self) -> None:
         """Fill the fields from the current view."""
-        (left, right), (bottom, top) = self._window.canvas.viewRange()
-        self.fill(dict(zip(self.ORDER, (left, right, bottom, top))))
+        across, up = self._window.canvas.viewRange()
+        self.fill(dict(zip(self.ORDER, (*ends(*across), *ends(*up)), strict=True)))
 
     @property
     def typed(self) -> tuple[str, ...]:

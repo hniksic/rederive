@@ -127,9 +127,11 @@ The mouse and keys move only the camera.
 | Ctrl-C, Ctrl-S, Q | as in a 2D window; the picture is saved as PNG |
 
 The surfaces are computed over the domain given in the fields at the top, on a grid of the
-given fineness; changing either recomputes them. The view... button shows the plotted
-region and the camera as numbers you can edit. A surface running off to infinity has its
-spike cut short, so that the rest of the shape stays visible.
+given fineness; changing either recomputes them. The view... button shows the box, as its
+low and high end on each axis, and the camera as numbers you can edit, typing expressions
+like -π as in the fields at the top; View all there gives the box back to the plots. A
+surface running off to infinity has its spike cut short, so that the rest of the shape
+stays visible.
 
 A parametric surface or space curve is computed over its own parameters rather than the
 domain: each runs from -π to π (in degrees, -180 to 180) until you type other bounds, as
@@ -139,8 +141,8 @@ fineness. With one in the window, the box has the same scale on all three axes, 
 sphere is round, and fits the parametric surfaces, space curves and domain. Other
 surfaces are cut where they leave it, unless no more than the highest or lowest
 hundredth of the values of one of them would be inside: then the box fits the surfaces
-too. Where a parametric surface has no real value it has a hole, and a space curve a
-gap.
+too. To see more of a surface that is cut, type a larger box into the view... dialog.
+Where a parametric surface has no real value it has a hole, and a space curve a gap.
 
 The grid and the wire or shaded drawing chosen here, and the joining and size of points
 chosen in a 2D window, become the defaults for new plots.

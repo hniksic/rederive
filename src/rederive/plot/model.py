@@ -33,6 +33,8 @@ __all__ = [
     "Plot",
     "Surface",
     "axis_names",
+    "ends",
+    "entered",
     "kept_ranges",
     "naming",
     "pointed",
@@ -145,15 +147,50 @@ def roughly(value: float) -> str:
 
 
 def written(value: float) -> str:
-    """Format a number for a field or tick label, short and exact.
+    """Format a number for a tick label or a message, short and exact.
 
-    Whole numbers are written as integers, so that `-5` typed into a field comes back
-    as `-5` rather than `-5.00000`.
+    Whole numbers are written as integers, so `-5` rather than `-5.00000`. A field
+    takes `entered` instead.
     """
     number = float(value)
     if number == int(number) and abs(number) < 1e15:
         return str(int(number))
     return f"{number:g}"
+
+
+def entered(value: float, span: float = 0.0) -> str:
+    """Format a number for a field that takes expressions.
+
+    Short, as `written` is, but with enough digits to tell apart the two ends of a
+    range `span` wide however far from zero it lies: the place of the last digit is
+    below a hundred-thousandth of the span, finer than the rounding `forms.alike`
+    forgives, so an unedited field reads back alike and a narrow range keeps two ends.
+    Six significant digits otherwise. A number `written` would put in e-notation is
+    written as the app writes a number in scientific notation, `2.5*10^-6`, since in
+    Character mode `2.5e-06` would be `2.5*e - 6`.
+    """
+    number = float(value)
+    if number == int(number) and abs(number) < 1e15:
+        return str(int(number))
+    digits = 6
+    if number and span > 0 and math.isfinite(span):
+        lead = math.floor(math.log10(abs(number)))
+        fine = math.floor(math.log10(span * 1e-5))
+        digits = min(max(digits, lead - fine + 1), 17)
+    text = f"{number:.{digits}g}"
+    if "e" not in text:
+        return text
+    mantissa, power = text.split("e")
+    sign = "-" if mantissa.startswith("-") else ""
+    mantissa = mantissa.removeprefix("-")
+    ten = f"10^{int(power)}"
+    return f"{sign}{ten}" if mantissa == "1" else f"{sign}{mantissa}*{ten}"
+
+
+def ends(low: float, high: float) -> tuple[str, str]:
+    """The two ends of a range, formatted for fields with `entered`."""
+    span = abs(float(high) - float(low))
+    return entered(low, span), entered(high, span)
 
 
 def pointed(x: float, y: float) -> str:

@@ -3015,6 +3015,39 @@ def test_the_set_range_dialog_frames_the_view_on_what_is_typed(flat):
     assert flat.status.text().startswith("Showing -1 ≤ x ≤ 6.28319")
 
 
+def test_a_zoomed_in_view_is_offered_as_bounds_that_read_back(flat):
+    # In e-notation, `2.5e-07` would read as `2.5*e - 7` in Character mode, so tiny
+    # bounds are written as the app writes such numbers, and applying them unchanged
+    # frames the same view.
+    flat.set_range()
+    texts = ("10^-7", "2.5*10^-7", "-10^-6", "10^-6")
+    for name, text in zip(flat._bounds.ORDER, texts):
+        flat._bounds.fields[name].setText(text)
+    flat._bounds.accept()
+    flat.set_range()
+    assert flat._bounds.typed == texts
+    flat._bounds.accept()
+    assert flat.status.text().startswith("Showing 1e-07 ≤ x ≤ 2.5e-07")
+    (left, right), (bottom, top) = flat.canvas.viewRange()
+    assert (left, right, bottom, top) == pytest.approx((1e-7, 2.5e-7, -1e-6, 1e-6))
+
+
+def test_a_narrow_view_far_from_the_origin_keeps_two_bounds(flat):
+    # Six digits would write both ends as `10^6`; the bounds get the digits their span
+    # needs, so applying them unchanged frames the same view.
+    flat.set_range()
+    texts = ("10^6", "10^6 + 10^-3", "-1", "1")
+    for name, text in zip(flat._bounds.ORDER, texts):
+        flat._bounds.fields[name].setText(text)
+    flat._bounds.accept()
+    flat.set_range()
+    assert flat._bounds.typed == ("1000000", "1000000.001", "-1", "1")
+    flat._bounds.accept()
+    assert flat.status.text().startswith("Showing")
+    (left, right), _ = flat.canvas.viewRange()
+    assert (left, right) == pytest.approx((1e6, 1e6 + 1e-3), abs=1e-9)
+
+
 def test_bounds_that_are_not_a_range_are_refused_in_words(flat):
     flat.set_range()
     dialog = flat._bounds
@@ -3407,7 +3440,7 @@ def test_a_box_typed_with_a_shape_in_the_window_is_kept_as_typed(deep):
     deep.add(_shape(SPHERE))
     deep.reframe((-1.0, 1.0), (-2.0, 2.0), (-3.0, 3.0))
     assert deep.box_now.spans == ((-1.0, 1.0), (-2.0, 2.0), (-3.0, 3.0))
-    deep.autoscale_z()
+    deep.view_all()
     lengths = deep.box_now.lengths
     assert lengths[0] == pytest.approx(lengths[2]) == pytest.approx(4.0, abs=0.01)
 
@@ -3937,28 +3970,140 @@ def test_the_rotate_entry_is_read_off_the_timer_that_turns_the_picture(deep):
 def test_the_inspector_is_the_view_as_the_nine_numbers_it_is(deep):
     from rederive.plot import forms
 
-    # A form of named fields for the box's center and size and the camera position. It
-    # opens with the current values, so changing one leaves the other eight.
+    # A form of named fields for the box's two ends on each axis and the camera
+    # position. It opens with the current values, so changing one leaves the others.
     deep.add(_surface("x*y"))
     deep.inspector()
     sheet = deep._inspector
-    assert sheet.said(("cx", "lx")) == ("0", "10")
+    assert sheet.said(("x0", "x1")) == ("-5", "5")
     assert sheet.fields["azimuth"].text() == str(int(actions.CAMERA.azimuth))
-    # Applying sets the box, and a typed z range overrides autoscaling.
-    for name, text in (("cz", "0"), ("lz", "2"), ("distance", "30")):
+    # Applying sets the box, and a typed z range overrides autoscaling. The fields are
+    # expressions, as the domain's are.
+    for name, text in (("z0", "-π"), ("z1", "π"), ("distance", "SQRT(900)")):
         sheet.fields[name].setText(text)
     sheet.answered(forms.Role.APPLY)
-    assert deep.zrange == pytest.approx((-1.0, 1.0))
+    assert deep.zrange == pytest.approx((-np.pi, np.pi))
+    assert sheet.said(("z0", "z1")) == ("-3.14159", "3.14159")
     assert deep.view.cameraParams()["distance"] == pytest.approx(30.0)
-    # Reset returns z to autoscaling, and the fields update.
+    # `View all` returns z to autoscaling, and the fields update.
     sheet.answered(forms.Role.RESET)
-    assert deep.zrange != (-1.0, 1.0)
-    assert sheet.fields["lz"].text() != "2"
-    # A non-numeric field is refused with a message and the form reverts.
-    sheet.fields["cx"].setText("π")
+    assert deep.zrange != pytest.approx((-np.pi, np.pi))
+    assert sheet.fields["z1"].text() != "3.14159"
+    # A field that doesn't parse is refused with a message and the form reverts.
+    sheet.fields["x0"].setText("(")
     sheet.answered(forms.Role.APPLY)
-    assert deep.status.text() == forms.NUMBERS
-    assert sheet.fields["cx"].text() == "0"
+    assert deep.status.text() == forms.VIEW_EXPRESSIONS
+    assert sheet.fields["x0"].text() == "-5"
+    # So is one that isn't worth a finite number, in the box or the camera.
+    for name in ("x1", "distance"):
+        sheet.fields[name].setText("1/0")
+        sheet.answered(forms.Role.APPLY)
+        assert deep.status.text() == forms.NOT_NUMBERS
+    assert deep.view.cameraParams()["distance"] == pytest.approx(30.0)
+    # So is an axis whose high end is not above its low one.
+    sheet.fields["y1"].setText("-5")
+    sheet.answered(forms.Role.APPLY)
+    assert deep.status.text() == forms.BACKWARDS
+    assert sheet.fields["y1"].text() == "5"
+    assert deep.ydomain == (-5.0, 5.0)
+    # The camera stays a little way off the center, however near it is typed.
+    sheet.fields["distance"].setText("-2")
+    sheet.answered(forms.Role.APPLY)
+    assert deep.view.cameraParams()["distance"] == pytest.approx(0.1)
+
+
+def test_a_tiny_box_reads_back_so_the_camera_alone_can_be_typed(deep):
+    from rederive.plot import forms
+
+    # The box of a surface a few millionths high is written as `2.5*10^-6`, not in
+    # e-notation, which the fields would read as a product with #e; so typing only an
+    # azimuth applies it and leaves the box alone.
+    deep.add(_surface("x*y/10^7"))
+    deep.inspector()
+    sheet = deep._inspector
+    assert "*10^-6" in sheet.said(("z1",))[0]
+    box = deep.box_now.spans
+    sheet.fields["azimuth"].setText("10")
+    sheet.answered(forms.Role.APPLY)
+    assert deep.status.text() != forms.NOT_NUMBERS
+    assert deep.view.cameraParams()["azimuth"] == pytest.approx(10.0)
+    assert deep.box_now.spans == box
+    assert deep._fixed is None
+
+
+def test_a_narrow_box_far_from_zero_keeps_two_ends(deep):
+    from rederive.plot import forms
+
+    # Six digits would write both ends of z as `10^6`, an empty range; each end gets
+    # the digits the span needs, so typing only an azimuth applies it.
+    deep.add(_surface("10^6 + x*y/10^3"))
+    deep.inspector()
+    sheet = deep._inspector
+    assert sheet.said(("z0", "z1")) == ("999999.975", "1000000.025")
+    box = deep.box_now.spans
+    sheet.fields["azimuth"].setText("10")
+    sheet.answered(forms.Role.APPLY)
+    assert deep.status.text() != forms.BACKWARDS
+    assert deep.view.cameraParams()["azimuth"] == pytest.approx(10.0)
+    assert deep.box_now.spans == box
+    assert deep._fixed is None
+
+
+def _top(window, surface):
+    """The highest z of a surface as drawn, in data units."""
+    from rederive.plot.surface import WORLD
+
+    up = surface.item.opts["meshdata"].vertexes()[:, 2].max()
+    low, high = window.box_now.z
+    return low + (up / WORLD + 0.5) * (high - low)
+
+
+def test_a_box_typed_larger_shows_more_of_a_surface_cut_at_it(deep):
+    from rederive.plot import forms
+
+    # Beside a sphere, a paraboloid is cut at the box the sphere and the domain set;
+    # typing a taller one in the inspector shows more of it, and `View all` gives the
+    # box back to the plots.
+    deep.add(_shape(SPHERE))
+    paraboloid = deep.add(_surface("x^2 + 2*y^2 - 3", label="#2"))
+    assert _top(deep, paraboloid) == pytest.approx(5.0, abs=0.01)
+    deep.inspector()
+    sheet = deep._inspector
+    assert sheet.said(("x0", "x1")) == ("-5", "5")
+    assert float(sheet.said(("z1",))[0]) == pytest.approx(5.0, abs=0.01)
+    sheet.fields["z0"].setText("-5")
+    sheet.fields["z1"].setText("20")
+    sheet.answered(forms.Role.APPLY)
+    assert deep.box_now.spans == ((-5.0, 5.0), (-5.0, 5.0), (-5.0, 20.0))
+    assert sheet.said(("z0", "z1")) == ("-5", "20")
+    assert _top(deep, paraboloid) == pytest.approx(20.0)
+    sheet.answered(forms.Role.RESET)
+    assert [end for span in deep.box_now.spans for end in span] == pytest.approx(
+        [-5.0, 5.0] * 3, abs=0.01
+    )
+    assert _top(deep, paraboloid) == pytest.approx(5.0, abs=0.01)
+
+
+def test_a_box_wider_than_the_domain_leaves_it_alone_unless_edited(deep):
+    from rederive.plot import forms
+
+    # A sphere of radius 7 makes the box wider than the domain the paraboloid stands
+    # over. Typing only z keeps the domain, so the paraboloid isn't re-evaluated over
+    # the box's x and y; typing x moves it.
+    deep.add(_shape("[7*COS(s)*SIN(t), 7*SIN(s)*SIN(t), 7*COS(t)]"))
+    deep.add(_surface("x^2 + 2*y^2 - 3", label="#2"))
+    deep.inspector()
+    sheet = deep._inspector
+    shown = sheet.said(("x0", "x1", "y0", "y1"))
+    assert [float(one) for one in shown] == pytest.approx([-7, 7, -7, 7], abs=0.01)
+    sheet.fields["z1"].setText("20")
+    sheet.answered(forms.Role.APPLY)
+    assert (deep.xdomain, deep.ydomain) == ((-5.0, 5.0), (-5.0, 5.0))
+    assert deep.box_now.z[1] == 20.0
+    sheet.fields["x0"].setText("-6")
+    sheet.answered(forms.Role.APPLY)
+    assert deep.xdomain == (-6.0, float(shown[1]))
+    assert deep.ydomain == (-5.0, 5.0)
 
 
 def test_the_inspector_follows_the_camera_while_it_is_open(deep):

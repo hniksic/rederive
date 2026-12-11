@@ -16,7 +16,7 @@
 //
 // Nothing here renders an expression and nothing here evaluates one. A
 // surface's name is the line Python wrote with the syntax writer, and the
-// numbers behind the picture - the box's center, its lengths, the z it was
+// numbers behind the picture - the ends of the box on each axis, the z it was
 // clipped to, every number along its edges - arrive spelled by the same
 // function the desktop's inspector spells them with. What this file writes for
 // itself is where the camera is, which is a fact about the page and not a value
@@ -697,9 +697,11 @@ class Solid {
     this.lit('view.inspect', true);
   }
 
-  // The box fields filled again after an answer moved the picture, wherever the
-  // inspector is still up. The camera half follows the mouse instead, in
-  // `_followed` below, which is what the form's own subtitle promises.
+  // Every field filled again after an answer, wherever the inspector is still
+  // up: the box as Python spelled it, and the camera where it now stands, so
+  // that a refused answer leaves no typing behind. Between answers the camera
+  // half follows the mouse, in `_followed` below, which is what the form's own
+  // subtitle promises.
   showing(box) {
     if (this.sheet === null) return;
     const written = {};
@@ -707,6 +709,7 @@ class Solid {
       if (at < box.length) written[one.name] = box[at];
     });
     this.sheet.fill(written);
+    this._followed();
   }
 
   said(text) {

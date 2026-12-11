@@ -36,12 +36,12 @@ __all__ = [
     "EXPRESSIONS",
     "GRID_NUMBERS",
     "NOT_NUMBERS",
-    "NUMBERS",
     "PARAMETERS",
     "PARAMETER_EXPRESSIONS",
     "RANGE",
     "TRANGE",
     "VIEW",
+    "VIEW_EXPRESSIONS",
     "Button",
     "Field",
     "Form",
@@ -57,10 +57,9 @@ __all__ = [
     "evaluating",
     "framed",
     "named",
-    "numbers",
     "parsed",
     "showing",
-    "spanned",
+    "viewed",
 ]
 
 
@@ -196,8 +195,8 @@ RANGE = Form(
     ),
 )
 
-#: The 3D inspector: the box as center and length per axis (one column per axis), and
-#: the camera position.
+#: The 3D inspector: the box as its low and high ends on each axis (one row per axis),
+#: and the camera position.
 VIEW = Form(
     name="view",
     heading="View of plot {number}",
@@ -206,17 +205,18 @@ VIEW = Form(
     fields=tuple(
         Field(name)
         for name in (
-            *("cx", "cy", "cz", "lx", "ly", "lz"),
+            *("x0", "x1", "y0", "y1", "z0", "z1"),
             *("azimuth", "elevation", "distance"),
         )
     ),
     groups=(
         Group(
             title="Box",
-            heads=("x", "y", "z"),
+            heads=("low", "high"),
             rows=(
-                Row("center", ("cx", "cy", "cz")),
-                Row("length", ("lx", "ly", "lz")),
+                Row("x", ("x0", "x1")),
+                Row("y", ("y0", "y1")),
+                Row("z", ("z0", "z1")),
             ),
         ),
         Group(
@@ -227,7 +227,7 @@ VIEW = Form(
     ),
     buttons=(
         Button("Apply", Role.APPLY, primary=True),
-        Button("Autoscale z", Role.RESET),
+        Button("View all", Role.RESET),
         Button("Close", Role.CLOSE),
     ),
 )
@@ -333,7 +333,7 @@ DOMAIN_EXPRESSIONS = "The domain bounds are expressions, like -π or 2π"
 DOMAIN_BACKWARDS = "The domain runs from a lower bound to a higher one"
 GRID_NUMBERS = "The grid is a pair of numbers"
 EVALUATING = "Evaluating over the new domain at {nx} by {ny}"
-NUMBERS = "The view is described in numbers"
+VIEW_EXPRESSIONS = "The view is described in expressions, like -π or 2π"
 
 
 def parsed(texts: Sequence[str], state: ParseState) -> tuple[Node, ...] | None:
@@ -354,14 +354,6 @@ def counts(texts: Sequence[str], most: int = MAX_GRID) -> tuple[int, int] | None
     except ValueError:
         return None
     return (min(max(read[0], 2), most), min(max(read[1], 2), most))
-
-
-def numbers(texts: Sequence[str]) -> tuple[float, ...] | None:
-    """Read the texts as plain numbers, or None if any isn't one."""
-    try:
-        return tuple(float(text) for text in texts)
-    except ValueError:
-        return None
 
 
 def framed(values: Sequence[float]) -> str:
@@ -407,9 +399,18 @@ def evaluating(grid: tuple[int, int]) -> str:
     return EVALUATING.format(nx=grid[0], ny=grid[1])
 
 
-def spanned(center: float, length: float) -> tuple[float, float]:
-    """The two edges of an inspector box axis given its center and length."""
-    return (center - length / 2, center + length / 2)
+def viewed(values: Sequence[float]) -> str:
+    """The error message for the nine values typed in the 3D inspector, or "" if they
+    are valid.
+
+    The first six are the low and high end of each axis of the box in turn, the rest
+    the camera. A value that didn't evaluate arrives as NaN.
+    """
+    if len(values) != 9 or not all(math.isfinite(value) for value in values):
+        return NOT_NUMBERS
+    box = values[:6]
+    pairs = zip(box[::2], box[1::2], strict=True)
+    return BACKWARDS if any(high <= low for low, high in pairs) else ""
 
 
 def alike(one: Sequence[float], other: Sequence[float]) -> bool:
