@@ -90,6 +90,7 @@ __all__ = [
     "arbitrary",
     "between",
     "confined",
+    "crowding",
     "equations_of",
     "family_written",
     "listed_in_order",
@@ -262,7 +263,7 @@ def arbitrary(context: Context) -> sp.Symbol:
 class Within:
     """The real interval `[low, high]` that solutions are wanted in, while a solve
     confined to it runs, the entries left unsolved because they have more solutions in
-    it than are listed (`_MOST_LISTED`), and whether the solve met a family of
+    it than are listed (see `_too_many`), and whether the solve met a family of
     solutions or a periodic inequality, which a solve without bounds writes whole or
     leaves as it is."""
 
@@ -274,10 +275,62 @@ class Within:
 #: The interval of the solve being computed, or None for a solve without bounds.
 _WITHIN: ContextVar[Within | None] = ContextVar("within", default=None)
 
-#: The most members of one solution family, or periods of a periodic inequality, that a
-#: solve within bounds lists. Past it the relation is left unsolved: a list of hundreds
-#: of solutions is no answer anyone reads, and an infinite one can't be written.
-_MOST_LISTED = 100
+#: The most solutions of an equation that a solve within bounds lists, the members of
+#: its families in the bounds: as many as the roots of a polynomial of degree 1000.
+#: Listing a value takes a few milliseconds, and checking it against the other relations
+#: of a conjunction a few more, so the most take a few seconds.
+_MOST_LISTED = 1000
+
+#: The most ranges a solve within bounds lists: those of a periodic inequality, the
+#: periods the bounds meet and the pieces in them, and the values in the bounds an
+#: inequation excludes. Sympy joins and intersects ranges in time quadratic in their
+#: number or worse: near the most `SIN(x) > 0` takes seconds, and `SIN(x) /= 0`, whose
+#: excluded values are intersected one by one, over ten minutes.
+_MOST_RANGES = 100
+
+
+@dataclass
+class Crowding:
+    """Whether a solve left a relation unsolved for having more solutions in its bounds
+    than are listed (see `_too_many`)."""
+
+    crowded: bool = False
+
+
+#: The record of the solve being computed whose caller asks whether it was crowded.
+_CROWDING: ContextVar[Crowding | None] = ContextVar("crowding", default=None)
+
+
+@contextmanager
+def crowding() -> Iterator[Crowding]:
+    """Record whether a solve leaves a relation unsolved for having more solutions in
+    its bounds than are listed, such as `SIN(x) = 0` between 0 and 10000, or those read
+    from its inequalities. `SOLUTIONS` then stays as written: the vector of the others
+    would read as all of them."""
+    record = Crowding()
+    token = _CROWDING.set(record)
+    try:
+        yield record
+    finally:
+        _CROWDING.reset(token)
+
+
+def _too_many(count: int, most: int = _MOST_LISTED) -> bool:
+    """Whether `count` solutions, or ranges with `most` given as `_MOST_RANGES`, are more
+    than a solve within bounds lists, noted for `crowding` where they are. Past the most
+    the relation is left unsolved, as one with infinitely many solutions in the bounds
+    is."""
+    if count <= most:
+        return False
+    _crowded()
+    return True
+
+
+def _crowded() -> None:
+    """Note for `crowding` that a relation is left unsolved for too many solutions."""
+    record = _CROWDING.get()
+    if record is not None:
+        record.crowded = True
 
 
 @contextmanager
@@ -290,7 +343,7 @@ def within(bounds: tuple[sp.Basic, sp.Basic]) -> Iterator[Within]:
     inequality gives its ranges in every period the bounds meet, and relations in the
     variable that must all hold give the solutions in the bounds common to them (see
     `_conjunction_within`). Where the members can't be placed exactly, as with a
-    parameter or an infinite bound, or there are more than `_MOST_LISTED`, the relation
+    parameter or an infinite bound, or there are too many (see `_too_many`), the relation
     is left unsolved and noted in `unlisted`, so that no numeric search answers it with
     one root of many. The caller still cuts the solutions to the bounds.
     """
@@ -3432,7 +3485,7 @@ def _members(
     if isinstance(found, sp.FiniteSet):
         return list(found.args)
     if isinstance(found, sp.Union):
-        gathered: list[sp.Basic] = []
+        gathered: dict[sp.Basic, None] = {}
         cores = [_core(piece) for piece in found.args]
         for piece in found.args:
             core = _core(piece)
@@ -3444,10 +3497,10 @@ def _members(
             part = _members(piece, sample)
             if part is None:
                 return None
-            gathered.extend(value for value in part if value not in gathered)
-        if _WITHIN.get() is not None and len(gathered) > _MOST_LISTED:
+            gathered.update(dict.fromkeys(part))
+        if _WITHIN.get() is not None and _too_many(len(gathered)):
             return None
-        return gathered
+        return list(gathered)
     if isinstance(found, sp.ImageSet) and found.base_sets == (sp.S.Integers,):
         region = _WITHIN.get()
         if region is not None:
@@ -4642,7 +4695,7 @@ def _members_within(
     family: sp.ImageSet, bounds: tuple[sp.Basic, sp.Basic]
 ) -> list[sp.Basic] | None:
     """The members of one solution family that are real and in `[low, high]`, or None
-    if they can't be told exactly or are more than `_MOST_LISTED`.
+    if they can't be told exactly or are too many (see `_too_many`).
 
     A family of a periodic equation is `start + step*n` over the integers `n`, with
     `step` a multiple of the period. Where `step` is real, every member is real or none
@@ -4692,7 +4745,7 @@ def _members_within(
     lowest, highest = proved_ceiling(first), proved_floor(last)
     if not (isinstance(lowest, sp.Integer) and isinstance(highest, sp.Integer)):
         return None
-    if highest - lowest >= _MOST_LISTED:
+    if _too_many(int(highest - lowest) + 1):
         return None
     return [family.lamda(n) for n in range(int(lowest), int(highest) + 1)]
 
@@ -4864,7 +4917,7 @@ def _periods_within(
     """The solutions of `relation` in every period that `[low, high]` meets, from
     `found`, sympy's solutions of it; `found` itself where `relation` isn't periodic,
     and None where the periods can't be placed exactly, or they or the ranges in them
-    are more than `_MOST_LISTED`.
+    are more than `_MOST_RANGES`.
 
     Sympy solves a periodic inequality over the one period `[0, period)` and returns
     the solutions there, which are those of every other period shifted: `SIN(x) > 0`
@@ -4889,7 +4942,7 @@ def _periods_within(
     first, last = proved_floor(low / period), proved_floor(high / period)
     if not (isinstance(first, sp.Integer) and isinstance(last, sp.Integer)):
         return None
-    if last - first >= _MOST_LISTED:
+    if _too_many(int(last - first) + 1, _MOST_RANGES):
         return None
     shifted = [
         _shifted(found, n * period) for n in range(int(first), int(last) + 1)
@@ -4897,7 +4950,7 @@ def _periods_within(
     if any(piece is None for piece in shifted):
         return None
     joined = sp.Union(*shifted)
-    if isinstance(joined, sp.Union) and len(joined.args) > _MOST_LISTED:
+    if isinstance(joined, sp.Union) and _too_many(len(joined.args), _MOST_RANGES):
         return None
     return joined
 
@@ -4963,6 +5016,13 @@ def _unequal(
         ):
             return _unsolved(relation, context)
         values.append(entry.rhs)
+    region = _WITHIN.get()
+    if region is not None:
+        # Within bounds only the values in them are excluded, as the ranges between
+        # them are those cut to the bounds.
+        values = [value for value in values if not _outside(value, region.bounds)]
+        if _too_many(len(values), _MOST_RANGES):
+            return _unsolved(relation, context)
     if not values:
         return (_equated(variable, constants.fresh(), context),)
     return (sp.And(*(_relation(sp.Ne, variable, value) for value in values)),)
@@ -5564,7 +5624,9 @@ def _conjunction_within(
     exact = context.with_precision(Precision.EXACT)
     # An identity among the relations mints a constant that no answer shows.
     scratch = _Constants(constants.next)
-    with within(bounds) as region:
+    # A relation left unsolved for too many solutions leaves the conjunction unsolved
+    # only where the values of another don't solve it.
+    with within(bounds) as region, crowding() as record:
         solved = [
             _scalar(relation, exact, (variable.name,), None, (), scratch, real)
             for relation in relations
@@ -5574,7 +5636,11 @@ def _conjunction_within(
     found = _intersected(
         relations, solved, variable, context, constants, scratch, bounds
     )
-    return _unsolvable(Vector(*relations), context) if found is None else found
+    if found is not None:
+        return found
+    if record.crowded:
+        _crowded()
+    return _unsolvable(Vector(*relations), context)
 
 
 def _bounds_read(
@@ -9048,12 +9114,8 @@ def _answers(
     """`x = value` for each distinct value, in `_ordered` order. Duplicates are removed
     again after normalization, since different-looking values can be equal.
     """
-    written: list[sp.Basic] = []
-    for value in _ordered(values):
-        entry = _equated(variable, _tidied(value), context)
-        if entry not in written:
-            written.append(entry)
-    return tuple(written)
+    written = (_equated(variable, _tidied(value), context) for value in _ordered(values))
+    return tuple(dict.fromkeys(written))
 
 
 def _tidied(value: sp.Basic) -> sp.Basic:
@@ -9109,11 +9171,7 @@ def _ordered(values: Iterable[sp.Basic]) -> list[sp.Basic]:
     """The solutions in output order: reals ascending, then the rest. The original's order
     is accidental, so predictability wins.
     """
-    seen: list[sp.Basic] = []
-    for value in values:
-        if value not in seen:
-            seen.append(value)
-    return sorted(seen, key=_rank)
+    return sorted(dict.fromkeys(values), key=_rank)
 
 
 def _rank(value: sp.Basic) -> tuple[int, float, float, tuple]:

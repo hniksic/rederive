@@ -3013,7 +3013,8 @@ def test_bounds_search_for_a_root_in_them_not_near_the_origin(context):
 #: A periodic family is written whole only where no bounds are asked for: within bounds
 #: it is every member in them, and a periodic inequality is solved in every period they
 #: meet. Where the members can't be placed
-#: exactly, or there are more than 100 of them, the relation is left unsolved.
+#: exactly, or there are more than 1000 of them or more than 100 ranges, the relation
+#: is left unsolved, and SOLUTIONS stays as written.
 BOUNDED_FAMILIES = [
     ("SOLVE(SIN(x) = 0, x, 0, 10)", "x = 0 OR x = pi OR x = 2*pi OR x = 3*pi"),
     ("SOLUTIONS(SIN(x) = 0, x, 0, 10)", "[0, pi, 2*pi, 3*pi]"),
@@ -3072,9 +3073,15 @@ BOUNDED_FAMILIES = [
         "SOLVE(SIN(x) = 1/2 AND a = b, x, 0, 10)",
         "(x = pi/6 OR x = 5*pi/6 OR x = 13*pi/6 OR x = 17*pi/6) AND a = b",
     ),
-    # 96 members are listed, 106 are too many.
-    ("DIMENSION(SOLUTIONS(SIN(x) = 0, x, 0, 300))", "96"),
-    ("SOLVE(SIN(x) = 0, x, 0, 330)", "SIN(x) = 0"),
+    # 1000 members are listed, 1001 are too many.
+    ("DIMENSION(SOLUTIONS(SIN(x) = 0, x, 0, 400))", "128"),
+    ("DIMENSION(SOLUTIONS(SIN(x) = 0, x, 0, 3140))", "1000"),
+    ("SOLVE(SIN(x) = 0, x, 0, 3142)", "SIN(x) = 0"),
+    ("SOLUTIONS(SIN(x) = 0, x, 0, 3142)", "SOLUTIONS(SIN(x) = 0, x, 0, 3142)"),
+    (
+        "SOLUTIONS(SIN(x) = 0 OR x = 1, x, 0, 3142)",
+        "SOLUTIONS(SIN(x) = 0 OR x = 1, x, 0, 3142)",
+    ),
     ("SOLVE(SIN(x) = 0, x, 0, inf)", "SIN(x) = 0"),
     ("SOLVE(SIN(x) = a, x, 0, 10)", "SIN(x) - a = 0"),
     ("SOLUTIONS(SIN(x) = a, x, 0, 10)", "[]"),
@@ -3091,7 +3098,14 @@ BOUNDED_FAMILIES = [
         "0 < x < pi OR pi < x < 2*pi OR 2*pi < x < 3*pi OR 3*pi < x <= 10",
     ),
     ("SOLVE(SIN(x) > 0, x, 0, inf)", "SIN(x) > 0"),
+    # Ranges in up to 100 periods are listed, those in 101 are too many.
+    ("DIMENSION(SOLVE([SIN(x) > 0], x, 0, 400))", "64"),
+    ("SOLVE(SIN(x) > 0, x, 0, 630)", "SIN(x) > 0"),
     ("SOLVE(COS(x) >= 0, x, 0, 1000)", "COS(x) >= 0"),
+    ("SOLVE(SIN(x) /= 0, x, 0, 320)", "SIN(x) /= 0"),
+    ("SOLUTIONS(SIN(x) /= 0, x, 0, 320)", "SOLUTIONS(SIN(x) /= 0, x, 0, 320)"),
+    # Only the values in the bounds count, and are excluded.
+    ("SOLVE(PRODUCT(x - k, k, 1, 101) /= 0, x, 0, 2)", "0 <= x < 1 OR 1 < x < 2"),
 ]
 
 
@@ -3150,7 +3164,13 @@ BOUNDED_CONJUNCTIONS = [
     ("SOLVE(SIN(x) > 0 AND COS(x) > 0, x, 0, 10)", "0 < x < pi/2 OR 2*pi < x < 5*pi/2"),
     # Members that can't be placed or are too many leave the relations unsolved, as
     # does an equation without an exact solution.
-    ("SOLVE(SIN(x) = 0 AND COS(x) = 1, x, 0, 1000)", "SIN(x) = 0 AND COS(x) = 1"),
+    ("SOLVE(SIN(x) = 0 AND COS(x) = 1, x, 0, 7000)", "SIN(x) = 0 AND COS(x) = 1"),
+    (
+        "SOLUTIONS(SIN(x) = 0 AND COS(x) = 1, x, 0, 7000)",
+        "SOLUTIONS(SIN(x) = 0 AND COS(x) = 1, x, 0, 7000)",
+    ),
+    # Ranges too many to list don't matter where the values of an equation are checked.
+    ("DIMENSION(SOLUTIONS(SIN(x) = 0 AND COS(x) > 0, x, 0, 1000))", "160"),
     ("SOLVE(SIN(x) = 0 AND COS(x) = 1, x, 0, inf)", "SIN(x) = 0 AND COS(x) = 1"),
     ("SOLVE(SIN(x) = a AND x > 1, x, 0, 10)", "SIN(x) - a = 0 AND x - 1 > 0"),
     ("SOLVE(x^5 - x + 1 = 0 AND SIN(x) < 0, x, -2, 2)", "x^5 - x = -1 AND SIN(x) < 0"),
@@ -3204,7 +3224,11 @@ CONJUNCTIONS_BOUNDED_BY_INEQUALITIES = [
     # aren't listed.
     ("SOLVE(SIN(x) = 0 AND 0 < x < a, x)", "SIN(x) = 0 AND -x < 0 AND x - a < 0"),
     ("SOLVE(SIN(x) = 0 AND x > 1, x)", "SIN(x) = 0 AND x - 1 > 0"),
-    ("SOLVE(SIN(x) = 0 AND 0 < x < 1000, x)", "SIN(x) = 0 AND -x < 0 AND x - 1000 < 0"),
+    ("SOLVE(SIN(x) = 0 AND 0 < x < 4000, x)", "SIN(x) = 0 AND -x < 0 AND x - 4000 < 0"),
+    (
+        "SOLUTIONS(SIN(x) = 0 AND 0 < x < 4000, x)",
+        "SOLUTIONS(SIN(x) = 0 AND 0 < x AND x < 4000, x)",
+    ),
 ]
 
 
@@ -3266,8 +3290,12 @@ def test_bounds_list_the_members_of_a_family_in_every_precision_mode(context):
     assert simp("SOLVE(SIN(x)/x = 0, x, -4, 4)", context) == (
         "x = -3.141592653 OR x = 3.141592653"
     )
+    assert simp("DIMENSION(SOLUTIONS(SIN(x) = 0, x, 0, 400))", context) == "128"
     # Too many members to list are no reason to search for one of them.
-    assert simp("SOLVE(SIN(x) = 0, x, 0, 1000)", context) == "SIN(x) = 0"
+    assert simp("SOLVE(SIN(x) = 0, x, 0, 4000)", context) == "SIN(x) = 0"
+    assert simp("SOLUTIONS(SIN(x) = 0, x, 0, 4000)", context) == (
+        "SOLUTIONS(SIN(x) = 0, x, 0, 4000)"
+    )
 
 
 @pytest.mark.parametrize("context", [EXACT, APPROXIMATE], ids=["Exact", "Approximate"])

@@ -58,6 +58,7 @@ from rederive.engine.solving import (
     arbitrary,
     between,
     confined,
+    crowding,
     family_written,
     listed_in_order,
     merged_ranges,
@@ -502,10 +503,14 @@ def _solve_all(
     divisors: Sequence[sp.Basic],
     real: bool,
     listing: bool,
+    ordered: bool = True,
 ) -> _Found:
     """Each conjunction solved for `symbols`, the answers joined. `listing` is for
     `SOLUTIONS`, which solves a single equation in several variables as a system rather
-    than factor by factor, and keeps the constants it mints."""
+    than factor by factor, and keeps the constants it mints. `ordered` puts solutions
+    that are numbers in Derive's order. A solve in an interval lists them along the real
+    line instead (see `_ascending`), and skips that order, which takes long for the
+    thousands of solutions an interval may hold."""
     found = _Found()
     names = tuple(symbol.name for symbol in symbols)
     for relations in conjunctions:
@@ -571,7 +576,8 @@ def _solve_all(
         # integer (see `solving.one_answer`), and may make up one family.
         values = merged_values([row[0] for row in found.rows])
         found.rows = [(value,) for value in values]
-    found.rows = listed_in_order(found.rows)
+    if ordered or any(value.free_symbols for row in found.rows for value in row):
+        found.rows = listed_in_order(found.rows)
     # The conjunctions come in no fixed order, so neither would the branches.
     places = [
         index for index, part in enumerate(found.others) if isinstance(part, _Branch)
@@ -927,15 +933,16 @@ def _solved(
         return None
     symbols = _symbols(formula, names)
     conjunctions = _conditions_written(conjunctions, symbols, context, decide)
+    interval = _in_an_interval(call, conjunctions, symbols)
     with _within(call, symbols) as region, one_answer(context, formula):
         found = _solve_all(
-            conjunctions, symbols, context, divisors, _real(call), False
+            conjunctions, symbols, context, divisors, _real(call), False, not interval
         )
     _polish(found, decide)
     if call.bounds is not None:
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
-    if _in_an_interval(call, conjunctions, symbols):
+    if interval:
         _ascending(found)
     _joined(found, symbols, context)
     if context.angle is Angle.DEGREE and formula.has(TrigonometricFunction):
@@ -1631,7 +1638,8 @@ def solutions_head(
 
     With one variable the vector of its values, with a vector of variables the matrix
     of the solutions. A solution set holding an interval has no vector of values, so
-    such a call stays as written.
+    such a call stays as written, as does one with a relation left unsolved for having
+    more solutions in the bounds than are listed.
     """
     args, strings = _string_variables(args)
     return _restored(_solutions(args, divisors, context, decide), strings)
@@ -1665,13 +1673,24 @@ def _solutions(
         elif decided is sp.false:
             conjunctions = []
     conjunctions = _conditions_written(conjunctions, symbols, context, decide)
-    with _within(call, symbols) as region, one_answer(context, formula):
-        found = _solve_all(conjunctions, symbols, context, divisors, _real(call), True)
+    interval = _in_an_interval(call, conjunctions, symbols)
+    with (
+        _within(call, symbols) as region,
+        one_answer(context, formula),
+        crowding() as record,
+    ):
+        found = _solve_all(
+            conjunctions, symbols, context, divisors, _real(call), True, not interval
+        )
+    if record.crowded:
+        # A relation with more solutions in the bounds than are listed is left
+        # unsolved, and the vector of the others would read as all of them.
+        return None
     _polish(found, decide)
     if call.bounds is not None:
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
-    if _in_an_interval(call, conjunctions, symbols):
+    if interval:
         _ascending(found)
     # Derive 6.10 gives `[]` for `SOLUTIONS(x^2 < 4, x)` and for `SOLUTIONS(x^2 /= 4, x)`.
     # Rederive leaves each call as written: their solutions are intervals, which no vector
