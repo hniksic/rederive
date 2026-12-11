@@ -3061,6 +3061,32 @@ BOUNDED_FAMILIES = [
         "SOLVE(COS(x) = 1/2, x, -7, 7)",
         "x = -5*pi/3 OR x = -pi/3 OR x = pi/3 OR x = 5*pi/3",
     ),
+    # Members whose offset is not a rational multiple of pi are placed as exactly.
+    (
+        "SOLVE(SIN(x) = 1/3, x, 0, 10)",
+        "x = ASIN(1/3) OR x = pi - ASIN(1/3) OR x = 2*pi + ASIN(1/3)"
+        " OR x = 3*pi - ASIN(1/3)",
+    ),
+    (
+        "SOLUTIONS(SIN(x) = 1/3, x, 0, 10)",
+        "[ASIN(1/3), pi - ASIN(1/3), 2*pi + ASIN(1/3), 3*pi - ASIN(1/3)]",
+    ),
+    (
+        "SOLVE(COS(x) = 1/3, x, 0, 10)",
+        "x = ACOS(1/3) OR x = 2*pi - ACOS(1/3) OR x = 2*pi + ACOS(1/3)",
+    ),
+    (
+        "SOLVE(SIN(x) = 1/3, x, ASIN(1/3) + 1/10^30, 3*pi - ASIN(1/3))",
+        "x = pi - ASIN(1/3) OR x = 2*pi + ASIN(1/3) OR x = 3*pi - ASIN(1/3)",
+    ),
+    (
+        "SOLVE(SIN(x) > 1/3, x, 0, 10)",
+        "ASIN(1/3) < x < pi - ASIN(1/3) OR 2*pi + ASIN(1/3) < x < 3*pi - ASIN(1/3)",
+    ),
+    (
+        "SOLVE(COS(x) <= 1/3, x, 0, 10)",
+        "ACOS(1/3) <= x <= 2*pi - ACOS(1/3) OR 2*pi + ACOS(1/3) <= x <= 10",
+    ),
     ("SOLVE((x - 5)*SIN(x) = 0, x, 0, 7)", "x = 0 OR x = pi OR x = 5 OR x = 2*pi"),
     # The members where the equation is undefined are left out.
     ("SOLVE(SIN(x)/x = 0, x, -4, 4)", "x = -pi OR x = pi"),
@@ -3221,6 +3247,11 @@ CONJUNCTIONS_BOUNDED_BY_INEQUALITIES = [
     ("SOLVE(SIN(x) >= 0 AND 0 < x < 2*pi, x)", "0 < x <= pi"),
     ("SOLVE(SIN(x) > 0 AND 0 <= x <= 10, x)", "0 < x < pi OR 2*pi < x < 3*pi"),
     (
+        "SOLVE(SIN(x) = 1/3 AND 0 <= x <= 10, x)",
+        "x = ASIN(1/3) OR x = pi - ASIN(1/3) OR x = 2*pi + ASIN(1/3)"
+        " OR x = 3*pi - ASIN(1/3)",
+    ),
+    (
         "SOLVE(SIN(x) = 1/2 AND -3 < x <= 10 AND a = b, x)",
         "(x = pi/6 OR x = 5*pi/6 OR x = 13*pi/6 OR x = 17*pi/6) AND a = b",
     ),
@@ -3298,6 +3329,12 @@ def test_bounds_list_the_members_of_a_family_in_every_precision_mode(context):
         "x = -3.141592653 OR x = 3.141592653"
     )
     assert simp("DIMENSION(SOLUTIONS(SIN(x) = 0, x, 0, 400))", context) == "128"
+    assert simp("SOLVE(SIN(x) = 1/3, x, 0, 10)", context) == (
+        "x = 0.3398369094 OR x = 2.801755744 OR x = 6.623022216 OR x = 9.084941051"
+    )
+    assert simp("SOLVE(SIN(x) > 1/3, x, 0, 10)", context) == (
+        "0.3398369094 < x < 2.801755744 OR 6.623022216 < x < 9.084941051"
+    )
     # Too many members to list are no reason to search for one of them.
     assert simp("SOLVE(SIN(x) = 0, x, 0, 4000)", context) == "SIN(x) = 0"
     assert simp("SOLUTIONS(SIN(x) = 0, x, 0, 4000)", context) == (

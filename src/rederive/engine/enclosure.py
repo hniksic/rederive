@@ -351,6 +351,34 @@ def _hyperbolic(which: int) -> Callable[[Interval, int], Interval]:
 
     return bounded
 
+
+def _arcsine(bounds: Interval, precision: int) -> Interval:
+    """Bounds on the arcsine, of a number between -1 and 1 only.
+
+    The arcsine is increasing, so its bounds are those at the ends, each worked out as
+    `2*ATAN(u/(1 + SQRT(1 - u^2)))` in interval arithmetic.
+    """
+    low, high = bounds
+    if mpf_lt(low, from_int(-1)) or mpf_lt(from_int(1), high):
+        raise _Unenclosed
+
+    def at(end: tuple) -> Interval:
+        point = (end, end)
+        rest = libmpi.mpi_sub(_ONE, libmpi.mpi_mul(point, point, precision), precision)
+        denominator = libmpi.mpi_add(_ONE, libmpi.mpi_sqrt(rest, precision), precision)
+        half = libmpi.mpi_atan(libmpi.mpi_div(point, denominator, precision), precision)
+        return libmpi.mpi_add(half, half, precision)
+
+    return at(low)[0], at(high)[1]
+
+
+def _arccosine(bounds: Interval, precision: int) -> Interval:
+    """Bounds on the arccosine, `pi/2 - ASIN(u)`, of a number between -1 and 1 only."""
+    pi = libmpi.mpi_pi(precision)
+    quarter_turn = libmpi.mpi_div(pi, (from_int(2), from_int(2)), precision)
+    return libmpi.mpi_sub(quarter_turn, _arcsine(bounds, precision), precision)
+
+
 #: The functions of one argument bounded here, by their bounds on an interval.
 _FUNCTIONS: dict[type, Callable[[Interval, int], Interval]] = {
     sp.log: _logarithm,
@@ -358,6 +386,8 @@ _FUNCTIONS: dict[type, Callable[[Interval, int], Interval]] = {
     sp.cos: libmpi.mpi_cos,
     sp.tan: libmpi.mpi_tan,
     sp.atan: libmpi.mpi_atan,
+    sp.asin: _arcsine,
+    sp.acos: _arccosine,
     sp.Abs: libmpi.mpi_abs,
     sp.cosh: _hyperbolic(0),
     sp.sinh: _hyperbolic(1),
