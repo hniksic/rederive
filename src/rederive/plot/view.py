@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from rederive.plot.protocol import PlotKind
 
@@ -33,6 +33,7 @@ __all__ = [
     "DEFAULT_ZRANGE",
     "MAX_GRID",
     "PERCENTILES",
+    "Boxed",
     "History",
     "Span",
     "axis_at",
@@ -112,14 +113,26 @@ def pooled(spans: Sequence[Span]) -> tuple[tuple[float, float], bool] | None:
     return (low, high), clipped
 
 
+class Boxed(NamedTuple):
+    """A 3D window's box, as `boxed` chooses it.
+
+    `clipped` says that an axis was clipped to the middle percentiles of its values, as
+    `pooled` decides; `cut` that surfaces reach beyond a box sized without them.
+    """
+
+    spans: Spans
+    clipped: bool = False
+    cut: bool = False
+
+
 def boxed(
     xdomain: tuple[float, float],
     ydomain: tuple[float, float],
     heights: Sequence[Span],
     shapes: Sequence[tuple[Span, Span, Span]],
     fixed: Spans | None = None,
-) -> tuple[Spans, bool] | None:
-    """The box of a 3D window, and whether it was clipped.
+) -> Boxed | None:
+    """The box of a 3D window.
 
     `heights` are the z spans of its surfaces, which stand over the domain, and
     `shapes` the x, y and z spans of its parametric surfaces and space curves.
@@ -130,10 +143,14 @@ def boxed(
 
     A parametric surface or a space curve is a shape in space, which only looks like
     itself at the same scale on all three axes: a sphere has to be round and a torus
-    flat. So a window holding one fits the box to everything in it, each axis pooled
-    like z (surfaces bring the domain's x and y), and then gives every axis the length
-    of the longest, around its own middle. Surfaces in such a window are drawn at that
-    scale too, which keeps the picture one picture.
+    flat. So a window holding one fits the box to the shapes and the domain (the floor
+    of its surfaces), each axis pooled like z, and then gives every axis the length of
+    the longest, around its own middle. Surfaces in such a window are drawn at that
+    scale too, which keeps the picture one picture, and are cut where they leave the
+    box: a paraboloid beside a sphere would otherwise make the box as tall as the
+    paraboloid, and the sphere a dot in it. If the middle range of some surface would
+    be outside, leaving at most a sliver or a spike of it in the box, the box fits the
+    surfaces' heights too, as it fits the shapes.
 
     A typed box is the box as typed when shapes are in the window. Otherwise only its z
     is used, since the floor of a window of surfaces is the domain, which typing the box
@@ -144,19 +161,29 @@ def boxed(
     """
     if fixed is not None:
         if shapes:
-            return fixed, False
-        return (xdomain, ydomain, fixed[2]), False
+            return Boxed(fixed)
+        return Boxed((xdomain, ydomain, fixed[2]))
     if not shapes:
         found = pooled(heights)
         if found is None:
             return None
         zrange, clipped = found
-        return (xdomain, ydomain, zrange), clipped
+        return Boxed((xdomain, ydomain, zrange), clipped)
     columns: list[list[Span]] = [[shape[axis] for shape in shapes] for axis in range(3)]
     if heights:
         columns[0].append(Span(*xdomain, *xdomain))
         columns[1].append(Span(*ydomain, *ydomain))
-        columns[2].extend(heights)
+    box = _cubed(columns)
+    low, high = box.spans[2]
+    if all(span.inner_low <= high and span.inner_high >= low for span in heights):
+        cut = any(span.low < low or span.high > high for span in heights)
+        return box._replace(cut=cut)
+    columns[2].extend(heights)
+    return _cubed(columns)
+
+
+def _cubed(columns: list[list[Span]]) -> Boxed:
+    """The box holding the spans pooled on each axis, with one length on all three."""
     spans = []
     clipped = False
     for column in columns:
@@ -166,7 +193,7 @@ def boxed(
         clipped |= found[1]
     side = max(high - low for low, high in spans)
     x, y, z = ((mid - side / 2, mid + side / 2) for mid in (sum(s) / 2 for s in spans))
-    return (x, y, z), clipped
+    return Boxed((x, y, z), clipped)
 
 
 def home_range(width: float, height: float) -> Ranges:

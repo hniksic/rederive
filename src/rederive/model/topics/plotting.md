@@ -135,9 +135,12 @@ A parametric surface or space curve is computed over its own parameters rather t
 domain: each runs from -π to π (in degrees, -180 to 180) until you type other bounds, as
 expressions, into the fields for them at the top. They show the plot last added, or the
 one whose legend entry was last right-clicked. A parametric surface uses the grid's
-fineness. With one in the window, the box fits everything drawn and has the same scale
-on all three axes, so a sphere is round. Where a parametric surface has no real value it
-has a hole, and a space curve a gap.
+fineness. With one in the window, the box has the same scale on all three axes, so a
+sphere is round, and fits the parametric surfaces, space curves and domain. Other
+surfaces are cut where they leave it, unless no more than the highest or lowest
+hundredth of the values of one of them would be inside: then the box fits the surfaces
+too. Where a parametric surface has no real value it has a hole, and a space curve a
+gap.
 
 The grid and the wire or shaded drawing chosen here, and the joining and size of points
 chosen in a 2D window, become the defaults for new plots.

@@ -10,7 +10,8 @@ stretched onto it independently. So a surface with a tiny or huge z range still 
 as a shape, `f` and `100*f` look the same, and a camera framing one surface frames
 any. The numbers along the box edges show the actual values. Parametric surfaces and
 space curves are shapes in space rather than heights, so a window holding one gives
-the three ranges one length (see `view.boxed`), and they are drawn at one scale.
+the three ranges one length (see `view.boxed`), and they are drawn at one scale. The
+box is sized by them and the domain, and surfaces beside them are cut at its walls.
 
 **The z range follows the data, within reason.** It autoscales to the finite values of
 all surfaces in the window, but if a spike would flatten everything else, it is clipped

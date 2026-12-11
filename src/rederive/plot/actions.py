@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from rederive.plot import view
 from rederive.plot.model import written
-from rederive.plot.view import Ranges, Spans
+from rederive.plot.view import Ranges
 
 if TYPE_CHECKING:
     import numpy as np
@@ -31,7 +31,9 @@ __all__ = [
     "AUTOSCALED_Y",
     "CAMERA",
     "CLIPPED",
+    "CLIPPED_CUT",
     "CLIPPED_POINTS",
+    "CUT",
     "FACING",
     "FRAMED_ALL",
     "NOTHING_FRAMED",
@@ -245,6 +247,12 @@ ROTATING = "Rotating - {key} stops it"
 CLIPPED = "z clipped to the 1st-99th percentile: {low} to {high}"
 CLIPPED_POINTS = "The box is clipped to the 1st-99th percentile of the points"
 
+#: Message shown when surfaces reach beyond a box sized by the parametric surfaces and
+#: space curves beside them, and are cut at its walls. The box's numbers are on its
+#: edges.
+CUT = "Surfaces are cut at the box"
+CLIPPED_CUT = CLIPPED_POINTS + ", and surfaces are cut at it"
+
 
 def facing(plane: str) -> Camera:
     """The camera that faces the given coordinate plane."""
@@ -256,10 +264,14 @@ def clipped(low: float, high: float) -> str:
     return CLIPPED.format(low=written(low), high=written(high))
 
 
-def clipping(box: Spans, spatial: bool) -> str:
-    """The message for a box clipped by `view.boxed`.
+def clipping(found: view.Boxed, spatial: bool) -> str:
+    """The message for a box clipped or cutting surfaces, by `view.boxed`, or "".
 
     Only z is clipped in a window of surfaces. With parametric surfaces or space
     curves any axis may be, and the box's numbers are on its edges.
     """
-    return CLIPPED_POINTS if spatial else clipped(*box[2])
+    if found.cut:
+        return CLIPPED_CUT if found.clipped else CUT
+    if found.clipped:
+        return CLIPPED_POINTS if spatial else clipped(*found.spans[2])
+    return ""

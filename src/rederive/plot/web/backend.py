@@ -982,6 +982,9 @@ class Solid:
         self.zrange = view.DEFAULT_ZRANGE
         self.box: view.Spans | None = None
         self._fixed: view.Spans | None = None
+        #: What the box last said about clipping or cutting surfaces, taken back when
+        #: it no longer holds.
+        self._framed = ""
         #: Parse state and context for typed bounds, taken from the last surface added.
         self._state = ParseState()
         self._context = Context()
@@ -1241,7 +1244,7 @@ class Solid:
         if plot.spatial and ranges:
             plot.ranges, plot.bounds = ranges, None
             self._parameters()
-        self._rebox()
+        self._rebox(quiet=not plot.spans)
 
     def ranged(self, serial: Any, *typed: Any) -> None:
         """Resample a parametric surface or space curve over the ranges typed into its
@@ -1554,10 +1557,14 @@ class Solid:
         """Whether a parametric surface or space curve is in the pane."""
         return any(plot.spatial for plot in self.plots)
 
-    def _rebox(self) -> None:
+    def _rebox(self, quiet: bool = False) -> None:
         """Recompute the shared box and rebuild meshes built for a different one.
 
-        Spans are pooled with `plot/view.py`, as on the desktop.
+        Spans are pooled with `plot/view.py`, as on the desktop, and what the box says
+        about clipping and cutting is said each time, since the page shows each answer's
+        own words first, and taken back once it no longer holds. `quiet` keeps it from
+        replacing the words of an answer with no real value, as the desktop says those
+        after it.
         """
         heights: list[view.Span] = []
         shapes: list[tuple[view.Span, view.Span, view.Span]] = []
@@ -1571,15 +1578,21 @@ class Solid:
                 heights.extend(plot.spans)
         found = view.boxed(self.xdomain, self.ydomain, heights, shapes, self._fixed)
         if found is None:
+            if self._framed:
+                self.page.unsaid(self._framed)
+            self._framed = ""
             return
-        box, clipped = found
-        moved = box != self.box
+        box = found.spans
         self.box, self.zrange = box, box[2]
         for plot in self.plots:
             if plot.visible and plot.standing not in (None, box):
                 self._start(plot)
-        if clipped and moved:
-            self.page.said(actions.clipping(box, bool(shapes)))
+        said = actions.clipping(found, bool(shapes))
+        if said and not quiet:
+            self.page.said(said)
+        elif not said and self._framed:
+            self.page.unsaid(self._framed)
+        self._framed = said
 
     def _answered(self, plot: Standing, answer: Any) -> None:
         """Handle a finished evaluation, as reported by the page.

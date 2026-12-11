@@ -302,6 +302,9 @@ class Window3D(QtWidgets.QMainWindow):
         self._edit = 0
         self._counter = 0
         self._message = ""
+        #: What the box last said about clipping or cutting surfaces, taken back when
+        #: it no longer holds.
+        self._framed = ""
         #: Visibility of the box and ticks, the tick labels and axis names, and the
         #: legend.
         self._boxed = True
@@ -795,18 +798,22 @@ class Window3D(QtWidgets.QMainWindow):
                 if span is not None:
                     heights.append(span)
         framed = view.boxed(self.xdomain, self.ydomain, heights, shapes, self._fixed)
-        clipped = False
+        said = ""
         if framed is not None:
-            self.spans, clipped = framed
+            self.spans = framed.spans
             self.zrange = self.spans[2]
+            said = actions.clipping(framed, bool(shapes))
         else:
             self.spans = None
         self._reshape()
         for surface in self.plots:
             self._draw(surface)
         self._anchor()
-        if clipped:
-            self.say(actions.clipping(self.box_now.spans, bool(shapes)))
+        if said:
+            self.say(said)
+        elif self._framed and self._message == self._framed:
+            self._quiet()
+        self._framed = said
 
     @property
     def box_now(self) -> Box:

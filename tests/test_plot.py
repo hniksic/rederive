@@ -1626,7 +1626,7 @@ def _fitted(solid, *shapes):
 
     spans = [solid.extents(points) for points in shapes]
     found = framing.boxed((-5.0, 5.0), (-5.0, 5.0), [], spans)
-    return solid.Box(*found[0])
+    return solid.Box(*found.spans)
 
 
 def _data(solid, box, world):
@@ -1656,24 +1656,77 @@ def test_a_box_with_a_shape_in_it_has_one_scale_on_all_three_axes(solid):
     assert extent[0] / extent[2] == pytest.approx(4.0, rel=0.02)
     # Surfaces alone stand in the box they always had: the domain, and their own z.
     spans = [solid.spanned(np.linspace(0.0, 50.0, 100))]
-    assert framing.boxed((-5.0, 5.0), (-2.0, 2.0), spans, []) == (
-        ((-5.0, 5.0), (-2.0, 2.0), (0.0, 50.0)),
-        False,
+    assert framing.boxed((-5.0, 5.0), (-2.0, 2.0), spans, []) == framing.Boxed(
+        ((-5.0, 5.0), (-2.0, 2.0), (0.0, 50.0))
     )
 
 
-def test_a_surface_beside_a_shape_is_drawn_at_the_shapes_scale(solid):
+def test_a_surface_beside_a_shape_is_drawn_at_the_shapes_scale_and_cut(solid):
     from rederive.plot import view as framing
 
     _, _, sphere, _ = _sheet(SPHERE)
     heights = [solid.spanned(np.linspace(-25.0, 25.0, 100))]
-    (x, y, z), clipped = framing.boxed(
-        (-5.0, 5.0), (-5.0, 5.0), heights, [solid.extents(sphere)]
+    found = framing.boxed((-5.0, 5.0), (-5.0, 5.0), heights, [solid.extents(sphere)])
+    # The box holds the surface's domain and the sphere at one scale, and the surface
+    # is cut at it.
+    assert np.allclose(found.spans, VIEW, atol=0.01)
+    assert found.cut and not found.clipped
+    assert actions.clipping(found, True) == "Surfaces are cut at the box"
+    assert actions.clipping(found._replace(clipped=True), True) == (
+        "The box is clipped to the 1st-99th percentile of the points, and surfaces"
+        " are cut at it"
     )
-    # The box holds the surface's domain and heights and the sphere, at one scale.
-    assert x == pytest.approx((-25.0, 25.0), abs=0.01)
-    assert y == x and z == pytest.approx((-25.0, 25.0))
-    assert not clipped
+
+
+def test_a_sphere_beside_a_paraboloid_keeps_the_box_of_the_sphere(solid):
+    from rederive.plot import view as framing
+
+    # A sphere of radius 5 and z = x^2 + 2*y^2 - 3 over the default domain, whose
+    # heights reach 72.
+    _, _, sphere, _ = _sheet(
+        "[5*COS(s)*SIN(t), 5*SIN(s)*SIN(t), 5*COS(t)]", (-np.pi, np.pi), (0, np.pi)
+    )
+    xs = np.linspace(-5.0, 5.0, 64)
+    x, y = np.meshgrid(xs, xs, indexing="ij")
+    heights = [solid.spanned(x**2 + 2 * y**2 - 3)]
+    found = framing.boxed(VIEW, VIEW, heights, [solid.extents(sphere)])
+    assert np.allclose(found.spans, VIEW)
+    assert found.cut
+    # The paraboloid is drawn up to the lid and no further.
+    box = solid.Box(*found.spans)
+    vertexes, faces, _ = solid.mesh(xs, xs, x**2 + 2 * y**2 - 3, box)
+    used = vertexes[np.unique(faces.reshape(-1))]
+    assert used[:, 2].max() == pytest.approx(solid.WORLD / 2)
+
+
+def test_a_surface_wholly_outside_a_shapes_box_makes_the_box_hold_it(solid):
+    from rederive.plot import view as framing
+
+    _, _, sphere, _ = _sheet(SPHERE)
+    shapes = [solid.extents(sphere)]
+    # z = 20 + x has nothing in the sphere's box, so the box is the one that holds
+    # both, and nothing is cut.
+    heights = [solid.Span(15.0, 25.0, 15.1, 24.9)]
+    found = framing.boxed(VIEW, VIEW, heights, shapes)
+    wide = ((-13.5, 13.5), (-13.5, 13.5), (-2.0, 25.0))
+    assert np.allclose(found.spans, wide, atol=0.01)
+    assert not found.cut and not found.clipped
+    # A surface that touches the box is inside it, and isn't cut.
+    found = framing.boxed(VIEW, VIEW, [solid.Span(5.0, 5.0, 5.0, 5.0)], shapes)
+    assert np.allclose(found.spans, VIEW, atol=0.01)
+    assert not found.cut
+    # So is one whose middle range is outside, with only a sliver or a spike inside:
+    # z = x^2 + y^2 + 4.99 reaches into the box only at its lowest point, and
+    # z = 100 - 1/(x^2 + y^2) only through its pole.
+    xs = np.linspace(-5.0, 5.0, 65)
+    x, y = np.meshgrid(xs, xs, indexing="ij")
+    for values in (x**2 + y**2 + 4.99, 100 - 1 / (x**2 + y**2 + 1e-4)):
+        found = framing.boxed(VIEW, VIEW, [solid.spanned(values)], shapes)
+        assert found.spans[2][1] > 5.5
+    # With two surfaces, one wholly outside is enough to fit the box to both.
+    heights.append(solid.Span(-1.0, 1.0, -1.0, 1.0))
+    found = framing.boxed(VIEW, VIEW, heights, shapes)
+    assert found.spans[2] == pytest.approx((-2.0, 25.0))
 
 
 def test_a_typed_box_is_the_box_with_a_shape_and_only_its_z_without_one(solid):
@@ -1682,11 +1735,10 @@ def test_a_typed_box_is_the_box_with_a_shape_and_only_its_z_without_one(solid):
     _, _, sphere, _ = _sheet(SPHERE)
     typed = ((0.0, 1.0), (0.0, 2.0), (0.0, 3.0))
     shapes = [solid.extents(sphere)]
-    assert framing.boxed(VIEW, VIEW, [], shapes, typed) == (typed, False)
+    assert framing.boxed(VIEW, VIEW, [], shapes, typed) == framing.Boxed(typed)
     heights = [solid.spanned(np.linspace(0.0, 1.0, 10))]
-    assert framing.boxed(VIEW, VIEW, heights, [], typed) == (
-        (VIEW, VIEW, (0.0, 3.0)),
-        False,
+    assert framing.boxed(VIEW, VIEW, heights, [], typed) == framing.Boxed(
+        (VIEW, VIEW, (0.0, 3.0))
     )
 
 
@@ -3329,9 +3381,23 @@ def test_a_surface_beside_a_shape_names_the_axes_and_shares_its_scale(deep):
     deep.add(surface)
     assert deep.axis_names == ("p", "q", "z")
     box = deep.box_now
-    # The surface's heights run from -25 to 25 over the domain, and set the scale.
-    assert box.z == pytest.approx((-25.0, 25.0))
-    assert box.x == box.y == pytest.approx((-25.0, 25.0), abs=0.01)
+    # The surface's heights run from -25 to 25 over the domain, beyond the box the
+    # sphere and the domain set, so it is cut at the box.
+    assert box.x == box.y == pytest.approx((-5.0, 5.0))
+    assert box.z == pytest.approx((-5.0, 5.0), abs=0.01)
+    assert deep.status.text() == "Surfaces are cut at the box"
+    from pyqtgraph.Qt import QtCore
+
+    # Hidden, the surface is cut no more, and the message is taken back; but a message
+    # of something else is left alone.
+    deep._legend_picked(1, QtCore.Qt.MouseButton.LeftButton)
+    assert deep.status.text() == ""
+    deep._legend_picked(1, QtCore.Qt.MouseButton.LeftButton)
+    assert deep.status.text() == "Surfaces are cut at the box"
+    deep.say("Facing the xy plane")
+    deep._legend_picked(1, QtCore.Qt.MouseButton.LeftButton)
+    assert deep.status.text() == "Facing the xy plane"
+    deep._legend_picked(1, QtCore.Qt.MouseButton.LeftButton)
     deep.remove(deep.plots[0])
     # Alone again, the surface stands over its domain as it always did.
     assert deep.box_now.spans == ((-5.0, 5.0), (-5.0, 5.0), (-25.0, 25.0))

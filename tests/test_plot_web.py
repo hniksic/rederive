@@ -1826,6 +1826,15 @@ async def test_a_pooled_box_that_cuts_a_spike_says_so_in_the_desktops_words(
     # middle, and the message comes from `plot/actions.py`, shared with the desktop.
     pane.say["stood"](1, [-500.0, 500.0, -3.0, 3.0], [*DOMAIN, -500.0, 500.0])
     assert pane.message == "z clipped to the 1st-99th percentile: -3 to 3"
+    # Hidden, the surface leaves nothing to box, and the message is taken back.
+    pane.say["hide"](1, True)
+    assert pane.message == ""
+    pane.say["hide"](1, False)
+    assert pane.message == "z clipped to the 1st-99th percentile: -3 to 3"
+    # So it is when the surface is removed.
+    solid = session.backend.panes[1]
+    solid.remove(solid.plots[0])
+    assert pane.message == ""
 
 
 def test_a_pooled_box_is_the_box_a_window_holding_the_arrays_would_build():
@@ -2202,6 +2211,46 @@ async def test_a_shape_in_a_pane_makes_its_box_one_scale(session, solids, engine
     )
 
 
+async def test_a_surface_beside_a_shape_is_cut_at_its_box_and_says_so(
+    session, solids, engine
+):
+    # A sphere of radius 5 and a paraboloid reaching 72.
+    session.add(_shaped("[5*COS(s)*SIN(t), 5*SIN(s)*SIN(t), 5*COS(t)]"))
+    session.add(_plotted("x^2 + 2*y^2 - 3", "#2"))
+    pane = solids.panes[1]
+    await settle()
+    pane.say["stood"](1, [-5.0, 5.0, -5.0, 5.0] * 3, [-5.0, 5.0] * 3, [0, 1, 0, 1])
+    await answered(solids, engine)
+    assert pane.message == ""
+    pane.say["stood"](2, [-3.0, 72.0, -3.0, 70.0], [*DOMAIN, -3.0, 72.0])
+    await answered(solids, engine)
+    # The box holds the sphere and the domain, not the paraboloid's heights, so it
+    # doesn't move, and the paraboloid is cut at it, in words that say so.
+    assert session.backend.panes[1].box == ((-5.0, 5.0), (-5.0, 5.0), (-5.0, 5.0))
+    assert pane.message == "Surfaces are cut at the box"
+    # The page shows each answer's words, here none, before passing its spans on, so
+    # the box says it again.
+    pane.message = ""
+    pane.say["stood"](1, [-5.0, 5.0, -5.0, 5.0] * 3, [-5.0, 5.0] * 3, [0, 1, 0, 1])
+    assert pane.message == "Surfaces are cut at the box"
+    # Hidden, the paraboloid is cut no more, and the message is taken back; but a
+    # message of something else is left alone.
+    pane.say["hide"](2, True)
+    assert pane.message == ""
+    pane.say["hide"](2, False)
+    assert pane.message == "Surfaces are cut at the box"
+    pane.message = "Facing the xy plane"
+    pane.say["hide"](2, True)
+    assert pane.message == "Facing the xy plane"
+    pane.say["hide"](2, False)
+    # But not over the words of an answer with no real value.
+    session.add(_plotted("SQRT(-1 - x^2)", "#3"))
+    await settle()
+    pane.message = "#3: no real values over this domain"
+    pane.say["stood"](3, [], [*DOMAIN, -5.0, 5.0])
+    assert pane.message == "#3: no real values over this domain"
+
+
 def _shape_grid(text, kind=PlotKind.PARAMETRIC_SURFACE, variables=("s", "t"), **more):
     model = Surface(
         worksheet=1,
@@ -2234,7 +2283,7 @@ def test_a_parametric_surface_crosses_as_plot_surface_builds_it():
     f = evaluate.spatial(parsed(SPHERE), Context(), ("s", "t"))
     us, vs, points = evaluate.grid_eval(f, (-np.pi, np.pi), (-np.pi, np.pi), 16, 16)
     boundary = evaluate.grid_boundary(f, us, vs, points)
-    box, _ = framing.boxed((-5.0, 5.0), (-5.0, 5.0), [], [extents(points)])
+    box = framing.boxed((-5.0, 5.0), (-5.0, 5.0), [], [extents(points)]).spans
     built = drawing(PlotKind.PARAMETRIC_SURFACE, us, vs, points, Box(*box), boundary)
     assert np.array_equal(answer["vertices"], built.vertexes.ravel())
     assert np.array_equal(answer["faces"], built.faces.ravel())

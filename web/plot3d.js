@@ -714,6 +714,11 @@ class Solid {
     this.status.textContent = this.message;
   }
 
+  // Take back a message that no longer holds, if nothing has replaced it.
+  unsaid(text) {
+    if (this.message === text) this.said('');
+  }
+
   dismiss() {
     if (this.sheet !== null) this.sheet.close();
     // Where the keys go next. A pane that had them - the close button it was

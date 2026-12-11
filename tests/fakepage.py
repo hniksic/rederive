@@ -291,6 +291,10 @@ class FakeSolid:
     def said(self, message):
         self.message = message
 
+    def unsaid(self, message):
+        if self.message == message:
+            self.message = ""
+
     def dismiss(self):
         self.dismissed += 1
 

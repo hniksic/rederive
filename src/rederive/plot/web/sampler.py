@@ -358,11 +358,11 @@ def _built(
     shapes = [] if shape is None else [shape]
     framed = view.boxed(request.xdomain, request.ydomain, heights, shapes)
     assert framed is not None
-    wanted, clipped = framed
+    wanted, clipped = framed.spans, framed.clipped
     spanned = wanted if request.box is None else request.box
     said = ""
-    if clipped and request.box is None:
-        said = actions.clipping(wanted, spatial)
+    if request.box is None:
+        said = actions.clipping(framed, spatial)
     box = geometry.Box(*spanned)
     drawn = geometry.drawing(surface.kind, xs, ys, values, box, boundary)
     return {
