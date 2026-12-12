@@ -205,7 +205,8 @@ preserved manuals and other sources.
 
 If AI provenance bothers you, that is a reasonable position. But this is not a demo
 one-shotted in an afternoon: it is used and maintained by its human author, who welcomes
-bug reports and ideas for improvement.
+bug reports and ideas for improvement. The people who have contributed to it are listed in
+[CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 ## License
 
