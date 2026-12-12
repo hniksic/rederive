@@ -414,7 +414,7 @@ class Pane:
             self._start(plot)
 
     def touched(self) -> None:
-        """Make this pane the receiver of the next plot after the user clicks in it."""
+        """Make this pane the active one after the user clicks in it."""
         self.session.touched(self.number)
 
     def stepped(self) -> None:
@@ -1153,7 +1153,7 @@ class Solid:
     # -- page callbacks ----------------------------------------------------
 
     def touched(self) -> None:
-        """Make this pane the receiver of the next plot after the user clicks in it."""
+        """Make this pane the active one after the user clicks in it."""
         self.session.touched(self.number)
 
     def stepped(self) -> None:

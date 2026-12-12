@@ -10,7 +10,7 @@ negative half of a square root drawn as zero, a spike between two samples.
 The host is exercised over a real pipe with Qt running offscreen. It is skipped where Qt
 is unavailable, and every wait has a deadline so a hang can't stall the suite.
 
-The plot session tests (window placement, the receiver, preferences, refusals) run
+The plot session tests (window placement, the active window, preferences, refusals) run
 against a backend that draws nothing, and surface geometry is tested on arrays alone,
 which also shows that the backend seam is real.
 """
@@ -61,8 +61,9 @@ def sampled(text, xrange=VIEW, yrange=VIEW, size=CANVAS):
 
 
 def kind_of(text, variables=()):
-    """Classify `text`, given the variables the engine would find in it."""
-    return classify(parsed(text), variables, text)
+    """Classify `text`, given the variables the engine would find in it, as it is
+    read where no window is open."""
+    return classify(parsed(text), variables, text).chosen
 
 
 @pytest.mark.parametrize(
@@ -168,7 +169,7 @@ def test_z_solved_in_one_floor_variable_is_no_surface_where_the_other_has_a_valu
     # With `x := 3`, `z = x*y` is `z = 3*y`, and x is no variable to be an axis.
     plotted = classify(
         parsed(text), variables, text, None, lambda name: name == assigned
-    )
+    ).chosen
     assert plotted.kind is kind
 
 
@@ -253,9 +254,13 @@ def test_an_equation_in_three_variables_is_an_implicit_surface_and_nothing_else_
             kind_of(text, ("x", "y", "z"))
     with pytest.raises(Unplottable, match="depends on w, x, y, z"):
         kind_of("w*x*y*z = 1", ("w", "x", "y", "z"))
-    # A member of a vector is not read so.
-    with pytest.raises(Unplottable):
-        kind_of("[x^2 + y^2 + z^2 = 25, z = x*y]", ("x", "y", "z"))
+    # In space, a vector is read member by member: a sphere and a saddle.
+    plotted = kind_of("[x^2 + y^2 + z^2 = 25, z = x*y]", ("x", "y", "z"))
+    assert plotted.kind is PlotKind.SURFACES
+    assert [member.kind for member in plotted.members] == [
+        PlotKind.IMPLICIT_SURFACE,
+        PlotKind.SURFACE,
+    ]
 
 
 def test_the_abscissa_of_a_curve_is_the_variable_it_holds():
@@ -288,7 +293,7 @@ async def test_a_function_applied_to_an_equation_is_plotted_as_the_equation():
     session.author("IM(2^(x + #i*y) = (x + #i*y)^6)")
     target = session.target("#1")
     assert await session.relation("#1") == "="
-    plotted = classify(target, await session.variables("#1"), "#1", "=")
+    plotted = classify(target, await session.variables("#1"), "#1", "=").chosen
     assert plotted.kind is PlotKind.IMPLICIT
     assert plotted.variables == ("x", "y")
 
@@ -301,7 +306,8 @@ async def test_an_expression_that_evaluates_to_no_relation_reports_none():
 
 def test_a_tree_written_as_a_relation_keeps_its_own_operator():
     assert kind_of("x < 3", ("x",)).kind is PlotKind.REGION
-    assert classify(parsed("x = 1"), ("x",), "x = 1", None).kind is PlotKind.IMPLICIT
+    plotted = classify(parsed("x = 1"), ("x",), "x = 1", None).chosen
+    assert plotted.kind is PlotKind.IMPLICIT
 
 
 async def test_classification_reads_what_a_label_means_and_not_what_it_says():
@@ -310,7 +316,8 @@ async def test_classification_reads_what_a_label_means_and_not_what_it_says():
     session = Session()
     session.author("SIN(x)")
     target = session.target("#1")
-    assert classify(target, await session.variables("#1"), "#1").kind is PlotKind.CURVE
+    plotted = classify(target, await session.variables("#1"), "#1").chosen
+    assert plotted.kind is PlotKind.CURVE
 
 
 # -- evaluation ---------------------------------------------------------------
@@ -855,7 +862,7 @@ async def test_the_locals_of_a_program_are_not_variables_of_its_plot():
     entry = session.author("f2(x)")
     assert await session.variables(f"#{entry.number}") == ("x",)
     form = await session.plot_form(f"#{entry.number}")
-    assert classify(form.exact, form.variables, "f2(x)").kind is PlotKind.CURVE
+    assert classify(form.exact, form.variables, "f2(x)").chosen.kind is PlotKind.CURVE
 
 
 async def test_a_program_that_clears_a_global_plots_over_its_argument():
@@ -872,7 +879,8 @@ async def test_a_program_that_clears_a_global_plots_over_its_argument():
         form, found = await plotted_values(session, text, variables, [-1.0, 2.0])
         assert form.pointwise, text
         assert form.variables == variables, text
-        assert classify(form.exact, form.variables, text).kind is PlotKind.CURVE, text
+        plotted = classify(form.exact, form.variables, text).chosen
+        assert plotted.kind is PlotKind.CURVE, text
         assert found == values, text
 
 
@@ -933,7 +941,7 @@ async def test_a_data_plot_of_program_calls_is_a_matrix_of_numbers():
         entry = session.author(text)
         form = await session.plot_form(f"#{entry.number}")
         assert not form.pointwise
-        plotted = classify(form.exact, form.variables, text, form.relation)
+        plotted = classify(form.exact, form.variables, text, form.relation).chosen
         assert plotted.kind is PlotKind.DATA, text
         xs, ys = evaluate.points(form.exact, session.context)
         assert list(xs) == list(range(rows))
@@ -2150,16 +2158,20 @@ async def _add(session, host, text, **keywords):
     """Plot an expression as the Plot command does, returning its window number."""
     entry = session.author(text)
     label = f"#{entry.number}"
-    plotted = classify(entry.node, await session.variables(label), text)
+    readings = classify(entry.node, await session.variables(label), text)
+    plotted, other = readings.chosen, readings.other
     fields = {
         "worksheet": id(session),
-        "node": entry.node,
+        "node": entry.node if plotted.node is None else plotted.node,
         "context": session.context,
         "kind": plotted.kind,
         "label": label,
         "text": text,
         "options": plotted.options,
     }
+    if other is not None:
+        node = entry.node if other.node is None else other.node
+        fields["other"] = plots.Reading(other.kind, node, other.options)
     placed = await host.add(plots.Add(**{**fields, **keywords}))
     return placed.window
 
@@ -2202,13 +2214,13 @@ async def test_re_plotting_a_label_replaces_its_curve_and_says_so(host):
 async def test_a_new_window_takes_the_next_number_and_becomes_current(host):
     session = Session()
     assert await _add(session, host, "SIN(x)") == 1
-    assert await _add(session, host, "COS(x)", window=plots.Where.NEW) == 2
+    assert await _add(session, host, "COS(x)", window=plots.WindowKind.TWO_D) == 2
     described = host.describe()
     assert [window.number for window in described] == [1, 2]
     assert [window.current for window in described] == [False, True]
     assert described[0].title == "SIN(x) - Rederive plot"
     assert described[1].title == "COS(x) - Rederive plot (current)"
-    # The next plot lands in the receiver, which is the newest window.
+    # The next plot lands in the active window, which is the newest one.
     assert await _add(session, host, "TAN(x)") == 2
 
 
@@ -2259,12 +2271,13 @@ async def test_one_window_takes_every_two_dimensional_kind(host):
     assert not [plot.label for plot in window.plots if plot.hidden]
 
 
-async def test_a_surface_opens_a_solid_window_of_its_own(host):
-    # Curves and surfaces never share a window, and each kind has its own current
-    # window, so the next plot of either kind lands with the last. One test, because
-    # each test costs a process start.
+async def test_plot_3d_opens_a_solid_window_and_the_active_window_decides(host):
+    # Curves and surfaces never share a window. The active window takes the next plot
+    # of either kind, read as it reads it. One test, because each test costs a process
+    # start.
     session = Session()
     assert await _add(session, host, "SIN(x)") == 1
+    assert await host.open(plots.WindowKind.THREE_D) == plots.Placed(2)
     assert await _add(session, host, "x^2 - y^2") == 2
     flat, solid = host.describe()
     assert (flat.kind, solid.kind) == (
@@ -2272,13 +2285,15 @@ async def test_a_surface_opens_a_solid_window_of_its_own(host):
         plots.WindowKind.THREE_D,
     )
     assert solid.title == "x^2 - y^2 - Rederive 3D plot (current)"
-    assert flat.title == "SIN(x) - Rederive plot (current)"
+    assert flat.title == "SIN(x) - Rederive plot"
     assert [plot.kind for plot in solid.plots] == [PlotKind.SURFACE]
     # The window reports its domain, here the default.
     assert solid.xrange == (-5.0, 5.0)
     assert solid.yrange == (-5.0, 5.0)
     assert await _add(session, host, "SIN(x*y)") == 2
-    assert await _add(session, host, "COS(x)") == 1
+    # In the 3D window, `COS(x)` is the surface `z = COS(x)`.
+    assert await _add(session, host, "COS(x)") == 2
+    assert [plot.kind for plot in host.describe()[1].plots] == [PlotKind.SURFACE] * 3
 
 
 def test_a_vector_of_surfaces_becomes_one_surface_per_element(host):
@@ -4473,10 +4488,10 @@ def test_a_right_click_that_stays_put_is_what_asks_for_the_3d_menu(deep):
     assert len(asked) == 1
 
 
-# -- the receiver ---------------------------------------------------------------
+# -- the active window ----------------------------------------------------------
 #
-# The receiver is the window the user last touched, learned from the windows'
-# activation events. None of this draws, so it runs on a fake backend, which also
+# The active window is the one the user last touched, learned from the windows'
+# activation events, and it decides how an expression is read. None of this draws, so it runs on a fake backend, which also
 # confirms the session uses only what `plot.backend` defines.
 
 
@@ -4484,7 +4499,7 @@ def test_a_right_click_that_stays_put_is_what_asks_for_the_3d_menu(deep):
 def registry():
     """A plot session over a fake backend with no toolkit.
 
-    Tests which window an `Add` lands in and how the receiver follows the user, so
+    Tests which window an `Add` lands in and how the active window follows the user, so
     replies are return values and events are collected in a list.
     """
     from rederive.plot.session import PlotSession
@@ -4561,7 +4576,7 @@ def test_a_demonstrations_step_is_shown_without_taking_the_keyboard(registry):
 def test_a_demonstration_that_is_over_lets_every_window_go(registry):
     """Releasing a demonstration releases all its windows, e.g. both 2D and 3D."""
     registry.add(_landing("SIN(x)", "#1", demonstrating=True))
-    registry.add(_landing("COS(x)", "#2", window=plots.Where.NEW, demonstrating=True))
+    registry.add(_landing("COS(x)", "#2", window=plots.WindowKind.TWO_D, demonstrating=True))
     assert all(window.demonstrating for window in registry.windows.values())
     registry.handle(plots.Release(), lambda reply: None)
     assert not any(window.demonstrating for window in registry.windows.values())
@@ -4571,15 +4586,15 @@ def test_a_demonstration_that_is_over_lets_every_window_go(registry):
 def test_a_demonstration_that_ran_out_closes_the_windows_it_drew_in(registry):
     """Only demonstration windows close; a window opened for a user's plot stays."""
     theirs = registry.add(_landing("SIN(x)", "#1")).window
-    shown = registry.add(_landing("COS(x)", "#2", window=plots.Where.NEW)).window
+    shown = registry.add(_landing("COS(x)", "#2", window=plots.WindowKind.TWO_D)).window
     registry.add(_landing("TAN(x)", "#3", window=shown, demonstrating=True))
     registry.handle(plots.Release(finished=True), lambda reply: None)
     assert sorted(registry.windows) == [theirs]
 
 
-def test_touching_a_window_makes_it_the_receiver(registry):
+def test_touching_a_window_makes_it_the_active_one(registry):
     one = registry.add(_landing("SIN(x)", "#1")).window
-    two = registry.add(_landing("COS(x)", "#2", window=plots.Where.NEW)).window
+    two = registry.add(_landing("COS(x)", "#2", window=plots.WindowKind.TWO_D)).window
     assert registry.windows[two].current and not registry.windows[one].current
     registry.touched(one)
     assert registry.windows[one].current and not registry.windows[two].current
@@ -4588,26 +4603,103 @@ def test_touching_a_window_makes_it_the_receiver(registry):
     assert registry.add(_landing("TAN(x)", "#3")).window == one
 
 
-def test_the_activation_event_is_what_feeds_the_receiver(windowed, qt):
+def test_the_activation_event_is_what_makes_a_window_active(windowed, qt):
     # Activating a window (by click, raise or alt-tab) reaches the registry directly.
     one = windowed.add(_landing("SIN(x)", "#1")).window
-    windowed.add(_landing("COS(x)", "#2", window=plots.Where.NEW))
+    windowed.add(_landing("COS(x)", "#2", window=plots.WindowKind.TWO_D))
     windowed.windows[one].activateWindow()
     qt.processEvents()
     assert windowed.windows[one].current
     assert windowed.add(_landing("TAN(x)", "#3")).window == one
 
 
-def test_closing_the_receiver_hands_it_to_the_last_activated_survivor(registry):
+def test_closing_the_active_window_hands_it_to_the_last_activated_survivor(registry):
     one = registry.add(_landing("SIN(x)", "#1")).window
-    two = registry.add(_landing("COS(x)", "#2", window=plots.Where.NEW)).window
-    three = registry.add(_landing("TAN(x)", "#3", window=plots.Where.NEW)).window
+    two = registry.add(_landing("COS(x)", "#2", window=plots.WindowKind.TWO_D)).window
+    three = registry.add(_landing("TAN(x)", "#3", window=plots.WindowKind.TWO_D)).window
     registry.touched(one)
     registry.touched(three)
     registry.windows[three].close()
-    # The receiver passes to the last-activated survivor, not the newest window.
+    # Activity passes to the last-activated survivor, not the newest window.
     assert registry.windows[one].current and not registry.windows[two].current
     assert registry.add(_landing("x^2", "#4")).window == one
+
+
+def _either(text, label, **keywords):
+    """A request for an expression in x, which is a curve in the plane and the surface
+    `z = f(x)` in space."""
+    surface = plots.Reading(
+        PlotKind.SURFACE, parsed(text), plots.Options(variables=("x", "y"))
+    )
+    return _landing(text, label, other=surface, **keywords)
+
+
+def test_the_active_window_decides_how_an_expression_is_read(registry):
+    flat = registry.add(_either("SIN(x)", "#1")).window
+    solid = registry.add(_surfaced("x*y", "#2", window=plots.WindowKind.THREE_D)).window
+    assert registry.add(_either("COS(x)", "#3")).window == solid
+    assert [plot.kind for plot in registry.windows[solid].plots] == [PlotKind.SURFACE] * 2
+    registry.touched(flat)
+    assert registry.add(_either("TAN(x)", "#4")).window == flat
+    assert [plot.kind for plot in registry.windows[flat].plots] == [PlotKind.CURVE] * 2
+
+
+def test_only_the_active_window_is_marked(registry):
+    flat = registry.add(_landing("SIN(x)", "#1")).window
+    solid = registry.add(_surfaced("x*y", "#2", window=plots.WindowKind.THREE_D)).window
+    assert registry.windows[solid].current and not registry.windows[flat].current
+    registry.touched(flat)
+    assert registry.windows[flat].current and not registry.windows[solid].current
+    registry.windows[flat].close()
+    assert registry.windows[solid].current
+
+
+def test_an_expression_the_active_window_cannot_read_is_refused_with_the_remedy(
+    registry,
+):
+    flat = registry.add(_landing("SIN(x)", "#1")).window
+    refused = registry.add(_surfaced("x*y", "#2"))
+    assert refused == plots.Refused("#2 needs a 3D window: Plot 3D opens one")
+    assert [plot.label for plot in registry.windows[flat].plots] == ["#1"]
+    assert sorted(registry.windows) == [flat]
+    # With a 3D window open but not active, clicking it is the other remedy.
+    registry.open(plots.WindowKind.THREE_D)
+    registry.touched(flat)
+    refused = registry.add(_surfaced("x*y", "#2"))
+    assert refused == plots.Refused(
+        "#2 needs a 3D window: click one, or Plot 3D for a new one"
+    )
+
+
+def test_an_opened_window_is_empty_and_takes_the_next_plot(registry):
+    flat = registry.add(_either("SIN(x)", "#1")).window
+    placed = registry.open(plots.WindowKind.THREE_D)
+    solid = placed.window
+    assert registry.windows[solid].kind is plots.WindowKind.THREE_D
+    assert registry.windows[solid].plots == []
+    assert registry.windows[solid].presented == 1
+    assert registry.windows[solid].current and not registry.windows[flat].current
+    assert registry.add(_either("COS(x)", "#2")).window == solid
+
+
+def test_a_new_window_asked_for_by_kind_is_active_even_where_it_cannot_draw(registry):
+    flat = registry.add(_landing("SIN(t)", "#1")).window
+    refused = registry.add(_landing("SIN(t)", "#1", window=plots.WindowKind.THREE_D))
+    assert refused == plots.Refused("#1 can't be drawn in a 3D window")
+    solid = max(registry.windows)
+    assert registry.windows[solid].kind is plots.WindowKind.THREE_D
+    assert registry.windows[solid].plots == []
+    assert registry.windows[solid].current and not registry.windows[flat].current
+
+
+def test_replotting_replaces_only_in_the_window_drawn_in(registry):
+    flat = registry.add(_either("SIN(x)", "#1")).window
+    solid = registry.add(_either("SIN(x)", "#1", window=plots.WindowKind.THREE_D))
+    assert solid == plots.Placed(2, replaced=False)
+    again = registry.add(_either("COS(x)", "#1"))
+    assert again == plots.Placed(2, replaced=True)
+    assert [plot.text for plot in registry.windows[flat].plots] == ["SIN(x)"]
+    assert [plot.kind for plot in registry.windows[flat].plots] == [PlotKind.CURVE]
 
 
 def test_a_plot_for_a_window_that_is_not_there_is_refused_by_number(registry):
@@ -4679,7 +4771,7 @@ def test_a_toggle_left_in_one_window_shapes_the_next_data_plot(registry):
     # ...and tells the app, so the values persist.
     assert registry.reported[0] == plots.Preferred(plots.Prefer(connected=True))
     # A data plot without its own options uses them, even in a new window.
-    fresh = registry.add(_points("[[5, 6], [7, 8]]", "#2", window=plots.Where.NEW))
+    fresh = registry.add(_points("[[5, 6], [7, 8]]", "#2", window=plots.WindowKind.TWO_D))
     arrived = registry.windows[fresh.window].plots[0]
     assert arrived.connected is True
     assert arrived.point_size == 8.0
@@ -4692,7 +4784,7 @@ def test_a_released_framing_lock_is_this_windows_alone(windowed):
     # Nothing was kept or reported, and the next window opens with equal scales.
     assert windowed.preferences == plots.Prefer()
     assert windowed.reported == []
-    two = windowed.add(_landing("COS(x)", "#2", window=plots.Where.NEW)).window
+    two = windowed.add(_landing("COS(x)", "#2", window=plots.WindowKind.TWO_D)).window
     assert windowed.windows[two].equal.isChecked()
 
 
@@ -4706,21 +4798,21 @@ def test_what_was_handed_back_is_what_the_next_window_is_opened_with(registry):
         plots.Preferred(plots.Prefer(grid=32)),
         plots.Preferred(plots.Prefer(grid=32, wire=True)),
     ]
-    registry.add(_surfaced("x*y", "#1", window=plots.Where.NEW))
+    registry.add(_surfaced("x*y", "#1", window=plots.WindowKind.THREE_D))
     opened = registry.backend.opened[-1]
     assert opened.preferences == plots.Prefer(grid=32, wire=True)
 
 
 def test_the_grid_handed_back_is_the_next_surface_windows_grid(windowed, space):
     windowed.adjusted(grid=32)
-    window = windowed._target(plots.Where.NEW, plots.WindowKind.THREE_D)
+    window = windowed._open(plots.WindowKind.THREE_D)
     assert window.grid == (32, 32)
 
 
 def test_the_wire_handed_back_is_the_next_surface_windows_look(windowed, space):
     # The Qt side of the round trip: the window opens with the mesh box checked.
     windowed.adjusted(wire=True)
-    window = windowed._target(plots.Where.NEW, plots.WindowKind.THREE_D)
+    window = windowed._open(plots.WindowKind.THREE_D)
     assert window.wired
     assert window.mesh_action.isChecked()
 
@@ -4919,6 +5011,10 @@ class Answering:
         self._answer(request)
         return self.placed
 
+    async def open(self, kind):
+        self._answer(plots.Open(kind))
+        return self.placed
+
     def describe(self):
         self.described += 1
         return self.windows
@@ -4954,10 +5050,10 @@ async def authored(pilot, app, text):
     await pilot.pause()
 
 
-async def test_the_plot_menu_offers_two_words_with_plot_first(app):
+async def test_the_plot_menu_offers_three_words_with_plot_first(app):
     async with app.run_test() as pilot:
         await pilot.press("p")
-        assert band(app) == [" PLOT: Plot New"]
+        assert band(app) == [" PLOT: Plot 2D 3D"]
         assert highlighted(app) == "Plot"
         assert message(app) == "Enter option"
 
@@ -4971,18 +5067,30 @@ async def test_p_p_plots_the_highlighted_expression_with_no_question(app):
         assert request.label == "#1"
         assert request.text == "SIN(x)"
         assert request.kind is PlotKind.CURVE
-        # No window given: the plot goes to the receiver of its kind.
+        # No window given: the plot goes to the active window, which decides whether
+        # it is the curve or the surface `z = SIN(x)`.
         assert request.window is None
         assert request.options.variables == ("x",)
+        assert request.other == plots.Reading(
+            PlotKind.SURFACE, request.node, plots.Options(variables=("x", "y"))
+        )
         # The submenu is done and the command menu is back.
         assert band(app)[0].startswith(" COMMAND:")
 
 
-async def test_plot_new_asks_for_a_window_of_its_own(app):
+async def test_plot_2d_and_3d_open_a_window_and_draw_nothing(app):
+    # Whether or not an expression is highlighted, the window is only opened, for the
+    # plots that follow.
     async with app.run_test() as pilot:
+        await pilot.press("p", "2")
+        assert message(app) == "New 2D plot window"
         await authored(pilot, app, "SIN(x)")
-        await pilot.press("p", "n")
-        assert app.plots.sent[0].window is plots.Where.NEW
+        await pilot.press("p", "3")
+        assert message(app) == "New 3D plot window"
+        assert app.plots.sent == [
+            plots.Open(plots.WindowKind.TWO_D),
+            plots.Open(plots.WindowKind.THREE_D),
+        ]
 
 
 async def test_plotting_with_nothing_highlighted_is_refused(app):
@@ -5229,16 +5337,35 @@ async def test_a_gallery_draws_one_step_at_a_time(app, gallery):
         request = app.plots.sent[0]
         assert request.label == "#1"
         assert request.kind is PlotKind.CURVE
+        # A gallery draws in a window of its own, never in the user's.
+        assert request.window is plots.WindowKind.TWO_D
         await pilot.press("space")
         assert band(app) == [" A saddle:"]
-        # The second step is a surface and goes to the surface receiver; galleries don't
-        # choose windows.
+        # The second step is a surface, and opens a 3D window.
         assert app.plots.sent[1].kind is PlotKind.SURFACE
-        assert app.plots.sent[1].window is None
+        assert app.plots.sent[1].window is plots.WindowKind.THREE_D
         # After the last step, the command menu returns.
         await pilot.press("space")
         assert band(app)[0].startswith(" COMMAND:")
         assert message(app) == "Enter option"
+
+
+async def test_a_gallerys_later_steps_go_to_the_window_it_opened(app, tmp_path):
+    path = tmp_path / "plot2d.mth"
+    path.write_text('"One:"\n\nSIN(x)\n\n"Two:"\n\nCOS(x)\n\n"Three:"\n\nTAN(x)\n')
+    app.plots.placed = plots.Placed(7)
+    async with app.run_test() as pilot:
+        app.demonstrate(str(path), plotting=True)
+        await pilot.pause()
+        await pilot.press("space")
+        # Once the user closes it, the next step opens a window again.
+        app._plot_event(plots.Closed(7))
+        await pilot.press("space")
+        assert [request.window for request in app.plots.sent] == [
+            plots.WindowKind.TWO_D,
+            7,
+            plots.WindowKind.TWO_D,
+        ]
 
 
 async def test_a_gallery_that_ran_out_takes_its_window_with_it(app, gallery):

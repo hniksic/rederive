@@ -7,7 +7,7 @@ a `PlotSession` in this interpreter.
 
 `PlotSession` is the same class the desktop host process runs, with the same window
 registry and keyed job queue; only the backend and the sampling executor differ. So
-routing a plot, picking a receiver and applying preferences run the same code on both
+routing a plot, picking the active window and applying preferences run the same code on both
 platforms.
 
 `add` is a coroutine because the app awaits plotting. On the desktop it waits for the
@@ -70,6 +70,13 @@ class WebPlots:
             raise PlotError(reply.message)
         assert isinstance(reply, protocol.Placed)
         return reply
+
+    async def open(self, kind: protocol.WindowKind) -> protocol.Placed:
+        """Open a new empty pane of `kind`, which becomes the active one."""
+        try:
+            return self.session.open(kind)
+        except Exception as error:
+            raise PlotError(said(error)) from None
 
     def prefer(self, preferences: protocol.Prefer) -> None:
         self.session.prefer(preferences)

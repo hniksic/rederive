@@ -336,7 +336,7 @@ def photograph(
         ratio = window.devicePixelRatioF()
         return (middle.x() * ratio, middle.y() * ratio)
 
-    window = host._target(plots.Where.NEW, plots.WindowKind.TWO_D)
+    window = host._open(plots.WindowKind.TWO_D)
     window.show()
     settle()
     shoot(window)

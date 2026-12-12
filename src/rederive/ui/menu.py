@@ -344,11 +344,12 @@ SOLVE_BOUNDS = settings.Dialog(
     stored=False,
 )
 
-#: The two Plot commands: plot into the receiving window, or into a new one. `Plot` is
-#: first and so highlighted, so `P` `P` plots the highlighted expression immediately,
+#: The three Plot commands: plot into the active window, or open a new empty 2D or 3D
+#: window for the plots that follow; their mnemonics are their digits. `Plot` is first
+#: and so highlighted, so `P` `P` plots the highlighted expression immediately,
 #: matching Derive's muscle memory (one keystroke shorter on the first plot, since the
 #: window opens itself). All other plot controls live in the plot window.
-PLOT = Menu("PLOT:", ("Plot", "New"))
+PLOT = Menu("PLOT:", ("Plot", "2D", "3D"))
 
 DECLARE = Menu("DECLARE:", ("Function", "Variable", "Matrix", "vectoR"))
 

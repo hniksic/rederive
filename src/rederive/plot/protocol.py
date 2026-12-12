@@ -15,7 +15,7 @@ the app can classify an expression and name it in a refusal.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from rederive.engine.context import Context
@@ -29,12 +29,14 @@ __all__ = [
     "Done",
     "Event",
     "Member",
+    "Open",
     "Options",
     "PlotInfo",
     "PlotKind",
     "Placed",
     "Prefer",
     "Preferred",
+    "Reading",
     "Refused",
     "Release",
     "Reply",
@@ -43,7 +45,6 @@ __all__ = [
     "Stepped",
     "Traced",
     "Trouble",
-    "Where",
     "WindowInfo",
     "WindowKind",
     "Windows",
@@ -146,17 +147,7 @@ SHAPES = SPATIAL | {PlotKind.IMPLICIT_SURFACE}
 UNDRAWN = "{kind} plots are not implemented yet"
 
 
-class Where(StrEnum):
-    """A request's target window, other than a numbered one.
-
-    `NEW` asks for a new window. A request naming no window goes to the receiver: the
-    window of its kind the user last activated.
-    """
-
-    NEW = "new"
-
-
-#: Window titles, and the mark of the window that receives the next plot of its kind.
+#: Window titles, and the mark of the active window, which receives the next plot.
 #: Windows are titled by their contents, which is what tells them apart in the taskbar
 #: and alt-tab list. Windows with the same contents share a title; the window number
 #: is only a protocol key and doesn't appear in it.
@@ -227,11 +218,27 @@ class Options:
 
 
 @dataclass(frozen=True)
+class Reading:
+    """How an expression is drawn in the kind of window its `Add` doesn't choose: the
+    surface `z = SIN(x)` for the curve `SIN(x)`, the cylinder for the circle
+    `x^2 + y^2 = 4`."""
+
+    kind: PlotKind
+    node: Node
+    options: Options = field(default_factory=Options)
+
+
+@dataclass(frozen=True)
 class Add:
     """Plot one expression in the window `window` names.
 
-    With `window` None (the usual case), the plot goes to the receiver of its kind, the
-    window the user last activated, opening one if none exists.
+    With `window` None (the usual case), the plot goes to the active window, the one
+    the user last activated, opening one if none exists. A `WindowKind` asks for a new
+    window of that kind, and a number names an open window.
+
+    `kind`, `node` and `options` are how the expression is drawn in the kind of window
+    it chooses where none is open, and `other`, if there is one, how it is drawn in the
+    other kind. The window decides which is drawn (see `reading`).
 
     `worksheet` is an opaque id of the algebra worksheet the label belongs to. Plots are
     keyed by both, so re-plotting `#3` from the same worksheet replaces its curve, while
@@ -257,13 +264,34 @@ class Add:
     node: Node
     context: Context
     kind: PlotKind
-    window: int | Where | None = None
+    window: int | WindowKind | None = None
+    other: Reading | None = None
     label: str = ""
     text: str = ""
     options: Options = field(default_factory=Options)
     state: ParseState = field(default_factory=ParseState)
     demonstrating: bool = False
     pointwise: bool = False
+
+    def reading(self, kind: WindowKind) -> Add | None:
+        """This request as drawn in a window of `kind`, or None if it isn't drawn
+        there."""
+        if dimension(self.kind) is kind:
+            return self
+        other = self.other
+        if other is None or dimension(other.kind) is not kind:
+            return None
+        return replace(
+            self, kind=other.kind, node=other.node, options=other.options, other=None
+        )
+
+
+@dataclass(frozen=True)
+class Open:
+    """Open a new empty window of `kind` and make it the active window, which takes
+    the plots that follow. Answered with `Placed`."""
+
+    kind: WindowKind
 
 
 @dataclass(frozen=True)
@@ -324,7 +352,7 @@ class Shutdown:
     """Close every window and end the host, when the app exits."""
 
 
-Request = Add | Describe | Prefer | Release | Shutdown
+Request = Add | Open | Describe | Prefer | Release | Shutdown
 
 
 # -- replies ------------------------------------------------------------------
@@ -347,7 +375,7 @@ class Refused:
 
 @dataclass(frozen=True)
 class Placed:
-    """The number of the window that received the plot.
+    """The number of the window that received the plot, or that was opened.
 
     `replaced` means the plot replaced one with the same worksheet and label, so the
     acknowledgement says `Replotting`.

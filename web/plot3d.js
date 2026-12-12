@@ -1389,6 +1389,12 @@ class Solid {
       this.orbit(turn[0], turn[1]);
       return;
     }
+    // Escape closes the pane, as Q does.
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.say.command('close', null);
+      return;
+    }
     const command = controls.pressed(this.commands, event);
     if (command !== null) {
       event.preventDefault();

@@ -1,14 +1,15 @@
 """Backend-independent plot session: window bookkeeping, routing, and the sample queue.
 
-The session numbers windows, tracks the receiver window of each kind, routes `Add`
-requests, answers `Describe`, and applies sticky preferences to new windows and plots.
-It knows windows only through the `Backend` protocol.
+The session numbers windows, tracks the active window, routes `Add` requests, answers
+`Describe`, and applies sticky preferences to new windows and plots. It knows windows
+only through the `Backend` protocol.
 
 Windows report their activation events (click, raise, alt-tab), and the last-activated
-window of each kind is the *receiver* for the next plot of that kind. A plot arriving
-in a window also counts as activation, since the window is brought to the front. When
-the receiver closes, the most recently activated remaining window of its kind takes
-over. The receiver is marked in its title. The app doesn't track any of this; it asks.
+window is the *active* one, which receives the next plot, whatever its kind: the window
+decides whether the expression is read in the plane or in space. A plot arriving in a
+window also counts as activation, since the window is brought to the front. When the
+active window closes, the most recently activated remaining window takes over. The
+active window is marked in its title. The app doesn't track any of this; it asks.
 
 Preferences travel both ways. The app sends the defaults for the next surface's grid
 and data plot style; they are applied when a window is built or a plot is added, so open
@@ -30,7 +31,7 @@ from typing import Any, Protocol
 from rederive.plot import protocol
 from rederive.plot.backend import Backend, WindowHandle
 from rederive.plot.model import POINT_SIZE, Plot, Surface
-from rederive.plot.protocol import PlotKind, Where, WindowKind
+from rederive.plot.protocol import PlotKind, WindowKind
 
 __all__ = [
     "Executor",
@@ -210,9 +211,8 @@ class PlotSession:
         #: app sends its own before its first request.
         self.preferences = protocol.Prefer()
         self.windows: dict[int, WindowHandle] = {}
-        #: The receiver window of each kind, and windows in order of activation, most
-        #: recent first, used to pick a new receiver when one closes.
-        self._current: dict[WindowKind, int] = {}
+        #: The windows in order of activation, most recent first. The first is the
+        #: active window.
         self._used: list[int] = []
         self._made = 0
 
@@ -226,6 +226,8 @@ class PlotSession:
         try:
             if isinstance(request, protocol.Add):
                 reply(self.add(request))
+            elif isinstance(request, protocol.Open):
+                reply(self.open(request.kind))
             elif isinstance(request, protocol.Describe):
                 reply(self.describe())
             elif isinstance(request, protocol.Prefer):
@@ -243,13 +245,24 @@ class PlotSession:
             reply(protocol.Refused(said(error)))
 
     def add(self, request: protocol.Add) -> Any:
-        """Draw an expression and return the window that received it."""
-        kind = protocol.dimension(request.kind)
-        if request.kind not in protocol.DRAWN:
-            return protocol.Refused(protocol.UNDRAWN.format(kind=request.kind.value))
-        window = self._target(request.window, kind)
+        """Draw an expression and return the window that received it.
+
+        The window decides how the expression is read. One it has no reading for is
+        refused, saying what would draw it.
+        """
+        window = self._target(request)
         if isinstance(window, protocol.Refused):
             return window
+        kind = protocol.dimension(request.kind) if window is None else window.kind
+        read = request.reading(kind)
+        if read is None:
+            assert window is not None
+            return protocol.Refused(self._unread(request, window))
+        if read.kind not in protocol.DRAWN:
+            return protocol.Refused(protocol.UNDRAWN.format(kind=read.kind.value))
+        if window is None:
+            window = self._open(kind)
+        request = read
         drawing = curves(preferred(request, self.preferences))
         # Remove leftover elements of a family that has grown shorter. A
         # demonstration clears the window entirely.
@@ -270,6 +283,13 @@ class PlotSession:
         window.present(request.demonstrating)
         self.touched(window.number)
         return protocol.Placed(window.number, replaced)
+
+    def open(self, kind: WindowKind) -> protocol.Placed:
+        """Open a new empty window of `kind`, make it active, and bring it to the
+        front."""
+        window = self._open(kind)
+        window.present()
+        return protocol.Placed(window.number)
 
     def describe(self) -> protocol.Windows:
         """The open windows and their contents."""
@@ -338,63 +358,56 @@ class PlotSession:
         self.event(protocol.Preferred(self.preferences))
 
     def touched(self, number: int) -> None:
-        """Make an activated window the receiver for its kind.
+        """Make an activated window the active one.
 
-        Called on the windows' activation events (click, raise, alt-tab) and by `add`,
+        Called on the windows' activation events (click, raise, alt-tab), by `add`,
         since a plot arriving raises its window even if the window manager doesn't give
-        it focus.
+        it focus, and on opening a window.
         """
-        window = self.windows.get(number)
-        if window is None:
+        if number not in self.windows:
             return
-        self._used_now(number)
-        self._make_current(number)
+        if number in self._used:
+            self._used.remove(number)
+        self._used.insert(0, number)
+        self._mark()
 
     def closed(self, number: int) -> None:
-        """Forget a window the user closed, and pick a new receiver if needed.
+        """Forget a window the user closed.
 
-        The most recently activated remaining window of the same kind becomes the
-        receiver, so plotting after closing a window doesn't always open a new one.
+        If it was the active window, the most recently activated remaining window
+        becomes active, so plotting after closing a window doesn't always open a new
+        one.
         """
-        window = self.windows.pop(number, None)
-        if window is None:
+        if self.windows.pop(number, None) is None:
             return
         self.backend.close(number)
         self.sampler.drop(lambda key: key[0] == number)
         if number in self._used:
             self._used.remove(number)
-        kind = window.kind
-        if self._current.get(kind) == number:
-            del self._current[kind]
-            heir = self._recent(kind)
-            if heir is not None:
-                self._make_current(heir)
+        self._mark()
         self.event(protocol.Closed(number))
 
     # -- the registry ------------------------------------------------------
 
-    def _target(self, where: int | Where | None, kind: WindowKind) -> Any:
-        """The target window of an `Add`, opening one if needed.
+    def _target(self, request: protocol.Add) -> Any:
+        """The target window of an `Add`, or None where a window is to be opened for it.
 
-        If no window is named, the plot goes to the receiver of its kind, or a new
-        window if there is none.
+        A request naming no window goes to the active window. A new window asked for by
+        kind is opened at once, even if the expression isn't drawn in it, and becomes
+        the active one.
         """
+        where = request.window
         if isinstance(where, int):
             window = self.windows.get(where)
             if window is None:
                 return protocol.Refused(f"there is no plot window {where}")
-            if window.kind is not kind:
-                return protocol.Refused(f"window {where} is a {window.kind} window")
             return window
-        if where is Where.NEW:
-            return self._open(kind)
-        number = self._current.get(kind, self._recent(kind))
-        if number is None:
-            return self._open(kind)
-        return self.windows[number]
+        if where is not None:
+            return self._open(where)
+        return self.windows[self._used[0]] if self._used else None
 
     def _open(self, kind: WindowKind) -> WindowHandle:
-        """Open a new window of `kind` with the next number.
+        """Open a new window of `kind` with the next number, and make it active.
 
         Numbers are shared by both kinds and never reused, so a number identifies one
         window for the session. Users never see it; windows are titled by contents.
@@ -405,32 +418,43 @@ class PlotSession:
         self._made += 1
         window = self.backend.open(self, kind, self._made, self.preferences)
         self.windows[self._made] = window
-        window.retitle(False)
+        self.touched(window.number)
         return window
 
-    def _make_current(self, number: int) -> None:
-        """Make a window the receiver for its kind, and update titles to show it."""
-        window = self.windows.get(number)
-        if window is None:
-            return
-        self._current[window.kind] = number
-        for other in self.windows.values():
-            if other.kind is window.kind:
-                other.retitle(other.number == number)
+    def _unread(self, request: protocol.Add, window: WindowHandle) -> str:
+        """Why `request` isn't drawn in `window`, which has no reading of it.
 
-    def _used_now(self, number: int) -> None:
-        if number in self._used:
-            self._used.remove(number)
-        self._used.insert(0, number)
+        Refused by the active window, it names the kind of window it needs, and the
+        remedy: clicking such a window only where one is open.
+        """
+        name = request.label or request.text
+        if isinstance(request.window, int):
+            return MISMATCHED.format(number=window.number, kind=window.kind)
+        if request.window is not None:
+            return UNREAD.format(name=name, kind=window.kind)
+        needed = protocol.dimension(request.kind)
+        if any(other.kind is needed for other in self.windows.values()):
+            return ELSEWHERE.format(name=name, kind=needed)
+        return UNOPENED.format(name=name, kind=needed)
 
-    def _recent(self, kind: WindowKind) -> int | None:
-        """The most recently activated window of `kind`, or else the newest one."""
-        for number in self._used:
-            window = self.windows.get(number)
-            if window is not None and window.kind is kind:
-                return number
-        matching = [n for n, w in self.windows.items() if w.kind is kind]
-        return max(matching) if matching else None
+    def _mark(self) -> None:
+        """Mark the active window in its title, and only it."""
+        active = self._used[0] if self._used else None
+        for window in self.windows.values():
+            window.retitle(window.number == active)
+
+
+#: Refusals for an expression the active window doesn't draw, naming the kind of
+#: window it needs: where none of that kind is open, and where one is.
+UNOPENED = "{name} needs a {kind} window: Plot {kind} opens one"
+ELSEWHERE = "{name} needs a {kind} window: click one, or Plot {kind} for a new one"
+
+#: Refusal for an expression a numbered window doesn't draw.
+MISMATCHED = "window {number} is a {kind} window"
+
+#: Refusal for an expression not drawn in the new window it was sent to.
+UNREAD = "{name} can't be drawn in a {kind} window"
+
 
 
 def preferred(request: protocol.Add, preferences: protocol.Prefer) -> protocol.Add:

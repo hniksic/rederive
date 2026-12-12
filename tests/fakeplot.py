@@ -1,6 +1,6 @@
 """A plot backend that does no drawing, for tests of plot bookkeeping.
 
-Which window an `Add` lands in, which window is the receiver, how a preference affects
+Which window an `Add` lands in, which window is active, how a preference affects
 the next window, and what a refusal says don't involve a toolkit, so this backend lets
 them be tested without one. As a second implementation of `plot.backend`, it also checks
 the protocol: its windows answer exactly the calls the session makes and no others.

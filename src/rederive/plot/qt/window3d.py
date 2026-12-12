@@ -1633,10 +1633,10 @@ class Window3D(QtWidgets.QMainWindow):
         ev.accept()
 
     def retitle(self, current: bool | None = None) -> None:
-        """Title the window by its contents, marking it if it is the receiver.
+        """Title the window by its contents, marking it if it is the active one.
 
-        Called without an argument when the plot list changes, keeping the receiver
-        mark as it was.
+        Called without an argument when the plot list changes, keeping the mark as it
+        was.
         """
         if current is not None:
             self.current = current
@@ -1649,7 +1649,7 @@ class Window3D(QtWidgets.QMainWindow):
         )
 
     def changeEvent(self, ev: Any) -> None:
-        """Report activation to the session, which makes this window the receiver.
+        """Report activation to the session, which makes this window the active one.
 
         Activation covers clicks, raises and alt-tab, under any focus policy, including
         focus-follows-mouse.

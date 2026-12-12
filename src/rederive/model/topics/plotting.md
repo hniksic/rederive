@@ -6,48 +6,61 @@ Plot draws the highlighted expression in a plot window.
 
 | Command | What it does |
 |---|---|
-| Plot Plot | draw in the most recently used plot window, opening one if needed |
-| Plot New | draw in a new window; later plots then go to it |
+| Plot Plot | draw in the active plot window, opening one if none is open |
+| Plot 2D | open a new empty 2D window, which later plots go to |
+| Plot 3D | open a new empty 3D window, which later plots go to |
 
-The expression itself decides what kind of picture it makes, and with it which of the two
-kinds of window it opens.
+The active window is the one last opened, clicked in or drawn in, and only it is marked
+"(current)" in its title. It decides what kind of picture the expression makes: in a 2D
+window it is drawn in the plane, in a 3D window in space, so `SIN(x)` is a curve in one
+and the surface z = SIN(x) in the other. Where the active window can't draw the
+expression, as a 2D window can't draw `x*y`, Plot says so: use Plot 3D for a new 3D
+window, or click in a 3D window to make it active.
+
+Only when no window is open does the expression choose the kind of window. It opens a
+2D window where a 2D window can draw it, and otherwise a 3D window. An equation solved
+for z in x, y or neither, such as `z = x^2` or `z = 5`, a vector of such equations, and
+a vector of three expressions in one variable, a space curve, open a 3D window too.
 
 | In 2D | Drawn as |
 |---|---|
 | one variable, or none | a curve: `SIN(x)/x`, `x^2 - 1`, `3` |
-| y = f(x) | the curve of f(x): `y = 1/x` |
+| y = f(x) | the curve of f(x): `y = 1/x`; also `z = x^2`, with z on the vertical axis |
 | u = v | the curve where the two sides are equal |
 | an inequality | the area where it holds: `x^2 + y^2 < 9` |
 | [u, v] | a parametric curve: `[3SIN(3t), 3SIN(4t)]` |
-| [u, v, w] with an equation or inequality among them, or of numbers; longer vectors | each as it is: `[x = 4, x - 6, x^2]` |
 | [a, b] of numbers | a point; a vector of pairs draws them all |
 | vectors of those | a line of points for each, as ISOMETRICS gives |
+| other vectors | each member as it is: `[x = 4, x - 6, x^2]` |
 
 | In 3D | Drawn as |
 |---|---|
 | two variables | a surface: `1/(9 + x^2 + y^2)` |
+| x alone, y alone, or neither | the surface z = f, constant along the other: `SIN(x)`, `3` |
 | z = f(x, y) | a surface, z on the vertical axis; f may hold only x, only y or neither, as in the planes `z = y + 1` and `z = 5` |
-| a vector of either form | a surface for each, in one picture |
+| u = v in at most two of x, y and z | the surface where the two sides are equal, along the missing axis: `y = x` is a plane and `x^2 + y^2 = 4` a cylinder |
+| u = v in three variables | the surface where the two sides are equal: `x^2 + y^2 + z^2 = 25` |
 | [u, v, w] in two variables | a parametric surface, the points [x, y, z]: `[2COS(s)SIN(t), 2SIN(s)SIN(t), 2COS(t)]` |
 | [u, v, w] in one variable | a space curve: `[2COS(s), 2SIN(s), s/2]` |
 | a vector of those | one for each: `[[s*COS(t), s*SIN(t), SQRT(s^2 - 1)], [s*COS(t), s*SIN(t), -SQRT(s^2 - 1)]]` |
-| u = v in three variables | the surface where the two sides are equal: `x^2 + y^2 + z^2 = 25` |
+| other vectors | each member as it is, in one picture: `[x + y, x - y]`, `[x^2 + y^2 = 4, z = x]` |
 
 The three expressions of a parametric surface together depend on the two variables, so
 some may depend on one or none, as in `[2, s, t]`. Written as equations, three
-expressions are plotted each as it is: `[y = x, y = x^2, y = x^3]` is three curves and
-`[z = x*y, z = x + y, z = x - y]` three surfaces. Shapes such as SPHERE and TORUS from
-the graphics utility functions plot as parametric surfaces.
+expressions are plotted each as it is: `[y = x, y = x^2, y = x^3]` is three curves in a
+2D window and `[z = x*y, z = x + y, z = x - y]` three surfaces. Shapes such as SPHERE and
+TORUS from the graphics utility functions plot as parametric surfaces.
 
 To draw two curves together, Plot each expression in turn. Plotting an expression again
-replaces its old curve rather than adding one. Other than an equation in three, an
-expression in three or more variables cannot be plotted. The axes take their names from
-the expression's own variables, except that a parametric surface or space curve has its
-parameters as variables, which name no axis, so its axes are x, y and z. In a 3D window,
-a surface's variable with the name of one of the window's horizontal axes goes on that
-axis, so `z = y*t` drawn beside a sphere has t on the first axis and y on the second,
-where the sphere has its y; so does a variable of an equation in three with the name of
-any of the window's axes.
+replaces its old picture in the window it is drawn in rather than adding one; other
+windows keep theirs. Other than an equation in three, an expression in three or more
+variables cannot be plotted. The axes take their names from the expression's own
+variables, except that a parametric surface or space curve has its parameters as
+variables, which name no axis, so its axes are x, y and z. In a 3D window, a surface's
+variable with the name of one of the window's horizontal axes goes on that axis, so
+`z = y*t` drawn beside a sphere has t on the first axis and y on the second, where the
+sphere has its y; so does a variable of an equation in three with the name of any of the
+window's axes.
 
 The expression is simplified first, so a program it calls runs before anything is drawn.
 Where that leaves no formula, as with a program whose tests depend on the variable, the
@@ -80,7 +93,7 @@ and change their size.
 | Del | remove every plot |
 | Ctrl-C | copy the picture; while tracing, the marked point |
 | Ctrl-S | save the picture as PNG, or as SVG, which scales in print |
-| Q | close the window |
+| Q or Esc | close the window; while tracing, Esc stops tracing instead |
 
 Set range... on the menu lets you type the four bounds of the view, as expressions: -π is
 a valid bound. A fresh window shows -5 to 5 with the same scale on both axes, so a circle
@@ -130,7 +143,7 @@ The mouse and keys move only the camera.
 | X | show or hide the numbers and names along the box edges |
 | L | show or hide the legend |
 | Del | remove every surface |
-| Ctrl-C, Ctrl-S, Q | as in a 2D window; the picture is saved as PNG |
+| Ctrl-C, Ctrl-S, Q, Esc | as in a 2D window; the picture is saved as PNG |
 
 The surfaces are computed over the domain given in the fields at the top, on a grid of the
 given fineness; changing either recomputes them. The view... button shows the box, as its

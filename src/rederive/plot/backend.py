@@ -57,7 +57,7 @@ class WindowHandle(Protocol):
         """
 
     def retitle(self, current: bool | None = None) -> None:
-        """Title the window by what it holds, saying whether it is the receiver."""
+        """Title the window by what it holds, saying whether it is the active one."""
 
     def describe(self) -> WindowInfo:
         """This window as `Describe` reports it."""

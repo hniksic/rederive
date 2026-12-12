@@ -1793,10 +1793,13 @@ class Pane {
       this.snap(event.shiftKey);
       return;
     }
+    // Escape stops tracing, and closes the pane when there is nothing to stop, as
+    // Q does.
     if (key === 'Enter' || key === 'Escape') {
       event.preventDefault();
       if (key === 'Enter') this.sendHome();
-      else this._traceOff();
+      else if (this.tracing !== null) this._traceOff();
+      else this.say.command('close', null);
       return;
     }
     if (key === 'ArrowLeft' || key === 'ArrowRight') {

@@ -164,7 +164,13 @@ from rederive.model import help as helps
 from rederive.model import session as sessions
 from rederive.model.demonstration import Action, Computation, Demonstration
 from rederive.model.expr import Node
-from rederive.model.plotting import Unplottable, classify, learned, preferences
+from rederive.model.plotting import (
+    Plotted,
+    Unplottable,
+    classify,
+    learned,
+    preferences,
+)
 from rederive.model.session import LoadReport, Session, Unfactored
 from rederive.model.settings import (
     PLOT_PREFERENCES,
@@ -443,6 +449,10 @@ PLOTTED = "Plotting {label}"
 REPLOTTED = "Replotting {label}"
 #: Shown by Plot when nothing is highlighted.
 NOTHING_TO_PLOT = "no expression to plot"
+#: Plot 2D and Plot 3D's name while running, and what they say when done. Like Plot,
+#: they may have to start the plot host first.
+OPENING = "Opening plot window"
+OPENED = "New {kind} plot window"
 #: Shown when a plot window sends back a traced point, naming the new entry's label so
 #: the next command can refer to it.
 POINT_ENTERED = "Entered {text} as {label}"
@@ -1355,6 +1365,9 @@ class RederiveApp(App[None]):
         self.demo: Demonstration | None = None
         #: The worksheet the current demo runs in, where a catalogue demo resumes.
         self.demo_session: Session | None = None
+        #: The plot window a gallery opened of each kind, which its later steps of that
+        #: kind are drawn in.
+        self.demo_windows: dict[plots.WindowKind, int] = {}
         #: The menu and the index of the word under the pointer whose message the
         #: message line says, or None; see `_say_pointed`.
         self.pointed: tuple[Menu, int] | None = None
@@ -1437,8 +1450,9 @@ class RederiveApp(App[None]):
             (menus.TRANSFER_SAVE, "Derive"): self._command_save,
             (menus.TRANSFER_SAVE, "Markdown"): self._command_save_markdown,
             (menus.TRANSFER_SAVE, "State"): self._command_save_state,
-            (menus.PLOT, "Plot"): partial(self._command_plot, None),
-            (menus.PLOT, "New"): partial(self._command_plot, plots.Where.NEW),
+            (menus.PLOT, "Plot"): self._command_plot,
+            (menus.PLOT, "2D"): partial(self._command_open, plots.WindowKind.TWO_D),
+            (menus.PLOT, "3D"): partial(self._command_open, plots.WindowKind.THREE_D),
             (menus.WINDOW, "Close"): self._command_window_close,
             (menus.WINDOW, "Flip"): self._command_window_flip,
             (menus.WINDOW, "Goto"): self._command_window_goto,
@@ -4777,6 +4791,7 @@ class RederiveApp(App[None]):
                 self.session.restore_defaults(record=False)
             self.demo = self.session.begin_demonstration(path, read, action)
             self.demo_session = self.session
+            self.demo_windows = {}
             begun = True
         else:
             begun = False
@@ -4882,10 +4897,22 @@ class RederiveApp(App[None]):
         Classifies and draws in one computation, unlike the Plot command, since a demo
         has nothing to show in between. Each picture replaces the previous one, since
         gallery curves are unrelated.
+
+        The expression chooses its kind of window, and the gallery draws in windows of
+        its own: its first step of each kind opens one, and later steps of that kind go
+        to it. So a window the user plotted in is never cleared, or closed when the
+        gallery finishes.
         """
         with self.session.reading_file(path, typed=True):
-            drawing = await self._classified(request, None)
-            return await self._plot(replace(drawing, demonstrating=True))
+            drawing = await self._classified(request)
+        kind = plots.dimension(drawing.kind)
+        where = self.demo_windows.get(kind, kind)
+        placed = await self.plots.add(
+            replace(drawing, window=where, demonstrating=True)
+        )
+        self.demo_windows[kind] = placed.window
+        worded = REPLOTTED if placed.replaced else PLOTTED
+        return worded.format(label=drawing.label)
 
     def _run_demo(self) -> None:
         """Run the remaining steps without waiting between them.
@@ -4957,20 +4984,34 @@ class RederiveApp(App[None]):
 
     # -- Plot --------------------------------------------------------------
     #
-    # Two commands for the highlighted expression: `Plot` classifies it and sends it to
-    # the receiver (the plot window last used), and `New` sends it to a new window.
-    # Everything else is done in the plot window: right-click a curve or its legend
+    # Three commands, as in Derive, where a plot window is opened first and then worked
+    # in: `2D` and `3D` open a new empty window of that kind, which becomes the active
+    # one, and `Plot` classifies the highlighted expression and sends it to the active
+    # window (the plot window last used), opening one of the kind the expression
+    # suggests if none is open. Everything else is done in the plot window: right-click a curve or its legend
     # entry to remove it, and use the toolbar to clear.
     #
     # Everything goes through the compute path, even the non-computations. Getting the
     # variables is an engine call, and the first plot starts a process that imports Qt
     # and sympy, so the message line's clock keeps the wait from looking like a freeze.
     #
-    # The app holds no plot state. The host owns which window is the receiver and what
-    # it contains, since only it sees the user interact with windows.
+    # The app holds no plot state. The host owns which window is active and what it
+    # contains, since only it sees the user interact with windows. So the app sends
+    # what the expression is in either kind of window, and the window decides.
 
-    def _command_plot(self, where: plots.Where | None) -> None:
-        """Plot the highlighted expression, into the receiver or a new window.
+    def _command_open(self, kind: plots.WindowKind) -> None:
+        """Open a new empty plot window of `kind`, for the plots that follow."""
+        if not available():
+            self._plot_refused(UNAVAILABLE)
+            return
+        self._compute(OPENING, partial(self._open_window, kind), self._plot_done)
+
+    async def _open_window(self, kind: plots.WindowKind) -> str:
+        await self.plots.open(kind)
+        return OPENED.format(kind=kind)
+
+    def _command_plot(self) -> None:
+        """Plot the highlighted expression into the active window.
 
         As with Simplify, a highlighted subexpression is plotted, otherwise the whole
         entry. It deliberately asks no questions.
@@ -4984,10 +5025,10 @@ class RederiveApp(App[None]):
             return
         request = f"#{entry.number}"
         self._compute(
-            PLOTTING, partial(self._classified, request, where), self._plot_classified
+            PLOTTING, partial(self._classified, request), self._plot_classified
         )
 
-    async def _classified(self, request: str, where: plots.Where | None) -> plots.Add:
+    async def _classified(self, request: str) -> plots.Add:
         """Classify `request` and build the plot request for it, without sending it.
 
         Runs on the compute path because the expression is simplified first, as Derive
@@ -5000,36 +5041,42 @@ class RederiveApp(App[None]):
         drawn = form.exact
         text = write_expression(target)
         context = self.session.context
-        plotted = classify(
+        readings = classify(
             drawn,
             form.variables,
             text,
             form.relation,
             lambda name: context.assigned(name) is not None,
         )
-        kind = plotted.kind
-        options = plotted.options
-        if kind in (plots.PlotKind.FAMILY, plots.PlotKind.SURFACES):
-            # A vector is one expression but several plots, so each element carries
-            # its own text.
-            options = replace(
-                options,
-                texts=tuple(write_expression(element) for element in drawn.children),
-            )
-        if kind not in plots.DRAWN:
-            raise PlotError(plots.UNDRAWN.format(kind=kind.value))
+
+        def reading(plotted: Plotted) -> plots.Reading:
+            options = plotted.options
+            if plotted.kind in (plots.PlotKind.FAMILY, plots.PlotKind.SURFACES):
+                # A vector is one expression but several plots, so each element
+                # carries its own text.
+                options = replace(
+                    options,
+                    texts=tuple(write_expression(each) for each in drawn.children),
+                )
+            # The side of `y = u(x)` that is drawn, if that is not the whole tree.
+            node = drawn if plotted.node is None else plotted.node
+            return plots.Reading(plotted.kind, node, options)
+
+        chosen = reading(readings.chosen)
+        other = None if readings.other is None else reading(readings.other)
+        if chosen.kind not in plots.DRAWN:
+            raise PlotError(plots.UNDRAWN.format(kind=chosen.kind.value))
         return plots.Add(
             # Identify the worksheet by identity, since two overlays can each have a
             # `#3`; plots are keyed by the pair.
             worksheet=id(self.session),
-            # The side of `y = u(x)` that is drawn, if that is not the whole tree.
-            node=drawn if plotted.node is None else plotted.node,
+            node=chosen.node,
             context=self.session.context,
-            kind=kind,
-            window=where,
+            kind=chosen.kind,
+            other=other,
             label=label,
             text=text,
-            options=options,
+            options=chosen.options,
             # The parse state lets the window's fields (parameter range, surface
             # domain) parse typed bounds like the worksheet does.
             state=self.session.state,
@@ -5106,6 +5153,12 @@ class RederiveApp(App[None]):
         if isinstance(event, plots.Closed):
             # See `on_click`.
             self.closed_window = self.mode == MODE_DEMO
+            # A gallery's next step of that kind opens a window again.
+            self.demo_windows = {
+                kind: number
+                for kind, number in self.demo_windows.items()
+                if number != event.window
+            }
         elif isinstance(event, plots.Stepped):
             self._plot_stepped(event)
         elif isinstance(event, plots.Trouble):

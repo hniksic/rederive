@@ -33,6 +33,7 @@ from rederive.plot import appearance, controls, forms
 from rederive.plot import protocol as plots
 from rederive.plot.model import Plot, Surface, written
 from rederive.plot.protocol import PlotKind
+from rederive.plot.proxy import PlotError
 from rederive.plot.session import PlotSession
 from rederive.plot.web import protocol as asking
 from rederive.plot.web import backend, sampler
@@ -544,7 +545,7 @@ def test_a_page_rewords_one_entry_and_no_others():
 async def test_the_browser_serves_what_the_table_says_it_serves(session, page, solids):
     # A pane is handed exactly the commands marked as supported.
     session.add(_landing("SIN(x)"))
-    session.add(_plotted("x*y", "#2"))
+    session.add(_plotted("x*y", "#2", window=plots.WindowKind.THREE_D))
     for checked, pane in (
         (FLAT_CONTROLS, page.panes[1]),
         (SOLID_CONTROLS, solids.panes[2]),
@@ -659,7 +660,7 @@ async def test_a_menu_raised_over_nothing_is_a_menu_about_the_view(
     the menu, so both pane kinds are checked.
     """
     session.add(_landing("SIN(x)"))
-    session.add(_plotted("SIN(x y)"))
+    session.add(_plotted("SIN(x y)", window=plots.WindowKind.THREE_D))
     flat, deep = page.panes[1], solids.panes[2]
     assert _labels(flat.say["menu"](_flat()))[0] == "Set range..."
     assert _labels(deep.say["menu"](_deep()))[0] == "Home view"
@@ -1643,7 +1644,12 @@ async def test_a_solid_opens_a_pane_of_its_own_beside_the_flat_ones(
 
     plots_object = WebPlots(page, solids, engine)
     await plots_object.add(_landing("SIN(x)"))
-    await plots_object.add(_landing("x*y", kind=PlotKind.SURFACE, variables=("x", "y")))
+    surface = _landing("x*y", kind=PlotKind.SURFACE, variables=("x", "y"))
+    # The active pane is flat, and the surface has no reading in it.
+    with pytest.raises(PlotError, match="#1 needs a 3D window: Plot 3D opens one"):
+        await plots_object.add(surface)
+    assert await plots_object.open(plots.WindowKind.THREE_D) == plots.Placed(2)
+    await plots_object.add(surface)
     assert list(page.panes) == [1]
     assert list(solids.panes) == [2]
     assert [one.kind for one in plots_object.describe()] == ["2D", "3D"]
@@ -1689,8 +1695,10 @@ def _standing(request):
     return table[asking.GRID](request)
 
 
-def _plotted(text, label="#1"):
-    return _landing(text, label=label, kind=PlotKind.SURFACE, variables=("x", "y"))
+def _plotted(text, label="#1", **keywords):
+    return _landing(
+        text, label=label, kind=PlotKind.SURFACE, variables=("x", "y"), **keywords
+    )
 
 
 async def test_a_surface_opens_a_pane_of_its_own_and_lands_in_it(session, solids, page):

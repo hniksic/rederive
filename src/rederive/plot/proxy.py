@@ -135,12 +135,17 @@ class PlotProxy:
         """
         return await asyncio.to_thread(self.plot, request)
 
-    def plot(self, request: protocol.Add) -> protocol.Placed:
-        """The blocking implementation of `add`."""
+    def plot(self, request: protocol.Add | protocol.Open) -> protocol.Placed:
+        """The blocking implementation of `add` and `open`."""
         reply = self._ask(request)
         if isinstance(reply, protocol.Placed):
             return reply
         raise PlotError(_unexpected(reply))
+
+    async def open(self, kind: protocol.WindowKind) -> protocol.Placed:
+        """Open a new empty window of `kind`, which becomes the active one, starting
+        the host if needed, as `add` does."""
+        return await asyncio.to_thread(self.plot, protocol.Open(kind))
 
     def prefer(self, preferences: protocol.Prefer) -> None:
         """Store the preferences for new windows and plots.
