@@ -1655,7 +1655,7 @@ def test_an_integral_answered_by_a_special_function_reads_back_as_that_function(
     ("text", "expected"),
     [
         ("INT(COSH(x^2), x)", "SQRT(pi)*(ERF(x) + ERFI(x))/4"),
-        ("INT(SINH(x^2), x)", "-SQRT(pi)*(ERF(x) - ERFI(x))/4"),
+        ("INT(SINH(x^2), x)", "SQRT(pi)*(ERFI(x) - ERF(x))/4"),
         # A Fresnel integral of a real argument has a name, the utility library's, and
         # is real as written; as error functions it would be written with `#i`.
         ("INT(SIN(x^2), x)", "SQRT(2)*SQRT(pi)*FRESNEL_SIN(SQRT(2)*x/SQRT(pi))/2"),

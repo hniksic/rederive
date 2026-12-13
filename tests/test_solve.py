@@ -4291,13 +4291,11 @@ def test_a_principal_power_of_a_root_of_unity_is_decided_exactly():
     # `v^(5/2)` is real for `v` at an angle of 0 or `+-4*pi/5` where `x >= 0`, and at
     # `+-2*pi/5` where `x <= 0`.
     assert simp("SOLVE(x = v^(5/2), v)") == (
-        "v = IF(x <= 0, -#i*(SQRT(2)*SQRT(SQRT(5) + 5) + SQRT(5)*#i - #i)"
-        "*(-x)^(2/5)/4)"
-        " OR v = IF(x <= 0, #i*(SQRT(2)*SQRT(SQRT(5) + 5) - SQRT(5)*#i + #i)*(-x)^(2/5)/4)"
+        "v = IF(x <= 0, (SQRT(5) - 1 - SQRT(2)*#i*SQRT(SQRT(5) + 5))*(-x)^(2/5)/4)"
+        " OR v = IF(x <= 0, (SQRT(5) - 1 + SQRT(2)*#i*SQRT(SQRT(5) + 5))*(-x)^(2/5)/4)"
         " OR v = IF(x >= 0, x^(2/5))"
-        " OR v = IF(x >= 0, -#i*(SQRT(2)*SQRT(5 - SQRT(5)) - SQRT(5)*#i - #i)"
-        "*x^(2/5)/4)"
-        " OR v = IF(x >= 0, #i*(SQRT(2)*SQRT(5 - SQRT(5)) + SQRT(5)*#i + #i)*x^(2/5)/4)"
+        " OR v = IF(x >= 0, -(SQRT(5) + 1 + SQRT(2)*#i*SQRT(5 - SQRT(5)))*x^(2/5)/4)"
+        " OR v = IF(x >= 0, -(SQRT(5) + 1 - SQRT(2)*#i*SQRT(5 - SQRT(5)))*x^(2/5)/4)"
     )
     assert simp("SOLVE(x = v^(7/2), v)") == (
         "v = IF(x <= 0, -(COS(pi/7) + #i*SIN(pi/7))*(-x)^(2/7))"

@@ -143,6 +143,14 @@ RADICALS = [
     ("(2 + #i)^3", "2 + 11*#i"),
     ("(2 - #i)^2", "3 - 4*#i"),
     ("(1 + SQRT(2))^5*x", "(29*SQRT(2) + 41)*x"),
+    # The numbers of a product are multiplied out together, and a sum whose every term
+    # has `#i` gives it up to them, as an all-negative sum gives up its sign.
+    ("(1 + #i)*(SQRT(2) + SQRT(2)*#i)*x", "2*SQRT(2)*#i*x"),
+    ("(1 + #i)/(1 - #i)*x", "#i*x"),
+    ("SQRT(5)*(2 + #i)*x/5", "SQRT(5)*(2 + #i)*x/5"),
+    ("x*(#i*a + #i*b)", "#i*x*(a + b)"),
+    ("#i*z*(#i*b + 2*#i)", "-z*(b + 2)"),
+    ("#i*a - #i*b", "#i*a - #i*b"),
     ("EXPAND((SQRT(2) + 1)^3)", "5*SQRT(2) + 7"),
     ("EXPAND((1 + 2^(1/3))^3)", "3*2^(2/3) + 3*2^(1/3) + 3"),
     # A power whose value would run to hundreds of digits keeps its exponent, and a
@@ -173,6 +181,19 @@ RADICALS = [
 COMBINATORIAL = [
     ("(3/2)!", "3*SQRT(pi)/4"),
     ("GAMMA(1/2)", "SQRT(pi)"),
+    # A factorial of a fraction is taken by `x! = x*(x - 1)!` to one of a number in (0,
+    # 1), from either side, as Derive 6.10 does.
+    ("2.75!", "77*(3/4)!/16"),
+    ("GAMMA(15/4)", "77*(3/4)!/16"),
+    ("(-1/4)!", "4*(3/4)!/3"),
+    ("(-11/4)!", "64*(1/4)!/21"),
+    ("(7/3)!", "28*(1/3)!/9"),
+    ("0.25!", "(1/4)!"),
+    ("(11/4)! + (3/4)!", "93*(3/4)!/16"),
+    ("(11/4)!/(7/4)!", "11/4"),
+    ("(10^4/3)!/(10^4/3 - 1)!", "10000/3"),
+    # A shift of too many factors is left as written, as Derive leaves `(10^6/3)!`.
+    ("(10^6/3)!", "(1000000/3)!"),
     ("(n + 2)!/(n - 1)!", "n*(n + 1)*(n + 2)"),
     ("COMB(5, 2)", "10"),
     ("PERM(5, 2)", "20"),

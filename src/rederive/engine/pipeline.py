@@ -5024,27 +5024,75 @@ def _command_head(name: str, args: list) -> sp.Basic:
 def _numeric(expression: sp.Basic) -> sp.Basic:
     """Evaluate constants sympy leaves unevaluated.
 
-    `(3/2)!` is a number, which sympy evaluates when written as a gamma, so it is
-    rewritten that way. The sign or absolute value of an `INTERVAL` is evaluated too.
+    A factorial or gamma of a fraction is reduced (see `_reduction`) and written as a
+    gamma, which sympy evaluates where the fraction is a half: `(3/2)!` is
+    `3*SQRT(pi)/4`. Reduced here, before the rewrites, the gamma is one `combsimp`
+    handles at no cost. The sign or absolute value of an `INTERVAL` is evaluated too.
     Neither is gated on length, since evaluating a constant always counts as
     simplifying.
     """
     expression = _bounds_settled(expression)
     try:
-        return expression.replace(_is_fractional_factorial, _as_gamma, simultaneous=False)
+        return expression.replace(_is_fractional_gamma, _as_gamma, simultaneous=False)
     except Exception:
         return expression
 
 
-def _is_fractional_factorial(expression: sp.Basic) -> bool:
-    if not isinstance(expression, sp.factorial):
+def _is_fractional_gamma(expression: sp.Basic) -> bool:
+    if not isinstance(expression, (sp.factorial, sp.gamma)):
         return False
     argument = expression.args[0]
     return bool(argument.is_Rational) and not argument.is_integer
 
 
 def _as_gamma(expression: sp.Basic) -> sp.Basic:
-    return sp.gamma(expression.args[0] + 1)
+    argument = expression.args[0]
+    operand = argument if isinstance(expression, sp.factorial) else argument - 1
+    reduced = _reduction(operand)
+    if reduced is None:
+        return sp.gamma(operand + 1)
+    fraction, coefficient = reduced
+    return coefficient * sp.gamma(fraction + 1)
+
+
+#: Most factors `_reduction` multiplies out. Sympy's `rf` multiplies them one at a time,
+#: so its time grows with the square of the count: 10000 factors take a fraction of a
+#: second and give a coefficient of some 40000 digits, 100000 take tens of seconds.
+#: Derive 6.10 also stops somewhere: it reduces `(10^5/3)!` and leaves `(10^6/3)!`.
+_FACTORIAL_SHIFT = 10_000
+
+
+def _reduction(operand: sp.Rational) -> tuple[sp.Rational, sp.Rational] | None:
+    """`(fraction, coefficient)` such that `operand! = coefficient*fraction!` with
+    `fraction` in (0, 1), or None if that takes more than `_FACTORIAL_SHIFT` factors.
+
+    By `x! = x*(x - 1)!`, `(11/4)!` is `77/16*(3/4)!` and `(-1/4)!` is `4/3*(3/4)!`, as
+    in Derive, so a factorial of a fraction has one form however it was written, and
+    `(11/4)! + (3/4)!` collects to `93/16*(3/4)!`. Sympy's own reduction, `expand_func`,
+    takes a gamma's argument into (0, 1), which is a factorial's into (-1, 0), and leaves
+    one in (-1, 0) where it is. It also multiplies the factors out as a polynomial in a
+    dummy variable before substituting the number, which takes seconds for a few
+    thousand factors.
+    """
+    if _shifts_far(operand):
+        return None
+    fraction = operand - sp.floor(operand)
+    return fraction, sp.rf(fraction + 1, operand - fraction)
+
+
+def _shifts_far(operand: sp.Rational) -> bool:
+    """Whether `operand!` is more than `_FACTORIAL_SHIFT` factors from (0, 1)."""
+    return abs(sp.floor(operand)) > _FACTORIAL_SHIFT
+
+
+def _has_far_factorial(expression: sp.Basic) -> bool:
+    """Whether a factorial or gamma of a fraction in `expression` `_shifts_far`."""
+    for found in expression.atoms(sp.factorial, sp.gamma):
+        argument = found.args[0]
+        operand = argument - 1 if isinstance(found, sp.gamma) else argument
+        if operand.is_Rational and not operand.is_integer and _shifts_far(operand):
+            return True
+    return False
 
 
 def _as_binomial(whole: sp.Basic, part: sp.Basic) -> sp.Basic:
@@ -5095,7 +5143,8 @@ def _ratios(expression: sp.Basic) -> sp.Basic:
 def _factorials(expression: sp.Basic) -> sp.Basic:
     """Write the heads section 6.9 defines by factorials as factorials.
 
-    `GAMMA(z)` becomes `(z - 1)!`, and the `_AS_FACTORIALS` heads become ratios.
+    `GAMMA(z)` becomes `(z - 1)!`, of a number in (0, 1) where `z` is a fraction (see
+    `_as_factorial`), and the `_AS_FACTORIALS` heads become ratios.
     Factorials are Derive's preferred spelling, so this isn't gated on length even
     though all three get longer.
 
@@ -5113,7 +5162,17 @@ def _factorials(expression: sp.Basic) -> sp.Basic:
 
 
 def _as_factorial(argument: sp.Basic) -> sp.Basic:
-    return sp.factorial(argument - 1)
+    """`GAMMA(argument)` as a factorial, of a number in (0, 1) where it is a fraction
+    (see `_reduction`). `combsimp` leaves a gamma of a number in (0, 1), which would
+    otherwise be a factorial of one in (-1, 0)."""
+    operand = argument - 1
+    reduced = None
+    if operand.is_Rational and not operand.is_integer:
+        reduced = _reduction(operand)
+    if reduced is None:
+        return sp.factorial(operand)
+    fraction, coefficient = reduced
+    return coefficient * sp.factorial(fraction)
 
 
 # -- the kernel rules --------------------------------------------------------
@@ -9885,6 +9944,12 @@ def _combinatorial(expression: sp.Basic) -> sp.Basic:
     `combsimp` sees only once that power is written once. The shorter result is kept.
     """
     if not expression.has(*_COMBINATORIAL) or sp.count_ops(expression) > _COMBSIMP:
+        return expression
+    # SymPy issue, in 1.14 (1.15 not checked): `gammasimp` reduces every gamma of a
+    # fraction to one of a number in (0, 1) with `expand_func`, which multiplies the
+    # factors out as a polynomial in a dummy variable, so `combsimp((10^6/3)!)` doesn't
+    # return in minutes. `_numeric` reduces the nearer ones first, at no such cost.
+    if _has_far_factorial(expression):
         return expression
     for binomial in expression.atoms(sp.binomial):
         top, bottom = binomial.args

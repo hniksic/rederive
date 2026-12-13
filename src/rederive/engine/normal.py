@@ -152,7 +152,10 @@ class _Writer:
         if algebraic and not expression.free_symbols and not expression.has(*_BOUND):
             rebuilt = _attempt(expression, _rebuilt)
             return self._number(expression if rebuilt is None else rebuilt)
-        arguments = [self.written(argument) for argument in expression.args]
+        parts = expression.args
+        if algebraic and isinstance(expression, sp.Mul):
+            parts = self._numbers_together(expression)
+        arguments = [self.written(argument) for argument in parts]
         if algebraic and (
             isinstance(expression, (sp.Add, sp.Mul)) or _reciprocal_sum(expression)
         ):
@@ -161,6 +164,30 @@ class _Writer:
             return expression
         rebuilt = _attempt(arguments, lambda parts: expression.func(*parts))
         return expression if rebuilt is None else rebuilt
+
+    def _numbers_together(self, product: sp.Mul) -> tuple[sp.Basic, ...]:
+        """The factors of `product`, its irrational numbers multiplied into one if that
+        is shorter.
+
+        Written one by one, numbers would never meet: `(1 + #i)*(SQRT(2) + SQRT(2)*#i)*x`
+        is `2*SQRT(2)*#i*x` only once the two sums are one number for `_number`. A
+        rational stays apart, since sympy multiplies it into a sum: `(SQRT(13) + 9)*x/68`
+        and `-(COS(a) - #i*SIN(a))*x` keep their sums.
+        """
+        # A definite integral has no free variable, but it is no number to multiply
+        # out, as in `_written`.
+        numbers = [
+            factor
+            for factor in product.args
+            if factor.is_number and not factor.is_Rational and not factor.has(*_BOUND)
+        ]
+        if len(numbers) < 2:
+            return product.args
+        joined = self.written(sp.Mul(*numbers))
+        if sp.count_ops(joined) >= sp.count_ops(sp.Mul(*numbers, evaluate=False)):
+            return product.args
+        others = [factor for factor in product.args if factor not in numbers]
+        return (joined, *others)
 
     def _step(self, built: sp.Basic) -> sp.Basic:
         """A sum or product of written parts, written in turn.
@@ -717,6 +744,16 @@ def _quotient(tops: list[sp.Expr], bottoms: list[sp.Expr]) -> sp.Expr:
             tops = [-numbers[0], -sums[0]]
     elif bottoms and len(tops) == 2 and sum(top.is_Number for top in tops) == 1:
         tops = [sp.Add(*map(_folded, sp.Add.make_args(sp.Mul(*tops))))]
+    # Pull `#i` out of an all-imaginary sum, for the number in front to absorb:
+    # `SQRT(pi)*(#i*ERF(x) - #i*ERFI(x))` is `#i*SQRT(pi)*(ERF(x) - ERFI(x))`, and
+    # `#i*z*(#i*b + 2*#i)` is `-z*(b + 2)`.
+    imaginary = [_all_imaginary(top) for top in tops]
+    if any(imaginary):
+        tops = [
+            sp.Add(*(term / sp.I for term in top.args)) if turn else top
+            for top, turn in zip(tops, imaginary)
+        ]
+        tops.append(sp.I ** sum(imaginary))
     # Pull the sign out of an all-negative sum, `-z*(b + 2)` not `z*(-b - 2)`, which
     # is also how the text reads back.
     negated = [_all_negated(top) for top in tops]
@@ -896,6 +933,12 @@ def _reciprocal_sum(expression: sp.Basic) -> bool:
 def _all_negated(factor: sp.Expr) -> bool:
     return isinstance(factor, sp.Add) and all(
         term.could_extract_minus_sign() for term in factor.args
+    )
+
+
+def _all_imaginary(factor: sp.Expr) -> bool:
+    return isinstance(factor, sp.Add) and all(
+        sp.I in sp.Mul.make_args(term) for term in factor.args
     )
 
 
