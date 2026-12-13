@@ -1852,6 +1852,29 @@ async def test_josephus_deletes_nothing_past_the_end():
     )
 
 
+async def test_the_multiplicity_of_a_root_counts_derivatives_until_one_is_not_zero():
+    """A Derive test file's program: each root of a polynomial repeated as often as its
+    multiplicity, the order of the first derivative not zero at the root. Each
+    derivative of lower order is exactly zero there, though not visibly so."""
+    await run(
+        "> MULT(p, x, r, k := 0) := PROG(LOOP(IF(SUBST(DIF(p, x, k), x, r) /= 0, "
+        "RETURN(k)), k := k + 1))",
+        "> POLY_ROOTS(p, x) := SORT(APPEND(VECTOR(VECTOR(r, j, MULT(p, x, r)), r, "
+        "SOLUTIONS(p, x))))",
+        (
+            "POLY_ROOTS((x^2 + 4*#i)^2, x)",
+            "[-SQRT(2) + SQRT(2)*#i, -SQRT(2) + SQRT(2)*#i, SQRT(2) - SQRT(2)*#i, "
+            "SQRT(2) - SQRT(2)*#i]",
+        ),
+        ("MULT((x^2 + 2*x + 2)^2, x, -1 + #i)", "2"),
+        ("MULT((x^3 - 3*x + 1)^2, x, 2*COS(2*pi/9))", "2"),
+        (
+            "POLY_ROOTS((x^2 + 2*x + 2)^3, x)",
+            "[-1 - #i, -1 - #i, -1 - #i, -1 + #i, -1 + #i, -1 + #i]",
+        ),
+    )
+
+
 async def test_a_pade_approximant_matches_coefficients_by_their_string_names():
     await run(
         "> InputMode := Word",

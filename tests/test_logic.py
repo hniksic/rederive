@@ -1181,6 +1181,30 @@ def test_an_equation_of_equal_expressions_in_different_forms_is_true(text, expec
     assert simp(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Each base is exactly zero, which floating point can't show: the power of it
+        # comes out as a tiny number, and a product of it with `#i` as one not real.
+        ("IF(((-1 + #i)^2 + 2*(-1 + #i) + 2)^2 /= 0, 1, 2, 3)", "2"),
+        ("IF(((-1 + #i)^2 + 2*(-1 + #i) + 2)^2 = 0, 1, 2, 3)", "1"),
+        ("IF(((SQRT(2) - SQRT(2)*#i)^2 + 4*#i)^2 /= 0, 1, 2, 3)", "2"),
+        ("IF(((SQRT(2) - SQRT(2)*#i)^2 + 4*#i)^2 = 0, 1, 2, 3)", "1"),
+        ("IF(((-1 + #i)^2 + 2*(-1 + #i) + 2)^4 /= 0, 1, 2, 3)", "2"),
+        ("IF(((-1 + #i)^2 + 2*(-1 + #i) + 2)^2 + 1 /= 0, 1, 2, 3)", "1"),
+        ("IF(#i*((-1 + #i)^2 + 2*(-1 + #i) + 2) /= 0, 1, 2, 3)", "2"),
+        ("IF(#i*((-1 + #i)^2 + 2*(-1 + #i) + 2) = 0, 1, 2, 3)", "1"),
+        ("IF((8*COS(2*pi/9)^3 - 6*COS(2*pi/9) + 1)^2 /= 0, 1, 2, 3)", "2"),
+        ("IF((8*COS(2*pi/9)^3 - 6*COS(2*pi/9) + 1)^2 = 0, 1, 2, 3)", "1"),
+        ("IF((8*COS(2*pi/9)^3 - 6*COS(2*pi/9) + 1)^2 > 0, 1, 2, 3)", "2"),
+        ("IF((8*COS(2*pi/9)^3 - 6*COS(2*pi/9) + 1)^2 >= 0, 1, 2, 3)", "1"),
+    ],
+    ids=str,
+)
+def test_a_number_that_is_exactly_zero_is_zero_however_it_is_written(text, expected):
+    assert simp(text) == expected
+
+
 def test_a_predicate_awaiting_its_argument_is_a_test_as_written():
     """`IF(PRIME(m), 2, 3)` stays as typed, reading back as itself; comparing the
     predicate with zero would ask a different question.

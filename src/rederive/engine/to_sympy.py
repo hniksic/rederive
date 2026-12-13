@@ -4771,6 +4771,27 @@ _sympy_positive_negative = sp.Expr._eval_is_extended_positive_negative
 sp.Expr._eval_is_extended_positive_negative = _signed_number
 
 
+# SymPy issue, still in 1.15.0rc3: `Mul._eval_real_imag` takes a factor that is not
+# imaginary and not known to be real, such as 2 + I, to make a product with I not real,
+# but zero is not imaginary either: `(I*((-1 + I)**2 + 2*I)).is_extended_real` is False,
+# so the product, which is zero, is taken to be nonzero, and `Ne` of it and 0 is `true`.
+def _product_real_imag(self: sp.Mul, real: bool) -> bool | None:
+    """Whether the product `self` is real (`real`) or imaginary, as sympy finds it, but
+    undecided where sympy finds it not so and a factor may be zero, which makes it zero
+    and so real. (Sympy asks whether a product is imaginary only where no factor may be
+    zero.)"""
+    verdict = _sympy_product_real_imag(self, real)
+    if verdict is False and not all(factor.is_zero is False for factor in self.args):
+        return None
+    return verdict
+
+
+# Sympy's assumption handlers are bound when a class is made, so the helper they call is
+# the one place to hook.
+_sympy_product_real_imag = sp.Mul._eval_real_imag
+sp.Mul._eval_real_imag = _product_real_imag
+
+
 # Sympy evaluates `floor` and `ceiling` also when `subs` or arithmetic rebuilds one, so
 # only their own `eval` sees every integer part of a number.
 _sympy_floor_eval = sp.floor.eval.__func__
@@ -9290,15 +9311,68 @@ def _is_ge(lhs: sp.Basic, rhs: sp.Basic, assumptions=None) -> bool | None:
     return _sympy_is_ge(lhs, rhs, assumptions)
 
 
+# SymPy issue, still in 1.15.0rc3: evalf of a power to an integer exponent takes its
+# base to be accurate ("Assumes full accuracy in input" in `evalf_pow`), so the power of
+# a number that is zero but that evalf can't tell from zero comes out as a tiny number
+# claiming full accuracy: `((-1 + I)**2 + 2*I)**2` evaluates to -9.8e-237. Sympy's
+# `is_eq` and `is_ge` take the difference of two numbers worked out so (`_n2`) as
+# telling whether they are equal and their order, so `Ne(((-1 + I)**2 + 2*I)**2, 0)` is
+# `true` and `Eq` of it `false`, and so for the square of `x^3 - 3*x + 1` at `x =
+# 2*cos(2*pi/9)`.
+def _n2(lhs: sp.Basic, rhs: sp.Basic) -> sp.Basic | None:
+    """Sympy's `_n2`, the difference of the numbers `lhs` and `rhs` evaluated to two
+    digits, from which `is_eq` and `is_ge` decide a relation between them, kept only
+    where the difference is known not to be zero: where an enclosure shows it real and
+    on the side of zero the evaluated one is on (see `enclosure.bounds`), or, where the
+    enclosure decides nothing, by sympy's assumptions. An enclosure that holds zero
+    alone shows the difference to be zero, and so it is. Elsewhere None, which leaves
+    the relation undecided, for simplifying it to work it out exactly.
+
+    Sympy's assumptions on the difference may compare numbers again, as those on a
+    product compare its denominators with 1; such a comparison is left to sympy's
+    `_n2`, so that it doesn't ask about a difference built of this one, and so on
+    without end."""
+    approximation = _sympy_n2(lhs, rhs)
+    if (
+        approximation is None
+        or not approximation
+        or (isinstance(lhs, sp.Number) and isinstance(rhs, sp.Number))
+        or _differencing.get()
+    ):
+        return approximation
+    token = _differencing.set(True)
+    try:
+        difference = lhs - rhs
+        found = enclosure.bounds(difference)
+        if found is not None and found[1] is None:
+            low, high = (mpmath.libmp.mpf_sign(bound) for bound in found[0])
+            if low == high == 0:
+                return sp.S.Zero
+            if low == high:
+                return approximation if low == (1 if approximation > 0 else -1) else None
+            return None
+        return approximation if difference.is_zero is False else None
+    except Exception:
+        return None
+    finally:
+        _differencing.reset(token)
+
+
+#: Whether `_n2` is asking sympy's assumptions whether a difference is zero.
+_differencing = contextvars.ContextVar("differencing", default=False)
+
+
 # Sympy decides every relation it builds evaluated through `is_eq` or `is_ge` of
 # `sympy.core.relational` (`is_le`, `is_gt` and `is_lt` call `is_ge`), also when
 # `subs`, `xreplace` or `Piecewise` rebuilds one, and its dispatch has no way to say
 # "undecided" for a pair of kinds it rules unequal. The one hook that reaches every
-# such relation is the module's own names.
+# such relation is the module's own names; both call `_n2` by its name there too.
 _sympy_is_eq = sympy_relational.is_eq
 _sympy_is_ge = sympy_relational.is_ge
+_sympy_n2 = sympy_relational._n2
 sympy_relational.is_eq = _is_eq
 sympy_relational.is_ge = _is_ge
+sympy_relational._n2 = _n2
 
 #: The operand value that decides each operator alone.
 DECIDING = {"AND": sp.false, "OR": sp.true}
