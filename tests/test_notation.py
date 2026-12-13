@@ -364,31 +364,86 @@ async def test_approx_answers_in_scientific_whatever_the_style(
     assert session.settings["Notation"] == style
 
 
-async def test_an_answer_shown_in_decimals_is_the_decimals(tmp_path) -> None:
-    """A decimal style shows a number to so many digits, and the digits shown are the
-    value, as in Derive 6: three times a third shown as `0.3333333333` is
-    `0.9999999999`, for an answer simplified as for one approximated.
+@pytest.mark.parametrize(
+    ("style", "command"), [("Decimal", "simplify"), ("Rational", "approx")]
+)
+async def test_an_answer_shown_in_decimals_keeps_its_value(
+    style: str, command: str, tmp_path
+) -> None:
+    """A line keeps the value its command computed, which later commands compute with,
+    and a file holds only what is shown (see `Entry.exact`).
 
-    So the worksheet computes the same after it is saved and read back, since the file
-    holds only what is shown.
+    In Derive 6.10, one third simplified under Decimal notation, or approximated under
+    Rational, shows as `0.3333333333`, and three times it is 1. Saved, the line is
+    written `0.3333333333`, and read back it computes as those decimals.
     """
     session = Session()
-    session.author("Notation := Decimal")
+    session.author(f"Notation := {style}")
     session.author("1/3")
-    simplified = await session.simplify("#2")
-    approximated = await session.approx("#2")
-    assert simplified.text == approximated.text == "0.3333333333"
-    for answer in (simplified, approximated):
-        assert (await session.simplify(f"3*#{answer.number}")).text == "0.9999999999"
+    answer = await getattr(session, command)("#2")
+    assert answer.text == "0.3333333333"
+    assert answer.exact is not None
+    assert (await session.simplify(f"3*#{answer.number}")).text == "1"
+    reference = session.author(f"#{answer.number} - 1/3")
+    assert (await session.simplify(f"#{reference.number}")).text == "0"
     path = tmp_path / "third.mth"
+    session.save(path)
+    assert "\n0.3333333333\n" in path.read_text().replace("\r", "")
+    again = Session()
+    again.load(path)
+    assert again.entries[2].exact is None
+    product = (await again.simplify("3*#3")).text
+    assert product == ("0.9999999999" if style == "Decimal" else "9999999999/10000000000")
+
+
+async def test_a_trailing_zero_of_the_value_is_drawn(tmp_path) -> None:
+    """An answer draws the digits of the value behind it, a trailing zero included,
+    while a numeral with no value behind it is the number it spells (see
+    `DisplayOptions.computed`).
+
+    Derive 6.10 approximates `2.75!` as `4.422988410`, and a line naming it reads
+    `4.422988410 - 4.42298841`, which is not 0. A typed `[2.50, 1.000000000,
+    4.422988410]` is drawn `[2.5, 1, 4.42298841]`, and so is the answer once its
+    worksheet is saved and read back.
+    """
+    session = Session()
+    session.author("2.75!")
+    answer = await session.approx("#1")
+    assert answer.text == "4.422988410"
+    assert answer.layout.lines == ("4.422988410",)
+    reference = session.author("#2 - 4.42298841")
+    assert reference.layout.lines == ("4.422988410 - 4.42298841",)
+    assert (await session.simplify("#3")).text != "0"
+    typed = session.author("[2.50, 1.000000000, 4.422988410]")
+    assert typed.layout.lines == ("[2.5, 1, 4.42298841]",)
+    assert typed.text == "[2.5, 1, 4.42298841]"
+    session.author("SQRT(10^-60 + 10^-100)")
+    tiny = await session.approx("#6")
+    assert tiny.layout.lines[-1].startswith("1.000000000·10")
+    # Decided numeral by numeral, as Derive 6.10 draws these.
+    mixed = session.author("[#2, 2.50, 1.000000000, 4.422988410]")
+    assert mixed.layout.lines == ("[4.422988410, 2.5, 1, 4.42298841]",)
+    assert session.author("#2 + 2.50").layout.lines == ("4.422988410 + 2.5",)
+    path = tmp_path / "factorial.mth"
     session.save(path)
     again = Session()
     again.load(path)
-    assert (await again.simplify("3*#3")).text == "0.9999999999"
-    # Under Rational notation it shows the ratio of the digits.
-    session.author("Notation := Rational")
-    third = await session.simplify(f"#{simplified.number}")
-    assert third.text == "3333333333/10000000000"
+    assert again.entries[1].layout.lines == ("4.42298841",)
+    assert again.entries[6].layout.lines[-1].startswith("1·10")
+
+
+async def test_calculus_on_an_answer_holds_the_decimals_shown() -> None:
+    """Only a reference carries the value behind an answer. Calculus Differentiate on
+    `4.422988410·x` makes a line that Derive 6.10 draws `d/dx (4.42298841·x)`, whose
+    derivative is 442298841/100000000."""
+    session = Session()
+    session.author("APPROX(2.75!*x)")
+    answer = await session.simplify("#1")
+    assert answer.layout.lines == ("4.422988410·x",)
+    derivative = await session.calculus("DIF", "Dif", "#2", ["x"])
+    assert derivative.exact is None
+    assert "(4.42298841·x)" in derivative.layout.lines[1]
+    assert (await session.simplify("#3")).text == "442298841/100000000"
 
 
 async def test_an_answer_keeps_the_style_it_was_worked_out_in() -> None:

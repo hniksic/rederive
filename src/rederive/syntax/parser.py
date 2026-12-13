@@ -111,14 +111,19 @@ class Parser:
     """Parser for a single expression.
 
     `entries` gives the tree a label `#3` stands for, which replaces it (see
-    `parse_expression`); `referred` says whether one did.
+    `parse_expression`); `referred` says whether one did. `typed` reads a numeral as
+    the number it spells (see `parse_expression`).
     """
 
     def __init__(
-        self, lexer: Lexer, entries: Callable[[int], Node | None] | None = None
+        self,
+        lexer: Lexer,
+        entries: Callable[[int], Node | None] | None = None,
+        typed: bool = False,
     ) -> None:
         self.lexer = lexer
         self.entries = entries
+        self.typed = typed
         self.referred = False
         self.pos = lexer.start
         self.bars = 0
@@ -616,7 +621,7 @@ class Parser:
         undone. If it doesn't read, the function power reports the error."""
         state = self.lexer.state
         tables = state.tables()
-        scout = Parser(self.lexer, self.entries)
+        scout = Parser(self.lexer, self.entries, self.typed)
         scout.pos, scout.bars, scout.formals = caret.end, self.bars, self.formals
         try:
             scout.factor()
@@ -752,6 +757,8 @@ class Parser:
         if token.kind is TokenKind.NUMBER:
             self.advance()
             surface = token.surface if token.surface != token.value else None
+            if self.typed and surface is not None and _redundant(surface, token.value):
+                surface = None
             node = Node(Kind.NUMBER, token.start, token.end, (), token.value, surface)
             return _Parsed.of(node)
         if token.kind is TokenKind.NAME:
@@ -1361,3 +1368,9 @@ def _setting_value(right: _Parsed | None, text: str) -> str:
     if right.node.value is not None:
         return str(right.node.value)
     return text[right.node.start : right.node.end]
+
+
+def _redundant(surface: str, value: str) -> bool:
+    """Whether the numeral spelled `surface` is its value `value` with zeros after the
+    point, or a bare point, that add nothing to it: `2.50`, `1.000` or `1.`."""
+    return "." in surface and surface.rstrip("0").rstrip(".") == value

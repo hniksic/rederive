@@ -395,15 +395,6 @@ class Entry:
     `annotation` is the entry's origin, as shown in the status line: `User` for an
     authored line, `Simp(#3)` for a Simplify of entry 3, and `Simp(#3')` when only the
     highlighted part of entry 3 was simplified.
-
-    An entry is what it shows: `node` is what is drawn, saved and computed with. A
-    result shown in a decimal style, as one third shown as `0.3333333333` in Decimal
-    notation or approximated, has the decimal as its value, so `3·#n` simplifies to
-    `0.9999999999`. Derive 6 does the same, for a result simplified in Decimal notation
-    as for one approximated. A hidden exact value behind the display would also not
-    survive saving, since a worksheet file holds only what is shown: the same `3·#n`
-    would give 1 before a save and `0.9999999999` after the file is read back. And
-    the user could not see or edit the value the next command computes with.
     """
 
     number: int
@@ -411,6 +402,68 @@ class Entry:
     node: Node
     layout: Layout
     annotation: str = AUTHORED
+    exact: Node | None = None
+    """The exact value behind the line, when its numbers show less than all of it; None
+    when the line is all there is.
+
+    An answer shows its decimals only to `NotationDigits` digits: one third simplified
+    under Decimal notation, or approximated, shows as `0.3333333333`, and `2.75!`
+    approximated as `4.422988410`. The line keeps the value the command computed, and
+    later commands compute with it, as in Derive 6. Derive 6.10 shows this whatever the
+    notation and whichever command made the answer:
+
+    * `3·#n`, for #n one third shown as `0.3333333333`, simplifies to 1, not to
+      `0.9999999999`, both for one third approximated under Rational notation and for
+      one third simplified under Decimal notation.
+    * `#n - 4.42298841`, for #n `2.75!` approximated and shown as `4.422988410`, is not
+      0, under Rational notation and under Decimal. Derive answers 1147/3313300000000,
+      the distance from 4.42298841 to the rational 1172375/265064 its approximation
+      is; Rederive's rational differs (see `engine.approximation`), and so does its
+      residue.
+    * A line naming #n shows #n's decimals and computes with its value: the line above
+      reads `4.422988410 - 4.42298841`, and `3·#n` reads `3·0.3333333333`. So does
+      Rederive (see `_entering`).
+
+    The value is also what the line draws: its numerals show the value's own digits,
+    and a trailing zero among them is drawn, as Derive draws `4.422988410`, its tenth
+    digit being 0 (see `DisplayOptions.computed`). Where no value stands behind a
+    numeral, the numeral is the number it spells and its trailing zeros are redundant:
+    Derive 6.10 draws a typed `[2.50, 1.000000000, 4.422988410]` as `[2.5, 1,
+    4.42298841]`, and holds it so, as its worksheet file shows. This is decided numeral
+    by numeral: with #2 the approximation above, Derive draws a typed `[#2, 2.50,
+    1.000000000, 4.422988410]` as `[4.422988410, 2.5, 1, 4.42298841]`, and `#2 + 2.50`
+    as `4.422988410 + 2.5`. So a typed line is read with its numerals as the numbers
+    they spell, while the tree a label stands for keeps the engine's spellings (see
+    `_parse`).
+
+    Only a reference carries the value. Calculus Differentiate on an answer shown as
+    `4.422988410·x` makes a line Derive 6.10 draws `d/dx (4.42298841·x)`, whose
+    derivative is 442298841/100000000: the line holds the decimals shown, with no value
+    behind them, and Rederive's Calculus and Build lines do the same. F3 copies an
+    answer's text, `4.422988410·x`, to the author line, where it is typed text.
+
+    A worksheet file holds only what is shown, so the value does not survive a save.
+    Derive 6.10 writes each line as text in both its formats, `4.422988410` and
+    `3*(0.3333333333)` in a `.mth` file and the same strings in a `.dfw` file, which
+    have no room for a rational. Read back, a line is the decimals it showed: Derive
+    draws the loaded answer as `4.42298841`, even from a `.dfw` file, which keeps its
+    `Approx(User)` annotation, and a line computed from it computes with the decimals.
+    Rederive saves and reads back the same way, so `3·#n` gives 1 before a save and
+    `0.9999999999` after. Writing the value instead would change the file Derive reads:
+    1172375/265064 shows as that ratio under Rational notation. Computing with what is
+    shown instead would lose what the command computed at every step that names an
+    answer, and differ from Derive while the worksheet is open, which is where the
+    work is done.
+
+    None for a line typed or read from a file that names no entry with a value behind
+    it, and for an answer whose text is its value, as one simplified under Rational
+    notation.
+    """
+
+    @property
+    def value(self) -> Node:
+        """The tree a later command computes with."""
+        return self.node if self.exact is None else self.exact
 
     @property
     def height(self) -> int:
@@ -699,40 +752,65 @@ class Session:
         A line with a trailing `=` is entered as its `showvalue` parse, uncomputed. To
         compute the value, use the `show_value` command.
         """
-        result = self._authored(text)
-        return self._append(result.source.text, result.node, AUTHORED)
+        result, exact = self._authored(text)
+        return self._append(result.source.text, result.node, AUTHORED, exact)
 
-    def _authored(self, text: str, state: ParseState | None = None) -> ParseResult:
+    def _authored(
+        self, text: str, state: ParseState | None = None
+    ) -> tuple[ParseResult, Node | None]:
         """Parse `text` as an author line, and apply what the line declares.
 
         This is all of authoring except the append, shared so that a line with a trailing
         `=` declares and defines exactly what it would without it, and an edited line
-        what it would as a new one.
+        what it would as a new one. It also returns the line's exact value (see
+        `_entering`).
 
         `state` reads the line in place of the session's own, as an edited line is read
         (see `Editing`); what the line declares goes to the session's.
         """
-        result = self._redrawn(self._parse(text, state), state)
+        result, exact = self._entering(text, state)
+        result = self._redrawn(result, state)
         performed = _on_input(result.node, result.declarations)
         self._refuse_invalid_settings(result.node)
         for declaration in performed:
             self.declare(declaration)
-        self._define(result.node, result.declarations)
+        self._define(result.node if exact is None else exact, result.declarations)
         report = self._perform_loads(result.node)
         if report:
             self.notice = str(report)
-        return result
+        return result, exact
 
-    def _parse(self, text: str, state: ParseState | None = None) -> ParseResult:
-        """`text` parsed, each `#3` in it replaced by expression 3 as it shows (see
-        `Entry`): in Decimal notation, `3*#3` where #3 shows `0.3333333333` is
-        `3*0.3333333333`. `state` reads it in place of the session's own."""
+    def _parse(
+        self, text: str, shown: bool = False, state: ParseState | None = None
+    ) -> ParseResult:
+        """`text` parsed, each `#3` in it replaced by expression 3: its exact value, or
+        with `shown`, what it shows (see `Entry.exact`). `state` reads it in place of
+        the session's own.
+
+        `text` is typed, or read from a file, so its own numerals are the numbers they
+        spell, `2.50` read as `2.5`, while expression 3 keeps its spellings.
+        """
 
         def entries(number: int) -> Node | None:
             entry = self.numbered(number)
-            return None if entry is None else entry.node
+            return None if entry is None else entry.node if shown else entry.value
 
-        return parse_expression(text, self.state if state is None else state, entries)
+        state = self.state if state is None else state
+        return parse_expression(text, state, entries, typed=True)
+
+    def _entering(
+        self, text: str, state: ParseState | None = None
+    ) -> tuple[ParseResult, Node | None]:
+        """`text` parsed as a line to enter, and its exact value, or None if that is the
+        same.
+
+        As in Derive, the line shows what the entries it names show, and computes with
+        their exact values: in Decimal notation, `3*#3` where #3 shows `0.333333` shows
+        `3*0.333333`, and simplifies to 1.
+        """
+        exact = self._parse(text, state=state).node
+        shown = self._parse(text, shown=True, state=state)
+        return shown, None if _same_tree(shown.node, exact) else exact
 
     def _refuse_invalid_settings(self, node: Node) -> None:
         """Refuse a typed line that assigns a setting a value it doesn't take.
@@ -781,7 +859,7 @@ class Session:
         if editing is not None and not editing.whole:
             return False
         state = self.state if editing is None else editing.state
-        return self._parse(text, state).node.kind is Kind.SHOWVALUE
+        return self._parse(text, state=state).node.kind is Kind.SHOWVALUE
 
     def unfinished(self, text: str, editing: Editing | None = None) -> bool:
         """Whether `text` is the start of an expression, still to be continued.
@@ -798,7 +876,7 @@ class Session:
         if text.rstrip().endswith(":="):
             return True
         try:
-            self._parse(text, None if editing is None else editing.state)
+            self._parse(text, state=None if editing is None else editing.state)
         except DeriveSyntaxError as error:
             return error.offset >= len(text)
         return False
@@ -818,22 +896,27 @@ class Session:
 
         Raises `DeriveSyntaxError` and appends nothing if the line doesn't parse.
         """
-        line, node = await self._valued(text)
-        return self._append(line, node, AUTHORED)
+        line, node, exact = await self._valued(text)
+        return self._append(line, node, AUTHORED, exact)
 
     async def _valued(
         self, text: str, state: ParseState | None = None
-    ) -> tuple[str, Node]:
+    ) -> tuple[str, Node, Node | None]:
         """The line `show_value` enters for `text`, read under `state` (by default the
-        session's): its text and its tree."""
-        result = self._authored(text, state)
+        session's): its text, its tree and its exact value."""
+        result, exact = self._authored(text, state)
         if result.node.kind is not Kind.SHOWVALUE:
-            return result.source.text, result.node
+            return result.source.text, result.node, exact
         shown = result.node.children[0]
+        computed = shown if exact is None else exact.children[0]
         answer = await self._ran(
-            lambda context: self.runner.simplify(shown, context, self.state)
+            lambda context: self.runner.simplify(computed, context, self.state)
         )
-        return self._equated(shown, answer.node)
+        line, node = self._equated(shown, answer.node)
+        if exact is not None or answer.value is not None:
+            value = answer.node if answer.value is None else answer.value
+            exact = self._equated(computed, value)[1]
+        return line, node, exact
 
     def _equated(self, shown: Node, value: Node) -> tuple[str, Node]:
         """`shown = value` as one expression, its text and its tree, the tree's spans
@@ -919,9 +1002,20 @@ class Session:
             or self.domains
         )
 
-    def _append(self, text: str, node: Node, annotation: str = AUTHORED) -> Entry:
+    def _append(
+        self,
+        text: str,
+        node: Node,
+        annotation: str = AUTHORED,
+        exact: Node | None = None,
+    ) -> Entry:
         entry = Entry(
-            self._next_number, text, node, render(node, self.options), annotation
+            self._next_number,
+            text,
+            node,
+            render(node, self._drawing(exact)),
+            annotation,
+            exact,
         )
         self._next_number += 1
         self._minted(text)
@@ -1086,6 +1180,11 @@ class Session:
             notation_digits=int(self.settings["NotationDigits"]),
         )
 
+    def _drawing(self, exact: Node | None) -> DisplayOptions:
+        """The display options for an entry with the exact value `exact` behind it, or
+        None: `computed` exactly when there is one (see `Entry.exact`)."""
+        return replace(self.options, computed=exact is not None)
+
     def _settings_changed(self, changed: frozenset[str]) -> None:
         """Mirror the three settings that affect lexing into the parse state.
 
@@ -1209,7 +1308,7 @@ class Session:
         self.removed = []
         source = AUTHORED if entry is None else f"#{entry.number}"
         results = await self.runner.solve(
-            target if entry is None else entry.node,
+            target if entry is None else entry.value,
             self.context,
             variables,
             interval,
@@ -1217,7 +1316,7 @@ class Session:
         for result in results:
             self._perform(result)
         return [
-            self._append(result.text, result.node, f"Solve({source})")
+            self._append(result.text, result.node, f"Solve({source})", result.value)
             for result in results
         ]
 
@@ -1477,7 +1576,7 @@ class Session:
         Raises `DeriveSyntaxError` and appends nothing if `request` doesn't parse.
         """
         entry = self._labelled(request)
-        node = self._parse(request).node if entry is None else entry.node
+        node = self._parse(request).node if entry is None else entry.value
         # Deriving an expression empties the unremove buffer, as in the original.
         self.removed = []
         if entry is None:
@@ -1540,7 +1639,7 @@ class Session:
 
     async def _answered(self, node: Node, run: Command, annotation: str) -> Entry:
         result = await self._answer(node, run)
-        return self._append(result.text, result.node, annotation)
+        return self._append(result.text, result.node, annotation, result.value)
 
     async def _answer(self, node: Node, run: Command) -> engine.Result:
         """Run `run` on `node`, and make a definition it simplifies with its answer."""
@@ -1685,15 +1784,15 @@ class Session:
         fenced = entry.text[: part.start] + f"({fragment})" + entry.text[part.end :]
         bare = entry.text[: part.start] + fragment + entry.text[part.end :]
         try:
-            node = self._parse(fenced, state).node
+            node = self._parse(fenced, shown=True, state=state).node
         except DeriveSyntaxError as error:
             try:
-                self._parse(bare, state)
+                self._parse(bare, shown=True, state=state)
             except DeriveSyntaxError:
                 raise error from None
             return bare
         try:
-            plain = self._parse(bare, state).node
+            plain = self._parse(bare, shown=True, state=state).node
         except DeriveSyntaxError:
             return fenced
         return bare if same_expression(plain, node) else fenced
@@ -1754,8 +1853,9 @@ class Session:
         """Replace what `editing` edits by `text`, and select the entry.
 
         Returns the edited entry, or None when `text` reads as what it replaces, which
-        leaves the entry as it was, its annotation included. The unremove buffer is
-        kept, as authoring keeps it.
+        leaves the entry as it was, its annotation and its exact value (see
+        `Entry.exact`) included: an entry shown in decimals would otherwise become the
+        decimals shown. The unremove buffer is kept, as authoring keeps it.
 
         Raises `DeriveSyntaxError` and changes nothing if `text` doesn't read, with the
         offset in `text`.
@@ -1763,8 +1863,8 @@ class Session:
         line = self._edited_line(editing, text)
         if line is None:
             return None
-        result = self._authored(line, editing.state)
-        return self._replace(editing.entry, result.source.text, result.node)
+        result, exact = self._authored(line, editing.state)
+        return self._replace(editing.entry, result.source.text, result.node, exact)
 
     async def edit_shown(self, editing: Editing, text: str) -> Entry:
         """Replace the expression `editing` edits by `text`, whose trailing `=` asks
@@ -1788,16 +1888,19 @@ class Session:
         entry = editing.entry if edited is None else edited
         self.removed = []
         if editing.whole:
-            result = await self._answer(entry.node, self.runner.simplify)
-            return self._replace(entry, result.text, result.node)
-        part = _at(entry.node, editing.path)
+            result = await self._answer(entry.value, self.runner.simplify)
+            return self._replace(entry, result.text, result.node, result.value)
+        # An edited part is computed with the exact values of the entries it names. An
+        # unchanged one is computed as shown, as `Simplify` computes a part.
+        tree = entry.node if edited is None else entry.value
+        part = _at(tree, editing.path)
         result = await self._ran(
             lambda context: self.runner.simplify(part, context, self.state)
         )
         state = self._reading(entry, result.node) or editing.state
-        line = self._splice(entry, part, result.text, state)
-        authored = self._authored(line, state)
-        return self._replace(entry, authored.source.text, authored.node)
+        line = self._splice(entry, _at(entry.node, editing.path), result.text, state)
+        authored, exact = self._authored(line, state)
+        return self._replace(entry, authored.source.text, authored.node, exact)
 
     def _edited_line(self, editing: Editing, text: str) -> str | None:
         """The entry's line with `text` in place of what `editing` edits, or None if it
@@ -1806,12 +1909,12 @@ class Session:
         Raises `DeriveSyntaxError` if the line doesn't read, with the offset in `text`.
         """
         if editing.whole:
-            node = self._parse(text, editing.state).node
+            node = self._parse(text, shown=True, state=editing.state).node
             return None if _same_tree(node, editing.entry.node) else text
         part = editing.part
         try:
             line = self._splice(editing.entry, part, text, editing.state)
-            node = self._parse(line, editing.state).node
+            node = self._parse(line, shown=True, state=editing.state).node
         except DeriveSyntaxError as error:
             # The parenthesized splice is the one that failed, `text` starting a
             # character past the part's start. An error outside `text`, in a line that
@@ -1820,7 +1923,7 @@ class Session:
             raise DeriveSyntaxError(at, error.expected, message=error.message) from error
         return None if _same_tree(node, editing.entry.node) else line
 
-    def _replace(self, entry: Entry, text: str, node: Node) -> Entry:
+    def _replace(self, entry: Entry, text: str, node: Node, exact: Node | None) -> Entry:
         """Put the user's `text` in place of `entry`, under its label, and select it.
 
         Raises `KeyError` when `entry` is no longer in the history.
@@ -1832,8 +1935,9 @@ class Session:
             entry,
             text=text,
             node=node,
-            layout=render(node, self.options),
+            layout=render(node, self._drawing(exact)),
             annotation=AUTHORED,
+            exact=exact,
         )
         self._minted(text)
         self.entries[index] = edited
@@ -2548,10 +2652,10 @@ class Session:
                     entry.number,
                     self._noted(entry) if annotations else None,
                     entry.node,
+                    self._drawing(entry.exact),
                 )
                 for entry in entries
             ),
-            self.options,
         )
         platform.current().storage().write(path, text)
         self.file = path
@@ -2788,11 +2892,11 @@ class Session:
         skipped = 0
         for block, annotation in data.blocks(worksheet.text_of(path)):
             try:
-                result = self._authored(data.matrix(block))
+                result, exact = self._authored(data.matrix(block))
             except (ValueError, DeriveSyntaxError):
                 skipped += 1
                 continue
-            self._append(result.source.text, result.node, annotation or AUTHORED)
+            self._append(result.source.text, result.node, annotation or AUTHORED, exact)
         self.file = path
         return skipped
 
@@ -3214,13 +3318,14 @@ class Session:
         this program wrote come back unchanged. With `loads`, a `LOAD` line loads its
         file as it does when typed, so that the lines after it know what it defines.
         """
+        result, exact = self._entering(text)
         if rename is not None:
             annotation = _rewrite_annotation(annotation, rename)
-        result = self._redrawn(self._parse(text))
+        result = self._redrawn(result)
         ignored = self._declared(_on_input(result.node, result.declarations))
-        self._define(result.node, result.declarations)
+        self._define(result.node if exact is None else exact, result.declarations)
         loaded = self._perform_loads(result.node) if loads else LoadReport()
-        self._append(result.source.text, result.node, annotation)
+        self._append(result.source.text, result.node, annotation, exact)
         return _Entered(result.declarations, ignored, loaded)
 
     # -- clearing ----------------------------------------------------------

@@ -218,6 +218,24 @@ def numeral(value: str, base: int, digits: int) -> str:
     return "/".join(_whole(part, base) for part in value.split("/"))
 
 
+def drawn_value(value: str, surface: str | None, computed: bool) -> str:
+    """The decimal text a numeral whose value is `value`, written `surface`, is drawn
+    from: under `computed` (see `DisplayOptions.computed`), its surface where that is
+    the value followed by zeros after the point, `4.422988410` for `4.42298841` or
+    `1.000000000` for `1`; otherwise the value. A surface differing in anything else,
+    such as one typed with leading zeros or in another input base, is not the value's
+    digits.
+    """
+    if not computed or surface is None or not surface.startswith(value):
+        return value
+    rest = surface[len(value) :]
+    if "." not in value:
+        if not rest.startswith("."):
+            return value
+        rest = rest[1:]
+    return surface if rest and not rest.strip("0") else value
+
+
 def _fraction(value: str, digits: int) -> str:
     """A numeral with a radix point, cut to `digits` significant digits.
 

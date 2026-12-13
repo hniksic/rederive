@@ -235,7 +235,9 @@ class Engine:
             case Kind.NUMBER:
                 options = self.options
                 shown = glyphs.numeral(
-                    str(node.value), options.output_base, options.notation_digits
+                    glyphs.drawn_value(str(node.value), node.surface, options.computed),
+                    options.output_base,
+                    options.notation_digits,
                 )
                 return text(shown, node)
             case Kind.NAME:

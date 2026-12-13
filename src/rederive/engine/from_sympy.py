@@ -103,8 +103,8 @@ def _from_sympy(
     exact = None
     if context.notation is not Notation.RATIONAL:
         # A decimal style writes a number only to the digits shown, so reading it back
-        # gives a different number. The worksheet takes the shown form, but a definition
-        # a program makes and a plot are not shown, and keep the exact one.
+        # gives a different number. As in Derive, the worksheet saves the shown form
+        # and computes with the exact one, so both are kept (see `Entry.exact`).
         exactly = replace(context, notation=Notation.RATIONAL)
         exact_text, exact = tree_of(expression, exactly, authored)
         if exact_text == text:

@@ -831,6 +831,26 @@ def test_notation_digits(text: str, expected: str) -> None:
     assert rendered(text, DisplayOptions(notation_digits=6)) == [expected]
 
 
+@pytest.mark.parametrize(
+    ("value", "surface", "computed", "expected"),
+    [
+        # The zeros the engine wrote are digits of the value behind the line.
+        ("4.42298841", "4.422988410", True, "4.422988410"),
+        ("1", "1.000000000", True, "1.000000000"),
+        # Typed, or read from a file, a numeral is the number it spells.
+        ("4.42298841", "4.422988410", False, "4.42298841"),
+        # Spellings that are not the value followed by zeros after the point.
+        ("10", "100", True, "10"),
+        ("1", "1.", True, "1"),
+        ("7", "007", True, "7"),
+        ("15.5", "0F.8", True, "15.5"),
+        ("2.5", None, True, "2.5"),
+    ],
+)
+def test_drawn_value(value: str, surface: str | None, computed: bool, expected: str):
+    assert glyphs.drawn_value(value, surface, computed) == expected
+
+
 def test_a_ratio_is_shown_in_full() -> None:
     # A ratio of integers is exact, so nothing is truncated.
     assert glyphs.numeral("1/3", 10, 6) == "1/3"

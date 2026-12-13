@@ -38,11 +38,9 @@ _MARKUP = re.compile(r"([\\`*_\[\]<>#|~$&])")
 _LEADING = re.compile(r"^(\d*)([-+=.)])(?=\s|$)")
 
 
-def write(
-    entries: Iterable[tuple[int, str | None, Node] | Prose], options: DisplayOptions
-) -> str:
-    """The document for `entries`, each a number, an annotation or None, and a tree, or
-    prose."""
+def write(entries: Iterable[tuple[int, str | None, Node, DisplayOptions] | Prose]) -> str:
+    """The document for `entries`, each a number, an annotation or None, a tree and the
+    options it is drawn with, or prose."""
     paragraphs: list[str] = []
     for entry in entries:
         if isinstance(entry, Prose):
@@ -50,7 +48,7 @@ def write(
                 _paragraph(each) for each in entry.paragraphs if each.text.strip()
             )
             continue
-        number, annotation, node = entry
+        number, annotation, node, options = entry
         paragraphs.append(rf"**\#{number}:**")
         if annotation is not None:
             paragraphs.append(escaped(annotation))

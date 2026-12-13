@@ -84,7 +84,10 @@ class ParseResult:
 
 
 def parse_expression(
-    text: str, state: ParseState, entries: Callable[[int], Node | None] | None = None
+    text: str,
+    state: ParseState,
+    entries: Callable[[int], Node | None] | None = None,
+    typed: bool = False,
 ) -> ParseResult:
     """Parse exactly one expression, raising DeriveSyntaxError on failure.
 
@@ -94,9 +97,16 @@ def parse_expression(
     `entries` gives the tree a label `#3` stands for, which replaces it; without it, or
     where it gives None, a label is a syntax error. A line with a label comes back
     written out from its tree, so that the tree's spans index the text.
+
+    With `typed`, `text` is a line the user typed or a file holds, and a numeral in it
+    is the number it spells, without zeros after the point that add nothing: `2.50` is
+    held as `2.5`, as Derive 6 holds a typed line. The tree a label stands for keeps its
+    spellings, whose zeros may be digits of the value behind it (see
+    `model.session.Entry.exact`). Without `typed`, every spelling is kept, so that the
+    text of an answer reads back as the answer's tree.
     """
     source = Source.from_line(text)
-    parser = Parser(Lexer(source, state, 0, len(source.text)), entries)
+    parser = Parser(Lexer(source, state, 0, len(source.text)), entries, typed)
     result = _parsed(parser, source, state)
     if not parser.referred:
         return result
