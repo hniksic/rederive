@@ -1288,11 +1288,6 @@ class AuthorText(_Constants, KillRing, TextArea):
         return self.text[: self._marked()[0]]
 
     @property
-    def columns(self) -> int:
-        """How many columns the text has before it scrolls sideways."""
-        return self.scrollable_content_region.width
-
-    @property
     def cursor_position(self) -> int:
         """The cursor as an offset into the text, as the other lines give it."""
         return self._caret()

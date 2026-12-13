@@ -30,7 +30,7 @@ from rederive.display.boxes import (
 )
 from rederive.display.options import DisplayOptions
 from rederive.model.expr import VARIADIC, Kind, Node, is_chain
-from rederive.syntax.names import EXIT
+from rederive.syntax.programs import block_name, defines_program, exits
 
 #: The symbols of the logical operators, by node kind.
 _LOGICAL = {
@@ -58,7 +58,7 @@ def render(node: Node, options: DisplayOptions = _DEFAULTS) -> Layout:
     A function defined by a program is drawn as an indented block (see
     `Engine.program`).
     """
-    if _defines_program(node):
+    if defines_program(node):
         return paint(Engine(options, linear=True).program(node))
     return paint(Engine(options).box(node, 0, options.height))
 
@@ -209,9 +209,7 @@ class Engine:
     def _if_block(self, node: Node, arguments: tuple[Node, ...]) -> Box:
         test_node, *clauses = arguments
         test = self.box(test_node, 0, None)
-        if len(clauses) == 1 and clauses[0].kind is Kind.NAME and (
-            clauses[0].value == EXIT
-        ):
+        if exits(node):
             leave = self.box(clauses[0], 0, None)
             return row([text("If "), test, text(" "), leave], node, (test, leave))
         lines = [self.statement(clause) for clause in clauses]
@@ -713,28 +711,15 @@ class Engine:
         )
 
 
-#: The program constructs drawn as blocks, by name, with the keyword that heads them.
-_BLOCKS = {"PROG": "Prog", "LOOP": "Loop", "IF": "If"}
+#: The keyword that heads each block, by the name of its construct.
+_KEYWORDS = {"PROG": "Prog", "LOOP": "Loop", "IF": "If"}
 
 
 def _block_keyword(node: Node) -> str | None:
-    """The keyword heading `node` drawn as a block, or None if it can't be one: a
-    `PROG` or `LOOP` with statements, or an `IF` with one to three clauses."""
-    if node.kind is not Kind.CALL or len(node.children) < 2:
-        return None
-    keyword = _BLOCKS.get(str(node.children[0].value))
-    if keyword == "If" and not 3 <= len(node.children) <= 5:
-        return None
-    return keyword
-
-
-def _defines_program(node: Node) -> bool:
-    """Whether `node` defines a function whose body is a program."""
-    return (
-        node.kind is Kind.FUNDEF
-        and len(node.children) == 2
-        and _block_keyword(node.children[1]) is not None
-    )
+    """The keyword heading `node` drawn as a block, or None if it can't be one (see
+    `programs.block_name`)."""
+    name = block_name(node)
+    return None if name is None else _KEYWORDS[name]
 
 
 def _stacked(

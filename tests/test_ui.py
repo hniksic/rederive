@@ -2694,7 +2694,8 @@ PROGRAM_ROWS = (
     "  PROG(\n"
     "    a := 1,\n"
     "    LOOP(\n"
-    "      IF(n = 1, RETURN(a)),\n"
+    "      IF(n = 1,\n"
+    "        RETURN(a)),\n"
     "      a := a*n,\n"
     "      n :- n - 1))"
 )
@@ -2712,9 +2713,9 @@ async def test_f3_lays_a_program_out_on_the_author_line(app):
 
 async def test_f3_continues_the_row_the_cursor_is_on(app):
     async with app.run_test() as pilot:
-        authored(app, "PROG(x, y)")
+        authored(app, "f(n) := PROG(x, y)")
         await pilot.press("a", *"IF(c,", "enter", "f4")
-        assert prompt(app)[1] == "IF(c,\n  (PROG(\n    x,\n    y))"
+        assert prompt(app)[1] == "IF(c,\n  (f(n) :=\n    PROG(\n      x,\n      y))"
 
 
 async def test_f3_onto_a_line_of_one_row_stays_on_it(app):

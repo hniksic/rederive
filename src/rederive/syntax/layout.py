@@ -10,16 +10,17 @@ to type:
       PROG(
         w := [],
         LOOP(
-          IF(v = [], RETURN(w)),
+          IF(v = [],
+            RETURN(w)),
           w := ADJOIN(FIRST(v), w),
           v := REST(v)))
 
-An expression that fits the width stays on its row, unless it holds a `PROG` or `LOOP`
-of several statements, whose statements read as a sequence. Otherwise a call, vector or
-set puts each item on a row of its own, a level deeper than the row its head is on, and
-the closing bracket follows the last item. A definition or assignment whose right side
-is laid out starts it on a row of its own, a level deeper. Nothing else is broken, so
-anything else too long stays on its row.
+Where the worksheet draws a block (see `programs`), the text has one row for each of
+the block's lines: a `PROG` or `LOOP` puts each statement on a row of its own, a level
+deeper than the row its head is on, and an `IF` its clauses, its test staying on the row
+of its head. The closing bracket follows the last of them. A definition of a program
+starts its body on a row of its own, a level deeper. Everything else stays on its row,
+however long, as the worksheet draws it, so the text is the same wherever it goes.
 
 The text changes only in blanks, so it parses back to the same expression; a line break
 is a blank to the parser. `continued` gives the indentation the Author line starts a
@@ -29,7 +30,7 @@ typed row with, by the same rule, so typing continues text the way it is laid ou
 from __future__ import annotations
 
 from rederive.model.expr import Kind, Node
-from rederive.syntax.names import PROGRAM_FUNCTIONS
+from rederive.syntax.programs import blocks, exits, lines
 
 __all__ = ["INDENT", "continued", "laid_out"]
 
@@ -42,9 +43,6 @@ _CLOSERS = ")]}"
 
 #: The assignment operators a row may end with, its right side following on the next.
 _ASSIGNMENTS = (":=", ":-")
-
-#: Programs whose statements are always laid out one per row, when there are several.
-_SEQUENCES = frozenset(("PROG", "LOOP")) & PROGRAM_FUNCTIONS
 
 
 def continued(text: str) -> str:
@@ -77,34 +75,38 @@ def _indentation(text: str, at: int) -> str:
     return row[: len(row) - len(row.lstrip(" "))]
 
 
-def laid_out(text: str, node: Node, width: int, before: str = "") -> str:
-    """`node`'s span of `text`, laid out to fit `width` columns.
+def laid_out(text: str, node: Node, before: str = "", root: Node | None = None) -> str:
+    """`node`'s span of `text`, laid out on rows.
 
-    `node` must be a tree of `text`, its spans indexing it, as the writer returns.
+    `node` must be a tree of `text`, its spans indexing it, as the writer returns, or a
+    part of `root` if that is given, which is. A part is laid out in the shape it has
+    where `root` draws it, so a statement of a program keeps its block.
+
     `before` is what precedes the result on the row it starts on, and on the rows above
-    it: the result's first row starts after it, and rows are indented from the row it
-    ends with.
+    it: rows are indented from the row it ends with.
     """
-    layout = _Layout(text, width, before)
+    shown = node if root is None else root
+    drawn = [block for block in blocks(shown) if not exits(block)]
+    layout = _Layout(text, before, drawn)
     layout.node(node)
     return layout.out[len(before) :]
 
 
 class _Layout:
-    def __init__(self, text: str, width: int, before: str) -> None:
+    def __init__(self, text: str, before: str, blocks: list[Node]) -> None:
         self.text = text
-        self.width = width
         self.out = before
+        #: The nodes laid out as blocks, by identity, since equal nodes may differ in
+        #: where they stand.
+        self.blocks = {id(block) for block in blocks}
 
     def node(self, node: Node) -> None:
         """Append `node`'s text, laid out, to `out`."""
         flat = self.text[node.start : node.end]
-        if not self._broken(node):
+        if id(node) in self.blocks:
+            self._block(node, flat)
+        elif not self._holds_block(node):
             self.out += flat
-            return
-        items = self._items(node)
-        if items is not None:
-            self._list(node, items)
         elif (
             node.kind in (Kind.FUNDEF, Kind.ASSIGN)
             and len(node.children) > 1
@@ -114,20 +116,21 @@ class _Layout:
         else:
             self._within(node, flat)
 
-    def _broken(self, node: Node) -> bool:
-        """Whether `node` is laid out over rows where it is to be appended."""
-        return not self._fits(self.text[node.start : node.end]) or self._holds_sequence(
-            node
-        )
-
-    def _list(self, node: Node, items: tuple[Node, ...]) -> None:
-        """Append a list with each item on a row a level deeper than the head's."""
+    def _block(self, node: Node, flat: str) -> None:
+        """Append a block with each of its lines on a row a level deeper than its
+        head's, and what comes before them, an `IF`'s test, on the head's row."""
+        items = self._items(node)
+        if items is None:
+            self._within(node, flat)
+            return
+        kept = len(items) - len(lines(node))
         deeper = _indentation(self.out, len(self.out)) + INDENT
-        self.out += self.text[node.start : items[0].start].rstrip()
         for at, item in enumerate(items):
-            if at:
-                self.out += self.text[items[at - 1].end : item.start].rstrip()
-            self.out += "\n" + deeper
+            between = self.text[items[at - 1].end if at else node.start : item.start]
+            if at < kept:
+                self.out += between
+            else:
+                self.out += between.rstrip() + "\n" + deeper
             self.node(item)
         self.out += self.text[items[-1].end : node.end].lstrip()
 
@@ -136,7 +139,7 @@ class _Layout:
         *left, right = node.children
         self._within(node, None, until=right)
         operator = self.text[left[-1].end : right.start]
-        if self._broken_after(right, operator):
+        if self._holds_block(right):
             self.out += operator.rstrip()
             self.out += "\n" + _indentation(self.out, len(self.out)) + INDENT
         else:
@@ -144,17 +147,8 @@ class _Layout:
         self.node(right)
         self.out += self.text[right.end : node.end]
 
-    def _broken_after(self, node: Node, before: str) -> bool:
-        """Whether `node` is laid out if it follows `before` on the current row."""
-        saved = self.out
-        self.out += before
-        try:
-            return self._broken(node)
-        finally:
-            self.out = saved
-
     def _within(self, node: Node, flat: str | None, until: Node | None = None) -> None:
-        """Append a node that is neither a list nor laid out as an assignment, laying
+        """Append a node that is neither a block nor laid out as an assignment, laying
         out what is inside it; with `until`, only the part before that child.
 
         The text between its children is kept as it is. Children that don't follow one
@@ -178,19 +172,11 @@ class _Layout:
         children = node.children
         return all(left.end <= right.start for left, right in zip(children, children[1:]))
 
-    def _fits(self, flat: str) -> bool:
-        column = len(self.out) - (self.out.rfind("\n") + 1)
-        return column + len(flat) <= self.width
-
     def _items(self, node: Node) -> tuple[Node, ...] | None:
-        """The items of a bracketed, comma-separated list, or None for anything else.
-
-        A call's first child is its head, written before the bracket.
-        """
-        children = node.children
-        if node.kind is Kind.CALL:
-            children = children[1:]
-        if len(children) < 2:
+        """The items of a bracketed, comma-separated call, or None if it isn't written
+        as one."""
+        children = node.children[1:]
+        if not children:
             return None
         opening = self.text[node.start : children[0].start].rstrip()
         closing = self.text[children[-1].end : node.end].strip()
@@ -203,11 +189,8 @@ class _Layout:
                 return None
         return children
 
-    def _holds_sequence(self, node: Node) -> bool:
-        """Whether `node` is or holds a program whose statements go one per row
-        regardless of fit."""
-        if node.kind is Kind.CALL and len(node.children) > 2:
-            head = node.children[0]
-            if head.kind is Kind.NAME and head.value in _SEQUENCES:
-                return True
-        return any(self._holds_sequence(child) for child in node.children)
+    def _holds_block(self, node: Node) -> bool:
+        """Whether `node` is or holds a block, whose lines go on rows."""
+        return id(node) in self.blocks or any(
+            self._holds_block(child) for child in node.children
+        )

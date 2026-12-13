@@ -1744,10 +1744,11 @@ class Session:
                 return None if region is None else (index, region.rect)
         return None
 
-    def edit_layout(self, editing: Editing, width: int, before: str = "") -> str:
-        """The text `editing` starts with, laid out on rows to fit `width` (see
+    def edit_layout(self, editing: Editing, before: str = "") -> str:
+        """The text `editing` starts with, laid out on rows (see
         `highlighted_layout`)."""
-        return laid_out(editing.entry.text, editing.part, width, before)
+        entry = editing.entry
+        return laid_out(entry.text, editing.part, before, entry.node)
 
     def edit(self, editing: Editing, text: str) -> Entry | None:
         """Replace what `editing` edits by `text`, and select the entry.
@@ -3314,8 +3315,8 @@ class Session:
             return entry.text
         return entry.text[node.start : node.end]
 
-    def highlighted_layout(self, width: int, before: str = "") -> str | None:
-        """The highlighted text laid out on rows to fit `width`, for editing.
+    def highlighted_layout(self, before: str = "") -> str | None:
+        """The highlighted text laid out on rows, for editing.
 
         `before` is the text it follows; see `layout.laid_out`. None when nothing is
         selected.
@@ -3326,7 +3327,7 @@ class Session:
         node = self.selected_node if self.route else entry.node
         if node is None:
             return None
-        return laid_out(entry.text, node, width, before)
+        return laid_out(entry.text, node, before, entry.node)
 
     def selection_rect(self) -> Rect | None:
         """The rectangle to invert, in the selected entry's own render.

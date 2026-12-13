@@ -346,13 +346,6 @@ RIGHT_BUTTON = 3
 #: Keys reported on their own that only modify or lock other keys.
 LONE_KEYS = MODIFIER_FUNCTIONAL_KEYS | {"caps_lock", "num_lock", "scroll_lock"}
 
-#: The width the highlighted expression is laid out to for the clipboard: a terminal's,
-#: less a margin for whatever it is pasted after.
-CLIPBOARD_COLUMNS = 72
-#: The narrowest width the Author line lays text out to, so a field not yet sized (or a
-#: tiny terminal) doesn't break every list.
-MIN_LAYOUT_COLUMNS = 20
-
 #: What each Alt key inserts, a shortcut for typing the name out (as in Derive, whose
 #: table used the IBM PC character set).
 #:
@@ -2670,7 +2663,7 @@ class RederiveApp(App[None]):
             self.copy_to_clipboard(note.prose.text)
             self._set_message(COPIED_PROSE)
             return
-        text = self.session.highlighted_layout(CLIPBOARD_COLUMNS)
+        text = self.session.highlighted_layout()
         if text is None:
             self._beep()
             return
@@ -2752,15 +2745,13 @@ class RederiveApp(App[None]):
 
         F4 wraps it in parentheses, so that, say, `x + 1` next to a factor stays one
         term. It inserts at the cursor, replacing any selection, including the `#` of a
-        prefilled label. On the Author line the text is laid out on rows to fit the
-        line, continuing from the text before it (see `layout`).
+        prefilled label. On the Author line a program is laid out on rows, continuing
+        from the text before it (see `layout`).
         """
         line = self._line
         opening = "(" if fenced else ""
         if isinstance(line, AuthorText):
-            text = self.session.highlighted_layout(
-                self._author_columns(), line.before_cursor + opening
-            )
+            text = self.session.highlighted_layout(line.before_cursor + opening)
         else:
             text = self.session.highlighted_text
         if text is None:
@@ -2793,16 +2784,6 @@ class RederiveApp(App[None]):
         """The line being typed: the Author line, or the one the other commands share."""
         author = self.query_one(AuthorText)
         return author if author.display else self.query_one("#prompt-input", PromptLine)
-
-    def _author_columns(self) -> int:
-        """The width the Author line lays text out to.
-
-        A line just shown has no size until the next layout, so its width is worked out
-        from the screen's.
-        """
-        line = self.query_one(AuthorText)
-        label = EDIT_PROMPT if self.mode == MODE_EDIT else AUTHOR_PROMPT
-        return max(line.columns or self.size.width - len(label) - 1, MIN_LAYOUT_COLUMNS)
 
     @property
     def _several_rows(self) -> bool:
@@ -5699,7 +5680,7 @@ class RederiveApp(App[None]):
         self.editing = editing
         number = editing.entry.number
         self._prompt(MODE_EDIT, EDIT_PROMPT, "", EDITING.format(number=number))
-        self._line.value = self.session.edit_layout(editing, self._author_columns())
+        self._line.value = self.session.edit_layout(editing)
         self.refresh_screen()
 
     def _edit(self, text: str, simplified: bool = False) -> None:
