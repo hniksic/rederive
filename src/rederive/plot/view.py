@@ -21,8 +21,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
-from rederive.plot.protocol import PlotKind
-
 if TYPE_CHECKING:
     import numpy as np
 
@@ -43,7 +41,6 @@ __all__ = [
     "home_range",
     "polar",
     "pooled",
-    "reread",
 ]
 
 #: The default framing: x from -5 to 5, with y following from equal scales.
@@ -269,19 +266,6 @@ def polar(x: float, y: float, degrees: bool) -> tuple[float, float]:
 
     turn = 180.0 / np.pi if degrees else 1.0
     return float(np.hypot(x, y)), float(np.arctan2(y, x)) * turn
-
-
-def reread(kind: PlotKind, polar_view: bool) -> PlotKind | None:
-    """The kind a plot becomes in the given view mode, or None if unchanged.
-
-    Only univariate curves change: they are r = f(θ) in polar mode and y = f(x)
-    otherwise.
-    """
-    if kind is PlotKind.CURVE and polar_view:
-        return PlotKind.POLAR
-    if kind is PlotKind.POLAR and not polar_view:
-        return PlotKind.CURVE
-    return None
 
 
 class History:

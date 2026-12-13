@@ -159,7 +159,7 @@ def _sampled(
     held: Closures, request: Sample, post: Callable[[dict[str, Any]], None]
 ) -> dict[str, Any]:
     """Sample one plot over one view into the arrays the page draws."""
-    plot = _riding(held, request.model, request.degrees)
+    plot = _riding(held, request.model)
     answer = _about(request)
     try:
         work = resample.job(
@@ -222,17 +222,26 @@ def _path(
 
 
 def _field(held: Closures, plot: Riding, answer: Any) -> dict[str, Any]:
-    """Answer for an implicit contour or a region over the evaluated grid.
+    """Answer for an implicit contour or a region over the evaluated grids.
 
-    A contour is line segments separated by gaps, drawn like any other stroke. A
-    region is the boolean grid, one byte per cell, in image order (rows from the top)
-    so the page can shade it directly.
+    A contour is line segments separated by gaps, drawn like any other stroke, the
+    contours of all the grids together (see `resample._field`). A region is the boolean
+    grid, one byte per cell, in image order (rows from the top) so the page can shade
+    it directly.
     """
-    made, xs, ys, values = answer
+    made, grids = answer
     _remember(held, plot, made)
-    extent = [float(xs[0]), float(xs[-1]), float(ys[0]), float(ys[-1])]
+    xs, ys, values = grids[0]
+    extent = [
+        float(min(grid[0][0] for grid in grids)),
+        float(max(grid[0][-1] for grid in grids)),
+        float(min(grid[1][0] for grid in grids)),
+        float(max(grid[1][-1] for grid in grids)),
+    ]
     if plot.kind is PlotKind.IMPLICIT:
-        cx, cy = contour(xs, ys, values)
+        pieces = [contour(*grid) for grid in grids]
+        cx = np.concatenate([piece[0] for piece in pieces])
+        cy = np.concatenate([piece[1] for piece in pieces])
         # An empty implicit curve gets its own message: the grid evaluated, but there
         # is no solution in view.
         said = "" if cx.size else f"{plot.label}: no solutions in view"
@@ -548,7 +557,7 @@ def _traced(held: Closures, request: Trace) -> dict[str, Any]:
 
     All numbers are formatted here; the page displays them as given.
     """
-    plot = _ensured(held, request.model, request.degrees)
+    plot = _ensured(held, request.model)
     answer = {
         "pane": request.pane,
         "plot": request.plot,
@@ -570,12 +579,13 @@ def _read(plot: Riding, request: Trace) -> dict[str, Any]:
     at = float(request.at)
     if plot.kind in PARAMETRIZED:
         assert plot.pair is not None
-        x, y = _one(plot.pair[0], at), _one(plot.pair[1], at)
+        horizontal, vertical = evaluate.placed(plot.pair, plot.polar, request.degrees)
+        x, y = _one(horizontal, at), _one(vertical, at)
         if not (np.isfinite(x) and np.isfinite(y)):
             return {"words": _lost(plot, plot.parameter, at)}
         radius = ""
         if plot.kind is PlotKind.POLAR and plot.closure is not None:
-            radius = f"   r = {reading(_one(plot.closure, at))}"
+            radius = f"   {plot.coordinate} = {reading(_one(plot.closure, at))}"
         said = (
             f"Tracing {plot.named}   {plot.parameter} = {reading(at)}"
             f"{radius}   x = {reading(x)}   y = {reading(y)}"
@@ -617,7 +627,7 @@ def _found(held: Closures, request: Features) -> dict[str, Any]:
     round trip per keystroke. The curve is resampled here, which is cheap with cached
     closures, rather than having the worker keep samples.
     """
-    plot = _riding(held, request.model, False)
+    plot = _riding(held, request.model)
     answer = {
         "pane": request.pane,
         "plot": request.plot,
@@ -630,7 +640,7 @@ def _found(held: Closures, request: Features) -> dict[str, Any]:
         work = resample.job(plot, request.xrange, request.yrange, request.size)
         made, xs, ys = work(_nothing)
         _remember(held, plot, made)
-        others = [_ensured(held, other, False) for other in request.others]
+        others = [_ensured(held, other) for other in request.others]
         found = evaluate.features(
             xs, ys, made, [one.closure for one in others if one.closure is not None]
         )
@@ -655,7 +665,7 @@ def _feature(found: Any, crossed: list[str]) -> dict[str, Any]:
 # -- plot records --------------------------------------------------------------
 
 
-def _riding(held: Closures, model: Plot, degrees: bool) -> Riding:
+def _riding(held: Closures, model: Plot) -> Riding:
     """Build a `Riding` record with any cached closures.
 
     Closures are only looked up here. A job builds what it's missing, and `_remember`
@@ -670,10 +680,10 @@ def _riding(held: Closures, model: Plot, degrees: bool) -> Riding:
         return plot
     plot.closure = made
     if plot.kind is PlotKind.POLAR and made is not None:
-        # A polar curve's r(θ) is cached under the same key as a function curve of the
-        # same tree, so toggling polar mode needs no conversion. Composing the pair is
-        # cheap and not cached.
-        plot.pair = evaluate.polar_pair(made, degrees)
+        # A polar curve's expression is cached under the same key as a function curve
+        # of the same tree, so reading it in polar coordinates needs no conversion.
+        # Composing its coordinates is cheap and not cached.
+        plot.pair = evaluate.polar_curve(made, plot.curve.angle)
     return plot
 
 
@@ -692,13 +702,13 @@ def _standing(held: Closures, model: Surface) -> Gridded:
     return surface
 
 
-def _ensured(held: Closures, model: Plot, degrees: bool) -> Riding:
+def _ensured(held: Closures, model: Plot) -> Riding:
     """Build a `Riding` record, building any closures missing from the cache.
 
     Sampling jobs build their own closures, but tracing and feature scans don't, so
     they use this. It covers, for example, a worker freshly restarted after Esc.
     """
-    plot = _riding(held, model, degrees)
+    plot = _riding(held, model)
     if plot.kind is PlotKind.PARAMETRIC:
         if plot.pair is None:
             plot.pair = evaluate.pair(
@@ -708,17 +718,21 @@ def _ensured(held: Closures, model: Plot, degrees: bool) -> Riding:
         return plot
     if plot.kind is PlotKind.DATA or plot.closure is not None:
         return plot
-    plot.closure = _maker(plot)(
-        plot.node, plot.context, _names(plot), plot.pointwise
-    )
-    _remember(held, plot, plot.closure)
     if plot.kind is PlotKind.POLAR:
-        plot.pair = evaluate.polar_pair(plot.closure, degrees)
+        curve = plot.curve
+        plot.closure = resample.expressed(curve, plot.context, plot.pointwise)
+        plot.pair = evaluate.polar_curve(plot.closure, curve.angle)
+    else:
+        plot.closure = _maker(plot)(
+            plot.node, plot.context, _names(plot), plot.pointwise
+        )
+    _remember(held, plot, plot.closure)
     return plot
 
 
 def _maker(plot: Plot) -> Callable[..., Any]:
-    """Return the closure builder for this plot's reading of its tree."""
+    """Return the closure builder for this plot's reading of its tree, other than a
+    polar curve's (see `resample.expressed`)."""
     if plot.kind is PlotKind.IMPLICIT:
         return evaluate.difference
     if plot.kind is PlotKind.REGION:
@@ -729,8 +743,9 @@ def _maker(plot: Plot) -> Callable[..., Any]:
 def _remember(held: Closures, plot: Riding, made: Any, pair: Any = None) -> None:
     """Cache what a job built.
 
-    For a parametric curve that's the pair; for everything else, including polar
-    curves, it's the single closure (the polar pair is cheaply composed from `r(θ)`).
+    For a parametric curve that's the pair of its coordinates; for everything else,
+    including polar curves, it's the single closure (a polar curve's coordinates are
+    cheaply composed from its expression's).
     """
     kept = pair if plot.kind is PlotKind.PARAMETRIC else made
     if kept is not None:
@@ -745,6 +760,8 @@ def _names(plot: Plot) -> tuple[str, ...]:
         return plot.options.variables
     if plot.kind in FIELDS or plot.kind in SOLIDS:
         return plot.axes
+    if plot.kind is PlotKind.POLAR:
+        return plot.curve.variables or ("t",)
     if plot.kind in PARAMETRIZED:
         return plot.options.variables or ("t",)
     if plot.kind in FUNCTIONS:

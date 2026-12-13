@@ -35,7 +35,7 @@ from rederive.plot import protocol as plots
 from rederive.plot.model import Plot, Surface
 from rederive.plot.protocol import PlotKind
 from rederive.plot.proxy import PlotError
-from rederive.syntax import ParseState, parse_expression
+from rederive.syntax import ParseState, parse_expression, write_expression
 
 #: Canvas size for tests that don't care. The sampler needs one because its tolerance is
 #: in pixels.
@@ -308,6 +308,109 @@ def test_a_tree_written_as_a_relation_keeps_its_own_operator():
     assert kind_of("x < 3", ("x",)).kind is PlotKind.REGION
     plotted = classify(parsed("x = 1"), ("x",), "x = 1", None).chosen
     assert plotted.kind is PlotKind.IMPLICIT
+
+
+def read_polar(text, variables=()):
+    """The plots `text` makes in a 2D window, read in polar coordinates."""
+    from rederive.plot.session import curves
+
+    plotted = classify(parsed(text), variables, text).flat
+    request = plots.Add(
+        worksheet=0,
+        node=parsed(text) if plotted.node is None else plotted.node,
+        context=Context(),
+        kind=plotted.kind,
+        label="#1",
+        options=plotted.options,
+    )
+    drawn = curves(request)
+    for plot in drawn:
+        plot.reread(True)
+    return drawn
+
+
+def _curve_of(text, variables):
+    """The polar curve `text` is alone: its expression as written, its variables and
+    whether it gives the angle."""
+    (plot,) = read_polar(text, variables)
+    assert plot.kind is PlotKind.POLAR
+    curve = plot.curve
+    return write_expression(curve.expression), curve.variables, curve.angle
+
+
+@pytest.mark.parametrize(
+    ("text", "variables", "curve"),
+    [
+        # An expression is r as a function of its variable, the angle, and so is the
+        # other side of an equation solved for one variable, whichever it is.
+        ("SIN(x)", ("x",), ("SIN(x)", ("x",), False)),
+        ("y = SIN(x)", ("x", "y"), ("SIN(x)", ("x",), False)),
+        ("SIN(x) = y", ("x", "y"), ("SIN(x)", ("x",), False)),
+        ("x = SIN(y)", ("x", "y"), ("SIN(y)", ("y",), False)),
+        ("r = SIN(t)", ("r", "t"), ("SIN(t)", ("t",), False)),
+        ("r = SIN(θ)", ("r", "θ"), ("SIN(theta)", ("θ",), False)),
+        ("1", (), ("1", (), False)),
+        ("x = 1", ("x",), ("1", (), False)),
+        ("y = 1", ("y",), ("1", (), False)),
+        # r is the radius and a Greek letter the angle wherever they stand.
+        ("SIN(r)", ("r",), ("SIN(r)", ("r",), True)),
+        ("t = SIN(r)", ("r", "t"), ("SIN(r)", ("r",), True)),
+        ("θ = SIN(r)", ("r", "θ"), ("SIN(r)", ("r",), True)),
+        ("θ = SIN(x)", ("x", "θ"), ("SIN(x)", ("x",), True)),
+    ],
+)
+def test_every_spelling_of_a_function_is_a_curve_in_polar_coordinates(
+    text, variables, curve
+):
+    assert _curve_of(text, variables) == curve
+
+
+@pytest.mark.parametrize(
+    ("text", "variables", "kind", "axes"),
+    [
+        # The alphabetically first variable is the angle, so these are `r = SIN(θ)`
+        # and `r = SIN(2θ)/2`, as `y = SIN(x)` and `y = SIN(2x)/2` are.
+        ("y - SIN(x) = 0", ("x", "y"), PlotKind.IMPLICIT, ("y", "x")),
+        ("2*y = SIN(2*x)", ("x", "y"), PlotKind.IMPLICIT, ("y", "x")),
+        ("y > SIN(x)", ("x", "y"), PlotKind.REGION, ("y", "x")),
+        # r and a Greek letter are what they always are.
+        ("r*x = 1", ("r", "x"), PlotKind.IMPLICIT, ("r", "x")),
+        ("t*θ = 1", ("t", "θ"), PlotKind.IMPLICIT, ("t", "θ")),
+        ("r < 1", ("r",), PlotKind.REGION, ("r", "θ")),
+        ("θ < 1", ("θ",), PlotKind.REGION, ("r", "θ")),
+        # A lone variable is the radius, so this is the circle `x = 2` is.
+        ("x^2 = 4", ("x",), PlotKind.IMPLICIT, ("x", "θ")),
+    ],
+)
+def test_other_relations_in_polar_coordinates_have_a_radius_and_an_angle(
+    text, variables, kind, axes
+):
+    (plot,) = read_polar(text, variables)
+    assert (plot.kind, plot.axes) == (kind, axes)
+
+
+def test_a_member_of_a_vector_is_read_in_polar_coordinates_as_it_is_alone():
+    # `y = 1` is the unit circle alone and in a vector, and so is `x = 1`.
+    for text in ("[y = SIN(x), y = 1]", "[x = 1, y = 1]"):
+        drawn = read_polar(text, ("x", "y"))
+        assert [plot.kind for plot in drawn] == [PlotKind.POLAR] * 2
+        assert write_expression(drawn[1].curve.expression) == "1"
+        assert not drawn[1].curve.angle
+
+
+def test_a_plot_read_in_polar_coordinates_is_read_back_as_it_was():
+    for text, variables in (
+        ("SIN(x)", ("x",)),
+        ("x = SIN(y)", ("x", "y")),
+        ("x^2 + y^2 < 4", ("x", "y")),
+        ("[t, t]", ("t",)),
+        ("[[1, 2], [3, 4]]", ()),
+    ):
+        (plot,) = read_polar(text, variables)
+        assert plot.polar
+        plot.reread(False)
+        assert not plot.polar
+        assert plot.kind is kind_of(text, variables).kind
 
 
 async def test_classification_reads_what_a_label_means_and_not_what_it_says():
@@ -636,9 +739,99 @@ def test_a_polar_curve_turns_its_angle_in_the_unit_it_was_written_in():
     # angle unit must be a parameter.
     one = closure("1")
     for degrees, expected in ((True, 90.0), (False, np.pi / 2)):
-        horizontal, vertical = evaluate.polar_pair(one, degrees=degrees)
+        pair = evaluate.polar_curve(one)
+        horizontal, vertical = evaluate.placed(pair, True, degrees)
         assert abs(float(horizontal(np.array([expected]))[0])) < 1e-9
         assert abs(float(vertical(np.array([expected]))[0]) - 1.0) < 1e-9
+
+
+def test_a_polar_curve_gives_the_angle_or_the_radius():
+    # `θ = f(r)` runs over r, so at r = 2 the point of `θ = π/2` is 2 up; `r = f(θ)`
+    # at θ = π/2 is the same point.
+    t = np.array([2.0])
+    for f, angle in ((closure("π/2"), True), (closure("2"), False)):
+        if not angle:
+            t = np.array([np.pi / 2])
+        horizontal, vertical = evaluate.placed(evaluate.polar_curve(f, angle), True)
+        assert float(horizontal(t)[0]) == pytest.approx(0.0, abs=1e-9)
+        assert float(vertical(t)[0]) == pytest.approx(2.0)
+
+
+def test_a_negative_radius_lies_opposite_its_angle():
+    pair = (closure("-1", ("t",)), closure("t", ("t",)))
+    horizontal, vertical = evaluate.placed(pair, True)
+    assert float(horizontal(np.array([0.0]))[0]) == pytest.approx(-1.0)
+    assert float(vertical(np.array([0.0]))[0]) == pytest.approx(0.0, abs=1e-9)
+    # A pair is placed as it is in Cartesian coordinates.
+    assert evaluate.placed(pair, False) is pair
+
+
+def test_data_points_in_polar_coordinates_are_a_radius_and_an_angle():
+    xs, ys = evaluate.polar_points(np.array([2.0, 1.0]), np.array([90.0, 180.0]), True)
+    assert xs == pytest.approx([0.0, -1.0], abs=1e-9)
+    assert ys == pytest.approx([2.0, 0.0], abs=1e-9)
+
+
+def _polar_contour(text, names, view=(-2.0, 2.0), n=201, degrees=False):
+    """The zero contour of an equation over a view in polar coordinates, as points."""
+    from rederive.plot.contour import contour
+
+    f = evaluate.difference(parsed(text), Context(), names)
+    grids = evaluate.polar_grids(f, view, view, n, n, degrees)
+    drawn = [contour(*grid) for grid in grids]
+    xs = np.concatenate([piece[0] for piece in drawn])
+    ys = np.concatenate([piece[1] for piece in drawn])
+    real = np.isfinite(xs) & np.isfinite(ys)
+    return xs[real], ys[real]
+
+
+def _off_curve(xs, ys, radius):
+    """How far the farthest of the points is from the curve `r = radius(θ)` over one
+    turn of θ."""
+    angles = np.linspace(-np.pi, np.pi, 20001)
+    curve = radius(angles) * np.array([np.cos(angles), np.sin(angles)])
+    apart = np.hypot(xs[:, None] - curve[0], ys[:, None] - curve[1])
+    return float(apart.min(axis=1).max())
+
+
+def test_a_polar_contour_finds_the_petals_at_negative_radius_too():
+    # `r = SIN(2θ)` is four petals, one in each quadrant; those in the second and
+    # fourth quadrants have r < 0 over one turn of θ.
+    xs, ys = _polar_contour("r = SIN(2θ)", ("r", "θ"))
+    assert _off_curve(xs, ys, lambda angle: np.sin(2 * angle)) < 0.03
+    away = np.hypot(xs, ys) > 0.5
+    quadrants = {
+        (bool(x > 0), bool(y > 0)) for x, y in zip(xs[away], ys[away], strict=True)
+    }
+    assert len(quadrants) == 4
+
+
+def test_a_polar_contour_draws_nothing_where_the_angle_turns_over():
+    # `r = θ` over one turn is a spiral above the x axis, from (π, 0) at θ = -π to
+    # (-π, 0) at θ = π. Where the angle jumps from π to -π on the negative x axis,
+    # `r - θ` changes sign without being zero, which a contour must not take for a
+    # crossing; nor where the opposite angle jumps, on the positive one.
+    xs, ys = _polar_contour("r - θ = 0", ("r", "θ"), view=(-4.0, 4.0))
+    assert _off_curve(xs, ys, lambda angle: angle) < 0.05
+    assert float(ys.min()) > -0.05
+
+
+def test_a_polar_region_holds_only_where_the_radius_is_not_negative():
+    # `r > -1` holds everywhere at r >= 0, and `r < 1` is the unit disk rather than the
+    # whole plane, which every point would be at some negative r.
+    for text, inside in (("r < 1", lambda r: r < 1), ("r > -1", lambda r: r >= 0)):
+        f = evaluate.mask(parsed(text), Context(), ("r", "θ"))
+        ((xs, ys, values),) = evaluate.polar_grids(
+            f, (-2.0, 2.0), (-2.0, 2.0), 41, 41, both=False
+        )
+        grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
+        assert np.array_equal(values, inside(np.hypot(grid_x, grid_y)))
+
+
+def test_a_polar_field_takes_its_angle_in_the_worksheets_unit():
+    # `θ = 90` is the vertical line through the origin in degrees.
+    xs, ys = _polar_contour("θ = 90", ("r", "θ"), degrees=True)
+    assert xs.size and np.allclose(xs, 0.0, atol=0.03)
 
 
 def test_a_vector_of_matrices_is_a_line_per_matrix():
@@ -2251,8 +2444,8 @@ async def test_one_window_takes_every_two_dimensional_kind(host):
     await _add(session, host, "[[1, 2], [3, 4]]")
     await _add(session, host, "x^2 + y^2 = 4")
     await _add(session, host, "y < x^2")
-    # Polar is a view mode, not a plot kind, so a request of polar kind lands as a
-    # curve.
+    # Polar coordinates are a window's, so a request of polar kind lands in a
+    # Cartesian window as a curve.
     await _add(
         session,
         host,
@@ -2681,16 +2874,69 @@ def test_the_polar_toggle_rereads_curves_and_restores_them(flat):
     assert "r:" not in flat._readout(1.0, 0.0)
 
 
-def test_the_kinds_with_no_polar_reading_ignore_the_toggle(flat):
-    pair = _plot("[SIN(t), COS(t)]", PlotKind.PARAMETRIC, ("t",))
-    points = _plot("[[1, 2], [3, 4]]", PlotKind.DATA, (), label="#2")
-    pair = flat.add(pair)
-    points = flat.add(points)
-    before = pair.trange
+def _radii(plot):
+    """The distances from the origin of a plot's drawn points."""
+    real = np.isfinite(plot.xs) & np.isfinite(plot.ys)
+    return np.hypot(plot.xs[real], plot.ys[real])
+
+
+def test_the_toggle_reads_every_kind_in_polar_coordinates_and_back(flat):
+    # Each kind is drawn in the window's coordinates, however it is written: the
+    # pair [t, t] is a spiral, the points are [r, θ], and `x = 1`, a vertical line in
+    # Cartesian coordinates, is the unit circle.
+    line = flat.add(_plot("x = 1", PlotKind.IMPLICIT, ("x",)))
+    pair = flat.add(_plot("[t, t]", PlotKind.PARAMETRIC, ("t",), label="#2"))
+    points = flat.add(_plot("[[1, 0], [2, π/2]]", PlotKind.DATA, (), label="#3"))
+    contour = flat.add(_plot("y - SIN(x) = 0", PlotKind.IMPLICIT, ("x", "y"), "#4"))
     flat.polar_toggle.trigger()
+    assert line.kind is PlotKind.POLAR
+    assert np.allclose(_radii(line), 1.0)
     assert pair.kind is PlotKind.PARAMETRIC
-    assert points.kind is PlotKind.DATA
-    assert pair.trange == before
+    assert float(_radii(pair).max()) == pytest.approx(np.pi)
+    assert points.xs == pytest.approx([1.0, 0.0], abs=1e-9)
+    assert points.ys == pytest.approx([0.0, 2.0], abs=1e-9)
+    # `y - SIN(x) = 0` is the circle `r = SIN(θ)`, of radius 1/2 about (0, 1/2).
+    assert contour.kind is PlotKind.IMPLICIT
+    real = np.isfinite(contour.xs)
+    above = np.hypot(contour.xs[real], contour.ys[real] - 0.5)
+    assert above.size and np.allclose(above, 0.5, atol=0.05)
+    # And back again.
+    flat.polar_toggle.trigger()
+    assert line.kind is PlotKind.IMPLICIT
+    assert np.allclose(line.xs[np.isfinite(line.xs)], 1.0, atol=0.05)
+    assert points.xs == pytest.approx([1.0, 2.0])
+    assert float(np.nanmax(pair.xs)) == pytest.approx(np.pi)
+    assert np.allclose(pair.xs[np.isfinite(pair.xs)], pair.ys[np.isfinite(pair.ys)])
+
+
+def test_an_angle_is_read_in_polar_coordinates_as_a_function_of_r(flat):
+    flat.polar_toggle.trigger()
+    plot = flat.add(_plot("θ = π/2", PlotKind.IMPLICIT, ("θ",)))
+    # The vertical line through the origin, traced along r.
+    assert plot.kind is PlotKind.POLAR
+    assert flat.range_name.text().strip() == "r:"
+    assert np.allclose(plot.xs[np.isfinite(plot.xs)], 0.0, atol=1e-9)
+    flat.trace()
+    assert "r = 0.000000   θ = 1.570796" in flat.status.text()
+
+
+def test_a_traced_circle_read_back_as_a_line_is_traced_no_more(flat):
+    # In polar coordinates `x = 1` is a curve to trace; in Cartesian ones it is an
+    # implicit curve, which can't be.
+    flat.polar_toggle.trigger()
+    flat.add(_plot("x = 1", PlotKind.IMPLICIT, ("x",)))
+    flat.trace()
+    assert flat._tracing is not None
+    flat.polar_toggle.trigger()
+    assert flat._tracing is None
+
+
+def test_a_region_in_polar_coordinates_is_shaded_where_r_is_not_negative(flat):
+    flat.polar_toggle.trigger()
+    plot = flat.add(_plot("r < 2", PlotKind.REGION, ("r",)))
+    xs, ys, inside = plot.grid
+    grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
+    assert np.array_equal(inside, np.hypot(grid_x, grid_y) < 2)
 
 
 def test_a_curve_added_to_a_polar_window_is_read_polar_from_the_start(flat):
@@ -2700,6 +2946,18 @@ def test_a_curve_added_to_a_polar_window_is_read_polar_from_the_start(flat):
     assert plot.kind is PlotKind.POLAR
     assert plot.trange == pytest.approx((-np.pi, np.pi))
     assert flat.range_name.text().strip() == "θ:"
+    # So is a line, which is the circle of its radius.
+    line = flat.add(_plot("y = 3", PlotKind.IMPLICIT, ("y",), label="#2"))
+    assert line.kind is PlotKind.POLAR
+    assert np.allclose(_radii(line), 3.0)
+
+
+def test_the_polar_toggle_explains_nothing(flat):
+    flat.add(_plot("SIN(x)", PlotKind.CURVE, ("x",)))
+    before = flat.status.text()
+    flat.polar_toggle.trigger()
+    flat.polar_toggle.trigger()
+    assert flat.status.text() == before
 
 
 def test_the_range_fields_adjust_a_reread_curve_like_a_born_polar_one(flat):
@@ -5159,8 +5417,8 @@ async def test_a_parametric_pair_is_sent_with_no_question_asked(app):
 
 async def test_a_plot_is_sent_without_asking_any_window_its_mode(app):
     async with app.run_test() as pilot:
-        # Polar is a window view mode, so a univariate expression is always sent as a
-        # curve, without a `Describe` round trip.
+        # Polar coordinates are a window's, so a univariate expression is always sent
+        # as a curve, without a `Describe` round trip.
         await authored(pilot, app, "SIN(x)")
         await pilot.press("p", "p")
         assert app.plots.sent[0].kind is PlotKind.CURVE

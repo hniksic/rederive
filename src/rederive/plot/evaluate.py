@@ -82,8 +82,11 @@ __all__ = [
     "number",
     "pair",
     "parts",
+    "placed",
     "points",
-    "polar_pair",
+    "polar_curve",
+    "polar_grids",
+    "polar_points",
     "sample_adaptive",
     "sample_curve",
     "sample_space",
@@ -145,6 +148,11 @@ TOO_SLOW = (
     " - try a narrower range"
 )
 ENDLESS = "its program ran past {steps} steps at every point tried"
+
+
+#: Two closures of one parameter: the coordinates of a parametric or polar curve, or
+#: the points of the plane they place.
+Pair = tuple[Callable[..., np.ndarray], Callable[..., np.ndarray]]
 
 
 class Unplottable(Exception):
@@ -220,7 +228,7 @@ def mask(
 
 def pair(
     node: Node, context: Context, variables: Sequence[str] = (), pointwise: bool = False
-) -> tuple[Callable[..., np.ndarray], Callable[..., np.ndarray]]:
+) -> Pair:
     """The two closures of a parametric pair `[x(t), y(t)]`, converted together once.
 
     Evaluated `pointwise`, the two are evaluated together at each point, once for both.
@@ -294,24 +302,90 @@ def spatial(
     return Located(parts(node, context, variables, 3, pointwise))
 
 
-def polar_pair(
-    f: Callable[..., np.ndarray], degrees: bool = False
-) -> tuple[Callable[..., np.ndarray], Callable[..., np.ndarray]]:
-    """`r = f(θ)` as a parametric pair for the sampler.
+def polar_curve(f: Callable[..., np.ndarray], angle: bool = False) -> Pair:
+    """The polar coordinates `[r, θ]` of a polar curve as a pair over its parameter:
+    `[f(t), t]` for `r = f(θ)`, or `[t, f(t)]` for `θ = f(r)` if `angle`."""
 
-    The polar angle θ is measured in the worksheet's angle unit, as in Derive 6, so in
-    degree mode it is converted to place the point. `f` computes with θ as a plain
-    number: a `SIN(θ)` in it takes radians, in either mode.
+    def itself(t: np.ndarray) -> np.ndarray:
+        return np.asarray(t, dtype=np.float64)
+
+    return (itself, f) if angle else (f, itself)
+
+
+def placed(pair: Pair, polar: bool, degrees: bool = False) -> Pair:
+    """A pair of coordinates over a parameter as points of the plane: as they are, or
+    if `polar`, the radius and the angle `[r, θ]` of each point.
+
+    The angle is measured in the worksheet's angle unit, as in Derive 6, so in degree
+    mode it is converted to place the point. The expressions compute with it as a
+    plain number: a `SIN(θ)` takes radians, in either mode. A negative radius places
+    the point opposite its angle.
     """
+    if not polar:
+        return pair
+    radius, angle = pair
     turn = np.pi / 180.0 if degrees else 1.0
 
     def horizontal(t: np.ndarray) -> np.ndarray:
-        return f(t) * np.cos(np.asarray(t, dtype=np.float64) * turn)
+        return radius(t) * np.cos(angle(t) * turn)
 
     def vertical(t: np.ndarray) -> np.ndarray:
-        return f(t) * np.sin(np.asarray(t, dtype=np.float64) * turn)
+        return radius(t) * np.sin(angle(t) * turn)
 
     return horizontal, vertical
+
+
+def polar_points(
+    radii: np.ndarray, angles: np.ndarray, degrees: bool = False
+) -> tuple[np.ndarray, np.ndarray]:
+    """Data points `[r, θ]` placed in the plane, as `placed` places a curve's."""
+    turn = np.pi / 180.0 if degrees else 1.0
+    return radii * np.cos(angles * turn), radii * np.sin(angles * turn)
+
+
+def polar_grids(
+    f: Callable[..., np.ndarray],
+    xrange: tuple[float, float],
+    yrange: tuple[float, float],
+    nx: int,
+    ny: int,
+    degrees: bool = False,
+    both: bool = True,
+) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray], ...]:
+    """Evaluate `f(r, θ)` over a rectangle of the plane, as `grid_eval` evaluates a
+    field in Cartesian coordinates, at the polar coordinates of each point.
+
+    The angle runs over one turn, from -π to π in the worksheet's angle unit. A point
+    has two coordinates there, `[r, θ]` with r at least 0 and `[-r, θ ± π]`, and `both`
+    evaluates `f` at each, so that a contour finds every point of the curve `f = 0`:
+    the rose `r = SIN(2*θ)` is four petals, two of them at negative r. Without `both`,
+    for a region, only the coordinates with r at least 0 are evaluated, as Desmos does,
+    since a region holding every negative r, as `r < 1` does, would be the whole plane.
+
+    The angle jumps by a turn across the negative x axis, and the opposite angle
+    across the positive one, where a contour would see a crossing that isn't there.
+    So for `both` the upper and lower halves of the plane are evaluated apart, in each
+    of which both angles are continuous, each half with its two grids. The axis
+    between them is a row of both, at the angle that continues each.
+    """
+    turn = 180.0 / np.pi if degrees else 1.0
+    if not both:
+        xs, ys, x, y = _mesh(xrange, yrange, nx, ny)
+        return ((xs, ys, f(np.hypot(x, y), np.arctan2(y, x) * turn)),)
+    low, high = float(yrange[0]), float(yrange[1])
+    grids = []
+    for side, bottom, top in ((1.0, max(low, 0.0), high), (-1.0, low, min(high, 0.0))):
+        if top <= bottom:
+            continue
+        rows = max(2, round(ny * (top - bottom) / (high - low)))
+        xs, ys, x, y = _mesh(xrange, (bottom, top), nx, rows)
+        # From 0 to π in the upper half, and from -π to 0 in the lower, where the
+        # axis is at -π rather than π.
+        angle = side * np.arctan2(np.abs(y), x)
+        radius = np.hypot(x, y)
+        grids.append((xs, ys, f(radius, angle * turn)))
+        grids.append((xs, ys, f(-radius, (angle - side * np.pi) * turn)))
+    return tuple(grids)
 
 
 def points(
@@ -1177,10 +1251,19 @@ def grid_eval(
     non-finite values are NaN, leaving holes in contours and meshes. For a `Located`,
     x and y are the parameters and each value is a point, with a last axis of three.
     """
+    xs, ys, grid_x, grid_y = _mesh(xrange, yrange, nx, ny)
+    return xs, ys, f(grid_x, grid_y)
+
+
+def _mesh(
+    xrange: tuple[float, float], yrange: tuple[float, float], nx: int, ny: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The axis vectors of an `nx` by `ny` grid over a rectangle, and the x and y of
+    its points, indexed `[i, j]`."""
     xs = np.linspace(float(xrange[0]), float(xrange[1]), max(int(nx), 2))
     ys = np.linspace(float(yrange[0]), float(yrange[1]), max(int(ny), 2))
     grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
-    return xs, ys, f(grid_x, grid_y)
+    return xs, ys, grid_x, grid_y
 
 
 #: The most points of a volume evaluated in one call: a slab of the grid at a time, so

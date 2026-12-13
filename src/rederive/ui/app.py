@@ -5015,7 +5015,7 @@ class RederiveApp(App[None]):
         Runs on the compute path because the expression is simplified first, as Derive
         plots it (see `Session.plot_form`): what is classified and drawn is the answer,
         or the expression as written where it is evaluated point by point. It doesn't
-        depend on window state (polar is the window's own view mode).
+        depend on window state (a window's coordinates, polar or not, are its own).
         """
         target, label = self.session.named_target(request)
         form = await self.session.plot_form(request)

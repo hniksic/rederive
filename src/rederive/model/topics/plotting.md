@@ -101,10 +101,25 @@ is round. After A fits everything in, the two scales may differ; the 1:1 button 
 makes them equal again. A plot drawn entirely outside the current view is fitted into it
 automatically.
 
-The polar button switches the window to polar coordinates: every curve is then drawn as
-r = f(θ), with its variable as the angle. A parametric or polar curve is first drawn for
-parameter values from -π to π; type other bounds into the fields at the top of the window
-to change that.
+The polar button switches the window to polar coordinates, the distance r from the
+origin and the angle θ, and back. Everything in the window is drawn in its coordinates,
+including what was plotted before the switch. In polar coordinates a variable named r is
+always the distance, and a Greek letter, such as θ (typed `theta` or Alt-H), always the
+angle.
+
+| In polar coordinates | Drawn as |
+|---|---|
+| one variable, or none | r as a function of the angle: `2COS(3t)`, `1`; but `SIN(r)` is the angle as a function of r |
+| s = f(t) | s as a function of the angle t: `y = SIN(x)`, `x = SIN(y)` and `r = SIN(θ)` are one circle, and `x = 1` and `y = 1` the unit circle; but the angle as a function of r where s is Greek or t is r, as in `θ = r/2` |
+| u = v | the curve where the two sides are equal, the alphabetically first variable as the angle and the other as r, as in `y - SIN(x) = 0`, which is the circle r = SIN(θ); a lone variable is r |
+| an inequality | the area where it holds, in the same coordinates, where r is not negative: `r < 1` is the unit disk |
+| [u, v] | a parametric curve [r, θ]: `[t, t]` is a spiral |
+| [a, b] of numbers | the point at distance a and angle b |
+
+A negative r is drawn on the opposite side of the origin. Angles are in the worksheet's
+angle unit, and an equation or inequality is drawn for angles from -π to π. A parametric
+or polar curve is first drawn for parameter values from -π to π; type other bounds into
+the fields at the top of the window to change that.
 
 Copies and saved files use dark lines on a white background, and include the legend.
 

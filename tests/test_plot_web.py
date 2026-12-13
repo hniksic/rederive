@@ -79,11 +79,14 @@ def _plot(text, kind=PlotKind.CURVE, variables=("x",), context=None):
 
 
 def _sample(text, kind=PlotKind.CURVE, variables=("x",), context=None, **keywords):
+    """A sampling request, read in polar coordinates if `polar`."""
+    model = _plot(text, kind, variables, context)
+    model.reread(keywords.pop("polar", False))
     return asking.Sample(
         pane=1,
         plot=1,
         generation=1,
-        model=_plot(text, kind, variables, context),
+        model=model,
         xrange=keywords.pop("xrange", VIEW),
         yrange=keywords.pop("yrange", VIEW),
         size=keywords.pop("size", CANVAS),
@@ -266,18 +269,44 @@ async def test_joining_a_data_plots_points_is_sticky(session, page):
     assert heard[-1] == plots.Preferred(plots.Prefer(connected=True))
 
 
-async def test_the_polar_toggle_rereads_every_curve_in_the_pane(session, page):
+async def test_the_polar_toggle_rereads_every_plot_in_the_pane(session, page, engine):
     session.add(_landing("SIN(3x)"))
+    # `x = 1` is a vertical line in Cartesian coordinates and the unit circle, a polar
+    # curve, in polar ones; points stay points, drawn at [r, θ].
+    session.add(_landing("x = 1", "#2", PlotKind.IMPLICIT))
+    session.add(_landing("[[1, 2], [3, 4]]", "#3", PlotKind.DATA, ()))
     pane = page.panes[1]
+    await drain(page, engine)
+    engine.sent.clear()
     pane.say["command"]("view.polar", None)
-    assert pane.plots[1]["kind"] == "polar"
+    assert [pane.plots[serial]["kind"] for serial in (1, 2, 3)] == [
+        "polar",
+        "polar",
+        "data",
+    ]
     # The page is told too, since its polar rings and r/θ pointer readout depend on
-    # the mode, and so is the toggle button.
+    # the coordinates, and so is the toggle button. Nothing is explained.
     assert (pane.polar, pane.buttons["view.polar"]) == (True, True)
-    assert pane.message == "Polar: curves are read as r = f(θ)"
+    assert pane.message == ""
+    # Every plot is sampled again, the points too, in polar coordinates.
+    await drain(page, engine)
+    asked = [request for _, method, request in engine.sent if method == asking.SAMPLE]
+    assert sorted(request.plot for request in asked) == [1, 2, 3]
+    assert all(request.model.polar for request in asked)
     pane.say["command"]("view.polar", None)
-    assert pane.plots[1]["kind"] == "curve"
-    assert pane.message == "Polar off: curves are read as y = f(x)"
+    assert [pane.plots[serial]["kind"] for serial in (1, 2, 3)] == [
+        "curve",
+        "implicit",
+        "data",
+    ]
+    assert pane.message == ""
+
+
+async def test_a_plot_added_to_a_polar_pane_is_read_polar_from_the_start(session, page):
+    session.add(_landing("SIN(3x)"))
+    page.panes[1].say["command"]("view.polar", None)
+    session.add(_landing("y = 2", "#2", PlotKind.IMPLICIT, ("y",)))
+    assert page.panes[1].plots[2]["kind"] == "polar"
 
 
 # -- what a pane asks the worker for ----------------------------------------------
@@ -1448,26 +1477,75 @@ def test_a_parametric_pair_comes_back_as_a_path_and_its_range():
     assert np.all(np.diff(turned) >= 0)
 
 
+def _radii(answer):
+    """The distances from the origin of the points of a stroke."""
+    radius = np.hypot(answer["xs"].astype(np.float64), answer["ys"].astype(np.float64))
+    return radius[np.isfinite(radius)]
+
+
 def test_a_polar_curve_is_composed_where_the_numbers_are():
     # r = 2 is a circle of radius 2; the worker converts to x and y itself.
-    answer = _answered(_sample("2", kind=PlotKind.POLAR, variables=("θ",)))
-    radius = np.hypot(answer["xs"].astype(np.float64), answer["ys"].astype(np.float64))
-    assert np.allclose(radius[np.isfinite(radius)], 2.0, atol=1e-5)
+    answer = _answered(_sample("2", variables=("θ",), polar=True))
+    assert np.allclose(_radii(answer), 2.0, atol=1e-5)
 
 
 def test_a_polar_curve_in_degrees_turns_by_degrees():
     answer = _answered(
         _sample(
             "θ",
-            kind=PlotKind.POLAR,
             variables=("θ",),
             context=Context(angle=Angle.DEGREE),
             degrees=True,
+            polar=True,
         )
     )
     # θ runs to 180 degrees, so the radius reaches 180 rather than π.
-    radius = np.hypot(answer["xs"].astype(np.float64), answer["ys"].astype(np.float64))
-    assert float(np.nanmax(radius)) == pytest.approx(180.0, rel=1e-3)
+    assert float(np.nanmax(_radii(answer))) == pytest.approx(180.0, rel=1e-3)
+
+
+def test_an_equation_solved_for_a_variable_is_a_polar_curve_in_polar_coordinates():
+    # `x = 1` is the circle of radius 1, as Derive draws it, and is traced along θ.
+    answer = _answered(_sample("x = 1", PlotKind.IMPLICIT, ("x",), polar=True))
+    assert answer["trange"] == pytest.approx([-np.pi, np.pi])
+    assert np.allclose(_radii(answer), 1.0, atol=1e-5)
+
+
+def test_the_rest_is_read_in_polar_coordinates_too():
+    # A pair is [r, θ], and so is a point.
+    spiral = _answered(_sample("[t, t]", PlotKind.PARAMETRIC, ("t",), polar=True))
+    assert float(_radii(spiral).max()) == pytest.approx(np.pi, rel=1e-5)
+    points = _answered(
+        _sample("[[1, 0], [2, π/2]]", PlotKind.DATA, (), polar=True)
+    )
+    assert list(points["xs"]) == pytest.approx([1.0, 0.0], abs=1e-6)
+    assert list(points["ys"]) == pytest.approx([0.0, 2.0], abs=1e-6)
+    # `y - SIN(x) = 0` is the circle `r = SIN(θ)` about (0, 1/2), as `y = SIN(x)` is.
+    contour = _answered(
+        _sample("y - SIN(x) = 0", PlotKind.IMPLICIT, ("x", "y"), polar=True)
+    )
+    xs, ys = contour["xs"].astype(np.float64), contour["ys"].astype(np.float64)
+    real = np.isfinite(xs)
+    assert np.allclose(np.hypot(xs[real], ys[real] - 0.5), 0.5, atol=0.02)
+    # A region is shaded where r is not negative: `r < 1` is the unit disk.
+    disk = _answered(
+        _sample("r < 1", PlotKind.REGION, ("r",), polar=True, size=(41.0, 41.0))
+    )
+    nx, ny = disk["nx"], disk["ny"]
+    inside = np.asarray(disk["mask"], dtype=bool).reshape(ny, nx)[::-1].T
+    xs = np.linspace(VIEW[0], VIEW[1], nx)
+    ys = np.linspace(VIEW[0], VIEW[1], ny)
+    grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
+    assert np.array_equal(inside, np.hypot(grid_x, grid_y) < 1)
+
+
+def test_a_polar_curve_traced_says_the_coordinate_its_expression_gives():
+    table = sampler.methods(lambda _partial: None)
+    model = _plot("θ = π/2", PlotKind.IMPLICIT, ("θ",))
+    model.reread(True)
+    request = asking.Trace(pane=1, plot=1, generation=1, model=model, at=2.0)
+    answer = table[asking.TRACE](request)
+    assert "r = 2.000000   θ = 1.570796" in answer["words"]
+    assert (answer["x"], answer["y"]) == pytest.approx((0.0, 2.0), abs=1e-9)
 
 
 def test_an_implicit_curve_comes_back_as_a_contour_of_segments():
@@ -1579,10 +1657,10 @@ def test_a_feature_scan_names_the_curve_a_crossing_is_with():
 
 def test_the_same_expression_is_lambdified_once_however_often_it_is_drawn():
     held = sampler.Closures()
-    first = sampler._riding(held, _plot("SIN(x)"), False)
+    first = sampler._riding(held, _plot("SIN(x)"))
     assert first.closure is None
     sampler._sampled(held, _sample("SIN(x)"), lambda _partial: None)
-    second = sampler._riding(held, _plot("SIN(x)"), False)
+    second = sampler._riding(held, _plot("SIN(x)"))
     assert second.closure is not None
 
 
@@ -1599,7 +1677,22 @@ def test_the_cache_is_keyed_by_content_and_not_by_who_asked():
         yrange=VIEW,
         size=CANVAS,
     )
-    assert sampler._riding(held, elsewhere.model, False).closure is not None
+    assert sampler._riding(held, elsewhere.model).closure is not None
+
+
+def test_a_pair_cached_in_one_pane_is_placed_by_the_coordinates_of_another():
+    # The cache holds a pair's coordinates, which each pane places in its own
+    # coordinates: [t, t] is a spiral in a polar pane and a line in a Cartesian one.
+    held = sampler.Closures()
+
+    def placed(polar):
+        request = _sample("[t, t]", PlotKind.PARAMETRIC, ("t",), polar=polar)
+        return sampler._sampled(held, request, lambda _partial: None)
+
+    spiral, line = placed(True), placed(False)
+    assert float(np.nanmax(np.abs(spiral["ys"]))) < 2.0
+    real = np.isfinite(line["xs"])
+    assert np.allclose(line["xs"][real], line["ys"][real])
 
 
 def test_two_readings_of_one_tree_are_two_entries():

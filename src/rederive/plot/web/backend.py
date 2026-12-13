@@ -65,6 +65,7 @@ from rederive.plot.model import (
     entered,
     kept_ranges,
     placed,
+    turns,
 )
 from rederive.plot.protocol import PARAMETRIZED, PlotKind, Prefer, WindowKind
 from rederive.plot.session import said
@@ -223,8 +224,8 @@ class Pane:
         self.demonstrating = False
         #: Whether the pane's expressions use degrees, for polar curves and readings.
         self.degrees = False
-        #: Whether univariate curves are read as r = f(θ). Set by the page's toggle,
-        #: which rereads every curve immediately.
+        #: Whether the pane's coordinates are polar. Set by the page's toggle, which
+        #: rereads every plot immediately.
         self.polar = False
         #: View history and the equal-scales lock. The current ranges live on the page,
         #: where drags change them; the history is here because Back is a command.
@@ -299,11 +300,8 @@ class Pane:
         # from the latest plot's worksheet.
         self.degrees = plot.context.angle is Angle.DEGREE
         self._state, self._context = plot.state, plot.context
-        # Polar mode belongs to the view, so a univariate curve added to a polar pane is
-        # read as r = f(θ) from the start.
-        reread = view.reread(shown.kind, self.polar)
-        if reread is not None:
-            shown.kind = reread
+        # A plot is read in the pane's coordinates, polar or Cartesian.
+        shown.reread(self.polar)
         self.plots.append(shown)
         self.page.add(shown.serial, self._spec(shown))
         self.retitle()
@@ -462,25 +460,23 @@ class Pane:
         self.page.said(said.format(named=plot.named))
 
     def repolar(self, polar: bool) -> None:
-        """Toggle polar mode and reread every curve it applies to.
+        """Switch the pane's coordinates and read every plot again in them.
 
-        Polar mode belongs to the view and is tracked here because the curve kind
-        decides what is sampled. The page is told so its grid and pointer readout
+        The coordinates are tracked here because a plot's reading decides what is
+        sampled (see `Plot.reread`). The page is told so its grid and pointer readout
         follow.
         """
         self.polar = bool(polar)
         self.page.polarized(self.polar)
         self.page.lit("view.polar", self.polar)
-        self.page.said(actions.POLAR_ON if self.polar else actions.POLAR_OFF)
         for plot in self.plots:
-            reread = view.reread(plot.kind, self.polar)
-            if reread is None:
-                continue
-            plot.kind = reread
+            plot.reread(self.polar)
+            plot.trange, plot.bounds = turns(plot.context, 1)[0], None
+            plot.sampled = False
             self.page.respec(plot.serial, self._spec(plot))
             self._start(plot)
-        # A curve read as r = f(θ) has a parameter, so the range fields and axis names
-        # change too.
+        # A plot's parameter and axes depend on its reading, so the range fields and
+        # axis names change too.
         self._axes()
         self._parameter()
 
@@ -807,11 +803,12 @@ class Pane:
         The x axis is named after the variable. The y axis gets the label of the only
         curve, or nothing if there are several (that's what the legend is for). Kinds
         without an abscissa don't contribute, so a parametric pair beside `SIN(x)`
-        still leaves an x axis.
+        still leaves an x axis. In polar coordinates no variable is an axis, and
+        neither is labeled.
         """
         names = {plot.abscissa for plot in self.plots} - {""}
         single = self.plots[0] if len(self.plots) == 1 else None
-        if single is not None and single.kind in FIELDS:
+        if single is not None and single.kind in FIELDS and not single.polar:
             up = single.axes[1]
         elif single is not None and single.label and single.kind in FUNCTIONS:
             up = single.label

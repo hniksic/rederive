@@ -545,6 +545,8 @@ class Pane {
     const plot = this.plots.get(serial);
     if (plot === undefined) return;
     Object.assign(plot, spec);
+    // Read in other coordinates, a traced curve may be one no marker can ride.
+    if (this.tracing === serial && !RIDEABLE.has(plot.kind)) this._traceOff();
     this._relabel();
     this.plot.redraw();
   }
@@ -1850,9 +1852,9 @@ class Pane {
     this._relabel();
   }
 
-  // Which way the polar reading stands, which is Python's to say: what a curve
-  // is read as decides what is sampled for it, and this side draws the rings
-  // and reads the pointer out in r and θ.
+  // Whether the pane's coordinates are polar, which is Python's to say: what a
+  // plot is read as decides what is sampled for it, and this side draws the
+  // rings and reads the pointer out in r and θ.
   polarized(polar) {
     this.polar = Boolean(polar);
     this._ruling();

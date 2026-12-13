@@ -75,9 +75,10 @@ class PlotKind(StrEnum):
     than as a height over the floor. An implicit surface is an equation in three
     variables, drawn where its two sides are equal, as an implicit curve is in two.
 
-    Classification never produces `POLAR`, and no `Add` carries it. Polar is a mode of
-    the 2D view that reads every univariate curve as `r = f(θ)`; the kind marks which
-    plots in the window's list are read that way.
+    Classification never produces `POLAR`, and no `Add` carries it. Polar coordinates
+    are those of a 2D window, which reads every plot in them (see `Plot.reread`); the
+    kind marks the plots in its list that are one polar coordinate as a function of
+    the other, as a function curve and an equation solved for one variable are.
     """
 
     CURVE = "curve"

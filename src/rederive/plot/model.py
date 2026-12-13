@@ -16,32 +16,41 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 from rederive.engine.context import Angle, Context
-from rederive.model.expr import Node
+from rederive.model.expr import Kind, Node
 from rederive.plot.protocol import SHAPES, SPATIAL, Options, PlotKind
 from rederive.syntax import ParseState
+from rederive.syntax.names import GREEK_NAMES
 
 __all__ = [
+    "ANGLE",
     "FIELDS",
     "FUNCTIONS",
     "PALETTE",
     "PAPER_PALETTE",
+    "RADIUS",
     "SOLIDS",
     "SOLID_PALETTE",
     "SOLID_PAPER",
     "Plot",
+    "PolarCurve",
     "Surface",
+    "angular",
     "axis_names",
     "carving",
     "ends",
     "entered",
     "kept_ranges",
+    "names_in",
     "naming",
     "placed",
     "pointed",
+    "polar_axes",
     "reading",
     "roughly",
+    "solutions",
     "turns",
     "unreal",
     "written",
@@ -104,6 +113,84 @@ FIELDS = frozenset({PlotKind.IMPLICIT, PlotKind.REGION})
 #: Kinds drawn as a height over a rectangle, held by 3D windows. They are evaluated
 #: over a grid like fields, as functions of two variables.
 SOLIDS = frozenset({PlotKind.SURFACE, PlotKind.SURFACES})
+
+#: The names polar coordinates are read in, as in Derive: a variable named `r` is always
+#: the radius, and a Greek letter, θ above all, always the angle. `ANGLE` also stands for
+#: the angle of a field in one variable, which doesn't hold it.
+RADIUS = "r"
+ANGLE = "θ"
+
+
+def angular(name: str) -> bool:
+    """Whether `name` is always the angle in polar coordinates: a Greek letter."""
+    return name in GREEK_NAMES
+
+
+def polar_axes(names: Sequence[str]) -> tuple[str, str]:
+    """The radius and the angle of an equation or inequality in polar coordinates,
+    from its variables.
+
+    `r` is the radius and a Greek letter the angle (see `RADIUS`). Otherwise the
+    alphabetically first variable is the angle, as Derive's primary variable is, so
+    `y - SIN(x) = 0` is `r = SIN(θ)`, as `y = SIN(x)` is. A lone variable is the
+    radius unless it is Greek, so `x^2 = 4` is the circle that `x = 2` is (see
+    `Plot.curve`). The coordinate a field doesn't hold is named `RADIUS` or `ANGLE`,
+    which it doesn't hold either.
+    """
+
+    def rank(name: str) -> tuple[int, str]:
+        return (0 if angular(name) else 2 if name == RADIUS else 1, name)
+
+    ordered = sorted(names[:2], key=rank)
+    if len(ordered) == 2:
+        return ordered[1], ordered[0]
+    if ordered and angular(ordered[0]):
+        return RADIUS, ordered[0]
+    return (ordered[0] if ordered else RADIUS), ANGLE
+
+
+def names_in(node: Node) -> set[str]:
+    """All names in `node`, including function heads.
+
+    Including heads is harmless: callers only test whether a given variable is
+    present.
+    """
+    found = {str(node.value)} if node.kind is Kind.NAME else set()
+    for child in node.children:
+        found |= names_in(child)
+    return found
+
+
+def solutions(node: Node, names: Sequence[str]) -> list[tuple[str, Node]]:
+    """The ways `node` is an equation solved for one of the variables `names`: that
+    variable alone on one side and absent from the other, paired with the other side,
+    the left side's first.
+
+    `y = SIN(x)` is solved for y, `x = 1` for x, and `x = y` for either.
+    """
+    if node.kind is not Kind.REL or node.value != "=" or len(node.children) != 2:
+        return []
+    left, right = node.children
+    return [
+        (str(side.value), other)
+        for side, other in ((left, right), (right, left))
+        if side.kind is Kind.NAME
+        and str(side.value) in names
+        and str(side.value) not in names_in(other)
+    ]
+
+
+class PolarCurve(NamedTuple):
+    """A curve in polar coordinates, given as one coordinate in terms of the other.
+
+    `expression` is in `variables`, the one variable that is the other coordinate, or
+    none for a constant. It gives the radius as a function of the angle, `r = f(θ)`,
+    unless `angle` is set, when it is `θ = f(r)`.
+    """
+
+    expression: Node
+    variables: tuple[str, ...]
+    angle: bool
 
 
 def turns(context: Context, count: int) -> tuple[tuple[float, float], ...]:
@@ -236,6 +323,9 @@ class Plot:
     point_size: float = POINT_SIZE
     #: Whether the expression is evaluated anew at each point (see `Add.pointwise`).
     pointwise: bool = False
+    #: Whether the plot is read in polar coordinates, which are those of the window it
+    #: is in (see `reread`).
+    polar: bool = False
 
     @property
     def named(self) -> str:
@@ -255,18 +345,64 @@ class Plot:
     def parameter(self) -> str:
         """The status line's name for the value the marker moves along.
 
-        Polar curves always use θ, whatever the expression's variable, to avoid showing
-        e.g. `x = 0.50   x = 0.11` for both the angle and the abscissa.
+        A polar curve names the coordinate, θ or r, whatever the expression's variable,
+        to avoid showing e.g. `x = 0.50   x = 0.11` for both the angle and the abscissa.
         """
-        return "θ" if self.kind is PlotKind.POLAR else self.variable
+        if self.kind is PlotKind.POLAR:
+            return RADIUS if self.curve.angle else ANGLE
+        return self.variable
+
+    @property
+    def coordinate(self) -> str:
+        """The coordinate a polar curve's expression gives, r or θ."""
+        return ANGLE if self.curve.angle else RADIUS
+
+    @property
+    def curve(self) -> PolarCurve:
+        """The polar curve this plot is, if its kind is `POLAR`.
+
+        It is an expression, whose value is the radius and whose variable is the angle,
+        or an equation solved for one variable, `s = f(t)`, whose other side is the
+        radius as a function of t, the angle, as Derive reads both. A variable named
+        `r` is the radius whatever its place (see `RADIUS`), so `f(r)` and `s = f(r)`
+        are the angle as a function of r, and so is `θ = f(t)`, which names the angle.
+        """
+        names = self.options.variables
+        found = solutions(self.node, names)
+        if found:
+            name, expression = found[0]
+            variables = tuple(other for other in names if other != name)
+        else:
+            name, expression, variables = self.options.vertical, self.node, names[:1]
+        return PolarCurve(expression, variables, RADIUS in variables or angular(name))
+
+    def reread(self, polar: bool) -> None:
+        """Read the plot in polar or in Cartesian coordinates, as its window is.
+
+        Every plot is drawn in the window's coordinates, the kind of most staying what
+        it is. In polar coordinates, a function curve, and an implicit curve whose
+        equation is solved for one variable, is a polar curve, read as `curve` says,
+        and in Cartesian coordinates it is again what it was.
+        """
+        self.polar = polar
+        solved = bool(solutions(self.node, self.options.variables))
+        if polar and (
+            self.kind is PlotKind.CURVE or (self.kind is PlotKind.IMPLICIT and solved)
+        ):
+            self.kind = PlotKind.POLAR
+        elif not polar and self.kind is PlotKind.POLAR:
+            self.kind = PlotKind.IMPLICIT if solved else PlotKind.CURVE
 
     @property
     def abscissa(self) -> str:
         """The name this plot suggests for the horizontal axis, or "" for none.
 
         Parametric and data plots return "", letting a function in the same window name
-        the axis.
+        the axis, and so does every plot read in polar coordinates, which have no axis
+        a variable could name.
         """
+        if self.polar:
+            return ""
         if self.kind in FUNCTIONS:
             return self.variable
         if self.kind in FIELDS:
@@ -275,13 +411,16 @@ class Plot:
 
     @property
     def axes(self) -> tuple[str, str]:
-        """The two variables a field plot is evaluated over, horizontal first.
+        """The two variables a field plot is evaluated over, horizontal first, or in
+        polar coordinates the radius first (see `polar_axes`).
 
         An equation in one variable still needs two: `y = 3` is a horizontal line and
         `x = 3` a vertical one. The lone variable is paired with another from the
         worksheet's variable order, and the two are arranged in that order.
         """
         names = self.options.variables
+        if self.polar:
+            return polar_axes(names)
         if len(names) >= 2:
             return names[0], names[1]
         order = list(self.context.order)

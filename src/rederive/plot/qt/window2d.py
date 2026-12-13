@@ -218,8 +218,9 @@ class Drawn(Plot):
     fill: Any = None
     #: The lambdified closure, once the sampling thread has built it.
     closure: Callable[..., np.ndarray] | None = None
-    #: The two closures of a parametric pair or polar curve. For a polar curve,
-    #: `closure` is r(θ), used by the polar readout.
+    #: The two closures of a parametric pair or polar curve: its coordinates, which the
+    #: window's coordinates place in the plane. For a polar curve, `closure` is its
+    #: expression's, used by the readout.
     pair: tuple[Callable[..., np.ndarray], Callable[..., np.ndarray]] | None = None
     #: The samples currently drawn, used by trace and the feature scan.
     xs: np.ndarray = field(default_factory=lambda: np.empty(0))
@@ -630,8 +631,8 @@ class Window2D(QtWidgets.QMainWindow):
         self.kind = protocol.WindowKind.TWO_D
         self.session = session
         self.plots: list[Drawn] = []
-        #: Whether univariate curves are read as r = f(θ). A mode of the whole view,
-        #: set by the toolbar toggle.
+        #: Whether the window's coordinates are polar, in which every plot is read. Set
+        #: by the toolbar toggle.
         self.polar = False
         self.current = False
         #: View history, aspect lock, and whether the initial framing was changed.
@@ -989,9 +990,8 @@ class Window2D(QtWidgets.QMainWindow):
         # Take the angle unit, parse state and context from the plot's worksheet.
         self.degrees = plot.context.angle is Angle.DEGREE
         self._state, self._context = plot.state, plot.context
-        # Polar mode belongs to the view: a univariate curve added to a polar
-        # window is read as r = f(θ), and a polar one follows the window's mode.
-        self._reread(plot)
+        # A plot is read in the window's coordinates, polar or Cartesian.
+        plot.reread(self.polar)
         plot.item = self._made(plot)
         plot.item.setCurveClickable(True, width=int(HIT_PX))
         # The curve gets the click before the view box, so clicking a curve traces
@@ -1120,12 +1120,13 @@ class Window2D(QtWidgets.QMainWindow):
         of the only curve, or nothing if there are several, since the legend names them.
 
         Kinds without an opinion on the axes, such as parametric pairs, are ignored, so
-        a window with one beside `SIN(x)` still labels the x axis.
+        a window with one beside `SIN(x)` still labels the x axis. In polar coordinates
+        no variable is an axis, and neither is labeled.
         """
         names = {plot.abscissa for plot in self.plots} - {""}
         self.item.setLabel("bottom", names.pop() if len(names) == 1 else "")
         single = self.plots[0] if len(self.plots) == 1 else None
-        if single is not None and single.kind in FIELDS:
+        if single is not None and single.kind in FIELDS and not single.polar:
             self.item.setLabel("left", single.axes[1])
         elif single is not None and single.label and single.kind in FUNCTIONS:
             self.item.setLabel("left", single.label)
@@ -1205,20 +1206,23 @@ class Window2D(QtWidgets.QMainWindow):
             )
 
     def _shaded(self, plot: Drawn, answer: Any) -> None:
-        """Draw an implicit contour or a region from the evaluated grid.
+        """Draw an implicit contour or a region from the evaluated grids.
 
         A contour is drawn as line segments separated by NaNs. A region is an image
-        behind the curves, one pixel per grid cell, stretched over the evaluated
-        rectangle.
+        behind the curves, one pixel per cell of its one grid, stretched over the
+        evaluated rectangle.
         """
-        plot.closure, xs, ys, values = answer
-        plot.grid = (xs, ys, values)
+        plot.closure, grids = answer
         if plot.kind is PlotKind.IMPLICIT:
-            plot.xs, plot.ys = _contour(xs, ys, values)
+            # A contour per grid, which together are the curve (see `resample._field`).
+            pieces = [_contour(*grid) for grid in grids]
+            plot.xs = np.concatenate([piece[0] for piece in pieces])
+            plot.ys = np.concatenate([piece[1] for piece in pieces])
             plot.item.setData(plot.xs, plot.ys, connect="finite")
             if not plot.xs.size:
                 self._nothing_real(plot)
             return
+        plot.grid = xs, ys, values = grids[0]
         plot.fill.setImage(_shading(values, plot.color), autoLevels=False)
         plot.fill.setRect(
             QtCore.QRectF(
@@ -1446,42 +1450,28 @@ class Window2D(QtWidgets.QMainWindow):
         self.canvas.setAspectLocked(checked, ratio=1.0)
 
     def _polar_mode(self, checked: bool) -> None:
-        """The `polar` toolbar toggle, a mode of the whole view.
+        """The `polar` toolbar toggle, the coordinates of the whole window.
 
-        Turning it on reads every univariate curve as r = f(θ), and turning it off
-        restores them; other kinds (parametric, data, implicit, region) are unaffected.
-        A curve switched to polar is drawn over one full turn, adjustable in the range
-        fields like any polar plot. The grid, axis labels, pointer readout and trace
-        all follow the mode.
+        Every plot is read again in the new coordinates (see `Plot.reread`) and drawn
+        anew: what it was evaluated with belongs to the old reading. A plot that is
+        parametrized in the new reading is drawn over one full turn, adjustable in the
+        range fields. The grid, axis labels, pointer readout and trace all follow.
         """
         self.polar = checked
         self._ruling()
         active = self._active
         for plot in self.plots:
-            if not self._reread(plot):
-                continue
-            # Drop the polar pair, but keep the closure, which is the same f either
-            # way. Sampling resets the range to one full turn.
-            plot.pair = None
-            plot.bounds = None
-            plot.ts = np.empty(0)
+            plot.reread(self.polar)
+            plot.closure = plot.pair = plot.bounds = plot.grid = None
+            plot.xs = plot.ys = plot.ts = np.empty(0)
             if plot is active:
                 self._trace_t = 0.0
             self._start(plot)
+        # An implicit curve read back from a polar curve can't be traced.
+        if active is not None and active.kind not in TRACEABLE:
+            self._trace_off()
         self._axis_names()
         self._show_trange()
-        self.say(actions.POLAR_ON if checked else actions.POLAR_OFF)
-
-    def _reread(self, plot: Drawn) -> bool:
-        """Set `plot`'s kind for the current view mode, returning whether it changed.
-
-        See `view.reread`.
-        """
-        reread = view.reread(plot.kind, self.polar)
-        if reread is None:
-            return False
-        plot.kind = reread
-        return True
 
     def center_on(self, point: Any) -> None:
         """Double-click: center the view on the clicked point."""
@@ -1764,8 +1754,7 @@ class Window2D(QtWidgets.QMainWindow):
         if plot is None or plot.pair is None:
             return
         self._trace_t = t
-        x = _one(plot.pair[0], t)
-        y = _one(plot.pair[1], t)
+        x, y = self._placed(plot, t)
         if not np.isfinite(x) or not np.isfinite(y):
             self._lost(plot, plot.parameter, t)
             return
@@ -1776,11 +1765,18 @@ class Window2D(QtWidgets.QMainWindow):
             f"{self._radius(plot, t)}   x = {reading(x)}   y = {reading(y)}"
         )
 
+    def _placed(self, plot: Drawn, t: float) -> tuple[float, float]:
+        """The point of a parametrized plot at parameter `t`, in the plane."""
+        assert plot.pair is not None
+        horizontal, vertical = evaluate.placed(plot.pair, plot.polar, self.degrees)
+        return _one(horizontal, t), _one(vertical, t)
+
     def _radius(self, plot: Drawn, t: float) -> str:
-        """The readout of a polar curve's r at θ, or "" for other kinds."""
+        """The readout of the coordinate a polar curve's expression gives at `t`, r or
+        θ, or "" for other kinds."""
         if plot.kind is not PlotKind.POLAR or plot.closure is None:
             return ""
-        return f"   r = {reading(_one(plot.closure, t))}"
+        return f"   {plot.coordinate} = {reading(_one(plot.closure, t))}"
 
     def _lost(self, plot: Drawn, name: str, at: float) -> None:
         """Hide the marker where the curve has no real value, and say so.
@@ -1852,8 +1848,7 @@ class Window2D(QtWidgets.QMainWindow):
         if plot.kind in PARAMETRIZED:
             if plot.pair is None:
                 return None
-            x = _one(plot.pair[0], self._trace_t)
-            y = _one(plot.pair[1], self._trace_t)
+            x, y = self._placed(plot, self._trace_t)
             return None if not (np.isfinite(x) and np.isfinite(y)) else (x, y)
         value = self._value_at(plot, self._trace_x)
         return None if value is None else (self._trace_x, value)

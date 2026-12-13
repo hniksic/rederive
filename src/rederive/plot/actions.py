@@ -40,8 +40,6 @@ __all__ = [
     "ORBIT_DEGREES",
     "PAN_SHARE",
     "PLANES",
-    "POLAR_OFF",
-    "POLAR_ON",
     "ROTATING",
     "SPIN_DEGREES",
     "SPIN_MS",
@@ -74,10 +72,6 @@ AUTOSCALED = "{named}: autoscaled to fit"
 #: or find nothing to frame, which would otherwise look like the command did nothing.
 FRAMED_ALL = "Framed on everything drawn"
 NOTHING_FRAMED = "Nothing to frame yet"
-
-#: Messages for toggling polar mode, which applies to every curve in the window.
-POLAR_ON = "Polar: curves are read as r = f(θ)"
-POLAR_OFF = "Polar off: curves are read as y = f(x)"
 
 
 @dataclass(frozen=True)

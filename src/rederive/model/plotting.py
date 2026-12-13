@@ -11,7 +11,8 @@ An expression has a reading in a 2D window and one in a 3D window, either possib
 none: `SIN(x)` is a curve in the plane and the surface `z = SIN(x)` in space, and
 `x^2 + y^2 = 4` is a circle in the plane and a cylinder in space. The window the plot
 goes to decides which is drawn. Where no window is open, the expression chooses, by
-the rules of section 5's table, first match wins.
+the rules of section 5's table, first match wins. The reading in the plane is in
+Cartesian coordinates; a polar window reads it in its own (see `Plot.reread`).
 
 Some precedence choices stand out: `[SIN(t), COS(t)]` is a parametric pair rather
 than a two-curve family (two curves are just two Plot commands into the same window),
@@ -37,6 +38,7 @@ from functools import partial
 
 from rederive.model.expr import Kind, Node
 from rederive.model.settings import Settings
+from rederive.plot.model import names_in, solutions
 from rederive.plot.protocol import (
     Member,
     Options,
@@ -257,17 +259,9 @@ def _solved(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None
     and `z = 5`, it is a surface over x and y where the scope's floor is free, while
     `w = v + 1` is a curve.
     """
-    if node.kind is not Kind.REL or node.value != "=" or len(node.children) != 2:
-        return None
     if len(names) not in (1, 2, 3):
         return None
-    left, right = node.children
-    for side, other in ((left, right), (right, left)):
-        if side.kind is not Kind.NAME:
-            continue
-        name = str(side.value)
-        if name not in names or name in _names_in(other):
-            continue
+    for name, other in solutions(node, names):
         axes = tuple(found for found in names if found != name)
         for plotted in _solutions(name, names, axes, other, scope.floor):
             if scope.allows(plotted):
@@ -397,7 +391,7 @@ def _rows(node: Node, names: tuple[str, ...]) -> Plotted | None:
     """
     members = []
     for row in node.children:
-        held = _names_in(row)
+        held = names_in(row)
         member = _spatial(row, tuple(name for name in names if name in held))
         if member is None:
             return None
@@ -497,7 +491,7 @@ def _pieces(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None
     itself."""
     found = []
     for child in node.children:
-        held = _names_in(child)
+        held = names_in(child)
         member = _read(child, tuple(name for name in names if name in held), scope)
         if member is None:
             return None
@@ -521,7 +515,7 @@ def _member(node: Node, names: tuple[str, ...], floor: bool) -> Plotted | None:
             return plotted
     if not _plain(node):
         return None
-    held = _names_in(node)
+    held = names_in(node)
     return _scalar(node, tuple(name for name in names if name in held), scope)
 
 
@@ -616,15 +610,3 @@ def learned(preferences: Prefer) -> dict[str, str | int]:
         "PlotPointSize": int(round(preferences.point_size)),
         "PlotMesh": "Wire" if preferences.wire else "Solid",
     }
-
-
-def _names_in(node: Node) -> set[str]:
-    """All names in `node`, including function heads.
-
-    Including heads is harmless: callers only test whether a given variable is
-    present.
-    """
-    found = {str(node.value)} if node.kind is Kind.NAME else set()
-    for child in node.children:
-        found |= _names_in(child)
-    return found

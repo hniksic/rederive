@@ -8,9 +8,13 @@ sampler, and draws the result if it still matches the current view.
 These rules are shared by both backends:
 
 **Every kind uses one job and one key.** A function is sampled over the abscissa, a
-parametric curve over its parameter (with error measured as distance in the plane), and
-a field over a grid at half the canvas resolution. Jobs are keyed by window and plot, so
-all kinds are debounced the same way.
+parametric or polar curve over its parameter (with error measured as distance in the
+plane), and a field over a grid at half the canvas resolution. Jobs are keyed by window
+and plot, so all kinds are debounced the same way.
+
+**Every kind is read in the window's coordinates.** A plot read in polar coordinates
+(see `Plot.reread`) has its pair, its points and its fields placed in the plane by
+them, so it is sampled in the plane as any other plot is.
 
 **Data plots are not resampled on view changes.** The drawing side clips and
 downsamples them itself.
@@ -31,11 +35,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from rederive.engine.context import Context
 from rederive.plot import view
-from rederive.plot.model import DEFAULT_TURN, DEFAULT_TURN_DEGREES, FIELDS, Plot
+from rederive.plot.model import (
+    DEFAULT_TURN,
+    DEFAULT_TURN_DEGREES,
+    FIELDS,
+    Plot,
+    PolarCurve,
+)
 from rederive.plot.protocol import PARAMETRIZED, SPATIAL, PlotKind
 
-__all__ = ["grid_job", "job", "keyed", "volume_count", "wanted"]
+__all__ = ["expressed", "grid_job", "job", "keyed", "volume_count", "wanted"]
 
 #: Delay after the last view change before resampling: long enough that a drag causes
 #: one resample rather than sixty, short enough to feel immediate on release.
@@ -84,18 +95,18 @@ def job(
     """The sampling job for a 2D plot over a view.
 
     The result depends on the plot kind: a pair of arrays for a function or data plot,
-    a sampled path for a parametric curve, a grid for a field.
+    a sampled path for a parametric or polar curve, grids for a field.
     """
     from rederive.plot import evaluate
 
     node, context = plot.node, plot.context
     pointwise = getattr(plot, "pointwise", False)
     if plot.kind in FIELDS:
-        return _field(plot, xrange, yrange, size)
+        return _field(plot, xrange, yrange, size, degrees)
     if plot.kind in PARAMETRIZED:
         return _curve(plot, xrange, yrange, size, degrees)
     if plot.kind is PlotKind.DATA:
-        return lambda report: evaluate.points(node, context, pointwise)
+        return _points(plot, degrees)
     variables = plot.options.variables
     closure = plot.closure
 
@@ -260,43 +271,70 @@ def _curve(
     calling sympy. The first sampling is over one full turn. Bounds typed in the range
     fields arrive as expressions (e.g. `-π`) and are evaluated here once.
 
-    A polar curve is turned into a parametric pair here. r(θ) is kept alongside the pair
-    because the readout and trace are in r and θ.
+    The pair kept is the curve's coordinates, which the window's coordinates place in
+    the plane (see `evaluate.placed`). A polar curve's are made of its expression's
+    closure, which is kept too, since the readout and trace show its value.
     """
     from rederive.plot import evaluate
 
-    node, context, options = plot.node, plot.context, plot.options
     pointwise = getattr(plot, "pointwise", False)
-    names = options.variables or ("t",)
-    made, radius, known = plot.pair, plot.closure, plot.trange
-    pending = plot.bounds
-    polar = plot.kind is PlotKind.POLAR
+    made, inner, known = plot.pair, plot.closure, plot.trange
+    pending, polar = plot.bounds, plot.polar
+    curve = plot.curve if plot.kind is PlotKind.POLAR else None
+    node, context = plot.node, plot.context
+    names = plot.options.variables or ("t",)
     turn = DEFAULT_TURN_DEGREES if degrees else DEFAULT_TURN
 
     def work(report: Callable[..., None]) -> Any:
-        pair, inner, trange = made, radius, known
+        pair, closure, trange = made, inner, known
         if pair is None:
-            if polar:
-                # A curve switched to polar by the view already has its closure, and
-                # r = f(θ) uses the same f.
-                if inner is None:
-                    inner = evaluate.closure(node, context, names, pointwise)
-                pair = evaluate.polar_pair(inner, degrees)
+            if curve is not None:
+                if closure is None:
+                    closure = expressed(curve, context, pointwise)
+                pair = evaluate.polar_curve(closure, curve.angle)
             else:
                 pair = evaluate.pair(node, context, names, pointwise)
             trange = (-turn, turn)
-        if inner is not None:
-            evaluate.budgeted(inner)
-        evaluate.budgeted(pair[0])
+        for one in (closure, pair[0]):
+            if one is not None:
+                evaluate.budgeted(one)
         if pending is not None:
             low = evaluate.number(pending[0], context, trange[0])
             high = evaluate.number(pending[1], context, trange[1])
             if high > low:
                 trange = (low, high)
+        horizontal, vertical = evaluate.placed(pair, polar, degrees)
         sampled = evaluate.sample_curve(
-            pair[0], pair[1], trange, xrange, yrange, size, report=report
+            horizontal, vertical, trange, xrange, yrange, size, report=report
         )
-        return pair, inner, sampled, trange
+        return pair, closure, sampled, trange
+
+    return work
+
+
+def expressed(
+    curve: PolarCurve, context: Context, pointwise: bool = False
+) -> Callable[..., Any]:
+    """The closure of a polar curve's expression, in its variable."""
+    from rederive.plot import evaluate
+
+    names = curve.variables or ("t",)
+    return evaluate.closure(curve.expression, context, names, pointwise)
+
+
+def _points(plot: Any, degrees: bool) -> Callable[..., Any]:
+    """The sampling job for a data plot: its points, which in polar coordinates are
+    `[r, θ]`, as Derive reads them."""
+    from rederive.plot import evaluate
+
+    node, context, polar = plot.node, plot.context, plot.polar
+    pointwise = getattr(plot, "pointwise", False)
+
+    def work(_report: Callable[..., None]) -> Any:
+        xs, ys = evaluate.points(node, context, pointwise)
+        if polar:
+            return evaluate.polar_points(xs, ys, degrees)
+        return xs, ys
 
     return work
 
@@ -306,12 +344,17 @@ def _field(
     xrange: tuple[float, float],
     yrange: tuple[float, float],
     size: tuple[float, float],
+    degrees: bool,
 ) -> Callable[..., Any]:
     """The sampling job for an implicit curve or a region.
 
     Both are fields evaluated over the visible rectangle and recomputed whenever the
     view changes, so zooming into a contour reveals detail rather than magnifying it.
     The grid is at half the canvas resolution (see `GRID_SHARE`).
+
+    The answer is the closure and the grids it was evaluated over: one in Cartesian
+    coordinates and for a region, and for an implicit curve in polar coordinates those
+    `evaluate.polar_grids` makes, whose contours together are the curve.
     """
     from rederive.plot import evaluate
 
@@ -320,6 +363,7 @@ def _field(
     names = plot.axes
     made = plot.closure
     implicit = plot.kind is PlotKind.IMPLICIT
+    polar = plot.polar
     most = POINTWISE_FIELD if pointwise else MAX_GRID
     nx = int(min(max(size[0] * GRID_SHARE, 2), most))
     ny = int(min(max(size[1] * GRID_SHARE, 2), most))
@@ -330,7 +374,10 @@ def _field(
             reading = evaluate.difference if implicit else evaluate.mask
             f = reading(node, context, names, pointwise)
         evaluate.budgeted(f)
-        xs, ys, values = evaluate.grid_eval(f, xrange, yrange, nx, ny)
-        return f, xs, ys, values
+        if polar:
+            grids = evaluate.polar_grids(f, xrange, yrange, nx, ny, degrees, implicit)
+        else:
+            grids = (evaluate.grid_eval(f, xrange, yrange, nx, ny),)
+        return f, grids
 
     return work

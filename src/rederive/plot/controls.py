@@ -308,7 +308,7 @@ FLAT: tuple[Control, ...] = (
         web=("p",),
         menu=False,
         bar="polar",
-        hint="Show every curve as r = f(θ)",
+        hint="Draw everything in polar coordinates",
     ),
     # Key-only commands: forward through the view history, and zoom.
     Control(
