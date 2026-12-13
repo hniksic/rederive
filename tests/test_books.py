@@ -24,8 +24,9 @@ Lines are separated by `; `.
 
 The expected value is what the book prints, in author notation. Where a book shows six
 digits, as the older Derives did, the case approximates at six. Where the book
-shows the same answer in another spelling, the case asserts this program's spelling and
-says so. Where the book's Derive is wrong, the case asserts the right answer and says so.
+shows the same answer in another spelling, or its solutions in another order, the case
+asserts this program's and says so. Where the book's Derive is wrong, the case asserts
+the right answer and says so.
 Plots, and answers the program is known to get wrong, are left out.
 """
 
@@ -95,17 +96,19 @@ DERIVE_6 = [
         "0.70710678118654752440084436210484903",
     ),
     ("p. 21", "S #e+#e+#e+e", "e + 3*#e"),
+    # The book lists the solutions in Derive's order, `x = 1/2 - SQRT(5)/2 OR x =
+    # SQRT(5)/2 + 1/2 OR x = -1/2`; this program lists them ascending.
     (
         "p. 36",
         "S SOLVE(0 = x^3 - x^2/2 - 3x/2 - 1/2, x)",
-        "x = 1/2 - SQRT(5)/2 OR x = SQRT(5)/2 + 1/2 OR x = -1/2",
+        "x = 1/2 - SQRT(5)/2 OR x = -1/2 OR x = SQRT(5)/2 + 1/2",
     ),
     # The book's Derive reorders the roots as it approximates them, `x = 1.618033988`
     # first; this keeps the exact answer's order.
     (
         "p. 37",
         "X SOLVE(0 = x^3 - x^2/2 - 3x/2 - 1/2, x)",
-        "x = -0.6180339887 OR x = 1.618033988 OR x = -0.5",
+        "x = -0.6180339887 OR x = -0.5 OR x = 1.618033988",
     ),
 ]
 
@@ -118,16 +121,17 @@ async def test_introduction_to_derive_6(where, script, expected):
 # -- Introduction to Derive 5 ---------------------------------------------------------
 
 DERIVE_5 = [
+    # As for Derive 6 above, the book lists the solutions in Derive's order, ending
+    # with `x = -2`, and approximated, `x = 1.618033988` first.
     (
         "p. 36",
         "S SOLVE(0 = x^4/2 + 3x^3/4 - 5x^2/4 - 7x/4 - 1/2, x)",
-        "x = 1/2 - SQRT(5)/2 OR x = SQRT(5)/2 + 1/2 OR x = -1/2 OR x = -2",
+        "x = -2 OR x = 1/2 - SQRT(5)/2 OR x = -1/2 OR x = SQRT(5)/2 + 1/2",
     ),
-    # As for Derive 6 above, the book lists `x = 1.618033988` first.
     (
         "p. 37",
         "X SOLVE(0 = x^4/2 + 3x^3/4 - 5x^2/4 - 7x/4 - 1/2, x)",
-        "x = -0.6180339887 OR x = 1.618033988 OR x = -0.5 OR x = -2",
+        "x = -2 OR x = -0.6180339887 OR x = -0.5 OR x = 1.618033988",
     ),
     (
         "p. 36",
@@ -287,7 +291,8 @@ CALCULUS_CONCEPTS = [
     ("0.17", "F x^3 - 2x^2 + x - 2", "(x - 2)*(x^2 + 1)"),
     # Chapter 1, graphs and derivatives
     ("1.2", "S DIF(2x^4 - 3x^3, x)", "x^2*(8*x - 9)"),
-    ("1.2", "S SOLVE(8x^3 - 9x^2 = 0, x)", "x = 9/8 OR x = 0"),
+    # The book lists `x = 9/8` first, in Derive's order.
+    ("1.2", "S SOLVE(8x^3 - 9x^2 = 0, x)", "x = 0 OR x = 9/8"),
     ("1.2", "S SOLVE(DIF(a x^2 + b x + c, x), x)", "x = -b/(2*a)"),
     ("1.2", "S SUBST(a x^2 + b x + c, x, -b/(2a))", "c - b^2/(4*a)"),
     ("Fig. 1.2", "S LIM((3x^3 + 5x^2 - x + 1)/(x^3 - 1), x, inf)", "3"),
@@ -893,7 +898,8 @@ MATRIX_WORKSHOP = [
         "[[1, 0, 0, 8/3], [0, 1, 0, -11/3], [0, 0, 1, -4/3]]",
     ),
     ("pp. 6-7", f"{A}; S trace(A)", "2"),
-    ("pp. 6-7", f"{A}; S eigenvalues(A)", "[1, -2, 3]"),
+    # The book lists them in Derive's order, `[1, -2, 3]`.
+    ("pp. 6-7", f"{A}; S eigenvalues(A)", "[-2, 1, 3]"),
     ("pp. 6-7", f"{A}; S charpoly(A)", "-w^3 + 2*w^2 + 5*w - 6"),
     ("pp. 6-7", f"{A}; L charpoly(A,z) = 0 | z", ["z = -2", "z = 1", "z = 3"]),
     ("pp. 6-7", f"{A}; S [element(A,2,3), element(A,2)]", "[-1, [3, 2, -1]]"),
@@ -1436,7 +1442,7 @@ EXPLORING_MATH = [
     ("p. 101", "S TAYLOR(tanx,x,0,7)", "17*x^7/315 + 2*x^5/15 + x^3/3 + x"),
     # The book's Derive 2 answers the vector [-7*pi/6, pi/6, 5*pi/6], the members of
     # these families that Derive 6.10 lists too, as a disjunction.
-    ("p. 106", "S solve(sinx=1/2,x)", "x = 2*pi*@n1 + 5*pi/6 OR x = 2*pi*@n1 + pi/6"),
+    ("p. 106", "S solve(sinx=1/2,x)", "x = 2*pi*@n1 + pi/6 OR x = 2*pi*@n1 + 5*pi/6"),
     (
         "ch. 11",
         "L (sin(x))^2=1/4 | x",

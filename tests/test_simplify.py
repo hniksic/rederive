@@ -3308,7 +3308,7 @@ def test_a_cancelling_square_and_a_reciprocal_tangent_are_written_as_derive_does
         ("ITERATES(5, y, 0, -2)", "[0, ?, ?]"),
         # Without a single inverse, the equation is solved at each value and its first
         # solution taken.
-        ("ITERATE(pi*u*(8 - 2*u^2/3), u, 0, -1)", "0"),
+        ("ITERATE(pi*u*(8 - 2*u^2/3), u, 0, -1)", "-2*SQRT(3)"),
         # A command's answer in a test compares as its value.
         ("IF(SOLVE(2 = 2) = true, 1, 2, 3)", "1"),
         ("SELECT(SOLVE(n = 2) /= true, n, 1, 3)", "[1, 3]"),

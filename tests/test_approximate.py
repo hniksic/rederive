@@ -53,8 +53,8 @@ def test_approximating_the_solutions_of_an_equation_keeps_their_order():
     solved = simp("SOLVE(x^3 + 15*x^2 + 111*x + 442, x)")
     assert simp(solved) == solved
     assert approx(parse(solved), Context(), 10).text == (
-        "x = -3.484198573 - 6.549271860*#i OR x = -3.484198573 + 6.549271860*#i "
-        "OR x = -8.031602853"
+        "x = -8.031602853 OR x = -3.484198573 + 6.549271860*#i "
+        "OR x = -3.484198573 - 6.549271860*#i"
     )
     assert approx(parse("x = pi OR x = #e OR x = 1/3"), Context(), 6).text == (
         "x = 3.14159 OR x = 2.71828 OR x = 0.333333"
@@ -713,9 +713,9 @@ def test_a_value_with_a_variable_is_carried_exactly():
 @pytest.mark.parametrize(
     "text",
     [
-        "PROG(q := SOLUTIONS(s^2 - 2, s), LIM((s - q SUB 1)/(s^2 - 2), s, q SUB 1))",
+        "PROG(q := SOLUTIONS(s^2 - 2, s), LIM((s - q SUB 2)/(s^2 - 2), s, q SUB 2))",
         "PROG(q := SQRT(2), LIM((s - q)/(s^2 - 2), s, q))",
-        "LIM((s - R(s^2 - 2) SUB 1)/(s^2 - 2), s, R(s^2 - 2) SUB 1)",
+        "LIM((s - R(s^2 - 2) SUB 2)/(s^2 - 2), s, R(s^2 - 2) SUB 2)",
     ],
     ids=str,
 )

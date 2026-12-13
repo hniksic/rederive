@@ -7,9 +7,9 @@ expectation.
 Almost every value was checked against the original; the rest are quoted from the 3.14
 manual and the 6.1 help. Where the engine deliberately differs, its answer is recorded
 and the case says why; nothing is weakened to make a test pass. The deliberate
-differences are: the order of the soLve command's solutions, the order of the solutions
-`SOLVE` and `SOLUTIONS` find in an interval, which go along the real line, and the last
-digit of a rounded root.
+differences are: the order of the solutions, which soLve, `SOLVE`, `SOLUTIONS`, `NSOLVE`
+and `NSOLUTIONS` list in one order, the reals ascending (see `solving._ordered`), and
+the last digit of a rounded root.
 """
 
 from __future__ import annotations
@@ -277,7 +277,7 @@ def test_an_equation_in_powers_of_a_number_has_its_real_solutions_on_the_real_li
         "x = 2 + 2*#i*pi*@n1/LN(3)",
     ]
     assert simp("SOLVE(9^x - 10*3^x + 9 = 0, x, -10, 10)") == "x = 0 OR x = 2"
-    assert simp("SOLVE(9^x - 10*3^x + 9 = 0, x, Real)") == "x = 2 OR x = 0"
+    assert simp("SOLVE(9^x - 10*3^x + 9 = 0, x, Real)") == "x = 0 OR x = 2"
 
 
 @pytest.mark.parametrize(("text", "expected"), EXPONENTIALS, ids=str)
@@ -472,10 +472,17 @@ def test_the_order_of_several_solutions_is_ours_and_not_the_originals():
     assert sol("x^2 - 4") == ["x = -2", "x = 2"]
 
 
-def test_complex_solutions_go_round_the_circle():
-    """Complex solutions are ordered by angle from the positive real axis, keeping
-    conjugate pairs together with the positive imaginary part first."""
-    assert sol("x^4 = -4") == ["x = 1 + #i", "x = 1 - #i", "x = -1 + #i", "x = -1 - #i"]
+def test_complex_solutions_go_along_the_real_axis():
+    """Complex solutions are ordered by their real part, then by the size of their
+    imaginary part, keeping conjugate pairs together with the positive imaginary part
+    first."""
+    assert sol("x^4 = -4") == ["x = -1 + #i", "x = -1 - #i", "x = 1 + #i", "x = 1 - #i"]
+    assert sol("(x^2 - 2*x + 2)*(x^2 - 2*x + 5)") == [
+        "x = 1 + #i",
+        "x = 1 - #i",
+        "x = 1 + 2*#i",
+        "x = 1 - 2*#i",
+    ]
     assert sol("x^4 = 16") == ["x = -2", "x = 2", "x = 2*#i", "x = -2*#i"]
 
 
@@ -483,9 +490,8 @@ def test_a_binomial_is_solved_as_one_real_root_times_the_roots_of_unity():
     """The real root appears once per solution, as a factor, not once per term."""
     answers = sol("x^100 = 12")
     assert len(answers) == 100
-    assert answers[:4] == [
-        "x = -12^(1/100)",
-        "x = 12^(1/100)",
+    assert answers[:2] == ["x = -12^(1/100)", "x = 12^(1/100)"]
+    assert answers[-2:] == [
         "x = 12^(1/100)*(COS(pi/50) + #i*SIN(pi/50))",
         "x = 12^(1/100)*(COS(pi/50) - #i*SIN(pi/50))",
     ]
@@ -512,22 +518,22 @@ def test_a_periodic_equation_is_solved_by_its_families():
 
 #: The families are written with the principal values Derive writes their members with,
 #: brought within half a step of zero, and families that make up one of a shorter step
-#: are that family. SOLVE writes them in the reverse of the order of SOLUTIONS, which is
-#: the order of their offsets.
+#: are that family. SOLVE writes them in the order of SOLUTIONS, which is the order of
+#: their offsets.
 PERIODIC_FAMILIES = [
     ("SOLVE(SIN(x) = 0, x)", "x = pi*@n1"),
-    ("SOLVE(SIN(x) = 1/2, x)", "x = 2*pi*@n1 + 5*pi/6 OR x = 2*pi*@n1 + pi/6"),
+    ("SOLVE(SIN(x) = 1/2, x)", "x = 2*pi*@n1 + pi/6 OR x = 2*pi*@n1 + 5*pi/6"),
     ("SOLVE(SIN(x) = -1/2, x)", "x = 2*pi*@n1 - 5*pi/6 OR x = 2*pi*@n1 - pi/6"),
     # `ASIN(1)` and `pi - ASIN(1)` are one family.
     ("SOLVE(SIN(x) = 1, x)", "x = 2*pi*@n1 + pi/2"),
     ("SOLVE(SIN(x) = -1, x)", "x = 2*pi*@n1 - pi/2"),
-    ("SOLVE(SIN(x) = SQRT(2)/2, x)", "x = 2*pi*@n1 + 3*pi/4 OR x = 2*pi*@n1 + pi/4"),
+    ("SOLVE(SIN(x) = SQRT(2)/2, x)", "x = 2*pi*@n1 + pi/4 OR x = 2*pi*@n1 + 3*pi/4"),
     ("SOLVE(SIN(2*x) = 1, x)", "x = pi*@n1 + pi/4"),
-    ("SOLVE(SIN(x) = a, x)", "x = -ASIN(a) + 2*pi*@n1 + pi OR x = ASIN(a) + 2*pi*@n1"),
+    ("SOLVE(SIN(x) = a, x)", "x = ASIN(a) + 2*pi*@n1 OR x = -ASIN(a) + 2*pi*@n1 + pi"),
     (
         "SOLVE(SIN(x) = 2, x)",
-        "x = 2*pi*@n1 + pi/2 - #i*LN(SQRT(3) + 2)"
-        " OR x = 2*pi*@n1 + pi/2 + #i*LN(SQRT(3) + 2)",
+        "x = 2*pi*@n1 + pi/2 + #i*LN(SQRT(3) + 2)"
+        " OR x = 2*pi*@n1 + pi/2 - #i*LN(SQRT(3) + 2)",
     ),
     ("SOLVE(COS(x) = 0, x)", "x = pi*@n1 + pi/2"),
     ("SOLVE(COS(x) = 1/2, x)", "x = 2*pi*@n1 - pi/3 OR x = 2*pi*@n1 + pi/3"),
@@ -544,7 +550,7 @@ PERIODIC_FAMILIES = [
     # gives, though `1 - 7*pi/6` is nearer the origin than `5*pi/6 + 1`.
     (
         "SOLVE(SIN(x - 1) = 1/2, x)",
-        "x = 2*pi*@n1 + 5*pi/6 + 1 OR x = 2*pi*@n1 + pi/6 + 1",
+        "x = 2*pi*@n1 + pi/6 + 1 OR x = 2*pi*@n1 + 5*pi/6 + 1",
     ),
     # A polynomial in SIN: the families of each of its roots, `pi/6` and `5*pi/6` for
     # `1/2`, `7*pi/6` and `-pi/6` for `-1/2`, which make two with a step of `pi`.
@@ -566,17 +572,17 @@ PERIODIC_FAMILIES = [
     ("SOLVE(x + #e^(-y) = 0, y)", "y = -LN(-x) + 2*#i*pi*@n1"),
     ("SOLVE(#e^(-x) = 2, x)", "x = -LN(2) + 2*#i*pi*@n1"),
     # A sine and a cosine of one angle beside a constant are one sine.
-    ("SOLVE(SIN(x) + COS(x) = 1, x)", "x = 2*pi*@n1 + pi/2 OR x = 2*pi*@n1"),
-    ("SOLVE(SIN(x) - COS(x) = 1, x)", "x = 2*pi*@n1 + pi OR x = 2*pi*@n1 + pi/2"),
-    ("SOLVE(SIN(2*x) + COS(2*x) = 1, x)", "x = pi*@n1 + pi/4 OR x = pi*@n1"),
+    ("SOLVE(SIN(x) + COS(x) = 1, x)", "x = 2*pi*@n1 OR x = 2*pi*@n1 + pi/2"),
+    ("SOLVE(SIN(x) - COS(x) = 1, x)", "x = 2*pi*@n1 + pi/2 OR x = 2*pi*@n1 + pi"),
+    ("SOLVE(SIN(2*x) + COS(2*x) = 1, x)", "x = pi*@n1 OR x = pi*@n1 + pi/4"),
     ("SOLVE(3*SIN(x) + 4*COS(x) = 5, x)", "x = 2*pi*@n1 + pi/2 - ATAN(4/3)"),
     # A coefficient that is a parameter divides the families.
     (
         "SOLVE(SIN(k*x) = 1/2, x)",
-        "x = 2*pi*@n1/k + 5*pi/(6*k) OR x = 2*pi*@n1/k + pi/(6*k)",
+        "x = 2*pi*@n1/k + pi/(6*k) OR x = 2*pi*@n1/k + 5*pi/(6*k)",
     ),
     ("SOLVE(TAN(k*x) = 1, x)", "x = pi*@n1/k + pi/(4*k)"),
-    ("SOLVE(SIN(x/k) = 1/2, x)", "x = 2*pi*@n1*k + 5*pi*k/6 OR x = 2*pi*@n1*k + pi*k/6"),
+    ("SOLVE(SIN(x/k) = 1/2, x)", "x = 2*pi*@n1*k + pi*k/6 OR x = 2*pi*@n1*k + 5*pi*k/6"),
     # The member where the divisor vanishes is left out, and `inf` is no value.
     ("SOLVE(SIN(x)/x = 0, x)", "x = IF(@n1 /= 0, pi*@n1)"),
 ]
@@ -591,13 +597,13 @@ def test_a_periodic_equation_is_written_as_its_families(text, expected):
 PERIODIC_SYSTEMS = [
     (
         "SOLVE([y = SIN(x), y = COS(x)], [x, y])",
-        "[x = 2*pi*@n1 + pi/4 AND y = SQRT(2)/2,"
-        " x = 2*pi*@n1 - 3*pi/4 AND y = -SQRT(2)/2]",
+        "[x = 2*pi*@n1 - 3*pi/4 AND y = -SQRT(2)/2,"
+        " x = 2*pi*@n1 + pi/4 AND y = SQRT(2)/2]",
     ),
     ("SOLVE([TAN(x) = 1, y = x], [x, y])", "[x = pi*@n1 + pi/4 AND y = pi*@n1 + pi/4]"),
     (
         "SOLVE([SIN(x)^2 = 1/4, y = 1], [x, y])",
-        "[x = pi*@n1 + pi/6 AND y = 1, x = pi*@n1 - pi/6 AND y = 1]",
+        "[x = pi*@n1 - pi/6 AND y = 1, x = pi*@n1 + pi/6 AND y = 1]",
     ),
     (
         "SOLVE([SIN(x) = 1/2, y = x], [x, y])",
@@ -614,7 +620,7 @@ PERIODIC_SYSTEMS = [
     ("SOLVE([SIN(x) = 0, COS(y) = 1], [x, y])", "[x = pi*@n1 AND y = 2*pi*@n2]"),
     (
         "SOLUTIONS([COS(x) = 1/2, y = 2*x], [x, y])",
-        "[[2*pi*@n1 + pi/3, 4*pi*@n1 + 2*pi/3], [2*pi*@n1 - pi/3, 4*pi*@n1 - 2*pi/3]]",
+        "[[2*pi*@n1 - pi/3, 4*pi*@n1 - 2*pi/3], [2*pi*@n1 + pi/3, 4*pi*@n1 + 2*pi/3]]",
     ),
 ]
 
@@ -647,8 +653,8 @@ def test_a_family_shared_by_two_others_adds_no_solution():
     of both."""
     text = "SOLUTIONS(x = (a^2 - r^2)*COS(t)/(2*(a*COS(t) - r)), t)"
     assert simp(text) == (
-        "[ACOS(2*r*x/(2*a*x - a^2 + r^2)) + 2*pi*@n1,"
-        " 2*pi*@n1 - ACOS(2*r*x/(2*a*x - a^2 + r^2))]"
+        "[2*pi*@n1 - ACOS(2*r*x/(2*a*x - a^2 + r^2)),"
+        " ACOS(2*r*x/(2*a*x - a^2 + r^2)) + 2*pi*@n1]"
     )
 
 
@@ -689,10 +695,10 @@ MERGED_FAMILIES = [
     # Sympy finds 0 alone here.
     ("SOLVE(x*TAN(x) = 0, x)", "x = pi*@n1"),
     ("SOLVE(SIN(x) = 0 OR x = 2*pi, x)", "x = pi*@n1"),
-    ("SOLVE((x - 1/2)*SIN(x) = 0, x)", "x = 1/2 OR x = pi*@n1"),
-    ("SOLVE(COS(x)^2 - COS(x) = 0, x)", "x = pi*@n1 + pi/2 OR x = 2*pi*@n1"),
+    ("SOLVE((x - 1/2)*SIN(x) = 0, x)", "x = pi*@n1 OR x = 1/2"),
+    ("SOLVE(COS(x)^2 - COS(x) = 0, x)", "x = 2*pi*@n1 OR x = pi*@n1 + pi/2"),
     # Multiples of `pi/4` or `pi/6`: those of `pi/6`, and the odd multiples of `pi/4`.
-    ("SOLVE(SIN(4*x) = 0 OR SIN(6*x) = 0, x)", "x = pi*@n1/2 + pi/4 OR x = pi*@n1/6"),
+    ("SOLVE(SIN(4*x) = 0 OR SIN(6*x) = 0, x)", "x = pi*@n1/6 OR x = pi*@n1/2 + pi/4"),
     # Families of different answers are not merged: each has its own integer.
     (
         "[SOLVE(SIN(x) = 0, x), SOLVE(COS(x) = 0, x)]",
@@ -727,7 +733,7 @@ def test_the_value_of_a_function_of_a_value_is_solved_by_that_value():
     """`SIN(x) = SIN(y)` holds exactly where `x` is `y` or `pi - y` up to whole turns,
     for every `y`, where `ASIN(SIN(y))` is `y` only between `-pi/2` and `pi/2`."""
     assert simp("SOLVE(SIN(x) = SIN(y), x)") == (
-        "x = -y + 2*pi*@n1 + pi OR x = y + 2*pi*@n1"
+        "x = y + 2*pi*@n1 OR x = -y + 2*pi*@n1 + pi"
     )
     assert simp("SOLVE(COS(x) = COS(y), x)") == "x = 2*pi*@n1 - y OR x = y + 2*pi*@n1"
     assert simp("SOLVE(TAN(x) = TAN(y), x)") == "x = y + pi*@n1"
@@ -741,7 +747,7 @@ UNIT_FAMILIES = [
     ("SOLVE(#e^(2*pi*#i*x) = 1, x)", "x = @n1"),
     ("SOLVE(SIN(pi*(x - 1)) = 0, x)", "x = @n1"),
     ("SOLVE([SIN(pi*x) = 0, y = x], [x, y])", "[x = @n1 AND y = @n1]"),
-    ("SOLVE(SIN(pi*x) = 0 OR x = 1/2, x)", "x = 1/2 OR x = @n1"),
+    ("SOLVE(SIN(pi*x) = 0 OR x = 1/2, x)", "x = @n1 OR x = 1/2"),
 ]
 
 
@@ -761,11 +767,11 @@ def test_a_real_solve_keeps_the_real_members_of_a_family():
     assert simp("SOLVE(2^x = a, x, Real)") == "x = IF(a > 0, LN(a)/LN(2))"
     assert simp("SOLVE(#e^(2*x) = a, x, Real)") == "x = IF(a > 0, LN(a)/2)"
     assert simp("SOLVE(COSH(x) = a, x, Real)") == (
-        "x = IF(a >= 1, LN(SQRT(a^2 - 1) + a)) OR x = IF(a >= 1, LN(a - SQRT(a^2 - 1)))"
+        "x = IF(a >= 1, LN(a - SQRT(a^2 - 1))) OR x = IF(a >= 1, LN(SQRT(a^2 - 1) + a))"
     )
     assert simp("SOLVE(#e^(#i*x) = 1, x, Real)") == "x = 2*pi*@n1"
     assert simp("SOLVE(SIN(x) = 1/2, x, Real)") == (
-        "x = 2*pi*@n1 + 5*pi/6 OR x = 2*pi*@n1 + pi/6"
+        "x = 2*pi*@n1 + pi/6 OR x = 2*pi*@n1 + 5*pi/6"
     )
     assert simp("SOLVE(SIN(x) = 2, x, Real)") == "false"
     assert simp("SOLVE(#e^x = 2, x, Real)") == "x = LN(2)"
@@ -788,9 +794,9 @@ def test_the_solutions_put_into_another_equation_keep_their_integer():
 #: Derive lists them for every periodic equation.
 SAMPLED_FAMILIES = [
     # Over the reals in ABS: sympy lists one period's solutions.
-    ("SOLVE(ABS(SIN(x)) = 1/2, x)", "x = -5*pi/6 OR x = 5*pi/6 OR x = -pi/6 OR x = pi/6"),
+    ("SOLVE(ABS(SIN(x)) = 1/2, x)", "x = -5*pi/6 OR x = -pi/6 OR x = pi/6 OR x = 5*pi/6"),
     # A MOD is a family of its own kind, of which Derive's three members are listed.
-    ("SOLUTIONS(MOD(8*77 + z, 31) + 65 = 65, z)", "[4, -27, -58]"),
+    ("SOLUTIONS(MOD(8*77 + z, 31) + 65 = 65, z)", "[-58, -27, 4]"),
 ]
 
 
@@ -1464,7 +1470,7 @@ def test_a_complex_solution_is_approximated_and_not_decided(context):
         "x = 0.9520804295 - 1.311248044*#i",
     ]
     assert simplify(parse("SOLVE(x^2 + 3 = 0, x)"), context).text == (
-        "x = -1.732050807*#i OR x = 1.732050807*#i"
+        "x = 1.732050807*#i OR x = -1.732050807*#i"
     )
 
 
@@ -1726,7 +1732,7 @@ def test_a_variable_with_a_value_is_solved_for_as_a_variable():
     text = "SOLVE(0 - a2 = (e2 - a2)/(e1 - a1)*(d1 - a1), d1)"
     assert simp(text, context, state) == "d1 = (a2*e1 - a1*e2)/(a2 - e2)"
     assert simp("SOLVE(x^2 = 9, x)", context, state) == "x = -3 OR x = 3"
-    assert simp("SOLUTIONS(x^2 = 9, x)", context, state) == "[3, -3]"
+    assert simp("SOLUTIONS(x^2 = 9, x)", context, state) == "[-3, 3]"
     assert simp("x^2", context, state) == "9"
 
 
@@ -1792,12 +1798,12 @@ SHARED_CONDITIONS = [
     # Solutions under the same conditions are one group, whichever conjunction of the
     # first argument they come from, in the order they have without the conditions,
     # `x = 3 OR x = -2 OR x = 2`.
-    ("SOLVE((x^2 = 4 OR x = 3) AND a = b, x)", "(x = 3 OR x = -2 OR x = 2) AND a = b"),
+    ("SOLVE((x^2 = 4 OR x = 3) AND a = b, x)", "(x = -2 OR x = 2 OR x = 3) AND a = b"),
     # A condition only some solutions share is stated for those.
     ("SOLVE(x^2 = 4 AND a = b OR x = 3, x)", "(x = -2 OR x = 2) AND a = b OR x = 3"),
     (
         "SOLVE(x^2 = 4 AND a = b OR x^2 = 9 AND c = d, x)",
-        "(x = -3 OR x = 3) AND c = d OR (x = -2 OR x = 2) AND a = b",
+        "(x = -2 OR x = 2) AND a = b OR (x = -3 OR x = 3) AND c = d",
     ),
     # A single solution keeps its conditions beside it, its equations in order.
     ("SOLVE(x = 2 AND a = b, x)", "x = 2 AND a = b"),
@@ -1821,12 +1827,12 @@ def test_a_factored_answer_keeps_one_solution_per_element_and_listing():
         "x = 2 AND a = b",
         "x = -2 AND a = b",
     }
-    assert simp("SOLUTIONS(x^2 = 4 AND a = b, x)") == "[IF(a = b, 2), IF(a = b, -2)]"
+    assert simp("SOLUTIONS(x^2 = 4 AND a = b, x)") == "[IF(a = b, -2), IF(a = b, 2)]"
     assert simp("SOLUTIONS(SOLVE(x^2 = 4 AND a = b, x), x)") == (
-        "[IF(a = b, 2), IF(a = b, -2)]"
+        "[IF(a = b, -2), IF(a = b, 2)]"
     )
     assert simp("SOLUTIONS(x^2 + y^2 = 2 AND x = y AND a = b, [x, y])") == (
-        "[[IF(a = b, 1), IF(a = b, 1)], [IF(a = b, -1), IF(a = b, -1)]]"
+        "[[IF(a = b, -1), IF(a = b, -1)], [IF(a = b, 1), IF(a = b, 1)]]"
     )
     # A free value under a condition is listed as it is without one.
     assert simp("SOLUTIONS(x + y = 1, [x, y])") == "[[@1, 1 - @1]]"
@@ -1842,7 +1848,7 @@ def test_the_sides_of_a_factored_answer_are_the_solutions_and_the_conditions():
 
 def test_conditioned_angles_are_shown_in_the_angle_unit():
     assert simp("SOLVE(SIN(x) = 1/2 AND a = b, x)", DEGREES) == (
-        "(x = @n1*360 DEG + 150 DEG OR x = @n1*360 DEG + 30 DEG) AND a = b"
+        "(x = @n1*360 DEG + 30 DEG OR x = @n1*360 DEG + 150 DEG) AND a = b"
     )
 
 
@@ -2160,7 +2166,7 @@ def test_a_logical_answer_is_not_a_vector_of_solutions():
     assert simp("DIMENSION(SOLVE(x^2 - 4, x))") == "DIM(x = -2 OR x = 2)"
     assert simp("DIMENSION(SOLUTIONS(x^2 - 4, x))") == "2"
     assert simp("DIMENSION(SOLUTIONS(x = x + 1, x))") == "0"
-    assert simp("(SOLUTIONS(x^2 - 4, x)) SUB 1") == "2"
+    assert simp("(SOLUTIONS(x^2 - 4, x)) SUB 1") == "-2"
 
 
 def test_a_conjunction_indexes_its_conjuncts_and_a_disjunction_does_not():
@@ -2286,11 +2292,11 @@ def test_a_factor_in_one_parameter_is_solved_for_it(text, expected):
 #: in Derive 6.10, which writes the condition with each solution rather than once.
 FIXED_PARAMETERS = [
     ("SOLVE(x^2 = a AND a = 4, x)", "(x = -2 OR x = 2) AND a = 4"),
-    ("SOLVE(x^2 = a AND a = -4, x)", "(x = -2*#i OR x = 2*#i) AND a = -4"),
+    ("SOLVE(x^2 = a AND a = -4, x)", "(x = 2*#i OR x = -2*#i) AND a = -4"),
     ("SOLVE(x = a + b AND a = 1 AND b = 2, x)", "x = 3 AND a = 1 AND b = 2"),
     (
         "SOLVE(x^2 = a AND a^2 = 4, x)",
-        "(x = -SQRT(2)*#i OR x = SQRT(2)*#i) AND a = -2"
+        "(x = SQRT(2)*#i OR x = -SQRT(2)*#i) AND a = -2"
         " OR (x = -SQRT(2) OR x = SQRT(2)) AND a = 2",
     ),
     ("SOLVE(x^2 = a AND 2*a = 8, x)", "(x = -2 OR x = 2) AND a = 4"),
@@ -2303,7 +2309,7 @@ FIXED_PARAMETERS = [
     ("SOLVE([x + y = a, x - y = 2, a = 4], [x, y])", "[x = 3 AND y = 1 AND a = 4]"),
     # A value that isn't a number fixes nothing.
     ("SOLVE(x^2 > 4 AND a = b, x)", "(x < -2 OR x > 2) AND a = b"),
-    ("SOLUTIONS(x^2 = a AND a = 4, x)", "[IF(a = 4, 2), IF(a = 4, -2)]"),
+    ("SOLUTIONS(x^2 = a AND a = 4, x)", "[IF(a = 4, -2), IF(a = 4, 2)]"),
 ]
 
 
@@ -2444,78 +2450,87 @@ def test_solutions_lists_the_solutions_found_and_drops_what_is_unsolved():
 def test_a_linear_congruence_has_derive_s_three_representatives():
     """`MOD(a*x + b, m) = r` holds where `a*x + b` is `r`, `r + m` or `r - m`, with `b`
     reduced modulo `m` first: the values Derive lists (a Caesar cipher worksheet
-    decodes with them). A remainder outside `[0, m)` has none."""
-    assert simp("SOLUTIONS(MOD(8*77 + z, 31) + 65 = 65, z)") == "[4, -27, -58]"
-    assert simp("SOLUTIONS(MOD(65*33 + z, 97) + 32 = 65, z)") == "[22, -75, 119]"
-    assert simp("SOLUTIONS(MOD(81*54 + z, 101) + 32 = 65, z)") == "[2, -99, 103]"
-    assert simp("SOLUTIONS(MOD(29*83 + z, 101) + 32 = 65, z)") == "[50, -51, -152]"
-    assert simp("SOLVE(MOD(2*x + 3, 5) = 4, x)") == "x = 1/2 OR x = 3 OR x = -2"
+    decodes with them), ascending. A remainder outside `[0, m)` has none."""
+    assert simp("SOLUTIONS(MOD(8*77 + z, 31) + 65 = 65, z)") == "[-58, -27, 4]"
+    assert simp("SOLUTIONS(MOD(65*33 + z, 97) + 32 = 65, z)") == "[-75, 22, 119]"
+    assert simp("SOLUTIONS(MOD(81*54 + z, 101) + 32 = 65, z)") == "[-99, 2, 103]"
+    assert simp("SOLUTIONS(MOD(29*83 + z, 101) + 32 = 65, z)") == "[-152, -51, 50]"
+    assert simp("SOLVE(MOD(2*x + 3, 5) = 4, x)") == "x = -2 OR x = 1/2 OR x = 3"
     assert simp("SOLVE(MOD(x, 5) = 7, x)") == "false"
 
 
 ORDERED_SOLUTIONS = [
-    # Rational solutions first, by denominator, then size, the positive first.
+    # Real solutions ascending, whatever their form and the order of the factors.
+    ("SOLUTIONS(x^5 - 3*x^4 - 33*x^3 + 35*x^2, x)", "[-5, 0, 1, 7]"),
     ("SOLUTIONS(3*x^2 + 44*x + 96, x)", "[-12, -8/3]"),
-    ("SOLUTIONS(250*x^3 - 1575*x^2 - 14700*x + 10976, x)", "[-28/5, 56/5, 7/10]"),
-    ("SOLUTIONS(x^2 - 1, x)", "[1, -1]"),
-    # The two signs of a root together, the one adding it first.
-    ("SOLUTIONS(x^2 + 2*x - 4 = 0, x)", "[SQRT(5) - 1, -SQRT(5) - 1]"),
-    ("SOLUTIONS(x^2 - 4*x + 5, x)", "[2 + #i, 2 - #i]"),
-    ("SOLUTIONS(x^4 + 4*x^2 + 3 = 0, x)", "[#i, -#i, SQRT(3)*#i, -SQRT(3)*#i]"),
-    # Opposite roots by the square-free part of their square.
-    ("SOLUTIONS(x^4 - 55*x^2 + 450, x)", "[3*SQRT(5), -3*SQRT(5), SQRT(10), -SQRT(10)]"),
-    ("SOLUTIONS(x^4 - 33*x^2 + 90, x)", "[SQRT(3), -SQRT(3), SQRT(30), -SQRT(30)]"),
-    # Real roots of quadratics by radicand, coefficient, sign, then rational part,
-    # whatever the order of the factors (Derive 6.10).
+    ("SOLUTIONS(250*x^3 - 1575*x^2 - 14700*x + 10976, x)", "[-28/5, 7/10, 56/5]"),
+    ("SOLUTIONS(x^2 - 1, x)", "[-1, 1]"),
+    ("SOLUTIONS(x^2 + 2*x - 4 = 0, x)", "[-SQRT(5) - 1, SQRT(5) - 1]"),
+    ("SOLUTIONS(x^4 - 55*x^2 + 450, x)", "[-3*SQRT(5), -SQRT(10), SQRT(10), 3*SQRT(5)]"),
+    ("SOLUTIONS(x^4 - 33*x^2 + 90, x)", "[-SQRT(30), -SQRT(3), SQRT(3), SQRT(30)]"),
     (
         "SOLUTIONS((x^2 - 2)*(x^2 - 6*x + 7), x)",
-        "[SQRT(2), SQRT(2) + 3, -SQRT(2), 3 - SQRT(2)]",
+        "[-SQRT(2), SQRT(2), 3 - SQRT(2), SQRT(2) + 3]",
     ),
     (
         "SOLUTIONS((x^2 - 6*x + 7)*(x^2 - 2), x)",
-        "[SQRT(2), SQRT(2) + 3, -SQRT(2), 3 - SQRT(2)]",
+        "[-SQRT(2), SQRT(2), 3 - SQRT(2), SQRT(2) + 3]",
     ),
     (
         "SOLUTIONS((x^2 - 3)*(x^2 - 2*x - 2), x)",
-        "[SQRT(3), SQRT(3) + 1, -SQRT(3), 1 - SQRT(3)]",
+        "[-SQRT(3), 1 - SQRT(3), SQRT(3), SQRT(3) + 1]",
     ),
     (
         "SOLUTIONS((x^2 - 2*x - 1)*(x^2 - 8), x)",
-        "[SQRT(2) + 1, 1 - SQRT(2), 2*SQRT(2), -2*SQRT(2)]",
+        "[-2*SQRT(2), 1 - SQRT(2), SQRT(2) + 1, 2*SQRT(2)]",
     ),
-    (
-        "SOLUTIONS((x^2 - 12)*(x^2 - 5), x)",
-        "[2*SQRT(3), -2*SQRT(3), SQRT(5), -SQRT(5)]",
-    ),
+    ("SOLUTIONS((x^2 - 12)*(x^2 - 5), x)", "[-2*SQRT(3), -SQRT(5), SQRT(5), 2*SQRT(3)]"),
     (
         "SOLUTIONS((x^2 - 2)*(x^2 + 1)*(x^2 - 6*x + 7)*(2*x - 1)*(x + 3), x)",
-        "[-3, 1/2, SQRT(2), SQRT(2) + 3, -SQRT(2), 3 - SQRT(2), #i, -#i]",
+        "[-3, -SQRT(2), 1/2, SQRT(2), 3 - SQRT(2), SQRT(2) + 3, #i, -#i]",
     ),
-    ("SOLUTIONS((2*x - 1)*(x^2 - 2)*(x - a), x)", "[1/2, SQRT(2), -SQRT(2), a]"),
-    # Real roots `r + c*d^(1/n)` by the radicand, whatever the index, before other
-    # reals: nested radicals after them.
     (
         "SOLUTIONS((x^2 - 5)*(x^3 - 2), x)",
-        "[2^(1/3), SQRT(5), -SQRT(5), -2^(1/3)/2 + SQRT(3)*2^(1/3)*#i/2, -2^(1/3)/2"
+        "[-SQRT(5), 2^(1/3), SQRT(5), -2^(1/3)/2 + SQRT(3)*2^(1/3)*#i/2, -2^(1/3)/2"
         " - SQRT(3)*2^(1/3)*#i/2]",
     ),
     (
         "SOLUTIONS((x^2 - 3)*(x^4 - 2), x)",
-        "[2^(1/4), -2^(1/4), SQRT(3), -SQRT(3), 2^(1/4)*#i, -2^(1/4)*#i]",
+        "[-SQRT(3), -2^(1/4), 2^(1/4), SQRT(3), 2^(1/4)*#i, -2^(1/4)*#i]",
     ),
     (
         "SOLUTIONS((x^2 - 5)*(x^4 - 2*x^2 - 1), x)",
-        "[SQRT(5), -SQRT(5), SQRT(SQRT(2) + 1), -SQRT(SQRT(2) + 1), SQRT(1 - SQRT(2)), "
+        "[-SQRT(5), -SQRT(SQRT(2) + 1), SQRT(SQRT(2) + 1), SQRT(5), SQRT(1 - SQRT(2)), "
         "-SQRT(1 - SQRT(2))]",
     ),
-    # Roots `r + c*SQRT(d)` that differ only in the rational part's sign.
     (
         "SOLUTIONS((x^2 - 2*x - 1)*(x^2 + 2*x - 1), x)",
-        "[SQRT(2) + 1, SQRT(2) - 1, 1 - SQRT(2), -SQRT(2) - 1]",
+        "[-SQRT(2) - 1, 1 - SQRT(2), SQRT(2) - 1, SQRT(2) + 1]",
     ),
-    ("SOLUTIONS(x^2 - 2*SQRT(2)*x + 1, x)", "[SQRT(2) + 1, SQRT(2) - 1]"),
-    # Complex roots with a real part by its size, the positive first, then by the size
-    # of the imaginary part; purely imaginary ones last.
+    ("SOLUTIONS(x^2 - 2*SQRT(2)*x + 1, x)", "[SQRT(2) - 1, SQRT(2) + 1]"),
+    # Reals that agree in more digits than a float holds are ordered exactly.
+    (
+        "SOLUTIONS((x - 10^20 - SQRT(2))*(x - 10^20 - 141421356237309505/10^17), x)",
+        "[SQRT(2) + 100000000000000000000, "
+        "2000000000000000000028284271247461901/20000000000000000]",
+    ),
+    # The three real roots of a cubic written with trigonometric functions.
+    (
+        "SOLUTIONS(2*z^3 - z^2 - z + 1/4 = 0, z)",
+        "[1/6 - SQRT(7)*COS(pi/3 - ACOS(-SQRT(7)/14)/3)/3, "
+        "1/6 - SQRT(7)*SIN(pi/6 - ACOS(-SQRT(7)/14)/3)/3, "
+        "SQRT(7)*COS(ACOS(-SQRT(7)/14)/3)/3 + 1/6]",
+    ),
+    ("SOLUTIONS(x^3 - 3*x + 1, x)", "[-2*COS(pi/9), 2*COS(4*pi/9), 2*COS(2*pi/9)]"),
+    ("SOLUTIONS(x^3 - 3*x - 1, x)", "[-2*COS(2*pi/9), -2*COS(4*pi/9), 2*COS(pi/9)]"),
+    (
+        "SOLUTIONS(x^3 + 3*x^2 - 3, x)",
+        "[-2*COS(2*pi/9) - 1, -2*COS(4*pi/9) - 1, 2*COS(pi/9) - 1]",
+    ),
+    # Then the numbers that are not real, by their real part, then by the size of their
+    # imaginary part, of a conjugate pair the one with the positive imaginary part first.
+    ("SOLUTIONS(x^2 - 4*x + 5, x)", "[2 + #i, 2 - #i]"),
+    ("SOLUTIONS(x^4 + 4*x^2 + 3 = 0, x)", "[#i, -#i, SQRT(3)*#i, -SQRT(3)*#i]"),
     ("SOLUTIONS((x^2 + 2*x + 5)*(x^2 + 1), x)", "[-1 + 2*#i, -1 - 2*#i, #i, -#i]"),
     ("SOLUTIONS((x^2 + 1)*(x^2 + 2*x + 2), x)", "[-1 + #i, -1 - #i, #i, -#i]"),
     (
@@ -2524,11 +2539,11 @@ ORDERED_SOLUTIONS = [
     ),
     (
         "SOLUTIONS((x^2 - 2*x + 5)*(x^2 + 2*x + 2), x)",
-        "[1 + 2*#i, 1 - 2*#i, -1 + #i, -1 - #i]",
+        "[-1 + #i, -1 - #i, 1 + 2*#i, 1 - 2*#i]",
     ),
     (
         "SOLUTIONS((x^2 + 2*x + 2)*(x^2 - 2*x + 2), x)",
-        "[1 + #i, 1 - #i, -1 + #i, -1 - #i]",
+        "[-1 + #i, -1 - #i, 1 + #i, 1 - #i]",
     ),
     (
         "SOLUTIONS((x^2 + 2*x + 2)*(x^2 + 2*x + 5), x)",
@@ -2538,52 +2553,38 @@ ORDERED_SOLUTIONS = [
         "SOLUTIONS((x - 1)*(x^2 + 2*x + 2)*(x^2 + 3), x)",
         "[1, -1 + #i, -1 - #i, SQRT(3)*#i, -SQRT(3)*#i]",
     ),
-    # Symbolic roots by their variables, compared name by name in alphabetical order,
-    # the later name first; then by the size of the coefficient, the positive first;
-    # then the larger constant first. Nonreal numbers come after them.
-    ("SOLUTIONS((x - a*b)*(x - b), x)", "[b, a*b]"),
-    ("SOLUTIONS((x - a*c)*(x - b*c), x)", "[b*c, a*c]"),
-    ("SOLUTIONS((x - a - c)*(x - b), x)", "[b, a + c]"),
-    ("SOLUTIONS((x - c)*(x - b - c), x)", "[c, b + c]"),
-    ("SOLUTIONS((x - a)*(x + a)*(x - 2*a), x)", "[a, -a, 2*a]"),
-    ("SOLUTIONS((x + 2*a)*(x - a - 1)*(x - a), x)", "[a + 1, a, -2*a]"),
-    ("SOLUTIONS((x^2 + 1)*(x - a), x)", "[a, #i, -#i]"),
-    ("SOLUTIONS((x^2 + 1)*(x^2 - a)*(x - 1), x)", "[1, SQRT(a), -SQRT(a), #i, -#i]"),
-    ("SOLUTIONS((x - a)*(x - b)*(x - c), x)", "[c, b, a]"),
-    ("SOLUTIONS((x - c)*(x - a), x)", "[c, a]"),
-    ("SOLUTIONS((x - a)*(x - b)*(x + 1), x)", "[-1, b, a]"),
-    ("SOLUTIONS((x - 2*a)*(x - b), x)", "[b, 2*a]"),
-    ("SOLUTIONS((x^2 - a)*(x^2 - b), x)", "[SQRT(b), -SQRT(b), SQRT(a), -SQRT(a)]"),
-    ("SOLUTIONS(x^2 - 2*a*x + a^2 - 1, x)", "[a + 1, a - 1]"),
-    ("SOLUTIONS((x - b)*(x - a - 1), x)", "[b, a + 1]"),
-    ("SOLUTIONS((x - a + 2)*(x - a - 3)*(x - a), x)", "[a + 3, a, a - 2]"),
-    # The three real roots of a cubic as Derive's trigonometric formula lists them: the
-    # middle one, then the smallest and the largest where the reduced cubic `t^3 + p*t
-    # + q` has `q > 0`, the largest and the smallest where `q < 0`.
+    # Then the symbolic solutions, by the names of their variables in alphabetical
+    # order, then those of one form `r + k*u` by `r`, then by `k`, the two signs of a
+    # radical together, the one with it subtracted first.
+    ("SOLUTIONS((2*x - 1)*(x^2 - 2)*(x - a), x)", "[-SQRT(2), 1/2, SQRT(2), a]"),
+    ("SOLUTIONS((x^2 + 1)*(x - a), x)", "[#i, -#i, a]"),
+    ("SOLUTIONS((x^2 + 1)*(x^2 - a)*(x - 1), x)", "[1, #i, -#i, -SQRT(a), SQRT(a)]"),
+    ("SOLUTIONS((x - a)*(x - b)*(x - c), x)", "[a, b, c]"),
+    ("SOLUTIONS((x - c)*(x - a), x)", "[a, c]"),
+    ("SOLUTIONS((x - a)*(x - b)*(x + 1), x)", "[-1, a, b]"),
+    ("SOLUTIONS((x - a*b)*(x - b), x)", "[a*b, b]"),
+    ("SOLUTIONS((x - a*c)*(x - b*c), x)", "[a*c, b*c]"),
+    ("SOLUTIONS((x - a - c)*(x - b), x)", "[a + c, b]"),
+    ("SOLUTIONS((x - c)*(x - b - c), x)", "[b + c, c]"),
+    ("SOLUTIONS((x - 2*a)*(x - b), x)", "[2*a, b]"),
+    ("SOLUTIONS((x - b)*(x - a - 1), x)", "[a + 1, b]"),
+    ("SOLUTIONS((x - a)*(x + a)*(x - 2*a), x)", "[-a, a, 2*a]"),
+    ("SOLUTIONS((x + 2*a)*(x - a - 1)*(x - a), x)", "[-2*a, a, a + 1]"),
+    ("SOLUTIONS(x^2 - 2*a*x + a^2 - 1, x)", "[a - 1, a + 1]"),
+    ("SOLUTIONS((x - a + 2)*(x - a - 3)*(x - a), x)", "[a - 2, a, a + 3]"),
+    ("SOLUTIONS((x^2 - a)*(x^2 - b), x)", "[-SQRT(a), SQRT(a), -SQRT(b), SQRT(b)]"),
     (
-        "SOLUTIONS(2*z^3 - z^2 - z + 1/4 = 0, z)",
-        "[1/6 - SQRT(7)*SIN(pi/6 - ACOS(-SQRT(7)/14)/3)/3, "
-        "1/6 - SQRT(7)*COS(pi/3 - ACOS(-SQRT(7)/14)/3)/3, "
-        "SQRT(7)*COS(ACOS(-SQRT(7)/14)/3)/3 + 1/6]",
+        "SOLUTIONS(x^2 + b*x + c, x)",
+        "[-(SQRT(b^2 - 4*c) + b)/2, (SQRT(b^2 - 4*c) - b)/2]",
     ),
-    (
-        "SOLUTIONS(x^3 - 3*x + 1, x)",
-        "[2*COS(4*pi/9), -2*COS(pi/9), 2*COS(2*pi/9)]",
-    ),
-    (
-        "SOLUTIONS(x^3 - 3*x - 1, x)",
-        "[-2*COS(4*pi/9), 2*COS(pi/9), -2*COS(2*pi/9)]",
-    ),
-    (
-        "SOLUTIONS(x^3 + 3*x^2 - 3, x)",
-        "[-2*COS(4*pi/9) - 1, 2*COS(pi/9) - 1, -2*COS(2*pi/9) - 1]",
-    ),
+    ("SOLUTIONS(COS(x) = a, x)", "[2*pi*@n1 - ACOS(a), ACOS(a) + 2*pi*@n1]"),
+    # SOLVE lists its solutions in the same order.
+    ("SOLVE(x^5 - 3*x^4 - 33*x^3 + 35*x^2, x)", "x = -5 OR x = 0 OR x = 1 OR x = 7"),
     (
         "SOLVE(x^3 - 3*x + 1 = 0, x)",
-        "x = 2*COS(2*pi/9) OR x = -2*COS(pi/9) OR x = 2*COS(4*pi/9)",
+        "x = -2*COS(pi/9) OR x = 2*COS(4*pi/9) OR x = 2*COS(2*pi/9)",
     ),
-    # SOLVE lists them back to front.
-    ("SOLVE(x^2 - 4*x + 5, x)", "x = 2 - #i OR x = 2 + #i"),
+    ("SOLVE(x^2 - 4*x + 5, x)", "x = 2 + #i OR x = 2 - #i"),
     (
         "SOLVE((x^2 - 2*x - 1)*(x^2 + 2*x - 1) = 0, x)",
         "x = -SQRT(2) - 1 OR x = 1 - SQRT(2) OR x = SQRT(2) - 1 OR x = SQRT(2) + 1",
@@ -2592,20 +2593,30 @@ ORDERED_SOLUTIONS = [
         "SOLVE(x + 2*x = c + x*x, x)",
         "x = (3 - SQRT(9 - 4*c))/2 OR x = (SQRT(9 - 4*c) + 3)/2",
     ),
-    ("RHS(SOLVE(x^2 - 4*x + 5, x))", "x = 2 + #i"),
-    ("RHS(RHS(SOLVE(x^2 - 4*x + 5, x)))", "2 + #i"),
+    ("LHS(SOLVE(x^2 - 4*x + 5, x))", "x = 2 + #i"),
+    ("RHS(SOLVE(x^2 - 4*x + 5, x))", "x = 2 - #i"),
+    ("RHS(RHS(SOLVE(x^2 - 4*x + 5, x)))", "2 - #i"),
     # A system's solutions in the order of their values, variable by variable.
     (
         "SOLUTIONS((x - m)^2 + y^2 = (r + d)^2 AND x = d, [x, y])",
-        "[[d, SQRT((2*d - m + r)*(m + r))], [d, -SQRT((2*d - m + r)*(m + r))]]",
+        "[[d, -SQRT((2*d - m + r)*(m + r))], [d, SQRT((2*d - m + r)*(m + r))]]",
+    ),
+    (
+        "SOLUTIONS(x^2 + y^2 = 5 AND x*y = 2, [x, y])",
+        "[[-2, -1], [-1, -2], [1, 2], [2, 1]]",
+    ),
+    (
+        "SOLVE(x^2 + y^2 = 5 AND x*y = 2, [x, y])",
+        "x = -2 AND y = -1 OR x = -1 AND y = -2 OR x = 1 AND y = 2 OR x = 2 AND y = 1",
     ),
 ]
 
 
 @pytest.mark.parametrize(("text", "expected"), ORDERED_SOLUTIONS, ids=named)
-def test_solutions_come_in_derive_s_order(text, expected):
+def test_solutions_come_in_order(text, expected):
     """Programs take the k-th solution (`(SOLUTIONS(...)) SUB 2`, `RHS(SOLVE(...))`),
-    so the order is part of the answer: the order of Derive 6's recorded results."""
+    so the order is part of the answer: `SOLUTIONS` and `SOLVE` list the solutions in
+    one order, the reals ascending (see `solving._ordered`)."""
     assert simp(text) == expected
 
 
@@ -2626,7 +2637,7 @@ ORDERED_DISJUNCTS = [
     # 132/Magda_2.dfw, 115/Heugl_problem2.dfw).
     ("SOLVE((x - 1)*(x^5 + x + 3) = 0, x)", "x^5 + x = -3 OR x = 1"),
     # Solved factor by factor, the solutions of the first variable come first, as
-    # Derive 5.04 saved them in 46/beispiel2.dfw.
+    # Derive 5.04 saved them in 46/beispiel2.dfw, those of each variable in order.
     ("SOLVE(2*xo*(yo^2 - b^2), [xo, yo], Real)", "xo = 0 OR yo = -b OR yo = b"),
     ("SOLVE(2*yo*(xo^2 - a^2), [xo, yo], Real)", "xo = -a OR xo = a OR yo = 0"),
 ]
@@ -2634,8 +2645,8 @@ ORDERED_DISJUNCTS = [
 
 @pytest.mark.parametrize(("text", "expected"), ORDERED_DISJUNCTS, ids=named)
 def test_solve_lists_each_kind_of_disjunct_in_its_place(text, expected):
-    """Equations left unsolved, then the solutions, back to front, then the ranges
-    along the real line, then the conditions on the parameters."""
+    """Equations left unsolved, then the solutions, in the order of `SOLUTIONS`, then
+    the ranges along the real line, then the conditions on the parameters."""
     assert simp(text) == expected
 
 
@@ -2701,7 +2712,7 @@ REAL = [
     # A system's solution is filtered as a whole.
     (
         "SOLVE([x^2 + y^2 = 2, x - y = 0], [x, y], Real)",
-        {"[x = 1 AND y = 1, x = -1 AND y = -1]"},
+        {"[x = -1 AND y = -1, x = 1 AND y = 1]"},
     ),
     ("SOLVE([x + y = #i, x - y = 0], [x, y], Real)", {"[]"}),
     # Complex is the default domain and filters nothing.
@@ -2735,7 +2746,7 @@ def test_real_filters_complex_roots_however_they_are_written():
 #: `x = -SQRT(a) OR x = SQRT(a)` for `SOLVE(x^2 = a, x, Real)`; the TI-Nspire states it.
 REAL_WHERE = [
     ("SOLVE(x^2 = a, x, Real)", "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a))"),
-    ("SOLUTIONS(x^2 = a, x, Real)", "[IF(a >= 0, SQRT(a)), IF(a >= 0, -SQRT(a))]"),
+    ("SOLUTIONS(x^2 = a, x, Real)", "[IF(a >= 0, -SQRT(a)), IF(a >= 0, SQRT(a))]"),
     ("SOLVE(x^4 = a, x, Real)", "x = IF(a >= 0, -a^(1/4)) OR x = IF(a >= 0, a^(1/4))"),
     ("SOLVE(x^2 = -a, x, Real)", "x = IF(a <= 0, -SQRT(-a)) OR x = IF(a <= 0, SQRT(-a))"),
     (
@@ -2750,16 +2761,16 @@ REAL_WHERE = [
     # Of the cube roots, the principal one is real for `a >= 0`, the one at an angle
     # of `2*pi/3` from it for `a <= 0`, where it is the real cube root, and the third
     # only at 0, where it is the first.
-    ("SOLVE(x^3 = a, x, Real)", "x = IF(a <= 0, -(-a)^(1/3)) OR x = IF(a >= 0, a^(1/3))"),
+    ("SOLVE(x^3 = a, x, Real)", "x = IF(a >= 0, a^(1/3)) OR x = IF(a <= 0, -(-a)^(1/3))"),
     ("SOLUTIONS(x^3 = a, x, Real)", "[IF(a >= 0, a^(1/3)), IF(a <= 0, -(-a)^(1/3))]"),
-    ("SOLVE(x^5 = a, x, Real)", "x = IF(a <= 0, -(-a)^(1/5)) OR x = IF(a >= 0, a^(1/5))"),
+    ("SOLVE(x^5 = a, x, Real)", "x = IF(a >= 0, a^(1/5)) OR x = IF(a <= 0, -(-a)^(1/5))"),
     # `#i*a` is real only where it is 0.
     ("SOLVE(x^2 + a^2 = 0, x, Real)", "x = IF(a = 0, 0)"),
     # A family is real or not as its offset is.
     (
         "SOLVE(SIN(x) = a, x, Real)",
-        "x = IF(-1 <= a <= 1, -ASIN(a) + 2*pi*@n1 + pi)"
-        " OR x = IF(-1 <= a <= 1, ASIN(a) + 2*pi*@n1)",
+        "x = IF(-1 <= a <= 1, ASIN(a) + 2*pi*@n1)"
+        " OR x = IF(-1 <= a <= 1, -ASIN(a) + 2*pi*@n1 + pi)",
     ),
     (
         "SOLUTIONS(SIN(x) = a, x, Real)",
@@ -2799,18 +2810,18 @@ REAL_WHERE = [
     ),
     (
         "SOLVE(SIN(x/k) = a, x, Real)",
-        "x = IF(-1 <= a <= 1, -k*ASIN(a) + 2*pi*@n1*k + pi*k)"
-        " OR x = IF(-1 <= a <= 1, k*ASIN(a) + 2*pi*@n1*k)",
+        "x = IF(-1 <= a <= 1, k*ASIN(a) + 2*pi*@n1*k)"
+        " OR x = IF(-1 <= a <= 1, -k*ASIN(a) + 2*pi*@n1*k + pi*k)",
     ),
     # A step real wherever it is defined gives the families a solve without Real does.
     (
         "SOLVE(SIN(k*x) = 1/2, x, Real)",
-        "x = 2*pi*@n1/k + 5*pi/(6*k) OR x = 2*pi*@n1/k + pi/(6*k)",
+        "x = 2*pi*@n1/k + pi/(6*k) OR x = 2*pi*@n1/k + 5*pi/(6*k)",
     ),
     (
         "SOLVE(SIN(k*x) = a, x, Real)",
-        "x = IF(-1 <= a <= 1, 2*pi*@n1/k + (pi - ASIN(a))/k)"
-        " OR x = IF(-1 <= a <= 1, ASIN(a)/k + 2*pi*@n1/k)",
+        "x = IF(-1 <= a <= 1, ASIN(a)/k + 2*pi*@n1/k)"
+        " OR x = IF(-1 <= a <= 1, 2*pi*@n1/k + (pi - ASIN(a))/k)",
     ),
     (
         "SOLUTIONS(SIN(k*x) = a, x, Real)",
@@ -2821,7 +2832,7 @@ REAL_WHERE = [
     ("SOLVE(COS(k*x) = 1, x, Real)", "x = 2*pi*@n1/k"),
     (
         "SOLVE(SIN(x/k) = 1/2, x, Real)",
-        "x = 2*pi*@n1*k + 5*pi*k/6 OR x = 2*pi*@n1*k + pi*k/6",
+        "x = 2*pi*@n1*k + pi*k/6 OR x = 2*pi*@n1*k + 5*pi*k/6",
     ),
     ("SOLVE(SINH(x) = a, x, Real)", "x = LN(SQRT(a^2 + 1) + a)"),
     # Several parameters: the condition stays as it is.
@@ -2847,11 +2858,11 @@ REAL_WHERE = [
     # The solutions of factors, and of disjuncts.
     (
         "SOLVE((x^2 - a)*(x - b) = 0, x, Real)",
-        "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a)) OR x = b",
+        "x = b OR x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a))",
     ),
     (
         "SOLVE(SIN(x)*(x^2 - a) = 0, x, Real)",
-        "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a)) OR x = pi*@n1",
+        "x = pi*@n1 OR x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a))",
     ),
     (
         "SOLVE(x^2 = a OR #e^x = b, x, Real)",
@@ -2860,26 +2871,26 @@ REAL_WHERE = [
     # A system's solution is real where all its values are.
     (
         "SOLVE([x^2 = a, y = x], [x, y], Real)",
-        "[x = IF(a >= 0, SQRT(a)) AND y = IF(a >= 0, SQRT(a)),"
-        " x = IF(a >= 0, -SQRT(a)) AND y = IF(a >= 0, -SQRT(a))]",
+        "[x = IF(a >= 0, -SQRT(a)) AND y = IF(a >= 0, -SQRT(a)),"
+        " x = IF(a >= 0, SQRT(a)) AND y = IF(a >= 0, SQRT(a))]",
     ),
     (
         "SOLUTIONS([x^2 = a, y = x], [x, y], Real)",
-        "[[IF(a >= 0, SQRT(a)), IF(a >= 0, SQRT(a))],"
-        " [IF(a >= 0, -SQRT(a)), IF(a >= 0, -SQRT(a))]]",
+        "[[IF(a >= 0, -SQRT(a)), IF(a >= 0, -SQRT(a))],"
+        " [IF(a >= 0, SQRT(a)), IF(a >= 0, SQRT(a))]]",
     ),
     (
         "SOLVE([x^2 = a, y^2 = b], [x, y], Real)",
-        "[x = IF(a >= 0 AND b >= 0, SQRT(a)) AND y = IF(a >= 0 AND b >= 0, SQRT(b)),"
-        " x = IF(a >= 0 AND b >= 0, SQRT(a)) AND y = IF(a >= 0 AND b >= 0, -SQRT(b)),"
+        "[x = IF(a >= 0 AND b >= 0, -SQRT(a)) AND y = IF(a >= 0 AND b >= 0, -SQRT(b)),"
         " x = IF(a >= 0 AND b >= 0, -SQRT(a)) AND y = IF(a >= 0 AND b >= 0, SQRT(b)),"
-        " x = IF(a >= 0 AND b >= 0, -SQRT(a)) AND y = IF(a >= 0 AND b >= 0, -SQRT(b))]",
+        " x = IF(a >= 0 AND b >= 0, SQRT(a)) AND y = IF(a >= 0 AND b >= 0, -SQRT(b)),"
+        " x = IF(a >= 0 AND b >= 0, SQRT(a)) AND y = IF(a >= 0 AND b >= 0, SQRT(b))]",
     ),
     # Conditions given with the equation that decide the solution's.
     ("SOLVE(x^2 = a AND a > 0, x, Real)", "(x = -SQRT(a) OR x = SQRT(a)) AND a > 0"),
     (
         "SOLUTIONS(x^2 = a AND a > 0, x, Real)",
-        "[IF(a > 0, SQRT(a)), IF(a > 0, -SQRT(a))]",
+        "[IF(a > 0, -SQRT(a)), IF(a > 0, SQRT(a))]",
     ),
     ("SOLVE(x^2 = a AND a < 0, x, Real)", "false"),
     (
@@ -2892,11 +2903,11 @@ REAL_WHERE = [
         "SOLVE(x^2 = a, x, -inf, inf)",
         "x = IF(a >= 0, -SQRT(a)) OR x = IF(a >= 0, SQRT(a))",
     ),
-    ("SOLUTIONS(x^2 = a, x, -inf, inf)", "[IF(a >= 0, SQRT(a)), IF(a >= 0, -SQRT(a))]"),
+    ("SOLUTIONS(x^2 = a, x, -inf, inf)", "[IF(a >= 0, -SQRT(a)), IF(a >= 0, SQRT(a))]"),
     # Without Real nothing is filtered, and a solution real wherever it is defined, or
     # already under its condition, stays as it is.
     ("SOLVE(x^2 = a, x)", "x = -SQRT(a) OR x = SQRT(a)"),
-    ("SOLVE(SIN(x) = a, x)", "x = -ASIN(a) + 2*pi*@n1 + pi OR x = ASIN(a) + 2*pi*@n1"),
+    ("SOLVE(SIN(x) = a, x)", "x = ASIN(a) + 2*pi*@n1 OR x = -ASIN(a) + 2*pi*@n1 + pi"),
     ("SOLVE(SQRT(x) = a, x, Real)", "x = IF(a >= 0, a^2)"),
     ("SOLVE(ASIN(x) = a, x, Real)", "x = IF(-pi/2 <= a <= pi/2, SIN(a))"),
     ("SOLVE(LN(x) = a, x, Real)", "x = #e^a"),
@@ -2938,12 +2949,12 @@ REAL_WHERE_DECLARED = [
     (
         "a :epsilon Real (-1/2, 1/2)",
         "SOLVE(SIN(x) = a, x, Real)",
-        "x = -ASIN(a) + 2*pi*@n1 + pi OR x = ASIN(a) + 2*pi*@n1",
+        "x = ASIN(a) + 2*pi*@n1 OR x = -ASIN(a) + 2*pi*@n1 + pi",
     ),
     (
         "a :epsilon Complex",
         "SOLVE(SIN(x) = a, x, Real)",
-        "x = -ASIN(a) + 2*pi*@n1 + pi OR x = ASIN(a) + 2*pi*@n1",
+        "x = ASIN(a) + 2*pi*@n1 OR x = -ASIN(a) + 2*pi*@n1 + pi",
     ),
     ("a :epsilon Real (-inf, 0)", "SOLVE(#e^x = a, x, Real)", "false"),
     (
@@ -3040,20 +3051,20 @@ BOUNDED_FAMILIES = [
     ("SOLVE(x^3 = x, x, -2, 2)", "x = -1 OR x = 0 OR x = 1"),
     ("SOLUTIONS(x^2 = 4, x, -10, 10)", "[-2, 2]"),
     # Solutions that the parameters put in the bounds or not can't be placed on the
-    # line: SOLVE writes them back to front, as without bounds, before those that can.
+    # line: they come after those that can.
     (
         "SOLVE(x^3 - a*x = 0, x, -10, 10)",
-        "x = -SQRT(a) AND -10 <= -SQRT(a) AND -SQRT(a) <= 10"
-        " OR x = SQRT(a) AND -10 <= SQRT(a) AND SQRT(a) <= 10 OR x = 0",
+        "x = 0 OR x = -SQRT(a) AND -10 <= -SQRT(a) AND -SQRT(a) <= 10"
+        " OR x = SQRT(a) AND -10 <= SQRT(a) AND SQRT(a) <= 10",
     ),
     (
         "SOLVE((x^2 - a)*SIN(x) = 0, x, -4, 4)",
-        "x = -SQRT(a) AND -4 <= -SQRT(a) AND -SQRT(a) <= 4"
-        " OR x = SQRT(a) AND -4 <= SQRT(a) AND SQRT(a) <= 4"
-        " OR x = -pi OR x = 0 OR x = pi",
+        "x = -pi OR x = 0 OR x = pi"
+        " OR x = -SQRT(a) AND -4 <= -SQRT(a) AND -SQRT(a) <= 4"
+        " OR x = SQRT(a) AND -4 <= SQRT(a) AND SQRT(a) <= 4",
     ),
     # Solutions under conditions are ordered by their conditions, as without bounds.
-    ("SOLVE(SIN(x) = 0 AND x = a, x, 0, 4)", "x = pi AND a = pi OR x = 0 AND a = 0"),
+    ("SOLVE(SIN(x) = 0 AND x = a, x, 0, 4)", "x = 0 AND a = 0 OR x = pi AND a = pi"),
     (
         "SOLVE(SIN(2*x) = 1/2, x, 0, 10)",
         "x = pi/12 OR x = 5*pi/12 OR x = 13*pi/12 OR x = 17*pi/12"
@@ -3185,9 +3196,9 @@ BOUNDED_CONJUNCTIONS = [
     # TAN is undefined at the zeros of COS.
     ("SOLVE(COS(x) = 0 AND TAN(x) > 0, x, 0, 10)", "false"),
     # A relation in a parameter at a value is the condition the value holds under.
-    ("SOLVE(SIN(x) = 0 AND x > a, x, 0, 4)", "x = pi AND a < pi OR x = 0 AND a < 0"),
+    ("SOLVE(SIN(x) = 0 AND x > a, x, 0, 4)", "x = 0 AND a < 0 OR x = pi AND a < pi"),
     ("SOLUTIONS(SIN(x) = 0 AND x > a, x, 0, 4)", "[IF(a < 0, 0), IF(a < pi, pi)]"),
-    ("SOLVE(SIN(x) = 0 AND x = a, x, 0, 4)", "x = pi AND a = pi OR x = 0 AND a = 0"),
+    ("SOLVE(SIN(x) = 0 AND x = a, x, 0, 4)", "x = 0 AND a = 0 OR x = pi AND a = pi"),
     (
         "SOLVE(SIN(x) = 0 AND a = b AND x > 1, x, 0, 10)",
         "(x = pi OR x = 2*pi OR x = 3*pi) AND a = b",
@@ -3546,8 +3557,8 @@ def test_a_system_in_an_angle_has_the_families_of_its_solutions():
         "a = -SQRT(2) AND b = 2*pi*@n1 - 3*pi/4",
     }
     assert simp("SOLVE([y = SIN(x), y = COS(x)], [x, y])") == (
-        "[x = 2*pi*@n1 + pi/4 AND y = SQRT(2)/2,"
-        " x = 2*pi*@n1 - 3*pi/4 AND y = -SQRT(2)/2]"
+        "[x = 2*pi*@n1 - 3*pi/4 AND y = -SQRT(2)/2,"
+        " x = 2*pi*@n1 + pi/4 AND y = SQRT(2)/2]"
     )
     assert sol("[2 - s = SIN(t), s - 1 = -COS(t)]", ("s", "t")) == [
         "s = 2 AND t = 2*pi*@n1 + pi",
@@ -3751,22 +3762,21 @@ def test_nsolutions_answers_with_a_vector_of_numbers():
         "-4.417802089", "0.7089010446 + 1.327037430*#i", "0.7089010446 - 1.327037430*#i"
     }
     assert simp("NSOLUTIONS(#e^x + 1 = 0, x)", TEN) == "[]"
-    # Without bounds the roots of a polynomial come in SOLUTIONS' order (Derive 6.10),
-    # with bounds in ascending order.
-    assert simp("NSOLUTIONS(x^3 - x = 0, x)") == "[0, 1, -1]"
+    # The roots come in SOLUTIONS' order, with or without bounds.
+    assert simp("NSOLUTIONS(x^3 - x = 0, x)") == "[-1, 0, 1]"
     assert simp("NSOLUTIONS(x^3 - x = 0, x, -2, 2)") == "[-1, 0, 1]"
     assert simp("NSOLUTIONS(x^3 - 1 = 0, x)", TEN) == (
         "[1, -0.5 + 0.8660254037*#i, -0.5 - 0.8660254037*#i]"
     )
-    assert simp("NSOLUTIONS((x - 1)^2*(x + 2) = 0, x)") == "[1, -2]"
-    # NSOLVE lists them back to front, as SOLVE does; with bounds in ascending order.
-    assert simp("NSOLVE(x^3 - x = 0, x)") == "x = -1 OR x = 1 OR x = 0"
+    assert simp("NSOLUTIONS((x - 1)^2*(x + 2) = 0, x)") == "[-2, 1]"
+    # NSOLVE lists them in the same order, as SOLVE does.
+    assert simp("NSOLVE(x^3 - x = 0, x)") == "x = -1 OR x = 0 OR x = 1"
     assert simp("NSOLVE(x^3 - x = 0, x, -2, 2)") == "x = -1 OR x = 0 OR x = 1"
     assert simp("NSOLUTIONS((x^2 - 2)*(x^2 - 6*x + 7), x)", TEN) == (
-        "[1.414213562, 4.414213562, -1.414213562, 1.585786437]"
+        "[-1.414213562, 1.414213562, 1.585786437, 4.414213562]"
     )
     assert simp("NSOLUTIONS(x^3 - 3*x + 1, x)", TEN) == (
-        "[0.3472963553, -1.879385241, 1.532088886]"
+        "[-1.879385241, 0.3472963553, 1.532088886]"
     )
     assert simp("CEILING(NSOLUTIONS(1 - (5/6)^x = 0.9, x))") == "[13]"
     text = "CEILING(RHS(NSOLVE((6*k + 1)*(12*k + 1)*(18*k + 1) = 1000, k, Real)))"
@@ -4264,26 +4274,26 @@ def test_a_candidate_holds_on_the_side_of_zero_where_its_root_is_written():
     # The real candidates hold for `x >= 0`, the complex ones, where `v^2 + 1` is a
     # cube root of unity times `ABS(x)^(2/3)`, for `x <= 0`.
     assert simp("SOLUTIONS((v^2 + 1)^(3/2) = x, v)") == (
-        "[IF(x <= 0, SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
-        "IF(x <= 0, -SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
-        "IF(x <= 0, SQRT(2)*SQRT(-(1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
+        "[IF(x >= 0, -SQRT(x^(2/3) - 1)), IF(x >= 0, SQRT(x^(2/3) - 1)), "
         "IF(x <= 0, -SQRT(2)*SQRT(-(1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
-        "IF(x >= 0, SQRT(x^(2/3) - 1)), IF(x >= 0, -SQRT(x^(2/3) - 1))]"
+        "IF(x <= 0, SQRT(2)*SQRT(-(1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
+        "IF(x <= 0, -SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
+        "IF(x <= 0, SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2)]"
     )
     # At `x = 0` the candidates are undefined, though the equation evaluates to 0.
     assert simp("SOLUTIONS(x - 2/(v^2 + 1)^(3/2) = 0, v)") == (
-        "[IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
-        " - 2)/2), "
+        "[IF(x > 0, -SQRT(2^(2/3)/x^(2/3) - 1)), IF(x > 0, SQRT(2^(2/3)/x^(2/3) - 1)), "
         "IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
-        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
+        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
         "IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
         " - 2)/2), "
-        "IF(x > 0, SQRT(2^(2/3)/x^(2/3) - 1)), IF(x > 0, -SQRT(2^(2/3)/x^(2/3) - 1))]"
+        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
+        " - 2)/2)]"
     )
     assert simp("SOLUTIONS(SQRT(v^2 + 1) = x, v)") == (
-        "[IF(x >= 0, SQRT(x^2 - 1)), IF(x >= 0, -SQRT(x^2 - 1))]"
+        "[IF(x >= 0, -SQRT(x^2 - 1)), IF(x >= 0, SQRT(x^2 - 1))]"
     )
 
 
@@ -4291,20 +4301,20 @@ def test_a_principal_power_of_a_root_of_unity_is_decided_exactly():
     # `v^(5/2)` is real for `v` at an angle of 0 or `+-4*pi/5` where `x >= 0`, and at
     # `+-2*pi/5` where `x <= 0`.
     assert simp("SOLVE(x = v^(5/2), v)") == (
-        "v = IF(x <= 0, (SQRT(5) - 1 - SQRT(2)*#i*SQRT(SQRT(5) + 5))*(-x)^(2/5)/4)"
-        " OR v = IF(x <= 0, (SQRT(5) - 1 + SQRT(2)*#i*SQRT(SQRT(5) + 5))*(-x)^(2/5)/4)"
-        " OR v = IF(x >= 0, x^(2/5))"
-        " OR v = IF(x >= 0, -(SQRT(5) + 1 + SQRT(2)*#i*SQRT(5 - SQRT(5)))*x^(2/5)/4)"
+        "v = IF(x >= 0, x^(2/5))"
         " OR v = IF(x >= 0, -(SQRT(5) + 1 - SQRT(2)*#i*SQRT(5 - SQRT(5)))*x^(2/5)/4)"
+        " OR v = IF(x >= 0, -(SQRT(5) + 1 + SQRT(2)*#i*SQRT(5 - SQRT(5)))*x^(2/5)/4)"
+        " OR v = IF(x <= 0, (SQRT(5) - 1 + SQRT(2)*#i*SQRT(SQRT(5) + 5))*(-x)^(2/5)/4)"
+        " OR v = IF(x <= 0, (SQRT(5) - 1 - SQRT(2)*#i*SQRT(SQRT(5) + 5))*(-x)^(2/5)/4)"
     )
     assert simp("SOLVE(x = v^(7/2), v)") == (
-        "v = IF(x <= 0, -(COS(pi/7) + #i*SIN(pi/7))*(-x)^(2/7))"
+        "v = IF(x >= 0, x^(2/7))"
+        " OR v = IF(x >= 0, -(COS(3*pi/7) - #i*SIN(3*pi/7))*x^(2/7))"
+        " OR v = IF(x >= 0, -(COS(3*pi/7) + #i*SIN(3*pi/7))*x^(2/7))"
         " OR v = IF(x <= 0, -(COS(pi/7) - #i*SIN(pi/7))*(-x)^(2/7))"
+        " OR v = IF(x <= 0, -(COS(pi/7) + #i*SIN(pi/7))*(-x)^(2/7))"
         " OR v = IF(x <= 0, (COS(2*pi/7) + #i*SIN(2*pi/7))*(-x)^(2/7))"
         " OR v = IF(x <= 0, (COS(2*pi/7) - #i*SIN(2*pi/7))*(-x)^(2/7))"
-        " OR v = IF(x >= 0, -(COS(3*pi/7) + #i*SIN(3*pi/7))*x^(2/7))"
-        " OR v = IF(x >= 0, -(COS(3*pi/7) - #i*SIN(3*pi/7))*x^(2/7))"
-        " OR v = IF(x >= 0, x^(2/7))"
     )
 
 
@@ -4328,10 +4338,10 @@ def test_a_root_isolated_in_several_parameters_gives_guarded_solutions():
     # Each root of the square solves the equation where the side the root equals is
     # not negative: here at a = b = 1, x = 2, y = 3 only the second does.
     assert simp("SOLVE(SQRT(k^2 + b) = y - k*x, k)") == (
-        "k = IF((x*SQRT(b*x^2 + y^2 - b) + y)/((x + 1)*(x - 1)) <= 0, "
-        "(SQRT(b*x^2 + y^2 - b) + x*y)/((x + 1)*(x - 1))) OR "
         "k = IF((x*SQRT(b*x^2 + y^2 - b) - y)/((x + 1)*(x - 1)) >= 0, "
-        "(x*y - SQRT(b*x^2 + y^2 - b))/((x + 1)*(x - 1)))"
+        "(x*y - SQRT(b*x^2 + y^2 - b))/((x + 1)*(x - 1))) OR "
+        "k = IF((x*SQRT(b*x^2 + y^2 - b) + y)/((x + 1)*(x - 1)) <= 0, "
+        "(SQRT(b*x^2 + y^2 - b) + x*y)/((x + 1)*(x - 1)))"
     )
 
 

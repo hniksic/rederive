@@ -837,14 +837,15 @@ _KEEPING_ORDER = {sp.And: Written, sp.Or: WrittenOr}
 # AND COS(x) = 1` becomes `COS(x) = 1 AND SIN(x) = 0` and `x > 0 OR y = 1` becomes `y = 1
 # OR x > 0`. Rederive keeps the relations in the order they were written, as `Written` and
 # `WrittenOr` do. The order doesn't change what an answer means, and nothing reads it:
-# programs that depend on the order of solutions use SOLUTIONS, whose order follows
-# Derive. Keeping the order the user typed is friendlier than reordering it. And Derive's
-# order of left sides rests on its order of terms, which is only partly known, so an
-# imitation would still differ in cases nobody checked. Derive's third key, for the same
-# left side the value of larger absolute size first and the negative one on a tie, is
-# kept: a polynomial's solutions and the members of a periodic equation are written in
-# that order. This departure is the maintainer's decision, made after reviewing Derive's
-# answer; don't change it to follow Derive without asking.
+# programs that depend on the order of solutions use SOLUTIONS, whose order SOLVE's
+# answers share. Keeping the order the user typed is friendlier than reordering it. And
+# Derive's order of left sides rests on its order of terms, which is only partly known,
+# so an imitation would still differ in cases nobody checked. Derive's third key, for the
+# same left side the value of larger absolute size first and the negative one on a tie,
+# isn't followed either: a polynomial's solutions and the members of a periodic equation
+# are written in the order of SOLUTIONS, the reals ascending (see `solving._ordered`).
+# This departure is the maintainer's decision, made after reviewing Derive's answer;
+# don't change it to follow Derive without asking.
 def in_written_order(head: type, operands: Sequence[sp.Basic]) -> sp.Basic:
     """The conjunction or disjunction (`head` is `sp.And` or `sp.Or`) of `operands`, in
     their order if sympy makes nothing else of them.
@@ -8803,9 +8804,9 @@ def _substituted(body: sp.Basic) -> Step:
 def _solved_at_each_value(body: sp.Basic, names: list) -> Step:
     """The step of an iteration by the inverse of `body` where it has no single inverse:
     `body = x0` solved for the variable at each numeric value `x0`, the first of its
-    solutions in Derive's order taken, as Derive takes it: `ITERATE(pi*u*(8 -
-    2*u^2/3), u, 0, -1)` is 0. Raises where the value isn't a number or the equation
-    has no solution found."""
+    solutions in the order of `SOLUTIONS` taken, as Derive takes the first of its own:
+    `ITERATE(pi*u*(8 - 2*u^2/3), u, 0, -1)` is `-2*SQRT(3)`. Raises where the value isn't
+    a number or the equation has no solution found."""
     if len(names) != 1:
         raise ValueError("no inverse of a system")
     (name,) = names
@@ -8843,14 +8844,14 @@ def _sequence(
     A negative count iterates the inverse of `u` `|n|` times, which `MISC.MTH` uses to
     define `INVERSE(u, x) := ITERATE(u, x, x, -1)`. This needs the converted body.
 
-    Derive 6.10 gives `-2*SQRT(3)` for `ITERATE(x^3 - 12*x, x, 0, -1)` and
-    `-3*SQRT(3)/2` for `ITERATE(27/4 - x^2, x, 0, -1)`. Rederive gives 0 and
-    `3*SQRT(3)/2`: the principal inverse where there is one (see `_inverted`), otherwise
-    the first solution in SOLUTIONS' order (see `_solved_at_each_value`), and for these
-    two both rules give the first root in SOLUTIONS' order. Each answer is a correct
-    inverse, and Derive's choice follows no rule found: its `ITERATE(x^2 - 4, x, 0, -1)`
-    is 2, as here. This departure is the maintainer's decision, made after reviewing
-    Derive's answer; don't change it to follow Derive without asking.
+    Derive 6.10 gives `-3*SQRT(3)/2` for `ITERATE(27/4 - x^2, x, 0, -1)`. Rederive gives
+    `3*SQRT(3)/2`, the principal inverse, where there is one (see `_inverted`);
+    otherwise it takes the first solution in SOLUTIONS' order (see
+    `_solved_at_each_value`), which gives `-2*SQRT(3)` for `ITERATE(x^3 - 12*x, x, 0,
+    -1)`, as Derive 6.10 does. Each answer is a correct inverse, and Derive's choice
+    follows no rule found: its `ITERATE(x^2 - 4, x, 0, -1)` is 2, as here. This
+    departure is the maintainer's decision, made after reviewing Derive's answer; don't
+    change it to follow Derive without asking.
     """
     names, values = _iterated_over(variable, start)
     if step is None:
@@ -9506,10 +9507,9 @@ def _eigenvalues(conv: Converter, args: list) -> sp.Basic:
     equations `[z = 2, z = b]`, as Derive writes solutions elsewhere; `EIGENVALUES(A)`:
     the zeros themselves, `[2, b]`. Each zero appears once regardless of multiplicity.
 
-    Numbers come in the order of `SOLUTIONS`, as Derive's recorded results list them
-    (`[1, -2]`, `[0, SQRT(201)/10 - 19/10, -SQRT(201)/10 - 19/10]`); symbolic zeros in
-    sympy's canonical order, which matches the manual's examples (numbers before
-    names, `a - b` before `a + b`).
+    Numbers come in the order of `SOLUTIONS` (`[-2, 1]`, `[-SQRT(201)/10 - 19/10,
+    SQRT(201)/10 - 19/10, 0]`); symbolic zeros in sympy's canonical order, which matches
+    the manual's examples (numbers before names, `a - b` before `a + b`).
 
     Zeros expressible only as `CRootOf` are rejected: the manual uses the quadratic,
     cubic and quartic formulas and notes exact eigenvalues are rarely available beyond
@@ -9564,6 +9564,10 @@ def _eigenvalues_by_factors(
     if not zeros:
         raise ValueError("no closed form")
     ordered = sorted(zeros, key=sp.default_sort_key)
+    if all(zero.is_number for zero in ordered):
+        from rederive.engine.solving import listed_in_order
+
+        ordered = [row[0] for row in listed_in_order([(zero,) for zero in ordered])]
     if as_values:
         return Vector(*ordered, *unsolved)
     return Vector(*(sp.Eq(variable, zero, evaluate=False) for zero in ordered), *unsolved)

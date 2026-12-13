@@ -999,8 +999,8 @@ def test_a_function_applies_to_each_element(text, expected):
 
 
 def test_a_vector_of_solutions_is_a_vector_to_generate_over():
-    # The solutions in Derive's order, 2 before -2.
-    assert simp("VECTOR(e^2 + e, e, SOLUTIONS(x^2 = 4, x))") == "[6, 2]"
+    # The solutions in order, -2 before 2.
+    assert simp("VECTOR(e^2 + e, e, SOLUTIONS(x^2 = 4, x))") == "[2, 6]"
 
 
 # -- sets ---------------------------------------------------------------------
@@ -1242,25 +1242,22 @@ LINEAR_ALGEBRA = [
     ("CHARPOLY([[-4,1],[-5,0]],0)", "5"),
     ("CHARPOLY([[1,2],[3,4]],x + 1)", "x^2 - 3*x - 6"),
     # Eigenvalues are given as solved equations: the manual's example, and a 2 x 2
-    # needing the quadratic formula. For a pair differing only in a radical's sign,
-    # Derive lists the sum first; this follows sympy's order, which reverses that case
-    # but otherwise agrees with Derive.
+    # needing the quadratic formula. Numbers come in the order of SOLUTIONS, ascending.
     ("EIGENVALUES([[2,3],[0,b]],z)", "[z = 2, z = b]"),
     ("EIGENVALUES([[5,0],[0,2]],z)", "[z = 2, z = 5]"),
-    ("EIGENVALUES([[1,2],[3,4]],x)", "[x = SQRT(33)/2 + 5/2, x = 5/2 - SQRT(33)/2]"),
+    ("EIGENVALUES([[1,2],[3,4]],x)", "[x = 5/2 - SQRT(33)/2, x = SQRT(33)/2 + 5/2]"),
     # A repeated eigenvalue is listed once; multiplicity shows in the eigenvectors, not
     # as a second solution.
     ("EIGENVALUES([[1,0,0],[0,1,0],[0,0,2]],z)", "[z = 1, z = 2]"),
     # A symmetric matrix has real eigenvalues. This one's characteristic polynomial is a
     # casus irreducibilis, whose three real roots Cardano's formula writes with `#i`;
-    # Viete's trigonometric form writes them without it. They come in the order of
-    # Derive's trigonometric formula: for this depressed cubic (`q < 0`) the middle,
-    # the largest, the smallest one, about `[-0.54, 2.21, -1.68]` (Derive 6.10).
+    # Viete's trigonometric form writes them without it. They come ascending, about
+    # `[-1.68, -0.54, 2.21]`.
     (
         "EIGENVALUES([[0,1,1],[1,1,1],[1,1,-1]],z)",
-        "[z = -4*SQRT(3)*SIN(pi/6 - ACOS(3*SQRT(3)/8)/3)/3, "
-        "z = 4*SQRT(3)*COS(ACOS(3*SQRT(3)/8)/3)/3, "
-        "z = -4*SQRT(3)*COS(pi/3 - ACOS(3*SQRT(3)/8)/3)/3]",
+        "[z = -4*SQRT(3)*COS(pi/3 - ACOS(3*SQRT(3)/8)/3)/3, "
+        "z = -4*SQRT(3)*SIN(pi/6 - ACOS(3*SQRT(3)/8)/3)/3, "
+        "z = 4*SQRT(3)*COS(ACOS(3*SQRT(3)/8)/3)/3]",
     ),
     # A characteristic polynomial with a factor that has no radical roots gives the
     # roots of the other factors, and that factor's equation.
@@ -1307,10 +1304,10 @@ DERIVE_6_MATRICES = [
     ("ABS([])", "0"),
     # Without a variable, the eigenvalues themselves, each once; approximating, the
     # zeros of a factor without radical ones too.
-    ("EIGENVALUES([[1, 2], [1, 1]])", "[SQRT(2) + 1, 1 - SQRT(2)]"),
+    ("EIGENVALUES([[1, 2], [1, 1]])", "[1 - SQRT(2), SQRT(2) + 1]"),
     ("EIGENVALUES([[3, 2], [-2, -1]])", "[1]"),
-    ("EIGENVALUES([[1, 2], [2, -2]])", "[2, -3]"),
-    ("EIGENVALUES([[1, 2], [2, -2]], w)", "[w = 2, w = -3]"),
+    ("EIGENVALUES([[1, 2], [2, -2]])", "[-3, 2]"),
+    ("EIGENVALUES([[1, 2], [2, -2]], w)", "[w = -3, w = 2]"),
     (
         "EIGENVALUES([[0, 0, 0, 0, 1], [1, 0, 0, 0, 1], [0, 1, 0, 0, 0], "
         "[0, 0, 1, 0, 0], [0, 0, 0, 1, 0]])",
@@ -1373,9 +1370,9 @@ DERIVE_6_APPROXIMATED_MATRICES = [
     (
         "APPROX(EIGENVALUES([[0, 0, 0, 0, 1], [1, 0, 0, 0, 1], [0, 1, 0, 0, 0], "
         "[0, 0, 1, 0, 0], [0, 0, 0, 1, 0]]), 10)",
-        "[1.167303978, -0.7648844336 - 0.3524715460*#i, "
-        "-0.7648844336 + 0.3524715460*#i, 0.1812324444 - 1.083954101*#i, "
-        "0.1812324444 + 1.083954101*#i]",
+        "[1.167303978, -0.7648844336 + 0.3524715460*#i, "
+        "-0.7648844336 - 0.3524715460*#i, 0.1812324444 + 1.083954101*#i, "
+        "0.1812324444 - 1.083954101*#i]",
     ),
     (
         "APPROX([[5, 3, -7], [2, -8, 1], [-1, 9, 4]]^(-1) . [4, 6, 5], 10)",

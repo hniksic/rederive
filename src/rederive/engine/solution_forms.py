@@ -53,7 +53,6 @@ from rederive.engine.solving import (
     Within,
     _bounds_read,
     _cancels,
-    _ordered,
     absorbed_points,
     arbitrary,
     between,
@@ -452,9 +451,6 @@ class _Found:
     #: The system each solution with free values was found from, as the conjunction of
     #: its relations, for `SOLVE`'s reduced form.
     reduced: dict[tuple[sp.Basic, ...], sp.Basic] = field(default_factory=dict)
-    #: Whether the solutions are listed along the real line, by `SOLVE` as well as by
-    #: `SOLUTIONS` (see `_ascending`).
-    ascending: bool = False
 
     def merge(self, other: _Found) -> None:
         self.everything = self.everything or other.everything
@@ -509,10 +505,10 @@ def _solve_all(
 ) -> _Found:
     """Each conjunction solved for `symbols`, the answers joined. `listing` is for
     `SOLUTIONS`, which solves a single equation in several variables as a system rather
-    than factor by factor, and keeps the constants it mints. `ordered` puts solutions
-    that are numbers in Derive's order. A solve in an interval lists them along the real
-    line instead (see `_ascending`), and skips that order, which takes long for the
-    thousands of solutions an interval may hold."""
+    than factor by factor, and keeps the constants it mints. `ordered` puts the
+    solutions in the order of `SOLUTIONS` (see `solving.listed_in_order`). A solve in an
+    interval puts them in that order once they are bounded (see `_in_order`), and skips
+    it here, as there may be thousands of them."""
     found = _Found()
     names = tuple(symbol.name for symbol in symbols)
     for relations in conjunctions:
@@ -592,12 +588,11 @@ def _solve_all(
 
 
 def _branch_order(branches: list[_Branch]) -> list[_Branch]:
-    """Solutions under conditions in a fixed order, the order of `SOLUTIONS`, which
-    `SOLVE` writes back to front (see `_in_derive_order`). Those under numbers given to
-    the same parameters come first, the numbers in the order of `SOLUTIONS` (see
+    """Solutions under conditions in a fixed order, the order of `SOLUTIONS` and of
+    `SOLVE` (see `_in_disjunction_order`). Those under numbers given to the same
+    parameters come first, the numbers in the order of `SOLUTIONS` (see
     `solving.listed_in_order`), so that `SOLVE(x^2 = a AND a^2 = 4, x)` has the
-    solutions under `a = -2` before those under `a = 2`, as in Derive 6.10; the rest
-    follow, sorted."""
+    solutions under `a = -2` before those under `a = 2`; the rest follow, sorted."""
     groups: dict[tuple[str, ...], dict[tuple[sp.Basic, ...], _Branch]] = {}
     rest = []
     for branch in branches:
@@ -945,7 +940,7 @@ def _solved(
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
     if interval:
-        _ascending(found)
+        _in_order(found)
     _joined(found, symbols, context)
     if context.angle is Angle.DEGREE and formula.has(TrigonometricFunction):
         # The angles of a trigonometric equation are shown in degrees.
@@ -980,18 +975,15 @@ def _in_an_interval(
     )
 
 
-def _ascending(found: _Found) -> None:
-    """List the values of the one variable in `found` along the real line, those under
-    conditions on the parameters too, for a solve in an interval: `SOLVE(TAN(x) = 1, x,
-    -3, 10)` is `x = -3*pi/4 OR x = pi/4 OR x = 5*pi/4 OR x = 9*pi/4`, and `SOLUTIONS`
-    lists them in the same order. In an interval the solutions are a sweep of it, as
-    `NSOLVE` gives them there, rather than the solutions of an equation in Derive's
-    order (see `solving.listed_in_order`)."""
-    found.ascending = True
-    found.rows = [(value,) for value in _ordered(row[0] for row in found.rows)]
+def _in_order(found: _Found) -> None:
+    """Put the values of the one variable in `found` in the order of `SOLUTIONS` (see
+    `solving.listed_in_order`), those under conditions on the parameters too, for a
+    solve in an interval, once they are bounded: `SOLVE(TAN(x) = 1, x, -3, 10)` is `x =
+    -3*pi/4 OR x = pi/4 OR x = 5*pi/4 OR x = 9*pi/4`."""
+    found.rows = listed_in_order(found.rows)
     for part in found.others:
         if isinstance(part, _Branch):
-            _ascending(part.found)
+            _in_order(part.found)
 
 
 def _joined(found: _Found, symbols: tuple[sp.Symbol, ...], context: Context) -> None:
@@ -1148,9 +1140,9 @@ def _symbols(formula: sp.Basic, names: Sequence[str]) -> tuple[sp.Symbol, ...]:
 type _Disjunct = tuple[sp.Basic, tuple[sp.Basic, ...]]
 
 #: The kinds of disjunct `SOLVE` writes, in the order it writes them: equations left
-#: unsolved and solutions under conditions, explicit solutions, ranges, and conditions
-#: on the parameters under which every value is a solution.
-_OTHER, _POINT, _RANGE, _CONDITION = range(4)
+#: unsolved and solutions under conditions (`_BRANCH`), explicit solutions, ranges, and
+#: conditions on the parameters under which every value is a solution.
+_OTHER, _POINT, _RANGE, _CONDITION, _BRANCH = range(5)
 
 
 def _disjuncts(
@@ -1163,8 +1155,7 @@ def _disjuncts(
     conditions on the parameters it holds under: `[(true, ())]` for everything.
 
     They come in the order they were found, the order of `SOLUTIONS` and of the vector
-    form, or `arranged` in the order of the disjunction (see `_in_derive_order`), which
-    keeps the order of solutions listed along the real line.
+    form, or `arranged` in the order of the disjunction (see `_in_disjunction_order`).
     """
     if found.everything:
         return [(sp.true, ())]
@@ -1187,12 +1178,12 @@ def _disjuncts(
                 )
             )
         blocks.append((_POINT, [(written, ())]))
-    listed = len(blocks) if found.ascending else 0
+    rows = len(blocks)
     for part in found.others:
         if isinstance(part, _Branch):
             inner = _disjuncts(part.found, symbols, context, arranged)
             # Where every value is a solution, the branch is its conditions alone.
-            kind = _CONDITION if inner == [(sp.true, ())] else _OTHER
+            kind = _CONDITION if inner == [(sp.true, ())] else _BRANCH
             conditioned = [
                 (solution, (*conditions, *part.conditions))
                 for solution, conditions in inner
@@ -1205,7 +1196,7 @@ def _disjuncts(
         if part is not sp.false:
             blocks.append((_kind(part, symbols), [(part, ())]))
     ordered = (
-        _in_derive_order(blocks, symbols, listed)
+        _in_disjunction_order(blocks, symbols, rows)
         if arranged
         else [block for _, block in blocks]
     )
@@ -1240,38 +1231,41 @@ def _kind(part: sp.Basic, symbols: tuple[sp.Symbol, ...]) -> int:
     return _OTHER
 
 
-def _in_derive_order(
-    blocks: list[tuple[int, list[_Disjunct]]],
-    symbols: tuple[sp.Symbol, ...],
-    listed: int = 0,
+def _in_disjunction_order(
+    blocks: list[tuple[int, list[_Disjunct]]], symbols: tuple[sp.Symbol, ...], rows: int
 ) -> list[list[_Disjunct]]:
     """The disjuncts, in blocks of their kinds, in the order of `SOLVE`'s disjunction:
-    the kinds from `_OTHER` to `_CONDITION`, each in Derive 6's order.
+    the kinds from `_OTHER` to `_CONDITION`. The first `rows` blocks are the explicit
+    solutions of `found.rows`, already in order.
 
-    Derive builds a disjunction of solutions back to front, so the explicit solutions
-    come in the reverse of the order of `SOLUTIONS`, `x = 2 - #i OR x = 2 + #i`, and
-    with several variables those of the first variable first: `2*xo*(yo^2 - b^2)`
-    solved for `xo` and `yo` is `xo = 0 OR yo = -b OR yo = b` (DUG worksheet
-    46/beispiel2.dfw). The other disjuncts come back to front too, before the
-    solutions: `7*p^(17/10) - 225000*p^(2/5) = 2625000 OR p = ...`
-    (13/flat_function.dfw). The ranges go along the real line, `x < -4 OR -2 < x < 1
-    OR x > 3`, as the 6.1 online help has `SOLVE(ABS(ABS(2*x + 1) - 5) > 2, x)`. The
-    conditions on the parameters come last, in a fixed order: `Ieff = -SQRT(2)*Imax/2
-    OR Ieff = SQRT(2)*Imax/2 OR R = 0 OR T = 0` (14/scheuer3.dfw) and `c = -1 OR t =
-    -5 OR t = 0` (77/A Wronskian calculation question.dfw), as Derive 6.10 saved them.
-
-    The first `listed` blocks are solutions in an interval, which go along the line in
-    the order of `SOLUTIONS`, as `NSOLVE` gives them there (see `_ascending`). They come
-    after the solutions that hold where the parameters put them in the interval, `x =
-    SQRT(a) AND -10 <= SQRT(a) AND SQRT(a) <= 10`, which can't be placed on the line
-    and are written back to front as without an interval, and so are the solutions
-    under conditions.
+    The explicit solutions come in the order of `SOLUTIONS`, `x = 2 + #i OR x = 2 - #i`,
+    and with several variables those of the first variable first, the solutions of a
+    variable alone in the order of its values: `2*xo*(yo^2 - b^2)` solved for `xo` and
+    `yo` is `xo = 0 OR yo = -b OR yo = b`. The solutions under conditions come before
+    them, in the order of `SOLUTIONS` too, and the equations left unsolved, back to
+    front as Derive 6 writes them: `7*p^(17/10) - 225000*p^(2/5) = 2625000 OR p = ...`
+    (DUG worksheet 13/flat_function.dfw). The ranges go along the real line, `x < -4 OR
+    -2 < x < 1 OR x > 3`, as the 6.1 online help has `SOLVE(ABS(ABS(2*x + 1) - 5) > 2,
+    x)`. The conditions on the parameters come last, in a fixed order: `Ieff =
+    -SQRT(2)*Imax/2 OR Ieff = SQRT(2)*Imax/2 OR R = 0 OR T = 0` (14/scheuer3.dfw) and `c
+    = -1 OR t = -5 OR t = 0` (77/A Wronskian calculation question.dfw), as Derive 6.10
+    saved them.
     """
     of_kind: dict[int, list[list[_Disjunct]]] = {kind: [] for kind in range(4)}
-    for kind, block in blocks[listed:]:
-        of_kind[kind].append(block)
+    others: list[tuple[int, list[_Disjunct]]] = []
+    for kind, block in blocks[rows:]:
+        if kind in (_OTHER, _BRANCH):
+            others.append((kind, block))
+        else:
+            of_kind[kind].append(block)
+    # The unsolved equations back to front, the solutions under conditions in their
+    # order in the places those take.
+    branches = iter([block for kind, block in others if kind == _BRANCH])
+    first = [
+        next(branches) if kind == _BRANCH else block for kind, block in reversed(others)
+    ]
     points = sorted(
-        [*reversed(of_kind[_POINT]), *(block for _, block in blocks[:listed])],
+        [*(block for _, block in blocks[:rows]), *_by_value(of_kind[_POINT], symbols)],
         key=lambda block: _lead(block[0][0], symbols),
     )
     conditions = sorted(
@@ -1281,7 +1275,38 @@ def _in_derive_order(
         ],
     )
     ranges = _along_the_line(of_kind[_RANGE], symbols)
-    return [*reversed(of_kind[_OTHER]), *points, *ranges, *conditions]
+    return [*first, *points, *ranges, *conditions]
+
+
+def _by_value(
+    blocks: list[list[_Disjunct]], symbols: tuple[sp.Symbol, ...]
+) -> list[list[_Disjunct]]:
+    """Explicit solutions other than the rows of `found`, by the first variable they
+    solve for, those of a variable alone, `yo = b`, in the order of its values (see
+    `solving.listed_in_order`), before the others, which keep their order."""
+    values: dict[int, sp.Basic] = {}
+    for index, block in enumerate(blocks):
+        (solution, conditions), *rest = block
+        if (
+            not rest
+            and not conditions
+            and isinstance(solution, sp.Equality)
+            and solution.lhs in symbols
+        ):
+            values[index] = solution.rhs
+    places: dict[int, int] = {}
+    for lead in range(len(symbols)):
+        mine = [
+            index for index in values if _lead(blocks[index][0][0], symbols) == lead
+        ]
+        ordered = listed_in_order([(values[index],) for index in mine])
+        place = {row[0]: position for position, row in enumerate(ordered)}
+        places.update({index: place[values[index]] for index in mine})
+    keys = {
+        index: (_lead(block[0][0], symbols), index not in places, places.get(index, 0))
+        for index, block in enumerate(blocks)
+    }
+    return [blocks[index] for index in sorted(keys, key=keys.__getitem__)]
 
 
 def _along_the_line(
@@ -1693,7 +1718,7 @@ def _solutions(
         found = _bounded(found, symbols, call.bounds, context, call.real, region)
     _possible(found, symbols, decide)
     if interval:
-        _ascending(found)
+        _in_order(found)
     # Derive 6.10 gives `[]` for `SOLUTIONS(x^2 < 4, x)` and for `SOLUTIONS(x^2 /= 4, x)`.
     # Rederive leaves each call as written: their solutions are intervals, which no vector
     # of values lists, and `[]` would say that there is no solution, though every `x`
@@ -1834,12 +1859,7 @@ def nsolve_head(
     disjuncts = [sp.Eq(symbol, root, evaluate=False) for root in roots]
     if not disjuncts:
         return sp.false
-    if call.bounds is not None:
-        return sp.Or(*disjuncts)
-    # Without bounds NSOLVE writes the roots in the reverse of NSOLUTIONS' order, as
-    # SOLVE does SOLUTIONS': `NSOLVE(x^3 - x = 0, x)` is `x = -1 OR x = 1 OR x = 0`
-    # (Derive 6.10). With bounds they go along the real line.
-    return InOrderOr(*reversed(disjuncts))
+    return InOrderOr(*disjuncts)
 
 
 def _identity(

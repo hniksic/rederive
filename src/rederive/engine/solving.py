@@ -22,11 +22,11 @@ works the same way (`Context.integer_index`, `one_answer`). Where a family can't
 stated exactly, the answer is a finite sample near the origin instead, as Derive gives
 for every periodic equation: three members of the solutions of each equation in a SIN,
 COS, TAN or exponential, as Derive lists them (`_sample`), and one member of any other
-family. A periodic inequality without bounds is left as it is. The entries come in a
-stable order, reals ascending and then complex ones by angle, a family where its offset
-goes. Solved `within` bounds, a family gives every member in them instead, a periodic
-inequality every range, and relations that must all hold the solutions common to them
-there.
+family. A periodic inequality without bounds is left as it is. The entries come in
+the order of `SOLUTIONS` (`_ordered`): reals ascending, then complex ones by their real
+part, then symbolic ones, a family where its offset goes. Solved `within` bounds, a
+family gives every member in them instead, a periodic inequality every range, and
+relations that must all hold the solutions common to them there.
 
 Domains don't filter solutions (manual 5.4); solutions are found over the complexes,
 except that an equation in the `ABS` of a real variable is solved over the reals.
@@ -4739,13 +4739,7 @@ def _factor_members(factor: sp.Basic, variable: sp.Symbol) -> list[sp.Basic] | N
         offset = sp.expand(argument - slope * variable)
         if slope.has(variable) or offset.has(variable) or slope.is_zero is True:
             return None
-        sampled = _sampled_members(function, value)
-        if function is sp.exp and len(sampled) == 3 and _exact_sign(slope) == -1:
-            # The member a turn up in the variable comes second, as in the exponent:
-            # Derive 6.10 lists `x + #e^(-y) = 0` as `[-LN(-x), -LN(-x) + 2*pi*#i,
-            # -LN(-x) - 2*pi*#i]`.
-            sampled = [sampled[0], sampled[2], sampled[1]]
-        for member in sampled:
+        for member in _sampled_members(function, value):
             solution = sp.expand_mul((member - offset) / slope)
             if solution not in members:
                 members.append(solution)
@@ -4826,10 +4820,7 @@ def _members_from(function: type, principal: sp.Basic) -> list[sp.Basic]:
     - for TAN, `a`, `a + pi`, `a - pi`;
     - for the exponential, `a`, `a + 2*pi*#i`, `a - 2*pi*#i`.
 
-    Two values are the same only where they are proved equal. The members are in the
-    order `SOLUTIONS` lists them where they can't be compared by size (see
-    `_value_order`): `[ASIN(c), pi - ASIN(c), -ASIN(c) - pi]`, `[ATAN(c), ATAN(c) + pi,
-    ATAN(c) - pi]`, and for COS `[-ACOS(c), ASIN(c) + 3*pi/2, ACOS(c)]`.
+    Two values are the same only where they are proved equal.
     """
     if function is sp.sin:
         candidates = [
@@ -4858,9 +4849,6 @@ def _members_from(function: type, principal: sp.Basic) -> list[sp.Basic]:
         chosen.append(candidate)
         if len(chosen) == _SAMPLED:
             break
-    if function is sp.cos and isinstance(principal, sp.acos) and len(chosen) == 3:
-        # The order Derive lists a symbolic COS's members in.
-        chosen = [chosen[1], chosen[2], chosen[0]]
     return chosen
 
 
@@ -7239,9 +7227,7 @@ def _polynomial_roots(
     and `_side`), so a real root is never written with an imaginary part, nor a
     nonreal one without one, however close the roots lie, and a root at a bound is in.
 
-    Without bounds the roots come in the order `SOLUTIONS` lists the exact ones
-    (`_listed_like_solutions`), with bounds or where those aren't written, in
-    `_ordered` order.
+    The roots come in the order `SOLUTIONS` lists solutions in (see `_ordered`).
     """
     approximate = any(
         coefficient.has(sp.Float) for coefficient in polynomial.all_coeffs()
@@ -7263,45 +7249,7 @@ def _polynomial_roots(
         if roots is None:
             return None
         found.extend(roots)
-    if bounds is None:
-        listed = _listed_like_solutions(found, square_free)
-        if listed is not None:
-            return listed
     return _ordered(found)
-
-
-def _listed_like_solutions(
-    found: list[sp.Basic], polynomial: sp.Poly
-) -> list[sp.Basic] | None:
-    """The approximate roots `found` of `polynomial` in the order `SOLUTIONS` lists its
-    exact roots, or None where the exact roots aren't all written. Derive's `NSOLUTIONS`
-    without bounds lists them so: `NSOLUTIONS(x^3 - x = 0, x)` is `[0, 1, -1]` (Derive
-    6.10). Each root found is matched with the nearest exact one, which only picks the
-    order."""
-    try:
-        exact = (
-            _binomial_roots(polynomial)
-            or _cardano_factored(polynomial)
-            or sp.roots(polynomial, trig=True)
-        )
-    except Exception:
-        return None
-    if not exact or sum(exact.values()) != polynomial.degree():
-        return None
-    listed = [row[0] for row in listed_in_order([(root,) for root in exact])]
-    numbers = [_approximately(root) for root in listed]
-    if None in numbers:
-        return None
-    places: dict[int, sp.Basic] = {}
-    for root in found:
-        number = _approximately(root)
-        if number is None:
-            return None
-        place = min(range(len(numbers)), key=lambda index: abs(numbers[index] - number))
-        if place in places:
-            return None
-        places[place] = root
-    return [places[place] for place in sorted(places)]
 
 
 def _exact_polynomial(polynomial: sp.Poly) -> sp.Poly:
@@ -9395,51 +9343,6 @@ def _unnegated(value: sp.Basic) -> sp.Basic:
     return value
 
 
-def _ordered(values: Iterable[sp.Basic]) -> list[sp.Basic]:
-    """The solutions in output order: reals ascending, then the rest. The original's order
-    is accidental, so predictability wins.
-    """
-    return sorted(dict.fromkeys(values), key=_rank)
-
-
-def _rank(value: sp.Basic) -> tuple[int, float, float, tuple]:
-    """The place of a solution in output order. A family of solutions goes where its
-    offset would, after a solution equal to it and before a family of a longer step
-    (see `_family_parts`)."""
-    parts = _family_parts(value)
-    if parts is not None:
-        offset, size = parts
-        kind, first, second, rest = _rank(offset)
-        return (kind, first, second, (rest[0], 1, size))
-    number = _complex(value)
-    if number is None:
-        # The members of one family keep the order they are listed in (see `_family`).
-        return (2, 0.0, 0.0, (sp.default_sort_key(_family(value) or value), 0, 0.0))
-    if not number.imag:
-        return (0, number.real, 0.0, ((), 0, 0.0))
-    # Sort by angle from the positive real axis, with the positive-imaginary conjugate
-    # first, as the original prints a pair: `x = #i`, then `x = -#i`. The angle is
-    # rounded so a pair differing in the last bit still sorts together.
-    angle = round(abs(cmath.phase(number)), 9)
-    return (1, angle, 0.0 if number.imag > 0 else 1.0, ((abs(number),), 0, 0.0))
-
-
-def _family_parts(value: sp.Basic) -> tuple[sp.Basic, float] | None:
-    """The offset of a family of solutions written with arbitrary integers, the value
-    with each of them 0, and the size of its step, by which families of one offset are
-    ordered; None for a value without an arbitrary integer."""
-    if isinstance(value, sp.Piecewise) and len(value.args) == 1:
-        # A family less some of its members.
-        value = value.args[0][0]
-    integers = [symbol for symbol in value.free_symbols if _is_integer_index(symbol)]
-    if not integers:
-        return None
-    offset = value.xreplace({integer: sp.S.Zero for integer in integers})
-    steps = (value - offset).xreplace({integer: sp.S.One for integer in integers})
-    step = _approximately(steps)
-    return offset, 0.0 if step is None else round(abs(step), 9)
-
-
 def _imaginary(value: sp.Basic) -> bool:
     """Whether `value` is proved to have an imaginary component.
 
@@ -9502,12 +9405,11 @@ def _named_in(expression: sp.Basic) -> list[str]:
 
 
 def listed_in_order(rows: Sequence[tuple[sp.Basic, ...]]) -> list[tuple[sp.Basic, ...]]:
-    """The solutions of `SOLUTIONS` (one value per variable in each row) in the order
-    Derive lists them: programs take the k-th solution, so the order is part of the
-    answer. The rows are ordered lexicographically by their values, each variable's
-    values in `_value_order`. `SOLVE` writes its disjunction in the reverse order. In an
-    interval both list the solutions along the real line instead (see
-    `solution_forms._ascending`)."""
+    """The solutions of `SOLUTIONS` (one value per variable in each row) in order:
+    programs take the k-th solution, so the order is part of the answer. The rows are
+    ordered lexicographically by their values, each variable's values as `_ordered`
+    puts them: `[[-2, -1], [-1, -2], [1, 2], [2, 1]]`. `SOLVE` writes its disjunction in
+    the same order, with or without an interval."""
     rows = list(dict.fromkeys(rows))
     if len(rows) < 2:
         return rows
@@ -9515,8 +9417,7 @@ def listed_in_order(rows: Sequence[tuple[sp.Basic, ...]]) -> list[tuple[sp.Basic
     places = []
     for column in range(width):
         values = [row[column] if column < len(row) else sp.S.Zero for row in rows]
-        ordered = _under_one_condition(_value_order(values), values)
-        places.append({value: place for place, value in enumerate(ordered)})
+        places.append({value: place for place, value in enumerate(_ordered(values))})
     return sorted(
         rows,
         key=lambda row: tuple(
@@ -9525,343 +9426,372 @@ def listed_in_order(rows: Sequence[tuple[sp.Basic, ...]]) -> list[tuple[sp.Basic
     )
 
 
-def _under_one_condition(
-    ordered: list[sp.Basic], listed: Sequence[sp.Basic]
-) -> list[sp.Basic]:
-    """`ordered` with the values under the same condition, `IF(c, v)`, in the places
-    they hold, in the order of the values `v`, as `_value_order` puts them when they
-    come as in `listed`: `[IF(a >= 0, SQRT(a)), IF(a >= 0, -SQRT(a))]`, as `[SQRT(a),
-    -SQRT(a)]`."""
-    groups: dict[sp.Basic, list[int]] = {}
-    for index, value in enumerate(ordered):
-        if isinstance(value, sp.Piecewise) and len(value.args) == 1:
-            groups.setdefault(value.args[0][1], []).append(index)
-    reordered = list(ordered)
-    for condition, places in groups.items():
-        if len(places) < 2:
-            continue
-        inner = {ordered[index].args[0][0]: ordered[index] for index in places}
-        if len(inner) != len(places):
-            continue
-        values = [
-            value.args[0][0]
-            for value in dict.fromkeys(listed)
-            if isinstance(value, sp.Piecewise)
-            and len(value.args) == 1
-            and value.args[0][1] == condition
-        ]
-        for index, value in zip(places, _value_order(values), strict=True):
-            reordered[index] = inner[value]
-    return reordered
+def _ordered(values: Iterable[sp.Basic]) -> list[sp.Basic]:
+    """The distinct solutions of one variable in output order, the order of `SOLUTIONS`,
+    of `SOLVE` and of the soLve command:
 
+    1. Real numbers, ascending: `[-5, 0, 1, 7]`, `[-SQRT(2), 1/2, SQRT(2)]`.
+    2. Then numbers that are not real, by their real part, ascending, then by the size
+       of their imaginary part, of a conjugate pair the one with the positive imaginary
+       part first: `[-1 + #i, -1 - #i, -1 + 2*#i, -1 - 2*#i, #i, -#i]`.
+    3. Then symbolic values, by the names of their variables in alphabetical order
+       (`[a, a*b, b]`), then by their form `r + k*u`, with `r` the terms without a
+       variable and `k` a rational coefficient: those of one `u` together, by `r` as
+       numbers are ordered, then by `k`: `[a - 1, a, a + 1]`, `[-a, a, 2*a]`,
+       `[-SQRT(a), SQRT(a)]`, `[ASIN(a), pi - ASIN(a)]`. Two values that differ in the
+       sign of a radical, as the roots of `x^2 + b*x + c` do, are next to each other,
+       the one with the radical subtracted first, or where the difference is imaginary,
+       the one with the imaginary part added (see `_partners_together`).
+    4. Then values under a condition, `IF(c, v)`, those under one condition together,
+       the conditions in canonical order, the values `v` under each in this order.
 
-def _value_order(values: Iterable[sp.Basic]) -> list[sp.Basic]:
-    """Values in Derive's order. Derive's order doesn't depend on the order of the
-    factors of a polynomial or on whether it is expanded, so it is a rule on the values:
+    A family of solutions, written with arbitrary integers, goes where its offset, the
+    value with each of them 0, does, after a value equal to the offset and before a
+    family of a longer step there: `[pi*@n1 - pi/6, pi*@n1 + pi/6]`, `[0, pi*@n1]`.
 
-    1. Rational numbers first: integers by absolute value, the positive before the
-       negative on a tie, then fractions by denominator and then the same way by
-       numerator (`[0, 1, -1, 3, 1/2, -1/2, 1/3]`).
-    2. Then real roots `r + c*d^(1/n)` of an integer `d`, by the radicand `d`, then by
-       the index `n`, then by the size of the coefficient `c`, the positive before the
-       negative, then by the rational part `r` as in 1: `[SQRT(2), SQRT(2) + 3,
-       -SQRT(2), 3 - SQRT(2), 2*SQRT(2)]`, and a cube root of a smaller radicand before
-       a square root, `[2^(1/3), SQRT(5), -SQRT(5)]`. Other real numbers follow, as
-       `_other_reals` says: `SQRT(SQRT(2) + 1)` after `SQRT(5)`.
-    3. Then symbolic values, as `_symbolic_order` says: `[1/2, SQRT(2), -SQRT(2), a]`.
-    4. Then numbers that are not real, after the symbolic ones (`[a, #i, -#i]`). Those
-       with a real part come first, by the size of the real part, the positive one
-       first on a tie, then by the size of the imaginary part; purely imaginary ones
-       follow, by the size of the imaginary part. Of a conjugate pair the one with the
-       positive imaginary part comes first: `[1 + 2*#i, 1 - 2*#i, -1 + #i, -1 - #i, #i,
-       -#i, 2*#i, -2*#i]`.
-
-    A family of solutions goes where its offset does, after a value equal to the offset
-    and before a family of a longer step there (see `_family_parts`): `[2*pi*@n1 +
-    pi/6, 2*pi*@n1 + 5*pi/6]`.
-
-    The size of an irrational number is approximated, which only picks an order. The
-    order was taken from Derive 6.10's answers. Where two roots of the same radicand have
-    different indices Derive's order wasn't observed; the smaller index comes first.
+    Numbers are compared exactly: their approximations order those they tell apart, and
+    the sign of the difference, proved by an enclosure, the others, so that `SQRT(2) +
+    10^20` comes before a fraction above it in the 20th decimal (see `_by_size`). Values
+    that no rule tells apart come in canonical order, so the order of the solutions
+    doesn't depend on the order they were found in.
     """
     values = list(dict.fromkeys(values))
-    families = {value: _family_parts(value) for value in values}
-    if any(parts is not None for parts in families.values()):
-        # A family of solutions goes where its offset does (see `_rank`).
-        offsets = {
-            value: value if parts is None else parts[0]
-            for value, parts in families.items()
-        }
-        ordered = _value_order(offsets.values())
-        places = {offset: ordered.index(offset) for offset in ordered}
-        return sorted(
-            values,
-            key=lambda value: (
-                places[offsets[value]],
-                families[value] is not None,
-                0.0 if families[value] is None else families[value][1],
-            ),
+    if len(values) < 2:
+        return values
+    placed = sorted(map(_placed, values), key=functools.cmp_to_key(_compared))
+    return _partners_together([each.value for each in placed])
+
+
+#: The kinds of solution, in the order they are listed in (see `_ordered`).
+_REAL, _NONREAL, _SYMBOLIC, _CONDITIONAL = range(4)
+
+
+@dataclass
+class _Placed:
+    """A solution with what places it in output order (see `_ordered`)."""
+
+    value: sp.Basic
+    kind: int
+    #: The approximation of a number, or of the terms `r` of a symbolic value.
+    number: complex = 0j
+    #: For a family of solutions: its offset, placed, and the size of its step.
+    offset: _Placed | None = None
+    step: sp.Basic = sp.S.Zero
+    #: For a symbolic value `r + k*u`: the names of its variables, `u`'s sort key, `r`
+    #: and `k`.
+    names: tuple[str, ...] = ()
+    form: tuple = ()
+    constant: sp.Basic = sp.S.Zero
+    coefficient: sp.Rational = sp.S.One
+    #: For a value under a condition: the condition's sort key and the value, placed.
+    condition: tuple = ()
+    inner: _Placed | None = None
+    #: The approximation to `_PROVING` digits, once it is needed.
+    fine: complex | None = None
+
+    def finely(self) -> complex:
+        """The value approximated to `_PROVING` digits."""
+        if self.fine is None:
+            self.fine = complex(sp.N(self.value, _PROVING))
+        return self.fine
+
+    def parts(self) -> tuple[sp.Basic, sp.Basic] | None:
+        """The real and imaginary parts of a number, where it is small enough for them
+        to be taken exactly."""
+        if sp.count_ops(self.value) > _EXACT_PARTS:
+            return None
+        return sp.re(self.value), sp.im(self.value)
+
+
+def _placed(value: sp.Basic) -> _Placed:
+    parts = _family_parts(value)
+    if parts is not None:
+        offset, step = parts
+        base = _placed(offset)
+        return _Placed(
+            value, base.kind, _approximately(step) or 0j, offset=base, step=step
         )
-    rational: list[sp.Basic] = []
-    surds: list[sp.Basic] = []
-    reals: list[sp.Basic] = []
-    nonreal: list[tuple[sp.Basic, complex]] = []
-    symbolic: list[sp.Basic] = []
-    for value in values:
-        if value.is_Rational:
-            rational.append(value)
-            continue
-        number = _approximately(value)
-        if number is None:
-            symbolic.append(value)
-        elif _nonreal(number):
-            nonreal.append((value, number))
-        elif _surd(value) is not None:
-            surds.append(value)
+    if isinstance(value, sp.Piecewise) and len(value.args) == 1:
+        inner, condition = value.args[0]
+        return _Placed(
+            value,
+            _CONDITIONAL,
+            condition=sp.default_sort_key(condition),
+            inner=_placed(inner),
+        )
+    number = _approximately(value)
+    if number is None:
+        return _symbolic(value)
+    if number.imag:
+        size = abs(number)
+        if abs(number.imag) > _IMAGINARY * size:
+            return _Placed(value, _NONREAL, number)
+        if _imaginary(value):
+            # A small imaginary part, proved nonzero, whose sign the approximation may
+            # not give.
+            return _Placed(value, _NONREAL, complex(sp.N(value, _PROVING)))
+    return _Placed(value, _REAL, complex(number.real))
+
+
+#: An imaginary part this large beside the number's size is no error of its
+#: approximation: smaller ones are proved nonzero (see `_imaginary`).
+_IMAGINARY = 1e-9
+
+
+def _symbolic(value: sp.Basic) -> _Placed:
+    """A symbolic value placed by its variables and its form `r + k*u`."""
+    names = tuple(sorted(symbol.name for symbol in value.free_symbols))
+    written = value
+    if sp.count_ops(value) <= _PARTNER_SIZE:
+        try:
+            written = sp.expand(value)
+        except Exception:
+            written = value
+    terms = sp.Add.make_args(written)
+    constant = sp.Add(*(term for term in terms if not term.free_symbols))
+    variable = sp.Add(*(term for term in terms if term.free_symbols))
+    coefficient, rest = variable.as_coeff_Mul()
+    if not coefficient.is_Rational:
+        coefficient, rest = sp.S.One, coefficient * rest
+    number = _approximately(constant) if constant.is_number else None
+    if number is None:
+        constant, number = sp.S.Zero, 0j
+    return _Placed(
+        value,
+        _SYMBOLIC,
+        number,
+        names=names,
+        form=sp.default_sort_key(rest),
+        constant=constant,
+        coefficient=coefficient,
+    )
+
+
+def _compared(one: _Placed, other: _Placed) -> int:
+    """-1, 0 or 1 as `one` comes before, with or after `other` (see `_ordered`)."""
+    first, second = one.offset or one, other.offset or other
+    if first.kind != second.kind:
+        return -1 if first.kind < second.kind else 1
+    order = _compared_places(first, second)
+    if order:
+        return order
+    if (one.offset is None) != (other.offset is None):
+        # A value before a family of solutions with it as the offset.
+        return -1 if one.offset is None else 1
+    if one.offset is not None:
+        order = _by_size(
+            abs(one.number), abs(other.number), lambda: one.step - other.step
+        )
+        if order:
+            return order
+    keys = sp.default_sort_key(one.value), sp.default_sort_key(other.value)
+    return bool(keys[0] > keys[1]) - bool(keys[0] < keys[1])
+
+
+def _compared_places(one: _Placed, other: _Placed) -> int:
+    """The order of two values of the same kind by where they lie, 0 where that is the
+    same place or isn't told."""
+    if one.kind == _CONDITIONAL:
+        if one.condition != other.condition:
+            return -1 if bool(one.condition < other.condition) else 1
+        return _compared(one.inner, other.inner)
+    if one.kind == _SYMBOLIC:
+        if one.names != other.names:
+            return -1 if one.names < other.names else 1
+        if one.form != other.form:
+            return -1 if bool(one.form < other.form) else 1
+        order = _by_parts(one.number, other.number, one.constant, other.constant)
+        if order:
+            return order
+        return bool(one.coefficient > other.coefficient) - bool(
+            one.coefficient < other.coefficient
+        )
+    if one.kind == _REAL:
+        return _by_size(
+            one.number.real, other.number.real, lambda: one.value - other.value
+        )
+    parts = _Parts(one, other)
+    order = _by_size(
+        one.number.real, other.number.real, parts.real, parts.finer_real
+    )
+    if order:
+        return order
+    order = _by_size(
+        abs(one.number.imag),
+        abs(other.number.imag),
+        parts.imaginary,
+        parts.finer_imaginary,
+    )
+    if order:
+        return order
+    # Of a conjugate pair, the one with the positive imaginary part first.
+    return (one.number.imag < 0) - (other.number.imag < 0)
+
+
+class _Parts:
+    """The differences of the real parts and of the sizes of the imaginary parts of two
+    numbers, for `_by_size`: exact where the numbers are small enough, else None, and
+    approximated to `_PROVING` digits."""
+
+    def __init__(self, one: _Placed, other: _Placed) -> None:
+        self.one, self.other = one, other
+
+    def real(self) -> sp.Basic | None:
+        parts = self.one.parts(), self.other.parts()
+        if None in parts:
+            return None
+        return parts[0][0] - parts[1][0]
+
+    def imaginary(self) -> sp.Basic | None:
+        parts = self.one.parts(), self.other.parts()
+        if None in parts:
+            return None
+        return sp.Abs(parts[0][1]) - sp.Abs(parts[1][1])
+
+    def finer_real(self) -> float:
+        return self.one.finely().real - self.other.finely().real
+
+    def finer_imaginary(self) -> float:
+        return abs(self.one.finely().imag) - abs(self.other.finely().imag)
+
+
+#: The largest number, in operations, whose real and imaginary parts are taken exactly
+#: to order it: those of a quartic's roots by Ferrari's formula take seconds.
+_EXACT_PARTS = 40
+
+
+def _by_parts(
+    one: complex, other: complex, exact_one: sp.Basic, exact_other: sp.Basic
+) -> int:
+    """The order of two numbers that may not be real, by their real parts and then by
+    their imaginary parts."""
+    if exact_one == exact_other:
+        return 0
+    order = _by_size(
+        one.real, other.real, lambda: sp.re(exact_one) - sp.re(exact_other)
+    )
+    if order:
+        return order
+    return _by_size(
+        one.imag, other.imag, lambda: sp.im(exact_one) - sp.im(exact_other)
+    )
+
+
+def _by_size(
+    one: float,
+    other: float,
+    difference: Callable[[], sp.Basic | None],
+    finer: Callable[[], float] | None = None,
+) -> int:
+    """-1, 0 or 1 as a real number is below, equal to or above another, as told by
+    their approximations `one` and `other` where these lie apart by more than their
+    error, otherwise by the sign of their exact `difference`, proved by an enclosure,
+    or else by the difference approximated to more digits (`finer`, by default the
+    exact difference's); 0 where nothing tells.
+
+    The order of approximate values, which are floats in sympy, is decided exactly
+    too: two of them that differ beyond the digits of a Python float are told apart."""
+    if abs(one - other) > _APART * max(abs(one), abs(other)):
+        return -1 if one < other else 1
+    try:
+        exact = difference()
+        if exact is not None:
+            if exact.is_Number:
+                return bool(exact > 0) - bool(exact < 0)
+            sign = _exact_sign(exact)
+            if sign is not None:
+                return sign
+        if finer is not None:
+            number = finer()
+        elif exact is not None:
+            number = complex(sp.N(exact, _PROVING)).real
         else:
-            reals.append(value)
-    rational.sort(key=_rational_rank)
-    surds.sort(key=_surd_rank)
-    nonreal.sort(key=lambda pair: _nonreal_rank(pair[1]))
-    return [
-        *rational,
-        *surds,
-        *_other_reals(reals),
-        *_symbolic_order(symbolic),
-        *(value for value, _ in nonreal),
-    ]
+            return 0
+    except Exception:
+        return 0
+    if abs(number) > _APART_FINER * max(abs(one), abs(other)):
+        return 1 if number > 0 else -1
+    return 0
 
 
-def _rational_rank(value: sp.Rational) -> tuple[int, int, bool]:
-    return (value.q, abs(value.p), value.p < 0)
+#: How far apart, relative to their size, approximations to 15 digits are told apart.
+_APART = 1e-12
+
+#: The same for approximations to `_PROVING` digits.
+_APART_FINER = 1e-25
 
 
-def _surd(value: sp.Basic) -> tuple[sp.Rational, sp.Rational, int, int] | None:
-    """`value` as `(r, c, d, n)` where it is `r + c*d^(1/n)`, with `r` and `c` rational,
-    `d` an integer greater than 1 and `n` greater than 1, or None. A power `d^(p/n)`
-    is the root `(d^p)^(1/n)`."""
-    rational, rest = value.as_coeff_Add()
-    coefficient, root = rest.as_coeff_Mul()
-    if not (rational.is_Rational and coefficient.is_Rational):
-        return None
-    if not (root.is_Pow and root.base.is_Integer and root.base > 1):
-        return None
-    exponent = root.exp
-    if not (exponent.is_Rational and 0 < exponent < 1):
-        return None
-    return rational, coefficient, int(root.base) ** int(exponent.p), int(exponent.q)
-
-
-def _surd_rank(value: sp.Basic) -> tuple:
-    rational, coefficient, radicand, index = _surd(value)
-    size = Fraction(abs(coefficient.p), coefficient.q)
-    return (radicand, index, size, coefficient.p < 0, _rational_rank(rational))
-
-
-def _nonreal_rank(number: complex) -> tuple[bool, float, bool, float, bool]:
-    real, imaginary = round(number.real, 9), round(number.imag, 9)
-    return (real == 0, abs(real), real < 0, abs(imaginary), imaginary < 0)
-
-
-def _other_reals(values: list[sp.Basic]) -> list[sp.Basic]:
-    """Real numbers other than rationals and quadratic surds, in order: a value next to
-    its partner (the other sign of a radical: `SQRT(5 + SQRT(5))` and `-SQRT(5 +
-    SQRT(5))`), the one with the radical added first, pairs and single values by size
-    (see `_size`), the positive one first on a tie.
-
-    The members of the families of a periodic equation come by size too, those of all
-    its factors together. Derive 6.10 lists those of `SIN(x)*COS(x) = 0` factor by
-    factor, as `[0, pi, -pi, pi/2, -pi/2, 3*pi/2]` (written back to front by SOLVE), while
-    it lists those of `SIN(x)^2 = 1/4` by size, as here. Rederive orders by the values, as
-    it does the roots of a polynomial, whose order in Derive doesn't depend on its
-    factors: which factor Derive lists first follows its internal order of factors, which
-    isn't known.
-
-    Two kinds of roots have an order of their own. Pairs of opposite numbers, the roots
-    of a polynomial in `x^2`, come as `_opposites_by_square` says. The three real roots
-    of an irreducible cubic, written with trigonometric functions, come as Derive's
-    trigonometric formula lists them (see `_cubic_order`)."""
-    groups = _partnered(values)
-    groups.sort(key=lambda group: (max(_size(v) for v in group), _size(group[0])[1]))
-    groups = _opposites_by_square(groups)
-    return _cubic_order([value for group in groups for value in group])
-
-
-def _size(value: sp.Basic) -> tuple[float, bool]:
-    """The size of a real number by which it is ordered, and whether it is negative.
-
-    A number `r + k*pi`, with `k` a nonzero rational and `r` written without `pi`, is a
-    member of a family of solutions of a periodic equation, and its size is that of
-    `k*pi`: Derive 6.10 lists the solutions of `SIN(x - 1) = 1/2` as `[pi/6 + 1, 5*pi/6
-    + 1, 1 - 7*pi/6]`, though `1 - 7*pi/6` is the nearer to zero. The size of any other
-    number is its absolute value. Of the same size, the positive one comes first: `[pi,
-    -pi]`.
-    """
-    expanded = sp.expand(value)
-    turns = expanded.coeff(sp.pi)
-    if turns.is_Rational and turns != 0 and not (expanded - turns * sp.pi).has(sp.pi):
-        return (round(abs(float(turns)) * math.pi, 9), bool(turns < 0))
-    number = _approximately(value).real
-    return (round(abs(number), 9), number < 0)
-
-
-def _partnered(values: list[sp.Basic]) -> list[list[sp.Basic]]:
-    """`values` in groups: each value with its partner (`_partners`), the one with the
-    radical added first (`_plus_first`), or alone."""
-    groups: list[list[sp.Basic]] = []
-    paired: set[int] = set()
+def _partners_together(values: list[sp.Basic]) -> list[sp.Basic]:
+    """`values` with each symbolic value next to its partner (see `_partners`), in the
+    place of the first of the two, the one with the radical subtracted first: `[-(SQRT(b^2
+    - 4*c) + b)/2, (SQRT(b^2 - 4*c) - b)/2]`. Where the two differ by an imaginary term,
+    the one with it added comes first, as of a conjugate pair of numbers. Values under
+    one condition, `IF(c, v)`, are partners as their values `v` are."""
+    bare: dict[int, tuple[sp.Basic | None, sp.Basic]] = {}
+    for index, value in enumerate(values):
+        if _family_parts(value) is not None:
+            continue
+        condition = None
+        if isinstance(value, sp.Piecewise) and len(value.args) == 1:
+            value, condition = value.args[0]
+        if not value.is_number and not isinstance(value, sp.Piecewise):
+            bare[index] = (condition, value)
+    if len(bare) < 2:
+        return values
+    symbolic = list(bare)
+    paired: dict[int, list[sp.Basic]] = {}
+    taken: set[int] = set()
+    for place, index in enumerate(symbolic):
+        if index in taken:
+            continue
+        condition, value = bare[index]
+        for other in symbolic[place + 1 :]:
+            if other in taken or bare[other][0] != condition:
+                continue
+            if _partners(value, bare[other][1]):
+                taken.update((index, other))
+                first = _minus_first(value, bare[other][1])
+                paired[index] = [values[index], values[other]]
+                if not first:
+                    paired[index].reverse()
+                break
+    if not paired:
+        return values
+    ordered: list[sp.Basic] = []
     for index, value in enumerate(values):
         if index in paired:
-            continue
-        group = [value]
-        for other in range(index + 1, len(values)):
-            if other not in paired and _partners(value, values[other]):
-                paired.add(other)
-                group = _plus_first(value, values[other])
-                break
-        groups.append(group)
-    return groups
+            ordered.extend(paired[index])
+        elif index not in taken:
+            ordered.append(value)
+    return ordered
 
 
-def _symbolic_order(values: list[sp.Basic]) -> list[sp.Basic]:
-    """Symbolic values in Derive's order. Their variables, each list in alphabetical
-    order, are compared name by name, the later name first (`[c, b, a]`, `[b, 2*a]`,
-    `[b, a*b]`, `[b*c, a*c]`, `[b, a + c]`), a list before a longer one it begins. For
-    the same variables the larger coefficient comes later, the positive one first on a
-    tie (`[a, -a, 2*a]`), then the larger constant term first (`[a + 1, a - 1]`). Each
-    value is next to its partner, the one with the radical added first (`[SQRT(b),
-    -SQRT(b), SQRT(a), -SQRT(a)]`). The members of one family of a periodic equation
-    are together, in the order they are listed in (see `_family`). The order is Derive
-    6.10's.
-    """
-    families: dict[sp.Basic, list[sp.Basic]] = {}
-    others = []
-    for value in values:
-        family = _family(value)
-        if family is None:
-            others.append(value)
-        else:
-            families.setdefault(family, []).append(value)
-    groups = _partnered(others) + list(families.values())
-    groups.sort(key=_symbolic_rank)
-    return [value for group in groups for value in group]
+def _minus_first(one: sp.Basic, other: sp.Basic) -> bool:
+    """Whether of a pair of partners `one` comes first: the one with the radical
+    subtracted, or where they differ by an imaginary term, the one with it added."""
+    try:
+        difference = sp.expand(one - other)
+        imaginary = difference.as_coefficient(sp.I)
+        if imaginary is not None:
+            return not imaginary.could_extract_minus_sign()
+        return difference.could_extract_minus_sign()
+    except Exception:
+        return True
 
 
-def _family(value: sp.Basic) -> sp.Basic | None:
-    """What the symbolic members of one family of solutions of a periodic equation share,
-    or None if `value` isn't written as one.
-
-    Such a member is `r*F(c)` plus a number, with `F` an inverse function, ASIN, ACOS,
-    ATAN or LN, and `r` rational: `-ASIN(a) - pi` and `ASIN(a)` are members of the
-    solutions of `SIN(x) = a`. Members of one family have the same `ABS(r)` and `F(c)`,
-    an ACOS taken as the ASIN it complements, and numbers that differ by rational
-    multiples of `pi` and of `pi*#i`. They are listed in the order `_sampled_members`
-    gives them, which is Derive's, as no rule on the values gives it: the members of
-    `TAN(x) = a` are `[ATAN(a), ATAN(a) + pi, ATAN(a) - pi]`, with the largest constant
-    in the middle.
-    """
-    if not value.free_symbols:
+def _family_parts(value: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
+    """The offset of a family of solutions written with arbitrary integers, the value
+    with each of them 0, and the size of its step, by which families of one offset are
+    ordered; None for a value without an arbitrary integer."""
+    if isinstance(value, sp.Piecewise) and len(value.args) == 1:
+        # A family less some of its members.
+        value = value.args[0][0]
+    integers = [symbol for symbol in value.free_symbols if _is_integer_index(symbol)]
+    if not integers:
         return None
-    terms = sp.Add.make_args(sp.expand(value))
-    symbolic = [term for term in terms if term.free_symbols]
-    if len(symbolic) != 1:
-        return None
-    ratio, call = symbolic[0].as_coeff_Mul()
-    if not ratio.is_Rational or not isinstance(call, _INVERSES):
-        return None
-    if isinstance(call, sp.acos):
-        call = sp.asin(*call.args)
-    remainder = sp.Add(*(term for term in terms if not term.free_symbols))
-    remainder = sp.expand(remainder - remainder.coeff(sp.pi) * sp.pi)
-    remainder = sp.expand(remainder - remainder.coeff(sp.I * sp.pi) * sp.I * sp.pi)
-    if remainder.has(sp.pi):
-        return None
-    return sp.Tuple(call, abs(ratio), remainder)
-
-
-#: The inverse functions that write the members of a family of solutions.
-_INVERSES = (sp.asin, sp.acos, sp.atan, sp.log)
-
-
-def _symbolic_rank(group: list[sp.Basic]) -> tuple:
-    value = group[0]
-    names = sorted(symbol.name for symbol in value.free_symbols)
-    # Each name's characters negated, ended by 0, so that ascending order of the keys
-    # is reverse alphabetical order of the names, `ab` before `a`.
-    variables = tuple(tuple(-ord(letter) for letter in name) + (0,) for name in names)
-    constant, rest = value.as_coeff_Add()
-    coefficient = rest.as_coeff_Mul()[0]
-    size, negative = Fraction(0), False
-    if coefficient.is_Rational:
-        size, negative = Fraction(abs(coefficient.p), coefficient.q), coefficient.p < 0
-    larger = -Fraction(constant.p, constant.q) if constant.is_Rational else Fraction(0)
-    return (variables, size, negative, larger, sp.default_sort_key(value))
-
-
-def _opposites_by_square(groups: list[list[sp.Basic]]) -> list[list[sp.Basic]]:
-    """`groups` with the pairs of opposite numbers among them, in the places they hold,
-    in Derive's order: pairs whose square is rational by the square-free part of the
-    square, the smallest first (`3*SQRT(5)` before `SQRT(10)`, `SQRT(3)` before
-    `SQRT(30)`), then the others by their square, the largest first."""
-    keys: dict[int, tuple] = {}
-    for index, group in enumerate(groups):
-        if len(group) != 2:
-            continue
-        one, other = (_approximately(value) for value in group)
-        if one is None or other is None:
-            continue
-        if abs(one + other) > 1e-9 * max(abs(one), 1e-300):
-            continue
-        square = (one * one).real
-        exact = sp.expand(group[0] ** 2)
-        if exact.is_Rational:
-            free = abs(sp.Rational(exact.p * exact.q))
-            for prime, power in sp.factorint(free).items():
-                free /= prime ** (power - power % 2)
-            keys[index] = (0, float(free))
-        else:
-            keys[index] = (1, -round(square, 9))
-    if len(keys) < 2:
-        return groups
-    places = list(keys)
-    pairs = sorted(places, key=lambda index: keys[index])
-    reordered = list(groups)
-    for place, index in zip(places, pairs):
-        reordered[place] = groups[index]
-    return reordered
-
-
-def _cubic_order(values: list[sp.Basic]) -> list[sp.Basic]:
-    """`values` with the three real roots of an irreducible cubic among them in the order
-    of Derive's trigonometric formula, or unchanged.
-
-    The roots are recognized by their form: they are the only three values written with
-    trigonometric functions, as the trigonometric formula writes them (`2*COS(2*pi/9)`,
-    or with the arc cosine of a number). With `t^3 + p*t + q` the cubic reduced by
-    `x = t - b/(3*a)`, whose roots are the roots less their mean, Derive lists the
-    middle root first, then the smallest and the largest where `q > 0`, the largest
-    and the smallest where `q < 0`: `x^3 - 3*x + 1` gives `[2*COS(4*pi/9),
-    -2*COS(pi/9), 2*COS(2*pi/9)]`, `x^3 - 3*x - 1` gives `[-2*COS(4*pi/9),
-    2*COS(pi/9), -2*COS(2*pi/9)]`, and so do `x^3 - 6*x + 2`, `x^3 - 6*x - 2`,
-    `x^3 + 3*x^2 - 3`, `2*x^3 - x^2 - x + 1/4` and the eigenvalues of `[[0, 1, 1], [1,
-    1, 1], [1, 1, -1]]` (Derive 6.10).
-    """
-    arcs = [value for value in values if value.has(*_CUBIC_FORMS)]
-    if len(arcs) != 3 or not all(value.has(sp.cos, sp.sin) for value in arcs):
-        # The members of a family of solutions, as `ASIN(1/3)` and `pi - ASIN(1/3)`,
-        # are written with inverse functions alone.
-        return values
-    reals = [_approximately(value).real for value in arcs]
-    mean = sum(reals) / 3
-    q = -math.prod(real - mean for real in reals)
-    smallest, middle, largest = sorted(range(3), key=lambda index: reals[index])
-    order = [middle, smallest, largest] if q > 0 else [middle, largest, smallest]
-    cubic = iter(arcs[index] for index in order)
-    return [next(cubic) if value in arcs else value for value in values]
-
-
-#: The functions the trigonometric formula writes the roots of a cubic with.
-_CUBIC_FORMS = (sp.cos, sp.sin, sp.acos, sp.asin, sp.atan)
+    offset = value.xreplace({integer: sp.S.Zero for integer in integers})
+    steps = (value - offset).xreplace({integer: sp.S.One for integer in integers})
+    return offset, sp.Abs(steps)
 
 
 def _approximately(value: sp.Basic) -> complex | None:
@@ -9874,11 +9804,6 @@ def _approximately(value: sp.Basic) -> complex | None:
         return None
 
 
-def _nonreal(number: complex) -> bool:
-    """Whether an approximate value has an imaginary part beyond rounding noise."""
-    return abs(number.imag) > 1e-12 * abs(number)
-
-
 def _radicals(expression: sp.Basic) -> int:
     return sum(
         1
@@ -9888,52 +9813,21 @@ def _radicals(expression: sp.Basic) -> int:
 
 
 def _partners(one: sp.Basic, other: sp.Basic) -> bool:
-    """Whether two solutions are the two signs of one root: complex conjugates or
-    negatives of each other, or values whose sum has fewer radicals than either."""
-    first, second = _approximately(one), _approximately(other)
-    if first is not None and second is not None and (
-        _nonreal(first) or _nonreal(second)
-    ):
-        scale = max(abs(first), abs(second), 1e-300)
-        return (
-            abs(first - second.conjugate()) <= 1e-9 * scale
-            or abs(first + second) <= 1e-9 * scale
-        )
+    """Whether two symbolic solutions are the two signs of one root: values whose sum has
+    fewer radicals than either, or that differ in the sign of their imaginary terms
+    alone, as `(COS(pi/7) + #i*SIN(pi/7))*a^(2/7)` and its conjugate do."""
     if sp.count_ops(one) + sp.count_ops(other) > _PARTNER_SIZE:
         return False
     try:
         together = sp.expand(one + other)
+        if _radicals(together) < min(_radicals(one), _radicals(other)):
+            return True
+        apart = sp.expand(one - other)
+        return not together.has(sp.I) and apart.as_coefficient(sp.I) is not None
     except Exception:
         return False
-    return _radicals(together) < min(_radicals(one), _radicals(other))
 
 
 #: The largest pair of solutions, in operations, compared as partners by expanding
-#: their sum; larger ones (a quartic's roots) are left unpaired.
+#: their sum; larger ones are left unpaired.
 _PARTNER_SIZE = 400
-
-
-def _plus_first(one: sp.Basic, other: sp.Basic) -> list[sp.Basic]:
-    """A pair of partners with the added radical or imaginary part first: the larger
-    real part, then the larger imaginary part; for symbolic values the one from which
-    the other is subtracted without a leading minus. Where that difference divides by a
-    variable, whose sign is unknown, Derive's recorded results (the inflection points
-    of a general quartic) follow neither sign, and the pair is in canonical order."""
-    first, second = _approximately(one), _approximately(other)
-    if first is not None and second is not None:
-        if _plus_rank(first) <= _plus_rank(second):
-            return [one, other]
-        return [other, one]
-    try:
-        difference = sp.expand(one - other)
-        if sp.fraction(sp.together(difference))[1].free_symbols:
-            return sorted((one, other), key=sp.default_sort_key)
-        negative = difference.could_extract_minus_sign()
-    except Exception:
-        negative = False
-    return [other, one] if negative else [one, other]
-
-
-def _plus_rank(number: complex) -> tuple[float, float]:
-    return (-round(number.real, 12), -round(number.imag, 12))
-

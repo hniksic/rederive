@@ -60,7 +60,7 @@ NSOLVE(COS(x) = x, x)     x = 0.7390851332
 | `POLY_MOD(u, m)`, `POLY_MODS(u, m)` | u with its coefficients reduced by MOD or MODS |
 | `GROEBNER_BASIS(v, [x, y, ...])` | reduced Groebner basis of the polynomials in v, lexicographic with x > y > ... |
 | `SOLVE(u, x)` | solutions of u for x: `x = -1 OR x = 1`; true if every x solves u, false if none does |
-| `SOLUTIONS(u, x)` | solutions as a vector of values: `[1, -1]`; for a system, a matrix with a row per solution |
+| `SOLUTIONS(u, x)` | solutions as a vector of values: `[-1, 1]`; for a system, a matrix with a row per solution |
 | `NSOLVE(u, x)`, `NSOLUTIONS(u, x)` | numerically: every root of a polynomial, one real root of anything else |
 | `LHS(u)`, `RHS(u)` | sides of a relation, or of each relation in a vector |
 | `ROOT_OF(p, t, n)` | in answers: root number n of the polynomial p in t, counted from zero, real roots first |
