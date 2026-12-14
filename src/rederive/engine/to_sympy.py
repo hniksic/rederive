@@ -7363,8 +7363,11 @@ def with_worked_test(
                 return sp.Piecewise(*pairs)
         if is_conditional(conditional) and conditional.args:
             test, *arms = conditional.args
+            # Worked out before evaluation is switched off: sympy can't integrate
+            # without it, and recurses until the recursion limit stops it.
+            test = worked(test)
             with sp.evaluate(False):
-                return conditional.func(worked(test), *arms)
+                return conditional.func(test, *arms)
     except Exception:
         pass
     return conditional
