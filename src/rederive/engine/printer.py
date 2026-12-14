@@ -976,6 +976,20 @@ def _shapes(expression: sp.Basic) -> set[sp.Dummy]:
 _Bound = tuple[sp.Basic, str, sp.Basic]
 
 
+def _joined(kind: Kind, nodes: list[Node]) -> Node:
+    """`nodes` joined by the logical operator `kind`, associating as it is read: `IMP`
+    and `IFF` to the left, the others to the right."""
+    if kind in FOLDING_LEFT:
+        node = nodes[0]
+        for other in nodes[1:]:
+            node = _node(kind, (node, other))
+        return node
+    node = nodes[-1]
+    for other in reversed(nodes[:-1]):
+        node = _node(kind, (other, node))
+    return node
+
+
 def _bounds(relation: sp.Basic) -> list[_Bound]:
     """Every reading of a relation as a bound on one of its variables. `-3 < x` reads as
     `x > -3`; `x < y` bounds either, decided when paired with another relation.
@@ -2268,21 +2282,43 @@ class TreePrinter(Printer):
     # -- logic ---------------------------------------------------------------
 
     def _print_And(self, expr) -> Node:
-        chained = self._chain(expr)
-        if chained is not None:
-            return chained
-        return self._infix("AND", expr.args, order=_ordering(expr))
+        """A conjunction, with each pair of bounds on one variable written as the chain
+        `-2 < x < 2`, as the original writes a range, also among other conjuncts: `a = b
+        AND 1 <= x <= 3`. A chain stands where the first of its pair would. Neighbors
+        pair first, so that `x > a AND 0 <= x AND x <= 5` keeps the range it lists."""
+        order = _ordering(expr)
+        operands = list(expr.args)
+        if order is not None:
+            operands = order(operands, self.context.order)
+        bounds = [_bounds(operand) for operand in operands]
+        chains: dict[int, Node] = {}
+        paired: set[int] = set()
+        count = len(operands)
+        candidates = [(first, first + 1) for first in range(count - 1)] + [
+            (first, second)
+            for first in range(count)
+            for second in range(first + 2, count)
+        ]
+        for first, second in candidates:
+            if first in paired or second in paired:
+                continue
+            found = _bracket(bounds[first], bounds[second])
+            if found is not None:
+                chains[first] = self._chain(*found)
+                paired |= {first, second}
+        written = [
+            chains[index] if index in chains else self._print(operand)
+            for index, operand in enumerate(operands)
+            if index in chains or index not in paired
+        ]
+        return _joined(Kind.AND, written)
 
-    def _chain(self, expr) -> Node | None:
-        """Two bounds on one variable as the chain `-2 < x < 2`, as the original writes a
-        range. The two sides' strictness is independent.
-        """
-        if len(expr.args) != 2:
-            return None
-        found = _bracket(*(_bounds(operand) for operand in expr.args))
-        if found is None:
-            return None
-        subject, (lower, low), (upper, high) = found
+    def _chain(
+        self, subject: sp.Basic, below: tuple[str, sp.Basic], above: tuple[str, sp.Basic]
+    ) -> Node:
+        """A variable between two bounds, `-2 < x < 2`; the two sides' strictness is
+        independent."""
+        (lower, low), (upper, high) = below, above
         inner = _relation(_FROM_BELOW[lower], self._print(low), self._print(subject))
         return _relation(upper, inner, self._print(high))
 
@@ -2315,17 +2351,7 @@ class TreePrinter(Printer):
         or is None for operands that keep their order."""
         if order is not None:
             operands = order(operands, self.context.order)
-        kind = _LOGICAL_KINDS[word]
-        nodes = self._arguments(operands)
-        if kind in FOLDING_LEFT:
-            node = nodes[0]
-            for other in nodes[1:]:
-                node = _node(kind, (node, other))
-            return node
-        node = nodes[-1]
-        for other in reversed(nodes[:-1]):
-            node = _node(kind, (other, node))
-        return node
+        return _joined(_LOGICAL_KINDS[word], self._arguments(operands))
 
     # -- the inert heads ------------------------------------------------------
 

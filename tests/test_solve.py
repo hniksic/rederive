@@ -1872,7 +1872,7 @@ BOUNDED_CONDITIONS = [
         "[IF(a > 0 AND SQRT(a) >= 1 AND SQRT(a) <= 2, SQRT(a))]",
     ),
     # So does one under a condition the solver found.
-    ("SOLVE(x = a AND x = b, x, 0, 1)", "x = a AND 0 <= a AND a <= 1 AND a - b = 0"),
+    ("SOLVE(x = a AND x = b, x, 0, 1)", "x = a AND 0 <= a <= 1 AND a - b = 0"),
 ]
 
 
@@ -1903,8 +1903,8 @@ BOUNDED_EVERYTHING = [
     # Under a condition on the parameters, every value in the bounds is a solution
     # where the condition holds.
     ("SOLVE(x = x AND a = b, x)", "a = b"),
-    ("SOLVE(x = x AND a = b, x, 1, 3)", "1 <= x AND x <= 3 AND a = b"),
-    ("SOLVE([x = x, a = b], x, 1, 3)", "[1 <= x AND x <= 3 AND a = b]"),
+    ("SOLVE(x = x AND a = b, x, 1, 3)", "1 <= x <= 3 AND a = b"),
+    ("SOLVE([x = x, a = b], x, 1, 3)", "[1 <= x <= 3 AND a = b]"),
     # A vector lists no interval of values, so `SOLUTIONS` stays as written, but
     # without bounds every value under a condition is an arbitrary one under it.
     ("SOLUTIONS(x = x, x)", "[@1]"),
@@ -1913,8 +1913,8 @@ BOUNDED_EVERYTHING = [
     ("SOLUTIONS(x = x AND a = b, x)", "[IF(a = b, @1)]"),
     ("SOLUTIONS(x = x AND a = b, x, 1, 3)", "SOLUTIONS(a = b, x, 1, 3)"),
     # A condition in none of the variables is solved by every value where it holds.
-    ("SOLVE(a = b, x, 1, 3)", "1 <= x AND x <= 3 AND a = b"),
-    ("SOLVE(a = b OR x = 2, x, 1, 3)", "1 <= x AND x <= 3 AND a = b OR x = 2"),
+    ("SOLVE(a = b, x, 1, 3)", "1 <= x <= 3 AND a = b"),
+    ("SOLVE(a = b OR x = 2, x, 1, 3)", "1 <= x <= 3 AND a = b OR x = 2"),
 ]
 
 
@@ -1993,9 +1993,9 @@ BOUNDED_RANGES = [
     # A range cut to a single value is that solution.
     ("SOLVE(x^2 >= 4, x, 0, 2)", "x = 2"),
     ("SOLUTIONS(x^2 >= 4, x, 0, 2)", "[2]"),
-    ("SOLVE(x^2 > 4 AND a = b, x, 0, 5)", "2 < x AND x <= 5 AND a = b"),
+    ("SOLVE(x^2 > 4 AND a = b, x, 0, 5)", "2 < x <= 5 AND a = b"),
     # A range with an end at a parameter holds where it is inside the bounds.
-    ("SOLVE(x > a, x, 0, 5)", "x > a AND 0 <= x AND x <= 5"),
+    ("SOLVE(x > a, x, 0, 5)", "x > a AND 0 <= x <= 5"),
 ]
 
 
@@ -2019,7 +2019,7 @@ def test_solve_command_bounds_an_identity_and_a_range(context):
     assert bounded("x^2 > 4", ("-1", "1")) == []
     assert bounded("x^2 >= 4", ("0", "2")) == ["x = 2"]
     assert bounded("x /= 2", ("0", "5")) == ["0 <= x < 2", "2 < x <= 5"]
-    assert bounded("x > a", ("0", "5")) == ["x > a AND 0 <= x AND x <= 5"]
+    assert bounded("x > a", ("0", "5")) == ["x > a AND 0 <= x <= 5"]
 
 
 def test_bounds_search_an_unsolved_equation_under_conditions():
@@ -3278,7 +3278,7 @@ CONJUNCTIONS_BOUNDED_BY_INEQUALITIES = [
     ("SOLVE(SIN(x) = 0 AND 0 < x < 4000, x)", "SIN(x) = 0 AND -x < 0 AND x - 4000 < 0"),
     (
         "SOLUTIONS(SIN(x) = 0 AND 0 < x < 4000, x)",
-        "SOLUTIONS(SIN(x) = 0 AND 0 < x AND x < 4000, x)",
+        "SOLUTIONS(SIN(x) = 0 AND 0 < x < 4000, x)",
     ),
 ]
 

@@ -2337,6 +2337,42 @@ def test_the_imaginary_unit_is_taken_out_of_a_square_root(text, expected):
     assert simp(text) == expected
 
 
+#: A complex number is written as its real part plus its imaginary part, as Derive 6
+#: writes one, also a solution: it gives `12^(1/3)*(-1/2 + SQRT(3)*#i/2)` as
+#: `-12^(1/3)/2 + 2^(2/3)*3^(5/6)*#i/2` (where the product of roots is our
+#: `3888^(1/6)`), keeps the parts of `LN(3)/LN(2) + 2*pi*#i/LN(2)` apart, and simplifies
+#: the solutions of `x^3 = 12` to themselves. A factorization keeps its form, as Derive
+#: writes it, and so does a number with a variable in it.
+RECTANGULAR_NUMBERS = [
+    ("12^(1/3)*(-1/2 + SQRT(3)*#i/2)", "-12^(1/3)/2 + 3888^(1/6)*#i/2"),
+    ("LN(3)/LN(2) + 2*pi*#i/LN(2)", "LN(3)/LN(2) + 2*#i*pi/LN(2)"),
+    (
+        "SOLVE(x^3 = 12, x)",
+        "x = 12^(1/3) OR x = -12^(1/3)/2 + 3888^(1/6)*#i/2 OR x = -12^(1/3)/2 - "
+        "3888^(1/6)*#i/2",
+    ),
+    ("SQRT(3)*(1 + #i)", "SQRT(3) + SQRT(3)*#i"),
+    (
+        "2*SQRT(2) + #i*(2*SQRT(2) - 1)*ZETA(3/2)",
+        "2*SQRT(2) + #i*(2*SQRT(2) - 1)*ZETA(3/2)",
+    ),
+    (
+        "FACTOR(x^2 - 5*x + 7, Complex)",
+        "(x - (5 - SQRT(3)*#i)/2)*(x - (5 + SQRT(3)*#i)/2)",
+    ),
+    (
+        "2*FACTOR(x^2 - 5*x + 7, Complex)",
+        "2*(x - (5 - SQRT(3)*#i)/2)*(x - (5 + SQRT(3)*#i)/2)",
+    ),
+    ("x*(1 + #i)", "(1 + #i)*x"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), RECTANGULAR_NUMBERS, ids=str)
+def test_a_complex_number_is_its_real_part_plus_its_imaginary_part(text, expected):
+    assert simp(text) == expected
+
+
 @pytest.mark.parametrize(("text", "expected"), RECTANGULAR_PRODUCTS, ids=str)
 def test_a_product_of_complex_powers_is_one_number_in_rectangular_form(text, expected):
     assert simp(text) == expected
@@ -2362,7 +2398,7 @@ COMPLEX_CONSTANTS = [
     ("#e^(#i*pi/4)", "SQRT(2)/2 + SQRT(2)*#i/2"),
     ("#e^(2*pi*#i/3)", "-1/2 + SQRT(3)*#i/2"),
     ("#e^(-#i*pi/4)", "SQRT(2)/2 - SQRT(2)*#i/2"),
-    ("#e^(1 + #i*pi/3)", "#e*(1 + SQRT(3)*#i)/2"),
+    ("#e^(1 + #i*pi/3)", "#e/2 + SQRT(3)*#e*#i/2"),
     ("#e^(pi*#i/3 + LN(2))", "1 + SQRT(3)*#i"),
     ("#e^(#i*pi/3)*x", "(1 + SQRT(3)*#i)*x/2"),
     # Fifths and sevenths of a turn have no simple rectangular form, and one radian

@@ -2209,46 +2209,44 @@ LIBRARY_CASES = [
         "AreaUnderCurve",
         (
             "AreaUnderCurve(x^2, x, 0, 1, y)",
-            "[x^2, x >= 0 AND x <= 1 AND y > 0 AND y < x^2]",
+            "[x^2, 0 <= x <= 1 AND 0 < y < x^2]",
         ),
         (
             "AreaUnderCurve(x^2, x, 0, 1)",
-            "[x^2, x >= 0 AND x <= 1 AND y > 0 AND y < x^2]",
+            "[x^2, 0 <= x <= 1 AND 0 < y < x^2]",
         ),
     ),
     (
         "AreaOverCurve",
         (
             "AreaOverCurve(x^2 - 1, x, -1, 1, y)",
-            "[x^2 - 1, x >= -1 AND x <= 1 AND x^2 < y + 1 AND y < 0]",
+            "[x^2 - 1, -1 <= x <= 1 AND x^2 < y + 1 AND y < 0]",
         ),
         (
             "AreaOverCurve(-x, x, 0, 1, y)",
-            "[-x, x >= 0 AND x <= 1 AND x > -y AND y < 0]",
+            "[-x, 0 <= x <= 1 AND x > -y AND y < 0]",
         ),
     ),
     (
         "AreaBetweenCurves",
         (
             "AreaBetweenCurves(x, x^2, x, 0, 1, y)",
-            "[x, x^2, x >= 0 AND x <= 1 AND (y - x)*(x^2 - y) > 0]",
+            "[x, x^2, 0 <= x <= 1 AND (y - x)*(x^2 - y) > 0]",
         ),
         (
             "AreaBetweenCurves(0, 1, x, 0, 2, y)",
-            "[0, 1, x >= 0 AND x <= 2 AND y*(1 - y) > 0]",
+            "[0, 1, 0 <= x <= 2 AND y*(1 - y) > 0]",
         ),
     ),
     (
         "PlotInt",
         (
             "PlotInt(x, x, 0, 1, y)",
-            "[x, x >= 0 AND x <= 1 AND y > 0 AND y < x, x >= 0 AND x <= 1 AND x < "
-            "y AND y < 0]",
+            "[x, 0 <= x <= 1 AND 0 < y < x, 0 <= x <= 1 AND x < y < 0]",
         ),
         (
             "PlotInt(x, x, 1, 0, y)",
-            "[x, x >= 0 AND x <= 1 AND x < y AND y < 0, x >= 0 AND x <= 1 AND y > "
-            "0 AND y < x]",
+            "[x, 0 <= x <= 1 AND x < y < 0, 0 <= x <= 1 AND 0 < y < x]",
         ),
     ),
     (

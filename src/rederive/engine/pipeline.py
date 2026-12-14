@@ -33,6 +33,7 @@ previous form. Nothing sympy does can turn a valid entry into an error.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from collections.abc import Set as AbstractSet
 from contextvars import ContextVar
 from dataclasses import fields, replace
 from functools import partial, reduce
@@ -147,7 +148,7 @@ from rederive.engine.to_sympy import (
 from rederive.engine.vocabulary import INVERSE_HYPERBOLIC, in_vocabulary
 from rederive.model.expr import Kind, Node
 from rederive.syntax import DeriveSyntaxError, parse_expression, write_expression
-from rederive.syntax.names import SETTING_VALUES
+from rederive.syntax.names import SETTING_VALUES, is_arbitrary_integer
 from rederive.syntax.state import ParseState
 
 __all__ = ["approx", "approximated", "simplified", "simplify"]
@@ -401,11 +402,20 @@ def simplified(
         if _is_content_form(expression):
             return expression.args[0]
         try:
-            result = _transform(
-                expression, context.store.context or context, decide, top
-            )
+            settings = context.store.context or context
+            result = _transform(expression, settings, decide, top)
             result = floors_as_residues(result)
             result = forced(result, _imaginary_units_out)
+            # A command's answer, unwrapped by now, keeps the command's form.
+            kept = {
+                part
+                for command in _commands(expression)
+                for part in sp.preorder_traversal(command.args[0])
+            }
+            result = forced(
+                result,
+                lambda value: _in_rectangular_form(value, settings, decide, kept),
+            )
         except Exception:
             # The evaluated input is still a correct answer.
             result = expression
@@ -445,6 +455,93 @@ def _root_of_negative(part: sp.Basic) -> bool:
         and not part.base.is_Rational
         and proved_sign(part.base) == -1
     )
+
+
+def _in_rectangular_form(
+    value: sp.Basic,
+    context: Context,
+    decide: bool,
+    kept: AbstractSet[sp.Basic] = frozenset(),
+) -> sp.Basic:
+    """`value` with each complex number written as its real part plus its imaginary
+    part times `#i`, as Derive 6 writes one: `12^(1/3)*(-1/2 + SQRT(3)*#i/2)` is
+    `-12^(1/3)/2 + 2^(2/3)*3^(5/6)*#i/2` there, and `LN(3)/LN(2) + 2*pi*#i/LN(2)` keeps
+    its parts apart rather than put them over one denominator. A number may hold
+    arbitrary integers, as soLve's families do: `LN(3)/LN(2) + 2*#i*pi*@n1/LN(2)`. One
+    with variables is left as it is, and so is a part of `kept`, a command's answer,
+    which has the command's form: Derive factors `x^2 - 5*x + 7` over the complex
+    numbers as `(x - (5 - SQRT(3)*#i)/2)*(x - (5 + SQRT(3)*#i)/2)`.
+
+    A number already written so, each of its terms real or `#i` times a real, keeps its
+    form: `2*SQRT(2) + #i*(2*SQRT(2) - 1)*ZETA(3/2)`. Another has its products
+    multiplied out and each term simplified as the number it is, `#i` a factor of each
+    term of the imaginary part. A number whose terms hold `#i` otherwise, inside a root,
+    say, has no such parts and is left as it is.
+    """
+    answers = {}
+    for number in _complex_numbers(value, kept):
+        if _rectangular_terms(number) is not None:
+            continue
+        terms = _rectangular_terms(sp.expand_mul(number))
+        if terms is None:
+            continue
+        real, imaginary = terms
+        written = sp.Add(
+            *(_transform(term, context, decide) for term in real),
+            *(sp.I * _transform(term, context, decide) for term in imaginary),
+        )
+        if written != number:
+            answers[number] = written
+    return replaced_in(value, answers) if answers else value
+
+
+def _complex_numbers(value: sp.Basic, kept: AbstractSet[sp.Basic]) -> list[sp.Basic]:
+    """The outermost sums and products in `value` that are numbers holding `#i`,
+    outside a command's answer and the parts of `kept`."""
+    found = []
+    pending = [value]
+    while pending:
+        part = pending.pop()
+        if isinstance(part, Commanded) or part in kept:
+            continue
+        if _is_complex_number(part):
+            found.append(part)
+        else:
+            pending.extend(part.args)
+    return found
+
+
+def _is_complex_number(part: sp.Basic) -> bool:
+    """Whether `part` is a sum or product holding `#i` and no variable but arbitrary
+    integers, nor a calculus head or a conditional, which simplifying again would
+    work out again."""
+    return (
+        isinstance(part, sp.Expr)
+        and (part.is_Add or part.is_Mul)
+        and part.has(sp.I)
+        and all(
+            is_arbitrary_integer(getattr(symbol, "name", ""))
+            for symbol in part.free_symbols
+        )
+        and not part.has(*_HELD, sp.Piecewise, AppliedUndef)
+    )
+
+
+def _rectangular_terms(
+    number: sp.Basic,
+) -> tuple[list[sp.Basic], list[sp.Basic]] | None:
+    """The terms of `number`'s real part and those of its imaginary part, or None if a
+    term holds `#i` other than as a factor."""
+    real, imaginary = [], []
+    for term in sp.Add.make_args(number):
+        coefficient = term.as_coefficient(sp.I)
+        if coefficient is not None and not coefficient.has(sp.I):
+            imaginary.append(coefficient)
+        elif not term.has(sp.I):
+            real.append(term)
+        else:
+            return None
+    return real, imaginary
 
 
 def _is_content_form(expression: sp.Basic) -> bool:
@@ -1602,6 +1699,11 @@ def _algebra(expression: Boolean) -> sp.Basic:
     Three forms are requested, not two, because sympy returns an expression already in
     the named form unchanged (`p OR NOT p` as DNF comes back as is). The unnamed request
     always does the algebra, and it comes first so it also wins ties.
+
+    Neither normal form factors out a conjunct common to disjuncts that are themselves
+    conjunctions, so each form has such conjuncts factored out, which never lengthens
+    it: `(-3 < x < -2 OR 2 < x < 3) AND a = b` stays as it is, as in Derive 6, rather
+    than repeat `a = b` in each disjunct.
     """
     if _predicates(expression) > _BOOLEAN_VARIABLES:
         return expression
@@ -1613,7 +1715,21 @@ def _algebra(expression: Boolean) -> sp.Basic:
             pass
     if not forms:
         return expression
+    forms = [_common_conjuncts_out(form) for form in forms]
     return min(forms, key=sp.count_ops)
+
+
+def _common_conjuncts_out(expression: sp.Basic) -> sp.Basic:
+    """A disjunction of conjunctions with the conjuncts they all share factored out:
+    `p AND q OR p AND r` is `p AND (q OR r)`."""
+    if not isinstance(expression, sp.Or):
+        return expression
+    conjuncts = [set(sp.And.make_args(disjunct)) for disjunct in expression.args]
+    common = set.intersection(*conjuncts)
+    if not common:
+        return expression
+    rest = [sp.And(*(conjunct - common)) for conjunct in conjuncts]
+    return sp.And(*common, sp.Or(*rest))
 
 
 def _predicates(expression: Boolean) -> int:
@@ -4910,7 +5026,12 @@ def _commanded(
             return _rate_head(args, context)
         case _:
             return Commanded(_decided_form(_factor_head(name, args, context), exact))
-    return Commanded(_command_head(name, args) if solved is None else solved)
+    if solved is None:
+        return Commanded(_command_head(name, args))
+    # Solutions are written as Simplify writes a complex number, as in Derive 6.
+    return Commanded(
+        forced(solved, lambda value: _in_rectangular_form(value, exact, True))
+    )
 
 
 def _decided_form(form: sp.Basic, context: Context) -> sp.Basic:

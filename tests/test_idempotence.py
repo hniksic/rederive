@@ -291,6 +291,11 @@ SETTLES_LATER = {
     "TRUTH_TABLE(p, q, p AND q, p OR q, p XOR q, p IMP q, p IFF q)": (
         "as for the tables above"
     ),
+    "FACTOR(x^2 - 5*x + 7, Complex)": (
+        "a factorization keeps the command's form, as FACTOR(12) is 2^2*3; read back it "
+        "is an expression, and Simplify writes its complex numbers in rectangular form"
+    ),
+    "2*FACTOR(x^2 - 5*x + 7, Complex)": "as for the factorization above",
     "INT(ASIN(2*x/(x^2 + 1)), x)": (
         "the antiderivative's LN(2) and LN(x^2 + 1), each beside the same SIGN factors, "
         "are joined into LN(x^2/2 + 1/2) only on a second pass, as they are for "

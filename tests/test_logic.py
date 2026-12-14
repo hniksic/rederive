@@ -409,6 +409,16 @@ def test_a_range_is_written_as_the_chain_the_original_writes():
     assert simp("x >= -2 AND x < 2") == "-2 <= x < 2"
 
 
+def test_a_range_among_other_conditions_is_still_a_chain():
+    """Derive 6 writes `1 <= x AND x <= 3 AND a = b` as `a = b AND 1 <= x <= 3`, and
+    keeps a condition common to ranges outside them rather than repeat it."""
+    assert simp("1 <= x AND x <= 3 AND a = b") == "1 <= x <= 3 AND a = b"
+    assert simp("1 <= x <= 3 AND a = b") == "1 <= x <= 3 AND a = b"
+    assert simp("(-3 < x < -2 OR 2 < x < 3) AND a = b") == (
+        "(-3 < x < -2 OR 2 < x < 3) AND a = b"
+    )
+
+
 def test_a_conjunction_it_cannot_solve_keeps_its_shape():
     assert simp("x >= 1 OR x <= -1") == "x >= 1 OR x <= -1"
     # With two unknowns nothing is solved, but the pair is still a range around `y`,
