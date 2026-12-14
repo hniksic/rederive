@@ -27,7 +27,10 @@ A function's body is one expression. [IF](name:IF) chooses between values, and a
 can call itself:
 
 ```program
-FIB(n) := IF(n < 2, n, FIB(n - 1) + FIB(n - 2))
+FIB(n) :=
+  IF(n < 2,
+    n,
+    FIB(n - 1) + FIB(n - 2))
 ```
 
 ```
@@ -53,7 +56,8 @@ ROOTS(1, -3, 2)       [2, 1]
 ```program
 COLLATZ(n, k := 0) :=
   LOOP(
-    IF(n = 1, RETURN k),
+    IF(n = 1,
+      RETURN k),
     n := IF(EVEN?(n), n/2, 3n + 1),
     k :+ 1)
 ```
@@ -97,9 +101,7 @@ at each value.
 A polynomial reduced by a relation, applied until the polynomial stops changing.
 
 ```program
-RED(u, v) :=
-  ITERATE(RHS(v) QUOTIENT(p, LHS(v)) + REMAINDER(p, LHS(v)),
-    p, u)
+RED(u, v) := ITERATE(RHS(v) QUOTIENT(p, LHS(v)) + REMAINDER(p, LHS(v)), p, u)
 ```
 
 ```
@@ -125,8 +127,7 @@ By Francisco Marcelo Fernández, Derive Newsletter 113.
 The Wronskian of the functions in v, as the determinant of their derivatives.
 
 ```program
-WRONSKIAN(v, x) :=
-  DET(VECTOR(DIF(v, x, k), k, 0, DIM(v) - 1))
+WRONSKIAN(v, x) := DET(VECTOR(DIF(v, x, k), k, 0, DIM(v) - 1))
 ```
 
 ```
@@ -136,8 +137,7 @@ WRONSKIAN([SIN(x), COS(x)], x)      -1
 A row of Pascal's triangle, each made by adding the row before to itself shifted by one.
 
 ```program
-PASCAL_ROW(n) :=
-  ITERATE(ADJOIN(0, v) + APPEND(v, [0]), v, [1], n)
+PASCAL_ROW(n) := ITERATE(ADJOIN(0, v) + APPEND(v, [0]), v, [1], n)
 ```
 
 ```
@@ -151,7 +151,8 @@ The steps of Euclid's algorithm, as equations. The quote keeps each right side a
 ```program
 EUCLID_STEPS(a, b, q, r, s := []) :=
   LOOP(
-    IF(b = 0, RETURN s),
+    IF(b = 0,
+      RETURN s),
     q := FLOOR(a, b),
     r := a - q b,
     s := APPEND(s, ['(a = q b + r)]),

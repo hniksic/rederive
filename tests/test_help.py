@@ -12,6 +12,7 @@ from rederive import library
 from rederive.model import help as helps
 from rederive.model.settings import DIALOGS, Settings
 from rederive.syntax import DeriveSyntaxError, ParseState, names, parse_expression
+from rederive.syntax.layout import laid_out
 from rederive.ui import menu as menus
 from rederive.ui.app import MODE_HELP, RederiveApp
 from rederive.ui.help import COPIED, MARKER, HelpPage, HelpScreen, HelpTable, TopicList
@@ -260,6 +261,21 @@ def test_every_copyable_item_in_the_help_parses():
             except DeriveSyntaxError as error:
                 failed.append((page.address, item.text, str(error)))
     assert failed == []
+
+
+def test_every_program_in_the_help_is_laid_out_as_the_author_line_lays_it_out():
+    # So a program reads the same in help as it does once pasted and edited. The help
+    # keeps its own spelling, `4 a c` for `4*a*c`, and is checked only for its rows.
+    differ = []
+    for page in DOCUMENT.pages:
+        for item in helps.items(page.source):
+            if item.kind != "program":
+                continue
+            flat = " ".join(row.strip() for row in item.text.split("\n"))
+            node = parse_expression(flat, ParseState()).node
+            if laid_out(flat, node) != item.text:
+                differ.append((page.address, item.text))
+    assert differ == []
     # The files do mark blocks of both kinds.
     kinds = {item.kind for page in DOCUMENT.pages for item in helps.items(page.source)}
     assert kinds == {"example", "program", "link"}
