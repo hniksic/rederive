@@ -958,10 +958,29 @@ def covers(text: str, route: tuple[int, ...]) -> list[str]:
         ("a-(b-c)", ["a", "(- b c)"]),
         ("a+(b+c)", ["a", "(+ b c)"]),
         ("a*(b*c)", ["a", "(* b c)"]),
+        # A chain of `AND`, `OR` or `XOR` is a run too, as Derive 6 highlights it,
+        # though its tree nests to the right. `IMP` is not associative, so its
+        # grouping stays selectable.
+        ("a OR b OR c", ["a", "b", "c"]),
+        ("a AND b AND c AND d", ["a", "b", "c", "d"]),
+        ("a XOR b XOR c", ["a", "b", "c"]),
+        ("(a OR b) OR c", ["(or a b)", "c"]),
+        ("a OR b AND c OR d", ["a", "(and b c)", "d"]),
+        ("a IMP b IMP c", ["(imp a b)", "c"]),
     ],
 )
 def test_a_run_offers_its_terms(text: str, expected: list[str]) -> None:
     assert operands(text) == expected
+
+
+def test_a_chain_of_any_length_is_drawn_as_one_run() -> None:
+    """A chain nests as deep as it is long, as the solutions of `x^1000 = 12` do, and
+    is drawn in a loop rather than one recursion per operator."""
+    text = " OR ".join(f"x = {n}" for n in range(5000))
+    layout = layout_of(text)
+    assert layout.lines[0].startswith("x = 0 ∨ x = 1 ∨ x = 2 ∨ ")
+    assert layout.lines[0].endswith(" ∨ x = 4999")
+    assert len(layout.at(()).children) == 5000
 
 
 def test_a_parenthesised_run_keeps_its_fences() -> None:

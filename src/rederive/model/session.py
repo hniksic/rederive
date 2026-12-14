@@ -4029,12 +4029,24 @@ def _same_tree(one: Node, other: Node) -> bool:
     Nodes compare unequal when they cover different text, as every rewritten line
     does, and `x y` and `x*y` are the same expression. A numeral's digits do count,
     since `0FF` and `255` are equal only in one base.
+
+    The trees are walked with a stack of their pairs of nodes, not by recursion, so
+    trees of any depth compare.
     """
-    return _shape(one) == _shape(other)
+    pending = [(one, other)]
+    while pending:
+        one, other = pending.pop()
+        one_label, one_children = _shape(one)
+        other_label, other_children = _shape(other)
+        if one_label != other_label or len(one_children) != len(other_children):
+            return False
+        pending.extend(zip(one_children, other_children))
+    return True
 
 
-def _shape(node: Node) -> tuple:
-    """A comparable form of `node`, normalized as the writer normalizes it.
+def _shape(node: Node) -> tuple[tuple, tuple[Node, ...]]:
+    """What a node of `node`'s kind compares by, and its children, normalized as the
+    writer normalizes them.
 
     A bare application becomes a call and `|u|` becomes `ABS(u)`, as the writer
     writes them. A numeral keeps its digits, the one surface spelling that carries
@@ -4047,7 +4059,7 @@ def _shape(node: Node) -> tuple:
         kind = Kind.CALL
         children = (Node(Kind.NAME, 0, 0, (), "ABS"), *children)
     surface = node.surface if kind is Kind.NUMBER else None
-    return (kind, node.value, surface, tuple(_shape(child) for child in children))
+    return (kind, node.value, surface), children
 
 
 def _path_to(root: Node, part: Node) -> tuple[int, ...] | None:

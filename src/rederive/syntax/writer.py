@@ -30,7 +30,14 @@ it. That is how the engine's answers get their text.
 
 from __future__ import annotations
 
-from rederive.model.expr import FOLDING_LEFT, VARIADIC, Kind, Node, is_chain
+from rederive.model.expr import (
+    FOLDING_LEFT,
+    VARIADIC,
+    Kind,
+    Node,
+    is_chain,
+    logical_run,
+)
 from rederive.syntax.names import GREEK_NAMES
 from rederive.syntax.source import QUOTE_ESCAPE
 
@@ -514,16 +521,23 @@ class _Writer:
         associate toward, so `a AND b AND c` and `(a IMP b) IMP c` stay as written, and a
         conjunction inside a disjunction needs none: `x = -2 AND a = b OR x = 2 AND a =
         b`.
+
+        A chain of `AND`, `OR` or `XOR` is written as its run, in a loop, and its nodes
+        joined from the right once all of it is written, as each ends where the chain
+        does.
         """
-        start = self.at
         own = _LOGICAL_PRECEDENCE[node.kind]
         word = _WORD_OPERATORS[node.kind]
-        left, right = own + 1, own + 1 if node.kind in FOLDING_LEFT else own
-        first, second = node.children
-        one = self.operand(first, left)
-        self.put(f" {word} ")
-        other = self.operand(second, right)
-        return self.node(node.kind, start, (one, other))
+        folding_left = node.kind in FOLDING_LEFT
+        *operands, last = node.children if folding_left else logical_run(node)
+        written = []
+        for operand in operands:
+            written.append((self.at, self.operand(operand, own + 1)))
+            self.put(f" {word} ")
+        tree = self.operand(last, own + 1 if folding_left else own)
+        for start, one in reversed(written):
+            tree = self.node(node.kind, start, (one, tree))
+        return tree
 
     def link(self, node: Node, word: str) -> Node:
         """A subscript link, `u SUB i`, `A ROW i`, `A COL j` or `A SUB SUB j`.

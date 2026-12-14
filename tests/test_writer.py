@@ -11,7 +11,7 @@ import pytest
 from sexpr import to_sexpr
 from test_expr_library import GROUPS, refused, starting_state
 
-from rederive.model.expr import Kind, Node
+from rederive.model.expr import Kind, Node, logical_run
 from rederive.syntax import (
     CaseMode,
     InputMode,
@@ -19,6 +19,7 @@ from rederive.syntax import (
     SettingDeclaration,
     parse_expression,
     write_expression,
+    written,
 )
 
 #: Authored text and how it is written.
@@ -269,6 +270,30 @@ def test_what_is_written_is_written_the_same_way_twice() -> None:
     for text in ("x (x + 1)", "SIN x", "|x|", "a*-b*c", "(a-b)+c", "a^b^c"):
         once = write_expression(parse_expression(text, state).node)
         assert write_expression(parse_expression(once, state).node) == once
+
+
+def _flat(node: Node) -> list[tuple]:
+    """Every node of `node`'s tree in preorder, without its children: a form that
+    compares without recursing once per level, as `Node`'s own equality does."""
+    pending, found = [node], []
+    while pending:
+        node = pending.pop()
+        found.append((node.kind, node.start, node.end, node.value, node.surface))
+        pending.extend(reversed(node.children))
+    return found
+
+
+@pytest.mark.parametrize("word", ["AND", "OR", "XOR"])
+def test_a_chain_of_any_length_reads_and_is_written(word: str) -> None:
+    """A chain of `AND`, `OR` or `XOR` nests as deep as it is long, as the solutions of
+    `x^1000 = 12` do, and is read and written in a loop rather than one recursion per
+    operator. The written text reads back as the tree the writer gives for it."""
+    text = f" {word} ".join(f"x = {n}" for n in range(5000))
+    node = parse_expression(text, ParseState()).node
+    assert len(logical_run(node)) == 5000
+    spelled, tree = written(node)
+    assert spelled == text
+    assert _flat(tree) == _flat(node)
 
 
 def test_a_numeral_is_written_in_the_digits_it_was_typed_in() -> None:

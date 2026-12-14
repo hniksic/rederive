@@ -36,7 +36,15 @@ from dataclasses import dataclass
 from rederive.display import forms, glyphs
 from rederive.display.layout import ALONE, LINEAR_SCRIPTS
 from rederive.display.options import ASTERISK, DOT, IMPLICIT, DisplayOptions
-from rederive.model.expr import VARIADIC, Kind, Node, is_chain, is_deep
+from rederive.model.expr import (
+    FOLDING_LEFT,
+    VARIADIC,
+    Kind,
+    Node,
+    is_chain,
+    is_deep,
+    logical_run,
+)
 from rederive.syntax.names import GREEK_NAMES, is_arbitrary_integer
 
 _DEFAULTS = DisplayOptions()
@@ -229,12 +237,17 @@ class _Typesetter:
         return self.latex.infix(first, self.latex.DOT_PRODUCT, second)
 
     def _logical(self, node: Node, level: int) -> str:
-        """A logical connective, fenced as `layout.Engine._logical` fences it."""
-        left, right = node.children
+        """A logical connective, fenced as `layout.Engine._logical` fences it, a chain of
+        `AND`, `OR` or `XOR` written as its run in a loop."""
+        own = forms.precedence(node)
         first_needs, second_needs = forms.logical_operands(node)
-        first = self.operand(left, level, first_needs, forms.precedence(node))
-        second = self.operand(right, level, second_needs)
-        return self.latex.infix(first, self.latex.logical(node.kind), second)
+        chain = node.children if node.kind in FOLDING_LEFT else logical_run(node)
+        *operands, last = chain
+        firsts = [self.operand(each, level, first_needs, own) for each in operands]
+        written = self.operand(last, level, second_needs)
+        for first in reversed(firsts):
+            written = self.latex.infix(first, self.latex.logical(node.kind), written)
+        return written
 
     def _binary(self, node: Node, level: int, operator: str) -> str:
         """A set operation, left-associative like the grammar."""

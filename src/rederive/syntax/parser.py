@@ -259,13 +259,18 @@ class Parser:
     def _logical(self, word: str, tighter) -> _Parsed:
         """`AND`, `OR` and `XOR`, which are right-associative.
 
-        `a AND b AND c` is `a AND (b AND c)`, as in the original and its saved form.
+        `a AND b AND c` is `a AND (b AND c)`, as in the original and its saved form. The
+        operands are read in a loop and joined from the right, so a chain of any length
+        reads without recursing once per operator.
         """
-        left = tighter()
-        if not _is_op(self.peek(), word):
-            return left
-        self.advance()
-        return _combine(_LOGICAL_KINDS[word], left, self._logical(word, tighter))
+        operands = [tighter()]
+        while _is_op(self.peek(), word):
+            self.advance()
+            operands.append(tighter())
+        parsed = operands.pop()
+        for left in reversed(operands):
+            parsed = _combine(_LOGICAL_KINDS[word], left, parsed)
+        return parsed
 
     def negation(self) -> _Parsed:
         token = self.peek()

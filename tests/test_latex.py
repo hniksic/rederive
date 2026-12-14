@@ -86,6 +86,15 @@ def test_an_exponent_tower_is_raised_however_deep():
     assert latex("a^b^c^d") == "a^{b^{c^{d}}}"
 
 
+def test_a_chain_of_any_length_is_written():
+    """A chain nests as deep as it is long, as the solutions of `x^1000 = 12` do, and
+    is written in a loop rather than one recursion per operator."""
+    text = " AND ".join(f"x = {n}" for n in range(5000))
+    assert latex(text) == r" \land ".join(f"x = {n}" for n in range(5000))
+    assert latex("a AND b AND c") == r"a \land b \land c"
+    assert latex("(a AND b) AND c") == r"(a \land b) \land c"
+
+
 def test_a_root_takes_an_overbar_instead_of_parentheses():
     assert latex("SQRT(x^2 + 1)") == r"\sqrt{x^{2} + 1}"
     assert latex("SQRT(1 + SQRT(x))/2") == r"\frac{\sqrt{1 + \sqrt{x}}}{2}"

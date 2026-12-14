@@ -3862,6 +3862,19 @@ def test_nsolve_answers_false_only_where_it_proves_there_is_no_root():
     assert simp("NSOLUTIONS(#e^(-x) = 0, x)", TEN) == "[]"
 
 
+async def test_the_solutions_of_an_equation_of_high_degree_are_shown_and_selected():
+    """Their disjunction nests as deep as there are solutions, and is drawn and read
+    back as one run, whose solutions are selected as siblings."""
+    session = Session()
+    session.author("SOLVE(x^400 = 12, x)")
+    answer = await session.simplify("#1")
+    assert answer.text.count(" OR ") == 399
+    session.select_entry(1)
+    assert session.move_right()
+    assert session.move_last_sibling()
+    assert session.highlighted_text == answer.text.rsplit(" OR ", 1)[1]
+
+
 async def test_nsolve_evaluates_a_conditional_at_each_point_it_tries():
     """A user's function whose `IF` can't be decided for a symbolic argument is
     evaluated at the numbers the search substitutes."""

@@ -29,7 +29,7 @@ from rederive.display.boxes import (
     text,
 )
 from rederive.display.options import DisplayOptions
-from rederive.model.expr import VARIADIC, Kind, Node, is_chain
+from rederive.model.expr import FOLDING_LEFT, VARIADIC, Kind, Node, is_chain, logical_run
 from rederive.syntax.programs import block_name, defines_program, exits
 
 #: The symbols of the logical operators, by node kind.
@@ -527,12 +527,19 @@ class Engine:
         return row([first, text(symbol), second], node, (first, second))
 
     def _logical(self, node: Node, level: int, budget: int | None) -> Box:
+        """A logical connective. A chain of `AND`, `OR` or `XOR` is drawn as one row of
+        its run, whose operands are selected as siblings, as in Derive 6."""
         symbol = self._spaced(_LOGICAL[node.kind])
-        left, right = node.children
+        own = forms.precedence(node)
         first_needs, second_needs = forms.logical_operands(node)
-        first = self.operand(left, level, budget, first_needs, forms.precedence(node))
-        second = self.operand(right, level, budget, second_needs)
-        return row([first, text(symbol), second], node, (first, second))
+        chain = node.children if node.kind in FOLDING_LEFT else logical_run(node)
+        *operands, last = chain
+        boxes = [self.operand(each, level, budget, first_needs, own) for each in operands]
+        boxes.append(self.operand(last, level, budget, second_needs))
+        parts = [boxes[0]]
+        for box in boxes[1:]:
+            parts += [text(symbol), box]
+        return row(parts, node, tuple(boxes))
 
     # -- applications -------------------------------------------------------
 

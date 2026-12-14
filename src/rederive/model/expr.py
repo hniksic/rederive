@@ -121,6 +121,24 @@ def is_deep(node: Node) -> bool:
     return node.kind is Kind.INFIX and set(str(node.value).split()) == {"SUB"}
 
 
+def logical_run(node: Node) -> list[Node]:
+    """The operands of the chain of `AND`, `OR` or `XOR` that `node` heads, in order.
+
+    These associate to the right, so `a OR b OR c` is `a OR (b OR c)` and a chain nests
+    as deep as it is long: the solutions of `x^1000 = 12` are a thousand levels deep.
+    The run is gathered without recursion, so that code walking the chain can do so in
+    a loop. An operand of the same kind on the left belongs to the run whole: `(a OR b)
+    OR c` is a run of two.
+    """
+    kind = node.kind
+    operands = []
+    while node.kind is kind:
+        left, node = node.children
+        operands.append(left)
+    operands.append(node)
+    return operands
+
+
 def depth(node: Node) -> int:
     """How many levels down the index of `A SUB SUB j` applies: one per extra `SUB`."""
     return len(str(node.value).split()) - 1
