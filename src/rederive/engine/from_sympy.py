@@ -140,6 +140,7 @@ def _from_sympy(
         tuple(store.displayed),
         store.written,
         random=store.random,
+        digits=context.notation_digits,
     )
 
 

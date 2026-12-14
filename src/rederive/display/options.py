@@ -19,8 +19,9 @@ IMPLICIT = "Implicit"
 class DisplayOptions:
     """The settings a render depends on.
 
-    `compressed` is `DisplayFormat := Compressed`, and `notation_digits` is
-    `NotationDigits`, the significant digits shown for numbers with a radix point.
+    `compressed` is `DisplayFormat := Compressed`, and `notation_digits` is the count of
+    significant digits shown for numbers with a radix point: `NotationDigits`, or for an
+    answer the count the engine wrote it to (see `model.session.Entry.digits`).
     `height` is the number of rows the pane can show, or `None` for no limit; a render
     that would be taller turns its outermost divisions and matrices into linear forms
     until it fits.

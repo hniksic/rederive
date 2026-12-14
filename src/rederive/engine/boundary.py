@@ -63,6 +63,12 @@ class Result:
     `unfactored` is why Factor, asked for a matrix amount, made no product of matrices,
     as the message for the user; the command then did nothing, and the rest of the
     answer is the expression simplified.
+
+    `digits` is the count of significant digits the answer's decimals were written to:
+    the session's `NotationDigits`, or the count of an `APPROX(u, n)` that is the whole
+    expression, whose answer is written to `n` digits (see `Context.with_precision`).
+    The worksheet draws the answer to that many, as Derive draws such an answer. None
+    for a result the printer did not write.
     """
 
     node: Node
@@ -74,6 +80,7 @@ class Result:
     needs: str | None = None
     random: int | None = None
     unfactored: str | None = None
+    digits: int | None = None
 
     @property
     def exact(self) -> Node:

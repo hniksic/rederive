@@ -432,6 +432,105 @@ async def test_a_trailing_zero_of_the_value_is_drawn(tmp_path) -> None:
     assert again.entries[6].layout.lines[-1].startswith("1·10")
 
 
+THIRTY_THREES = "0." + "3" * 30
+HUNDRED_THREES = "0." + "3" * 100
+
+
+async def test_an_approx_answer_draws_the_digits_it_was_asked_for() -> None:
+    """The answer to `APPROX(u, n)` draws `n` digits, whatever `NotationDigits` is,
+    and the answer to `APPROX(u)` draws `NotationDigits` (see `Entry.digits`).
+
+    In a Derive 6 session of 2026-12-14, with `NotationDigits` left at 10,
+    `APPROX(1/3, 30)` simplified to 30 threes, `APPROX(1/3, 100)` to 100 and
+    `APPROX(1/3)` to 10. In screenshots of Derive 6 from a 2013 conference talk,
+    `APPROX(SOLUTIONS(syst, [x, y, λ], Real), 30)` shows a matrix of 30-digit entries
+    below the 10-digit entries of an `APPROX` with no count, and `APPROX(λ3, 13)` and
+    `APPROX(λ3, 15)` show `42.02936243790` and `42.0293624379018`.
+    """
+    session = Session()
+    for text, drawn in [
+        ("APPROX(1/3, 30)", THIRTY_THREES),
+        ("APPROX(1/3, 100)", HUNDRED_THREES),
+        ("APPROX(1/3)", "0.3333333333"),
+        ("APPROX(SQRT(2), 5)", "1.4142"),
+        ("APPROX(x + 1/3, 30)", f"x + {THIRTY_THREES}"),
+    ]:
+        entry = session.author(text)
+        answer = await session.simplify(f"#{entry.number}")
+        assert answer.layout.lines == (drawn,)
+    entry = session.author("APPROX([1/3, 2/3; 1, 1/6], 30)")
+    matrix = await session.simplify(f"#{entry.number}")
+    top, _, bottom = matrix.layout.lines
+    assert top.strip("⎡⎤ ").split() == [THIRTY_THREES, "0." + "6" * 30]
+    assert bottom.strip("⎣⎦ ").split() == ["1", "0.1" + "6" * 29]
+    assert session.settings["NotationDigits"] == 10
+
+
+async def test_a_line_naming_a_long_answer_draws_notation_digits() -> None:
+    """A line naming an answer drawn to more digits, and a typed numeral of more
+    digits, draw `NotationDigits`, each keeping its value (see `Entry.digits`).
+
+    In the Derive 6 session of 2026-12-14, `3·#3`, with #3 the 30 threes of
+    `APPROX(1/3, 30)`, is drawn `3·0.3333333333` and simplifies to 1 (the transcript
+    shows these lines unlabelled; `3*#3` is what was asked to be typed). A typed numeral
+    of 100 threes is drawn `0.3333333333`, and three times it simplifies to 100 nines
+    over 10^100.
+    """
+    session = Session()
+    session.author("APPROX(1/3, 30)")
+    answer = await session.simplify("#1")
+    assert answer.layout.lines == (THIRTY_THREES,)
+    reference = session.author(f"3*#{answer.number}")
+    assert reference.layout.lines == ("3·0.3333333333",)
+    assert (await session.simplify(f"#{reference.number}")).text == "1"
+    typed = session.author(HUNDRED_THREES)
+    assert typed.layout.lines == ("0.3333333333",)
+    assert typed.text == HUNDRED_THREES
+    product = session.author(f"3*#{typed.number}")
+    assert product.layout.lines == ("3·0.3333333333",)
+    assert (await session.simplify(f"#{product.number}")).text == (
+        f"{'9' * 100}/1{'0' * 100}"
+    )
+
+
+async def test_a_long_answer_read_back_or_edited_is_its_text(tmp_path) -> None:
+    """Saved and read back, or edited, an answer drawn to more digits than
+    `NotationDigits` is the line its text reads as, and draws `NotationDigits` as a
+    typed numeral does (see `Entry.exact`). Simplified again in place, it draws the
+    digits its answer is written to."""
+    session = Session()
+    session.author("APPROX(1/3, 30)")
+    await session.simplify("#1")
+    path = tmp_path / "third.mth"
+    session.save(path)
+    again = Session()
+    again.load(path)
+    assert again.entries[1].layout.lines == ("0.3333333333",)
+    assert again.entries[1].text == THIRTY_THREES
+    session.select_entry(1)
+    edited = session.edit(session.start_edit(), f"{THIRTY_THREES} + x")
+    assert edited is not None
+    assert edited.layout.lines == ("0.3333333333 + x",)
+    session.select_entry(0)
+    simplified = await session.edit_simplified(session.start_edit(), "APPROX(1/3, 30)")
+    assert simplified.layout.lines == (THIRTY_THREES,)
+
+
+async def test_an_answer_mixing_approximations_draws_notation_digits() -> None:
+    """An answer holding `APPROX` calls with counts, rather than being one, is written
+    to `NotationDigits`, each approximation to its own count where that is fewer, and
+    drawn as written."""
+    for style, drawn in [
+        ("Rational", "⎢3.141592653, 3.1415, ───⎥"),
+        ("Decimal", "[3.141592653, 3.1415, 0.3333333333]"),
+    ]:
+        session = Session()
+        session.author(f"Notation := {style}")
+        entry = session.author("[APPROX(pi, 30), APPROX(pi, 5), 1/3]")
+        answer = await session.simplify(f"#{entry.number}")
+        assert drawn in answer.layout.lines
+
+
 async def test_calculus_on_an_answer_holds_the_decimals_shown() -> None:
     """Only a reference carries the value behind an answer. Calculus Differentiate on
     `4.422988410·x` makes a line that Derive 6.10 draws `d/dx (4.42298841·x)`, whose

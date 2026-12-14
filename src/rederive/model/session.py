@@ -459,6 +459,18 @@ class Entry:
     it, and for an answer whose text is its value, as one simplified under Rational
     notation.
     """
+    digits: int | None = None
+    """The significant digits the engine wrote the line's decimals to, for an answer;
+    None for a line read from text, which draws its decimals to `NotationDigits`.
+
+    An answer draws the digits it was written to (see `engine.Result.digits`). Derive 6
+    answers `APPROX(1/3, 30)` with thirty threes and `APPROX(1/3, 100)` with a hundred,
+    while `NotationDigits` stays 10 and `APPROX(1/3)` shows ten. Any other line draws
+    its decimals to `NotationDigits`, as Derive 6 draws a typed numeral of a hundred
+    threes as `0.3333333333`, and `3·#n`, for #n the thirty threes, as
+    `3·0.3333333333`. A line that is only text is drawn so too: an answer saved and
+    read back, or edited (see `exact`).
+    """
 
     @property
     def value(self) -> Node:
@@ -1008,14 +1020,16 @@ class Session:
         node: Node,
         annotation: str = AUTHORED,
         exact: Node | None = None,
+        digits: int | None = None,
     ) -> Entry:
         entry = Entry(
             self._next_number,
             text,
             node,
-            render(node, self._drawing(exact)),
+            render(node, self._drawing(exact, digits)),
             annotation,
             exact,
+            digits,
         )
         self._next_number += 1
         self._minted(text)
@@ -1180,10 +1194,15 @@ class Session:
             notation_digits=int(self.settings["NotationDigits"]),
         )
 
-    def _drawing(self, exact: Node | None) -> DisplayOptions:
+    def _drawing(self, exact: Node | None, digits: int | None = None) -> DisplayOptions:
         """The display options for an entry with the exact value `exact` behind it, or
-        None: `computed` exactly when there is one (see `Entry.exact`)."""
-        return replace(self.options, computed=exact is not None)
+        None, and whose decimals the engine wrote to `digits` digits, or None:
+        `computed` exactly when there is a value (see `Entry.exact`), and the decimals
+        drawn to `digits` where it is given (see `Entry.digits`)."""
+        options = replace(self.options, computed=exact is not None)
+        if digits is None:
+            return options
+        return replace(options, notation_digits=digits)
 
     def _settings_changed(self, changed: frozenset[str]) -> None:
         """Mirror the three settings that affect lexing into the parse state.
@@ -1316,7 +1335,13 @@ class Session:
         for result in results:
             self._perform(result)
         return [
-            self._append(result.text, result.node, f"Solve({source})", result.value)
+            self._append(
+                result.text,
+                result.node,
+                f"Solve({source})",
+                result.value,
+                result.digits,
+            )
             for result in results
         ]
 
@@ -1639,7 +1664,9 @@ class Session:
 
     async def _answered(self, node: Node, run: Command, annotation: str) -> Entry:
         result = await self._answer(node, run)
-        return self._append(result.text, result.node, annotation, result.value)
+        return self._append(
+            result.text, result.node, annotation, result.value, result.digits
+        )
 
     async def _answer(self, node: Node, run: Command) -> engine.Result:
         """Run `run` on `node`, and make a definition it simplifies with its answer."""
@@ -1889,7 +1916,9 @@ class Session:
         self.removed = []
         if editing.whole:
             result = await self._answer(entry.value, self.runner.simplify)
-            return self._replace(entry, result.text, result.node, result.value)
+            return self._replace(
+                entry, result.text, result.node, result.value, result.digits
+            )
         # An edited part is computed with the exact values of the entries it names. An
         # unchanged one is computed as shown, as `Simplify` computes a part.
         tree = entry.node if edited is None else entry.value
@@ -1923,7 +1952,14 @@ class Session:
             raise DeriveSyntaxError(at, error.expected, message=error.message) from error
         return None if _same_tree(node, editing.entry.node) else line
 
-    def _replace(self, entry: Entry, text: str, node: Node, exact: Node | None) -> Entry:
+    def _replace(
+        self,
+        entry: Entry,
+        text: str,
+        node: Node,
+        exact: Node | None,
+        digits: int | None = None,
+    ) -> Entry:
         """Put the user's `text` in place of `entry`, under its label, and select it.
 
         Raises `KeyError` when `entry` is no longer in the history.
@@ -1935,9 +1971,10 @@ class Session:
             entry,
             text=text,
             node=node,
-            layout=render(node, self._drawing(exact)),
+            layout=render(node, self._drawing(exact, digits)),
             annotation=AUTHORED,
             exact=exact,
+            digits=digits,
         )
         self._minted(text)
         self.entries[index] = edited
@@ -2652,7 +2689,7 @@ class Session:
                     entry.number,
                     self._noted(entry) if annotations else None,
                     entry.node,
-                    self._drawing(entry.exact),
+                    self._drawing(entry.exact, entry.digits),
                 )
                 for entry in entries
             ),
