@@ -69,6 +69,7 @@ from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, spelling, term_order
 from rederive.engine.signs import polar_logarithms
 from rederive.engine.to_sympy import (
+    within_an_octant,
     UNIT_CIRCLE,
     Assign,
     Converter,
@@ -2074,7 +2075,10 @@ def _values(
     radicals rather than naming roots by their polynomial, and collapses
     multiplicities. `trig` gives Viete's form in the casus irreducibilis, so `x^3 - 3*x
     + 1` yields the original's `2*COS(2*pi/9)` and companions; a rational cubic with
-    one real root gets its radicals from `_cardano_roots`.
+    one real root gets its radicals from `_cardano_roots`. A sine or cosine in a root is
+    at an angle of at most `pi/4`, as a typed one is (see `within_an_octant`): the
+    third root of that cubic is `2*SIN(pi/18)`, as Derive 6 writes it, not
+    `2*COS(4*pi/9)`.
     """
     polynomial = _polynomial(residual, variable)
     if polynomial is not None:
@@ -2087,7 +2091,7 @@ def _values(
         )
         if not found or sum(found.values()) != polynomial.degree():
             return None
-        return sp.FiniteSet(*found)
+        return sp.FiniteSet(*(_within_octants(root) for root in found))
     if variable.is_real and _has_absolute(residual, variable):
         return _over_reals(residual, variable)
     if _roots_unwritten_in_root(residual, variable):
@@ -3612,6 +3616,12 @@ def _cancels(residual: sp.Basic, variable: sp.Symbol) -> bool:
         return bool(residual.is_rational_function(variable)) and sp.cancel(residual) == 0
     except Exception:
         return False
+
+
+def _within_octants(value: sp.Basic) -> sp.Basic:
+    """`value` with each sine and cosine in it at an angle of at most `pi/4`."""
+    calls = value.atoms(sp.sin, sp.cos)
+    return value.xreplace({call: within_an_octant(call) for call in calls})
 
 
 def _polynomial(residual: sp.Basic, variable: sp.Symbol) -> sp.Poly | None:

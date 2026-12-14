@@ -164,6 +164,7 @@ __all__ = [
     "is_simple",
     "simple_constants",
     "vector_from",
+    "within_an_octant",
     "authored_conditionals",
     "chosen_from",
     "conjuncts_of",
@@ -3824,12 +3825,12 @@ def _trig(func: Callable[..., sp.Basic]) -> Handler:
     def handler(conv: Converter, args: list) -> sp.Basic:
         argument = conv.angle_in(_one(args))
         halved = _halved_angle(func, argument)
-        return _within_an_octant(func(argument)) if halved is None else halved
+        return within_an_octant(func(argument)) if halved is None else halved
 
     return handler
 
 
-def _within_an_octant(value: sp.Basic) -> sp.Basic:
+def within_an_octant(value: sp.Basic) -> sp.Basic:
     """A sine or cosine of a rational multiple of pi, at an angle of at most `pi/4`.
 
     Sympy brings the angle into the first quadrant; past `pi/4` it is the cofunction

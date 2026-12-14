@@ -387,7 +387,7 @@ def test_three_real_roots_are_written_without_an_imaginary_unit():
     """
     assert sol("x^3 - 3*x + 1 = 0", ("x",)) == [
         "x = -2*COS(pi/9)",
-        "x = 2*COS(4*pi/9)",
+        "x = 2*SIN(pi/18)",
         "x = 2*COS(2*pi/9)",
     ]
 
@@ -1217,7 +1217,7 @@ def test_a_polynomial_system_writes_each_variable_as_a_root_of_its_eliminant():
     answers = sol(
         "[a^2 + b^2 + c^2 = 9, a^3 + b^3 + c^3 = 24, a + b + c = 3]", ("a", "b", "c")
     )
-    roots = ["2*COS(pi/9) + 1", "1 - 2*COS(4*pi/9)", "1 - 2*COS(2*pi/9)"]
+    roots = ["2*COS(pi/9) + 1", "1 - 2*SIN(pi/18)", "1 - 2*COS(2*pi/9)"]
     assert sorted(answers) == sorted(
         f"a = {p} AND b = {q} AND c = {r}"
         for p, q, r in itertools.permutations(roots)
@@ -2521,11 +2521,11 @@ ORDERED_SOLUTIONS = [
         "1/6 - SQRT(7)*SIN(pi/6 - ACOS(-SQRT(7)/14)/3)/3, "
         "SQRT(7)*COS(ACOS(-SQRT(7)/14)/3)/3 + 1/6]",
     ),
-    ("SOLUTIONS(x^3 - 3*x + 1, x)", "[-2*COS(pi/9), 2*COS(4*pi/9), 2*COS(2*pi/9)]"),
-    ("SOLUTIONS(x^3 - 3*x - 1, x)", "[-2*COS(2*pi/9), -2*COS(4*pi/9), 2*COS(pi/9)]"),
+    ("SOLUTIONS(x^3 - 3*x + 1, x)", "[-2*COS(pi/9), 2*SIN(pi/18), 2*COS(2*pi/9)]"),
+    ("SOLUTIONS(x^3 - 3*x - 1, x)", "[-2*COS(2*pi/9), -2*SIN(pi/18), 2*COS(pi/9)]"),
     (
         "SOLUTIONS(x^3 + 3*x^2 - 3, x)",
-        "[-2*COS(2*pi/9) - 1, -2*COS(4*pi/9) - 1, 2*COS(pi/9) - 1]",
+        "[-2*COS(2*pi/9) - 1, -2*SIN(pi/18) - 1, 2*COS(pi/9) - 1]",
     ),
     # Then the numbers that are not real, by their real part, then by the size of their
     # imaginary part, of a conjugate pair the one with the positive imaginary part first.
@@ -2582,7 +2582,7 @@ ORDERED_SOLUTIONS = [
     ("SOLVE(x^5 - 3*x^4 - 33*x^3 + 35*x^2, x)", "x = -5 OR x = 0 OR x = 1 OR x = 7"),
     (
         "SOLVE(x^3 - 3*x + 1 = 0, x)",
-        "x = -2*COS(pi/9) OR x = 2*COS(4*pi/9) OR x = 2*COS(2*pi/9)",
+        "x = -2*COS(pi/9) OR x = 2*SIN(pi/18) OR x = 2*COS(2*pi/9)",
     ),
     ("SOLVE(x^2 - 4*x + 5, x)", "x = 2 + #i OR x = 2 - #i"),
     (
