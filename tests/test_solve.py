@@ -2500,8 +2500,8 @@ ORDERED_SOLUTIONS = [
     ),
     (
         "SOLUTIONS((x^2 - 5)*(x^4 - 2*x^2 - 1), x)",
-        "[-SQRT(5), -SQRT(SQRT(2) + 1), SQRT(SQRT(2) + 1), SQRT(5), SQRT(1 - SQRT(2)), "
-        "-SQRT(1 - SQRT(2))]",
+        "[-SQRT(5), -SQRT(SQRT(2) + 1), SQRT(SQRT(2) + 1), SQRT(5), "
+        "#i*SQRT(SQRT(2) - 1), -#i*SQRT(SQRT(2) - 1)]",
     ),
     (
         "SOLUTIONS((x^2 - 2*x - 1)*(x^2 + 2*x - 1), x)",

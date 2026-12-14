@@ -179,6 +179,7 @@ __all__ = [
     "negated",
     "over_values",
     "power",
+    "replaced_in",
     "settled",
     "sorted_by",
     "steps",
@@ -7354,7 +7355,7 @@ def with_worked_test(
                 continue
             if answer != head and not answer.has(head):
                 answers[head] = answer
-        return _replaced_in(test, answers) if answers else test
+        return replaced_in(test, answers) if answers else test
 
     try:
         if isinstance(conditional, sp.Piecewise):
@@ -7373,14 +7374,14 @@ def with_worked_test(
     return conditional
 
 
-def _replaced_in(value: sp.Basic, answers: dict[sp.Basic, sp.Basic]) -> sp.Basic:
+def replaced_in(value: sp.Basic, answers: dict[sp.Basic, sp.Basic]) -> sp.Basic:
     """`value` with `answers` substituted, rebuilt around them as usual except for
     relations and conditionals (see `with_worked_test`)."""
     if value in answers:
         return answers[value]
     if not value.args or not any(value.has(found) for found in answers):
         return value
-    args = [_replaced_in(arg, answers) for arg in value.args]
+    args = [replaced_in(arg, answers) for arg in value.args]
     if isinstance(value, Relational | sp.Piecewise | ExprCondPair) or is_conditional(
         value
     ):

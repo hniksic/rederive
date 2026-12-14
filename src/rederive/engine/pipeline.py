@@ -140,6 +140,7 @@ from rederive.engine.to_sympy import (
     hurwitz_zeta,
     is_simple,
     simple_constants,
+    replaced_in,
     residues_as_floors,
     unwritten,
 )
@@ -404,12 +405,46 @@ def simplified(
                 expression, context.store.context or context, decide, top
             )
             result = floors_as_residues(result)
+            result = forced(result, _imaginary_units_out)
         except Exception:
             # The evaluated input is still a correct answer.
             result = expression
     finally:
         _simplified_already.reset(token)
     return released(result)
+
+
+def _imaginary_units_out(value: sp.Basic) -> sp.Basic:
+    """`value` with the imaginary unit taken out of each square root of a number proved
+    negative, as Derive 6 writes it: `SQRT(1 - SQRT(5))` is `#i*SQRT(SQRT(5) - 1)`, as
+    `SQRT(-3)` is `SQRT(3)*#i`, so that an answer shows its real and imaginary parts.
+
+    Sympy splits a root of a negative rational on construction. A root of another
+    number stays whole, and the rewrites that collect powers where that is shorter join
+    `#i*SQRT(SQRT(5) - 1)` into it, so the answer takes such roots apart at the end. On
+    the principal branch `(-a)^(n/2)` is `#i^n*a^(n/2)` for positive `a`.
+    """
+    if not value.has(sp.Pow):
+        return value
+    roots = {part for part in sp.preorder_traversal(value) if _root_of_negative(part)}
+    # Substituted without evaluating the relations around them, which sympy would
+    # decide: a real `x` is never `#i*SQRT(SQRT(5) - 1)`, but the equation stands.
+    return replaced_in(
+        value, {root: sp.I**root.exp.p * (-root.base) ** root.exp for root in roots}
+    )
+
+
+def _root_of_negative(part: sp.Basic) -> bool:
+    """Whether `part` is a power of a number proved negative to an exponent with
+    denominator 2, other than of a rational, which sympy splits itself."""
+    return (
+        part.is_Pow
+        and part.exp.is_Rational
+        and part.exp.q == 2
+        and part.base.is_number
+        and not part.base.is_Rational
+        and proved_sign(part.base) == -1
+    )
 
 
 def _is_content_form(expression: sp.Basic) -> bool:
@@ -8952,9 +8987,7 @@ def _surviving_part(real: sp.Basic, imaginary: sp.Basic) -> sp.Basic | None:
         return None
     if real != 0:
         return value
-    # `#i*SQRT(2*SQRT(2) - 2)` is `SQRT(2 - 2*SQRT(2))` where that is shorter, as the
-    # identities leave it.
-    return _gated(sp.I * value, _on_powers(sp.powsimp))
+    return sp.I * value
 
 
 def _parts(term: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:

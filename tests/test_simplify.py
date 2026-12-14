@@ -2282,17 +2282,17 @@ RECTANGULAR_PRODUCTS = [
 
 #: A power that is not plainly written still has real radicals for its parts, and they
 #: are used where one part cancels: in a term added to its conjugate or taken from it,
-#: and in a product. The first is Derive's answer. The last four stand: the parts don't
-#: cancel, the result would be a difference of nested roots, a seventh of a turn has
-#: no radicals, and the base is not a number.
+#: and in a product. The first two are Derive 6's answers. The last four stand: the
+#: parts don't cancel, the result would be a difference of nested roots, a seventh of a
+#: turn has no radicals, and the base is not a number.
 CANCELLED_PARTS = [
     ("SQRT(1 + #i) + SQRT(1 - #i)", "SQRT(2*SQRT(2) + 2)"),
-    ("SQRT(1 + #i) - SQRT(1 - #i)", "SQRT(2 - 2*SQRT(2))"),
-    ("SQRT(1 - #i) - SQRT(1 + #i)", "-SQRT(2 - 2*SQRT(2))"),
+    ("SQRT(1 + #i) - SQRT(1 - #i)", "#i*SQRT(2*SQRT(2) - 2)"),
+    ("SQRT(1 - #i) - SQRT(1 + #i)", "-#i*SQRT(2*SQRT(2) - 2)"),
     ("#i*SQRT(1 + #i) - #i*SQRT(1 - #i)", "-SQRT(2*SQRT(2) - 2)"),
     ("SQRT(-1 + #i) + SQRT(-1 - #i)", "SQRT(2*SQRT(2) - 2)"),
     ("SQRT(1 + 2*#i) + SQRT(1 - 2*#i)", "SQRT(2*SQRT(5) + 2)"),
-    ("SQRT(1/2 + #i/3) - SQRT(1/2 - #i/3)", "SQRT(9 - 3*SQRT(13))/3"),
+    ("SQRT(1/2 + #i/3) - SQRT(1/2 - #i/3)", "#i*SQRT(3*SQRT(13) - 9)/3"),
     ("1/SQRT(1 + #i) + 1/SQRT(1 - #i)", "SQRT(SQRT(2) + 1)"),
     ("1/SQRT(1 + 2*#i) + 1/SQRT(1 - 2*#i)", "SQRT(10*SQRT(5) + 10)/5"),
     ("3*x*SQRT(1 + #i) + 3*x*SQRT(1 - #i)", "3*SQRT(2*SQRT(2) + 2)*x"),
@@ -2315,6 +2315,25 @@ CANCELLED_PARTS = [
 
 @pytest.mark.parametrize(("text", "expected"), CANCELLED_PARTS, ids=str)
 def test_complex_powers_are_real_radicals_where_a_part_cancels(text, expected):
+    assert simp(text) == expected
+
+
+#: A square root of a negative number is the imaginary unit times the root of its
+#: absolute value, as Derive 6 writes it whatever the radicand, so that an answer shows
+#: its real and imaginary parts: the first five are Derive 6's answers. An equation in
+#: one stands, though a real `x` is never imaginary.
+IMAGINARY_ROOTS = [
+    ("SQRT(-3)", "SQRT(3)*#i"),
+    ("SQRT(1 - SQRT(5))", "#i*SQRT(SQRT(5) - 1)"),
+    ("#i*SQRT(SQRT(5) - 1)", "#i*SQRT(SQRT(5) - 1)"),
+    ("SQRT(-2 - SQRT(2))", "#i*SQRT(SQRT(2) + 2)"),
+    ("#i*SQRT(2 + SQRT(2))", "#i*SQRT(SQRT(2) + 2)"),
+    ("[x = SQRT(1 - SQRT(5))]", "[x = #i*SQRT(SQRT(5) - 1)]"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), IMAGINARY_ROOTS, ids=str)
+def test_the_imaginary_unit_is_taken_out_of_a_square_root(text, expected):
     assert simp(text) == expected
 
 
