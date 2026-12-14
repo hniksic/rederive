@@ -6438,7 +6438,7 @@ def _nonlinear(
     # + 1) - 2*x2, 2*x2*(u + 1) - 2*x1 + 6*u, 2*y1*(4*l + 1) - 2*y2, 2*y2*(u + 1) - 2*y1 -
     # 4*u, x1**2 + 4*y1**2 - 4, (x2 + 3)**2 + (y2 - 2)**2 - 49]`. Covered by
     # https://github.com/sympy/sympy/issues/27624.
-    split = _split(residuals, stand_ins, numeric)
+    split = _split_reordered(residuals, stand_ins, numeric)
     if split is None:
         try:
             found = sp.solve(residuals, list(stand_ins), dict=True)
@@ -6802,6 +6802,51 @@ def _bounded_sums(value: sp.Basic) -> dict[sp.Basic, tuple[int, sp.Dummy]]:
 #: above 4 beyond which it is treated as a root without radicals.
 _WRITTEN_ROOT = 60
 
+#: The work, in units of `budget`, that `_split_reordered` may do on the orders of the
+#: variables other than the listed one, all together. Where an order writes every
+#: solution, its split needs at most 0.1 million units in the suite, and a system
+#: left as equations at most 0.12 million for all of them.
+_REORDERED = 2_000_000
+
+
+def _split_reordered(
+    residuals: list[sp.Basic], chosen: tuple[sp.Symbol, ...], numeric: bool = False
+) -> tuple[list[dict[sp.Symbol, sp.Basic]], list[_Unwritten]] | None:
+    """`_split` of a polynomial system with the variables in the order of `chosen`, or,
+    where that leaves some solutions as equations, in the first other order in which
+    it writes every one; with none, in the order of `chosen`.
+
+    Which solutions are written depends on the variable eliminated to: for `[4*x^3 -
+    2*t*x - 4*y + 2*t = 0, -4*x + 4*y^3 - 2*t*y + 2*t = 0, (x - 1)^2 + (y - 1)^2 = 9]`
+    the eliminant in `t` is a quadratic times a cubic, and all eight solutions are
+    written, but the one in `y` is a quadratic times an irreducible sextic, which
+    leaves six as equations. Each order's split has every solution of the system in
+    one of its parts, so one in which every part is written is all of them, whichever
+    order gives it, and their number is checked exactly besides (see `_all_written`);
+    the solutions are written in the order of `chosen` all the same, since each is a
+    value for each variable. Splits from different orders aren't mixed: their parts
+    don't partition the solutions alike. The orders tried put each other variable
+    last in turn, from the first, the rest in their listed order: with the reduced
+    basis in shape position, as it generically is, the order of the others doesn't
+    change what can be written. They share the budget `_REORDERED`, so that a system
+    left as equations takes no more than that longer to answer; numeric solving
+    finishes the equations instead, and doesn't try them.
+    """
+    split = _split(residuals, chosen, numeric)
+    if numeric or split is None or not split[1]:
+        return split
+
+    def reordered() -> tuple[list[dict[sp.Symbol, sp.Basic]], list[_Unwritten]] | None:
+        for variable in chosen[:-1]:
+            order = (*(other for other in chosen if other != variable), variable)
+            found = _split(residuals, order, complete=True)
+            if found is not None:
+                return found
+        return None
+
+    found = budget.within(_REORDERED, reordered)
+    return split if found is None else found
+
 
 # SymPy issue, still in 1.15.0rc3: solve silently drops the solutions whose last variable
 # is a root of an eliminant factor without radicals:
@@ -6809,11 +6854,18 @@ _WRITTEN_ROOT = 60
 # none of them on the quintic factor. Reported as
 # https://github.com/sympy/sympy/issues/23637.
 def _split(
-    residuals: list[sp.Basic], chosen: tuple[sp.Symbol, ...], numeric: bool = False
+    residuals: list[sp.Basic],
+    chosen: tuple[sp.Symbol, ...],
+    numeric: bool = False,
+    complete: bool = False,
 ) -> tuple[list[dict[sp.Symbol, sp.Basic]], list[_Unwritten]] | None:
     """A polynomial system split by the factors of its eliminating polynomial, when some
     have no radicals for their roots. When none lacks them, the solutions from
-    `_from_eliminants` where a factor is above quadratic, or else None.
+    `_from_eliminants` where a factor is above quadratic; where it gives none, a system
+    without parameters or a variable in a denominator split all the same, the branch
+    of each factor above quadratic written by `_branch_written` or else left as its
+    equations; or else None. With `complete`, the solutions only where every one is
+    written, `solve` writing them where no factor is above quadratic; otherwise None.
 
     `solve` drops the solutions whose last variable is a root of such a factor without a
     word. For `[x^2*y + 3*y*z = 4, 2*y^2 - 3*x^2*z = -1, 2*y*z^2 - z^2 = 1]` the lex
@@ -6859,22 +6911,57 @@ def _split(
             # Lagrange system in `_nonlinear`.
             roots = 0
         (written if roots == degree else unwritten).append(factor)
+    if complete and unwritten:
+        return None
+    denominators = any(
+        sp.fraction(sp.together(residual))[1].has(*chosen) for residual in residuals
+    )
+    # The factors above quadratic whose roots have radicals, where their branches are
+    # solved one at a time (see `_branch_written`).
+    radical: list[sp.Basic] = []
     if not unwritten:
-        if not any(sp.degree(factor, last) > 2 for factor in written):
+        above = [factor for factor in written if sp.degree(factor, last) > 2]
+        if not above and not complete:
             return None
-        found = _from_eliminants(basis, chosen, residuals)
-        return None if found is None else (found, [])
+        if above:
+            found = budget.within(
+                _ELIMINATED, lambda: _from_eliminants(basis, chosen, residuals)
+            )
+            if found is not None:
+                return found, []
+            if denominators or any(e.free_symbols - set(chosen) for e in basis.exprs):
+                return None
+            # SymPy limitation, still in 1.15.0rc3: solve substitutes a cubic's roots
+            # into the whole basis and recomputes it over their field, which for the
+            # Lagrange system in `_by_formula` doesn't end in minutes.
+            radical = above
+            written = [factor for factor in written if factor not in radical]
+            unwritten = radical
     if numeric:
         # The solutions will be numbers, which the reduced bases give every one of:
         # `solve` on the factors with radicals may miss some, or take minutes. SymPy
         # issue, still in 1.15.0rc3: the slow solve of the Lagrange system in
         # `_nonlinear`.
         unwritten, written = written + unwritten, []
-    unsolved: tuple[list[dict[sp.Symbol, sp.Basic]], list[_Unwritten]] = ([], [])
-    if any(
-        sp.fraction(sp.together(residual))[1].has(*chosen) for residual in residuals
-    ):
+    unsolved = None if complete else ([], [])
+    if denominators:
         return unsolved
+    # The branches first, where `complete` gives up soonest.
+    branches: list[dict[sp.Symbol, sp.Basic]] = []
+    remaining: list[_Unwritten] = []
+    for factor in unwritten:
+        try:
+            part = lex_basis([*basis.exprs, factor], chosen)
+        except Exception:
+            return unsolved
+        if factor in radical and not numeric:
+            found = _branch_written(part.exprs, chosen)
+            if found is not None:
+                branches.extend(found)
+                continue
+        if complete:
+            return None
+        remaining.append([_solved_for_leading(e, chosen) for e in part.exprs])
     solutions: list[dict[sp.Symbol, sp.Basic]] = []
     if written:
         try:
@@ -6886,14 +6973,271 @@ def _split(
         if not found:
             return unsolved
         solutions = [dict(mapping) for mapping in found]
-    remaining: list[_Unwritten] = []
-    for factor in unwritten:
-        try:
-            part = lex_basis([*basis.exprs, factor], chosen)
-        except Exception:
-            return unsolved
-        remaining.append([_solved_for_leading(e, chosen) for e in part.exprs])
+    solutions += branches
+    if complete and not _all_written(solutions, basis, chosen):
+        return None
     return solutions, remaining
+
+
+def _all_written(
+    solutions: list[dict[sp.Symbol, sp.Basic]],
+    basis: sp.GroebnerBasis,
+    chosen: tuple[sp.Symbol, ...],
+) -> bool:
+    """Whether `solutions` are every solution of the system with the reduced `basis`,
+    each written in radicals: a value for every variable, none a `CRootOf`, and as many
+    distinct ones as the basis allows with multiplicity (see `_solution_count`), so
+    that `solve`, which may drop solutions without a word (see `_split`), dropped none.
+    """
+    distinct: list[dict[sp.Symbol, sp.Basic]] = []
+    for mapping in solutions:
+        if set(mapping) != set(chosen) or any(
+            value.has(sp.RootOf) for value in mapping.values()
+        ):
+            return False
+        if mapping not in distinct:
+            distinct.append(mapping)
+    return len(distinct) == _solution_count(list(basis.exprs), [], chosen)
+
+
+#: The work, in units of `budget`, that `solve` may do on a branch of a system that
+#: `_by_formula` doesn't write. `solve` on a whole system needs at most 0.31 million
+#: units where the suite reaches it, and 8.5 million to solve `[x^3 + x*y + 1, y^3 - y -
+#: 1]`, which `_by_formula` writes.
+_SOLVED_BRANCH = 10_000_000
+
+
+def _branch_written(
+    elements: list[sp.Basic], chosen: tuple[sp.Symbol, ...]
+) -> list[dict[sp.Symbol, sp.Basic]] | None:
+    """The solutions of the branch of a polynomial system with the reduced basis
+    `elements`, on a factor of its eliminant whose roots have radicals: by formula
+    where `_by_formula` applies, or else as `solve` gives them within `_SOLVED_BRANCH`;
+    None where neither does, for the branch to stay as its equations.
+
+    Leaving the equations is always correct, so `solve` gets a budget: on some systems
+    it doesn't end. Its solutions are taken only when there are as many as the basis
+    allows with multiplicity, the number of monomials it doesn't reduce (see
+    `_solution_count`). SymPy issue, still in 1.15.0rc3: solve may drop solutions
+    without a word (see `_split`), and for the branch of `[x^2 + y^2 + z = 1, x - y^3 =
+    -2, z^3 - z = 1]`, whose `y` is a root of a sextic, it returns none.
+
+    Where `_by_formula` applies but its values are too large to write, `solve` isn't
+    tried: it would write the same roots of the factor into the same polynomials.
+    """
+    try:
+        found = _by_formula(elements, chosen)
+    except _Oversized:
+        return None
+    if found is not None:
+        return found
+
+    def solved() -> list[dict[sp.Symbol, sp.Basic]] | None:
+        try:
+            return sp.solve(list(elements), list(chosen), dict=True)
+        except Exception:
+            return None
+
+    found = budget.within(_SOLVED_BRANCH, solved)
+    if not found or len(found) != _solution_count(list(elements), [], chosen):
+        return None
+    if any(set(mapping) != set(chosen) for mapping in found):
+        return None
+    return [dict(mapping) for mapping in found]
+
+
+#: The size, in operations, of a value written by `_by_formula` beyond which its branch
+#: is left as its equations, and of a candidate root in `_from_eliminants` beyond which
+#: it doesn't apply. The largest written for the Lagrange system in `_by_formula` has
+#: 159. The values of 1260 operations on the branch of the quartic factor of `[4*x^3 -
+#: 4*y - 2*t*x = 0, 4*y^3 - 4*x - 8*t*y = 0, x^2 + 4*y^2 = 9]` make solutions of 13,000
+#: characters, which their normal form and the ordering of their terms take over half a
+#: minute to write.
+_WRITTEN_BRANCH = 400
+
+
+class _Oversized(Exception):
+    """`_by_formula` applies to a branch, but a value it writes is larger than
+    `_WRITTEN_BRANCH`."""
+
+
+def _by_formula(
+    elements: list[sp.Basic], chosen: tuple[sp.Symbol, ...]
+) -> list[dict[sp.Symbol, sp.Basic]] | None:
+    """The solutions of a branch of a polynomial system, written from its reduced basis
+    `elements` where that is triangular: one element with each chosen variable `v` as
+    its leading variable, with a numeric leading coefficient in `v`, the last one's
+    polynomial with radical roots and each other one of degree at most 3 in `v`. None
+    where it isn't, or where a solution might be written twice or a formula might
+    divide by zero; raises `_Oversized` where a value would be larger than
+    `_WRITTEN_BRANCH`.
+
+    Each variable is written in the last one, `t`, from the bottom up: the values of
+    those after it are substituted into its element, each coefficient, a polynomial in
+    `t` and the radicals written so far, is reduced modulo the last element `f`, and
+    the element is solved by formula. The roots of `f` are substituted at the end. The
+    Lagrange system `[4*x^3 - 2*t*x - 4*y + 2*t = 0, -4*x + 4*y^3 - 2*t*y + 2*t = 0, (x
+    - 1)^2 + (y - 1)^2 = 9]` has the branch `[t^2 - 50*t + 6*x + 6*y + 306, t^2*y +
+    2*t^2 - 50*t*y - 97*t + 6*y^2 + 306*y + 564, f]` on the cubic factor `f` of its
+    eliminant. The discriminant of its quadratic in `y` reduces to `-36*(t^2 - 49*t +
+    283)`, so `y = -t^2/12 + 25*t/6 - 51/2 +- SQRT(-t^2 + 49*t - 283)/2`, and `x` is the
+    same with the other sign.
+
+    No value is tested for zero. The leading coefficients are numbers, so each element
+    has as many roots by its formula as its degree, wherever the variables after it are
+    a solution. They are distinct where its discriminant, a polynomial in those
+    variables, has no zero in common with their elements, as a Groebner basis of `[1]`
+    proves; so the solutions written are distinct, and they are every solution of the
+    branch. Cardano's formula for a cubic `w^3 + p*w + q` divides by a cube root that
+    is zero only where `p` is, which is proved the same way never to happen.
+    """
+    last = chosen[-1]
+    leading: dict[sp.Symbol, sp.Poly] = {}
+    for element in elements:
+        variable = next((v for v in chosen if element.has(v)), None)
+        if variable is None or variable in leading:
+            return None
+        try:
+            polynomial = sp.Poly(element, variable)
+        except sp.PolynomialError:
+            return None
+        if not polynomial.LC().is_number:
+            return None
+        if variable != last and polynomial.degree() > 3:
+            return None
+        leading[variable] = polynomial
+    if set(leading) != set(chosen):
+        return None
+    factor = leading[last].as_expr()
+    if factor.free_symbols != {last}:
+        return None
+    roots = _values(factor, last)
+    if not isinstance(roots, sp.FiniteSet) or len(roots) != leading[last].degree():
+        return None
+    for index, variable in enumerate(chosen[:-1]):
+        polynomial = leading[variable]
+        if polynomial.degree() < 2:
+            continue
+        after = chosen[index + 1 :]
+        later = [leading[other].as_expr() for other in after]
+        nonzero = [sp.discriminant(polynomial.as_expr(), variable)]
+        if polynomial.degree() == 3:
+            nonzero.append(_depressed(polynomial.all_coeffs())[0])
+        try:
+            if any(
+                sp.groebner([*later, value], *after, order="lex").exprs != [1]
+                for value in nonzero
+            ):
+                return None
+        except Exception:
+            return None
+    branches: list[dict[sp.Symbol, sp.Basic]] = [{}]
+    for variable in reversed(chosen[:-1]):
+        grown = []
+        for branch in branches:
+            coefficients = [
+                _reduced_modulo(coefficient.xreplace(branch), factor, last)
+                for coefficient in leading[variable].all_coeffs()
+            ]
+            if None in coefficients:
+                return None
+            values = _formula_roots(coefficients, factor, last)
+            if values is None:
+                return None
+            grown.extend({**branch, variable: value} for value in values)
+        branches = grown
+    solutions = []
+    for root in roots.args:
+        for branch in branches:
+            solution = {last: root}
+            for variable in chosen[:-1]:
+                value = branch[variable].xreplace({last: root})
+                if sp.count_ops(value) > _WRITTEN_BRANCH:
+                    raise _Oversized
+                solution[variable] = value
+            solutions.append(solution)
+    return solutions
+
+
+def _depressed(coefficients: list[sp.Basic]) -> tuple[sp.Basic, sp.Basic, sp.Basic]:
+    """`p`, `q` and the shift `s` of the cubic with `coefficients`, highest first,
+    written as `w^3 + p*w + q` in `w = v + s`."""
+    a, b, c, d = coefficients
+    return (
+        (3 * a * c - b**2) / (3 * a**2),
+        (2 * b**3 - 9 * a * b * c + 27 * a**2 * d) / (27 * a**3),
+        b / (3 * a),
+    )
+
+
+def _formula_roots(
+    coefficients: list[sp.Basic], factor: sp.Basic, variable: sp.Symbol
+) -> list[sp.Basic] | None:
+    """The roots of the polynomial of degree 1 to 3 with `coefficients`, highest first,
+    the first a number and the others in `variable` and radicals, by formula, each
+    polynomial in them reduced modulo `factor` (see `_reduced_modulo`)."""
+
+    def reduced(expression: sp.Basic) -> sp.Basic | None:
+        return _reduced_modulo(expression, factor, variable)
+
+    def root(expression: sp.Basic, n: int) -> sp.Basic:
+        return sp.root(sp.factor_terms(expression), n)
+
+    if len(coefficients) == 2:
+        high, low = coefficients
+        return [sp.expand(-low / high)]
+    if len(coefficients) == 3:
+        high, middle, low = coefficients
+        square = reduced(middle**2 - 4 * high * low)
+        if square is None:
+            return None
+        return [
+            sp.expand(-middle / (2 * high)) + sign * root(square, 2) / (2 * high)
+            for sign in (-1, 1)
+        ]
+    p, q, shift = (reduced(part) for part in _depressed(coefficients))
+    square = reduced(q**2 / 4 + p**3 / 27)
+    if p is None or q is None or shift is None or square is None:
+        return None
+    cube = root(-q / 2 + root(square, 2), 3)
+    unities = [sp.S.One, (-1 + sp.sqrt(3) * sp.I) / 2, (-1 - sp.sqrt(3) * sp.I) / 2]
+    return [unity * cube - p / (3 * unity * cube) - shift for unity in unities]
+
+
+def _reduced_modulo(
+    expression: sp.Basic, factor: sp.Basic, variable: sp.Symbol
+) -> sp.Basic | None:
+    """`expression`, a polynomial in `variable` and in radicals of polynomials in it,
+    with the coefficient of each product of radicals reduced modulo `factor`; None
+    where it isn't such a polynomial."""
+    expanded = sp.expand(expression)
+    radicals = {
+        power: sp.Dummy()
+        for power in expanded.atoms(sp.Pow)
+        if power.has(variable) and not power.exp.is_Integer
+    }
+    back = {stand_in: power for power, stand_in in radicals.items()}
+    try:
+        if not radicals:
+            return sp.rem(expanded, factor, variable)
+        polynomial = sp.Poly(expanded.xreplace(radicals), *back)
+        return sp.Add(
+            *(
+                sp.rem(coefficient, factor, variable)
+                * sp.Mul(*(s**k for s, k in zip(back, monomial)))
+                for monomial, coefficient in polynomial.terms()
+            )
+        ).xreplace(back)
+    except Exception:
+        return None
+
+
+#: The work, in units of `budget`, that `_from_eliminants` may do before `_split` turns
+#: to the branches of the factors of the eliminant. Where it gives solutions, it needs
+#: at most 0.21 million units in the suite. On `[4*x^3 - 4*y - 2*t*x = 0, 4*y^3 - 4*x -
+#: 8*t*y = 0, x^2 + 4*y^2 = 9]`, without its limit on the size of a root, it matches
+#: combinations of roots of hundreds of operations for 76 million units, a minute.
+_ELIMINATED = 2_000_000
 
 
 def _from_eliminants(
@@ -6913,7 +7257,9 @@ def _from_eliminants(
     A combination at which a numeric value of an element is clearly nonzero is
     rejected. The rest are the solutions when there are as many as the system has,
     which is counted exactly (see `_solution_count`); otherwise some combination
-    numbers can't reject is not a solution, and None is returned.
+    numbers can't reject is not a solution, and None is returned. So is None where a
+    root is larger than `_WRITTEN_BRANCH`: evaluating combinations of such roots takes
+    minutes, and the solutions they make take minutes more to write.
     """
     if any(
         sp.fraction(sp.together(residual))[1].has(*chosen) for residual in residuals
@@ -6938,6 +7284,8 @@ def _from_eliminants(
         eliminants.append(found[0])
         roots = _values(found[0], variable)
         if not isinstance(roots, sp.FiniteSet):
+            return None
+        if any(sp.count_ops(root) > _WRITTEN_BRANCH for root in roots.args):
             return None
         candidates[variable] = list(roots.args)
     count = _solution_count(elements, eliminants, chosen)

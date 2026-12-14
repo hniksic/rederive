@@ -26,7 +26,7 @@ from rederive.engine.computing import (
     solve,
     to_sympy,
 )
-from rederive.engine import solving
+from rederive.engine import budget, solving
 from rederive.engine.context import Angle, Branch, Precision
 from rederive.model.expr import Kind
 from rederive.model.session import Session
@@ -1254,6 +1254,137 @@ def test_a_polynomial_system_keeps_the_roots_of_a_quintic_as_its_equations():
     rest = answers[-1]
     assert rest.endswith(" AND 6*z^5 - 6*z^4 - 9*z^3 - 7*z^2 - 3*z = 1")
     assert " AND y = " in rest and "x = " not in rest
+
+
+#: Lagrange's conditions for the extremes of `x^4 + y^4 - 4*x*y` on a circle, with `t` the
+#: multiplier. The eliminant in `t` is `(t^2 - 26*t + 7)*(t^3 - 56*t^2 + 636*t - 2052)`.
+LAGRANGE = (
+    "[4*x^3 - 2*t*x - 4*y + 2*t = 0, -4*x + 4*y^3 - 2*t*y + 2*t = 0,"
+    " (x - 1)^2 + (y - 1)^2 = 9]"
+)
+
+#: The real root of the cubic factor of the eliminant of `LAGRANGE`.
+LAGRANGE_ROOT = "(18*SQRT(3561) + 43046)^(1/3)/3 + (43046 - 18*SQRT(3561))^(1/3)/3 + 56/3"
+
+#: The real solutions of `LAGRANGE`, in numbers.
+LAGRANGE_REAL = {
+    "[-1.121320343, -1.121320343, 0.2720779386]",
+    "[0.8378542392, 3.995614920, 42.02936243]",
+    "[3.121320343, 3.121320343, 25.72792206]",
+    "[3.995614920, 0.8378542392, 42.02936243]",
+}
+
+
+def test_a_polynomial_system_writes_the_solutions_on_a_cubic_factor():
+    """Derive 6 gives only the two solutions on the quadratic factor. The six on the
+    cubic one are written by formula, `y` and `x` from a quadratic in `t`: `y = -t^2/12
+    + 25*t/6 - 51/2 +- SQRT(-t^2 + 49*t - 283)/2` and `x` with the other sign. They are
+    the solutions found in numbers."""
+    answers = sol(LAGRANGE, ("x", "y", "t"))
+    assert len(answers) == 8
+    assert answers[:2] == [
+        "x = 1 - 3*SQRT(2)/2 AND y = 1 - 3*SQRT(2)/2 AND t = 13 - 9*SQRT(2)",
+        "x = 3*SQRT(2)/2 + 1 AND y = 3*SQRT(2)/2 + 1 AND t = 9*SQRT(2) + 13",
+    ]
+    assert sum(answer.endswith(f" AND t = {LAGRANGE_ROOT}") for answer in answers) == 2
+    assert all(answer.startswith("x = ") and " AND y = " in answer for answer in answers)
+    written = f"APPROX(SOLUTIONS({LAGRANGE}, [x, y, t]))"
+    numeric = f"SOLUTIONS({LAGRANGE}, [x, y, t])"
+    assert len(elements(written)) == 8
+    assert elements(written) == elements(numeric, APPROXIMATE)
+
+
+def test_a_polynomial_system_s_branch_by_formula_needs_no_budgeted_solve(monkeypatch):
+    """The cubic factor's branch is written by formula, not by `solve`, which on the
+    whole system doesn't end in minutes."""
+    answers = sol(LAGRANGE, ("x", "y", "t"))
+    monkeypatch.setattr(solving, "_SOLVED_BRANCH", 1)
+    assert sol(LAGRANGE, ("x", "y", "t")) == answers
+
+
+def test_a_polynomial_system_s_real_solutions_on_a_cubic_factor():
+    """The real root of the cubic gives two real solutions, its non-real roots none."""
+    solutions = simp(f"SOLUTIONS({LAGRANGE}, [x, y, t], Real)")
+    assert "#i" not in solutions
+    assert len(elements(f"SOLUTIONS({LAGRANGE}, [x, y, t], Real)")) == 4
+    assert solutions.count(f", {LAGRANGE_ROOT}]") == 2
+    assert elements(f"APPROX(SOLUTIONS({LAGRANGE}, [x, y, t], Real))") == LAGRANGE_REAL
+    numeric = f"SOLUTIONS({LAGRANGE}, [x, y, t], Real)"
+    assert elements(numeric, APPROXIMATE) == LAGRANGE_REAL
+
+
+def test_a_polynomial_system_s_branch_cubic_in_a_variable_is_written_by_cardano():
+    """`x` is a root of `x^3 + x*y + 1` at each of the three roots of `y^3 - y - 1`."""
+    answers = sol("[x^3 + x*y + 1 = 0, y^3 - y - 1 = 0]", ("x", "y"))
+    assert len(answers) == 9
+    assert all(answer.startswith("x = ") for answer in answers)
+    text = "SOLUTIONS([x^3 + x*y + 1 = 0, y^3 - y - 1 = 0], [x, y])"
+    assert elements(f"APPROX({text})") == elements(text, APPROXIMATE)
+
+
+def test_a_polynomial_system_s_branch_without_a_formula_stays_as_its_equations():
+    """On the cubic factor of the eliminant in `z`, `y` is a root of a sextic, and
+    `solve` gives nothing for the branch, and no other order of the variables writes
+    it: it is left as its reduced equations in the listed order."""
+    eqn = "[x^2 + y^2 + z = 1, x - y^3 = -2, z^3 - z = 1]"
+    assert sol(eqn, ("x", "y", "z")) == [
+        "x = y^3 - 2 AND y^6 - 4*y^3 + y^2 + z = -3 AND z^3 - z = 1"
+    ]
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations("xyt")))
+def test_a_polynomial_system_writes_the_same_solutions_in_every_order(order):
+    """Eliminated to `x` or `y`, the eliminant of `LAGRANGE` is a quadratic times an
+    irreducible sextic, which leaves six solutions as equations; eliminated to `t`, all
+    eight are written. Every order of the variables gets the eight, each written in
+    the order listed."""
+
+    def solutions(variables):
+        answers = sol(LAGRANGE, variables)
+        parts = [[part.split(" = ", 1) for part in a.split(" AND ")] for a in answers]
+        assert all([name for name, _ in part] == list(variables) for part in parts)
+        return {frozenset((name, value) for name, value in part) for part in parts}
+
+    found = solutions(order)
+    assert len(found) == 8
+    assert found == solutions(("x", "y", "t"))
+
+
+def test_a_polynomial_system_without_a_written_order_keeps_the_listed_one():
+    """The eliminant in each variable has a factor whose roots aren't written in
+    radicals, so no order writes the solutions: they stay as the equations of the
+    listed order, eliminated to `t`, and trying the others costs little."""
+    eqn = (
+        "[4x^3 - 4y - 2t*(x - 1) = 0, 4y^3 - 4x - 2t*(y - 2) = 0,"
+        " (x - 1)^2 + (y - 2)^2 = 9]"
+    )
+    (answer,), units = budget.counted(lambda: sol(eqn, ("x", "y", "t")))
+    x, y, t = answer.split(" AND ")
+    assert x.startswith("x = ") and y.startswith("y = ")
+    assert t.startswith("36*t^8 - ") and "x" not in t and "y" not in t
+    assert units < 1_000_000
+
+
+#: Lagrange's conditions for the extremes of `x^4 + y^4 - 4*x*y` on an ellipse. The
+#: eliminant in `t` is an irreducible quartic, each of whose roots is `t` at two
+#: solutions; in `x` and in `y` it is an irreducible octic, a quartic in the square.
+ELLIPSE = "[4x^3 - 4y - 2t*x = 0, 4y^3 - 4x - 8t*y = 0, x^2 + 4y^2 = 9]"
+
+
+def test_a_polynomial_system_too_large_to_write_is_left_as_equations():
+    """By the quartic formula, `y = +-SQRT(r(t))` and `x = y*p(t)` are values of 1260
+    operations, solutions of 13,000 characters that take half a minute to write;
+    matching combinations of each variable's roots takes a minute more. The branch is
+    left as its reduced equations within a few million units of work, about a second,
+    and Approximate solves them."""
+    answers, units = budget.counted(lambda: sol(ELLIPSE, ("x", "y", "t")))
+    assert answers == [
+        "x = y*(594184*t^3 - 11914569*t^2 + 15373316*t - 1955700)/3340860"
+        " AND 3340860*y^2 - 594184*t^3 + 11914569*t^2 - 22055036*t = -1955700"
+        " AND 2312*t^4 - 49113*t^3 + 142534*t^2 - 138924*t = -40320"
+    ]
+    assert units < 5_000_000
+    assert len(elements(f"SOLUTIONS({ELLIPSE}, [x, y, t])", APPROXIMATE)) == 8
 
 
 def test_a_system_in_shape_position_writes_the_others_in_the_last_variable():
