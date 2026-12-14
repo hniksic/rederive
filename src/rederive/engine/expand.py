@@ -25,7 +25,7 @@ from rederive.engine.boundary import DEFAULT_AMOUNT, Amount, Result
 from rederive.engine.context import Context, Precision
 from rederive.engine.expanding import expanded_expression
 from rederive.engine.fresh import afresh
-from rederive.engine.from_sympy import from_sympy
+from rederive.engine.from_sympy import deep, from_sympy
 from rederive.engine.printer import shadowing_built_ins
 from rederive.engine.solving import minting
 from rederive.engine.approximation import approximated, noting_approximations
@@ -35,6 +35,7 @@ from rederive.model.expr import Node
 __all__ = ["expand", "expanded"]
 
 
+@deep
 @afresh
 @noting_approximations
 @shadowing_built_ins

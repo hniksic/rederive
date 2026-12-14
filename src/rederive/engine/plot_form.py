@@ -54,6 +54,7 @@ from rederive.engine.evaluate import (
     released,
     value_of,
 )
+from rederive.engine.from_sympy import deep
 from rederive.engine.fresh import afresh
 from rederive.engine.ordering import main_order
 from rederive.engine.variables import evaluated_names, relation_in, variables_in
@@ -81,6 +82,7 @@ POINT_STEPS = 20_000
 _ON_INTEGERS = ("sympy.functions.combinatorial.numbers", "sympy.ntheory")
 
 
+@deep
 @afresh
 def plot_form(
     node: Node,

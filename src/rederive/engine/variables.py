@@ -21,6 +21,7 @@ from sympy.core.relational import Relational
 
 from rederive.engine.context import Context
 from rederive.engine.evaluate import Environment, evaluate, value_of
+from rederive.engine.from_sympy import deep
 from rederive.engine.ordering import main_order
 from rederive.engine.vectors import Vector
 from rederive.model.expr import Node
@@ -37,6 +38,7 @@ __all__ = [
 _RELATIONS = {"==": "=", "!=": "/="}
 
 
+@deep
 def expression_variables(
     node: Node, context: Context | None = None, written: bool = False
 ) -> tuple[str, ...]:
@@ -64,6 +66,7 @@ def expression_variables(
     return main_order(names, context.order)
 
 
+@deep
 def relation_of(node: Node, context: Context | None = None) -> str | None:
     """The relation operator `node` evaluates to, or None if it isn't a relation.
 

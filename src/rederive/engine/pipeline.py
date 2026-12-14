@@ -82,7 +82,7 @@ from rederive.engine.expanding import EXPAND_AMOUNTS, expanded_expression
 from rederive.engine.factoring import amount_named, factored_expression
 from rederive.engine.fresh import afresh
 from rederive.engine.matrix_factoring import MATRIX_AMOUNTS, matrix_product
-from rederive.engine.from_sympy import from_sympy
+from rederive.engine.from_sympy import deep, from_sympy
 from rederive.engine.integration import agrees, integral, numerically, proved_zero
 from rederive.engine.intervals import (
     always_positive,
@@ -168,6 +168,7 @@ _COMBSIMP = 60
 _BOOLEAN_VARIABLES = 5
 
 
+@deep
 @afresh
 @noting_approximations
 @shadowing_built_ins

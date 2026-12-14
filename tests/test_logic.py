@@ -177,6 +177,12 @@ def test_a_word_compared_with_an_expression_without_it_is_left_undecided():
     assert simp("IF(fail = SQRT((a^2 - 2*a*b + b^2)/(x - r)^2), 1, 2, 3)") == "3"
 
 
+def test_a_chain_of_any_length_is_simplified():
+    """A chain of `AND` nests as deep as it is long, and a command walks its input once
+    per level before evaluating it."""
+    assert simp(" AND ".join(["p"] * 2000)) == "p"
+
+
 def test_a_relation_that_holds_for_every_value_is_decided():
     """Each holds for all values of its variables, the last two by their declared
     intervals."""

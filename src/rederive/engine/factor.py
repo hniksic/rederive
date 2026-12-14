@@ -27,7 +27,7 @@ from rederive.engine.boundary import DEFAULT_AMOUNT, Amount, Result
 from rederive.engine.context import Context, Precision
 from rederive.engine.factoring import factored_expression
 from rederive.engine.fresh import afresh
-from rederive.engine.from_sympy import from_sympy
+from rederive.engine.from_sympy import deep, from_sympy
 from rederive.engine.matrix_factoring import MATRIX_AMOUNTS, matrix_product
 from rederive.engine.printer import shadowing_built_ins
 from rederive.engine.solving import minting
@@ -46,6 +46,7 @@ NOT_A_MATRIX = "The {amount} factorization is only for a matrix"
 NO_MATRIX_FACTORS = "No {amount} factorization of this matrix was found"
 
 
+@deep
 @afresh
 @noting_approximations
 @shadowing_built_ins

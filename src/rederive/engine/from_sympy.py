@@ -11,10 +11,12 @@ and saves, and with exact ratios, which the next command computes with. The latt
 
 from __future__ import annotations
 
+import functools
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from typing import ParamSpec, TypeVar
 
 import sympy as sp
 
@@ -78,6 +80,26 @@ def deep_recursion(limit: int) -> Iterator[None]:
         yield
     finally:
         sys.setrecursionlimit(previous)
+
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+#: The recursion limit while a command runs. A chain of `OR` nests as deep as it is long,
+#: as the solutions of an equation of high degree do when simplified again, and a command
+#: walks its input once per level before the evaluator raises the limit for itself.
+_COMMAND_DEPTH = 200_000
+
+
+def deep(command: Callable[P, R]) -> Callable[P, R]:
+    """Decorate an engine command to run with the recursion limit raised."""
+
+    @functools.wraps(command)
+    def deeply(*args: P.args, **kwargs: P.kwargs) -> R:
+        with deep_recursion(_COMMAND_DEPTH):
+            return command(*args, **kwargs)
+
+    return deeply
 
 
 #: The recursion limit for building an answer's tree and writing it. A deep recursion of
