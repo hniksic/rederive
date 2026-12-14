@@ -11,12 +11,15 @@ and saves, and with exact ratios, which the next command computes with. The latt
 
 from __future__ import annotations
 
+import contextvars
 import functools
+import queue
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import ParamSpec, TypeVar
+from typing import Any, ParamSpec, TypeVar
 
 import sympy as sp
 
@@ -27,6 +30,7 @@ from rederive.engine.context import (
     Context,
     Notation,
     SettingValue,
+    relaying,
 )
 from rederive.engine.native import given
 from rederive.engine.printer import is_written, named, tree
@@ -90,16 +94,117 @@ R = TypeVar("R")
 #: walks its input once per level before the evaluator raises the limit for itself.
 _COMMAND_DEPTH = 200_000
 
+#: The stack a command runs on. A Python call that goes through C (a comparison, a hash,
+#: a sympy constructor) takes from the thread's stack as well, and the interpreter raises
+#: `RecursionError` when that runs short, whatever the recursion limit. A main thread has
+#: 8 MB on Linux and far less on Windows, where a chain of two thousand `AND`s already
+#: overflows it, so a command gets a thread of its own with eight times Linux's, the
+#: same on every platform. The stack is address space, which a worker's memory cap
+#: counts on Linux: memory is taken only as deep as the recursion goes.
+_COMMAND_STACK = 64 << 20
+
+#: Whether a command can have a thread of its own; not in the browser.
+_THREADS = sys.platform not in ("emscripten", "wasi")
+
+#: Held while the stack size of new threads is changed, so that no other thread is
+#: started with it.
+_sizing = threading.Lock()
+
+
+class _CommandThread(threading.Thread):
+    """The thread a command runs in, with `_COMMAND_STACK` of stack."""
+
 
 def deep(command: Callable[P, R]) -> Callable[P, R]:
-    """Decorate an engine command to run with the recursion limit raised."""
+    """Decorate an engine command to run with the recursion limit raised, on a stack
+    deep enough to reach it.
+
+    The command runs in a thread of its own, in a copy of the caller's context
+    variables, and the caller waits for it, passing on what the command shows to the
+    listener (see `reporting`) on its own thread. sympy's evaluation flags are per
+    thread, so a command starts with their defaults. A command called from another runs
+    in the same thread, and one whose thread can't be started runs in the caller's.
+    """
 
     @functools.wraps(command)
     def deeply(*args: P.args, **kwargs: P.kwargs) -> R:
+        if _THREADS and not isinstance(threading.current_thread(), _CommandThread):
+            ran = _on_deep_stack(functools.partial(command, *args, **kwargs))
+            if ran is not None:
+                return ran.value()
         with deep_recursion(_COMMAND_DEPTH):
             return command(*args, **kwargs)
 
     return deeply
+
+
+class _Call:
+    """A call made on one thread for another, which waits for it."""
+
+    def __init__(self, call: Callable[[], Any]) -> None:
+        self._call = call
+        self._value: Any = None
+        self._error: BaseException | None = None
+        self.done = threading.Event()
+
+    def run(self) -> None:
+        """Make the call, keeping its value or exception."""
+        try:
+            self._value = self._call()
+        except BaseException as error:
+            self._error = error
+        finally:
+            self.done.set()
+
+    def value(self) -> Any:
+        """The call's value, or its exception raised."""
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
+def _on_deep_stack(call: Callable[[], Any]) -> _Call | None:
+    """`call()`, made in a `_CommandThread` under `_COMMAND_DEPTH`, or None if the thread
+    can't be started.
+
+    Until the command ends, this thread makes the calls to the listener the command
+    asks for, and the command waits for each.
+    """
+    context = contextvars.copy_context()
+    asked: queue.SimpleQueue[_Call | None] = queue.SimpleQueue()
+
+    def deeply() -> Any:
+        with deep_recursion(_COMMAND_DEPTH):
+            return context.run(call)
+
+    command = _Call(deeply)
+
+    def run() -> None:
+        try:
+            command.run()
+        finally:
+            asked.put(None)
+
+    def relay(listen: Callable[[], None]) -> None:
+        listening = _Call(listen)
+        asked.put(listening)
+        listening.done.wait()
+        listening.value()
+
+    with relaying(relay):
+        with _sizing:
+            previous = threading.stack_size(_COMMAND_STACK)
+            try:
+                thread = _CommandThread(target=run, name="command", daemon=True)
+                thread.start()
+            except RuntimeError:
+                return None
+            finally:
+                threading.stack_size(previous)
+        while (listening := asked.get()) is not None:
+            listening.run()
+    thread.join()
+    return command
 
 
 #: The recursion limit for building an answer's tree and writing it. A deep recursion of

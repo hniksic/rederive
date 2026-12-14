@@ -108,9 +108,12 @@ jobs:
       # `faulthandler_timeout` dumps every thread's stack when one test overruns
       # and then ends the process, so a hang says where it was rather than
       # leaving the job to be killed by the clock with nothing to read.
+      # `--tb=native` writes a failure as Python does: pytest's own traceback
+      # parses the source around every frame, which for a `RecursionError` many
+      # thousands of frames deep takes minutes and runs into the timeout.
       - name: Run the suite
         run: |
-          uv run pytest -q -o faulthandler_timeout=120 \
+          uv run pytest -q --tb=native -o faulthandler_timeout=120 \
               -o faulthandler_exit_on_timeout=true
 
       - name: Build the single file

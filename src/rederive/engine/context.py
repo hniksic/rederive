@@ -444,6 +444,26 @@ def reporting(listener: Callable[[str, bool], None] | None) -> Iterator[None]:
         _listener = previous
 
 
+@contextmanager
+def relaying(relay: Callable[[Callable[[], None]], None]) -> Iterator[None]:
+    """Have `relay` make each call to the current listener while the block runs.
+
+    A command that runs on a thread of its own shows its texts there, and the relay
+    makes the call on the thread that set the listener up, which expects to be called
+    there, as it would be had the command run on it.
+    """
+    listener = _listener
+    if listener is None:
+        yield
+        return
+
+    def relayed(text: str, displayed: bool) -> None:
+        relay(lambda: listener(text, displayed))
+
+    with reporting(relayed):
+        yield
+
+
 class FileNeeded(BaseException):
     """A program evaluated `LOAD` of a file the command hasn't looked for yet.
 
