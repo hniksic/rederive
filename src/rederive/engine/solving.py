@@ -3515,6 +3515,9 @@ def _arc_guard(
     only where `-pi/2 < x0/2 < pi/2`, so the answer is `IF(-pi < x0 < pi, TAN(x0/2))`.
     The candidate must solve the equation once the inverse is replaced by that angle,
     which is proved by substitution; the condition is stated for real parameters only.
+    The angle is the forward function's argument in the candidate, or, where the
+    equation is linear in the inverse, the value it gives the inverse, so that
+    `ACOS(c) = -a` gives `IF(-pi <= a <= 0, COS(a))`, `COS(-a)` being `COS(a)`.
     """
     arcs = [arc for arc in residual.atoms(*_ARC_RANGES) if arc.has(variable)]
     if len(arcs) != 1 or not value.free_symbols:
@@ -3527,18 +3530,25 @@ def _arc_guard(
         # A family's representative may come with its logarithms in parts.
         value = polar_logarithms(value)
         inner = sp.simplify(arc.args[0].xreplace({variable: value}))
-        if not isinstance(inner, forward):
-            return None
-        (angle,) = inner.args
-        if angle.has(variable):
-            return None
         unknown = sp.Dummy("arc")
         rest = residual.xreplace({arc: unknown})
-        if rest.has(variable) and sp.simplify(
-            rest.xreplace({variable: value, unknown: angle})
-        ) != 0:
-            return None
-        if not rest.has(variable) and sp.simplify(rest.xreplace({unknown: angle})) != 0:
+        angles = []
+        if isinstance(inner, forward):
+            angles.append(inner.args[0])
+        linear = None if rest.has(variable) else _polynomial(rest, unknown)
+        if linear is not None and linear.degree() == 1:
+            # The angle the equation gives the inverse, which the forward function at
+            # it may have lost: TAN(-a) is -TAN(a), and COS(-a) is COS(a).
+            slope, offset = linear.all_coeffs()
+            angles.append(-offset / slope)
+        for angle in angles:
+            if (
+                not angle.has(variable)
+                and sp.simplify(forward(angle) - inner) == 0
+                and sp.simplify(rest.xreplace({variable: value, unknown: angle})) == 0
+            ):
+                break
+        else:
             return None
         below = sp.Le if closed else sp.Lt
         condition = sp.And(below(low, angle), below(angle, high))
@@ -3562,7 +3572,7 @@ def _arc_guard(
             holds = sp.Intersection(
                 *(
                     sp.solveset(relation, parameter, sp.S.Reals)
-                    for relation in condition.args
+                    for relation in sp.And.make_args(condition)
                 )
             )
             if holds.has(sp.ConditionSet):

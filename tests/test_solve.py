@@ -146,6 +146,25 @@ EXTRANEOUS = [
     ("ASIN(x) = a", ["x = IF(-pi/2 <= a <= pi/2, SIN(a))"]),
     ("ACOS(x) = 2*a + 1", ["x = IF(-1/2 <= a <= pi/2 - 1/2, COS(2*a + 1))"]),
     ("ASIN(x) = 2", []),
+    # One end of the range holds for every value, `-pi/2 < a^2`, and the other decides.
+    (
+        "ATAN(x) = a^2",
+        ["x = IF(-SQRT(2)*SQRT(pi)/2 < a < SQRT(2)*SQRT(pi)/2, TAN(a^2))"],
+    ),
+    ("ACOS(x) = #e^a", ["x = IF(a <= LN(pi), COS(#e^a))"]),
+    ("ASIN(x) = ABS(a)", ["x = IF(-pi/2 <= a <= pi/2, SIN(ABS(a)))"]),
+    ("ATAN(x) = a^2 + 2", []),
+    ("ATAN(x) = 1/(a^2 + 1)", ["x = TAN(1/(a^2 + 1))"]),
+    # The angle is the one the equation gives, though `TAN(-a)` is written `-TAN(a)`
+    # and `COS(-a)` is `COS(a)`.
+    ("ATAN(x) = -a", ["x = IF(-pi/2 < a < pi/2, -TAN(a))"]),
+    ("ACOS(x) = -a", ["x = IF(-pi <= a <= 0, COS(a))"]),
+    ("ACOS(x) = -a^2", ["x = IF(a = 0, 1)"]),
+    ("ACOS(x) = -a^2 - 1", []),
+    (
+        "ATAN(x) = 1 - a^2",
+        ["x = IF(-SQRT(2)*SQRT(pi + 2)/2 < a < SQRT(2)*SQRT(pi + 2)/2, -TAN(a^2 - 1))"],
+    ),
     (
         "2*ATAN(SQRT(3)*(#e^(SQRT(3)*x) - 1)/(3*(#e^(SQRT(3)*x) + 1))) = a",
         [
