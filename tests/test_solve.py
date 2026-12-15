@@ -3416,6 +3416,67 @@ def test_a_real_solution_states_where_it_is_real(text, expected):
     assert simp(text) == expected
 
 
+#: A condition that is an inequality in a function of the parameter that repeats holds on
+#: ranges in every period, which sympy solves for one period only: `SIN(a) >= 0` would be
+#: `0 <= a <= pi`, and leave out `a = 7`. Such a condition is stated as it is, with what
+#: holds for every value or for none decided, and so is one in a repeating function
+#: inside another, as `SIN(a) + a >= 0`, which isn't solved at all.
+PERIODIC_CONDITIONS = [
+    (
+        "SOLVE(x^2 = SIN(a), x, Real)",
+        "x = IF(SIN(a) >= 0, -SQRT(SIN(a))) OR x = IF(SIN(a) >= 0, SQRT(SIN(a)))",
+    ),
+    ("SOLVE(#e^x = SIN(a), x, Real)", "x = IF(SIN(a) > 0, LN(SIN(a)))"),
+    (
+        "SOLVE(x*#e^x = SIN(a), x, Real)",
+        "x = IF(SIN(a) < 0 AND SIN(a) >= -#e^(-1), LAMBERTW(SIN(a), -1))"
+        " OR x = IF(SIN(a) >= -#e^(-1), LAMBERTW(SIN(a)))",
+    ),
+    (
+        "SOLVE(x^2 = TAN(a), x, Real)",
+        "x = IF(TAN(a) >= 0, -SQRT(TAN(a))) OR x = IF(TAN(a) >= 0, SQRT(TAN(a)))",
+    ),
+    (
+        "SOLVE(x^2 = SIN(a) - COS(a), x, Real)",
+        "x = IF(SIN(a) - COS(a) >= 0, -SQRT(SIN(a) - COS(a)))"
+        " OR x = IF(SIN(a) - COS(a) >= 0, SQRT(SIN(a) - COS(a)))",
+    ),
+    (
+        "SOLVE(x^2 = SIN(a)^2 - 1/2, x, Real)",
+        "x = IF(SIN(a)^2 >= 1/2, -SQRT(2)*SQRT(2*SIN(a)^2 - 1)/2)"
+        " OR x = IF(SIN(a)^2 >= 1/2, SQRT(2)*SQRT(2*SIN(a)^2 - 1)/2)",
+    ),
+    (
+        "SOLVE(x^2 = a + SIN(a), x, Real)",
+        "x = IF(SIN(a) + a >= 0, -SQRT(SIN(a) + a))"
+        " OR x = IF(SIN(a) + a >= 0, SQRT(SIN(a) + a))",
+    ),
+    ("SOLUTIONS(#e^x = SIN(a), x, Real)", "[IF(SIN(a) > 0, LN(SIN(a)))]"),
+    # One that holds for every value or for none is decided as before.
+    ("SOLVE(x^2 = SIN(a) + 2, x, Real)", "x = -SQRT(SIN(a) + 2) OR x = SQRT(SIN(a) + 2)"),
+    ("SOLVE(x^2 = SIN(a) - 2, x, Real)", "false"),
+    # The range of an inverse function and of a root, solving over the complexes.
+    ("SOLVE(SQRT(x) = SIN(a), x)", "x = IF(SIN(a) >= 0, SIN(a)^2)"),
+    (
+        "SOLVE(ASIN(x) = 2*SIN(a), x)",
+        "x = IF(SIN(a) >= -pi/4 AND SIN(a) <= pi/4, SIN(2*SIN(a)))",
+    ),
+    (
+        "SOLVE(ATAN(x) = 2*SIN(a), x)",
+        "x = IF(SIN(a) > -pi/4 AND SIN(a) < pi/4, TAN(2*SIN(a)))",
+    ),
+    ("SOLVE(ASIN(x) = SIN(a)/2, x)", "x = SIN(SIN(a)/2)"),
+    # A range with one side decided by the angle's sign alone.
+    ("SOLVE(ATAN(x) = SIN(a)^2, x)", "x = TAN(SIN(a)^2)"),
+    ("SOLVE(ASIN(x) = 2*SIN(a)^2, x)", "x = IF(SIN(a)^2 <= pi/4, SIN(2*SIN(a)^2))"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), PERIODIC_CONDITIONS, ids=str)
+def test_a_periodic_condition_on_a_parameter_holds_in_every_period(text, expected):
+    assert simp(text) == expected
+
+
 #: Declared domains decide the condition where they can: a solution real at every value
 #: of the domain has none, one real at none is dropped, and a parameter declared
 #: complex leaves the solution as it is.

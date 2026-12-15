@@ -3549,6 +3549,16 @@ def _arc_guard(
         parameters = angle.free_symbols
         if len(parameters) == 1:
             (parameter,) = parameters
+            if any(
+                _repeating(each, parameter) for each in condition.atoms(Relational)
+            ):
+                # Solved over one period only (see `_repeating`): stated as it is.
+                condition = _decided_relations(condition, parameter, sp.S.Reals)
+                if condition is sp.true:
+                    return value
+                if condition is sp.false:
+                    return sp.S.EmptySet
+                return sp.Piecewise((value, condition))
             holds = sp.Intersection(
                 *(
                     sp.solveset(relation, parameter, sp.S.Reals)
@@ -3704,8 +3714,9 @@ def _principal_condition(
     A square root has a positive real part, or a zero real part and a nonnegative
     imaginary part; a higher root has a positive real part `r` and an imaginary part in
     `(-r*TAN(pi/n), r*TAN(pi/n)]`. With a single parameter the condition is solved for
-    it exactly; a value of the parameter at which the candidate is undefined is not
-    held against it.
+    it exactly, unless sympy would solve it over one period (see `_repeating`), when it
+    is stated as it is; a value of the parameter at which the candidate is undefined is
+    not held against it.
     """
     real, imaginary = side, sp.S.Zero
     if side.has(sp.I):
@@ -3757,6 +3768,9 @@ def _principal_condition(
     if len(parameters) != 1:
         return written
     (parameter,) = parameters
+    if any(_repeating(each, parameter) for each in written.atoms(Relational)):
+        # Solved over one period only (see `_repeating`): stated as it is.
+        return _decided_relations(written, parameter, sp.S.Reals)
     try:
         holds = sp.Union(
             *(
@@ -9965,6 +9979,12 @@ def _condition_stated(
     the parameter's declared domain and `false` where it holds for none; in several,
     as it is. None where a condition in one parameter can't be solved exactly.
 
+    An inequality in a function of the parameter that repeats isn't solved (see
+    `_holding`): its solutions are ranges in every period, which no finite answer
+    lists, so the condition is stated as it is, with each relation in it that holds
+    for every value of the parameter or for none decided. `x^2 = SIN(a)` has
+    `SQRT(SIN(a))` where `SIN(a) >= 0`, not where `0 <= a <= pi` only.
+
     A value of the parameter at which one of `values`, the solution's, is undefined
     is not held against the condition, since there is no solution there to state it
     for: `LN(a^2)` is real wherever it is defined."""
@@ -9976,10 +9996,14 @@ def _condition_stated(
     (parameter,) = symbols
     if parameter.is_extended_real is not True:
         return None
+    declared = Converter(context).declared_range(parameter)
     holds = _holding(condition, parameter)
     if holds is None:
+        if any(
+            _repeating(relation, parameter) for relation in condition.atoms(Relational)
+        ):
+            return _decided_relations(condition, parameter, declared)
         return None
-    declared = Converter(context).declared_range(parameter)
     if declared.is_subset(holds) is True:
         return sp.true
     fails = sp.Complement(declared, holds)
@@ -10064,7 +10088,51 @@ def _holding(condition: sp.Basic, parameter: sp.Symbol) -> sp.Set | None:
         return None
     if holds.has(sp.ConditionSet) or not holds.is_subset(sp.S.Reals):
         return None
+    if _repeating(condition, parameter) and not (
+        _period(condition, parameter) is not None
+        and holds in (sp.S.Reals, sp.S.EmptySet)
+    ):
+        # The ranges of one period, or undecided (see `_repeating`).
+        return None
     return holds
+
+
+#: The relations that order their sides.
+_ORDERINGS = (sp.StrictLessThan, sp.LessThan, sp.StrictGreaterThan, sp.GreaterThan)
+
+
+# SymPy limitation, documented and still in 1.15.0rc3: solveset solves an inequality in
+# a periodic function over one period only, `sin(a) >= 0` being `Interval(0, pi)`, with
+# nothing in the answer to say so. solve_univariate_inequality restricts an unbounded
+# domain to `[0, period)` unless the function's range decides the inequality for every
+# value, as its docstring notes: "the solution returned for trigonometric inequalities
+# are restricted in its periodic interval".
+def _repeating(relation: Relational, parameter: sp.Symbol) -> bool:
+    """Whether `relation` is an inequality whose solutions in `parameter` sympy may give
+    for one period only: one with a period in it, or with a function of it that repeats
+    (see `periodic`), as `SIN(a) + a >= 0`. Only its answers that it holds for every
+    value or for none are those of the whole line, and only where the relation itself
+    has a period, so that sympy decided them over the function's whole range."""
+    return isinstance(relation, _ORDERINGS) and (
+        periodic(relation, parameter) or _period(relation, parameter) is not None
+    )
+
+
+def _decided_relations(
+    condition: sp.Basic, parameter: sp.Symbol, declared: sp.Set
+) -> sp.Basic:
+    """`condition` with each relation in it that holds for every value of `parameter`
+    in `declared` made `true`, and each that holds for none `false`."""
+    decided = {}
+    for relation in condition.atoms(Relational):
+        holds = _holding(relation, parameter)
+        if holds is None:
+            continue
+        if declared.is_subset(holds) is True:
+            decided[relation] = sp.true
+        elif sp.Intersection(holds, declared) is sp.S.EmptySet:
+            decided[relation] = sp.false
+    return condition.xreplace(decided)
 
 
 # -- formatting answers -------------------------------------------------------
