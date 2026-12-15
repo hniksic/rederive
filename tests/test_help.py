@@ -206,6 +206,21 @@ def test_search_finds_commands_and_pages():
     assert DOCUMENT.search("  ") == []
 
 
+def test_search_finds_pages_by_their_text_after_the_index():
+    # COLLATZ is only defined in a program block.
+    [result] = DOCUMENT.search("collatz")
+    assert (result.kind, result.label) == ("text", "Conditions and loops")
+    assert result.place == helps.Place("help:programming/conditions-and-loops")
+    results = DOCUMENT.search("loop")
+    kinds = [entry.kind for entry in results]
+    assert kinds[0] == "name" and set(kinds[kinds.index("text") :]) == {"text"}
+    # The page an index entry lands on is not listed again for its text.
+    page = helps.Place("help:programming/conditions-and-loops")
+    assert [entry.kind for entry in results if entry.place == page] == ["page"]
+    # Link targets and markup are not text.
+    assert all(entry.kind != "text" for entry in DOCUMENT.search("help:functions"))
+
+
 def test_the_settings_page_has_a_table_per_screen_as_the_settings_stand():
     page = DOCUMENT.page("help:settings/current-settings")
     assert page is not None and helps.SETTINGS in page.source
@@ -583,6 +598,16 @@ async def test_enter_on_a_result_goes_to_its_row_and_highlights_it(app):
         assert help.results is None
         # The row is scrolled into view.
         assert "DIM(v)" in shown(app)
+
+
+async def test_enter_on_a_text_result_opens_its_page(app):
+    async with app.run_test(size=(100, 32)) as pilot:
+        help = await opened(pilot, app)
+        await pilot.press("slash", *"collatz", "enter")
+        await idle(pilot)
+        assert help.address == "help:programming/conditions-and-loops"
+        assert app.focused is help.page
+        assert help.results is None
 
 
 async def test_up_and_down_in_the_search_box_choose_a_result(app):

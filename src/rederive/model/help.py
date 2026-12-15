@@ -23,6 +23,9 @@ its row. One it doesn't list lands on the row that lists the names of its group 
 utility file that defined it, `library.GROUPS`), if they are all on one row, and
 otherwise on the utility library page.
 
+Past the index, search finds the pages whose text holds the query, the code in their
+code blocks included, and lands at the top of the page.
+
 A code block's info string says whether it holds things to copy. In an `examples`
 block each line is an example: what is copied is the expression, the line up to its
 first run of two or more spaces, and the rest is a remark on it. A line that starts
@@ -180,7 +183,7 @@ class Entry:
 
 
 #: Entry kinds, in the order results of equal match are listed.
-KINDS = ("topic", "page", "command", "name", "alias", "library")
+KINDS = ("topic", "page", "command", "name", "alias", "library", "text")
 
 
 @dataclass(frozen=True)
@@ -239,6 +242,10 @@ class Document:
                     homes.setdefault(name.casefold(), name)
                     self.names.setdefault(name.casefold(), row.place)
         self.entries = self._entries(homes)
+        #: Each page's plain text, case-folded, by address.
+        self.texts: dict[str, str] = {
+            page.address: _text(page.source).casefold() for page in self.pages
+        }
 
     def _entries(self, homes: dict[str, str]) -> tuple[Entry, ...]:
         entries: list[Entry] = []
@@ -313,10 +320,12 @@ class Document:
         return None
 
     def search(self, query: str) -> list[Entry]:
-        """The entries whose labels hold `query`, ignoring case.
+        """The entries whose labels hold `query`, then the pages whose text does,
+        ignoring case.
 
         A label equal to the query comes first, then those starting with it, then those
-        holding it elsewhere; within each, by kind and then alphabetically.
+        holding it elsewhere; within each, by kind and then alphabetically. The pages
+        found by their text come last, but not those an entry already lands on.
         """
         wanted = query.strip().casefold()
         if not wanted:
@@ -329,6 +338,13 @@ class Document:
                 continue
             rank = 0 if label == wanted else 1 if at == 0 else 2
             found.append((rank, KINDS.index(entry.kind), label, entry))
+        listed = {entry.place for *_, entry in found}
+        for page in self.pages:
+            place = Place(page.address)
+            if place not in listed and wanted in self.texts[page.address]:
+                label = page.title or page.topic
+                entry = Entry(label, "text", place)
+                found.append((3, KINDS.index("text"), label.casefold(), entry))
         found.sort(key=lambda item: item[:3])
         return [entry for *_, entry in found[:RESULTS]]
 
@@ -396,10 +412,19 @@ def _rows(page: Page) -> list[Row]:
 def _plain(token: Token) -> str:
     """The text of an inline token, code spans included, without markup."""
     return "".join(
-        child.content
+        " " if child.type in ("softbreak", "hardbreak") else child.content
         for child in token.children or ()
-        if child.type in ("text", "code_inline")
+        if child.type in ("text", "code_inline", "softbreak", "hardbreak")
     ).strip()
+
+
+def _text(source: str) -> str:
+    """The plain text of a Markdown text, with the code of its code blocks."""
+    return "\n".join(
+        _plain(token) if token.type == "inline" else token.content
+        for token in parser().parse(source)
+        if token.type in ("inline", "fence", "code_block")
+    )
 
 
 def links(source: str) -> list[str]:

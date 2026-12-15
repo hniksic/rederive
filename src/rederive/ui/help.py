@@ -10,7 +10,8 @@ were reached: the tree, a link, search, or paging.
 `/` focuses the search box. While it holds a query, the results take the tree's place,
 and Up, Down and Enter choose among them without leaving the box. A result that is a
 name or a command lands on its table row, which is highlighted until the page changes
-or an item on it is picked. Esc in the box clears it and brings the tree back.
+or an item on it is picked. A page found by its text opens at the top. Esc in the box
+clears it and brings the tree back.
 
 On the page, Tab and Shift-Tab pick its examples, programs and links in turn (see
 `HelpScreen`). Enter follows a link or copies the rest, and a click on an example or a
@@ -109,7 +110,7 @@ COPIED = "Copied"
 COPIED_SECONDS = 1.5
 
 #: What a search result's kind is shown as, after its label.
-KIND_NOTES = {"command": "command", "library": "utility"}
+KIND_NOTES = {"command": "command", "library": "utility", "text": "text"}
 
 
 class PlainFence(MarkdownFence):
