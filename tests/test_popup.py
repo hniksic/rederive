@@ -304,7 +304,7 @@ async def test_ctrl_x_cuts_prose_too(app):
         app.session._note(Prose((Paragraph((Run("Some text"),)),)))
         app.place_windows()
         await pilot.press("ctrl+x")
-        assert app.clipboard == "Some text"
+        assert app.clipboard == '"Some text"'
         assert message(app) == CUT_PROSE
         assert labels(app) == ["#1: x"]
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from functools import partial
 from itertools import pairwise
@@ -602,10 +602,15 @@ class WorkArea(VerticalScroll):
         width: int | None = None,
         edited: tuple[int, Rect] | None = None,
         height: int | None = None,
+        extra: Collection[int] = (),
     ) -> None:
         """Paint `entries`, the one at `selected` highlighted where `rect` says, or if it
         is prose, by a bar in its margin. Prose is wrapped to `width`, the pane's by
         default, and `height` is how many rows the pane shows, its own by default.
+
+        The entries at `extra` are highlighted too, each whole: an expression inverted
+        from corner to corner, prose by its bar. The pane follows only the one at
+        `selected`, the cursor.
 
         `edited` is the entry being edited and the rectangle of what is edited in it,
         which is drawn in the palette's edit ink, as Derive 6 hatches it, with a darker
@@ -613,6 +618,9 @@ class WorkArea(VerticalScroll):
         more than the edited part."""
         styles = self.app.palette.styles
         width = max(1, width or self.size.width or WIDTH)
+        extra = {
+            index for index in extra if 0 <= index < len(entries) and index != selected
+        }
         marked_note = selected is not None and isinstance(entries[selected], Note)
         if marked_note:
             note = entries[selected]
@@ -637,13 +645,14 @@ class WorkArea(VerticalScroll):
             heights.append(entry.rows(width))
             if isinstance(entry, Note):
                 laid = entry.layout(width)
-                margin = (_BAR if index == selected else "").ljust(MARGIN)
+                barred = index == selected or index in extra
+                margin = (_BAR if barred else "").ljust(MARGIN)
                 for line, runs in zip(laid.lines, laid.spans, strict=True):
                     spans[len(lines)] = [
                         (MARGIN + span.start, MARGIN + span.end, self._style(span.style))
                         for span in runs
                     ]
-                    if index == selected:
+                    if barred:
                         spans[len(lines)].append((0, len(_BAR), bar))
                     prose_rows.add(len(lines))
                     lines.append(margin + line.ljust(laid.width))
@@ -659,9 +668,15 @@ class WorkArea(VerticalScroll):
             index, area = edited
             shift = self.shift if index == selected else 0
             target = _marks(starts[index], indents[index], area, shift)
-        marks = None
+        marks: dict[int, tuple[int, int]] = {}
         if selected is not None and rect is not None and not marked_note:
             marks = _marks(starts[selected], indents[selected], rect, self.shift)
+        for index in extra:
+            entry = entries[index]
+            whole = None if isinstance(entry, Note) else entry.layout.at(())
+            if whole is not None:
+                # A row belongs to one entry, so it still has one inverted run.
+                marks |= _marks(starts[index], indents[index], whole.rect)
         self.content.paint(
             lines,
             styles["work"],

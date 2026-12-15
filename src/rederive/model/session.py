@@ -54,6 +54,7 @@ or left it; see `rederive.model.undo`. Which file it is saved to is not part of 
 from __future__ import annotations
 
 import re
+import textwrap
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -572,6 +573,12 @@ class Session:
     route selects the whole entry. Every navigation method returns whether the
     selection moved, so the UI can beep if not.
 
+    Several whole entries can be highlighted at once (`extend`, `extend_to`, `toggle`,
+    `select_all`), for Delete, Cut, Copy and Paste to act on together. `selected` stays
+    the cursor, the one entry every other command acts on, and `extra` holds the rest.
+    Setting `selected`, as every ordinary move of the highlight does, highlights that
+    entry alone again.
+
     Navigation follows the render rather than the parse, because in the original you
     select what you see: `a + b - c` offers three terms, and `SIN(x + 1)` offers its
     argument but never its name.
@@ -599,8 +606,14 @@ class Session:
         )
         self.state = ParseState()
         self.entries: list[Item] = []
-        self.selected: int | None = None
-        self.route: Route = ()
+        #: The end of a multiple selection that stays put while Shift moves the
+        #: cursor, or None until a Shift key or click sets it.
+        self.anchor: int | None = None
+        #: The entries highlighted besides `selected`, by index. Only whole entries are
+        #: highlighted together, so `route` is empty while this holds any.
+        self.extra: frozenset[int] = frozenset()
+        self.selected = None
+        self.route = ()
         #: The operand last selected under each node of the explored expression, keyed
         #: by route; stepping in returns there. It belongs to `_preferred_owner` only,
         #: and stepping into another expression discards it.
@@ -632,8 +645,8 @@ class Session:
         #: from the same state, so it draws reproducibly until seeded.
         self.random = engine.RANDOM_START
         self._next_number = 1
-        #: Whether a file is being read, which is lexed in Word mode whatever its lines
-        #: assign to `InputMode`; see `reading_file`.
+        #: Whether a file or a paste is being read, which is lexed in Word mode whatever
+        #: its lines assign to `InputMode`; see `_in_word_mode`.
         self._reading_file = False
         #: The files being read, innermost last, as one loads another: a `LOAD` looks
         #: beside the innermost first, and loads none of them again.
@@ -666,6 +679,8 @@ class Session:
         other.entries = list(self.entries)
         other.selected = self.selected
         other.route = self.route
+        other.anchor = self.anchor
+        other.extra = self.extra
         other.file = self.file
         other.source = self.source
         other.removed = list(self.removed)
@@ -717,6 +732,8 @@ class Session:
             },
             selected=self.selected,
             route=self.route,
+            anchor=self.anchor,
+            extra=self.extra,
         )
 
     def return_to(self, snapshot: Snapshot) -> None:
@@ -744,6 +761,8 @@ class Session:
         self._unsaved_objects = snapshot.unsaved_objects
         self.selected = snapshot.selected
         self.route = snapshot.route
+        self.anchor = snapshot.anchor
+        self.extra = snapshot.extra
         self.settings.apply(snapshot.settings)
 
     # -- authoring ---------------------------------------------------------
@@ -1207,8 +1226,8 @@ class Session:
     def _settings_changed(self, changed: frozenset[str]) -> None:
         """Mirror the three settings that affect lexing into the parse state.
 
-        While a file is read, it is lexed in Word mode whatever its lines assign to
-        `InputMode`; see `reading_file`.
+        While a file or a paste is read, it is lexed in Word mode whatever its lines
+        assign to `InputMode`; see `_in_word_mode`.
         """
         for setting in changed & PARSING_SETTINGS:
             if setting == "InputMode" and self._reading_file:
@@ -2281,14 +2300,14 @@ class Session:
         return self._remove_span(self.selected, self.selected)
 
     def delete_highlighted(self) -> int:
-        """Take out the highlighted entry whole, however little of it is highlighted,
+        """Take out every highlighted entry whole, however little of it is highlighted,
         and renumber, as Derive 6's Delete does; say how many went.
 
-        It goes to the unremove buffer as `remove_highlighted` puts it there, and
-        `unremove` puts it back and renumbers again, so that a worksheet whose labels
-        Delete kept in sequence stays so.
+        They go to the unremove buffer together, in the order they stood, as `remove`
+        puts a block there, and `unremove` puts them back and renumbers again, so that
+        a worksheet whose labels Delete kept in sequence stays so.
         """
-        count = self.remove_highlighted()
+        count = self._remove_at(self.selection)
         if count:
             self.renumber()
             self.renumbered = True
@@ -2296,12 +2315,24 @@ class Session:
 
     def _remove_span(self, start: int, stop: int) -> int:
         """Take out the entries from index `start` to `stop`; see `remove`."""
+        return self._remove_at(range(start, stop + 1))
+
+    def _remove_at(self, indices: Iterable[int]) -> int:
+        """Take out the entries at `indices`, which need not be adjacent, as `remove`
+        takes out a block; the selection moves to the entry now in the first one's
+        place."""
+        taken = set(indices)
+        if not taken:
+            return 0
         self.renumbered = False
-        self.removed = self.entries[start : stop + 1]
-        del self.entries[start : stop + 1]
+        self.removed = [item for at, item in enumerate(self.entries) if at in taken]
+        self.entries[:] = [
+            item for at, item in enumerate(self.entries) if at not in taken
+        ]
         if not any(isinstance(entry, Entry) for entry in self.entries):
             self._next_number = 1
-        self.selected = min(start, len(self.entries) - 1) if self.entries else None
+        first = min(taken)
+        self.selected = min(first, len(self.entries) - 1) if self.entries else None
         self.route = ()
         return len(self.removed)
 
@@ -2458,39 +2489,180 @@ class Session:
             for entry in self.entries
         ]
 
-    def paste(self, text: str) -> Entry:
-        """Enter `text` before the highlighted entry, as Derive 6 pastes an expression,
-        and renumber; see `_placed`.
+    def copied(self) -> str | None:
+        """The text Ctrl-C copies of the highlighted entries, or None when nothing is
+        highlighted.
 
-        Raises `DeriveSyntaxError` and enters nothing if `text` doesn't parse.
+        The entries are written in the order they stand, a blank row between each two,
+        so that `paste_items` reads them back as they were, here or in another session.
+        An expression is laid out on rows as the Author line lays it out (see
+        `highlighted_layout`), its first row at the left edge and the others indented;
+        of an expression highlighted alone, only the highlighted part is written. Prose
+        is written as a math file writes it, a quoted string per paragraph in the HTML
+        subset, the paragraphs on consecutive rows.
         """
-        before = self.selected_item
-        return self._placed(self.author(text), before)
+        indices = self.selection
+        pieces: list[str] = []
+        for index in indices:
+            item = self.entries[index]
+            if isinstance(item, Note):
+                records = worksheet.text_records(item.prose)
+                pieces.append("\n".join(record.text for record in records))
+            elif len(indices) == 1:
+                layout = self.highlighted_layout()
+                if layout is None:
+                    return None
+                pieces.append(layout)
+            else:
+                pieces.append(laid_out(item.text, item.node, "", item.node))
+        return "\n\n".join(pieces) if pieces else None
 
-    async def paste_value(self, text: str) -> Entry:
-        """Enter `text`, whose trailing `=` asks for its value beside it, as `paste`
-        enters a line (see `show_value`)."""
-        before = self.selected_item
-        return self._placed(await self.show_value(text), before)
+    def paste_items(self, text: str) -> list[str | Prose]:
+        """What `text`, as `copied` writes it or as typed, holds to paste: the text of
+        each expression, and each piece of prose.
 
-    def _placed(self, entry: Entry, before: Item | None) -> Entry:
-        """Move `entry`, just appended, in front of `before`, renumber, and select it.
+        A row at the left edge starts an expression, and an indented row continues the
+        one above it, as does a row after an expression still `unfinished` (an open
+        bracket, a trailing operator). A row that is a single string is a paragraph of
+        prose, as in a math file; consecutive ones are the paragraphs of one text,
+        which a blank row ends. Blank rows mean nothing else. Indentation common to all
+        the rows is not counted.
 
-        With nothing to go before, it stays at the end, and nothing is renumbered. Its
-        place is taken in the order of the entries, so they are numbered again in that
-        order, as `renumber` numbers them, and the annotations naming them follow.
+        Whether an expression is unfinished is read in Word input mode, as `paste`
+        reads it.
         """
-        if before is None or before is entry:
-            return entry
-        self.entries = [item for item in self.entries if item is not entry]
-        at = next(index for index, item in enumerate(self.entries) if item is before)
-        self.entries.insert(at, entry)
-        self.renumber()
-        self.selected = at
+        items: list[str | Prose] = []
+        rows: list[str] | None = None
+        paragraphs: list[Paragraph] | None = None
+
+        def close() -> None:
+            nonlocal rows, paragraphs
+            if rows is not None:
+                items.append("\n".join(rows))
+            if paragraphs is not None:
+                items.append(Prose(tuple(paragraphs)))
+            rows = paragraphs = None
+
+        def unfinished(rows: list[str]) -> bool:
+            with self._in_word_mode():
+                return self.unfinished("\n".join(rows))
+
+        for row in textwrap.dedent(text).splitlines():
+            row = row.rstrip()
+            if not row:
+                if paragraphs is not None:
+                    close()
+                continue
+            indented = row[0].isspace()
+            if rows is not None and (indented or unfinished(rows)):
+                rows.append(row)
+                continue
+            paragraph = None if indented else worksheet.paragraph_in(row)
+            if paragraph is None:
+                close()
+                rows = [row]
+                continue
+            if paragraphs is None:
+                close()
+                paragraphs = []
+            paragraphs.append(paragraph)
+        close()
+        return items
+
+    def pastes_values(self, text: str) -> bool:
+        """Whether an expression `text` pastes has a trailing `=`, asking for its value,
+        which only `paste_value` computes. One that doesn't read doesn't. It is read in
+        Word input mode, as `paste` reads it."""
+        with self._in_word_mode():
+            for item in self.paste_items(text):
+                if isinstance(item, str):
+                    try:
+                        if self.shows_value(item):
+                            return True
+                    except DeriveSyntaxError:
+                        pass
+        return False
+
+    def paste(self, text: str) -> list[Item]:
+        """Enter what `text` holds (see `paste_items`) before the first highlighted
+        entry, as Derive 6 pastes an expression, and renumber; see `_pasting`.
+
+        Each expression is entered as typed on the Author line, a trailing `=` making
+        it the `showvalue` that `author` enters, except that it is read in Word input
+        mode whatever the session's, as a file is (see `_in_word_mode`). What Rederive
+        copies writes every product out, so a run of letters in it is one name, and it
+        reads the same whatever mode the session it is pasted into is in: `COLLATZ(27)`
+        names `COLLATZ`, not seven letters. A pasted `InputMode` assignment sets the
+        session's mode, which applies once the paste is done, not to the entries pasted
+        after it.
+
+        Raises `DeriveSyntaxError`, entering nothing at all, if any expression doesn't
+        parse.
+        """
+        with self._in_word_mode(), self._pasting() as pasted:
+            items = self.paste_items(text)
+            for item in items:
+                pasted.append(
+                    self._note(item) if isinstance(item, Prose) else self.author(item)
+                )
+        return pasted
+
+    async def paste_value(self, text: str) -> list[Item]:
+        """Enter what `text` holds as `paste` does, in Word input mode, computing the
+        value of each expression with a trailing `=` beside it (see `show_value`)."""
+        with self._in_word_mode(), self._pasting() as pasted:
+            items = self.paste_items(text)
+            for item in items:
+                pasted.append(
+                    self._note(item)
+                    if isinstance(item, Prose)
+                    else await self.show_value(item)
+                )
+        return pasted
+
+    @contextmanager
+    def _pasting(self) -> Iterator[list[Item]]:
+        """Collect the entries appended inside into the list given, and then move them
+        in front of the first highlighted entry; see `_placed`.
+
+        If anything fails, the session goes back to how it was before, the definitions
+        and declarations of the lines entered so far included, and the error goes on.
+        """
+        indices = self.selection
+        before = self.entries[indices[0]] if indices else None
+        undo = self.snapshot()
+        pasted: list[Item] = []
+        try:
+            yield pasted
+        except BaseException:
+            self.return_to(undo)
+            raise
+        pasted[:] = self._placed(pasted, before)
+
+    def _placed(self, pasted: list[Item], before: Item | None) -> list[Item]:
+        """Move `pasted`, just appended, in front of `before`, renumber, and highlight
+        them together, the cursor on the last.
+
+        With nothing to go before, they stay at the end, and nothing is renumbered.
+        Their place is taken in the order of the entries, so they are numbered again in
+        that order, as `renumber` numbers them, and the annotations naming them follow.
+        """
+        if not pasted:
+            return []
+        moved = {id(item) for item in pasted}
+        if before is not None:
+            self.entries = [item for item in self.entries if id(item) not in moved]
+            at = next(at for at, item in enumerate(self.entries) if item is before)
+            self.entries[at:at] = pasted
+        indices = [at for at, item in enumerate(self.entries) if id(item) in moved]
+        if before is not None:
+            self.renumber()
+        self.selected = indices[-1]
         self.route = ()
-        placed = self.entries[at]
-        assert isinstance(placed, Entry)
-        return placed
+        if len(indices) > 1:
+            self.anchor = indices[0]
+            self.extra = frozenset(indices[:-1])
+        return [self.entries[index] for index in indices]
 
     def annotate(self, number: int, annotation: str) -> None:
         """Say where the entry labelled `number` came from.
@@ -2885,17 +3057,33 @@ class Session:
         the Author line, in the session's mode, which a step that assigns `InputMode`
         changes for the steps after it.
         """
-        reading = self._reading_file
-        if not typed:
-            self._reading_file = True
-            self.state.declare(SettingDeclaration("InputMode", str(InputMode.WORD)))
         if path is not None:
             self._loading.append(path)
         try:
-            yield
+            if typed:
+                yield
+            else:
+                with self._in_word_mode():
+                    yield
         finally:
             if path is not None:
                 self._loading.pop()
+
+    @contextmanager
+    def _in_word_mode(self) -> Iterator[None]:
+        """Lex what happens inside in Word input mode, whatever the session's mode,
+        as a file and a paste are read.
+
+        A line inside that assigns `InputMode` sets the session's mode, which applies
+        once this is over, not to the lines after it. The session's mode is back in
+        force afterwards, however this is left.
+        """
+        reading = self._reading_file
+        self._reading_file = True
+        self.state.declare(SettingDeclaration("InputMode", str(InputMode.WORD)))
+        try:
+            yield
+        finally:
             self._reading_file = reading
             if not reading:
                 setting = str(self.settings["InputMode"])
@@ -3407,6 +3595,122 @@ class Session:
         self.clear_functions()
 
     # -- selection ---------------------------------------------------------
+
+    @property
+    def selected(self) -> int | None:
+        """The index of the highlighted entry, or None when nothing is highlighted.
+
+        This is the cursor: with several entries highlighted, it is the one that every
+        command but Delete, Cut, Copy and Paste acts on. Setting it highlights that
+        entry alone, so that every ordinary move of the highlight leaves a multiple
+        selection.
+        """
+        return self._selected
+
+    @selected.setter
+    def selected(self, index: int | None) -> None:
+        self._selected = index
+        self.anchor = None
+        self.extra = frozenset()
+
+    @property
+    def route(self) -> Route:
+        """The path to the highlighted part of the cursor's entry, empty for all of it.
+
+        Highlighting a part highlights that entry alone.
+        """
+        return self._route
+
+    @route.setter
+    def route(self, route: Route) -> None:
+        self._route = route
+        if route:
+            self.anchor = None
+            self.extra = frozenset()
+
+    @property
+    def selection(self) -> list[int]:
+        """The indices of every highlighted entry, in the order they stand; empty when
+        nothing is highlighted."""
+        if self._selected is None:
+            return []
+        count = len(self.entries)
+        return sorted(at for at in {self._selected, *self.extra} if 0 <= at < count)
+
+    def collapse(self) -> None:
+        """Highlight the cursor's entry alone, as a question about it is asked."""
+        self.selected = self._selected
+
+    def extend(self, move: Callable[[], object]) -> bool:
+        """Move the cursor by `move`, one of the `move_` methods, and highlight every
+        entry from the anchor to where it went, as Shift with a key that moves the
+        highlight does; say whether the selection changed.
+
+        The anchor is set where the cursor starts if there is none yet. A highlighted
+        subexpression is first widened to its whole entry, as only whole entries are
+        highlighted together, and entries highlighted one by one (`toggle`) give way to
+        the range.
+        """
+        if self._selected is None:
+            return False
+        before = (self._selected, self.route, self.extra)
+        anchor = self._selected if self.anchor is None else self.anchor
+        self.route = ()
+        move()
+        assert self._selected is not None
+        low, high = sorted((anchor, self._selected))
+        self.anchor = anchor
+        self.extra = frozenset(range(low, high + 1)) - {self._selected}
+        return (self._selected, self.route, self.extra) != before
+
+    def extend_to(self, index: int) -> bool:
+        """Highlight every entry from the anchor to entry `index`, which becomes the
+        cursor, as Shift-click does; see `extend`."""
+        if not 0 <= index < len(self.entries):
+            return False
+        if self._selected is None:
+            return self.select_entry(index)
+        return self.extend(lambda: self.select_entry(index))
+
+    def toggle(self, index: int) -> bool:
+        """Add entry `index` to the highlight, or take it out, as Ctrl-click does; say
+        whether the selection changed.
+
+        An entry added becomes the cursor and the anchor. Taking out the cursor's entry
+        moves the cursor to the nearest entry still highlighted, the one below on a
+        tie; the only highlighted entry is not taken out. A highlighted subexpression is
+        widened to its whole entry.
+        """
+        if not 0 <= index < len(self.entries):
+            return False
+        if self._selected is None:
+            return self.select_entry(index)
+        chosen = set(self.selection)
+        if index not in chosen:
+            self.route = ()
+            self.extra = frozenset(chosen)
+            self._selected = self.anchor = index
+            return True
+        if len(chosen) == 1:
+            return False
+        chosen.discard(index)
+        if index == self._selected:
+            self._selected = min(chosen, key=lambda at: (abs(at - index), at < index))
+            self.anchor = self._selected
+        self.extra = frozenset(chosen - {self._selected})
+        return True
+
+    def select_all(self) -> bool:
+        """Highlight every entry, leaving the cursor where it is, or on the last entry
+        if nothing was highlighted; say whether the selection changed."""
+        if not self.entries:
+            return False
+        before = (self._selected, self.route, self.extra)
+        cursor = len(self.entries) - 1 if self._selected is None else self._selected
+        self.selected = cursor
+        self.route = ()
+        self.extra = frozenset(range(len(self.entries))) - {cursor}
+        return (self._selected, self.route, self.extra) != before
 
     @property
     def selected_item(self) -> Item | None:

@@ -19,6 +19,15 @@ can't do anything the keyboard can't. Textual's text selection is off, leaving
 Shift-drag (Option-drag on a Mac) to the terminal; a drag over the input line selects
 text in the line, for Ctrl-C and Ctrl-X.
 
+At the command menu, several whole entries can be highlighted at once: Shift with the
+keys that move between expressions highlights every entry from where it started, Ctrl-A
+highlights them all, Ctrl-click adds an entry or takes it out, and Shift-click extends
+to the entry clicked (where the terminal passes Shift-click on). Delete, Ctrl-X and
+Ctrl-C act on all of them, as do those words of the popup menu opened on one of them,
+and Ctrl-V enters in front of the first. Every other command acts on one entry, the
+cursor (see `Session.selected`), and a prompt line or dialog highlights it alone. On a
+line those keys and clicks keep their own meaning.
+
 Submenus and Options dialogs stack on the command menu. Esc pops one level, and
 committing a dialog returns to the command menu, as in Derive. Commands with their own
 question (the block `Remove` deletes, where `Unremove` restores) also use a dialog,
@@ -46,16 +55,22 @@ Ctrl-Enter is Enter followed by simplifying the entered expression, on every lin
 enters an expression. Terminals without the extended keyboard protocol send Ctrl-J for
 it.
 
-Ctrl-C copies the highlighted expression to the system clipboard (through the terminal
+Ctrl-C copies the highlighted expressions to the system clipboard (through the terminal
 and through desktop tools), or the selected text if part of the line is selected;
 Ctrl-X also cuts it. Ctrl-V pastes from the system clipboard onto the line, falling back
 on an internal copy where there are no desktop tools (as over ssh). The terminal's own
 paste key works everywhere, and in a browser Ctrl-V goes to the browser. At the command
-menu, as in Derive 6, Ctrl-X cuts the highlighted expression whole, Delete removes it,
-and Ctrl-V, or a paste, enters the clipboard as an expression in front of it; each
-numbers the expressions again. Derive's F3
-and F4, which copy the highlight onto the line, still work, but help documents copy
-and paste instead.
+menu, as in Derive 6, Ctrl-X cuts the highlighted expressions whole, Delete removes
+them, and Ctrl-V, or a paste, enters the clipboard in front of them; each numbers the
+expressions again. The clipboard holds only text, an entry after another with a blank
+row between them, prose as a math file writes it, and a paste reads the entries back
+from that text alone (see `Session.copied` and `Session.paste_items`), so that it
+works the same from another instance or the browser. A paste at the command menu reads
+in Word input mode, as a file is read, since the text writes every product out: a
+run of letters is one name, whatever the receiving session's mode. Pasted onto a
+line, text is read in the session's mode when the line is entered, as typing is.
+Derive's F3 and F4, which copy the highlight onto the line, still work, but help
+documents copy and paste instead.
 
 At the command menu, Ctrl-Z undoes the last command that changed a worksheet, its
 definitions or the settings, in whichever window it ran, and Ctrl-Y redoes what it
@@ -483,6 +498,7 @@ COPIED = "Copied the highlighted expression"
 #: Confirmation of Ctrl-C copying selected text from the input line.
 COPIED_TEXT = "Copied the selected text"
 COPIED_PROSE = "Copied the highlighted text"
+COPIED_ENTRIES = "Copied the {count} highlighted entries"
 
 #: What the status line says of highlighted prose, where it shows where an expression
 #: came from.
@@ -495,6 +511,7 @@ NOTHING_TO_CUT = "Nothing is selected on the line to cut"
 #: Confirmation of cutting the highlighted expression, or prose, at the command menu.
 CUT_EXPRESSION = "Cut the highlighted expression"
 CUT_PROSE = "Cut the highlighted text"
+CUT_ENTRIES = "Cut the {count} highlighted entries"
 #: How undo names the commands of the popup menu and their keys, which have no menu
 #: words.
 DELETE_COMMAND = "Delete"
@@ -1203,6 +1220,23 @@ class RederiveApp(App[None]):
         Binding("pagedown", "nav('page_down')", "Page down", priority=True, show=False),
         Binding("ctrl+home", "nav('first_entry')", "Top", priority=True, show=False),
         Binding("ctrl+end", "nav('last_entry')", "Bottom", priority=True, show=False),
+        # At the command menu, Shift with the keys that move between expressions
+        # highlights every expression it passes, and Ctrl-A all of them. Elsewhere they
+        # belong to the line, which selects text with them.
+        *[
+            Binding(key, f"extend({movement!r})", key, priority=True, show=False)
+            for key, movement in (
+                ("shift+up", "up"),
+                ("shift+down", "down"),
+                ("shift+pageup", "page_up"),
+                ("shift+pagedown", "page_down"),
+                ("shift+home", "first_entry"),
+                ("shift+end", "last_entry"),
+                ("ctrl+shift+home", "first_entry"),
+                ("ctrl+shift+end", "last_entry"),
+            )
+        ],
+        Binding("ctrl+a", "select_all", "Select all", priority=True, show=False),
         # Derive's alternative keys for the same two commands.
         Binding("ctrl+pageup", "nav('first_entry')", "Top", priority=True, show=False),
         Binding(
@@ -1616,6 +1650,7 @@ class RederiveApp(App[None]):
                     rect.width,
                     self._edited_in(session),
                     rect.height,
+                    session.extra,
                 )
         for window in [window for window in self.panes if window not in areas]:
             spare = self.panes.pop(window)
@@ -1966,8 +2001,10 @@ class RederiveApp(App[None]):
           that nothing is undone under a half-answered question. So does F2, which edits
           the highlighted expression.
 
-        - At the command menu, Ctrl-X and Delete act on the highlighted expression, and
-          Ctrl-V enters the clipboard as a new one.
+        - At the command menu, Ctrl-X and Delete act on the highlighted expressions, and
+          Ctrl-V enters the clipboard as new ones.
+        - The Shift keys that highlight several expressions, and Ctrl-A, apply only at
+          the command menu, leaving a line or a dialog its own.
 
         During a computation, and while a popup menu is up, no bindings apply; their
         keys are handled with the unbound keys.
@@ -2014,6 +2051,8 @@ class RederiveApp(App[None]):
             return self.mode == MODE_MENU or self.mode in PROMPT_MODES
         if action == "paste_clipboard":
             return self.mode in PROMPT_MODES or self._at_command_menu
+        if action in ("extend", "select_all"):
+            return self._at_command_menu
         if action in ("insert_glyph", "toggle_inserting"):
             return self.mode in PROMPT_MODES
         return True
@@ -2353,12 +2392,18 @@ class RederiveApp(App[None]):
 
         Unlike the arrows, a click reaches subexpressions regardless of the arrow key
         mode, which only resolves a key conflict the mouse doesn't have.
+
+        At the command menu, a left click with Ctrl adds the expression to the highlight
+        or takes it out, and with Shift highlights every expression from the anchor to
+        it (see `Session.toggle` and `Session.extend_to`). With a part of an expression
+        highlighted, Ctrl-click is a plain click, as it is anywhere else.
         """
         window = next((each for each in self.panes if self.panes[each] is pane), None)
         if window is None:
             return
         editor = self.editor
-        if window is not self.windows.active:
+        active = window is self.windows.active
+        if not active:
             if self.mode != MODE_MENU or len(self.stack) > 1:
                 return
             self.windows.goto(self.windows.windows.index(window) + 1)
@@ -2368,8 +2413,14 @@ class RederiveApp(App[None]):
         elif self.mode not in WALKED_MODES:
             return
         pointed = pane.pointed(event.screen_offset)
+        many = active and self._at_command_menu and event.button != RIGHT_BUTTON
         if pointed is not None:
-            self.session.select_at(*pointed)
+            if many and event.ctrl and not self.session.route:
+                self.session.toggle(pointed[0])
+            elif many and event.shift:
+                self.session.extend_to(pointed[0])
+            else:
+                self.session.select_at(*pointed)
         if editor is not None:
             entry = self.session.selected_entry
             if entry is not None:
@@ -2573,6 +2624,17 @@ class RederiveApp(App[None]):
             self._beep()
         self.refresh_screen()
 
+    def action_extend(self, movement: str) -> None:
+        """Shift with a key that moves the highlight, at the command menu: move it, and
+        highlight every expression from where the first such key found it."""
+        self.session.extend(partial(self._move_selection, movement))
+        self.refresh_screen()
+
+    def action_select_all(self) -> None:
+        """Ctrl-A at the command menu: highlight every expression."""
+        self.session.select_all()
+        self.refresh_screen()
+
     def _walk_prompt(self, movement: str) -> None:
         """Move the highlight while a prompt line is up.
 
@@ -2644,11 +2706,12 @@ class RederiveApp(App[None]):
     def action_copy_highlighted(self) -> None:
         """Ctrl-C: copy the selected text on the line, or the highlighted expression.
 
-        Without a user selection, it copies the highlighted expression or subexpression
-        as linear text, which can be typed back in, laid out on rows as on the Author
-        line (see `layout`). A label prefilled on the line doesn't count as a selection,
-        so under a line one can move the highlight and copy. Highlighted prose is copied
-        as its text, a line per paragraph.
+        Without a user selection, it copies the highlighted expressions, or the
+        highlighted part of one, as linear text, which can be typed back in, laid out
+        on rows as on the Author line (see `layout`), and highlighted prose as a math
+        file writes it; Ctrl-V reads the text back as the entries it was (see
+        `Session.copied`). A label prefilled on the line doesn't count as a selection,
+        so under a line one can move the highlight and copy.
 
         The text goes to the system clipboard (see `copy_to_clipboard`). Since that
         gives no feedback, the message line confirms the copy.
@@ -2658,17 +2721,19 @@ class RederiveApp(App[None]):
             self.copy_to_clipboard(marked)
             self._set_message(COPIED_TEXT)
             return
-        note = self.session.selected_note
-        if note is not None:
-            self.copy_to_clipboard(note.prose.text)
-            self._set_message(COPIED_PROSE)
-            return
-        text = self.session.highlighted_layout()
+        session = self.session
+        text = session.copied()
         if text is None:
             self._beep()
             return
         self.copy_to_clipboard(text)
-        self._set_message(COPIED)
+        count = len(session.selection)
+        if count > 1:
+            self._set_message(COPIED_ENTRIES.format(count=count))
+        elif session.selected_note is not None:
+            self._set_message(COPIED_PROSE)
+        else:
+            self._set_message(COPIED)
 
     def action_cut_selected(self) -> None:
         """Ctrl-X: cut the user's selection on the line, or at the command menu, the
@@ -2890,10 +2955,14 @@ class RederiveApp(App[None]):
     # -- Options -----------------------------------------------------------
 
     def _open(self, target: Menu | Dialog) -> None:
-        """Push a submenu or an Options dialog."""
+        """Push a submenu or an Options dialog.
+
+        A dialog asks about the cursor's entry if any, so it highlights that one alone.
+        """
         if isinstance(target, Menu):
             self.stack.append(MenuCursor(target))
         else:
+            self.session.collapse()
             self.stack.append(DialogEditor(target, self.settings))
         self._ask_again()
         self.refresh_screen()
@@ -3022,7 +3091,11 @@ class RederiveApp(App[None]):
 
         The arrow key mode is reset from the settings for each command; F6 changes it
         only for the current line.
+
+        The line is about the cursor's entry if anything, so it highlights that one
+        alone.
         """
+        self.session.collapse()
         self.mode = mode
         self.line_edit = self.settings["ArrowKeyMode"] == "LineEdit"
         self.query_one("#menu").display = False
@@ -3154,8 +3227,13 @@ class RederiveApp(App[None]):
 
         With an empty history it just beeps, as in Derive. Highlighted prose, which has
         no label to offer, is removed without a question; a block of expressions takes
-        the prose within it along.
+        the prose within it along. Several entries highlighted as a block, from an
+        expression to an expression, are offered as the block.
         """
+        block = self._highlighted_block()
+        if block is not None:
+            self._ask(menus.remove_block(*block), self._remove, self._both_labels)
+            return
         if self.session.selected_note is not None:
             self.session.remove_highlighted()
             self._return_to_menu(ENTER_OPTION)
@@ -3205,8 +3283,13 @@ class RederiveApp(App[None]):
 
         With an empty history it just beeps, as in Derive. Highlighted prose, which has
         no label, is moved alone, and only where to is asked, offering the label of the
-        next expression, where it already is.
+        next expression, where it already is. Several entries highlighted as a block,
+        from an expression to an expression, are offered as the block.
         """
+        block = self._highlighted_block()
+        if block is not None:
+            self._ask(menus.move_block(*block), self._move, self._move_labels)
+            return
         if self.session.selected_note is not None:
             following = self._label_below()
             self._ask(
@@ -3220,6 +3303,18 @@ class RederiveApp(App[None]):
             self._beep()
             return
         self._ask(menus.move_block(entry.number), self._move, self._move_labels)
+
+    def _highlighted_block(self) -> tuple[int, int] | None:
+        """The labels of the first and the last of several highlighted entries, if
+        they are adjacent and both ends are expressions; otherwise None."""
+        session = self.session
+        indices = session.selection
+        if len(indices) < 2 or indices[-1] - indices[0] != len(indices) - 1:
+            return None
+        first, last = session.entries[indices[0]], session.entries[indices[-1]]
+        if isinstance(first, sessions.Entry) and isinstance(last, sessions.Entry):
+            return first.number, last.number
+        return None
 
     def _label_below(self) -> int | None:
         """The label of the first expression below the highlight, or None if none is."""
@@ -5210,21 +5305,30 @@ class RederiveApp(App[None]):
 
         Only on an expression, and at the command menu; in a window other than the
         active one, the click makes it active first, as a left click does.
+
+        A right-click on one of several highlighted expressions keeps them highlighted,
+        and Delete, Cut and Copy act on all of them, as their keys do; Edit, which
+        edits one, is greyed.
         """
         if not self._at_command_menu:
             return
         pane = _pane_of(self._under(event))
-        if pane is None or pane.pointed(event.screen_offset) is None:
+        pointed = None if pane is None else pane.pointed(event.screen_offset)
+        if pane is None or pointed is None:
             return
-        self._clicked_entry(pane, event)
+        session = self.session
+        many = (
+            self.panes.get(self.windows.active) is pane
+            and bool(session.extra)
+            and pointed[0] in session.selection
+        )
+        if not many:
+            self._clicked_entry(pane, event)
         if self.session.selected_item is None:
             return
-        try:
-            self.session.start_edit()
-        except sessions.Uneditable:
-            enabled = {"Delete", "Cut", "Copy"}
-        else:
-            enabled = {"Edit", "Delete", "Cut", "Copy"}
+        enabled = {"Delete", "Cut", "Copy"}
+        if not many and self._editable():
+            enabled.add("Edit")
         pasting = self._clipboard_text()
         if pasting.strip():
             enabled.add("Paste")
@@ -5232,6 +5336,14 @@ class RederiveApp(App[None]):
         self.popup = Popup(EXPRESSION_ITEMS, frozenset(enabled), (at.x, at.y), pasting)
         self.mode = MODE_POPUP
         self.refresh_screen()
+
+    def _editable(self) -> bool:
+        """Whether F2 can edit what is highlighted."""
+        try:
+            self.session.start_edit()
+        except sessions.Uneditable:
+            return False
+        return True
 
     def _close_popup(self) -> None:
         self.popup = None
@@ -5299,10 +5411,10 @@ class RederiveApp(App[None]):
             self._paste_expression(popup.pasting)
 
     def _delete_highlighted(self, name: str = DELETE_COMMAND) -> bool:
-        """Remove the highlighted expression whole, whatever part of it is highlighted,
-        and renumber, as Derive 6's Delete does (see `Session.delete_highlighted`).
-        Unremove puts it back. It is a step of its own for undo, named `name`. Returns
-        whether there was one."""
+        """Remove every highlighted expression whole, whatever part of it is
+        highlighted, and renumber, as Derive 6's Delete does (see
+        `Session.delete_highlighted`). Unremove puts them back. It is a step of its own
+        for undo, named `name`. Returns whether there was one."""
         if self.session.selected_item is None:
             self._beep()
             return False
@@ -5312,32 +5424,40 @@ class RederiveApp(App[None]):
         return True
 
     def _cut_highlighted(self) -> None:
-        """Copy the highlighted expression whole, as Ctrl-C would with all of it
-        highlighted, and remove it; one step for undo."""
+        """Copy the highlighted expressions whole, as Ctrl-C would with all of each
+        highlighted, and remove them; one step for undo."""
         session = self.session
         if session.selected is None:
             self._beep()
             return
-        session.select_entry(session.selected)
+        if not session.extra:
+            session.select_entry(session.selected)
+        count = len(session.selection)
         prose = session.selected_note is not None
         self.action_copy_highlighted()
         if self._delete_highlighted(CUT_COMMAND):
-            self._set_message(CUT_PROSE if prose else CUT_EXPRESSION)
+            if count > 1:
+                self._set_message(CUT_ENTRIES.format(count=count))
+            else:
+                self._set_message(CUT_PROSE if prose else CUT_EXPRESSION)
 
     def _paste_expression(self, text: str) -> None:
-        """Enter `text` as a new expression before the highlighted one, as if typed on
-        the Author line, and number the expressions again (see `Session.paste`); with
-        nothing highlighted, after the last.
+        """Enter what `text` holds, expressions and prose (see `Session.paste_items`),
+        before the first highlighted entry, each expression as if typed on the Author
+        line but read in Word input mode, and number the expressions again (see
+        `Session.paste`); with nothing highlighted, after the last. What was pasted is
+        left highlighted.
 
         It is a step of its own for undo. Text that doesn't read is reported, and
-        entered nowhere.
+        nothing of it is entered. An expression with a trailing `=` is entered with its
+        value, computed as Simplify computes, which makes the whole paste a computation.
         """
         if not text.strip():
             self._beep()
             return
         self.history.begin(self.session, PASTE_COMMAND)
         try:
-            if self.session.shows_value(text):
+            if self.session.pastes_values(text):
                 run = partial(self.session.paste_value, text)
                 self._compute(SIMPLIFYING, run, self._pasted)
                 return

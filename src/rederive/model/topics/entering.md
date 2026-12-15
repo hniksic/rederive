@@ -80,7 +80,7 @@ naming a file.
 | Esc | abandon the command; on an open list of names, close the list |
 | Tab | on a line naming a file, complete the name and list the matches |
 | Ins | switch between inserting characters and typing over them |
-| Ctrl-C | copy the selection, or the highlighted expression |
+| Ctrl-C | copy the selection, or the highlighted expressions |
 | Ctrl-X | cut the selection |
 | Ctrl-V | paste the clipboard onto the line |
 
@@ -117,6 +117,10 @@ keeps the highlight where it is.
 | Ctrl-Left, Ctrl-Right | scroll sideways over an expression wider than the pane |
 | <, > | the same, where the Ctrl keys never reach the program |
 | Ctrl-Up, Ctrl-Down | at the menu, scroll up and down over an expression taller than the pane (Alt on a Mac) |
+| Shift-Up, Shift-Down | at the menu, highlight the expressions from the highlighted one to the one above, below |
+| Shift-PgUp, Shift-PgDn | at the menu, the same a screenful back, forward |
+| Shift-Home, Shift-End | at the menu, the same to the first, the last expression; also Ctrl-Shift-Home, Ctrl-Shift-End |
+| Ctrl-A | at the menu, highlight every expression |
 
 Press F6, or set Options Input Use to Subexpression, and the sideways keys walk into the
 highlighted expression instead of along the line:
@@ -135,4 +139,10 @@ disturbed.
 
 A click highlights the whole expression, and each further click goes one part deeper
 towards what the pointer is over. A click just outside the highlighted part goes back out
-one level.
+one level. At the menu, Ctrl-click adds a whole expression to the highlight or takes it
+out, and Shift-click highlights the expressions up to the one clicked, where the terminal
+passes Shift-click on.
+
+With several expressions highlighted, Del, Ctrl-X and Ctrl-C act on all of them, and
+Ctrl-V enters what was copied in front of them; every other command acts on the one the
+keys or the mouse moved to last.

@@ -71,14 +71,17 @@ class Snapshot:
     settings: Mapping[str, str | int]
     selected: int | None
     route: Route
+    anchor: int | None = None
+    extra: frozenset[int] = frozenset()
 
     def same(self, other: Snapshot) -> bool:
         """Whether `other` holds the same worksheet, settings and definitions.
 
-        The selection is not compared, since moving the highlight changes nothing to
-        undo, and neither is whether the plots a worksheet was read with are still to
-        be reported, which only a save or a load changes. Entries are compared by
-        identity first, so this is quick when little changed.
+        The selection, with the entries highlighted together, is not compared, since
+        moving the highlight changes nothing to undo, and neither is whether the plots a
+        worksheet was read with are still to be reported, which only a save or a load
+        changes. Entries are compared by identity first, so this is quick when little
+        changed.
         """
         return (
             self.entries == other.entries

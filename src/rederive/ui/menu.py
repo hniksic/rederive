@@ -570,12 +570,14 @@ def save_block(first: int, last: int) -> settings.Dialog:
     )
 
 
-def remove_block(number: int) -> settings.Dialog:
+def remove_block(number: int, last: int | None = None) -> settings.Dialog:
     """The dialog asking which block of expressions to Remove.
 
-    Both fields default to the highlighted entry, so removing it takes two keystrokes.
-    Giving the same label twice removes one expression, as the manual describes.
+    Both fields default to the highlighted entry, so removing it takes two keystrokes,
+    or to the ends `number` and `last` of a highlighted block. Giving the same label
+    twice removes one expression, as the manual describes.
     """
+    last = number if last is None else last
     return settings.Dialog(
         "REMOVE:",
         (
@@ -584,7 +586,7 @@ def remove_block(number: int) -> settings.Dialog:
                     "Start", ENTER_LABEL, "RemoveFirst", number, minimum=1, recorded=False
                 ),
                 settings.NumberField(
-                    "End", ENTER_LABEL, "RemoveLast", number, minimum=1, recorded=False
+                    "End", ENTER_LABEL, "RemoveLast", last, minimum=1, recorded=False
                 ),
             ),
         ),
@@ -618,13 +620,15 @@ def unremove_before(number: int) -> settings.Dialog:
     )
 
 
-def move_block(number: int) -> settings.Dialog:
+def move_block(number: int, last: int | None = None) -> settings.Dialog:
     """The dialog asking which block of expressions to moVe, and where.
 
     All three fields default to the highlighted entry, i.e. a no-op move of that
-    expression. Only the destination accepts `end`, meaning after the last entry; the
-    block itself must be given by actual labels.
+    expression, or the block to the ends `number` and `last` of a highlighted block,
+    with the destination its first label. Only the destination accepts `end`, meaning
+    after the last entry; the block itself must be given by actual labels.
     """
+    last = number if last is None else last
     return settings.Dialog(
         "MOVE:",
         (
@@ -642,7 +646,7 @@ def move_block(number: int) -> settings.Dialog:
                     "Start", ENTER_LABEL, "MoveFirst", number, minimum=1, recorded=False
                 ),
                 settings.NumberField(
-                    "End", ENTER_LABEL, "MoveLast", number, minimum=1, recorded=False
+                    "End", ENTER_LABEL, "MoveLast", last, minimum=1, recorded=False
                 ),
             ),
         ),

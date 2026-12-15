@@ -390,9 +390,13 @@ async def test_move_asks_only_where_to_put_highlighted_text(app):
         assert shown(app.session)[:2] == ["Top", "Bottom"]
 
 
-async def test_copying_highlighted_text_copies_its_text(app):
+async def test_copying_highlighted_text_copies_it_as_a_math_file_writes_it(app):
+    """A string per paragraph, with its markup, so that pasting it back gives the text
+    it was rather than an expression."""
     async with app.run_test(size=(40, 20)) as pilot:
         await showing(pilot, app, ';Text\n"One<br>two"\n;Text+\n"Three"\n')
         await pilot.press("ctrl+c")
-        assert app.clipboard == "One\ntwo\nThree"
+        assert app.clipboard == '"One<br>two"\n"Three"'
         assert message(app) == COPIED_PROSE
+        await pilot.press("ctrl+v")
+        assert shown(app.session) == ["One<br>two|Three", "One<br>two|Three"]
