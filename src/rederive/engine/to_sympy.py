@@ -311,6 +311,24 @@ class Modulo(sp.Function):
     def eval(cls, value: sp.Basic, modulus: sp.Basic) -> sp.Basic | None:
         return _residue(cls, value, modulus)
 
+    def _eval_is_real(self) -> bool | None:
+        """Real at real arguments, as `m - n*FLOOR(m/n)`, or `m` where `n` is 0."""
+        return True if all(argument.is_real for argument in self.args) else None
+
+    def _eval_is_extended_negative(self) -> bool | None:
+        """Not negative at a real value and a positive modulus, being in `[0, n)`; MODS
+        is centered on 0."""
+        value, modulus = self.args
+        if not self.symmetric and value.is_real and modulus.is_positive:
+            return False
+        return None
+
+    def _eval_is_extended_positive(self) -> bool | None:
+        """Not positive at a real value and a negative modulus, being in `(n, 0]`."""
+        value, modulus = self.args
+        if not self.symmetric and value.is_real and modulus.is_negative:
+            return False
+        return None
 
     def fdiff(self, argindex: int = 1) -> sp.Basic:
         """The derivative between the jumps, where the floor is constant."""

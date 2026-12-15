@@ -2449,6 +2449,11 @@ INTEGERS = [
     ("MODS(6*x, 4)", "2*MODS(3*x, 2)"),
     ("x - FLOOR(x)", "MOD(x)"),
     ("y - 5*FLOOR(y/5)", "MOD(y, 5)"),
+    # MOD of real arguments is real, in `[0, n)` for a positive `n` and in `(n, 0]`
+    # for a negative one; MODS takes both signs.
+    ("ABS(MOD(x, 2))", "MOD(x, 2)"),
+    ("ABS(MOD(x, -2))", "-MOD(x, -2)"),
+    ("ABS(MODS(x, 2))", "ABS(MODS(x, 2))"),
     # Gaussian integers: the quotient is rounded in each coordinate.
     ("MOD(5 + 3*#i, 4 + #i)", "1 + 2*#i"),
     ("[MOD(-5 + 3*#i, 4 + #i), MOD(-6 + 7*#i, 4 + #i)]", "[0, 0]"),

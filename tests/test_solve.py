@@ -3419,6 +3419,26 @@ REAL_WHERE = [
     ("SOLVE(ASIN(x) = a, x, Real)", "x = IF(-pi/2 <= a <= pi/2, SIN(a))"),
     ("SOLVE(LN(x) = a, x, Real)", "x = #e^a"),
     ("SOLVE(SIN(x) = 2, x, Real)", "false"),
+    # A condition that isn't solved for the parameter is stated as it is: `FLOOR(a) - a`
+    # is in `(-1, 0]`, so its roots are real where it is 0, at an integer `a`.
+    (
+        "SOLVE(x^2 = FLOOR(a) - a, x, Real)",
+        "x = IF(MOD(-a, -1) >= 0, -SQRT(MOD(-a, -1)))"
+        " OR x = IF(MOD(-a, -1) >= 0, SQRT(MOD(-a, -1)))",
+    ),
+    ("SOLVE(#e^x = FLOOR(a), x, Real)", "x = IF(FLOOR(a) > 0, LN(FLOOR(a)))"),
+    (
+        "SOLVE(x^2 = a*#e^a - 1, x, Real)",
+        "x = IF(a*#e^a >= 1, -SQRT(a*#e^a - 1))"
+        " OR x = IF(a*#e^a >= 1, SQRT(a*#e^a - 1))",
+    ),
+    (
+        "SOLVE(x^2 = a + LN(a), x, Real)",
+        "x = IF(a > 0 AND LN(a) + a >= 0, -SQRT(LN(a) + a))"
+        " OR x = IF(a > 0 AND LN(a) + a >= 0, SQRT(LN(a) + a))",
+    ),
+    # `MOD(a, 1)` is never negative.
+    ("SOLVE(x^2 = a - FLOOR(a), x, Real)", "x = -SQRT(MOD(a)) OR x = SQRT(MOD(a))"),
     # Where the exact condition isn't found, the solution stays as it is:
     # `SQRT(a) - SQRT(b)` is real where `a = b < 0` too, `COS(SQRT(a))` for every `a`.
     ("SOLVE(x = SQRT(a) - SQRT(b), x, Real)", "x = SQRT(a) - SQRT(b)"),

@@ -9987,13 +9987,14 @@ def _condition_stated(
     """`condition`, on the parameters of a solution, as an answer states it: in a
     single real parameter, solved for it, `true` where it holds for every value of
     the parameter's declared domain and `false` where it holds for none; in several,
-    as it is. None where a condition in one parameter can't be solved exactly.
+    as it is. None for a parameter not declared real.
 
-    An inequality in a function of the parameter that repeats isn't solved (see
-    `_holding`): its solutions are ranges in every period, which no finite answer
-    lists, so the condition is stated as it is, with each relation in it that holds
-    for every value of the parameter or for none decided. `x^2 = SIN(a)` has
-    `SQRT(SIN(a))` where `SIN(a) >= 0`, not where `0 <= a <= pi` only.
+    A condition in one parameter that isn't solved exactly (see `_holding`) is stated
+    as it is, with each relation in it that holds for every value of the parameter or
+    for none decided: `x^2 = a*#e^a - 1` has `SQRT(a*#e^a - 1)` where `a*#e^a - 1 >=
+    0`. So is an inequality in a function of the parameter that repeats, whose
+    solutions are ranges in every period, which no finite answer lists: `x^2 =
+    SIN(a)` has `SQRT(SIN(a))` where `SIN(a) >= 0`, not where `0 <= a <= pi` only.
 
     A value of the parameter at which one of `values`, the solution's, is undefined
     is not held against the condition, since there is no solution there to state it
@@ -10009,11 +10010,7 @@ def _condition_stated(
     declared = Converter(context).declared_range(parameter)
     holds = _holding(condition, parameter)
     if holds is None:
-        if any(
-            _repeating(relation, parameter) for relation in condition.atoms(Relational)
-        ):
-            return _decided_relations(condition, parameter, declared)
-        return None
+        return _decided_relations(condition, parameter, declared)
     if declared.is_subset(holds) is True:
         return sp.true
     fails = sp.Complement(declared, holds)
