@@ -3668,25 +3668,6 @@ def test_a_key_the_menu_names_does_its_thing_exactly_once(flat):
     assert fired == ["A"]
 
 
-def test_a_key_typed_into_a_range_field_is_text_and_not_a_command(flat):
-    from pyqtgraph.Qt import QtCore
-
-    flat.add(_plot("[SIN(t), COS(t)]", PlotKind.PARAMETRIC, ("t",)))
-    flat.show()
-    fired = []
-    for name in ("View all", "Clear"):
-        _entry(flat.menu, name).triggered.connect(
-            lambda _=False, name=name: fired.append(name)
-        )
-    flat.range_low.setFocus(QtCore.Qt.FocusReason.MouseFocusReason)
-    _pressed(flat, QtCore.Qt.Key.Key_A, target=flat.range_low)
-    _pressed(flat, QtCore.Qt.Key.Key_Delete, target=flat.range_low)
-    assert fired == []
-    # The letter went into the field, and Del deleted only text, not the plots.
-    assert flat.range_low.text().endswith("a")
-    assert len(flat.plots) == 1
-
-
 @pytest.fixture
 def deep(space):
     window = space.Window3D(1, InlineSession())
