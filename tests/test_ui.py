@@ -838,9 +838,9 @@ async def test_approximate_precision_asks_for_the_interval(app):
 async def test_the_other_two_precisions_never_ask_for_an_interval(app):
     async with app.run_test() as pilot:
         authored(app, "Precision := Mixed")
-        authored(app, "3^x = x^2")
+        authored(app, "SIN(x) = x - 1")
         await pilot.press("l", "enter")
-        assert entries(app)[-1] == "x = -0.6860267245"
+        assert entries(app)[-1] == "x = 1.934563210"
 
 
 async def test_no_solutions_appends_nothing_and_says_so(app):

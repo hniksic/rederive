@@ -58,7 +58,7 @@ compared with `<`, `<=`, `>` or `>=`. The operators on matrices and sets are lis
 | `true`, `false` | | the truth values |
 | `unit_circle` | | an unspecified point on the complex unit circle |
 | `?` | | an unknown value, written in answers that have none |
-| `@n1`, `@n2`, ... | | an arbitrary integer, which soLve writes the solutions of a periodic equation with: `x = pi @n1`; shown as a bold n1 |
+| `@n1`, `@n2`, ... | | an arbitrary integer, which soLve writes a family of infinitely many solutions with: `x = pi @n1` for SIN(x) = 0, `x = LAMBERTW(1, @n1)` for x EXP(x) = 1; shown as a bold n1 |
 
 Greek letters are typed by name, as in `alpha` or `Omega`, or with Alt: Alt-A alpha, Alt-B
 beta, Alt-D delta, Alt-N epsilon, Alt-H theta, Alt-M mu, Alt-S sigma, Alt-T tau, Alt-F

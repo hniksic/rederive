@@ -1634,8 +1634,13 @@ def test_an_equation_that_cannot_be_solved_is_answered_as_an_implicit_one():
 
 
 def test_the_manuals_inextricable_equation_is_solved_in_lambert_w():
-    # 4.14 p.115 again: Derive gives up, but the one real root can be found.
-    assert solutions("3^x = x^2", "x") == ["x = -2*LAMBERTW(LN(3)/2)/LN(3)"]
+    # 4.14 p.115 again: Derive gives up, but every root is found: the one real root,
+    # and a family on the branches of Lambert W for each square root of 1.
+    assert solutions("3^x = x^2", "x") == [
+        "x = -2*LAMBERTW(LN(3)/2)/LN(3)",
+        "x = -2*LAMBERTW(-LN(3)/2, @n1)/LN(3)",
+        "x = -2*LAMBERTW(LN(3)/2, @n1)/LN(3)",
+    ]
 
 
 def test_an_impossible_equation_has_no_solutions_to_answer_with():

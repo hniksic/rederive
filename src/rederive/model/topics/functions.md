@@ -303,7 +303,7 @@ INT(#e^(x^2), x)      SQRT(pi) ERFI(x)/2
 | `EI(z)` | exponential integral, of EXP(t)/t; `EI(z, m)` is its series to m terms |
 | `SI(z)`, `CI(z)` | sine and cosine integrals, of SIN(t)/t and COS(t)/t |
 | `SINH_INT(z)`, `COSH_INT(z)` | hyperbolic sine and cosine integrals |
-| `LAMBERTW(z)` | the w with w EXP(w) = z |
+| `LAMBERTW(z)` | the w with w EXP(w) = z, on the principal branch; `LAMBERTW(z, k)` is the one on branch k, an integer |
 
 ## Utility library
 

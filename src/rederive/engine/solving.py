@@ -17,16 +17,20 @@ precision.
 A periodic equation gets its families of solutions, each written with an arbitrary
 integer `@n1`, which the alternatives of one answer share: `SIN(x) = 0` is `x = pi*@n1`
 and `SIN(x) = a` is `x = ASIN(a) + 2*pi*@n1 OR x = pi - ASIN(a) + 2*pi*@n1`
-(`_families_written`). The counter of these integers is apart from that of `@1`, and
-works the same way (`Context.integer_index`, `one_answer`). Where a family can't be
-stated exactly, the answer is a finite sample near the origin instead, as Derive gives
-for every periodic equation: three members of the solutions of each equation in a SIN,
-COS, TAN or exponential, as Derive lists them (`_sample`), and one member of any other
-family. A periodic inequality without bounds is left as it is. The entries come in
-the order of `SOLUTIONS` (`_ordered`): reals ascending, then complex ones by their real
-part, then symbolic ones, a family where its offset goes. Solved `within` bounds, a
-family gives every member in them instead, a periodic inequality every range, and
-relations that must all hold the solutions common to them there.
+(`_families_written`). So does an equation that Lambert W solves, with the integer as
+the branch of W, a family for each root of a power, after the real members of the
+families, which approX gives as numbers: `x*#e^x = 1` is `x = LAMBERTW(1) OR x =
+LAMBERTW(1, @n1)` (`_lambert`). The counter of these integers is apart from that of
+`@1`, and works the same way (`Context.integer_index`, `one_answer`). Where a family
+can't be stated exactly, the answer is a finite sample near the origin instead, as
+Derive gives for every periodic equation: three members of the solutions of each
+equation in a SIN, COS, TAN or exponential, as Derive lists them (`_sample`), and one
+member of any other family. A periodic inequality without bounds is left as it is.
+The entries come in the order of `SOLUTIONS` (`_ordered`): reals ascending, then
+complex ones by their real part, then symbolic ones, a family where its offset goes,
+and one with no offset, as Lambert W's, after the symbolic ones. Solved `within`
+bounds, a family gives every member in them instead, a periodic inequality every
+range, and relations that must all hold the solutions common to them there.
 
 Domains don't filter solutions (manual 5.4); solutions are found over the complexes,
 except that an equation in the `ABS` of a real variable is solved over the reals.
@@ -47,7 +51,7 @@ import warnings
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
 import mpmath
@@ -1677,6 +1681,9 @@ def _equation(
             if radius.is_extended_nonnegative:
                 point = radius * UNIT_CIRCLE + center
                 return (_equated(variable, point, context),)
+    lambert = _lambert(residual, variable, divisors, real)
+    if lambert is not None:
+        return _answers(variable, lambert, context)
     found = None
     if context.branch is Branch.REAL:
         found = _on_real_branch(residual, variable)
@@ -1924,6 +1931,493 @@ def _on_real_branch(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     if len(values) != sum(1 for value in found.args if not _imaginary(value)):
         return None
     return sp.FiniteSet(*(value**order for value in values))
+
+
+# -- equations that Lambert W solves ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _LambertForm:
+    """An equation written as `y^power*#e^(slope*y) = constant` in `y = x + shift`, for
+    a positive integer `power` and a nonzero `slope` and `constant`, and the `points`
+    where it holds besides, at which the polynomials multiplying its exponentials both
+    vanish."""
+
+    shift: sp.Basic
+    power: int
+    slope: sp.Basic
+    constant: sp.Basic
+    points: tuple[sp.Basic, ...]
+
+
+# SymPy limitation, still in 1.15.0rc3: neither solver gives every solution of an
+# equation that Lambert W solves. solveset has no method for one (its `_is_lambert` is
+# never called; https://github.com/sympy/sympy/issues/12243 asks for one), and solve
+# takes W on the branches 0 and -1 alone, and the principal root of a power alone, so it
+# answers `x*exp(x) + 1` with nothing and `2**x - x**6` with three of its six families.
+def _lambert(
+    residual: sp.Basic,
+    variable: sp.Symbol,
+    divisors: tuple[sp.Basic, ...],
+    real: bool,
+) -> list[sp.Basic] | None:
+    """The solutions of `residual = 0` where Lambert W solves it, or None.
+
+    That is an equation that comes to `(x + c)^p*#e^(d*x) = k`, for a nonzero integer
+    `p` and nonzero `d` and `k` (see `_lambert_form`). In `y = x + c` it is
+    `y^q*#e^(r*y) = m` with `q` positive, which holds exactly where `y*#e^(r*y/q)` is
+    one of the `q`th roots `s` of `m`, so where `r*y/q` is `LAMBERTW(r*s/q, n)` for an
+    integer `n`: for a nonzero `z`, `w*#e^w = z` holds exactly at the values of W at
+    `z` on its branches (Corless et al., "On the Lambert W function", 1996). Each root
+    `s` gives a family of solutions, written with the branch as the answer's arbitrary
+    integer: `x*#e^x = -1` is `x = LAMBERTW(-1, @n1)`, and `2^x = x^6` has six
+    families. Where both polynomials of the equation vanish, it holds whatever its
+    exponentials are, so `x^2*#e^x = x` has 0 as a solution besides.
+
+    The real members of the families are listed beside them, though each is one of
+    their members: W at a number on a branch named by an arbitrary integer is no number
+    approX can give, while a real member is, so `x*#e^x = 1` is `x = LAMBERTW(1)` and
+    `x = LAMBERTW(1, @n1)`, and approximated, `x = 0.5671432904` beside the family. A
+    real `y` makes `y*#e^(r*y/q)` a real root of `m`, and W at a real `z` is real on
+    branch 0 where `z >= -#e^(-1)`, on branch -1 where `-#e^(-1) <= z < 0`, and on no
+    other. That is decided exactly, and a real member is written as the rational
+    number it is, where that is proved (see `_lambert_rational`): `2^x = x^2` has 2
+    and 4. Where the real members aren't decided, as where `c`, `d` or `k` isn't real,
+    the families stand alone, and so they do where `z` has parameters: which members
+    are real depends on them, and stating where is the business of a solve over the
+    reals.
+
+    Over the reals (`real`), and `within` bounds, the solutions are the real members
+    alone, and where they aren't decided this gives None. Where `z` has parameters,
+    both real branches are offered, for the solve over the reals to write each under
+    the condition that it is real (see `_reality`), so `x*#e^x = a` has `LAMBERTW(a)`
+    where `a >= -#e^(-1)`; within bounds such an equation gives None.
+    """
+    form = _lambert_form(residual, variable, divisors)
+    if form is None:
+        return None
+    bounded = _WITHIN.get() is not None
+    try:
+        members = _lambert_members(form, conditional=real and not bounded)
+    except Exception:
+        members = None
+    if real or bounded:
+        if members is None:
+            return None
+        points = [value for value in form.points if not _imaginary(value)]
+        return list(dict.fromkeys([*points, *members]))
+    try:
+        families = _lambert_families(form, variable)
+    except Exception:
+        return None
+    if families is None:
+        return None
+    return list(dict.fromkeys([*form.points, *(members or []), *families]))
+
+
+def _lambert_families(form: _LambertForm, variable: sp.Symbol) -> list[sp.Basic] | None:
+    """A family of solutions of `form` over the complexes for each root of its
+    constant, written with the answer's arbitrary integer. The roots are those `x^q =
+    m` is solved with, and each argument of W is multiplied out, so that those of the
+    families of one equation are written alike."""
+    root = sp.Dummy("s")
+    roots = _values(root**form.power - form.constant, root)
+    if not isinstance(roots, sp.FiniteSet) or len(roots) != form.power:
+        return None
+    scale = form.slope / form.power
+    families = [
+        sp.LambertW(sp.expand(scale * value, log=False), _FAMILY_INDEX) / scale
+        - form.shift
+        for value in roots.args
+    ]
+    integer = _integer_of(variable)
+    return [family.xreplace({_FAMILY_INDEX: integer}) for family in families]
+
+
+def _lambert_members(form: _LambertForm, conditional: bool) -> list[sp.Basic] | None:
+    """The real members of the families of `form`, or None where they aren't decided
+    exactly (see `_lambert`). With `conditional`, for a solve over the reals without
+    bounds, a member at an argument of W with parameters is offered on both real
+    branches, for the condition under which it is real to be stated; otherwise there
+    is none such."""
+    if not (_real_valued(form.shift) and _real_valued(form.slope)):
+        return None
+    roots = _real_roots(form.constant, form.power)
+    if roots is None:
+        return None
+    scale = form.slope / form.power
+    members = []
+    for value in roots:
+        argument = sp.expand(scale * value, log=False)
+        if argument.free_symbols:
+            if not conditional or any(
+                symbol.is_extended_real is not True for symbol in argument.free_symbols
+            ):
+                return None
+            branches = [(0, sp.LambertW(argument)), (-1, sp.LambertW(argument, -1))]
+        else:
+            branches = _real_branches(argument)
+            if branches is None:
+                return None
+        for branch, lambert in branches:
+            member = lambert / scale - form.shift
+            if member.has(sp.LambertW) and not member.free_symbols:
+                rational = _lambert_rational(argument, branch, scale, form.shift)
+                if rational is not None:
+                    member = rational
+            members.append(member)
+    return members
+
+
+def _real_valued(value: sp.Basic) -> bool:
+    """Whether `value` is real wherever it is defined, as `1/a` is (see `_reality`)."""
+    return value.is_extended_real is True or _real_wherever(value, lambda zero: None)
+
+
+def _real_roots(constant: sp.Basic, power: int) -> list[sp.Basic] | None:
+    """The real `power`th roots of the nonzero `constant`, or None where they aren't
+    decided: of a number, by its sign, none if it isn't real, and of a value real
+    wherever it is defined, the value itself for a first power."""
+    if constant.free_symbols:
+        if power != 1 or not _real_valued(constant):
+            return None
+        return [constant]
+    real = constant.is_extended_real
+    if real is None:
+        real = _real_number(constant)
+    if real is None:
+        return None
+    if not real:
+        return []
+    sign = proved_sign(constant)
+    if sign is None:
+        return None
+    if sign > 0:
+        root = constant ** sp.Rational(1, power)
+        return [root, -root] if power % 2 == 0 else [root]
+    if power % 2 == 0:
+        return []
+    return [-((-constant) ** sp.Rational(1, power))]
+
+
+# SymPy issue, still in 1.15.0rc3: `LambertW(z)` evaluates to -1 at `z = -exp(-1)` only
+# where `z` is written so, and an unevaluated W there says it is not real:
+# `LambertW(-(5 - 2*sqrt(6))*(sqrt(2) + sqrt(3))**2*exp(-1)).is_extended_real` is False.
+def _real_branches(argument: sp.Basic) -> list[tuple[int, sp.Basic]] | None:
+    """The branches on which W is real at the real number `argument`, each with its
+    value there, or None where that isn't decided exactly: 0 where `argument >=
+    -#e^(-1)`, and -1 too where it is also negative. At `-#e^(-1)` both are -1, given
+    once, and written as the number."""
+    edge = argument + sp.exp(-1)
+    if vanishes(edge) is True:
+        return [(0, sp.S.NegativeOne)]
+    above = proved_sign(edge)
+    if above is None:
+        return None
+    if above < 0:
+        return []
+    sign = proved_sign(argument)
+    if sign is None:
+        return None
+    branches = [(0, sp.LambertW(argument))]
+    if sign < 0:
+        branches.append((-1, sp.LambertW(argument, -1)))
+    return branches
+
+
+#: The largest denominator of the rational number tried as a real solution written with
+#: Lambert W (see `_lambert_rational`).
+_LAMBERT_DENOMINATOR = 1000
+
+
+def _lambert_rational(
+    argument: sp.Basic, branch: int, scale: sp.Basic, shift: sp.Basic
+) -> sp.Rational | None:
+    """The rational number that the real solution `LAMBERTW(argument, branch)/scale -
+    shift` is proved to be, for the branch 0 or -1, or None.
+
+    Sympy writes some values of W at their numbers, as `-LN(2)` for `LAMBERTW(-LN(2)/2)`,
+    but not `-2*LN(2)` for `LAMBERTW(-LN(2)/2, -1)`, which makes 4 a solution of `2^x =
+    x^2`. The approximation of the solution picks the rational number tried, and that
+    is proved exactly: a real `t = scale*(x + shift)` with `t*#e^t = argument` is W at
+    `argument` on branch 0 where `t >= -1`, and on branch -1 where `t <= -1`, since
+    `t*#e^t` increases above -1 and decreases below it.
+    """
+    try:
+        approximation = sp.N(sp.LambertW(argument, branch) / scale - shift, _PROVING)
+        if not isinstance(approximation, sp.Float):
+            return None
+        guess = sp.Rational(
+            Fraction(str(approximation)).limit_denominator(_LAMBERT_DENOMINATOR)
+        )
+        exponent = scale * (guess + shift)
+        if vanishes(exponent * sp.exp(exponent) - argument) is not True:
+            return None
+        edge = exponent + 1
+        side = 0 if vanishes(edge) is True else proved_sign(edge)
+    except Exception:
+        return None
+    if side is None or side > 0 and branch != 0 or side < 0 and branch != -1:
+        return None
+    return guess
+
+
+def _lambert_form(
+    residual: sp.Basic, variable: sp.Symbol, divisors: tuple[sp.Basic, ...]
+) -> _LambertForm | None:
+    """`residual = 0` as the equation `_lambert` solves, or None if it isn't one.
+
+    Its numerator, multiplied out, must be a sum of terms each a power of `x` times
+    exponentials and factors free of `x`, of two kinds by the part of their exponents
+    in `x` (see `_exponential_classes`): `P*#e^(u + d*x) + Q*#e^u` for polynomials `P`
+    and `Q`, which is zero where `P*#e^(d*x) = -Q`. Where `-Q/P` is `a*(x + c)^p`, the
+    equation is that power times `a` equated to `#e^(d*x)`, except where `P` and `Q`
+    both vanish, where it holds besides, and the identity `Q + a*(x + c)^p*P = 0` is
+    checked exactly. Everything the equation divides by, its denominator and its
+    `divisors`, must vanish at no solution (see `_poles_avoided`), and the slope `d`
+    and the constant `k` must not be zero, which for a value with a parameter is taken
+    to hold generically, as solving `#e^y = x` takes it.
+    """
+    if not _lambert_shaped(residual, variable):
+        return None
+    try:
+        numerator, denominator = sp.fraction(sp.together(residual))
+        classes = _exponential_classes(sp.expand(numerator), variable)
+        if classes is None or len(classes) != 2:
+            return None
+        (upper_part, upper), (lower_part, lower) = classes
+        difference = sp.Poly(sp.expand(upper_part - lower_part), variable)
+        if difference.degree() != 1:
+            return None
+        slope = difference.coeff_monomial(variable)
+        found = _linear_power(sp.cancel(-lower / upper), variable)
+        if found is None:
+            return None
+        scale, shift, exponent = found
+        identity = sp.cancel(lower + scale * (variable + shift) ** exponent * upper)
+        if sp.expand(identity) != 0:
+            return None
+        if exponent > 0:
+            power, rate, constant = exponent, -slope, sp.exp(-slope * shift) / scale
+        else:
+            power, rate, constant = -exponent, slope, scale * sp.exp(slope * shift)
+        if not (_nonzero(slope) and _nonzero(constant)):
+            return None
+        divided = [
+            sp.fraction(sp.together(_named_as(divisor, variable)))[0]
+            for divisor in divisors
+        ]
+        if not all(
+            _poles_avoided(part, variable, shift, numerator)
+            for part in [denominator, *divided]
+        ):
+            return None
+        points = _lambert_points(upper, lower, variable, denominator, divisors)
+    except Exception:
+        return None
+    if points is None:
+        return None
+    return _LambertForm(shift, power, rate, constant, tuple(points))
+
+
+def _lambert_shaped(residual: sp.Basic, variable: sp.Symbol) -> bool:
+    """Whether `residual` has `variable` in exponents of exponentials, and elsewhere only
+    in powers of it to integers: in no other function, in no root and in no base of a
+    power to an exponent in it."""
+    exponential = False
+    for call in residual.atoms(sp.Function):
+        if call.has(variable):
+            if not isinstance(call, sp.exp):
+                return False
+            exponential = True
+    for power in residual.atoms(sp.Pow):
+        if power.base.has(variable) and not power.exp.is_Integer:
+            return False
+        if power.exp.has(variable):
+            exponential = True
+    return exponential
+
+
+def _exponential_classes(
+    expression: sp.Basic, variable: sp.Symbol
+) -> list[tuple[sp.Basic, sp.Basic]] | None:
+    """The terms of `expression`, a sum, gathered by the part of their exponents in
+    `variable`: that part and the polynomial in `variable` multiplying it, for each
+    part with a polynomial that isn't zero. Each term must be a power of the variable
+    times exponentials with exponents polynomial in it and factors free of it, where a
+    power `a^u` of a positive number or a parameter is `#e^(u*LN(a))`. Two parts are one
+    where their difference is proved zero, as that of `x*LN(4)` and `2*x*LN(2)`. None
+    for any other expression."""
+    classes: list[list[sp.Basic]] = []
+    for term in sp.Add.make_args(expression):
+        coefficient, exponent = sp.S.One, sp.S.Zero
+        for factor in sp.Mul.make_args(term):
+            if not factor.has(variable):
+                coefficient *= factor
+            elif isinstance(factor, sp.exp):
+                exponent += factor.args[0]
+            elif factor.is_Pow and not factor.base.has(variable):
+                base = factor.base
+                if base.is_positive is not True and base.is_number:
+                    return None
+                exponent += factor.exp * sp.log(base)
+            elif factor == variable or (
+                factor.is_Pow
+                and factor.base == variable
+                and factor.exp.is_Integer
+                and factor.exp > 0
+            ):
+                coefficient *= factor
+            else:
+                return None
+        polynomial = _polynomial(sp.expand(exponent), variable)
+        if polynomial is None:
+            return None
+        fixed = polynomial.coeff_monomial(1)
+        moving = sp.expand(polynomial.as_expr() - fixed)
+        coefficient *= sp.exp(fixed)
+        for each in classes:
+            if _same_exponent(each[0], moving, variable):
+                each[1] += coefficient
+                break
+        else:
+            classes.append([moving, coefficient])
+    kept = []
+    for moving, coefficient in classes:
+        total = sp.expand(coefficient)
+        if total != 0:
+            if _polynomial(total, variable) is None:
+                return None
+            kept.append((moving, total))
+    return kept
+
+
+def _same_exponent(one: sp.Basic, other: sp.Basic, variable: sp.Symbol) -> bool:
+    """Whether the polynomials `one` and `other` in `variable` are proved equal, each of
+    their coefficients."""
+    difference = sp.expand(one - other)
+    if difference == 0:
+        return True
+    polynomial = _polynomial(difference, variable)
+    return polynomial is not None and all(
+        vanishes(coefficient) is True for coefficient in polynomial.coeffs()
+    )
+
+
+def _linear_power(
+    ratio: sp.Basic, variable: sp.Symbol
+) -> tuple[sp.Basic, sp.Basic, int] | None:
+    """`(a, c, p)` with `ratio`, a rational function of `variable`, equal to `a*(x +
+    c)^p` for a nonzero integer `p`, or None if it isn't such a power."""
+    scale, shift, exponent = sp.S.One, None, 0
+    for part, sign in zip(sp.fraction(ratio), (1, -1)):
+        coefficient, factors = sp.factor_list(part, variable)
+        scale *= coefficient**sign
+        for factor, multiplicity in factors:
+            polynomial = sp.Poly(factor, variable)
+            if polynomial.degree() == 0:
+                scale *= factor ** (sign * multiplicity)
+                continue
+            if polynomial.degree() != 1:
+                return None
+            leading, trailing = polynomial.all_coeffs()
+            scale *= leading ** (sign * multiplicity)
+            root = trailing / leading
+            if shift is not None and sp.expand(sp.cancel(root - shift)) != 0:
+                return None
+            shift = root
+            exponent += sign * multiplicity
+    if shift is None or exponent == 0:
+        return None
+    return scale, shift, exponent
+
+
+def _nonzero(value: sp.Basic) -> bool:
+    """Whether `value` isn't zero: a number proved so, or a value with parameters not
+    proved zero for all of them, which is taken generically to be nonzero."""
+    if value.free_symbols:
+        return vanishes(value) is not True
+    return vanishes(value) is False
+
+
+def _named_as(divisor: sp.Basic, variable: sp.Symbol) -> sp.Basic:
+    """`divisor` with its variable of the name of `variable` replaced by it, which
+    identifies it across Simplify."""
+    return divisor.xreplace(
+        {
+            symbol: variable
+            for symbol in divisor.free_symbols
+            if getattr(symbol, "name", None) == variable.name
+        }
+    )
+
+
+def _poles_avoided(
+    expression: sp.Basic, variable: sp.Symbol, shift: sp.Basic, numerator: sp.Basic
+) -> bool:
+    """Whether `expression`, a product of exponentials, factors free of `variable` and
+    powers of polynomials in it to integers, vanishes at no solution of the equation
+    with `numerator`. A zero at `-shift` is none, since no member of a family is there
+    (W is not zero at a nonzero argument); any other zero is found exactly, and the
+    numerator proved not zero there (see `_proved_nonzero`)."""
+    for factor in sp.Mul.make_args(expression):
+        if not factor.has(variable) or isinstance(factor, sp.exp):
+            continue
+        base, exponent = factor.as_base_exp()
+        if not base.has(variable):
+            continue
+        if not exponent.is_Integer:
+            return False
+        polynomial = _polynomial(base, variable)
+        if polynomial is None or polynomial.degree() < 1:
+            return False
+        if not sp.cancel(base / (variable + shift) ** polynomial.degree()).has(variable):
+            continue
+        zeros = _values(base, variable)
+        if not isinstance(zeros, sp.FiniteSet):
+            return False
+        for zero in zeros.args:
+            if vanishes(zero + shift) is True:
+                continue
+            if not _proved_nonzero(numerator.xreplace({variable: zero})):
+                return False
+    return True
+
+
+def _proved_nonzero(value: sp.Basic) -> bool:
+    """Whether `value` is proved not zero: a number by an enclosure of its real or
+    imaginary part, and a value with parameters where it is zero for none of their
+    values (see `vanishes`)."""
+    if value.free_symbols:
+        return vanishes(value) is False
+    if proved_sign(value) is not None:
+        return True
+    real, imaginary = sp.expand_complex(value).as_real_imag()
+    return proved_sign(real) is not None or proved_sign(imaginary) is not None
+
+
+def _lambert_points(
+    upper: sp.Basic,
+    lower: sp.Basic,
+    variable: sp.Symbol,
+    denominator: sp.Basic,
+    divisors: tuple[sp.Basic, ...],
+) -> list[sp.Basic] | None:
+    """The values of `variable` at which the polynomials `upper` and `lower` both
+    vanish, less those proved to zero the equation's `denominator` or one of its
+    `divisors`, as any candidate is; None where they aren't all found."""
+    common = sp.gcd(sp.Poly(upper, variable), sp.Poly(lower, variable))
+    if common.degree() < 1:
+        return []
+    found = _values(common.as_expr(), variable)
+    if not isinstance(found, sp.FiniteSet):
+        return None
+    return [
+        value
+        for value in found.args
+        if vanishes(denominator.xreplace({variable: value})) is not True
+        and not _divides_by_zero(divisors, variable, value)
+    ]
 
 
 #: Functions constant on intervals of their argument.
@@ -2774,15 +3268,15 @@ def _real_cube_root(value: sp.Basic) -> sp.Basic | None:
 
 
 # SymPy limitation, still in 1.15.0rc3: solveset gives up (ConditionSet) on Lambert W
-# equations such as `x*exp(x) - 1`, which solve answers with `LambertW(1)`. Covered by the
-# feature request https://github.com/sympy/sympy/issues/12243.
+# equations such as `x - log(x) - 2`, which solve answers on the branches 0 and -1.
+# Covered by the feature request https://github.com/sympy/sympy/issues/12243.
 def _inverted(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     """What `solve` finds where `solveset` gives up, or None.
 
-    `solve` can invert Lambert W (`x*#e^x = 1`), and answers on both real branches. It
-    respects the variable's real assumption, so an empty answer means only "no real
-    solution" and isn't accepted; nor are inexpressible solutions or ones that don't
-    check out.
+    `solve` can invert Lambert W where `_lambert` doesn't (`x = LN(x) + 2`), and answers
+    on both real branches. It respects the variable's real assumption, so an empty
+    answer means only "no real solution" and isn't accepted; nor are inexpressible
+    solutions or ones that don't check out.
     """
     try:
         found = sp.solve(residual, variable)
@@ -2837,9 +3331,9 @@ def _inverted_whatever(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None
 
 
 # SymPy limitation, still in 1.15.0rc3: simplify can't prove that a Lambert W value solves
-# its equation: `x*exp(x) - 1` at `LambertW(1)`, or `x - log(x) - 2` at
-# `-LambertW(-exp(-2), -1)`, stays undecided. The first is
-# https://github.com/sympy/sympy/issues/29737, with open PR 29738.
+# its equation: `x - log(x) - 2` at `-LambertW(-exp(-2), -1)` stays undecided, as does
+# `x*exp(x) - 1` at `LambertW(1)`, which is https://github.com/sympy/sympy/issues/29737,
+# with open PR 29738.
 def _satisfies(residual: sp.Basic, variable: sp.Symbol, value: sp.Basic) -> bool:
     """Whether substituting `value` is proved to make `residual` vanish, applying Lambert
     W identities that simplification misses.
@@ -9167,11 +9661,12 @@ def _reality(value: sp.Basic, defined: _Defined) -> tuple[sp.Basic, sp.Basic] | 
     `w^(1/n)` is real exactly where `w` is real and not negative, since its `n`th power
     is `w`, and the principal root of a negative number is not real; `LN(w)`, `ASIN(w)`
     and the other inverse functions in `_REAL_PREIMAGES` are real exactly where `w` is
-    real and in the range of the function they invert. A complex number times a root
-    of a real `w` is real where the root's argument, 0 for a positive `w` and `pi/n`
-    for a negative one, turns the number onto the real axis, or where `w` is 0, and it
-    is written as a real root there: `-(1 - SQRT(3)*#i)*a^(1/3)/2` is `-(-a)^(1/3)`
-    where `a <= 0`. Anything else, as two terms that may not be real (`SQRT(a) -
+    real and in the range of the function they invert, and so is Lambert W on the
+    branches 0 and -1 (see `_lambert_reality`). A complex number times a root of a real
+    `w` is real where the root's argument, 0 for a positive `w` and `pi/n` for a
+    negative one, turns the number onto the real axis, or where `w` is 0, and it is
+    written as a real root there: `-(1 - SQRT(3)*#i)*a^(1/3)/2` is `-(-a)^(1/3)` where
+    `a <= 0`. Anything else, as two terms that may not be real (`SQRT(a) -
     SQRT(b)` is real where `a = b < 0`) or a function of a value that may not be real
     (`COS(SQRT(a))` is real for every `a`), is not decided.
     """
@@ -9205,9 +9700,30 @@ def _reality(value: sp.Basic, defined: _Defined) -> tuple[sp.Basic, sp.Basic] | 
                 return None
             condition, argument = found
             return sp.And(condition, preimage(argument)), value.func(argument)
+        if isinstance(value, sp.LambertW):
+            return _lambert_reality(value, defined)
     except Exception:
         return None
     return None
+
+
+def _lambert_reality(
+    value: sp.LambertW, defined: _Defined
+) -> tuple[sp.Basic, sp.Basic] | None:
+    """`_reality` for Lambert W on the branch 0 or -1. A real value `t` of W at `w` makes
+    `w = t*#e^t` real, and at a real `w` it is real on branch 0 exactly where `w >=
+    -#e^(-1)`, and on branch -1 where `-#e^(-1) <= w < 0`."""
+    branch = value.args[1] if len(value.args) == 2 else sp.S.Zero
+    if branch not in (sp.S.Zero, sp.S.NegativeOne):
+        return None
+    found = _reality(value.args[0], defined)
+    if found is None:
+        return None
+    condition, argument = found
+    above = sp.Ge(argument, -sp.exp(-1))
+    if branch == 0:
+        return sp.And(condition, above), sp.LambertW(argument)
+    return sp.And(condition, above, sp.Lt(argument, 0)), sp.LambertW(argument, -1)
 
 
 def _real_wherever(value: sp.Basic, defined: _Defined) -> bool:
@@ -9599,6 +10115,11 @@ def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
     integers = [symbol for symbol in value.free_symbols if _is_integer_index(symbol)]
     if integers and isinstance(value, sp.Expr) and not isinstance(value, sp.Piecewise):
         spread = sp.expand(value, log=False)
+        if not _linear_in(spread, integers):
+            # A family that is no offset plus multiples of steps, as one of the
+            # solutions Lambert W gives, with its integer for the branch, is written
+            # whole.
+            return normal_form(value, context.order)
         offset = spread.xreplace({integer: sp.S.Zero for integer in integers})
         steps = spread - offset
         if not steps.has(*integers) or offset.has(*integers):
@@ -9619,6 +10140,14 @@ def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
         if joined != spread:
             value = joined
     return normal_form(value, context.order)
+
+
+def _linear_in(value: sp.Basic, integers: list[sp.Symbol]) -> bool:
+    """Whether `value` is a polynomial of degree at most 1 in the `integers`."""
+    try:
+        return sp.Poly(value, *integers).total_degree() <= 1
+    except Exception:
+        return False
 
 
 def _by_integer(steps: sp.Basic, integers: list[sp.Symbol]) -> list[list[sp.Basic]]:
@@ -9800,12 +10329,16 @@ def _ordered(values: Iterable[sp.Basic]) -> list[sp.Basic]:
        sign of a radical, as the roots of `x^2 + b*x + c` do, are next to each other,
        the one with the radical subtracted first, or where the difference is imaginary,
        the one with the imaginary part added (see `_partners_together`).
-    4. Then values under a condition, `IF(c, v)`, those under one condition together,
+    4. Then families of solutions with no offset and step, as Lambert W's, after its
+       members that are written out: `[LAMBERTW(1) - a, LAMBERTW(1, @n1) - a]`. They
+       are ordered as symbolic values are.
+    5. Then values under a condition, `IF(c, v)`, those under one condition together,
        the conditions in canonical order, the values `v` under each in this order.
 
-    A family of solutions, written with arbitrary integers, goes where its offset, the
-    value with each of them 0, does, after a value equal to the offset and before a
-    family of a longer step there: `[pi*@n1 - pi/6, pi*@n1 + pi/6]`, `[0, pi*@n1]`.
+    Any other family of solutions, written with arbitrary integers, goes where its
+    offset, the value with each of them 0, does, after a value equal to the offset and
+    before a family of a longer step there: `[pi*@n1 - pi/6, pi*@n1 + pi/6]`, `[0,
+    pi*@n1]`.
 
     Numbers are compared exactly: their approximations order those they tell apart, and
     the sign of the difference, proved by an enclosure, the others, so that `SQRT(2) +
@@ -9821,7 +10354,7 @@ def _ordered(values: Iterable[sp.Basic]) -> list[sp.Basic]:
 
 
 #: The kinds of solution, in the order they are listed in (see `_ordered`).
-_REAL, _NONREAL, _SYMBOLIC, _CONDITIONAL = range(4)
+_REAL, _NONREAL, _SYMBOLIC, _FAMILY, _CONDITIONAL = range(5)
 
 
 @dataclass
@@ -9877,6 +10410,9 @@ def _placed(value: sp.Basic) -> _Placed:
             condition=sp.default_sort_key(condition),
             inner=_placed(inner),
         )
+    if any(_is_integer_index(symbol) for symbol in value.free_symbols):
+        # A family with no offset and step (see `_family_parts`).
+        return replace(_symbolic(value), kind=_FAMILY)
     number = _approximately(value)
     if number is None:
         return _symbolic(value)
@@ -9953,7 +10489,7 @@ def _compared_places(one: _Placed, other: _Placed) -> int:
         if one.condition != other.condition:
             return -1 if bool(one.condition < other.condition) else 1
         return _compared(one.inner, other.inner)
-    if one.kind == _SYMBOLIC:
+    if one.kind in (_SYMBOLIC, _FAMILY):
         if one.names != other.names:
             return -1 if one.names < other.names else 1
         if one.form != other.form:
@@ -10087,7 +10623,10 @@ def _partners_together(values: list[sp.Basic]) -> list[sp.Basic]:
     one condition, `IF(c, v)`, are partners as their values `v` are."""
     bare: dict[int, tuple[sp.Basic | None, sp.Basic]] = {}
     for index, value in enumerate(values):
-        if _family_parts(value) is not None:
+        if any(
+            _is_integer_index(symbol)
+            for symbol in _family_guarded(value).free_symbols
+        ):
             continue
         condition = None
         if isinstance(value, sp.Piecewise) and len(value.args) == 1:
@@ -10140,12 +10679,14 @@ def _minus_first(one: sp.Basic, other: sp.Basic) -> bool:
 def _family_parts(value: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
     """The offset of a family of solutions written with arbitrary integers, the value
     with each of them 0, and the size of its step, by which families of one offset are
-    ordered; None for a value without an arbitrary integer."""
+    ordered; None for a value without an arbitrary integer, and for a family with no
+    offset and step, as one of the solutions Lambert W gives, with its integer for the
+    branch, which is placed after the symbolic values (see `_ordered`)."""
     if isinstance(value, sp.Piecewise) and len(value.args) == 1:
         # A family less some of its members.
         value = value.args[0][0]
     integers = [symbol for symbol in value.free_symbols if _is_integer_index(symbol)]
-    if not integers:
+    if not integers or not _linear_in(sp.expand(value, log=False), integers):
         return None
     offset = value.xreplace({integer: sp.S.Zero for integer in integers})
     steps = (value - offset).xreplace({integer: sp.S.One for integer in integers})

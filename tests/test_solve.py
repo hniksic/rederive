@@ -28,6 +28,7 @@ from rederive.engine.computing import (
 )
 from rederive.engine import budget, solving
 from rederive.engine.context import Angle, Branch, Precision
+from rederive.engine.solve import solved
 from rederive.model.expr import Kind
 from rederive.model.session import Session
 from rederive.syntax import ParseState, parse_expression
@@ -72,24 +73,41 @@ EQUATIONS = [
     # number term on the right, as Derive writes it.
     ("x^5 - x + 1 = 0", ["x^5 - x = -1"]),
     ("COS(x) = x", ["COS(x) - x = 0"]),
-    # Derive gives up on this too; Lambert W gives its one real root.
-    ("3^x = x^2", ["x = -2*LAMBERTW(LN(3)/2)/LN(3)"]),
+    # Derive gives up on this too. Lambert W gives every solution, a family for each
+    # square root of 1, on every branch, after the one real root, which is the second
+    # family's member on branch 0.
+    (
+        "3^x = x^2",
+        [
+            "x = -2*LAMBERTW(LN(3)/2)/LN(3)",
+            "x = -2*LAMBERTW(-LN(3)/2, @n1)/LN(3)",
+            "x = -2*LAMBERTW(LN(3)/2, @n1)/LN(3)",
+        ],
+    ),
     # A root on each real branch of Lambert W.
     ("x = LN(x) + 2", ["x = -LAMBERTW(-#e^(-2))", "x = -LAMBERTW(-#e^(-2), -1)"]),
-    ("x*EXP(x) = 1", ["x = LAMBERTW(1)"]),
+    # A root on every branch of Lambert W, real on branch 0 only, and listed first.
+    ("x*EXP(x) = 1", ["x = LAMBERTW(1)", "x = LAMBERTW(1, @n1)"]),
     ("x^x = 2", ["x = #e^LAMBERTW(LN(2))"]),
-    # No real root, but there are complex ones, so the equation stays rather than
-    # claiming there are no solutions.
-    ("x*EXP(x) = -1", ["x*#e^x = -1"]),
-    # For negative `a`, `LAMBERTW(a)` is only one of several roots, and nothing proves
-    # it a root at all, so this stays too.
-    ("x*EXP(x) = a", ["x*#e^x - a = 0"]),
+    # No real root, but a complex one on every branch.
+    ("x*EXP(x) = -1", ["x = LAMBERTW(-1, @n1)"]),
+    ("x*EXP(x) = a", ["x = LAMBERTW(a, @n1)"]),
     ("x = x + 1", []),
     # Infinity is not a solution: `1/x` only tends to zero.
     ("1/x = 0", []),
-    # The first has two integer roots plus a negative one via Lambert W; the second
-    # holds at 1 and at -1, since `(-1)^(-1)` is -1.
-    ("2^x = x^2", ["x = -2*LAMBERTW(LN(2)/2)/LN(2)", "x = 2", "x = 4"]),
+    # The first has a family for each square root of 1, after their real members, a
+    # negative root and the integers 2 and 4 (see the Lambert W cases); the second holds
+    # at 1 and at -1, since `(-1)^(-1)` is -1.
+    (
+        "2^x = x^2",
+        [
+            "x = -2*LAMBERTW(LN(2)/2)/LN(2)",
+            "x = 2",
+            "x = 4",
+            "x = -2*LAMBERTW(-LN(2)/2, @n1)/LN(2)",
+            "x = -2*LAMBERTW(LN(2)/2, @n1)/LN(2)",
+        ],
+    ),
     ("x^x = x", ["x = -1", "x = 1"]),
 ]
 
@@ -859,6 +877,346 @@ def test_a_solution_angle_is_shown_in_whatever_unit_the_angle_setting_says():
     assert simp("SOLVE(TAN(a) = 1, a, Real)", DEGREES) == "a = @n1*180 DEG + 45 DEG"
 
 
+# -- equations that Lambert W solves -------------------------------------------------
+#
+# An equation that comes to `(x + c)^p*#e^(d*x) = k` is `y^q*#e^(r*y) = m` in `y = x + c`,
+# which holds where `r*y/q` is W at `r*s/q` for a `q`th root `s` of `m`, on any branch:
+# a family of solutions for each root, written with the branch as the answer's arbitrary
+# integer (see `solving._lambert`). Sympy's solve gives W on the real branches only, and
+# of the roots the principal one only. The real members of the families come first,
+# though each is one of their members, since they are numbers approX can give, and W on
+# the branch `@n1` is none; the solutions of `SOLVE(u, x, Real)` are those members alone.
+
+LAMBERT = [
+    (
+        "2^x = x^6",
+        [
+            "x = -6*LAMBERTW(LN(2)/6)/LN(2)",
+            "x = -6*LAMBERTW(-LN(2)/6)/LN(2)",
+            "x = -6*LAMBERTW(-LN(2)/6, -1)/LN(2)",
+            "x = -6*LAMBERTW(-LN(2)/12 - SQRT(3)*#i*LN(2)/12, @n1)/LN(2)",
+            "x = -6*LAMBERTW(-LN(2)/12 + SQRT(3)*#i*LN(2)/12, @n1)/LN(2)",
+            "x = -6*LAMBERTW(LN(2)/12 - SQRT(3)*#i*LN(2)/12, @n1)/LN(2)",
+            "x = -6*LAMBERTW(LN(2)/12 + SQRT(3)*#i*LN(2)/12, @n1)/LN(2)",
+            "x = -6*LAMBERTW(-LN(2)/6, @n1)/LN(2)",
+            "x = -6*LAMBERTW(LN(2)/6, @n1)/LN(2)",
+        ],
+    ),
+    # No real member.
+    ("#e^x = x", ["x = -LAMBERTW(-1, @n1)"]),
+    (
+        "x^3 = #e^x",
+        [
+            "x = -3*LAMBERTW(-1/3)",
+            "x = -3*LAMBERTW(-1/3, -1)",
+            "x = -3*LAMBERTW(-1/3, @n1)",
+            "x = -3*LAMBERTW(1/6 - SQRT(3)*#i/6, @n1)",
+            "x = -3*LAMBERTW(1/6 + SQRT(3)*#i/6, @n1)",
+        ],
+    ),
+    (
+        "(x + 1)*#e^(3*x) = 7",
+        ["x = LAMBERTW(21*#e^3)/3 - 1", "x = LAMBERTW(21*#e^3, @n1)/3 - 1"],
+    ),
+    ("x*2^x = 5", ["x = LAMBERTW(5*LN(2))/LN(2)", "x = LAMBERTW(5*LN(2), @n1)/LN(2)"]),
+    # `4^x` and `2^x` are powers of one exponential.
+    (
+        "x*4^x = 3*2^x",
+        ["x = LAMBERTW(3*LN(2))/LN(2)", "x = LAMBERTW(3*LN(2), @n1)/LN(2)"],
+    ),
+    # No real member: W's real argument is below `-#e^(-1)`.
+    (
+        "(x - 1)^3 = #e^(2*x)",
+        [
+            "x = 1 - 3*LAMBERTW(#e^(2/3)/3 - SQRT(3)*#i*#e^(2/3)/3, @n1)/2",
+            "x = 1 - 3*LAMBERTW(#e^(2/3)/3 + SQRT(3)*#i*#e^(2/3)/3, @n1)/2",
+            "x = 1 - 3*LAMBERTW(-2*#e^(2/3)/3, @n1)/2",
+        ],
+    ),
+    # A negative power: `x^2*2^x = 1`, where `x = 0` is no solution. Two of its real
+    # members are proved the integers they are.
+    (
+        "x^(-2) = 2^x",
+        [
+            "x = -4",
+            "x = -2",
+            "x = 2*LAMBERTW(LN(2)/2)/LN(2)",
+            "x = 2*LAMBERTW(-LN(2)/2, @n1)/LN(2)",
+            "x = 2*LAMBERTW(LN(2)/2, @n1)/LN(2)",
+        ],
+    ),
+    # Both sides vanish at 0, whatever the exponential is.
+    ("x^2*#e^x = x", ["x = 0", "x = LAMBERTW(1)", "x = LAMBERTW(1, @n1)"]),
+    (
+        "(x*#e^x - 1)*(x^2 - 4) = 0",
+        ["x = -2", "x = LAMBERTW(1)", "x = 2", "x = LAMBERTW(1, @n1)"],
+    ),
+    (
+        "x^2*#e^(2*x) = 1",
+        ["x = LAMBERTW(1)", "x = LAMBERTW(-1, @n1)", "x = LAMBERTW(1, @n1)"],
+    ),
+    # The roots of unity are written as those of `x^5 = 1` are.
+    (
+        "x^5 = 2^x",
+        [
+            "x = -5*LAMBERTW(-LN(2)/5)/LN(2)",
+            "x = -5*LAMBERTW(-LN(2)/5, -1)/LN(2)",
+            "x = -5*LAMBERTW(LN(2)/20 - SQRT(5)*LN(2)/20"
+            " - #i*SQRT(SQRT(5)/8 + 5/8)*LN(2)/5, @n1)/LN(2)",
+            "x = -5*LAMBERTW(LN(2)/20 - SQRT(5)*LN(2)/20"
+            " + #i*SQRT(SQRT(5)/8 + 5/8)*LN(2)/5, @n1)/LN(2)",
+            "x = -5*LAMBERTW(SQRT(5)*LN(2)/20 + LN(2)/20"
+            " - #i*SQRT(5/8 - SQRT(5)/8)*LN(2)/5, @n1)/LN(2)",
+            "x = -5*LAMBERTW(SQRT(5)*LN(2)/20 + LN(2)/20"
+            " + #i*SQRT(5/8 - SQRT(5)/8)*LN(2)/5, @n1)/LN(2)",
+            "x = -5*LAMBERTW(-LN(2)/5, @n1)/LN(2)",
+        ],
+    ),
+    # The double root 0 is the member of the family on the branches 0 and -1.
+    ("#e^x = x + 1", ["x = 0", "x = -LAMBERTW(-#e^(-1), @n1) - 1"]),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LAMBERT, ids=str)
+def test_an_equation_that_lambert_w_solves_has_a_family_on_its_branches(
+    text, expected
+):
+    assert sol(text) == expected
+
+
+#: Over the reals, and within bounds, the solutions are the real members of the
+#: families: W at a real `z` is real on branch 0 where `z >= -#e^(-1)`, and on branch -1
+#: where `-#e^(-1) <= z < 0`. They come from the real roots of the constant only, the
+#: one of a negative constant for an odd power too. A member proved a rational number
+#: is written as one.
+LAMBERT_REAL = [
+    (
+        "SOLVE(2^x = x^6, x, Real)",
+        "x = -6*LAMBERTW(LN(2)/6)/LN(2) OR x = -6*LAMBERTW(-LN(2)/6)/LN(2)"
+        " OR x = -6*LAMBERTW(-LN(2)/6, -1)/LN(2)",
+    ),
+    ("SOLVE(x*EXP(x) = -1, x, Real)", "false"),
+    ("SOLVE(x*EXP(x) = -EXP(-1), x, Real)", "x = -1"),
+    (
+        "SOLVE(x^3 = #e^x, x, Real)",
+        "x = -3*LAMBERTW(-1/3) OR x = -3*LAMBERTW(-1/3, -1)",
+    ),
+    ("SOLVE(x^3*#e^(-x) = -2, x, Real)", "x = -3*LAMBERTW(2^(1/3)/3)"),
+    ("SOLVE(2^x = x^2, x, Real)", "x = -2*LAMBERTW(LN(2)/2)/LN(2) OR x = 2 OR x = 4"),
+    (
+        "SOLVE(x^4 = 2^x, x, Real)",
+        "x = -4*LAMBERTW(LN(2)/4)/LN(2) OR x = -4*LAMBERTW(-LN(2)/4)/LN(2) OR x = 16",
+    ),
+    ("SOLVE(#e^x = x + 1, x, Real)", "x = 0"),
+    ("SOLVE(x^2*#e^x = x, x, Real)", "x = 0 OR x = LAMBERTW(1)"),
+    # With a parameter, each branch is real under its condition.
+    (
+        "SOLVE(x*EXP(x) = a, x, Real)",
+        "x = IF(-#e^(-1) <= a < 0, LAMBERTW(a, -1))"
+        " OR x = IF(a >= -#e^(-1), LAMBERTW(a))",
+    ),
+    (
+        "SOLVE(x*#e^(k*x) = 1, x, Real)",
+        "x = IF(-#e^(-1) <= k < 0, LAMBERTW(k, -1)/k)"
+        " OR x = IF(k >= -#e^(-1), LAMBERTW(k)/k)",
+    ),
+    (
+        "SOLVE(2^x = x^6, x, 0, 100)",
+        "x = -6*LAMBERTW(-LN(2)/6)/LN(2) OR x = -6*LAMBERTW(-LN(2)/6, -1)/LN(2)",
+    ),
+    ("SOLVE(2^x = x^2, x, -10, 10)", "x = -2*LAMBERTW(LN(2)/2)/LN(2) OR x = 2 OR x = 4"),
+    ("SOLUTIONS(x^3 = #e^x, x, 0, 10)", "[-3*LAMBERTW(-1/3), -3*LAMBERTW(-1/3, -1)]"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LAMBERT_REAL, ids=str)
+def test_the_real_solutions_of_a_lambert_equation_are_its_real_members(text, expected):
+    assert simp(text) == expected
+
+
+LAMBERT_ANSWERS = [
+    ("SOLVE(x*EXP(x) = a, x)", "x = LAMBERTW(a, @n1)"),
+    (
+        "SOLVE(x^2*#e^x = a, x)",
+        "x = 2*LAMBERTW(-SQRT(a)/2, @n1) OR x = 2*LAMBERTW(SQRT(a)/2, @n1)",
+    ),
+    ("SOLUTIONS(x^2*#e^x = x, x)", "[0, LAMBERTW(1), LAMBERTW(1, @n1)]"),
+    # A member comes before its family, with a parameter too, and the family after
+    # the other symbolic solutions.
+    (
+        "SOLVE((x + a)*#e^(x + a) = 1, x)",
+        "x = LAMBERTW(1) - a OR x = LAMBERTW(1, @n1) - a",
+    ),
+    (
+        "SOLVE((x - a)*(x*#e^x - 1) = 0, x)",
+        "x = LAMBERTW(1) OR x = a OR x = LAMBERTW(1, @n1)",
+    ),
+    # The families of a disjunction share its integer.
+    (
+        "SOLVE(x*#e^x = 1 OR SIN(x) = 0, x)",
+        "x = pi*@n1 OR x = LAMBERTW(1) OR x = LAMBERTW(1, @n1)",
+    ),
+    (
+        "SOLUTIONS(x*#e^x = 1 OR SIN(x) = 0, x)",
+        "[pi*@n1, LAMBERTW(1), LAMBERTW(1, @n1)]",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LAMBERT_ANSWERS, ids=str)
+def test_solve_writes_a_lambert_family_as_the_command_does(text, expected):
+    assert simp(text) == expected
+
+
+def test_a_lambert_family_stands_where_its_real_members_fail(monkeypatch):
+    """The real members are listed beside the families, which don't depend on them."""
+
+    def failing(*args, **kwargs):
+        raise ValueError
+
+    monkeypatch.setattr(solving, "_lambert_members", failing)
+    assert sol("x*EXP(x) = 1") == ["x = LAMBERTW(1, @n1)"]
+
+
+def test_a_lambert_family_is_approximated_with_its_integer_kept():
+    """The real members are approximated to numbers, and a family's numbers with its
+    integer kept, as `SOLVE(2^x = 3, x)` is `x = 1.584962500 + 9.064720283*#i*@n1`
+    under Approximate."""
+    assert simp("SOLVE(2^x = x^6, x)", APPROXIMATE) == (
+        "x = -0.9011325528 OR x = 1.140879647 OR x = 29.21048705"
+        " OR x = -8.656170245*LAMBERTW(-0.05776226504 - 0.1000471778*#i, @n1)"
+        " OR x = -8.656170245*LAMBERTW(-0.05776226504 + 0.1000471778*#i, @n1)"
+        " OR x = -8.656170245*LAMBERTW(0.05776226504 - 0.1000471778*#i, @n1)"
+        " OR x = -8.656170245*LAMBERTW(0.05776226504 + 0.1000471778*#i, @n1)"
+        " OR x = -8.656170245*LAMBERTW(-0.1155245300, @n1)"
+        " OR x = -8.656170245*LAMBERTW(0.1155245300, @n1)"
+    )
+    assert simp("SOLVE(x*EXP(x) = 1, x)", APPROXIMATE) == (
+        "x = 0.5671432904 OR x = LAMBERTW(1, @n1)"
+    )
+    assert simp("SOLVE(2^x = 3, x)", APPROXIMATE) == (
+        "x = 1.584962500 + 9.064720283*#i*@n1"
+    )
+    assert simp("SOLVE(2^x = x^6, x, Real)", APPROXIMATE) == (
+        "x = -0.9011325528 OR x = 1.140879647 OR x = 29.21048705"
+    )
+    # The manual's example of Mixed precision's search, which needs none.
+    assert sol("3^x = x^2", context=MIXED) == [
+        "x = -0.6860267245",
+        "x = -1.820478453*LAMBERTW(-0.5493061443, @n1)",
+        "x = -1.820478453*LAMBERTW(0.5493061443, @n1)",
+    ]
+
+
+def test_an_exact_lambert_answer_approximates_to_its_real_members():
+    """approX of the exact answer gives the real members as numbers, as solving under
+    Approximate does."""
+    assert simp("APPROX(SOLVE(x*EXP(x) = 1, x))") == (
+        "x = 0.5671432904 OR x = LAMBERTW(1, @n1)"
+    )
+    assert simp("APPROX(SOLVE(2^x = x^2, x))") == (
+        "x = -0.7666646959 OR x = 2 OR x = 4"
+        " OR x = -2.885390081*LAMBERTW(-0.3465735902, @n1)"
+        " OR x = -2.885390081*LAMBERTW(0.3465735902, @n1)"
+    )
+
+
+#: Each side of each equation, a function of `x`, by its text.
+LAMBERT_SIDES = {
+    "2^x = x^6": (lambda x: 2**x, lambda x: x**6),
+    "x*EXP(x) = -1": (lambda x: x * sp.exp(x), lambda x: -1),
+    "x^3 = #e^x": (lambda x: x**3, sp.exp),
+    "(x - 1)^3 = #e^(2*x)": (lambda x: (x - 1) ** 3, lambda x: sp.exp(2 * x)),
+    "x^(-2) = 2^x": (lambda x: x ** (-2), lambda x: 2**x),
+    "x^5 = 2^x": (lambda x: x**5, lambda x: 2**x),
+    "(x + 1)*#e^(3*x) = 7": (lambda x: (x + 1) * sp.exp(3 * x), lambda x: 7),
+    "x^2*#e^x = x": (lambda x: x**2 * sp.exp(x), lambda x: x),
+}
+
+
+@pytest.mark.parametrize("text", LAMBERT_SIDES, ids=str)
+def test_every_member_of_a_lambert_family_solves_its_equation(text):
+    """Each solution, and each family on every branch tried, solves its equation to 40
+    digits. A numeric check of what is exact by construction, here only."""
+    left, right = LAMBERT_SIDES[text]
+    answers = solved(parse(text), EXACT)
+    assert answers
+    for answer in answers:
+        integers = [s for s in answer.rhs.free_symbols if s.name.startswith("@n")]
+        for branch in range(-3, 4) if integers else (0,):
+            value = answer.rhs.xreplace({integer: branch for integer in integers})
+            one, other = sp.N(left(value), 50), sp.N(right(value), 50)
+            assert abs(one - other) <= sp.Float(10) ** -40 * max(abs(one), abs(other), 1)
+
+
+#: A zero of what the equation divides by, other than where `x + c` is, is no solution
+#: where the numerator is proved not to vanish there, so the families stand; where it may
+#: vanish, as at 1 for `x*#e^x = #e`, the equation is solved as before.
+LAMBERT_DIVIDED = [
+    ("SOLVE(x*#e^x = 1/(x + 1)*(x + 1), x)", "x = LAMBERTW(1) OR x = LAMBERTW(1, @n1)"),
+    ("SOLVE((x*#e^x - 1)/(x - 1) = 0, x)", "x = LAMBERTW(1) OR x = LAMBERTW(1, @n1)"),
+    ("SOLVE((x*#e^x - 1)/(x^2 - 2) = 0, x)", "x = LAMBERTW(1) OR x = LAMBERTW(1, @n1)"),
+    (
+        "SOLVE((x^2*#e^x - x)/(x - 1) = 0, x)",
+        "x = 0 OR x = LAMBERTW(1) OR x = LAMBERTW(1, @n1)",
+    ),
+    ("SOLVE((x*#e^x - 1)/(x^2 + 1) = 0, x, Real)", "x = LAMBERTW(1)"),
+    ("SOLVE((x*#e^x - #e)/(x - 1) = 0, x)", "x*#e^x = #e"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LAMBERT_DIVIDED, ids=str)
+def test_a_lambert_family_stands_where_no_member_is_a_pole(text, expected):
+    assert simp(text) == expected
+
+
+#: Over the reals, a constant that isn't real leaves no real solution, since
+#: `y^q*#e^(r*y)` is real for a real `y`; one with a parameter need only be real wherever
+#: it is defined.
+LAMBERT_REAL_CONSTANTS = [
+    ("SOLVE(x*#e^x = #i, x, Real)", "false"),
+    (
+        "SOLVE(a*x*#e^x = 1, x, Real)",
+        "x = IF(a <= -#e OR a > 0, LAMBERTW(1/a)) OR x = IF(a <= -#e, LAMBERTW(1/a, -1))",
+    ),
+    (
+        "SOLVE(x*#e^x = 1/a, x, Real)",
+        "x = IF(a <= -#e OR a > 0, LAMBERTW(1/a)) OR x = IF(a <= -#e, LAMBERTW(1/a, -1))",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LAMBERT_REAL_CONSTANTS, ids=str)
+def test_a_lambert_equation_over_the_reals_takes_its_constant_as_real_or_not(
+    text, expected
+):
+    assert simp(text) == expected
+
+
+def test_the_real_solution_at_the_branch_point_of_w_is_the_number():
+    """W at `-#e^(-1)` is -1 on both real branches, whatever form the argument has: sympy
+    evaluates it only where the argument is written as `-exp(-1)`."""
+    x = sp.Symbol("x")
+    argument = -sp.exp(-1) * (sp.sqrt(5 + 2 * sp.sqrt(6)) - sp.sqrt(2)) / sp.sqrt(3)
+    assert solving._lambert(x * sp.exp(x) - argument, x, (), True) == [-1]
+
+
+#: Equations of other forms are solved as before: in a principal logarithm or root, with
+#: a symbolic exponent, or with three kinds of exponential.
+LAMBERT_UNCHANGED = [
+    ("x = LN(x) + 2", ["x = -LAMBERTW(-#e^(-2))", "x = -LAMBERTW(-#e^(-2), -1)"]),
+    ("x^x = 2", ["x = #e^LAMBERTW(LN(2))"]),
+    ("SQRT(x) = #e^x", ["#e^x - SQRT(x) = 0"]),
+    ("2^x = x^b", ["2^x - x^b = 0"]),
+    ("#e^(2*x) = x*#e^x + 1", ["#e^(2*x) - x*#e^x = 1"]),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LAMBERT_UNCHANGED, ids=str)
+def test_other_equations_in_exponentials_are_not_solved_as_lambert_ones(text, expected):
+    assert sol(text, ("x",)) == expected
+
+
 # -- identities ---------------------------------------------------------------
 
 
@@ -1542,9 +1900,8 @@ def test_a_multiple_root_in_the_interval_comes_back_once():
 
 
 def test_mixed_precision_searches_without_being_told_where():
-    # Derive prints `-0.686026`, truncating where this engine rounds: the root is
-    # -0.68602672..., which is `-0.686027` to six significant digits.
-    assert sol("3^x = x^2", context=MIXED) == ["x = -0.6860267245"]
+    # The manual's example of the search, `3^x = x^2`, is solved exactly, in Lambert W.
+    assert sol("SIN(x) = x - 1", context=MIXED) == ["x = 1.934563210"]
     assert sol("COS(x) = x", context=MIXED) == ["x = 0.7390851332"]
 
 
@@ -1757,7 +2114,7 @@ ANSWERS = [
     # A Boolean answer is a valid first argument.
     ("SOLVE(SOLVE(x^2 = 4, x), x)", {"x = -2", "x = 2"}),
     ("SOLVE(x^2 - 1 = 0 OR x = 5, x)", {"x = 5", "x = -1", "x = 1"}),
-    ("SOLVE(x*EXP(x) = 1, x)", {"x = LAMBERTW(1)"}),
+    ("SOLVE(x*EXP(x) = 1, x)", {"x = LAMBERTW(1)", "x = LAMBERTW(1, @n1)"}),
     ("SOLVE(LN(x) + LN(x - 1) = LN(6), x)", {"x = 3"}),
     ("SOLVE(ABS(x) = x, x)", {"x >= 0"}),
     # Like the command, the head sees the divisions in the equation as written.
