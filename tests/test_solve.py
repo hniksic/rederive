@@ -747,6 +747,57 @@ def test_a_periodic_system_has_the_families_of_its_solutions(text, expected):
     assert simp(text) == expected
 
 
+#: An equation Lambert W solves has in a system the solutions it has alone (see
+#: `LAMBERT`): the real members, then a family for every branch of W.
+LAMBERT_SYSTEMS = [
+    (
+        "SOLVE([x*EXP(x) = 1, y = x], [x, y])",
+        "[x = LAMBERTW(1) AND y = LAMBERTW(1),"
+        " x = LAMBERTW(1, @n1) AND y = LAMBERTW(1, @n1)]",
+    ),
+    # No member is real.
+    (
+        "SOLVE([x*EXP(x) = -1, y = x], [x, y])",
+        "[x = LAMBERTW(-1, @n1) AND y = LAMBERTW(-1, @n1)]",
+    ),
+    (
+        "SOLVE([y = 2*x + 1, x*EXP(x) = -1], [x, y])",
+        "[x = LAMBERTW(-1, @n1) AND y = 2*LAMBERTW(-1, @n1) + 1]",
+    ),
+    (
+        "SOLVE([x*EXP(x) = y, y = 1], [x, y])",
+        "[x = LAMBERTW(1) AND y = 1, x = LAMBERTW(1, @n1) AND y = 1]",
+    ),
+    (
+        "SOLVE([x*EXP(x) = a, y = x], [x, y])",
+        "[x = LAMBERTW(a, @n1) AND y = LAMBERTW(a, @n1)]",
+    ),
+    (
+        "SOLVE([x*EXP(x) = 1, y*EXP(y) = 1], [x, y])",
+        "[x = LAMBERTW(1) AND y = LAMBERTW(1), x = LAMBERTW(1) AND y = LAMBERTW(1, @n2),"
+        " x = LAMBERTW(1, @n1) AND y = LAMBERTW(1), x = LAMBERTW(1, @n1) AND y ="
+        " LAMBERTW(1, @n2)]",
+    ),
+    (
+        "SOLVE([x*EXP(x) = 1, y = x], [x, y], Real)",
+        "[x = LAMBERTW(1) AND y = LAMBERTW(1)]",
+    ),
+    ("SOLVE([x*EXP(x) = -1, y = x], [x, y], Real)", "[]"),
+    # Both real branches, each where it is real, as `x*#e^x = a` alone has them.
+    (
+        "SOLVE([x*EXP(x) = a, y = x], [x, y], Real)",
+        "[x = IF(-#e^(-1) <= a < 0, LAMBERTW(a, -1))"
+        " AND y = IF(-#e^(-1) <= a < 0, LAMBERTW(a, -1)),"
+        " x = IF(a >= -#e^(-1), LAMBERTW(a)) AND y = IF(a >= -#e^(-1), LAMBERTW(a))]",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LAMBERT_SYSTEMS, ids=str)
+def test_a_lambert_equation_in_a_system_is_solved_on_every_branch(text, expected):
+    assert simp(text) == expected
+
+
 def test_a_root_at_a_rational_angle_is_written_as_that_angle():
     """Sympy gives four of these as arctangents of nested radicals, such as
     `ATAN(SQRT(2)*(SQRT(5) - 1)/(2*SQRT(SQRT(5) + 5)))`, which Simplify writes as the

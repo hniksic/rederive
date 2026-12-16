@@ -6641,7 +6641,8 @@ def _triangular(
     in one variable alone first. An equation in a periodic function of its variable is
     solved this way only where it has no parameters but the arbitrary integers of the
     solutions put into it, and is of a form whose families are known (see
-    `_kernel_families`)."""
+    `_kernel_families`), or where Lambert W solves it on every branch, with parameters
+    or without (see `_lambert`)."""
     if not residuals:
         return None if chosen else [{}]
     for index, residual in enumerate(residuals):
@@ -6652,8 +6653,10 @@ def _triangular(
         parameters = {
             symbol for symbol in residual.free_symbols if not _is_integer_index(symbol)
         }
-        if _in_periodic_function(residual, variable) and (
-            parameters != {variable} or _kernel_families(residual, variable) is None
+        if (
+            _in_periodic_function(residual, variable)
+            and _lambert_form(residual, variable, ()) is None
+            and (parameters != {variable} or _kernel_families(residual, variable) is None)
         ):
             # Its families of solutions aren't known, or it has parameters, and the
             # general solver gives Derive's solutions: the two of the
