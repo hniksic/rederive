@@ -81,7 +81,7 @@ The same can be typed: `x :epsilon Real (0, inf)` declares x positive.
 | Transfer Load | read a worksheet, settings, data or definitions from a file |
 | Transfer Merge | read a worksheet in after the expressions already there |
 | Transfer Save | write the worksheet to a file, in the format you choose |
-| Transfer Clear | start over, throwing away the expressions, the definitions, or both |
+| Transfer Clear | start over, throwing away the expressions, the definitions, or both; or only the hidden definitions |
 | Transfer Demo | run one of Derive's demonstrations or its users', or one of your own |
 | Transfer Print | write the worksheet to a PDF document, to print or keep |
 | Quit | leave the program, after asking for confirmation |
@@ -89,6 +89,13 @@ The same can be typed: `x :epsilon Real (0, inf)` declares x positive.
 Load, Merge and Load Utility read files written for Derive (.mth), and Derive for Windows
 worksheets (.dfw) without their plots. The functions of Derive's own utility files need no
 loading: they are [already defined](help:functions/utility-library).
+
+A definition stays in effect when the expression that made it is removed, so a worksheet
+can rely on definitions no expression on it makes, as a Derive for Windows worksheet with
+hidden functions does. Transfer Save Derive writes these hidden definitions after the
+expressions, and Load and Merge make them again without showing them. Transfer Clear
+Hidden forgets them, and where one replaced a definition an expression still shows, that
+expression's definition is in effect again.
 
 Transfer Demo lists the demonstrations in four groups, each a menu of its own: Derive's
 own, its plot galleries, and the scripts and the worksheets Derive's users contributed.

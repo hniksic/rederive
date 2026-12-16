@@ -348,6 +348,10 @@ class ParseState:
         session, as clearing them does."""
         self.withdrawn = self.withdrawn | (frozenset(names) & library.NAMES)
 
+    def reinstate(self, names: Iterable[str]) -> None:
+        """Give the library's definitions of `names` back, as a new session has them."""
+        self.withdrawn = self.withdrawn - frozenset(names)
+
     def lookup(self, spelling: str) -> str | None:
         """Canonical name for a spelling, or None if unknown."""
         found = self.resolve(spelling)

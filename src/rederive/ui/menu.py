@@ -477,9 +477,10 @@ TRANSFER_SAVE = Menu(
 # document, which any printer takes, so the menu is the file and the options of the page.
 TRANSFER_PRINT = Menu("TRANSFER PRINT:", ("File", "Options"))
 
-# Alphabetical, so the broadest command comes first, as in Derive.
+# Alphabetical, so the broadest command comes first, as in Derive. Hidden, which forgets
+# the definitions no expression makes, is Rederive's own.
 TRANSFER_CLEAR = Menu(
-    "TRANSFER CLEAR:", ("All", "Expressions", "Functions", "Variables")
+    "TRANSFER CLEAR:", ("All", "Expressions", "Functions", "Hidden", "Variables")
 )
 
 # The seven window commands, each with a unique initial.

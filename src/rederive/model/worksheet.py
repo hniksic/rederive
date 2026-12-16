@@ -11,6 +11,12 @@ Rederive's own format, deliberately similar to the original's:
   `;Text` and each following one `;Text+`, whether or not the annotations are saved,
   so that a text reads back as the one entry it was. Derive reads such a file too,
   showing each paragraph as a string;
+* after the entries, each definition in effect that no entry makes, annotated
+  `;Hidden` whether or not the annotations are saved: one an entry since removed made,
+  one a program made, or one a Derive for Windows worksheet's state held. Reading the
+  file makes these definitions again without showing them, and since they come last
+  they override what the entries define, so the definitions in effect when the file
+  was written are in effect when it is read. Derive reads them as expressions;
 * a line exceeding the line length is continued with a trailing `~`.
 
 Blank lines are ignored; one is written between records for readability, though not
@@ -67,6 +73,9 @@ QUOTE = '"'
 TEXT = "Text"
 MORE_TEXT = "Text+"
 
+#: The annotation of a definition that no entry makes, read without being shown.
+HIDDEN = "Hidden"
+
 #: The default line length, and the minimum: room for one character and the `~`.
 LINE_LENGTH = 79
 MINIMUM_LENGTH = 2
@@ -78,7 +87,8 @@ class Record:
 
     No annotation (None, the usual case for authored lines) isn't written; an empty one
     is a bare `;`. A paragraph of prose is `prose`, whose annotation says so and is
-    written whatever the annotation setting.
+    written whatever the annotation setting, as is the annotation of a hidden
+    definition.
     """
 
     text: str
@@ -103,10 +113,16 @@ def write(
     for record in records:
         if lines and not (record.prose and record.annotation == MORE_TEXT):
             lines.append("")
-        if record.annotation is not None and (annotations or record.prose):
+        kept = record.prose or record.annotation == HIDDEN
+        if record.annotation is not None and (annotations or kept):
             lines.append((comment + record.annotation).rstrip())
         lines.extend([record.text] if length is None else _continued(record.text, length))
     return "\n".join([*lines, ""]) if lines else ""
+
+
+def hidden_record(text: str) -> Record:
+    """The record of a hidden definition, written as `text`."""
+    return Record(text, HIDDEN)
 
 
 def text_records(text: Prose) -> list[Record]:

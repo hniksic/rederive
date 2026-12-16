@@ -62,6 +62,7 @@ class Snapshot:
     assignments: Mapping[str, Any]
     functions: Mapping[str, Any]
     domains: Mapping[str, Any]
+    loaded: Mapping[str, Any]
     order: tuple[str, ...]
     arbitrary: int
     integers: int
@@ -91,6 +92,7 @@ class Snapshot:
             and self.assignments == other.assignments
             and self.functions == other.functions
             and self.domains == other.domains
+            and self.loaded == other.loaded
             and self.order == other.order
             and self.arbitrary == other.arbitrary
             and self.integers == other.integers

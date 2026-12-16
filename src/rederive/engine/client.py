@@ -43,6 +43,7 @@ from rederive.engine.context import (
     StepLimitExceeded,
     TrigPower,
     domain_of_node,
+    library_definition,
     reporting,
 )
 from rederive.engine.ordering import ORDER_LIST, main_order
@@ -78,6 +79,7 @@ __all__ = [
     "decomposes",
     "domain_of_node",
     "equations_in",
+    "library_definition",
     "main_order",
     "replace",
     "reporting",

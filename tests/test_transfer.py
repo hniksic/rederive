@@ -29,13 +29,13 @@ from screen import (
     text_of,
 )
 
-from rederive import fetch
+from rederive import fetch, library
 from rederive.model import worksheet
 from rederive.model.demonstration import Action, Computed, Shown, script
 from rederive.model.markdown import escaped
 from rederive.model.session import Session
 from rederive.platform.desktop import DesktopStorage
-from rederive.syntax import LANGUAGES
+from rederive.syntax import LANGUAGES, write_expression
 from rederive.ui import menu as menus
 from rederive.ui.app import RederiveApp
 from rederive.ui.menu import mnemonic
@@ -760,6 +760,346 @@ async def test_clearing_all_is_the_other_three_at_once(session):
     assert (await session.simplify("#1")).text == "3*f + v"
 
 
+# -- hidden definitions ------------------------------------------------------
+
+
+def hidden(session):
+    return [write_expression(tree) for tree in session.hidden()]
+
+
+async def test_a_removed_definition_is_saved_hidden_and_made_without_an_entry(
+    session, file
+):
+    """Removing a line leaves what it defined in effect, as in Derive 6, so a save
+    writes that definition too, after the entries; read back, it is made without being
+    shown, and the entry that calls it reads as a call."""
+    session.author("f(x) := x^2")
+    session.author("f(3)")
+    session.remove(1, 1)
+    assert written(session, file) == "f(3)\n\n;Hidden\nf(x) := x^2\n"
+    other = Session()
+    assert not other.load(file)
+    assert texts(other) == ["f(3)"]
+    assert (await other.simplify("#1")).text == "9"
+
+
+def test_a_definition_an_entry_makes_is_not_saved_again(session, file):
+    session.author("f(x) := x^2")
+    session.author("v := 7")
+    session.author("y :epsilon Integer")
+    assert written(session, file) == "f(x) := x^2\n\nv := 7\n\ny :epsilon Integer\n"
+
+
+def test_a_hidden_definition_is_written_whatever_the_annotation_option(session, file):
+    session.author("v := 7")
+    session.author("v")
+    session.remove(1, 1)
+    session.settings.apply({"SaveAnnotation": "Omit"})
+    assert written(session, file) == "v\n\n;Hidden\nv := 7\n"
+
+
+async def test_an_overridden_definition_removed_is_saved_as_it_is_in_effect(
+    session, file
+):
+    """The later line's definition is in effect, and the hidden one comes after the
+    line that would otherwise override it on reading."""
+    session.author("f(x) := x^2")
+    session.author("f(x) := x^3")
+    session.author("f(2)")
+    session.remove(2, 2)
+    assert written(session, file) == "f(x) := x^2\n\nf(2)\n\n;Hidden\nf(x) := x^3\n"
+    other = Session()
+    other.load(file)
+    assert (await other.simplify("#2")).text == "8"
+
+
+def test_a_definition_brought_back_by_unremove_is_no_longer_hidden(session):
+    session.author("f(x) := x^2")
+    session.remove(1, 1)
+    assert hidden(session) == ["f(x) := x^2"]
+    session.unremove()
+    assert hidden(session) == []
+
+
+def test_clearing_the_expressions_hides_every_definition(session, file):
+    session.author("v := 7")
+    session.clear_expressions()
+    session.author("v")
+    assert written(session, file) == "v\n\n;Hidden\nv := 7\n"
+
+
+def test_the_librarys_definitions_and_a_variable_without_a_value_are_not_hidden(
+    session, tmp_path
+):
+    """A worksheet's state holds copies of the utility functions it used, which every
+    session has anyway, and `x :=` holds nothing."""
+    utility = tmp_path / "lib.mth"
+    utility.write_text(f"{library.text('NEWTON')}\n\nx :=\n\nCUBE(t) := t^3\n")
+    session.load_utility(utility)
+    assert hidden(session) == ["CUBE(t) := t^3"]
+
+
+def test_a_library_function_with_its_parameters_renamed_is_not_hidden(
+    session, tmp_path
+):
+    """SolvePlus.dfw's state holds NEWTON with `a` for the library's `x0`."""
+    utility = tmp_path / "lib.mth"
+    utility.write_text("NEWTON(u, x, a, n) := ITERATES(x - u/DIF(u, x), x, a, n)\n")
+    session.load_utility(utility)
+    assert hidden(session) == []
+    assert session.clear_hidden() == 0
+
+
+def test_a_renaming_that_would_capture_a_name_is_another_definition(
+    session, tmp_path
+):
+    """Renamed `x0`, the parameter `a` would become the name `x0` the body uses, but
+    this NEWTON iterates from that variable, whatever its fourth argument."""
+    utility = tmp_path / "lib.mth"
+    text = "NEWTON(u, x, a, n) := ITERATES(x - u/DIF(u, x), x, x0, n)"
+    utility.write_text(f"{text}\n")
+    session.load_utility(utility)
+    assert hidden(session) == [text]
+    assert session.clear_hidden() == 1
+
+
+def test_a_redefinition_of_a_library_function_is_hidden(session, tmp_path):
+    utility = tmp_path / "lib.mth"
+    utility.write_text("NEWTON(u, x, x0, n) := u\n")
+    session.load_utility(utility)
+    assert hidden(session) == ["NEWTON(u, x, x0, n) := u"]
+
+
+async def test_a_domain_declaration_is_saved_hidden(session, file):
+    session.author("x :epsilon Real (0, inf)")
+    session.author("SQRT(x^2)")
+    session.remove(1, 1)
+    assert written(session, file) == (
+        "SQRT(x^2)\n\n;Hidden\nx :epsilon Real (0, inf)\n"
+    )
+    other = Session()
+    other.load(file)
+    assert texts(other) == ["SQRT(x^2)"]
+    assert other.declared_interval("x") == "Positive"
+    assert (await other.simplify("#1")).text == "x"
+
+
+def test_a_value_hidden_goes_with_the_domain_declared_after_it(session, file):
+    """Read back, the value alone would take away the domain."""
+    session.author("x :epsilon Integer")
+    session.author("x := 5")
+    session.author("x :epsilon Integer")
+    session.remove(2, 2)
+    assert hidden(session) == ["x := 5", "x :epsilon Integer"]
+
+
+async def test_what_a_load_line_loaded_is_not_hidden(session, tmp_path, file):
+    """The line loads the file again when it is read; once it is removed, what it
+    loaded is hidden."""
+    (tmp_path / "lib.mth").write_text("CUBE(t) := t^3\n\nk := 11\n")
+    session.author('LOAD("lib")')
+    session.author("CUBE(k)")
+    assert written(session, file) == 'LOAD("lib")\n\nCUBE(k)\n'
+    session.remove(1, 1)
+    assert hidden(session) == ["CUBE(t) := t^3", "k := 11"]
+
+
+def test_a_block_and_the_other_formats_are_saved_without_hidden_definitions(
+    session, tmp_path, file
+):
+    session.author("f(x) := x^2")
+    session.author("f(3)")
+    session.remove(1, 1)
+    assert written(session, file, 2, 2) == "f(3)\n"
+    assert "x^2" not in markdown(session, tmp_path / "work.md")
+    python = next(each for each in LANGUAGES if each.word == "Python")
+    session.save_source(tmp_path / "work.py", python)
+    assert (tmp_path / "work.py").read_text() == "f(3)\n"
+
+
+def test_a_shared_link_holds_the_hidden_definitions(session):
+    session.author("v := 7")
+    session.author("v")
+    session.remove(1, 1)
+    assert session.written() == "v\n\n;Hidden\nv := 7\n"
+
+
+async def test_a_worksheets_hidden_functions_survive_a_save(session, tmp_path, file):
+    """A Derive 6 worksheet's functions defined and then deleted from the page, as
+    SolvePlus.dfw's are, are in its state block, with the utility functions they use.
+    Saved as a math file and read back, they work as they did."""
+    sheet = Sheet(
+        state=[
+            "DESCENT(u, v, v0, n):=ITERATES(v - u, v, v0, n)",
+            library.text("NEWTON"),
+            "SQUARES(a, b):=a^2 + b^2",
+        ]
+    )
+    sheet.expression("SQUARES(3, 4)").write(tmp_path / "plus.dfw")
+    session.load(tmp_path / "plus.dfw")
+    assert written(session, file) == (
+        "SQUARES(3, 4)\n\n"
+        ";Hidden\nDESCENT(u, v, v0, n) := ITERATES(v - u, v, v0, n)\n\n"
+        ";Hidden\nSQUARES(a, b) := a^2 + b^2\n"
+    )
+    other = Session()
+    assert not other.load(file)
+    assert texts(other) == ["SQUARES(3, 4)"]
+    assert (await other.simplify("#1")).text == "25"
+    assert hidden(other) == hidden(session)
+
+
+def test_hidden_definitions_are_saved_by_name_so_a_save_read_back_saves_the_same(
+    session, tmp_path
+):
+    session.author("z := 3")
+    session.author("f(x) := x^2")
+    session.author("B(t) := t + 1")
+    session.author("a := 1")
+    session.author("f(z)")
+    session.remove(1, 4)
+    saved = written(session, tmp_path / "first.mth")
+    assert saved == (
+        "f(z)\n\n;Hidden\na := 1\n\n;Hidden\nB(t) := t + 1\n\n"
+        ";Hidden\nf(x) := x^2\n\n;Hidden\nz := 3\n"
+    )
+    other = Session()
+    assert not other.load(tmp_path / "first.mth")
+    assert written(other, tmp_path / "second.mth") == saved
+
+
+def test_a_worksheet_saved_read_back_and_saved_again_is_the_same(session, tmp_path):
+    """As in SolvePlus.dfw, the page defines `f2` with `0.1` and the state, which is
+    last in force, with `1/10`, so that `f2` is hidden. The state defines it last;
+    read back, the page's line defines it first."""
+    sheet = Sheet(
+        state=[
+            "SQUARES(a, b):=a^2 + b^2",
+            "DESCENT(u, v, v0, n):=ITERATES(v - u, v, v0, n)",
+            "NEWTON(u, x, a, n):=ITERATES(x - u/DIF(u, x), x, a, n)",
+            "f2(x):=x - 1/10",
+        ]
+    )
+    sheet.expression("f2(x):=x - 0.1").expression("SQUARES(3, 4)")
+    sheet.write(tmp_path / "plus.dfw")
+    session.load(tmp_path / "plus.dfw")
+    saved = written(session, tmp_path / "first.mth")
+    assert saved == (
+        "f2(x) := x - 0.1\n\nSQUARES(3, 4)\n\n"
+        ";Hidden\nDESCENT(u, v, v0, n) := ITERATES(v - u, v, v0, n)\n\n"
+        ";Hidden\nf2(x) := x - 1/10\n\n"
+        ";Hidden\nSQUARES(a, b) := a^2 + b^2\n"
+    )
+    other = Session()
+    assert not other.load(tmp_path / "first.mth")
+    assert written(other, tmp_path / "second.mth") == saved
+
+
+async def test_merging_makes_the_hidden_definitions_without_showing_them(
+    session, file
+):
+    session.author("f(x) := x^2")
+    session.author("f(3)")
+    session.remove(1, 1)
+    session.save(file)
+    other = Session()
+    other.author("a")
+    assert not other.merge(file)
+    assert texts(other) == ["a", "f(3)"]
+    assert (await other.simplify("#2")).text == "9"
+
+
+async def test_a_utility_file_takes_hidden_definitions_like_any_other(session, file):
+    file.write_text("x\n\n;Hidden\nCUBE(t) := t^3\n")
+    assert not session.load_utility(file)
+    assert texts(session) == []
+    assert (await session.simplify("CUBE(2)")).text == "8"
+
+
+def test_a_line_annotated_hidden_that_defines_nothing_is_an_entry(session, file):
+    """The user may annotate an expression so."""
+    file.write_text(";Hidden\nx + 1\n")
+    session.load(file)
+    assert texts(session) == ["x + 1"]
+
+
+def test_a_hidden_definition_that_does_not_read_is_reported(session, file):
+    file.write_text("x\n\n;Hidden\nSQ(t) := t^\n")
+    assert str(session.load(file)) == "1 definition not restored (SQ)"
+    assert texts(session) == ["x"]
+
+
+async def test_names_and_parameters_of_every_kind_read_back(session, file):
+    """A file is read in Word input mode, where every name reads whole."""
+    session.settings.apply({"InputMode": "Word"})
+    session.author('GRADIENT(u, "s", k := 3) := u + k')
+    session.author("VECTORED v := v")
+    session.author("area := 2")
+    session.author("z")
+    session.remove(1, 3)
+    assert written(session, file) == (
+        "z\n\n;Hidden\narea := 2\n\n"
+        ';Hidden\nGRADIENT(u, "s", k := 3) := u + k\n\n'
+        ";Hidden\nVECTORED v := v\n"
+    )
+    other = Session()
+    other.load(file)
+    assert hidden(other) == hidden(session)
+    assert (await other.simplify('GRADIENT(1, "s")')).text == "4"
+    assert (await other.simplify("VECTORED(1, 2)")).text == "[1, 2]"
+
+
+async def test_clearing_hidden_definitions_forgets_what_no_entry_makes(session):
+    session.author("g(x) := x + 1")
+    session.author("v := 7")
+    session.author("w := 1")
+    session.remove(1, 2)
+    assert session.clear_hidden() == 2
+    assert hidden(session) == []
+    assert texts(session) == ["w := 1"]
+    assert (await session.simplify("g(1) + v + w")).text == "g + v + 1"
+
+
+async def test_clearing_hidden_definitions_puts_back_the_one_the_page_shows(session):
+    """The page's line defines `f` as it is drawn again, as reading a save of the page
+    would."""
+    session.author("f(x) := x^2")
+    session.author("f(x) := x^3")
+    session.remove(2, 2)
+    session.clear_hidden()
+    assert hidden(session) == []
+    assert (await session.simplify("f(2)")).text == "4"
+
+
+async def test_clearing_hidden_definitions_gives_a_library_function_back(
+    session, tmp_path
+):
+    utility = tmp_path / "lib.mth"
+    utility.write_text("NEWTON(u, x, x0, n) := 0\n")
+    session.load_utility(utility)
+    session.clear_hidden()
+    assert "NEWTON" not in session.functions
+    answer = await session.simplify("NEWTON(x^2 - 2, x, 1, 1)")
+    assert answer.text == "[1, 3/2]"
+
+
+def test_after_clearing_hidden_definitions_the_session_is_its_save_read_back(
+    session, file
+):
+    session.author("f(x) := x^2")
+    session.author("f(x) := x^3")
+    session.author("u := 1")
+    session.author("y :epsilon Integer")
+    session.remove(2, 3)
+    session.clear_hidden()
+    session.save(file)
+    other = Session()
+    other.load(file)
+    assert hidden(other) == []
+    assert session.function_definition("f") == other.function_definition("f")
+    assert session.assignments == other.assignments == {}
+    assert session.domains.keys() == other.domains.keys() == {"y"}
+
 # -- loading a utility file --------------------------------------------------
 
 
@@ -901,7 +1241,9 @@ async def test_transfer_lists_the_commands_the_original_lists(app):
         await pilot.press("l")
         assert band(app) == [" TRANSFER LOAD: Derive State daTa Utility"]
         await pilot.press("escape", "c")
-        assert band(app) == [" TRANSFER CLEAR: All Expressions Functions Variables"]
+        assert band(app) == [
+            " TRANSFER CLEAR: All Expressions Functions Hidden Variables"
+        ]
 
 
 async def test_the_save_targets_are_languages_of_this_century(app):
@@ -963,6 +1305,16 @@ async def test_saving_asks_for_a_name_and_writes_the_file(app, file):
         assert band(app)[0].startswith(" COMMAND:")
 
 
+async def test_a_save_says_how_many_hidden_definitions_it_wrote(app, file):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"f(x):=x^2", "enter")
+        await pilot.press("a", *"v:=7", "enter")
+        await pilot.press("a", *"f(3)", "enter")
+        app.session.remove(1, 2)
+        await pilot.press("t", "s", "d", *file.name, "enter")
+        assert message(app) == "Saved 1 expression and 2 hidden definitions"
+
+
 async def test_the_status_line_names_the_file_the_session_is_on(app, file):
     async with app.run_test() as pilot:
         await pilot.press("a", *"x", "enter")
@@ -1004,6 +1356,22 @@ async def test_a_history_with_nothing_in_it_is_not_written(app):
         await pilot.press("t", "s", "d")
         assert beeps == ["beep"]
         assert band(app)[0].startswith(" TRANSFER SAVE:")
+
+
+async def test_a_page_with_only_hidden_definitions_is_written(app, tmp_path, file):
+    """A utility file's definitions are made without entries; a save writes them
+    alone, and reading it back makes them again."""
+    (tmp_path / "lib.mth").write_text("CUBE(t) := t^3\n\nk := 11\n")
+    async with app.run_test() as pilot:
+        await pilot.press("t", "l", "u", *"lib.mth", "enter")
+        assert entries(app) == []
+        await pilot.press("t", "s", "d", *file.name, "enter")
+        assert message(app) == "Saved 2 hidden definitions"
+    assert file.read_text() == ";Hidden\nCUBE(t) := t^3\n\n;Hidden\nk := 11\n"
+    other = Session()
+    assert not other.load(file)
+    assert texts(other) == []
+    assert (await other.simplify("CUBE(k)")).text == "1331"
 
 
 async def test_the_some_range_asks_which_block_before_the_name(app, file):
@@ -1625,6 +1993,18 @@ async def test_clearing_variables_and_functions_asks_nothing(app):
         assert entries(app)[-1] == "v + 1"
 
 
+async def test_clearing_hidden_definitions_asks_nothing(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"v:=7", "enter")
+        await pilot.press("a", *"v", "enter")
+        app.session.remove(1, 1)
+        await pilot.press("t", "c", "h")
+        assert entries(app) == ["v"]
+        assert message(app) == "Enter option"
+        await pilot.press("s", "enter")
+        assert entries(app)[-1] == "v"
+
+
 # -- the demonstration -------------------------------------------------------
 
 
@@ -1801,6 +2181,24 @@ async def test_a_step_appends_the_strings_before_its_expression(app, tmp_path):
         await pilot.press("space")
         assert band(app)[0].startswith(" COMMAND:")
         assert entries(app)[7:] == ['"Done."']
+
+
+async def test_a_scripts_hidden_definitions_are_made_before_its_first_step(
+    app, tmp_path
+):
+    """As loading the file makes them, but they are no steps."""
+    path = tmp_path / "cube.dmo"
+    path.write_text("; a cube\nCUBE(2)\n\n;Hidden\nCUBE(t) := t^3\n")
+    async with app.run_test() as pilot:
+        await pilot.press("t", "d", "f", *path.name, "enter")
+        assert entries(app) == ["CUBE(2)", "8"]
+        await pilot.press("space")
+        assert entries(app) == ["CUBE(2)", "8"]
+
+
+def test_a_hidden_definition_is_no_step_of_a_script():
+    text = "; a cube\nCUBE(2)\n\n;Hidden\nCUBE(t) := t^3\n"
+    assert script(text) == (Computed("CUBE(2)", "a cube"),)
 
 
 async def test_a_demonstration_step_is_read_in_the_sessions_input_mode(app, tmp_path):

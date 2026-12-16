@@ -61,7 +61,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from rederive import platform
+from rederive import library, platform
 from rederive.display import DisplayOptions, Layout, Region, render
 from rederive.display.prose import MARGIN, ProseLayout, lay_out
 
@@ -657,6 +657,9 @@ class Session:
         self.assignments: dict[str, Node] = {}
         self.functions: dict[str, engine.Definition] = {}
         self.domains: dict[str, engine.Domain] = {}
+        #: What each file a `LOAD` line loaded defined, by the file's name as the line
+        #: writes it, so that a save knows those definitions are the line's.
+        self.loaded: dict[str, _Definitions] = {}
         #: The variable order list `Manage Ordering` writes, most main first.
         self.order: tuple[str, ...] = engine.ORDER_LIST
         #: The next free `@k` for soLve's arbitrary values. It only increases, but for an
@@ -711,6 +714,7 @@ class Session:
         other.assignments = dict(self.assignments)
         other.functions = dict(self.functions)
         other.domains = dict(self.domains)
+        other.loaded = dict(self.loaded)
         other.order = self.order
         other.arbitrary = self.arbitrary
         other.integers = self.integers
@@ -742,6 +746,7 @@ class Session:
             assignments=dict(self.assignments),
             functions=dict(self.functions),
             domains=dict(self.domains),
+            loaded=dict(self.loaded),
             order=self.order,
             arbitrary=self.arbitrary,
             integers=self.integers,
@@ -776,6 +781,7 @@ class Session:
         self.assignments = dict(snapshot.assignments)
         self.functions = dict(snapshot.functions)
         self.domains = dict(snapshot.domains)
+        self.loaded = dict(snapshot.loaded)
         self.order = snapshot.order
         self.arbitrary = snapshot.arbitrary
         self.integers = snapshot.integers
@@ -1122,16 +1128,18 @@ class Session:
             for declaration in declarations
             if isinstance(declaration, SettingDeclaration)
         }
+        held = self._held
         for found in _defining(node):
-            match found.kind:
-                case Kind.ASSIGN:
-                    self._assigned(found, settings)
-                case Kind.FUNDEF:
-                    self._defined(found)
-                case Kind.DOMAIN:
-                    declared = engine.domain_of_node(found)
-                    if declared is not None:
-                        self.domains[declared[0]] = declared[1]
+            taken = held.make(found, settings)
+            if taken is not None:
+                # Taking the value of a library variable away takes the library's too.
+                self.state.withdraw([taken])
+
+    @property
+    def _held(self) -> _Definitions:
+        """The session's definitions, its own tables held together: making a definition
+        in it makes it in the session, without declaring anything."""
+        return _Definitions(self.functions, self.assignments, self.domains)
 
     def _perform(self, result: engine.Result) -> None:
         """Perform what a command did while computing: the assignments, definitions and
@@ -1141,70 +1149,40 @@ class Session:
         `A2`, so `A2(3)` is 9 afterwards, as in Derive.
         """
         for node in result.performed:
-            if node.kind is Kind.FUNDEF:
-                self._defined(node)
-                head = node.children[0]
-                has_body = len(node.children) > 1
-                self.state.declare(
-                    FunctionDeclaration(
-                        str(node.value),
-                        parameter_names(head),
-                        has_body,
-                        head.value == VARIADIC,
-                    )
+            self._performed(node)
+
+    def _performed(self, node: Node) -> None:
+        """Perform one assignment, definition or declaration, with what it declares."""
+        if node.kind is Kind.FUNDEF:
+            self._held.define(node)
+            head = node.children[0]
+            has_body = len(node.children) > 1
+            self.state.declare(
+                FunctionDeclaration(
+                    str(node.value),
+                    parameter_names(head),
+                    has_body,
+                    head.value == VARIADIC,
                 )
-            elif node.kind is Kind.DOMAIN:
-                declared = engine.domain_of_node(node)
-                if declared is not None:
-                    self.domains[declared[0]] = declared[1]
-                    domain = str(node.value)
-                    self.state.declare(DomainDeclaration(declared[0], domain))
-            elif _is_setting(node):
-                cleared = len(node.children) == 1
-                value = "" if cleared else write_expression(node.children[1])
-                self.declare(SettingDeclaration(str(node.children[0].value), value))
-            else:
-                self._assigned(node, set())
-                target = node.children[0]
-                if target.kind is Kind.NAME:
-                    has_value = len(node.children) > 1
-                    self.state.declare(VariableDeclaration(str(target.value), has_value))
-
-    def _assigned(self, node: Node, settings: set[str]) -> None:
-        """`x := 5` gives x a value; `x :=` with nothing after it takes it away.
-
-        Either way an earlier domain declaration is overridden, so after `z :epsilon
-        Complex` and `z :=`, `z` is an undeclared, real variable again. A string is a
-        variable too, `"a1" := 25`, apart from the name `a1`. Taking the value of a
-        library variable away takes the library's too.
-        """
-        target = node.children[0]
-        if node.value != ":=" or target.kind not in (Kind.NAME, Kind.STRING):
-            # An update or an element assignment changes a value when a program runs.
-            return
-        name = variable_key(target)
-        if name in settings:
-            return
-        self.domains.pop(name, None)
-        if len(node.children) > 1:
-            self.assignments[name] = node.children[1]
+            )
+        elif node.kind is Kind.DOMAIN:
+            declared = engine.domain_of_node(node)
+            if declared is not None:
+                self.domains[declared[0]] = declared[1]
+                domain = str(node.value)
+                self.state.declare(DomainDeclaration(declared[0], domain))
+        elif _is_setting(node):
+            cleared = len(node.children) == 1
+            value = "" if cleared else write_expression(node.children[1])
+            self.declare(SettingDeclaration(str(node.children[0].value), value))
         else:
-            self.assignments.pop(name, None)
-            self.state.withdraw([name])
-
-    def _defined(self, node: Node) -> None:
-        """`F(x) := x^2` gives F a body; `F(x) :=` leaves F a function without one.
-
-        A call of a function without a body stands, with its omitted arguments filled in
-        from the parameters. An empty definition of a built-in that yields to
-        definitions gives the name back to the built-in instead.
-        """
-        name = str(node.value)
-        definition = engine.Definition.of(node)
-        if definition.body is None and name in YIELDING_FUNCTIONS:
-            self.functions.pop(name, None)
-        else:
-            self.functions[name] = definition
+            taken = self._held.assign(node)
+            if taken is not None:
+                self.state.withdraw([taken])
+            target = node.children[0]
+            if target.kind is Kind.NAME:
+                has_value = len(node.children) > 1
+                self.state.declare(VariableDeclaration(str(target.value), has_value))
 
     def declare(self, declaration: Declaration) -> bool:
         """Apply one declaration: a setting to the settings, the rest to the state.
@@ -1731,7 +1709,7 @@ class Session:
         ):
             # A definition simplified is made with the simplified body, as an
             # assignment simplified stores the simplified value.
-            self._defined(answer)
+            self._held.define(answer)
         return result
 
     async def _answered_part(self, entry: Entry, run: Command, prefix: str) -> Entry:
@@ -2861,15 +2839,29 @@ class Session:
         `Transfer Save Options` settings.
 
         Entries are written from their trees, so `x (x + 1)` is saved as `x*(x+1)`, as in
-        the original. Prose is written as `worksheet` describes.
+        the original. Prose is written as `worksheet` describes, and so are the hidden
+        definitions, which a whole history is written with (see `hidden`).
+
+        The notice says how many hidden definitions were written, if any.
         """
         records = self._records(first, last)
         platform.current().storage().write(path, self._file_text(records))
         self.file = path
+        block = list(self._block(first, last))
+        notices = []
+        hidden = sum(record.annotation == worksheet.HIDDEN for record in records)
+        if hidden:
+            expressions = sum(isinstance(entry, Entry) for entry in block)
+            saved = [_counted(hidden, "hidden definition")]
+            if expressions:
+                saved.insert(0, _counted(expressions, "expression"))
+            notices.append(f"Saved {' and '.join(saved)}")
         if self._unsaved_objects:
             self._unsaved_objects = False
-            self.notice = UNSAVED_OBJECTS
-        return len(list(self._block(first, last)))
+            notices.append(UNSAVED_OBJECTS)
+        if notices:
+            self.notice = "; ".join(notices)
+        return len(block)
 
     def written(self, first: int | None = None, last: int | None = None) -> str:
         """The file `save` would write, without writing it anywhere.
@@ -2881,7 +2873,11 @@ class Session:
 
     def _records(self, first: int | None, last: int | None) -> list[worksheet.Record]:
         """The history as a file's records: an expression each, with its note, and a
-        paragraph of prose each."""
+        paragraph of prose each; and after the whole history, a hidden definition each.
+
+        A block of the history is written without hidden definitions, as it is not the
+        worksheet the definitions are hidden from.
+        """
         records: list[worksheet.Record] = []
         for entry in self._block(first, last):
             if isinstance(entry, Note):
@@ -2890,7 +2886,108 @@ class Session:
                 records.append(
                     worksheet.Record(write_expression(entry.node), self._noted(entry))
                 )
+        if first is None and last is None:
+            records += [
+                worksheet.hidden_record(write_expression(tree)) for tree in self.hidden()
+            ]
         return records
+
+    def hidden(self) -> list[Node]:
+        """The trees of the hidden definitions: those in force that no entry of the
+        history makes, as a save writes them.
+
+        A definition is hidden when reading the history's entries into a session of
+        their own would not leave it in force as it is here (see `_page`): an entry
+        since removed made it, perhaps over the definition of an entry still there, or
+        a file loaded by a `LOAD` line since removed, or a program, or a worksheet's
+        state; or an entry made it that a later one on the page overrides, as after
+        moving entries. Written after the entries and read after them, the hidden
+        definitions are what is in force once a save is read back.
+
+        Only what is in force counts: a function's definition where the name is a
+        function, and a variable's value and domain where it is a variable. Neither a
+        definition the same as the pre-defined library's, which every session has, nor
+        a variable declared without a value, which holds nothing, is hidden.
+        """
+        return self._hidden(self._page()[0]).trees()
+
+    def _page(self) -> tuple[_Definitions, dict[str, list[Node]]]:
+        """The definitions the history's entries make, read in order into a session
+        that has none, and the trees that make each name's, in order.
+
+        An entry makes what entering it makes (see `_define`), and a `LOAD` line also
+        what its file defined when the line loaded it (see `loaded`). Nothing is parsed,
+        computed or loaded.
+        """
+        page = _Definitions()
+        making: dict[str, list[Node]] = {}
+        for entry in self.entries:
+            if not isinstance(entry, Entry):
+                continue
+            for found in _defining(entry.value):
+                name = _defined_by(found)
+                if name is None or (found.kind is Kind.ASSIGN and _is_setting(found)):
+                    continue
+                page.make(found)
+                making.setdefault(name, []).append(found)
+            for call in _load_calls(entry.node):
+                loaded = self.loaded.get(str(call.children[1].value))
+                if loaded is None:
+                    continue
+                page.take(loaded)
+                for tree in loaded.trees():
+                    name = _defined_by(tree)
+                    if name is not None:
+                        making.setdefault(name, []).append(tree)
+        return page, making
+
+    def _hidden(self, page: _Definitions) -> _Definitions:
+        """The session's definitions in force that `page`, the definitions the history
+        makes, does not hold as they are here (see `hidden`).
+
+        A variable's value and domain go together: where either is hidden, both are,
+        so that the value read back does not take away the domain declared after it.
+        """
+        hidden = _Definitions()
+        for name, definition in self.functions.items():
+            if name not in self.state.functions or _same_definition(
+                definition, page.functions.get(name)
+            ):
+                continue
+            if self._library_function(name, definition):
+                continue
+            hidden.functions[name] = definition
+        for name in dict.fromkeys([*self.assignments, *self.domains]):
+            if name in self.state.functions:
+                continue
+            value, domain = self.assignments.get(name), self.domains.get(name)
+            if _same_part(value, page.assignments.get(name)) and _same_domain(
+                domain, page.domains.get(name)
+            ):
+                continue
+            if domain is None and self._library_value(name, value):
+                continue
+            if value is not None:
+                hidden.assignments[name] = value
+            if domain is not None:
+                hidden.domains[name] = domain
+        return hidden
+
+    def _library_function(self, name: str, definition: engine.Definition) -> bool:
+        """Whether the pre-defined library, in force for `name`, defines the function
+        so, perhaps with its parameters named otherwise (see `_renamed_definition`)."""
+        if name in self.state.withdrawn or name not in library.FUNCTIONS:
+            return False
+        if name in library.COMPUTED:
+            return False
+        return _renamed_definition(definition, engine.library_definition(name))
+
+    def _library_value(self, name: str, value: Node | None) -> bool:
+        """Whether the pre-defined library, in force for `name`, gives the variable
+        `value`."""
+        if name in self.state.withdrawn or name not in library.VARIABLES:
+            return False
+        return _same_part(value, engine.library_definition(name).body)
 
     def _file_text(self, records: Iterable[worksheet.Record]) -> str:
         """Records as a math file, laid out the way the save settings ask for.
@@ -3170,18 +3267,15 @@ class Session:
 
         A `LOAD` anywhere else, or of anything but a string, loads when the line is
         simplified.
+
+        What each file defined is kept in `loaded`, as the definitions of the line.
         """
-        if _is_load(node):
-            calls = [node]
-        elif node.kind is Kind.VECTOR and node.children and all(
-            _is_load(child) for child in node.children
-        ):
-            calls = list(node.children)
-        else:
-            return LoadReport()
         report = LoadReport()
-        for call in calls:
-            report.extend(self._loaded(str(call.children[1].value))[1])
+        for call in _load_calls(node):
+            written = str(call.children[1].value)
+            before = self._held.copy()
+            report.extend(self._loaded(written)[1])
+            self.loaded[written] = self._held.since(before)
         return report
 
     def _loaded(self, written: str) -> tuple[bool, LoadReport]:
@@ -3319,11 +3413,16 @@ class Session:
 
         The history is not cleared: the steps are appended to it. A worksheet's state
         block is restored here, before any step, as loading it restores it, and saving
-        afterwards is as after loading it (see `_read_from`).
+        afterwards is as after loading it (see `_read_from`). So are a script's hidden
+        definitions made before any step, which are no steps.
         """
         report = LoadReport()
         if not isinstance(contents, dfw.Worksheet):
             moves = demonstration.script(contents, action)
+            hidden = demonstration.hidden(contents)
+            with self.reading_file(path), self._defining_ahead(hidden):
+                for line in hidden:
+                    self._made_hidden(line, report)
             return Demonstration(path, moves, report, action)
         with self.reading_file():
             restored = self._restore(contents.state)
@@ -3435,7 +3534,8 @@ class Session:
 
         The paragraphs of a text, strings annotated as `worksheet` describes, are one
         entry of prose, which takes no number. A string annotated otherwise, or not at
-        all, is an expression, as a caption in Derive's own files is.
+        all, is an expression, as a caption in Derive's own files is. A hidden definition
+        is made without being shown (see `_made_hidden`).
         """
         self.source = path
         if isinstance(contents, dfw.Worksheet):
@@ -3468,6 +3568,8 @@ class Session:
                         self._note(Prose(tuple(text)))
                     continue
                 text = None
+                if written == worksheet.HIDDEN and self._made_hidden(line, report):
+                    continue
                 annotation = _annotation(written)
                 try:
                     result = self._entered(line, annotation, rename, loads=True)
@@ -3483,6 +3585,31 @@ class Session:
                 report.extend(result.loaded)
         self.file = path
         return report
+
+    def _made_hidden(self, line: str, report: LoadReport) -> bool:
+        """Make the hidden definition a file's `line` holds, as loading a utility file
+        makes one, and say whether the line was one.
+
+        A line that defines nothing is not, though annotated as one, as the user may
+        annotate an entry so: it is read as an entry. A line that doesn't parse is a
+        definition not restored if it has a definition's head.
+        """
+        try:
+            result = parse_expression(line, self.state)
+        except UNREADABLE:
+            refused = self._refused_in(line)
+            if refused is not None:
+                report.refused += refused
+                return True
+            if _head(line) is None:
+                return False
+            report.not_restored.append(_defined_name(line))
+            return True
+        if not _defines_only(result.node):
+            return False
+        report.ignored += self._declared(_on_input(result.node, result.declarations))
+        self._define(result.node, result.declarations)
+        return True
 
     def _read_from(self, path: Path, sheet: dfw.Worksheet) -> None:
         """Name the file the history is saved to after reading the worksheet `sheet`
@@ -3767,6 +3894,26 @@ class Session:
         """
         self.functions.clear()
         self.state.clear(ClearWhat.FUNCTIONS)
+
+    def clear_hidden(self) -> int:
+        """Forget the hidden definitions, those a save writes as hidden (see `hidden`),
+        and say how many there were.
+
+        Each name with one is given what the history's entries make of it, as reading
+        a save of the history back into a new session would: an entry's definition
+        that a removed one overrode is in force again, from the entry's own tree, and a
+        name no entry defines is no longer defined, so that the library's definition
+        of it is in force again if it has one. Nothing is parsed, computed or loaded.
+        """
+        page, making = self._page()
+        hidden = self._hidden(page)
+        names = dict.fromkeys([*hidden.assignments, *hidden.domains, *hidden.functions])
+        for name in names:
+            self._forget(name)
+            self.state.reinstate([name])
+            for tree in making.get(name, ()):
+                self._performed(tree)
+        return len(hidden.trees())
 
     def clear_all(self) -> None:
         """Clear expressions, variables and functions."""
@@ -4302,6 +4449,249 @@ def _rewrite_annotation(annotation: str, rename: Rename) -> str:
 
 
 @dataclass
+class _Definitions:
+    """Definitions by name, as a session holds them: function bodies, values and
+    domains.
+
+    The session's own tables are held as one (see `Session._held`), and so are the
+    definitions its history's entries make in a session of their own (see
+    `Session._page`), and those a file's `LOAD` made.
+
+    A name declared a variable keeps a function's definition it had, which is no
+    longer in force; so does a name defined a function keep its value. Which of the two
+    the name is, the parse state says.
+    """
+
+    functions: dict[str, engine.Definition] = field(default_factory=dict)
+    assignments: dict[str, Node] = field(default_factory=dict)
+    domains: dict[str, engine.Domain] = field(default_factory=dict)
+
+    def make(self, found: Node, settings: Iterable[str] = ()) -> str | None:
+        """Make the definition `found`, the tree of an assignment, a function's
+        definition or a domain declaration; another tree defines nothing.
+
+        Returns the name whose value an empty assignment took away, which takes away
+        the library's value too, or None.
+        """
+        match found.kind:
+            case Kind.ASSIGN:
+                return self.assign(found, settings)
+            case Kind.FUNDEF:
+                self.define(found)
+            case Kind.DOMAIN:
+                declared = engine.domain_of_node(found)
+                if declared is not None:
+                    self.domains[declared[0]] = declared[1]
+        return None
+
+    def assign(self, node: Node, settings: Iterable[str] = ()) -> str | None:
+        """`x := 5` gives x a value; `x :=` with nothing after it takes it away, and
+        is the name returned.
+
+        Either way an earlier domain declaration is overridden, so after `z :epsilon
+        Complex` and `z :=`, `z` is an undeclared, real variable again. A string is a
+        variable too, `"a1" := 25`, apart from the name `a1`. An assignment of a setting
+        in `settings` assigns no variable.
+        """
+        name = _assigned_name(node)
+        if name is None or name in settings:
+            return None
+        self.domains.pop(name, None)
+        if len(node.children) > 1:
+            self.assignments[name] = node.children[1]
+            return None
+        self.assignments.pop(name, None)
+        return name
+
+    def define(self, node: Node) -> None:
+        """`F(x) := x^2` gives F a body; `F(x) :=` leaves F a function without one.
+
+        A call of a function without a body stands, with its omitted arguments filled in
+        from the parameters. An empty definition of a built-in that yields to
+        definitions gives the name back to the built-in instead.
+        """
+        name = str(node.value)
+        definition = engine.Definition.of(node)
+        if definition.body is None and name in YIELDING_FUNCTIONS:
+            self.functions.pop(name, None)
+        else:
+            self.functions[name] = definition
+
+    def take(self, other: _Definitions) -> None:
+        """Make the definitions `other` holds, over these."""
+        self.functions.update(other.functions)
+        for name, value in other.assignments.items():
+            self.domains.pop(name, None)
+            self.assignments[name] = value
+        self.domains.update(other.domains)
+
+    def since(self, before: _Definitions) -> _Definitions:
+        """The definitions made since these were `before`: each name's that is not the
+        one it had then."""
+        return _Definitions(
+            _changed(before.functions, self.functions),
+            _changed(before.assignments, self.assignments),
+            _changed(before.domains, self.domains),
+        )
+
+    def copy(self) -> _Definitions:
+        return _Definitions(
+            dict(self.functions), dict(self.assignments), dict(self.domains)
+        )
+
+    def trees(self) -> list[Node]:
+        """The trees that make these definitions, by name in the order of `_by_name`:
+        a variable's value and then its domain, which a value would take away, and a
+        function's definition.
+
+        The order is that of the names alone, not of when they were defined, so that
+        a session read back from these trees gives the same trees again. It doesn't
+        change what they define: a definition is looked up when it is called, and a
+        file's line may call a function defined further down.
+        """
+        trees = []
+        names = {*self.assignments, *self.domains, *self.functions}
+        for name in sorted(names, key=_by_name):
+            value, domain = self.assignments.get(name), self.domains.get(name)
+            if value is not None:
+                trees.append(_assignment_tree(name, value))
+            declared = None if domain is None else _domain_tree(name, domain)
+            if declared is not None:
+                trees.append(declared)
+            if name in self.functions:
+                trees.append(self.functions[name].tree(name))
+        return trees
+
+
+def _by_name(name: str) -> tuple[str, str]:
+    """What orders definitions by `name`: the name with case ignored, and then as it is
+    spelled, an order that is the same whether case is significant or not."""
+    return name.casefold(), name
+
+
+def _changed(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    """The entries of `after` that are not those of `before`, by identity: a definition
+    made again is a new one, even when it is the same."""
+    return {
+        name: value for name, value in after.items() if before.get(name) is not value
+    }
+
+
+def _assigned_name(node: Node) -> str | None:
+    """The variable an assignment `x := ...` gives a value or takes it away from, or
+    None for an update or an element assignment, which change a value when a program
+    runs."""
+    target = node.children[0]
+    if node.value != ":=" or target.kind not in (Kind.NAME, Kind.STRING):
+        return None
+    return variable_key(target)
+
+
+def _defined_by(node: Node) -> str | None:
+    """The name a definition tree defines, of a variable, a function or a domain, or
+    None if it defines none; a setting's is a name too."""
+    match node.kind:
+        case Kind.ASSIGN:
+            return _assigned_name(node)
+        case Kind.FUNDEF:
+            return str(node.value)
+        case Kind.DOMAIN:
+            declared = engine.domain_of_node(node)
+            return None if declared is None else declared[0]
+    return None
+
+
+def _variable_target(name: str) -> Node:
+    """The tree of variable `name`, a string variable by its text in quotes (see
+    `variable_key`)."""
+    if name.startswith('"'):
+        return Node(Kind.STRING, 0, 0, value=name[1:-1])
+    return Node(Kind.NAME, 0, 0, value=name)
+
+
+def _assignment_tree(name: str, value: Node) -> Node:
+    """The tree of `name := value`."""
+    return Node(Kind.ASSIGN, 0, 0, (_variable_target(name), value), ":=")
+
+
+def _domain_tree(name: str, domain: engine.Domain) -> Node | None:
+    """The tree of the declaration of `domain` for `name`, as `domain_of_node` reads
+    it, or None for a domain no declaration names."""
+    if domain.kind is engine.DomainKind.UNKNOWN:
+        return None
+    children = [_variable_target(name)]
+    if domain.low is not None and domain.high is not None:
+        brackets = ("[" if domain.closed_low else "(") + (
+            "]" if domain.closed_high else ")"
+        )
+        children.append(
+            Node(Kind.INTERVAL, 0, 0, (domain.low, domain.high), brackets)
+        )
+    return Node(Kind.DOMAIN, 0, 0, tuple(children), str(domain.kind))
+
+
+def _same_definition(
+    one: engine.Definition | None, other: engine.Definition | None
+) -> bool:
+    """Whether two function definitions, or their absence, are the same."""
+    if one is None or other is None:
+        return one is other
+    count = len(one.names)
+    return (
+        one.names == other.names
+        and one.variadic == other.variadic
+        and _same_part(one.body, other.body)
+        and all(_same_part(one.default(at), other.default(at)) for at in range(count))
+    )
+
+
+def _renamed_definition(one: engine.Definition, other: engine.Definition) -> bool:
+    """Whether the function definition `one` is `other` with its parameters named
+    otherwise: the same once each parameter of `one` takes the name of `other`'s at its
+    place, in the body and the defaults.
+
+    The renaming must not capture a name: where a name in `one` other than a parameter
+    is the name of a parameter of `other`, renaming would make it that parameter, and
+    the two are not the same. A parameter that is a string keeps its name.
+    """
+    count = len(one.names)
+    if count != len(other.names) or one.variadic != other.variadic:
+        return False
+    renamed: dict[str, str] = {}
+    for mine, theirs in zip(one.names, other.names, strict=True):
+        if mine.startswith('"') or theirs.startswith('"'):
+            if mine != theirs:
+                return False
+        elif renamed.setdefault(mine, theirs) != theirs:
+            return False
+    return _same_part(one.body, other.body, renamed) and all(
+        _same_part(one.default(at), other.default(at), renamed) for at in range(count)
+    )
+
+
+def _same_domain(one: engine.Domain | None, other: engine.Domain | None) -> bool:
+    """Whether two domains, or their absence, are the same."""
+    if one is None or other is None:
+        return one is other
+    return (
+        one.kind == other.kind
+        and one.closed_low == other.closed_low
+        and one.closed_high == other.closed_high
+        and _same_part(one.low, other.low)
+        and _same_part(one.high, other.high)
+    )
+
+
+def _same_part(
+    one: Node | None, other: Node | None, renamed: Mapping[str, str] | None = None
+) -> bool:
+    """Whether two trees, or their absence, mean the same (see `_same_tree`)."""
+    if one is None or other is None:
+        return one is other
+    return _same_tree(one, other, renamed)
+
+
+@dataclass
 class _Restored:
     """What `Session._restore` did with a worksheet's state block.
 
@@ -4404,6 +4794,17 @@ class LoadReport:
             left = [_counted(count, noun) for count, noun in counts if count]
             parts.append(f"{' and '.join(left)} not loaded")
         return "; ".join(parts)
+
+
+def _load_calls(node: Node) -> list[Node]:
+    """The `LOAD` calls entering `node` performs: those of a `LOAD` of a string, or of a
+    vector of nothing else."""
+    if _is_load(node):
+        return [node]
+    if node.kind is Kind.VECTOR and node.children:
+        if all(_is_load(child) for child in node.children):
+            return list(node.children)
+    return []
 
 
 def _is_load(node: Node) -> bool:
@@ -4552,21 +4953,33 @@ def _reads_back(text: str, node: Node, state: ParseState) -> bool:
         return False
 
 
-def _same_tree(one: Node, other: Node) -> bool:
+def _same_tree(one: Node, other: Node, renamed: Mapping[str, str] | None = None) -> bool:
     """Whether two trees mean the same, ignoring spans and spelling.
 
     Nodes compare unequal when they cover different text, as every rewritten line
     does, and `x y` and `x*y` are the same expression. A numeral's digits do count,
     since `0FF` and `255` are equal only in one base.
 
+    With `renamed`, each name in `one` it has is compared as the name it maps to, and
+    a name in `one` it doesn't have must not be one it maps to: `one` with the names
+    renamed would have it in two roles that `other` tells apart.
+
     The trees are walked with a stack of their pairs of nodes, not by recursion, so
     trees of any depth compare.
     """
+    renamed = renamed or {}
+    targets = set(renamed.values())
     pending = [(one, other)]
     while pending:
         one, other = pending.pop()
         one_label, one_children = _shape(one)
         other_label, other_children = _shape(other)
+        if renamed and one.kind is Kind.NAME:
+            name = str(one.value)
+            if name in renamed:
+                one_label = (one.kind, renamed[name], None)
+            elif name in targets:
+                return False
         if one_label != other_label or len(one_children) != len(other_children):
             return False
         pending.extend(zip(one_children, other_children))
@@ -4663,6 +5076,16 @@ def _on_input(node: Node, declarations: Iterable[Declaration]) -> list[Declarati
         if not isinstance(declaration, SettingDeclaration)
         or declaration.setting in settings
     ]
+
+
+def _defines_only(node: Node) -> bool:
+    """Whether entering `node` defines or declares something and does nothing else:
+    it is a definition, or a vector of nothing else."""
+    return all(
+        found.kind in (Kind.ASSIGN, Kind.FUNDEF, Kind.DOMAIN)
+        for found in _defining(node)
+        if found.kind is not Kind.VECTOR or not found.children
+    )
 
 
 def _defining(node: Node) -> Iterator[Node]:

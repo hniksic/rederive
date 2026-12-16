@@ -153,9 +153,10 @@ async def test_a_worksheet_saved_with_its_state_reads_back_and_computes_alike(
     for text, answer in [
         ("count(10)", "385"),
         ("h", "x + x"),
-        # Reading the file assigns what the worksheet assigns; a program's effect
-        # came from simplifying, which reading doesn't repeat.
-        ("glob", "7"),
+        # A program's effect came from simplifying, which reading doesn't repeat, but
+        # the value it left is saved as a hidden definition, which overrides the
+        # worksheet's `glob := 7`.
+        ("glob", "10"),
         ("IF(v = v, 1, 2)", "1"),
         ("p AND NOT p", "false"),
         ("FACTOR(12)", "2^2*3"),

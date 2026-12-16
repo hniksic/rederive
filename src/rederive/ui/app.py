@@ -1512,6 +1512,7 @@ class RederiveApp(App[None]):
             (menus.TRANSFER_CLEAR, "All"): self._command_clear_all,
             (menus.TRANSFER_CLEAR, "Expressions"): self._command_clear_expressions,
             (menus.TRANSFER_CLEAR, "Functions"): self._command_clear_functions,
+            (menus.TRANSFER_CLEAR, "Hidden"): self._command_clear_hidden,
             (menus.TRANSFER_CLEAR, "Variables"): self._command_clear_variables,
             (menus.TRANSFER_LOAD, "Derive"): self._command_load,
             (menus.TRANSFER_LOAD, "State"): self._command_load_state,
@@ -2015,7 +2016,8 @@ class RederiveApp(App[None]):
         self.at_menu(partial(self._save_worksheet, empty))
 
     def _save_worksheet(self, empty: Callable[[], None] | None) -> None:
-        if not self.session.entries and empty is not None:
+        nothing = not self.session.entries and not self.session.hidden()
+        if nothing and empty is not None:
             empty()
         self._run_command(menus.TRANSFER_SAVE, "Derive")
 
@@ -4412,7 +4414,15 @@ class RederiveApp(App[None]):
     # -- Transfer ----------------------------------------------------------
 
     def _command_save(self) -> None:
-        """Save the worksheet as a math file, asking for the block if Range is Some."""
+        """Save the worksheet as a math file, asking for the block if Range is Some.
+
+        A history without entries is saved when the session has hidden definitions,
+        which are then all the file holds, as there is no block to ask for.
+        """
+        if not self.session.entries and self.session.hidden():
+            self.block = (None, None)
+            self._ask_file(SAVE_PROMPT, self._save, worksheet.SUFFIX)
+            return
         self._begin_save(SAVE_PROMPT, self._save, worksheet.SUFFIX)
 
     def _chose_block(
@@ -4832,6 +4842,12 @@ class RederiveApp(App[None]):
 
     def _command_clear_functions(self) -> None:
         self.session.clear_functions()
+        self._done_with_menu()
+
+    def _command_clear_hidden(self) -> None:
+        """Forget the definitions no expression makes, without confirmation, as the
+        expressions stay."""
+        self.session.clear_hidden()
         self._done_with_menu()
 
     def _clearing(self, clear: Callable[[], None]) -> None:

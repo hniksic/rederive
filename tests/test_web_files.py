@@ -976,6 +976,18 @@ async def test_save_with_nothing_to_save_says_so_on_the_page(page, storage, monk
         assert not _prompted(app)
 
 
+async def test_save_with_only_hidden_definitions_downloads_them(page, storage):
+    app = _app(page, storage)
+    app.session.author("v := 7")
+    app.session.remove(1, 1)
+    async with app.run_test() as pilot:
+        page.handlers["save"]()
+        await pilot.pause()
+        assert page.notices == []
+        await pilot.press(*"mine", "enter")
+        assert page.downloads == [("mine.mth", ";Hidden\nv := 7\n")]
+
+
 async def test_save_mid_computation_asks_once_it_is_aborted(page, storage):
     from test_compute import Blocking, settle, simplify
 
