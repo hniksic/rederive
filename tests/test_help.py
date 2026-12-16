@@ -643,9 +643,30 @@ async def test_f1_opens_line_editing_and_gives_the_line_back(app):
         await idle(pilot)
         assert app.helping is None
         assert prompt(app) == ("AUTHOR expression:", "x^2+1")
-        assert message(app) == "Enter expression (F1: help)"
+        assert message(app) == "Enter expression (Ctrl-L: text, F1: help)"
         await pilot.press("enter")
         assert [entry.text for entry in app.session.entries] == ["x^2 + 1"]
+
+
+async def test_f1_on_a_text_line_opens_writing_text_and_gives_the_line_back(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", "ctrl+l", *"<b>One")
+        await pilot.press("f1")
+        await idle(pilot)
+        assert dialog(app).address == helps.WRITING_TEXT
+        await pilot.press("escape")
+        await idle(pilot)
+        assert prompt(app) == ("AUTHOR text:", "<b>One")
+        await pilot.press("enter", "enter")
+        assert app.session.entries[0].prose.text == "One"
+
+
+def test_the_page_on_text_names_every_tag_the_reader_knows():
+    source = DOCUMENT.page(helps.WRITING_TEXT).source
+    tags = ["<b>", "<i>", "<u>", "<sup>", "<sub>", "<font color=", "<font size=+1>"]
+    tags += ["<br>", "<p align=", "indent=", "hang=", "<li>"]
+    entities = ["&lt;", "&amp;", "&gt;", "&quot;", "&Tab;"]
+    assert [each for each in tags + entities if each not in source] == []
 
 
 @pytest.mark.parametrize("size", [(100, 24), (64, 24)])

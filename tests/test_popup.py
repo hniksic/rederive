@@ -147,7 +147,7 @@ async def test_paste_is_offered_once_something_is_copied(app):
         assert greyed(app) == []
 
 
-async def test_prose_can_be_deleted_but_not_edited(app):
+async def test_prose_can_be_deleted_and_edited(app):
     async with app.run_test(size=SIZE) as pilot:
         put(app, "x")
         app.session._note(Prose((Paragraph((Run("Some text"),)),)))
@@ -156,8 +156,10 @@ async def test_prose_can_be_deleted_but_not_edited(app):
         await pilot.pause()
         await pilot.click(app.work_area.content, (4, row), button=3)
         assert app.mode == "popup"
-        assert greyed(app) == ["Edit", "Paste"]
-        assert highlighted_word(app) == "Delete"
+        assert greyed(app) == ["Paste"]
+        assert highlighted_word(app) == "Edit"
+        await pilot.press("enter")
+        assert prompt(app) == ("EDIT text:", "Some text")
 
 
 async def test_escape_and_a_click_elsewhere_close_the_menu(app):

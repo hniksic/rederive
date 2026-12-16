@@ -27,7 +27,7 @@ from textual.message import Message
 from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import Input, Static, TextArea
-from textual.widgets.text_area import Edit, EditResult, Location
+from textual.widgets.text_area import Edit, EditResult, Location, WrappedDocument
 
 from rederive import memory
 from rederive.display.glyphs import BOLD, ITALIC
@@ -600,7 +600,7 @@ class WorkArea(VerticalScroll):
         selected: int | None,
         rect: tuple[int, int, int, int] | None,
         width: int | None = None,
-        edited: tuple[int, Rect] | None = None,
+        edited: tuple[int, Rect | None] | None = None,
         height: int | None = None,
         extra: Collection[int] = (),
     ) -> None:
@@ -612,10 +612,10 @@ class WorkArea(VerticalScroll):
         from corner to corner, prose by its bar. The pane follows only the one at
         `selected`, the cursor.
 
-        `edited` is the entry being edited and the rectangle of what is edited in it,
-        which is drawn in the palette's edit ink, as Derive 6 hatches it, with a darker
-        ink where the highlight covers it. The highlight may be elsewhere, or around
-        more than the edited part."""
+        `edited` is the entry being edited and the rectangle of what is edited in it, or
+        None for the whole of a text, which is drawn in the palette's edit ink, as Derive
+        6 hatches it, with a darker ink where the highlight covers it. The highlight may
+        be elsewhere, or around more than the edited part."""
         styles = self.app.palette.styles
         width = max(1, width or self.size.width or WIDTH)
         extra = {
@@ -666,6 +666,11 @@ class WorkArea(VerticalScroll):
         target = None
         if edited is not None:
             index, area = edited
+            if area is None:
+                note = entries[index]
+                assert isinstance(note, Note)
+                laid = note.layout(width)
+                area = (0, 0, laid.height, laid.width)
             shift = self.shift if index == selected else 0
             target = _marks(starts[index], indents[index], area, shift)
         marks: dict[int, tuple[int, int]] = {}
@@ -1139,7 +1144,17 @@ class AuthorText(_Constants, KillRing, TextArea):
     than the row with the innermost bracket still open, so the arguments of a call line
     up a level under it. Tab and Shift-Tab adjust it.
 
-    The field grows with its text up to `MAX_ROWS` rows, then scrolls. It has the same
+    While the line holds prose rather than an expression (`prose`), nothing is parsed. A
+    text is complete once it ends with an empty row: Enter on an empty last row enters
+    it, and anywhere else starts a new paragraph at the cursor. A new row starts at the
+    left edge, and the glyphs of the constants are drawn as the characters they are, as
+    prose draws them. A paragraph too long for the field wraps at its words onto further
+    rows on screen, while it stays one row of the text: Up, Down, Home, End, Ctrl-U and
+    Ctrl-K go by the rows on screen, and Enter's empty last row is a paragraph's.
+
+    The field grows with its text, a row for each row on screen, up to `MAX_ROWS` rows
+    for an expression and `text_rows` for prose, then scrolls. An expression's long row
+    scrolls sideways instead of wrapping, as the other lines do. The field has the same
     overwrite mode and kill ring as the other lines. Ctrl-K at the end of a row kills
     the line break, joining the rows.
     """
@@ -1158,13 +1173,20 @@ class AuthorText(_Constants, KillRing, TextArea):
     #: expressions it is built from stay in view.
     MAX_ROWS = 5
 
+    #: Rows of the screen under the field: a blank row, the message line and the status
+    #: line, which `text_rows` counts with the field.
+    BELOW = 3
+
     #: One level of indentation, as laid-out text uses.
     INDENT = INDENT
 
     overwrite = False
 
+    #: Whether the line holds prose, rather than an expression (see `prose`).
+    _prose = False
+
     class Submitted(Message):
-        """Enter on a complete expression."""
+        """Enter on a complete expression, or on prose ended by an empty row."""
 
         def __init__(self, value: str) -> None:
             super().__init__()
@@ -1174,7 +1196,11 @@ class AuthorText(_Constants, KillRing, TextArea):
     Pasted = PromptLine.Pasted
 
     def __init__(
-        self, kills: list[str], unfinished: Callable[[str], bool], **arguments: Any
+        self,
+        kills: list[str],
+        unfinished: Callable[[str], bool],
+        room: Callable[[], int],
+        **arguments: Any,
     ) -> None:
         super().__init__(
             soft_wrap=False,
@@ -1185,6 +1211,9 @@ class AuthorText(_Constants, KillRing, TextArea):
         )
         self._start_ring(kills)
         self.unfinished = unfinished
+        #: The columns the field takes on its line, scrollbar included, which the line
+        #: knows before the field is laid out.
+        self.room = room
 
     @property
     def value(self) -> str:
@@ -1194,20 +1223,68 @@ class AuthorText(_Constants, KillRing, TextArea):
     def value(self, text: str) -> None:
         self.load_text(text)
         self.move_cursor(self.document.end)
-        self._fit()
+        self.fit()
+
+    @property
+    def prose(self) -> bool:
+        """Whether the line holds prose, a paragraph per row wrapped to the field, rather
+        than an expression."""
+        return self._prose
+
+    @prose.setter
+    def prose(self, prose: bool) -> None:
+        self._prose = prose
+        self.soft_wrap = prose
+        self.fit()
 
     @property
     def rows(self) -> int:
-        return self.document.line_count
+        """The rows the text takes on screen: one per row of the text, and for prose,
+        one more for each place a paragraph wraps."""
+        return self.wrapped_document.height
 
-    def _fit(self) -> None:
-        """Size the field to its text, up to `MAX_ROWS`."""
-        self.styles.height = min(self.rows, self.MAX_ROWS)
+    @property
+    def wrap_width(self) -> int:
+        """The columns prose wraps to: the field's, less a column for the cursor at the
+        end of a row, and one for the scrollbar where the text needs it.
+
+        They come from `room` rather than from the field's place on the screen, which a
+        field just shown doesn't have yet: so the text that comes up on the line is
+        wrapped, and the field sized, before it is first drawn."""
+        if not self.soft_wrap:
+            return 0
+        width = max(1, self.room() - 1)
+        wrapped = WrappedDocument(self.document, width, self.indent_width)
+        if wrapped.height > self.text_rows:
+            width = max(1, width - int(self.styles.scrollbar_size_vertical))
+        return width
+
+    @property
+    def text_rows(self) -> int:
+        """The rows prose grows to before it scrolls: `MAX_ROWS` at least, and up to
+        what leaves half the screen to the windows above, the field and the rows under
+        it taking the other half. A paragraph of a worksheet often wraps to more rows
+        than a program has."""
+        return max(self.MAX_ROWS, self.app.size.height // 2 - self.BELOW)
+
+    def fit(self) -> None:
+        """Size the field to its text, up to its limit, keeping the cursor in view.
+
+        Prose is wrapped to the field as it is, so this follows a change of the text and
+        of the screen's size."""
+        limit = self.text_rows if self.prose else self.MAX_ROWS
+        self.styles.height = min(self.rows, limit)
+        self.call_after_refresh(self.scroll_cursor_visible)
+
+    def _on_resize(self) -> None:
+        """Wrap prose to the field's new width, and size the field to the result."""
+        super()._on_resize()
+        self.fit()
 
     def edit(self, edit: Edit) -> EditResult:
         """Make an edit and resize to the result; every change of the text ends here."""
         result = super().edit(edit)
-        self._fit()
+        self.fit()
         return result
 
     async def _on_key(self, event: events.Key) -> None:
@@ -1234,16 +1311,36 @@ class AuthorText(_Constants, KillRing, TextArea):
         self.post_message(self.Pasted(event.text))
 
     def _submits(self) -> bool:
-        """Whether Enter enters the text, rather than starting a new row."""
+        """Whether Enter enters the text, rather than starting a new row.
+
+        Prose is entered from an empty last row, one of blanks included, with no
+        selection for Enter to replace: the row that ends the text is no paragraph of it,
+        and `prose.trimmed` drops it. A blank row to keep is typed with Shift-Enter and
+        followed by more text.
+        """
+        if self.prose:
+            row, _ = self.cursor_location
+            return (
+                self.selection.is_empty
+                and row == self.document.line_count - 1
+                and not self.document[row].strip()
+            )
         text = self.text
         if self.unfinished(text):
             return False
         return self.rows == 1 or not text[self._caret() :].strip()
 
     def action_new_row(self) -> None:
-        """Start a new row at the cursor, indented, replacing any selection."""
+        """Shift-Enter and Alt-Enter, and Enter where it doesn't enter the line: start a
+        new row at the cursor, replacing any selection, indented if the line holds an
+        expression, and otherwise a new paragraph."""
         start, _ = self._marked()
-        self.write("\n" + continued(self.text[:start]))
+        self.write("\n" + ("" if self.prose else continued(self.text[:start])))
+
+    def render_line(self, y: int) -> Strip:
+        if self.prose:
+            return TextArea.render_line(self, y)
+        return super().render_line(y)
 
     def action_indent(self) -> None:
         """Tab: indent to the next level at the cursor, replacing any selection."""
@@ -1333,7 +1430,8 @@ class AuthorText(_Constants, KillRing, TextArea):
         self.replace(text, place(start), place(end), maintain_selection_offset=False)
 
     def action_delete_to_start_of_line(self) -> None:
-        """Ctrl-U: kill the text before the cursor on its row."""
+        """Ctrl-U: kill the text before the cursor on its row, the row on screen where
+        prose wraps."""
         self._kill(-1, super().action_delete_to_start_of_line)
 
     def action_delete_word_left(self) -> None:
@@ -1348,7 +1446,8 @@ class AuthorText(_Constants, KillRing, TextArea):
         self._kill(1, super().action_delete_to_end_of_line)
 
     async def action_delete_to_end_of_line_or_delete_line(self) -> None:
-        """Ctrl-K: kill to the end of the row, or the line break at its end."""
+        """Ctrl-K: kill to the end of the row, the row on screen where prose wraps, or
+        at its end the line break, or the blank a paragraph wraps at."""
         await self._kill_async(
             1, super().action_delete_to_end_of_line_or_delete_line
         )

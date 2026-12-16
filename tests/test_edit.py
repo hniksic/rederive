@@ -1,5 +1,6 @@
 """Editing an expression in place, as Derive 6 for Windows does: the session's edit, and
-F2 and the edit line in the app.
+F2 and the edit line in the app. Editing text is tested with the rest of text, in
+`test_notes`.
 
 As in Derive 6, the edited entry keeps its label and its place and becomes the user's,
 annotated `User`; only a highlighted part is replaced when one is; and an edited line
@@ -20,10 +21,10 @@ from screen import (
     work_area,
 )
 
-from rederive.model.prose import Paragraph, Prose
+from rederive.model.prose import Paragraph, Prose, Run
 from rederive.model.session import (
     NOTHING_TO_EDIT,
-    PROSE_UNEDITABLE,
+    EditingText,
     Session,
     Uneditable,
 )
@@ -232,12 +233,11 @@ def test_an_edit_that_changes_nothing_is_no_step(session):
     assert history.undo() is None
 
 
-def test_nothing_highlighted_and_prose_are_not_edited(session):
+def test_nothing_highlighted_is_not_edited_and_prose_is_edited_whole(session):
     with pytest.raises(Uneditable, match=NOTHING_TO_EDIT):
         session.start_edit()
-    session._note(Prose((Paragraph(),)))
-    with pytest.raises(Uneditable, match=PROSE_UNEDITABLE):
-        session.start_edit()
+    note = session._note(Prose((Paragraph((Run("Some text"),)),)))
+    assert session.start_edit() == EditingText(note)
 
 
 # -- reading the entry as it was entered ---------------------------------------
@@ -415,13 +415,12 @@ async def test_the_highlight_moves_on_while_the_target_stays_marked(app):
         assert entries(app) == ["y^2", "y^2"]
 
 
-async def test_prose_is_not_edited(app):
+async def test_prose_is_edited_on_the_line_as_text(app):
     async with app.run_test() as pilot:
-        app.session._note(Prose((Paragraph(),)))
+        app.session._note(Prose((Paragraph((Run("Some text"),)),)))
         app.place_windows()
         await pilot.press("f2")
-        assert message(app) == PROSE_UNEDITABLE
-        assert app.mode == "menu"
+        assert prompt(app) == ("EDIT text:", "Some text")
 
 
 async def test_f2_edits_where_ctrl_f2_flips_the_overlays(app):

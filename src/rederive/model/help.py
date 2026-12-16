@@ -72,9 +72,11 @@ ORDER = (
 PAGE_SCHEME = "help:"
 NAME_SCHEME = "name:"
 
-#: Where help opens the first time, and the page F1 on an input line opens.
+#: Where help opens the first time, the page F1 on an input line opens, and the one it
+#: opens on the Author line while that takes text.
 START = PAGE_SCHEME + ORDER[0]
 LINE_EDITING = PAGE_SCHEME + "entering/line-editing"
+WRITING_TEXT = PAGE_SCHEME + "entering/writing-text"
 
 #: The placeholder the settings page holds for the generated dump.
 SETTINGS = "%settings"

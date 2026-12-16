@@ -26,6 +26,10 @@ Only an exact known tag or entity is markup: any other `<`, `>` or `&` is text, 
 prose such as `x < 3` or `a & b` needs no escaping, and is written only where the reader
 would misread it. A closing tag without an opening one is dropped, and a tag left open
 ends with the paragraph, so a malformed string loses no text.
+
+The Author line takes text in the same subset, a row per paragraph (`typed`,
+`typed_paragraphs`). No string holds it there, so a double quote is typed and shown as
+it is.
 """
 
 from __future__ import annotations
@@ -177,8 +181,9 @@ _ATTRIBUTE = re.compile(r"(\w+)=(\S+)")
 _COLOR = re.compile(r"color=(#[0-9a-fA-F]{6})")
 
 
-def markup(paragraph: Paragraph) -> str:
-    """`paragraph` as the content of a math file's string, in the HTML subset."""
+def markup(paragraph: Paragraph, quotes: bool = True) -> str:
+    """`paragraph` as the content of a math file's string, in the HTML subset; without
+    `quotes`, with its double quotes as they are, as the Author line shows it."""
     attributes = []
     if paragraph.align is not Align.LEFT:
         attributes.append(f" align={paragraph.align}")
@@ -199,9 +204,20 @@ def markup(paragraph: Paragraph) -> str:
         out.extend(closing for _, closing in reversed(open_tags[kept:]))
         out.extend(opening for opening, _ in wanted[kept:])
         open_tags = wanted
-        out.append(_escaped(run.text))
+        out.append(_escaped(run.text, quotes))
     out.extend(closing for _, closing in reversed(open_tags))
     return "".join(out)
+
+
+def typed(text: Prose) -> str:
+    """`text` as the Author line shows it to be edited: a row per paragraph, in the HTML
+    subset, its double quotes as they are."""
+    return "\n".join(markup(paragraph, quotes=False) for paragraph in text.paragraphs)
+
+
+def typed_paragraphs(rows: str) -> tuple[Paragraph, ...]:
+    """The paragraphs of text typed on the Author line, one per row (see `typed`)."""
+    return tuple(paragraph_of(row) for row in rows.split("\n"))
 
 
 def _tags(style: Style) -> list[tuple[str, str]]:
@@ -222,12 +238,13 @@ def _tags(style: Style) -> list[tuple[str, str]]:
     return tags
 
 
-def _escaped(text: str) -> str:
-    """`text` in the HTML subset: a quote, a tab and a line break always written as
-    markup, and `<` and `&` only where the reader would take them for markup."""
+def _escaped(text: str, quotes: bool = True) -> str:
+    """`text` in the HTML subset: a tab and a line break always written as markup, a
+    quote too with `quotes`, and `<` and `&` only where the reader would take them for
+    markup."""
     out = []
     for at, character in enumerate(text):
-        if character == '"':
+        if character == '"' and quotes:
             out.append("&quot;")
         elif character == "\t":
             out.append("&Tab;")

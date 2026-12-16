@@ -6,7 +6,7 @@ A command works on the highlighted expression unless another is named.
 
 | Command | What it does |
 |---|---|
-| Author | enter an expression as the next numbered entry, unsimplified |
+| Author | enter an expression as the next numbered entry, unsimplified, or with Ctrl-L, [text](help:entering/writing-text) |
 | Simplify | work an expression out, exactly unless Precision says otherwise |
 | approX | work an expression out as a number, to the precision now set |
 | Expand | expand an expression over the variables named, into a sum |
@@ -68,7 +68,7 @@ The same can be typed: `x :epsilon Real (0, inf)` declares x positive.
 | Key | Action |
 |---|---|
 | F1, Shift-F1 | switch to the next, the previous window; while typing a line, F1 is this help |
-| F2 | edit the highlighted expression in place, or only the highlighted part of it |
+| F2 | edit the highlighted expression or text in place, or only the highlighted part of an expression |
 | Del | remove the highlighted expressions, and number the rest again; Unremove puts them back |
 | Ctrl-F2, Ctrl-Shift-F2 | show the next, the previous of the worksheets opened over this window |
 | Esc | abandon the question being asked; stop a running computation |

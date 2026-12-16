@@ -74,9 +74,10 @@ naming a file.
 |---|---|
 | F1 | display this help |
 | F6 | make Left and Right walk the [parts of the highlighted expression](help:entering/highlighting-subexpressions) instead of moving along the line; press again to switch back |
-| Enter | accept the line |
-| Ctrl-Enter | accept it, and simplify the expression the command enters |
-| Shift-Enter, Alt-Enter | start a new row of the Author line |
+| Enter | accept the line; on a line of text, start a new paragraph, and on an empty last row accept the text |
+| Ctrl-Enter | accept it, and simplify the expression the command enters; on a line of text, accept the text wherever the cursor is |
+| Shift-Enter, Alt-Enter | start a new row of the Author line, even where Enter would accept it |
+| Ctrl-L | on the Author line, switch between typing an expression and [typing text](help:entering/writing-text) |
 | Esc | abandon the command; on an open list of names, close the list |
 | Tab | on a line naming a file, complete the name and list the matches |
 | Ins | switch between inserting characters and typing over them |
@@ -146,3 +147,38 @@ passes Shift-click on.
 With several expressions highlighted, Del, Ctrl-X and Ctrl-C act on all of them, and
 Ctrl-V enters what was copied in front of them; every other command acts on the one the
 keys or the mouse moved to last.
+
+## Writing text
+
+A worksheet holds text besides expressions: headings and notes between them, without a
+number, as in a Derive for Windows worksheet. On the Author line, Ctrl-L switches from
+typing an expression to typing text, and back; what is typed stays. Each row is a
+paragraph, which wraps to the width of the line when it is long. Enter starts a new
+paragraph, and on an empty last row enters the text: type a line of text and press Enter
+twice. Ctrl-Enter enters the text from anywhere. A blank row between paragraphs is typed
+with Shift-Enter or Alt-Enter, which start a new row even where Enter would enter the
+text. F2 on highlighted text edits it the same way, with the cursor at its end.
+
+Tags style the text, as in HTML, each closed by its own `</b>`, `</font>` and so on:
+
+| Tag | Style |
+|---|---|
+| `<b>` | bold |
+| `<i>` | italic |
+| `<u>` | underlined |
+| `<sup>`, `<sub>` | raised, lowered |
+| `<font color=#c00000>` | in a color: red, green and blue, two hexadecimal digits each |
+| `<font size=+1>` | larger |
+| `<br>` | a new line within the paragraph |
+
+At the start of a row, these lay out its paragraph:
+
+| Tag | Layout |
+|---|---|
+| `<p align=center>` | center the paragraph; `align=right` puts it at the right |
+| `<p indent=2>` | indent it two tab stops |
+| `<p indent=2 hang=1>` | the same, its first line one stop further left |
+| `<li>` | make it a bullet item; after a `<p ...>` |
+
+Only these tags are markup, so `x < 3` and `a & b` are text as typed. `&lt;b>` is a `<b>`
+that is text; `&amp;`, `&gt;` and `&quot;` are `&`, `>` and `"`, and `&Tab;` is a tab.

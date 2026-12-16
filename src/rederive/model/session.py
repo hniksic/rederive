@@ -79,7 +79,7 @@ from rederive.model.demonstration import (
     Recomputed,
 )
 from rederive.model.expr import VARIADIC, Kind, Node, parameter_names, variable_key
-from rederive.model.prose import Paragraph, Prose
+from rederive.model.prose import Paragraph, Prose, trimmed, typed, typed_paragraphs
 from rederive.model.settings import DEFAULTS, FIELDS, PLOT_PREFERENCES, Settings
 from rederive.model.undo import Snapshot
 from rederive.syntax import (
@@ -166,10 +166,9 @@ class Uneditable(Exception):
     """What is highlighted can't be edited in place; the message says why."""
 
 
-#: Why an edit can't start: nothing is highlighted, prose is, or the expression's text
-#: reads as something else under the current settings (see `Session._reading`).
+#: Why an edit can't start: nothing is highlighted, or the expression's text reads as
+#: something else under the current settings (see `Session._reading`).
 NOTHING_TO_EDIT = "No expression to edit"
-PROSE_UNEDITABLE = "Text can't be edited"
 UNREADABLE_ENTRY = "Expression #{number} reads differently under the current settings"
 
 
@@ -495,7 +494,8 @@ class Note:
     It has no number, as in Derive, so the expressions around it are numbered as if it
     weren't there, and no expression can name it. Nor does it have an annotation or a
     tree: no command computes with it. It is selected as a whole, and Remove, moVe and
-    Unremove take it along with the expressions around it.
+    Unremove take it along with the expressions around it. The user writes one on the
+    Author line (see `author_text`), and edits one in place (see `edit_text`).
 
     Prose wraps, so how it looks depends on the width of the pane: `layout` lays it out
     for one, in from its left edge by `MARGIN`, and keeps the layout for the next time.
@@ -560,6 +560,21 @@ class Editing:
             return self.entry.text
         part = self.part
         return self.entry.text[part.start : part.end]
+
+
+@dataclass(frozen=True)
+class EditingText:
+    """A text being edited in place: the one highlighted when the edit started.
+
+    As with `Editing`, the target is fixed then, while the highlight moves on.
+    """
+
+    note: Note
+
+    @property
+    def text(self) -> str:
+        """The text the line starts with: a row per paragraph, in the HTML subset."""
+        return typed(self.note.prose)
 
 
 #: The width a pane is taken to have where none is given, as for paging in a test.
@@ -785,6 +800,16 @@ class Session:
         """
         result, exact = self._authored(text)
         return self._append(result.source.text, result.node, AUTHORED, exact)
+
+    def author_text(self, text: str) -> Note | None:
+        """Append `text`, typed on the Author line, as an entry of prose, and select it.
+
+        Each row of `text` is a paragraph, in the HTML subset (see
+        `rederive.model.prose`). Empty paragraphs at either end are dropped, and if no
+        text is left, nothing is appended and this returns None.
+        """
+        found = trimmed(typed_paragraphs(text))
+        return None if found is None else self._note(found)
 
     def _authored(
         self, text: str, state: ParseState | None = None
@@ -1851,21 +1876,25 @@ class Session:
     # and is the user's from then on, annotated `User`. Its line is entered as if typed
     # on a new line at that moment: an edited `a := 3` assigns a its new value, for
     # the lines authored afterwards, and the expressions after it are not computed
-    # again, as an entry removed leaves what it defined in effect.
+    # again, as an entry removed leaves what it defined in effect. A text is edited
+    # whole, and replaced in its place by the text typed.
 
-    def start_edit(self) -> Editing:
-        """Start editing the highlighted expression, or the highlighted part of it.
+    def start_edit(self) -> Editing | EditingText:
+        """Start editing the highlighted expression, or the highlighted part of it, or
+        the highlighted text.
 
         The head of a definition is edited with the definition.
 
-        Raises `Uneditable` when nothing is highlighted, or prose is, and when the
-        entry's text no longer reads as the entry (see `_reading`): offering it would
-        offer another expression.
+        Raises `Uneditable` when nothing is highlighted, and when the entry's text no
+        longer reads as the entry (see `_reading`): offering it would offer another
+        expression.
         """
         entry = self.selected_entry
         if entry is None:
             note = self.selected_note
-            raise Uneditable(NOTHING_TO_EDIT if note is None else PROSE_UNEDITABLE)
+            if note is None:
+                raise Uneditable(NOTHING_TO_EDIT)
+            return EditingText(note)
         path: tuple[int, ...] | None = ()
         route = self.route
         part = self.selected_node
@@ -1880,14 +1909,24 @@ class Session:
             raise Uneditable(UNREADABLE_ENTRY.format(number=entry.number))
         return Editing(entry, route, path, state)
 
-    def edit_rect(self, editing: Editing) -> tuple[int, Rect] | None:
+    def edit_rect(
+        self, editing: Editing | EditingText
+    ) -> tuple[int, Rect | None] | None:
         """Where what `editing` edits is drawn: the entry's index, and the rectangle in
-        its render, as `selection_rect` gives it; None once the entry is gone."""
-        for index, item in enumerate(self.entries):
-            if item is editing.entry:
-                region = item.layout.at(editing.route)
-                return None if region is None else (index, region.rect)
-        return None
+        its render, as `selection_rect` gives it, or None for the whole of a text, whose
+        rows depend on the width it is laid out to; None once the entry is gone."""
+        if isinstance(editing, EditingText):
+            index = self._index_of_item(editing.note)
+            return None if index is None else (index, None)
+        index = self._index_of_item(editing.entry)
+        if index is None:
+            return None
+        region = editing.entry.layout.at(editing.route)
+        return None if region is None else (index, region.rect)
+
+    def _index_of_item(self, item: Item) -> int | None:
+        """Where `item` itself, not one equal to it, is in the history, if it is."""
+        return next((at for at, each in enumerate(self.entries) if each is item), None)
 
     def edit_layout(self, editing: Editing, before: str = "") -> str:
         """The text `editing` starts with, laid out on rows (see
@@ -1949,6 +1988,31 @@ class Session:
         line = self._splice(entry, _at(entry.node, editing.path), result.text, state)
         authored, exact = self._authored(line, state)
         return self._replace(entry, authored.source.text, authored.node, exact)
+
+    def edit_text(self, editing: EditingText, text: str) -> Note | None:
+        """Replace the text `editing` edits by `text`, read as `author_text` reads it,
+        and select it.
+
+        Returns the new entry, or None when `text` holds the paragraphs the text had, or
+        no text at all, either of which leaves the text as it was. The unremove buffer
+        is kept, as authoring keeps it.
+
+        Raises `KeyError` when the text is no longer in the history.
+        """
+        paragraphs = typed_paragraphs(text)
+        if paragraphs == editing.note.prose.paragraphs:
+            return None
+        found = trimmed(paragraphs)
+        if found is None or found == editing.note.prose:
+            return None
+        index = self._index_of_item(editing.note)
+        if index is None:
+            raise KeyError(editing.note)
+        note = Note(found)
+        self.entries[index] = note
+        self.selected = index
+        self.route = ()
+        return note
 
     def _edited_line(self, editing: Editing, text: str) -> str | None:
         """The entry's line with `text` in place of what `editing` edits, or None if it

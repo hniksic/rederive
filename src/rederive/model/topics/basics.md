@@ -35,7 +35,7 @@ and those its users contributed.
 | Enter | run the highlighted option |
 | a letter | run the option that shows it as a capital: l for soLve |
 | Esc | leave a submenu, or abandon a command |
-| F2 | edit the highlighted expression, or the highlighted part of it, in place |
+| F2 | edit the highlighted expression or text, or the highlighted part of an expression, in place |
 | Del | remove the highlighted expressions, and number the rest again |
 | Ctrl-X | copy the highlighted expressions and remove them |
 | Ctrl-V | enter what was copied in front of the highlighted expressions |
