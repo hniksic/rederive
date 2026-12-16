@@ -9826,8 +9826,9 @@ _REAL_PREIMAGES: dict[type, Callable[[sp.Basic], sp.Basic]] = {
 
 #: Whether the equation being solved is defined, for some value of its variable, where
 #: the parameters take the values a substitution gives them: True if it is, False if
-#: it is undefined for every value, None if undecided (see `_defined_with`).
-_Defined = Callable[[dict[sp.Symbol, sp.Basic]], bool | None]
+#: it is undefined for every value, None if undecided (see `_defined_with`). A
+#: parameter given None stands for every value it may take.
+_Defined = Callable[[dict[sp.Symbol, sp.Basic | None]], bool | None]
 
 
 def _reality(value: sp.Basic, defined: _Defined) -> tuple[sp.Basic, sp.Basic] | None:
@@ -9849,9 +9850,10 @@ def _reality(value: sp.Basic, defined: _Defined) -> tuple[sp.Basic, sp.Basic] | 
     `w` is real where the root's argument, 0 for a positive `w` and `pi/n` for a
     negative one, turns the number onto the real axis, or where `w` is 0, and it is
     written as a real root there: `-(1 - SQRT(3)*#i)*a^(1/3)/2` is `-(-a)^(1/3)` where
-    `a <= 0`. Anything else, as two terms that may not be real (`SQRT(a) -
-    SQRT(b)` is real where `a = b < 0`) or a function of a value that may not be real
-    (`COS(SQRT(a))` is real for every `a`), is not decided.
+    `a <= 0`. `#e^(p + #i*q)` is real where `SIN(q) = 0` (see `_exponential_reality`),
+    and COS or COSH of `w` everywhere `w^2` is real, as `COS(SQRT(a))` is. Anything
+    else, as two terms that may not be real (`SQRT(a) - SQRT(b)` is real where `a = b <
+    0`) or another function of a value that may not be real, is not decided.
     """
     if value.is_extended_real is True:
         return sp.true, value
@@ -9885,9 +9887,27 @@ def _reality(value: sp.Basic, defined: _Defined) -> tuple[sp.Basic, sp.Basic] | 
             return sp.And(condition, preimage(argument)), value.func(argument)
         if isinstance(value, sp.LambertW):
             return _lambert_reality(value, defined)
+        if isinstance(value, sp.exp):
+            return _exponential_reality(value)
+        if isinstance(value, (sp.cos, sp.cosh)):
+            # An even function, real on the reals, of `w` is one of `w^2`, so it is real
+            # where `w^2` is; that is the exact condition only where it always holds.
+            found = _reality(sp.expand(value.args[0] ** 2), defined)
+            return (sp.true, value) if found and found[0] is sp.true else None
     except Exception:
         return None
     return None
+
+
+def _exponential_reality(value: sp.exp) -> tuple[sp.Basic, sp.Basic] | None:
+    """`_reality` for `#e^w`, with `w` written out as `p + #i*q`: `#e^p*(COS(q) +
+    #i*SIN(q))` is real where `SIN(q) = 0`, and is `#e^p*COS(q)` there."""
+    real, imaginary = sp.expand_complex(value.args[0]).as_real_imag()
+    if any(part.has(sp.re, sp.im, sp.arg, sp.atan2) for part in (real, imaginary)):
+        return None
+    if real.is_extended_real is not True or imaginary.is_extended_real is not True:
+        return None
+    return sp.Eq(sp.sin(imaginary), 0), sp.exp(real) * sp.cos(imaginary)
 
 
 def _lambert_reality(
@@ -9937,7 +9957,9 @@ def _vanishing_where_defined(value: sp.Basic, defined: _Defined) -> sp.Basic | N
     that isn't decided: the zeros of each factor of its numerator are listed exactly,
     and the equation must be defined at all of a factor's zeros or at none of them.
     `k` vanishes at `k = 0`, where `x/k = 1` is undefined, so the condition for it is
-    `false`."""
+    `false`. A factor whose zeros can't be listed vanishes where it is 0, a root where
+    its base is, if the equation is defined for every value of its parameters:
+    `SQRT(MOD(a, 2))` where `MOD(a, 2) = 0`."""
     if _nonzero_wherever(value):
         return sp.false
     try:
@@ -9951,7 +9973,14 @@ def _vanishing_where_defined(value: sp.Basic, defined: _Defined) -> sp.Basic | N
             continue
         zeros = _real_zeros(factor)
         if zeros is None:
-            return None
+            # Zeros that aren't listed, as those of `MOD(a, 2)` at every even `a`, are
+            # stated as they are where the equation is defined at all of them.
+            if defined(dict.fromkeys(factor.free_symbols)) is not True:
+                return None
+            while isinstance(factor, sp.Pow) and factor.exp.is_positive:
+                factor = factor.base
+            alternatives.append(sp.Eq(factor, 0))
+            continue
         found = {defined(zero) for zero in zeros}
         if found <= {False}:
             continue
@@ -9959,6 +9988,49 @@ def _vanishing_where_defined(value: sp.Basic, defined: _Defined) -> sp.Basic | N
             return None
         alternatives.append(sp.Eq(factor, 0))
     return sp.Or(*alternatives)
+
+
+#: The functions defined at every complex argument, as are sums, products and powers
+#: with a nonnegative exponent.
+_DEFINED_EVERYWHERE = (
+    sp.exp,
+    sp.sin,
+    sp.cos,
+    sp.sinh,
+    sp.cosh,
+    sp.Abs,
+    sp.floor,
+    sp.ceiling,
+)
+
+
+def _defined_throughout(
+    expression: sp.Basic, divisors: Sequence[sp.Basic], names: set[str]
+) -> bool:
+    """Whether the equation `expression`, divided by `divisors` as written, is defined
+    at every value of the parameters `names`: no divisor has one of them, and each part
+    of the equation that has one is defined at every value of its arguments, as `x^2 +
+    MOD(a, 2)` is, MOD by a nonzero number being defined everywhere."""
+
+    def has(part: sp.Basic) -> bool:
+        return any(getattr(symbol, "name", None) in names for symbol in part.free_symbols)
+
+    if any(has(divisor) for divisor in divisors):
+        return False
+    for part in sp.preorder_traversal(expression):
+        if not has(part) or isinstance(
+            part,
+            (sp.Symbol, sp.Add, sp.Mul, Relational, sp.And, sp.Or, sp.Tuple, Vector),
+        ):
+            continue
+        if isinstance(part, sp.Pow) and part.exp.is_nonnegative is True:
+            continue
+        if isinstance(part, _DEFINED_EVERYWHERE):
+            continue
+        if isinstance(part, Modulo) and part.args[1].is_zero is False:
+            continue
+        return False
+    return True
 
 
 def _real_zeros(factor: sp.Basic) -> list[dict[sp.Symbol, sp.Basic]] | None:
@@ -9989,7 +10061,11 @@ def _defined_with(
     defined for some value of its variable where the parameters take the values
     `zero`: False where it is undefined for every value, as `x/k = 1` is at `k = 0`,
     True where it is shown defined, and None where neither is shown. A conjunction is
-    undefined where one of its relations is, and a disjunction where all are."""
+    undefined where one of its relations is, and a disjunction where all are. A
+    parameter given None stands for all its values (see `_defined_throughout`)."""
+    if None in zero.values():
+        names = {symbol.name for symbol in zero}
+        return True if _defined_throughout(expression, divisors, names) else None
     named = {symbol.name: value for symbol, value in zero.items()}
 
     def put(part: sp.Basic) -> sp.Basic:
@@ -10054,11 +10130,12 @@ def _product_reality(
     if vanishing is None:
         return None
     if len(unknown) == 1 and not unknown[0].free_symbols:
-        # A number that isn't real, times a real value, is real where that is 0.
+        # A number that isn't real, times a real value, is real where that is 0, and is
+        # 0 there.
         real = _real_number(unknown[0])
         if real is None:
             return None
-        return (sp.true if real else vanishing), value
+        return (sp.true, value) if real else (vanishing, sp.S.Zero)
     if len(unknown) == 1:
         found = _reality(unknown[0], defined)
         if found is None:
@@ -10234,8 +10311,8 @@ def _along_the_line(holds: sp.Set, parameter: sp.Symbol) -> sp.Basic:
 
 
 def _holding(condition: sp.Basic, parameter: sp.Symbol) -> sp.Set | None:
-    """The real values of `parameter` at which `condition` holds, solved exactly, or
-    None."""
+    """The real values of `parameter` at which `condition` holds, solved exactly as
+    finitely many points and ranges, or None."""
     if condition is sp.true:
         return sp.S.Reals
     if condition is sp.false:
@@ -10253,6 +10330,9 @@ def _holding(condition: sp.Basic, parameter: sp.Symbol) -> sp.Set | None:
     except Exception:
         return None
     if holds.has(sp.ConditionSet) or not holds.is_subset(sp.S.Reals):
+        return None
+    if holds.has(sp.ImageSet):
+        # Points in every period, which only an arbitrary integer lists.
         return None
     if _repeating(condition, parameter) and not (
         _period(condition, parameter) is not None

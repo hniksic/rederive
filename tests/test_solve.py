@@ -3507,10 +3507,37 @@ REAL_WHERE = [
     ),
     ("SOLVE(ACOS(x)^2 = a, x, Real)", "x = IF(a <= pi^2, COS(SQRT(a)))"),
     ("SOLVE(ASIN(x) = pi/2 - #i*a, x, Real)", "x = IF(a >= 0, COSH(a))"),
-    # Where the exact condition isn't found, the solution stays as it is:
-    # `SQRT(a) - SQRT(b)` is real where `a = b < 0` too, `COS(SQRT(a))` for every `a`.
-    ("SOLVE(x = SQRT(a) - SQRT(b), x, Real)", "x = SQRT(a) - SQRT(b)"),
+    # A non-real number times a real value is real where that vanishes, stated as it
+    # is where its zeros can't be listed, and is 0 there.
+    ("SOLVE(x^2 = -MOD(a, 2), x, Real)", "x = IF(MOD(a, 2) = 0, 0)"),
+    ("SOLVE(x^2 = -FLOOR(a)^2, x, Real)", "x = IF(FLOOR(a) = 0, 0)"),
+    ("SOLVE(x^2 = -MOD(a, 2)*b^2, x, Real)", "x = IF(MOD(a, 2) = 0 OR b = 0, 0)"),
+    ("SOLVE(x = #i*SIN(a), x, Real)", "x = IF(SIN(a) = 0, 0)"),
+    ("SOLVE(x^2 = -b^2, x, Real)", "x = IF(b = 0, 0)"),
+    # `#e^(p + #i*q)` is real where `SIN(q) = 0`, and is `#e^p*COS(q)` there.
+    ("SOLVE(x = #e^(#i*a), x, Real)", "x = IF(SIN(a) = 0, COS(a))"),
+    ("SOLVE(x = #e^((1 + #i)*a), x, Real)", "x = IF(SIN(a) = 0, #e^a*COS(a))"),
+    (
+        "SOLVE(x^2 = #e^(#i*a) + 2, x, Real)",
+        "x = IF(SIN(a) = 0, -SQRT(COS(a) + 2)) OR x = IF(SIN(a) = 0, SQRT(COS(a) + 2))",
+    ),
+    # COS of `w` is a function of `w^2` real on the reals, so it is real where `w^2` is,
+    # and `COS(SQRT(a))` for every `a`; under a root it must not be negative too.
     ("SOLVE(x = COS(SQRT(a)), x, Real)", "x = COS(SQRT(a))"),
+    (
+        "SOLVE(x^2 = COS(SQRT(a)), x, Real)",
+        "x = IF(COS(SQRT(a)) >= 0, -SQRT(COS(SQRT(a))))"
+        " OR x = IF(COS(SQRT(a)) >= 0, SQRT(COS(SQRT(a))))",
+    ),
+    (
+        "SOLVE(x = COSH(SQRT(a)) + SQRT(a), x, Real)",
+        "x = IF(a >= 0, COSH(SQRT(a)) + SQRT(a))",
+    ),
+    # Where the exact condition isn't found, the solution stays as it is:
+    # `SQRT(a) - SQRT(b)` is real where `a = b < 0` too, and `COS(SQRT(a) + 1)` where
+    # `SQRT(a) + 1` is real or has the real part a multiple of `pi`.
+    ("SOLVE(x = SQRT(a) - SQRT(b), x, Real)", "x = SQRT(a) - SQRT(b)"),
+    ("SOLVE(x = COS(SQRT(a) + 1), x, Real)", "x = COS(SQRT(a) + 1)"),
     (
         "SOLVE(x^2 = SQRT(a) + SQRT(b), x, Real)",
         "x = -SQRT(SQRT(a) + SQRT(b)) OR x = SQRT(SQRT(a) + SQRT(b))",
