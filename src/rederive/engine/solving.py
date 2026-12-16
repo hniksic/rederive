@@ -4749,7 +4749,8 @@ def _families_written(
     the origin." Its author added an arbitrary integer for this to the version after
     6.10, which wasn't released (Derive Newsletter #59, 2005, pp. 40-41: `SIN(x) = 0`,
     which "used to give x = -pi OR x = pi OR x = 0", "will now give x = pi*#Z"). The
-    TI-Nspire writes the integer as a bold n1, as the work area draws `@n1`.
+    TI-Nspire writes the integer as a bold n1; it is `@n1` here, like Derive's arbitrary
+    constant `@1`.
 
     The families of an equation in SIN, COS, TAN or the exponential of a linear
     argument are known exactly (see `_kernel_families`), whatever sympy finds, which

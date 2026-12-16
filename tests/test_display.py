@@ -686,18 +686,16 @@ def test_constants_print_as_their_glyphs() -> None:
     )
 
 
-def test_an_arbitrary_integer_prints_as_its_bold_glyphs() -> None:
-    """`@n1` is drawn as a bold n1, which the work area draws in bold; the glyphs read
-    as bold n1 wherever the styling is lost. `@1` and `@` print as they are."""
+def test_an_arbitrary_integer_prints_as_it_is_typed() -> None:
+    """`@n1` prints with its `@`, like `@1`, which tells it from `n` times 1."""
     check(
         "pi/6+2 pi @n12+@1+@",
         """
          π
-        ─── + 2·π·𝐧𝟏𝟐 + @1 + @
+        ─── + 2·π·@n12 + @1 + @
          6
         """,
     )
-    assert glyphs.BOLD["𝐧"] == "n" and glyphs.BOLD["𝟏"] == "1"
 
 
 def test_a_definition_prints_its_head_on_the_baseline() -> None:

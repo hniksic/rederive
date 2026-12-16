@@ -30,7 +30,7 @@ from textual.widgets import Input, Static, TextArea
 from textual.widgets.text_area import Edit, EditResult, Location, WrappedDocument
 
 from rederive import memory
-from rederive.display.glyphs import BOLD, ITALIC
+from rederive.display.glyphs import ITALIC
 from rederive.model import prose
 from rederive.display.prose import MARGIN
 from rederive.model.session import WIDTH, Entry, Item, Note, Rect
@@ -56,14 +56,10 @@ _LABEL_WIDTH = 5
 _SCROLL_SHARE = 3
 
 #: The glyphs a row of expressions draws as plain characters in a style, with the
-#: character and the style of each: the constants' as italic letters, and an arbitrary
-#: integer's as bold characters.
+#: character and the style of each: the constants' as italic letters.
 _STYLED: dict[str, tuple[str, Style]] = {
     glyph: (letter, Style(italic=True)) for glyph, letter in ITALIC.items()
-} | {glyph: (plain, Style(bold=True)) for glyph, plain in BOLD.items()}
-
-#: The constant glyphs alone, which an input line draws as italic letters.
-_CONSTANTS = {glyph: _STYLED[glyph] for glyph in ITALIC}
+}
 
 #: Columns kept visible on either side of a highlight the pane scrolls to follow. Derive
 #: keeps two, which shows the expression continues past the edge.
@@ -262,9 +258,8 @@ class _Rows(Widget):
     most one inverted run each, and the height is simply their count. A row of prose,
     or of an expression with a string, has its styled runs too.
 
-    The `ITALIC` glyphs of a row of expressions are drawn as their letters in italics,
-    and the `BOLD` ones as their characters in bold. The character takes the glyph's
-    one cell, so columns are the same either way. Prose has no such glyphs: an `ê` in
+    The `ITALIC` glyphs of a row of expressions are drawn as their letters in italics.
+    The letter takes the glyph's one cell, so columns are the same either way. Prose has no such glyphs: an `ê` in
     it is a letter.
     """
 
@@ -387,17 +382,11 @@ class _Rows(Widget):
 #: What finds the glyphs of `_STYLED`, and what puts their characters in their place.
 _GLYPHS = re.compile("[" + "".join(_STYLED) + "]")
 _PLAIN = str.maketrans({glyph: plain for glyph, (plain, _) in _STYLED.items()})
-_CONSTANT_GLYPHS = re.compile("[" + "".join(_CONSTANTS) + "]")
 
 
-def _restyled(
-    strip: Strip,
-    styled: dict[str, tuple[str, Style]] = _STYLED,
-    glyphs: re.Pattern[str] = _GLYPHS,
-) -> Strip:
-    """`strip` with its `styled` glyphs, which `glyphs` finds, drawn as their characters
-    in their styles."""
-    if not any(glyphs.search(segment.text) for segment in strip):
+def _restyled(strip: Strip) -> Strip:
+    """`strip` with its `_STYLED` glyphs drawn as their characters in their styles."""
+    if not any(_GLYPHS.search(segment.text) for segment in strip):
         return strip
     segments: list[Segment] = []
     for segment in strip:
@@ -406,11 +395,11 @@ def _restyled(
             segments.append(segment)
             continue
         start = 0
-        for glyph in glyphs.finditer(text):
+        for glyph in _GLYPHS.finditer(text):
             at = glyph.start()
             if at > start:
                 segments.append(Segment(text[start:at], style))
-            plain, own = styled[glyph[0]]
+            plain, own = _STYLED[glyph[0]]
             segments.append(Segment(plain, own if style is None else style + own))
             start = at + 1
         if start < len(text):
@@ -428,7 +417,7 @@ class _Constants:
 
     def render_line(self, y: int) -> Strip:
         strip = super().render_line(y)  # type: ignore[misc]
-        return _restyled(strip, _CONSTANTS, _CONSTANT_GLYPHS)
+        return _restyled(strip)
 
 
 def _packed(
