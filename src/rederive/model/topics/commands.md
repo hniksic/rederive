@@ -35,7 +35,7 @@ When Precision is Approximate, soLve asks for the interval to search.
 | Command | What it does |
 |---|---|
 | Declare | give a name a meaning |
-| Declare Function | define a function of any number of variables |
+| Declare Function | define a function of any number of variables, or edit the definition of one |
 | Declare Variable | give a variable a value, or a domain to simplify over |
 | Declare Matrix | enter a matrix element by element |
 | Declare vectoR | enter a vector element by element |

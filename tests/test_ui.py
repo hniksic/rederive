@@ -1275,6 +1275,28 @@ async def test_a_function_takes_its_parameters_from_its_definition(app):
         assert highlighted_menu_option(app) == "Author"
 
 
+async def test_a_defined_function_offers_its_definition_to_edit(app):
+    async with app.run_test() as pilot:
+        authored(app, "hyp(b, a) := sqrt(a^2+b^2)")
+        await pilot.press("d", "f", *"hyp", "enter")
+        offered = "hyp(b, a) := SQRT(a^2 + b^2)"
+        assert prompt(app) == ("DECLARE FUNCTION value:", offered)
+        # Enter takes the definition as offered, which defines the function again.
+        await pilot.press("enter")
+        assert entries(app) == [offered] * 2
+        # Typing replaces it; a body takes its parameters from its variables.
+        await pilot.press("d", "f", *"hyp", "enter", *"a+b", "enter")
+        assert entries(app)[-1] == "hyp(a, b) := a + b"
+
+
+async def test_a_definition_of_another_name_is_refused_and_left_to_correct(app):
+    async with app.run_test() as pilot:
+        await pilot.press("d", "f", *"f", "enter", *"g(x):=x", "enter")
+        assert prompt(app) == ("DECLARE FUNCTION value:", "g(x):=x")
+        assert message(app) == "Not a definition of f"
+        assert entries(app) == []
+
+
 async def test_a_blank_definition_asks_for_the_variables_instead(app):
     async with app.run_test() as pilot:
         await pilot.press("d", "f")

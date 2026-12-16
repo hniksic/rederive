@@ -7,7 +7,8 @@ expression matches the original, and that authoring it defines what it says.
 
 import pytest
 
-from rederive.model.session import NAMED_INTERVALS, Bounds, Session
+from rederive.model.session import NAMED_INTERVALS, Bounds, Session, _same_tree
+from rederive.syntax import DeriveSyntaxError
 
 #: Each choice in the interval menu, and the declaration it writes.
 INTERVALS = [
@@ -158,6 +159,115 @@ def test_an_arbitrary_function_is_its_parameters_and_no_body(session):
     assert entry.text == "f(x, y) :="
     assert entry.layout.lines == ("f(x, y) :=",)
     assert "f" in session.functions or session.state.functions["f"].params == ("x", "y")
+
+
+def test_a_defined_function_offers_its_definition(session):
+    session.declare_function("hyp", "sqrt(a^2 + b^2)")
+    assert session.function_definition("hyp") == "hyp(a, b) := SQRT(a^2 + b^2)"
+    # Another case spelling finds it, as for any other use of the name.
+    assert session.function_definition("HYP") == "hyp(a, b) := SQRT(a^2 + b^2)"
+
+
+def test_only_a_function_offers_a_definition(session):
+    for line in ("q := 5", "f(x, y) :=", "z :ε Complex"):
+        session.author(line)
+    assert session.function_definition("q") == ""
+    assert session.function_definition("f") == "f(x, y) :="
+    assert session.function_definition("z") == ""
+    assert session.function_definition("w") == ""
+
+
+def test_a_library_function_offers_no_definition(session):
+    """A utility library function is pre-defined, not a definition of the session's,
+    so it is declared as a new name is."""
+    assert session.function_definition("VECTOR_FUNCTIONS") == ""
+    entry = session.declare_function("VECTOR_FUNCTIONS", "y + x")
+    assert entry.text == "VECTOR_FUNCTIONS(x, y) := y + x"
+
+
+def test_a_name_declared_a_variable_since_offers_no_definition(session):
+    session.declare_function("hyp", "a + b")
+    session.declare_domain("hyp", "Real")
+    assert session.function_definition("hyp") == ""
+
+
+@pytest.mark.parametrize(
+    "definition",
+    ['f(b, a, "s1", n := 3) := a - b + n', "f v := v + 1", "f(x, y) :="],
+    ids=["parameters", "variadic", "arbitrary"],
+)
+def test_the_definition_offered_and_entered_redefines_the_function(
+    session, definition
+):
+    session.author(definition)
+    before = session.functions["f"]
+    offered = session.function_definition("f")
+    assert offered == definition
+    assert session.declare_function("f", offered).text == definition
+    assert _same_tree(session.functions["f"].tree("f"), before.tree("f"))
+
+
+def test_an_edited_head_changes_the_parameters(session):
+    session.author("f(b, a) := a + b")
+    entry = session.declare_function("f", "f(a, b, c := 2) := a + b")
+    assert entry.text == "f(a, b, c := 2) := a + b"
+    assert session.functions["f"].names == ("a", "b", "c")
+
+
+def test_a_body_takes_its_parameters_from_its_variables(session):
+    session.author("f(x) := x^2")
+    assert session.declare_function("f", "y^2").text == "f(y) := y^2"
+    assert session.functions["f"].names == ("y",)
+
+
+def test_a_definition_of_a_new_name_is_taken_as_written(session):
+    entry = session.declare_function("hyp", "hyp(b, a) := SQRT(a^2 + b^2)")
+    assert entry.text == "hyp(b, a) := SQRT(a^2 + b^2)"
+
+
+@pytest.mark.parametrize("line", ["g(x) := x^2", "a := 3", "g v := v"])
+def test_a_definition_of_another_name_is_refused(session, line):
+    session.author("f(x) := x^2")
+    with pytest.raises(DeriveSyntaxError, match="Not a definition of f"):
+        session.declare_function("f", line)
+    assert session.functions["f"].names == ("x",)
+    assert "g" not in session.functions
+
+
+def test_the_name_defined_is_matched_by_the_case_rules(session):
+    """Under `CaseMode := Insensitive` a name in another case spelling is the same
+    one, unless the session has a name of each spelling; under `CaseMode :=
+    Sensitive` it is another."""
+    session.author("hyp(x) := x")
+    assert session.declare_function("HYP", "hyp(x) := 2 x").text == "hyp(x) := 2*x"
+    assert session.declare_function("sq", "SQ(x) := x^2").text == "SQ(x) := x^2"
+    session.author("HYP(x) := 3 x")
+    with pytest.raises(DeriveSyntaxError):
+        session.declare_function("hyp", "HYP(x) := 4 x")
+    session.author("CaseMode := Sensitive")
+    with pytest.raises(DeriveSyntaxError):
+        session.declare_function("cube", "CUBE(x) := x^3")
+
+
+def test_a_definition_with_long_names_reads_back_in_character_mode(session, tmp_path):
+    """A utility file is read in Word mode; the definition offered reads back in
+    Character mode, a program's local `foo` that the session never declared
+    included, and so does the same line with its head edited."""
+    utility = tmp_path / "utility.mth"
+    utility.write_text(
+        "GD(u, v0, z_) := PROG(step := v0 + z_, RETURN step*u + foo)\n",
+        encoding="utf-8",
+    )
+    session.load_utility(utility)
+    assert session.settings["InputMode"] == "Character"
+    before = session.functions["GD"]
+    offered = session.function_definition("GD")
+    assert offered == "GD(u, v0, z_) := PROG(step := v0 + z_, RETURN(step*u + foo))"
+    assert session.declare_function("GD", offered).text == offered
+    assert _same_tree(session.functions["GD"].tree("GD"), before.tree("GD"))
+    edited = offered.replace("GD(u, v0, z_)", "GD(z_, v0, u := 1)")
+    assert session.declare_function("GD", edited).text == edited
+    assert session.functions["GD"].names == ("z_", "v0", "u")
 
 
 def test_an_arbitrary_function_with_no_parameters_is_a_variable(session):

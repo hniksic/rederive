@@ -200,6 +200,24 @@ class Definition:
             head.value == VARIADIC,
         )
 
+    def tree(self, name: str) -> Node:
+        """The `FUNDEF` tree that defines this as function `name`, as `of` reads it."""
+        children = []
+        for index, key in enumerate(self.names):
+            if key.startswith('"'):
+                parameter = Node(Kind.STRING, 0, 0, value=key[1:-1])
+            else:
+                parameter = Node(Kind.NAME, 0, 0, value=key)
+            default = self.default(index)
+            if default is not None:
+                parameter = Node(Kind.ASSIGN, 0, 0, (parameter, default), ":=")
+            children.append(parameter)
+        head = Node(
+            Kind.PARAMS, 0, 0, tuple(children), VARIADIC if self.variadic else None
+        )
+        body = () if self.body is None else (self.body,)
+        return Node(Kind.FUNDEF, 0, 0, (head, *body), name)
+
 
 @cache
 def library_definition(name: str) -> Definition:

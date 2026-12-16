@@ -2067,14 +2067,21 @@ class Session:
 
     def _reading(self, entry: Entry, *more: Node) -> ParseState | None:
         """A parse state that reads `entry`'s text back as `entry`, or None if none
-        that this tries does.
+        that `_reading_back` tries does."""
+        return self._reading_back(entry.text, entry.node, *more)
 
-        The text was written under the state the entry was made in, which the lines
+    def _reading_back(
+        self, text: str, expected: Node, *more: Node
+    ) -> ParseState | None:
+        """A parse state that reads `text` back as `expected`, or None if none that
+        this tries does.
+
+        The text was written under the state the tree was made in, which the lines
         since may have changed. In Word mode `foo*bar` is two names, and in Character
         mode six letters; under `CaseMode := Sensitive` `R + r` is two names, and
         otherwise r twice; a function cleared since is called no longer. Read under the
         current state, text offered for editing or spliced into would then come back as
-        another expression. So the names of the entry, and of `more` that is to be
+        another expression. So the names of the tree, and of `more` that is to be
         spliced into it, are declared on a copy of the state as what they are in it,
         as the user may declare them. First the variables whose spelling alone reads as
         something else, as a name of several letters does in Character mode, are
@@ -2085,9 +2092,9 @@ class Session:
         No declaration helps a numeral written in another input base, which then reads
         as another number.
         """
-        if self._reads_back(entry, self.state):
+        if _reads_back(text, expected, self.state):
             return self.state
-        trees = (entry.node, *more)
+        trees = (expected, *more)
         heads = {
             id(node.children[0])
             for tree in trees
@@ -2126,16 +2133,9 @@ class Session:
             state = _copied(self.state)
             for declaration in declarations:
                 state.declare(declaration)
-            if self._reads_back(entry, state):
+            if _reads_back(text, expected, state):
                 return state
         return None
-
-    def _reads_back(self, entry: Entry, state: ParseState) -> bool:
-        """Whether `entry`'s text reads as `entry` under `state`."""
-        try:
-            return _same_tree(parse_expression(entry.text, state).node, entry.node)
-        except UNREADABLE:
-            return False
 
     def _reads_as(self, name: str) -> bool:
         """Whether `name` alone reads as that name."""
@@ -2167,15 +2167,59 @@ class Session:
         return self.author(f"{name} :={_after(value)}")
 
     def declare_function(self, name: str, definition: str) -> Entry:
-        """Author `HYP(a, b) := √(a^2 + b^2)`, deriving the parameters.
+        """Author `HYP(a, b) := √(a^2 + b^2)` from a definition or a body.
 
-        The definition's variables become the parameters, most main first; the manual
-        recommends an authored definition when their order or number matters. A
-        definition with no variables yields a plain value assignment like `q := 5`, as
-        in the original.
+        A definition of `name`, a line with an assignment at the top, is taken as
+        written, head and all, so the line `function_definition` offers defines the
+        function again as it was, and editing its head changes the parameters. It is
+        read under the state that reads that line back, as an edited line is. A
+        definition of another name is refused.
+
+        Any other line is the body, and its variables become the parameters, most main
+        first; the manual recommends an authored definition when their order or number
+        matters. A body with no variables yields a plain value assignment like `q :=
+        5`, as in the original.
+
+        Raises `DeriveSyntaxError` when the line does not parse, or defines another
+        name.
         """
+        defined = self._defined_function(name)
+        reading = None if defined is None else defined[1]
+        if definition.strip():
+            parsed = self._parse(definition, state=reading)
+            if parsed.node.kind in (Kind.FUNDEF, Kind.ASSIGN):
+                if not self._defines(name, parsed, reading):
+                    raise DeriveSyntaxError(
+                        parsed.node.start,
+                        "definition",
+                        message=f"Not a definition of {name}",
+                    )
+                result, exact = self._authored(definition, reading)
+                return self._append(result.source.text, result.node, AUTHORED, exact)
         variables = self.definition_variables(definition)
         return self.declare_arbitrary(name, variables, definition)
+
+    def _defines(
+        self, name: str, parsed: ParseResult, state: ParseState | None
+    ) -> bool:
+        """Whether the definition `parsed`, read under `state`, defines `name`.
+
+        It does when `name` refers to what it defines once it is made, so the session's
+        case rules apply: under `CaseMode := Insensitive`, `HYP(x) :=` is a definition
+        of `hyp` unless the session has another `hyp`.
+        """
+        node = parsed.node
+        if node.kind is Kind.FUNDEF:
+            defined = str(node.value)
+        elif node.children[0].kind is Kind.NAME:
+            defined = str(node.children[0].value)
+        else:
+            return False
+        state = _copied(self.state if state is None else state)
+        for declaration in parsed.declarations:
+            state.declare(declaration)
+        found = state.lookup(name)
+        return found is not None and found == state.lookup(defined)
 
     def declare_arbitrary(
         self, name: str, variables: Sequence[str], definition: str = ""
@@ -2239,6 +2283,34 @@ class Session:
             domain.closed_low,
             domain.closed_high,
         )
+
+    def function_definition(self, name: str) -> str:
+        """The line the Declare Function value line offers for `name`: the definition
+        of the function the session defines by that name, head and all, written to
+        read back as that definition (see `declare_function`).
+
+        Empty when the session defines no function by that name. So it is empty for a
+        pre-defined function, the utility library's included, which is no definition
+        of the session's. It is empty too when no state reads the definition back (see
+        `_reading_back`), as its text would then define another function.
+        """
+        found = self._defined_function(name)
+        return "" if found is None or found[1] is None else found[0]
+
+    def _defined_function(self, name: str) -> tuple[str, ParseState | None] | None:
+        """The definition of the function named `name` the session defines, written,
+        and the state that reads it back as the definition, if any.
+
+        None if the session defines no function `name`.
+        """
+        canonical = self._canonical(name)
+        definition = self.functions.get(canonical)
+        if definition is None or canonical not in self.state.functions:
+            # A name declared a variable since keeps its definition, but is no function.
+            return None
+        tree = definition.tree(canonical)
+        text = write_expression(tree)
+        return text, self._reading_back(text, tree)
 
     # -- what the Declare screens will take --------------------------------
 
@@ -4426,6 +4498,14 @@ def _declared_names(declarations: Iterable[Declaration]) -> set[str]:
             declaration, (VariableDeclaration, FunctionDeclaration, DomainDeclaration)
         )
     }
+
+
+def _reads_back(text: str, node: Node, state: ParseState) -> bool:
+    """Whether `text` reads as `node` under `state`."""
+    try:
+        return _same_tree(parse_expression(text, state).node, node)
+    except UNREADABLE:
+        return False
 
 
 def _same_tree(one: Node, other: Node) -> bool:

@@ -4034,7 +4034,11 @@ class RederiveApp(App[None]):
             self._refuse_name()
             return
         self.defining = Defining(name)
-        self._prompt(MODE_FUNCTION_VALUE, FUNCTION_VALUE_PROMPT, "", ENTER_DEFINITION)
+        # A function the session defines offers its definition, to edit or replace.
+        offered = self.session.function_definition(name)
+        self._prompt(
+            MODE_FUNCTION_VALUE, FUNCTION_VALUE_PROMPT, offered, ENTER_DEFINITION
+        )
 
     def _function_value(self, text: str) -> None:
         """Define the function; a blank line declares an arbitrary function."""
