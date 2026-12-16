@@ -3479,8 +3479,12 @@ def _guarded(
         check = sp.simplify(residual.xreplace({variable: value}))
         if check.is_zero:
             return value
-        holds = sp.solveset(check, parameter, sp.S.Reals)
-        if holds.has(sp.ConditionSet):
+        if _odd_root_inside(check, parameter):
+            # Sympy can't be trusted with it (see `_odd_root_inside`).
+            holds = _relation_by_pieces(sp.Eq(check, 0), parameter)
+        else:
+            holds = sp.solveset(check, parameter, sp.S.Reals)
+        if holds is None or holds.has(sp.ConditionSet):
             return value
         if holds is sp.S.EmptySet:
             return None
@@ -3611,8 +3615,9 @@ def _arc_condition(
     is taken apart into its real and imaginary parts (see `_arc_strip`, which `real`
     restricts to the angles that give a real candidate); where that fails, as for
     `LN(a)`, the condition is the real angles in the range, which leaves out the values
-    of the parameter where the angle is non-real and in the range nonetheless. A
-    condition in several parameters is stated as it is; so is one that sympy would
+    of the parameter where the angle is non-real and in the range nonetheless, and
+    where sympy can't be trusted to solve it (see `_odd_root_inside`) it is undecided.
+    A condition in several parameters is stated as it is; so is one that sympy would
     solve over one period only (see `_repeating`)."""
     below = sp.Le if closed else sp.Lt
     parameters = angle.free_symbols
@@ -3632,6 +3637,8 @@ def _arc_condition(
     if any(_repeating(each, parameter) for each in condition.atoms(Relational)):
         # Solved over one period only (see `_repeating`): stated as it is.
         return _decided_relations(condition, parameter, sp.S.Reals)
+    if _odd_root_inside(angle, parameter):
+        return None
     holds = sp.Intersection(
         *(
             sp.solveset(relation, parameter, sp.S.Reals)
@@ -3639,6 +3646,207 @@ def _arc_condition(
         )
     )
     return None if holds.has(sp.ConditionSet) else holds
+
+
+# SymPy bug, still in 1.15.0rc3: solveset solves an equation or an inequality over the
+# reals with an odd root of a base that may be negative wrongly, as `a**(1/3) + 1` having
+# the zero -1, `a**(1/3) > -1` being `EmptySet` and `a**(1/3) < 2` being
+# `Interval.open(-oo, 8)`, though `a**(1/3)`, the principal root, isn't real for a
+# negative `a`. It finds the domain and the zeros as if the root were the real one
+# (`continuous_domain` is all reals), while testing a point between them takes the
+# principal one. A square root or another even one is solved right, and so is an odd
+# root of a base that is nonnegative for every real value of the parameter. Restricting
+# the domain doesn't help: `a**(1/3) > -1` over the positive values is `EmptySet` still,
+# as is `Gt(t**(1/3) + 2, 0, evaluate=False)` for a positive symbol `t`, from the zero -8
+# of the real root. Splitting the line where the base changes sign, with the base written
+# as a power that takes its roots (see `_radicand_pieces`), leaves sympy no root to solve.
+def _odd_root_inside(expression: sp.Basic, parameter: sp.Symbol) -> bool:
+    """Whether `expression` has a power of a base in `parameter` that may be negative
+    with an exponent that is neither an integer nor a fraction with an even
+    denominator, where sympy's solving over the reals can't be trusted."""
+    return any(
+        power.base.has(parameter)
+        and power.exp.is_integer is not True
+        and not (power.exp.is_Rational and power.exp.q % 2 == 0)
+        and power.base.is_nonnegative is not True
+        for power in expression.atoms(sp.Pow)
+    )
+
+
+def _radicand_pieces(
+    expression: sp.Basic, parameter: sp.Symbol
+) -> list[tuple[sp.Basic, sp.Symbol, sp.Set]] | None:
+    """The real line split where the one radicand in `expression`, linear in its only
+    symbol `parameter`, changes sign, or None if it has roots of several bases, or of
+    one that isn't linear. Each piece is the value of `parameter` on it, written in a
+    symbol local to the piece, that symbol, and the values the symbol takes. A radicand
+    `a` with roots whose orders have the least common multiple `n` is `s^n` and `-s^n`
+    for a positive `s`, and 0, so that on each piece a root of it is a multiple of a
+    power of `s`, whose real and imaginary parts sympy writes out (see `_parts_at`):
+    `a^(1/3)` is `s` and `(1/2 + #i*SQRT(3)/2)*s`. Without a root the whole line is one
+    piece."""
+    if expression.free_symbols - {parameter}:
+        return None
+    bases = {
+        power.base
+        for power in expression.atoms(sp.Pow)
+        if not power.exp.is_integer and power.base.has(parameter)
+    }
+    if not bases:
+        return [(parameter, parameter, sp.S.Reals)]
+    if len(bases) > 1:
+        return None
+    (base,) = bases
+    line = _polynomial(base, parameter)
+    if line is None or line.degree() != 1:
+        return None
+    slope, offset = line.all_coeffs()
+    order = math.lcm(
+        *(
+            int(power.exp.q)
+            for power in expression.atoms(sp.Pow)
+            if power.base == base and power.exp.is_Rational
+        )
+    )
+    size = sp.Dummy("size", positive=True)
+    positive = sp.Interval.open(0, sp.oo)
+    return [
+        ((size**order - offset) / slope, size, positive),
+        ((-(size**order) - offset) / slope, size, positive),
+        # The point where the radicand is 0, as a set of one element.
+        (-offset / slope, sp.Dummy("point"), sp.FiniteSet(0)),
+    ]
+
+
+def _parts_at(
+    expression: sp.Basic, parameter: sp.Symbol, at: sp.Basic
+) -> tuple[sp.Basic, sp.Basic] | None:
+    """The real and imaginary parts of `expression` where `parameter` is `at`, written
+    out, or None if sympy leaves them to RE, IM or an argument."""
+    placed = sp.expand_complex(expression.xreplace({parameter: at}))
+    across, up = placed.as_real_imag()
+    if any(part.has(sp.re, sp.im, sp.arg, sp.atan2) for part in (across, up)):
+        return None
+    return across, up
+
+
+def _solved_within(
+    relation: sp.Basic, local: sp.Symbol, within: sp.Set
+) -> sp.Set | None:
+    """The values of `local` in `within` at which `relation` holds, or None if sympy
+    doesn't solve it, or would solve it over one period only (see `_repeating`)."""
+    if isinstance(relation, Relational) and _repeating(relation, local):
+        return None
+    found = sp.solveset(relation, local, within)
+    return None if found.has(sp.ConditionSet) else found
+
+
+#: What `_over_pieces` asks of a piece: given the real and imaginary parts of each
+#: expression on it, the piece's local symbol and the values the symbol takes, the
+#: values it picks among them, or None if that isn't decided.
+_PieceDecision = Callable[
+    [list[tuple[sp.Basic, sp.Basic]], sp.Symbol, sp.Set], sp.Set | None
+]
+
+
+def _over_pieces(
+    expressions: Sequence[sp.Basic], parameter: sp.Symbol, decide: _PieceDecision
+) -> sp.Set | None:
+    """The real values of `parameter` that `decide` picks on the pieces of the line
+    split where the radicand in `expressions` changes sign (see `_radicand_pieces`), or
+    None if a piece isn't decided. A piece where one of `expressions` is undefined, as
+    `1/a^(1/3)` is at `a = 0`, has none picked."""
+    together = sp.Tuple(*expressions)
+    pieces = _radicand_pieces(together, parameter)
+    if pieces is None:
+        return None
+    found = []
+    try:
+        for at, local, domain in pieces:
+            if _undefined_at(together, {parameter: at}):
+                continue
+            parts = [_parts_at(expression, parameter, at) for expression in expressions]
+            if any(part is None for part in parts):
+                return None
+            picked = decide(parts, local, domain)
+            if picked is None:
+                return None
+            image = _monotonic_image(picked, local, at)
+            if image is None:
+                return None
+            found.append(image)
+        holds = sp.Union(*found)
+        if holds.has(sp.ImageSet) or holds.is_subset(sp.S.Reals) is not True:
+            return None
+    except Exception:
+        return None
+    return holds
+
+
+# SymPy bug, fixed in 1.15.0rc3: imageset closes an open end of an interval mapped by a
+# function that isn't linear, as `Lambda(u, u**3)`, `u` positive, mapping
+# `Interval.open(0, 1)` to `Interval.Ropen(0, 1)`.
+def _monotonic_image(found: sp.Set, local: sp.Symbol, at: sp.Basic) -> sp.Set | None:
+    """The image of `found`, a set of values of `local`, under `at`, which is monotonic
+    in `local` over them, or None if `found` isn't points and intervals."""
+    if at == local:
+        return found
+
+    def image(point: sp.Basic) -> sp.Basic:
+        return at.xreplace({local: point})
+
+    if isinstance(found, sp.Union):
+        images = [_monotonic_image(each, local, at) for each in found.args]
+        return None if any(each is None for each in images) else sp.Union(*images)
+    if isinstance(found, sp.FiniteSet) or found is sp.S.EmptySet:
+        return sp.FiniteSet(*(image(point) for point in found))
+    if not isinstance(found, sp.Interval):
+        return None
+    start, end = image(found.start), image(found.end)
+    if (end - start).is_extended_nonnegative is True:
+        return sp.Interval(start, end, found.left_open, found.right_open)
+    if (end - start).is_extended_negative is True:
+        return sp.Interval(end, start, found.right_open, found.left_open)
+    return None
+
+
+def _relation_by_pieces(relation: sp.Basic, parameter: sp.Symbol) -> sp.Set | None:
+    """The real values of `parameter` at which `relation`, in it alone, holds, solved on
+    each side of where its radicand changes sign (see `_over_pieces`), or None. Two
+    sides are equal where their real and imaginary parts are, and ordered where both
+    are real and their real parts are: `a^(1/3) + 1 >= 0` holds where `a >= 0`, the
+    principal `a^(1/3)` not being real for a negative `a`, and `a^(1/3) + 1 = 0` holds
+    nowhere."""
+    if isinstance(relation, (sp.Equality, sp.Unequality)):
+
+        def equal(
+            parts: list[tuple[sp.Basic, sp.Basic]], local: sp.Symbol, domain: sp.Set
+        ) -> sp.Set | None:
+            ((across, up),) = parts
+            found = _solved_within(sp.Eq(up, 0), local, domain)
+            if found is None:
+                return None
+            found = _solved_within(sp.Eq(across, 0), local, found)
+            if found is None or isinstance(relation, sp.Equality):
+                return found
+            return sp.Complement(domain, found)
+
+        return _over_pieces([relation.lhs - relation.rhs], parameter, equal)
+    if not isinstance(relation, _ORDERINGS):
+        return None
+
+    def ordered(
+        parts: list[tuple[sp.Basic, sp.Basic]], local: sp.Symbol, domain: sp.Set
+    ) -> sp.Set | None:
+        (left, left_up), (right, right_up) = parts
+        found = domain
+        for up in (left_up, right_up):
+            found = _solved_within(sp.Eq(up, 0), local, found)
+            if found is None:
+                return None
+        return _solved_within(relation.func(left, right), local, found)
+
+    return _over_pieces([relation.lhs, relation.rhs], parameter, ordered)
 
 
 def _arc_strip(
@@ -3656,61 +3864,32 @@ def _arc_strip(
 
     The real line is split where the one radicand in the angle, linear in the
     parameter, changes sign, so that each piece has the angle's real and imaginary parts
-    written out: `SQRT(a)` is `SQRT(s)` for `a = s` and `#i*SQRT(s)` for `a = -s`, `s`
-    positive. Where the imaginary part is 0 the real part is compared with the bounds;
-    elsewhere it must be strictly between them, or at the end the branch cut takes for
-    the sign of the imaginary part. So `ATAN(c) = SQRT(a)` has `TAN(SQRT(a))` for every
-    `a < pi^2/4`, the negative ones included, `ATAN(#i*SQRT(-a))` being `#i*SQRT(-a)`.
+    written out (see `_over_pieces`): `SQRT(a)` is `s` for `a = s^2` and `#i*s` for `a =
+    -s^2`, `s` positive. Where the imaginary part is 0 the real part is compared with the
+    bounds; elsewhere it must be strictly between them, or at the end the branch cut
+    takes for the sign of the imaginary part. So `ATAN(c) = SQRT(a)`
+    has `TAN(SQRT(a))` for every `a < pi^2/4`, the negative ones included,
+    `ATAN(#i*SQRT(-a))` being `#i*SQRT(-a)`.
 
     With `real`, only the angles at which the forward function is real count: the real
     ones, and for SIN and COS the non-real ones on an end of the range, where `SIN(pi/2
     - #i*v)` is `COSH(v)`; TAN is real at no non-real angle in the range of ATAN.
     """
-    bases = {
-        power.base
-        for power in angle.atoms(sp.Pow)
-        if not power.exp.is_integer and power.base.has(parameter)
-    }
-    if len(bases) > 1:
-        return None
-    pieces = [(parameter, parameter, sp.S.Reals)]
-    if bases:
-        (base,) = bases
-        line = _polynomial(base, parameter)
-        if line is None or line.degree() != 1:
-            return None
-        slope, offset = line.all_coeffs()
-        size = sp.Dummy("size", positive=True)
-        positive = sp.Interval.open(0, sp.oo)
-        pieces = [
-            ((size - offset) / slope, size, positive),
-            ((-size - offset) / slope, size, positive),
-            # The point where the radicand is 0, as a set of one element.
-            (-offset / slope, sp.Dummy("point"), sp.FiniteSet(0)),
-        ]
     below = sp.Le if closed else sp.Lt
 
-    def solved(relation: sp.Basic, local: sp.Symbol, within: sp.Set) -> sp.Set | None:
-        if isinstance(relation, Relational) and _repeating(relation, local):
-            return None
-        found = sp.solveset(relation, local, within)
-        return None if found.has(sp.ConditionSet) else found
-
-    holds = []
-    for at, local, domain in pieces:
-        placed = sp.expand_complex(angle.xreplace({parameter: at}))
-        across, up = placed.as_real_imag()
-        if any(part.has(sp.re, sp.im, sp.arg, sp.atan2) for part in (across, up)):
-            return None
-        where_real = solved(sp.Eq(up, 0), local, domain)
+    def within_range(
+        parts: list[tuple[sp.Basic, sp.Basic]], local: sp.Symbol, domain: sp.Set
+    ) -> sp.Set | None:
+        ((across, up),) = parts
+        where_real = _solved_within(sp.Eq(up, 0), local, domain)
         if where_real is None:
             return None
         elsewhere = sp.Complement(domain, where_real)
         found = [
-            solved(below(low, across), local, where_real),
-            solved(below(across, high), local, where_real),
-            solved(sp.Lt(low, across), local, elsewhere),
-            solved(sp.Lt(across, high), local, elsewhere),
+            _solved_within(below(low, across), local, where_real),
+            _solved_within(below(across, high), local, where_real),
+            _solved_within(sp.Lt(low, across), local, elsewhere),
+            _solved_within(sp.Lt(across, high), local, elsewhere),
         ]
         if any(each is None for each in found):
             return None
@@ -3720,11 +3899,11 @@ def _arc_strip(
         for end, sign in ((high, upper), (low, -upper)):
             if real and not closed:
                 break
-            ends = solved(sp.Eq(across, end), local, elsewhere)
+            ends = _solved_within(sp.Eq(across, end), local, elsewhere)
             if ends is None:
                 return None
             if not isinstance(ends, sp.FiniteSet):
-                taken = solved(sp.Gt(sign * up, 0), local, ends)
+                taken = _solved_within(sp.Gt(sign * up, 0), local, ends)
                 if taken is None:
                     return None
                 within.append(taken)
@@ -3735,11 +3914,9 @@ def _arc_strip(
                     within.append(sp.FiniteSet(each))
                 elif side.is_negative is not True:
                     return None
-        holds.append(sp.imageset(sp.Lambda(local, at), sp.Union(*within)))
-    holds = sp.Union(*holds)
-    if holds.has(sp.ImageSet) or holds.is_subset(sp.S.Reals) is not True:
-        return None
-    return holds
+        return sp.Union(*within)
+
+    return _over_pieces([angle], parameter, within_range)
 
 
 # SymPy limitation, still in 1.15.0rc3: solveset leaves `sqrt(a**2*k**2 + b**2) + k*x -
@@ -3790,8 +3967,8 @@ def _isolated_root_guard(
         if len(conditions) > 1 and len(condition.free_symbols) == 1:
             # Relations in one parameter, each solved for it, are solved together.
             (parameter,) = condition.free_symbols
-            holds = condition.as_set()
-            if not holds.has(sp.ConditionSet):
+            holds = _holding(condition, parameter)
+            if holds is not None:
                 condition = (
                     sp.false
                     if holds is sp.S.EmptySet
@@ -3875,14 +4052,40 @@ def _principal_condition(
     be written.
 
     The principal nth root is zero or has its argument in `(-pi/n, pi/n]`, so that is
-    the condition on `side`. For a real `side` it is `side >= 0`, whatever the order.
-    A square root has a positive real part, or a zero real part and a nonnegative
-    imaginary part; a higher root has a positive real part `r` and an imaginary part in
-    `(-r*TAN(pi/n), r*TAN(pi/n)]`. With a single parameter the condition is solved for
-    it exactly, unless sympy would solve it over one period (see `_repeating`), when it
-    is stated as it is; a value of the parameter at which the candidate is undefined is
-    not held against it.
+    the condition on `side` (see `_principal_alternatives`). With a single parameter the
+    condition is solved for it exactly, unless sympy would solve it over one period (see
+    `_repeating`), when it is stated as it is; a value of the parameter at which the
+    candidate is undefined is not held against it. A `side` that may not be real is
+    taken apart into its real and imaginary parts on each side of where its radicand
+    changes sign (see `_over_pieces`): `SQRT(x) = a^(1/3) + 1` has `(a^(1/3) + 1)^2`
+    for every `a`, the real part of the principal `a^(1/3)` being positive for a
+    negative `a` too. Where that fails, a `side` with a root that sympy can't be trusted
+    with (see `_odd_root_inside`) leaves the condition undecided.
     """
+    parameters = side.free_symbols
+    if len(parameters) == 1 and side.is_extended_real is not True:
+        (parameter,) = parameters
+
+        def in_range(
+            parts: list[tuple[sp.Basic, sp.Basic]], local: sp.Symbol, domain: sp.Set
+        ) -> sp.Set | None:
+            ((real, imaginary),) = parts
+            alternatives = _principal_alternatives(real, imaginary, order)
+            if isinstance(alternatives, bool):
+                return domain if alternatives else sp.S.EmptySet
+            picked = []
+            for together in alternatives:
+                found = [_solved_within(each, local, domain) for each in together]
+                if any(each is None for each in found):
+                    return None
+                picked.append(sp.Intersection(*found))
+            return sp.Union(*picked)
+
+        holds = _over_pieces([side], parameter, in_range)
+        if holds is not None:
+            return _principal_holding(holds, parameter, value)
+        if _odd_root_inside(side, parameter):
+            return None
     real, imaginary = side, sp.S.Zero
     if side.has(sp.I):
         real, imaginary = (
@@ -3891,45 +4094,10 @@ def _principal_condition(
         )
         if sp.Tuple(real, imaginary).has(sp.I, sp.re, sp.im, sp.arg, sp.atan2):
             return None
-    if imaginary == 0:
-        if real.is_nonnegative is True:
-            return sp.true
-        if real.is_negative is True:
-            return sp.false
-        alternatives = [(sp.Ge(real, 0, evaluate=False),)]
-    elif real.is_negative is True:
-        return sp.false
-    elif order == 2:
-        if real.is_positive is True:
-            return sp.true
-        on_axis = (sp.Ge(imaginary, 0, evaluate=False),)
-        if real.is_zero is True:
-            if imaginary.is_nonnegative is True:
-                return sp.true
-            if imaginary.is_negative is True:
-                return sp.false
-            alternatives = [on_axis]
-        else:
-            alternatives = [
-                (sp.Gt(real, 0, evaluate=False),),
-                (sp.Eq(real, 0, evaluate=False), *on_axis),
-            ]
-    else:
-        slope = sp.tan(sp.pi / order)
-        at_zero = (sp.Eq(imaginary, 0, evaluate=False),)
-        if real.is_zero is True:
-            alternatives = [at_zero]
-        else:
-            alternatives = [
-                (
-                    sp.Gt(real, 0, evaluate=False),
-                    sp.Gt(sp.expand(imaginary + slope * real), 0, evaluate=False),
-                    sp.Le(sp.expand(imaginary - slope * real), 0, evaluate=False),
-                ),
-                (sp.Eq(real, 0, evaluate=False), *at_zero),
-            ]
+    alternatives = _principal_alternatives(real, imaginary, order)
+    if isinstance(alternatives, bool):
+        return sp.true if alternatives else sp.false
     written = sp.Or(*(sp.And(*together) for together in alternatives))
-    parameters = side.free_symbols
     if len(parameters) != 1:
         return written
     (parameter,) = parameters
@@ -3950,16 +4118,73 @@ def _principal_condition(
         )
         if holds.has(sp.ConditionSet):
             return written
-        fails = sp.Complement(sp.S.Reals, holds)
-        if isinstance(fails, sp.FiniteSet) and all(
-            _undefined_at(value, {parameter: point}) for point in fails.args
-        ):
-            return sp.true
-        if holds is sp.S.EmptySet:
-            return sp.false
-        return holds.as_relational(parameter)
+        return _principal_holding(holds, parameter, value)
     except Exception:
         return written
+
+
+def _principal_alternatives(
+    real: sp.Basic, imaginary: sp.Basic, order: int
+) -> bool | list[tuple[sp.Basic, ...]]:
+    """The condition under which the value with the real part `real` and the imaginary
+    part `imaginary` is in the range of the principal root of order `order`: True or
+    False where it holds for all values of the parameters or for none, and otherwise
+    alternatives, each relations that hold together.
+
+    For a real value it is `real >= 0`, whatever the order. A square root has a
+    positive real part, or a zero real part and a nonnegative imaginary part; a higher
+    root has a positive real part `r` and an imaginary part in `(-r*TAN(pi/n),
+    r*TAN(pi/n)]`."""
+    if imaginary == 0:
+        if real.is_nonnegative is True:
+            return True
+        if real.is_negative is True:
+            return False
+        return [(sp.Ge(real, 0, evaluate=False),)]
+    if real.is_negative is True:
+        return False
+    if order == 2:
+        if real.is_positive is True:
+            return True
+        on_axis = (sp.Ge(imaginary, 0, evaluate=False),)
+        if real.is_zero is True:
+            if imaginary.is_nonnegative is True:
+                return True
+            if imaginary.is_negative is True:
+                return False
+            return [on_axis]
+        return [
+            (sp.Gt(real, 0, evaluate=False),),
+            (sp.Eq(real, 0, evaluate=False), *on_axis),
+        ]
+    slope = sp.tan(sp.pi / order)
+    at_zero = (sp.Eq(imaginary, 0, evaluate=False),)
+    if real.is_zero is True:
+        return [at_zero]
+    return [
+        (
+            sp.Gt(real, 0, evaluate=False),
+            sp.Gt(sp.expand(imaginary + slope * real), 0, evaluate=False),
+            sp.Le(sp.expand(imaginary - slope * real), 0, evaluate=False),
+        ),
+        (sp.Eq(real, 0, evaluate=False), *at_zero),
+    ]
+
+
+def _principal_holding(
+    holds: sp.Set, parameter: sp.Symbol, value: sp.Basic
+) -> sp.Basic:
+    """The condition that `parameter` is in `holds`, where `_principal_condition` holds
+    for the candidate `value`: `sp.true` where it fails only at values of the parameter
+    at which the candidate is undefined, and `sp.false` where it holds nowhere."""
+    fails = sp.Complement(sp.S.Reals, holds)
+    if isinstance(fails, sp.FiniteSet) and all(
+        _undefined_at(value, {parameter: point}) for point in fails.args
+    ):
+        return sp.true
+    if holds is sp.S.EmptySet:
+        return sp.false
+    return holds.as_relational(parameter)
 
 
 #: How many `ABS` deep `_sign_guard` splits before giving up.
@@ -4128,7 +4353,11 @@ def _zeros_outside(side: sp.Basic, positive: sp.Basic) -> bool:
     """Whether every zero of `side` is proved to make `positive` not positive, by solving
     `side = 0` exactly for one of its parameters."""
     for parameter in sorted(side.free_symbols, key=sp.default_sort_key):
-        zeros = sp.solveset(side, parameter, sp.S.Reals)
+        if _odd_root_inside(side, parameter):
+            # Sympy can't be trusted with it (see `_odd_root_inside`).
+            zeros = _relation_by_pieces(sp.Eq(side, 0), parameter)
+        else:
+            zeros = sp.solveset(side, parameter, sp.S.Reals)
         if zeros is sp.S.EmptySet:
             return True
         if isinstance(zeros, sp.FiniteSet) and all(
@@ -9776,7 +10005,7 @@ def _entry_over_reals(
             # A number, decided real or not where the solutions were found.
             parts.append((relation, value, given, value))
             continue
-        found = _reality(value, defined)
+        found = _reality(value, defined) or _reality_by_pieces(value)
         if found is None:
             return entry
         condition, rewritten = found
@@ -9897,6 +10126,34 @@ def _reality(value: sp.Basic, defined: _Defined) -> tuple[sp.Basic, sp.Basic] | 
     except Exception:
         return None
     return None
+
+
+def _reality_by_pieces(value: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
+    """`_reality` for a value in one real parameter whose structure doesn't decide it:
+    the values of the parameter at which its imaginary part is 0, found on each side of
+    where its radicand changes sign (see `_over_pieces`), or None. `#i*(a^(1/3) + 1)`
+    is real for no `a`, the real part of `a^(1/3) + 1` being positive for every `a`."""
+    parameters = value.free_symbols
+    if len(parameters) != 1:
+        return None
+    (parameter,) = parameters
+    if parameter.is_extended_real is not True:
+        return None
+
+    def real(
+        parts: list[tuple[sp.Basic, sp.Basic]], local: sp.Symbol, domain: sp.Set
+    ) -> sp.Set | None:
+        ((_, up),) = parts
+        return _solved_within(sp.Eq(up, 0), local, domain)
+
+    holds = _over_pieces([value], parameter, real)
+    if holds is None:
+        return None
+    if holds is sp.S.EmptySet:
+        return sp.false, value
+    if holds == sp.S.Reals:
+        return sp.true, value
+    return holds.as_relational(parameter), value
 
 
 def _exponential_reality(value: sp.exp) -> tuple[sp.Basic, sp.Basic] | None:
@@ -10042,10 +10299,14 @@ def _real_zeros(factor: sp.Basic) -> list[dict[sp.Symbol, sp.Basic]] | None:
     if zeros is not None or len(parameters) != 1:
         return zeros
     (parameter,) = parameters
-    try:
-        found = sp.solveset(factor, parameter, sp.S.Reals)
-    except Exception:
-        return None
+    if _odd_root_inside(factor, parameter):
+        # Sympy can't be trusted with it (see `_odd_root_inside`).
+        found = _relation_by_pieces(sp.Eq(factor, 0), parameter)
+    else:
+        try:
+            found = sp.solveset(factor, parameter, sp.S.Reals)
+        except Exception:
+            return None
     if not isinstance(found, sp.FiniteSet):
         return None
     return [{parameter: value} for value in found.args]
@@ -10325,6 +10586,9 @@ def _holding(condition: sp.Basic, parameter: sp.Symbol) -> sp.Set | None:
         return join(*parts)
     if not isinstance(condition, Relational):
         return None
+    if _odd_root_inside(condition, parameter):
+        # Sympy can't be trusted with it (see `_odd_root_inside`).
+        return _relation_by_pieces(condition, parameter)
     try:
         holds = sp.solveset(condition, parameter, sp.S.Reals)
     except Exception:

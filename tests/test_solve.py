@@ -187,7 +187,7 @@ EXTRANEOUS = [
     (
         "ATAN(x)^2 - 3*ATAN(x) + 2 = a",
         [
-            "x = IF(a < (3 - pi)^2/4 - 1/4, TAN((SQRT(4*a + 1) + 3)/2))",
+            "x = IF(a < (pi - 3)^2/4 - 1/4, TAN((SQRT(4*a + 1) + 3)/2))",
             "x = IF(a < (pi + 3)^2/4 - 1/4, -TAN((SQRT(4*a + 1) - 3)/2))",
         ],
     ),
@@ -227,6 +227,31 @@ EXTRANEOUS = [
     # Where the angle can't be taken apart, the condition is where it is real and in
     # the range: `TAN(LN(a))` is a solution at a negative `a` too, which goes unstated.
     ("ATAN(x) = LN(a)", ["x = IF(#e^(-pi/2) < a < #e^(pi/2), TAN(LN(a)))"]),
+    # Sympy solves an inequality in an odd root of a value that may be negative wrongly,
+    # so an angle with one that can't be taken apart leaves the candidate undecided:
+    # at `a = 1/8` the angle is in the range, though sympy says it is nowhere.
+    (
+        "ATAN(x) = a^(1/3) + SQRT(a + 1)/10",
+        ["x = TAN(SQRT(a + 1)/10 + a^(1/3))"],
+    ),
+    ("ATAN(x) = (a - 1)^(1/3) + SQRT(a)", ["x = TAN((a - 1)^(1/3) + SQRT(a))"]),
+    # The principal root of a negative value has a positive real part, so `a^(1/3) + 1`
+    # is in the range of SQRT for every `a`, and `a^(1/3) - 1` where `a >= 1` or where
+    # `(-a)^(1/3)/2 - 1`, its real part at a negative `a`, isn't negative.
+    ("SQRT(x) = a^(1/3) + 1", ["x = (a^(1/3) + 1)^2"]),
+    ("SQRT(x) = a^(1/3) - 1", ["x = IF(a >= 1 OR a <= -8, (a^(1/3) - 1)^2)"]),
+    ("SQRT(x) = a^(1/3)", ["x = a^(2/3)"]),
+    ("SQRT(x) = a^(1/5) + 1", ["x = (a^(1/5) + 1)^2"]),
+    ("SQRT(x) = (a - 1)^(1/3) + 1", ["x = ((a - 1)^(1/3) + 1)^2"]),
+    ("SQRT(x) = (1 - a)^(1/3) - 1", ["x = IF(a >= 9 OR a <= 0, ((1 - a)^(1/3) - 1)^2)"]),
+    ("x^(1/3) = a^(1/3) + 1", ["x = a + 3*a^(2/3) + 3*a^(1/3) + 1"]),
+    ("x^(1/3) = a^(1/3) - 1", ["x = IF(a >= 1, a - 3*a^(2/3) + 3*a^(1/3) - 1)"]),
+    ("SQRT(x) = 1 + #i*a^(1/3)", ["x = IF(a >= -8*SQRT(3)/9, -(a^(1/3) - #i)^2)"]),
+    # `SQRT(a) + 1` is `1 + #i*SQRT(-a)` at a negative `a`, in the range of SQRT for
+    # every `a`, and in that of the cube root where `SQRT(-a) <= SQRT(3)`.
+    ("SQRT(x) = SQRT(a) + 1", ["x = a + 2*SQRT(a) + 1"]),
+    ("SQRT(x) = SQRT(a) - 1", ["x = IF(a >= 1, a - 2*SQRT(a) + 1)"]),
+    ("x^(1/3) = SQRT(a) + 1", ["x = IF(a >= -3, a^(3/2) + 3*a + 3*SQRT(a) + 1)"]),
     # The principal cube root of -8 is `1 + SQRT(3)*#i`, so there is no solution.
     ("x^(1/3) = -2", []),
     # As a quadratic in `x^(1/3)` this offers -125 too, whose principal cube root is
@@ -3492,6 +3517,39 @@ REAL_WHERE = [
         "x = IF(a > 0 AND LN(a) + a >= 0, -SQRT(LN(a) + a))"
         " OR x = IF(a > 0 AND LN(a) + a >= 0, SQRT(LN(a) + a))",
     ),
+    # An odd root of a negative value is the principal one, which isn't real, so a
+    # condition with one holds only where its base isn't negative, though sympy solves
+    # it as if the root were the real one.
+    (
+        "SOLVE(x^2 = a^(1/3) + 1, x, Real)",
+        "x = IF(a >= 0, -SQRT(a^(1/3) + 1)) OR x = IF(a >= 0, SQRT(a^(1/3) + 1))",
+    ),
+    ("SOLVE(#e^x = a^(1/3) + 1, x, Real)", "x = IF(a >= 0, LN(a^(1/3) + 1))"),
+    (
+        "SOLVE(x^2 = a^(1/5) + 1, x, Real)",
+        "x = IF(a >= 0, -SQRT(a^(1/5) + 1)) OR x = IF(a >= 0, SQRT(a^(1/5) + 1))",
+    ),
+    (
+        "SOLVE(x^2 = (1 - a)^(1/3) - 1, x, Real)",
+        "x = IF(a <= 0, -SQRT((1 - a)^(1/3) - 1))"
+        " OR x = IF(a <= 0, SQRT((1 - a)^(1/3) - 1))",
+    ),
+    (
+        "SOLVE(x^2 = a^(1/3), x, Real)",
+        "x = IF(a >= 0, -a^(1/6)) OR x = IF(a >= 0, a^(1/6))",
+    ),
+    (
+        "SOLVE(x^2 = (a - 1)^(1/3), x, Real)",
+        "x = IF(a >= 1, -(a - 1)^(1/6)) OR x = IF(a >= 1, (a - 1)^(1/6))",
+    ),
+    (
+        "SOLVE(x^2 = a^(1/5) - 2, x, Real)",
+        "x = IF(a >= 32, -SQRT(a^(1/5) - 2)) OR x = IF(a >= 32, SQRT(a^(1/5) - 2))",
+    ),
+    (
+        "SOLVE(x^2 = a^(2/3) - 4, x, Real)",
+        "x = IF(a >= 8, -SQRT(a^(2/3) - 4)) OR x = IF(a >= 8, SQRT(a^(2/3) - 4))",
+    ),
     # `MOD(a, 1)` is never negative.
     ("SOLVE(x^2 = a - FLOOR(a), x, Real)", "x = -SQRT(MOD(a)) OR x = SQRT(MOD(a))"),
     # The forward function is real at a real angle, and SIN and COS at a non-real one
@@ -3533,11 +3591,18 @@ REAL_WHERE = [
         "SOLVE(x = COSH(SQRT(a)) + SQRT(a), x, Real)",
         "x = IF(a >= 0, COSH(SQRT(a)) + SQRT(a))",
     ),
+    # Where the structure doesn't decide it, the imaginary part is solved on each side
+    # of where the radicand changes sign: `a^(1/3) + 1` has a positive real part for
+    # every `a`, so `#i` times it is real for none, and `COS(SQRT(a) + 1)` has the
+    # imaginary part `-SIN(1)*SINH(SQRT(-a))` at a negative `a`.
+    ("SOLVE(x = #i*(a^(1/3) + 1), x, Real)", "false"),
+    ("SOLVE(x = #i*(a^(1/5) + 1), x, Real)", "false"),
+    ("SOLVE(x = #i*((a - 1)^(1/3) + 1), x, Real)", "false"),
+    ("SOLVE(x = #i*(SQRT(a) + 1), x, Real)", "false"),
+    ("SOLVE(x = COS(SQRT(a) + 1), x, Real)", "x = IF(a >= 0, COS(SQRT(a) + 1))"),
     # Where the exact condition isn't found, the solution stays as it is:
-    # `SQRT(a) - SQRT(b)` is real where `a = b < 0` too, and `COS(SQRT(a) + 1)` where
-    # `SQRT(a) + 1` is real or has the real part a multiple of `pi`.
+    # `SQRT(a) - SQRT(b)` is real where `a = b < 0` too.
     ("SOLVE(x = SQRT(a) - SQRT(b), x, Real)", "x = SQRT(a) - SQRT(b)"),
-    ("SOLVE(x = COS(SQRT(a) + 1), x, Real)", "x = COS(SQRT(a) + 1)"),
     (
         "SOLVE(x^2 = SQRT(a) + SQRT(b), x, Real)",
         "x = -SQRT(SQRT(a) + SQRT(b)) OR x = SQRT(SQRT(a) + SQRT(b))",
