@@ -102,6 +102,21 @@ class WebStorage:
         if not self._remember(_key(path)) and self._page is not None:
             self._page.said(NO_ROOM.format(name=path.name))
 
+    def export(self, path: Path, contents: bytes, kind: str) -> None:
+        """Download a file the program doesn't read back, such as a printout.
+
+        Unlike a save, it isn't kept in the store: nothing opens it by name, and a
+        printout would take a large share of the room the worksheets have. The bytes go
+        to the page in base64, a string, which crosses to JavaScript as it is.
+        """
+        if self._page is None:
+            return
+        encoded = base64.b64encode(contents).decode("ascii")
+        try:
+            self._page.download(path.name, encoded, kind, True)
+        except Exception as refused:
+            raise OSError(f"the browser refused the download: {refused}") from None
+
     def names(self, directory: Path) -> Sequence[str]:
         """List a directory's entries from both the store and MEMFS.
 

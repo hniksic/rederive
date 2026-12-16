@@ -1,0 +1,354 @@
+"""Printing the worksheet: the PDF document Transfer Print writes.
+
+The page shows the worksheet as the screen does, in the screen's own font: each entry
+with its label left of it, on the row the screen puts it on, and the expression drawn
+as the screen draws it, in rows of characters. The pieces of built-up delimiters and
+the box drawing, fraction bars among them, are drawn as lines rather than taken from the
+font (see `glyphs.SHAPES`), so they join where the screen's may not.
+
+What the screen does that a page can't is scroll, so an expression wider than the page
+is broken into lines as Derive 6 breaks one (see `display.wrapping`), each continued
+line indented under the first, and a fraction too wide for the page is drawn linearly
+so that it can be broken too. A line that is still too wide, which a part that can't
+be broken makes, is drawn smaller until it fits, and so is a line taller than a page;
+the other lines keep their size. An expression is never cut off.
+
+An entry's annotation, unless the print options leave it out, is drawn in gray at the
+right edge, on the label's row if the expression leaves room there and on a row of its
+own above it if not. Prose is wrapped to the width of the page, in its styles, with bold
+and italics made from the one font (see `pdf`).
+
+Entries are separated by a blank row, as on the screen. A page breaks between entries,
+or between the lines of a broken expression, never inside a line. Each page has its
+number at the foot.
+
+The page follows the print options: the paper, its orientation, and the type size.
+The type is 10 points unless they say otherwise, at which a row of an A4 page with
+three-quarter-inch margins holds 80 columns, the width of a DOS screen.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from functools import cache
+from importlib import resources
+
+from rederive.display import DisplayOptions, glyphs, wrap
+from rederive.display.prose import lay_out
+from rederive.model import pdf
+from rederive.model.expr import Node
+from rederive.model.prose import Prose, Style
+
+SUFFIX = ".pdf"
+MEDIA_TYPE = "application/pdf"
+
+#: The paper sizes, in points.
+PAPERS: dict[str, tuple[float, float]] = {
+    "A4": (595.276, 841.89),
+    "Letter": (612.0, 792.0),
+}
+
+#: The margin on every side, in points: three quarters of an inch.
+MARGIN = 54.0
+
+#: The type size, in points, unless the print options say otherwise.
+SIZE = 10
+
+#: Width of the label field, as on the screen: `#1:` and `#10:` both start the
+#: expression five columns in, and a longer label pushes it right.
+LABEL = 5
+
+#: The color of an annotation and of the page numbers.
+GRAY = (0.45, 0.45, 0.45)
+
+#: Shapes for characters the font lacks, drawn as `glyphs.SHAPES` are.
+_MISSING = {"⊻": "M.22,.3 L.5,.68 L.78,.3 M.22,.8 L.78,.8"}
+
+
+_ITALIC = pdf.Ink(italic=True)
+
+
+@cache
+def _font() -> pdf.Font:
+    fonts = resources.files("rederive.model") / "fonts"
+    return pdf.Font((fonts / "DejaVuSansMono.ttf").read_bytes(), "DejaVuSansMono")
+
+
+@dataclass(frozen=True)
+class Page:
+    """The page the print options describe: the paper, whether it is turned on its
+    side, and the type size in points."""
+
+    paper: str = "A4"
+    landscape: bool = False
+    size: int = SIZE
+
+    @property
+    def dimensions(self) -> tuple[float, float]:
+        """The page's width and height, in points."""
+        width, height = PAPERS[self.paper]
+        return (height, width) if self.landscape else (width, height)
+
+
+def write(
+    entries: Iterable[tuple[int, str | None, Node, DisplayOptions] | Prose],
+    page: Page = Page(),
+    title: str | None = None,
+) -> bytes:
+    """The document for `entries`, each a number, an annotation or None, a tree and the
+    options it is drawn with, or prose, on pages like `page`."""
+    font = _font()
+    sheet = _Sheet(font, page)
+    for entry in entries:
+        if isinstance(entry, Prose):
+            sheet.prose(entry)
+        else:
+            sheet.entry(*entry)
+    return pdf.document(sheet.finish(), font, title)
+
+
+class _Sheet:
+    """The pages being filled, and where the next thing goes."""
+
+    def __init__(self, font: pdf.Font, page: Page) -> None:
+        self.font = font
+        self.width, self.height = page.dimensions
+        self.size = float(page.size)
+        em = self.size / font.units
+        self.advance = font.advances[font.glyph(" ")] * em
+        self.ascent = font.ascender * em
+        self.pitch = (font.ascender - font.descender) * em
+        self.line = font.bounds(font.glyph("│"))
+        self.stroke = (self.line[2] - self.line[0]) * em
+        self.left = MARGIN
+        self.columns = int((self.width - 2 * MARGIN) // self.advance)
+        self.room = self.height - 2 * MARGIN
+        self.pages: list[pdf.Page] = []
+        #: Where the next thing goes down from: its top, in points from the bottom.
+        self.y = 0.0
+        #: Whether anything is on the current page yet.
+        self.filled = False
+
+    # -- what is printed -----------------------------------------------------------
+
+    def entry(
+        self, number: int, annotation: str | None, node: Node, options: DisplayOptions
+    ) -> None:
+        label = f"#{number}:"
+        indent = max(LABEL, len(label) + 1)
+        room = self.columns - indent
+        lines = wrap(node, replace(options, height=None), room)
+        note = annotation[: self.columns] if annotation else ""
+        alongside = bool(note) and (
+            indent + min(lines[0].width, room) + 2 + len(note) <= self.columns
+        )
+        gap = self.pitch
+        if note and not alongside:
+            top = self._place(self.pitch, gap)
+            self._note(note, top - self.ascent)
+            gap = 0.0
+        previous = None
+        for line in lines:
+            drawn = line.width - line.indent
+            fitted = min(
+                1.0,
+                (room - line.indent) / drawn,
+                self.room / (line.height * self.pitch),
+            )
+            if previous is not None:
+                tall = previous.height > 1 or line.height > 1
+                gap = self.pitch * fitted if tall else 0.0
+            top = self._place(line.height * self.pitch * fitted, gap)
+            x = self.left + (indent + line.indent) * self.advance
+            self._rows(line.rows, x, top, fitted)
+            if previous is None:
+                baseline = top - (line.height // 2 * self.pitch + self.ascent) * fitted
+                plain = [pdf.PLAIN] * len(label)
+                self._text(label, self.left, baseline, self.size, plain)
+                if alongside:
+                    self._note(note, baseline)
+            previous = line
+
+    def prose(self, text: Prose) -> None:
+        laid = lay_out(text, self.columns)
+        gap = self.pitch
+        for line, spans in zip(laid.lines, laid.spans, strict=True):
+            top = self._place(self.pitch, gap)
+            gap = 0.0
+            inks = [pdf.PLAIN] * len(line)
+            for span in spans:
+                inks[span.start : span.end] = [_ink(span.style)] * (span.end - span.start)
+            baseline = top - self.ascent
+            self._text(line, self.left, baseline, self.size, inks)
+            for span in spans:
+                if span.style.underline:
+                    self._underline(span.start, span.end, baseline, inks[span.start])
+
+    def finish(self) -> list[pdf.Page]:
+        """The pages, numbered."""
+        if not self.pages:
+            self._page()
+        size = 0.8 * self.size
+        for number, page in enumerate(self.pages, 1):
+            shown = str(number)
+            x = (self.width - len(shown) * self.advance * 0.8) / 2
+            digits = [self.font.glyph(each) for each in shown]
+            page.text(x, MARGIN / 2, size, digits, pdf.Ink(GRAY))
+        return self.pages
+
+    # -- placing -------------------------------------------------------------------
+
+    def _place(self, height: float, gap: float) -> float:
+        """Make room for `height` points after `gap`, on a new page if this one is too
+        full, and return where its top is."""
+        if not self.pages or (self.filled and self.y - gap - height < MARGIN):
+            self._page()
+        elif self.filled:
+            self.y -= gap
+        top = self.y
+        self.y -= height
+        self.filled = True
+        return top
+
+    def _page(self) -> None:
+        self.pages.append(pdf.Page(self.width, self.height, self.font))
+        self.y = self.height - MARGIN
+        self.filled = False
+
+    # -- drawing -------------------------------------------------------------------
+
+    def _note(self, note: str, baseline: float) -> None:
+        x = self.left + (self.columns - len(note)) * self.advance
+        self._text(note, x, baseline, self.size, [pdf.Ink(GRAY)] * len(note))
+
+    def _rows(self, rows: tuple[str, ...], x: float, top: float, scale: float) -> None:
+        """Rows of an expression, drawn at `scale` from `x`, the first row's top at
+        `top`."""
+        for index, row in enumerate(rows):
+            cell = top - index * self.pitch * scale
+            inks = [_ITALIC if each in glyphs.ITALIC else pdf.PLAIN for each in row]
+            plain = "".join(glyphs.ITALIC.get(each, each) for each in row)
+            self._text(plain, x, cell - self.ascent * scale, self.size * scale, inks)
+
+    def _text(
+        self, row: str, x: float, baseline: float, size: float, inks: list[pdf.Ink]
+    ) -> None:
+        """A row of characters from `x`, one column each, on `baseline`: text in runs
+        of one ink, and shapes as lines."""
+        page = self.pages[-1]
+        scale = size / self.size
+        advance = self.advance * scale
+        top = baseline + self.ascent * scale
+        column = 0
+        while column < len(row):
+            character = row[column]
+            if character == " ":
+                column += 1
+                continue
+            if character == glyphs.BAR:
+                end = column
+                while end < len(row) and row[end] == glyphs.BAR:
+                    end += 1
+                length = end - column
+                if end < len(row) and row[end] == glyphs.HALF_BAR:
+                    length += 0.5
+                    end += 1
+                y = top - self.pitch * scale / 2
+                left = x + column * advance
+                page.stroke(
+                    [("M", [(left, y)]), ("L", [(left + length * advance, y)])],
+                    self.stroke * scale,
+                )
+                column = end
+                continue
+            shape = self._shape(character)
+            if shape is not None:
+                self._draw_shape(shape, x + column * advance, top, scale)
+                column += 1
+                continue
+            ink = inks[column]
+            end = column + 1
+            while (
+                end < len(row)
+                and row[end] != " "
+                and inks[end] == ink
+                and self._shape(row[end]) is None
+                and row[end] != glyphs.BAR
+            ):
+                end += 1
+            self._run(row[column:end], x + column * advance, baseline, size, ink)
+            column = end
+
+    def _shape(self, character: str) -> str | None:
+        shape = glyphs.SHAPES.get(character)
+        if shape is None and not self.font.glyph(character):
+            shape = _MISSING.get(character)
+        return shape
+
+    def _run(
+        self, text: str, x: float, baseline: float, size: float, ink: pdf.Ink
+    ) -> None:
+        """Characters of one ink, broken where a glyph is not as wide as a column, so
+        that every glyph stays in its column."""
+        page = self.pages[-1]
+        advance = self.advance * size / self.size
+        usual = self.font.advances[self.font.glyph(" ")]
+        start = 0
+        for index in range(len(text) + 1):
+            odd = index < len(text) and (
+                self.font.advances[self.font.glyph(text[index])] != usual
+            )
+            if index == len(text) or odd:
+                if index > start:
+                    found = [self.font.glyph(each) for each in text[start:index]]
+                    page.text(x + start * advance, baseline, size, found, ink)
+                if odd:
+                    found = [self.font.glyph(text[index])]
+                    page.text(x + index * advance, baseline, size, found, ink)
+                start = index + 1
+
+    def _underline(self, start: int, end: int, baseline: float, ink: pdf.Ink) -> None:
+        """A line under the columns `start` to `end` of prose, blanks included."""
+        y = baseline - 0.15 * self.size
+        left = self.left + start * self.advance
+        right = self.left + end * self.advance
+        self.pages[-1].stroke(
+            [("M", [(left, y)]), ("L", [(right, y)])], 0.05 * self.size, ink.color
+        )
+
+    def _draw_shape(self, shape: str, x: float, top: float, scale: float) -> None:
+        width = self.advance * scale
+        height = self.pitch * scale
+        path = []
+        for command, numbers in _commands(shape):
+            points = [
+                (x + numbers[at] * width, top - numbers[at + 1] * height)
+                for at in range(0, len(numbers), 2)
+            ]
+            path.append((command, points))
+        self.pages[-1].stroke(path, self.stroke * scale)
+
+
+def _commands(shape: str) -> list[tuple[str, list[float]]]:
+    """An SVG path of moves, lines and curves, as commands and their numbers."""
+    found: list[tuple[str, list[float]]] = []
+    for word in shape.replace(",", " ").split():
+        if word[0].isalpha():
+            found.append((word[0], []))
+            word = word[1:]
+        if word:
+            found[-1][1].append(float(word))
+    return found
+
+
+def _ink(style: Style) -> pdf.Ink:
+    """How prose in `style` is drawn. Raised and lowered text stays on the line, as on
+    the screen, where the prose layout hasn't written it in superscript or subscript
+    characters."""
+    color = (0.0, 0.0, 0.0)
+    if style.color is not None:
+        value = int(style.color[1:], 16)
+        red, green, blue = (((value >> shift) & 0xFF) / 255 for shift in (16, 8, 0))
+        color = (red, green, blue)
+    return pdf.Ink(color, style.italic, style.bold)

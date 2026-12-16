@@ -418,9 +418,8 @@ OPTIONS = Menu(
 
 COLOR = Menu("OPTIONS COLOR:", ("Menu", "Work"))
 
-# The Transfer menus. Derive's `Print` is omitted: its commands configure a printer
-# driver (printer type, paper size, PCL font strings), and printing is a non-goal.
-TRANSFER = Menu("TRANSFER:", ("Load", "Save", "Merge", "Clear", "Demo"))
+# The Transfer menus.
+TRANSFER = Menu("TRANSFER:", ("Load", "Save", "Merge", "Clear", "Demo", "Print"))
 
 TRANSFER_LOAD = Menu("TRANSFER LOAD:", ("Derive", "State", "daTa", "Utility"))
 
@@ -472,6 +471,11 @@ TRANSFER_SAVE = Menu(
     "TRANSFER SAVE:",
     ("Derive", "C", "Python", "Julia", "Markdown", "Options", "State"),
 )
+
+# Derive printed to a printer or to a text file, and configured the printer driver
+# (printer type, character set, PCL strings) besides. Here printing writes a PDF
+# document, which any printer takes, so the menu is the file and the options of the page.
+TRANSFER_PRINT = Menu("TRANSFER PRINT:", ("File", "Options"))
 
 # Alphabetical, so the broadest command comes first, as in Derive.
 TRANSFER_CLEAR = Menu(
@@ -866,11 +870,13 @@ TARGETS: dict[Menu, dict[str, Menu | settings.Dialog]] = {
     TRANSFER: {
         "Load": TRANSFER_LOAD,
         "Save": TRANSFER_SAVE,
+        "Print": TRANSFER_PRINT,
         "Clear": TRANSFER_CLEAR,
         "Demo": TRANSFER_DEMO,
     },
     TRANSFER_DEMO: {group.word: DEMO_MENUS[group] for group in demos.GROUPS},
     TRANSFER_SAVE: {"Options": settings.SAVE},
+    TRANSFER_PRINT: {"Options": settings.PRINT},
 }
 
 

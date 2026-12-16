@@ -161,7 +161,8 @@ class Fence:
 #: Built-up delimiters are assembled from the pieces Unicode has for them, U+239B to
 #: U+23AD. Unlike box drawing, which terminals draw themselves, these come from the
 #: font, so how cleanly they join depends on the font and the terminal: a faint seam can
-#: show where two pieces meet. The web build draws them itself (`tools/build_web.py`).
+#: show where two pieces meet. The web build and a printout draw them themselves, from
+#: `SHAPES`.
 PARENS = Fence(("(", ")"), ("⎛", "⎜", "⎝"), ("⎞", "⎟", "⎠"))
 BRACKETS = Fence(("[", "]"), ("⎡", "⎢", "⎣"), ("⎤", "⎥", "⎦"))
 BRACES = Fence(("{", "}"), ("⎧", "⎪", "⎩"), ("⎫", "⎪", "⎭"), ("⎨", "⎬"))
@@ -171,6 +172,39 @@ RAILS = Fence(("│", "│"), ("│", "│", "│"), ("│", "│", "│"))
 #: which terminals clip to the cell so the sign breaks where the pieces meet. Terminals
 #: join box-drawing characters seamlessly, as with the absolute value's rails.
 INTEGRAL = ("╭", "│", "╯")
+
+#: The pieces of built-up delimiters and the box drawing the layout uses, as SVG paths in
+#: fractions of a character cell from its top left, to be stroked as wide as a light
+#: box-drawing line. A renderer that can draw lines draws these in place of the font's
+#: glyphs, so that pieces in neighboring cells meet exactly: the web build's terminal
+#: draws the delimiters (it draws box drawing itself), and a printout draws all of them.
+#: The delimiters follow DejaVu Sans Mono's shapes.
+SHAPES: dict[str, str] = {
+    "⎛": "M.707,0 C.5,.17,.306,.45,.306,1",
+    "⎜": "M.306,0 L.306,1",
+    "⎝": "M.306,0 C.306,.55,.5,.83,.707,1",
+    "⎞": "M.293,0 C.5,.17,.694,.45,.694,1",
+    "⎟": "M.694,0 L.694,1",
+    "⎠": "M.694,0 C.694,.55,.5,.83,.293,1",
+    "⎡": "M.772,.041 L.306,.041 L.306,1",
+    "⎢": "M.306,0 L.306,1",
+    "⎣": "M.306,0 L.306,.959 L.772,.959",
+    "⎤": "M.228,.041 L.694,.041 L.694,1",
+    "⎥": "M.694,0 L.694,1",
+    "⎦": "M.694,0 L.694,.959 L.228,.959",
+    "⎧": "M.5,1 L.5,.22 C.5,.1,.6,.037,.76,.037 L.987,.037",
+    "⎨": "M.5,0 L.5,.2 C.5,.42,.35,.5,.04,.5 C.35,.5,.5,.58,.5,.8 L.5,1",
+    "⎩": "M.5,0 L.5,.78 C.5,.9,.6,.963,.76,.963 L.987,.963",
+    "⎪": "M.5,0 L.5,1",
+    "⎫": "M.5,1 L.5,.22 C.5,.1,.4,.037,.24,.037 L.013,.037",
+    "⎬": "M.5,0 L.5,.2 C.5,.42,.65,.5,.96,.5 C.65,.5,.5,.58,.5,.8 L.5,1",
+    "⎭": "M.5,0 L.5,.78 C.5,.9,.4,.963,.24,.963 L.013,.963",
+    BAR: "M0,.5 L1,.5",
+    HALF_BAR: "M0,.5 L.5,.5",
+    "│": "M.5,0 L.5,1",
+    "╭": "M1,.5 C.72,.5,.5,.72,.5,1",
+    "╯": "M.5,0 C.5,.28,.28,.5,0,.5",
+}
 
 _DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 

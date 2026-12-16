@@ -55,6 +55,9 @@ class DesktopStorage:
     def write(self, path: Path, text: str) -> None:
         path.write_text(text, encoding="utf-8")
 
+    def export(self, path: Path, contents: bytes, kind: str) -> None:
+        path.write_bytes(contents)
+
     def names(self, directory: Path) -> Sequence[str]:
         """List a directory's entries, or nothing if it can't be read.
 

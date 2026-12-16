@@ -428,12 +428,28 @@ async def test_on_the_author_line_the_keys_are_the_lines(app):
         assert app.session.selection == [0]
 
 
-async def test_a_dialog_highlights_the_cursors_entry_alone(app):
+async def test_a_line_about_the_cursors_entry_highlights_it_alone(app):
+    """Simplify offers the cursor's label: several highlighted entries would seem to be
+    what it acts on."""
     async with app.run_test(size=SIZE) as pilot:
         put(app, "x", "y")
+        await pilot.press("ctrl+a", "s")
+        assert app.session.selection == [1]
+
+
+async def test_a_dialog_or_line_about_no_entry_keeps_the_highlight(app):
+    """A setting or a file name has nothing to do with which entries are highlighted,
+    so the highlight is still there for the command that comes next."""
+    async with app.run_test(size=SIZE) as pilot:
+        put(app, "x", "y", "z")
         await pilot.press("ctrl+a", "o", "p")
         assert app.editor is not None
-        assert app.session.selection == [1]
+        assert app.session.selection == [0, 1, 2]
+        await pilot.press("escape", "escape", "t", "p", "o")
+        assert app.session.selection == [0, 1, 2]
+        await pilot.press("escape", "escape", "escape", "t", "s", "d")
+        assert prompt(app)[0] == "TRANSFER SAVE DERIVE file:"
+        assert app.session.selection == [0, 1, 2]
 
 
 async def test_delete_removes_them_all_in_one_step(app):
@@ -583,12 +599,13 @@ async def test_a_right_click_on_the_highlighted_entries_keeps_them(app):
 
 
 async def test_remove_and_move_offer_a_highlighted_block(app):
+    """The block stays highlighted, since it is what the dialog offers."""
     async with app.run_test(size=SIZE) as pilot:
         put(app, "a", "b", "c", "d")
         await pilot.press("up", "shift+up", "shift+up", "r")
         assert app.editor.values["RemoveFirst"] == 1
         assert app.editor.values["RemoveLast"] == 3
-        assert app.session.selection == [0]
+        assert app.session.selection == [0, 1, 2]
         await pilot.press("enter")
         assert entries(app) == ["d"]
         await pilot.press("ctrl+z", "home", "shift+down", "v")

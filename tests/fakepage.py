@@ -17,6 +17,7 @@ two objects that take listeners, which is all the storage and file actions touch
 store can be given a size limit to test what a save does when the browser is full.
 """
 
+import base64
 import sys
 import types
 
@@ -484,8 +485,9 @@ class FakeTab:
             raise RuntimeError(SHUT)
         return answer
 
-    def download(self, name, text):
-        self.downloads.append((name, text))
+    def download(self, name, contents, kind=None, encoded=False):
+        """A download, of bytes where they came `encoded` in base64."""
+        self.downloads.append((name, base64.b64decode(contents) if encoded else contents))
 
     def said(self, text, kept=False, action=None):
         self.notices.append(text)

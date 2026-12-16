@@ -893,15 +893,10 @@ def test_a_line_of_a_state_file_that_sets_nothing_is_counted(session, file):
 
 
 async def test_transfer_lists_the_commands_the_original_lists(app):
-    """Word for word, except Print.
-
-    Derive lists `Load Save Merge Clear Demo Print`. Print's submenu configures a
-    printer (type, paper size, PCL fonts), and printing is a non-goal, so it is
-    omitted, as `Display` and `Execute` are from the Options menu.
-    """
+    """Word for word: Derive lists `Load Save Merge Clear Demo Print`."""
     async with app.run_test() as pilot:
         await pilot.press("t")
-        assert band(app) == [" TRANSFER: Load Save Merge Clear Demo"]
+        assert band(app) == [" TRANSFER: Load Save Merge Clear Demo Print"]
         assert highlighted(app) == "Load"
         await pilot.press("l")
         assert band(app) == [" TRANSFER LOAD: Derive State daTa Utility"]

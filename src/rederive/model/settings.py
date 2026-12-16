@@ -526,6 +526,64 @@ SAVE = Dialog(
 )
 
 
+# Options for the next `Transfer Print File`: which expressions, and the page they go
+# on. Derive's printer settings (printer type, character set, page length in lines)
+# have no counterpart, since the document is a PDF. Derive's range is All or Some, Some
+# asking for the first and last label; here it is the entries highlighted, which can be
+# any of them. Nothing is recorded, and committing leaves the Transfer Print menu up.
+PRINT = Dialog(
+    "TRANSFER PRINT OPTIONS:",
+    (
+        (
+            ChoiceField(
+                "Range",
+                "Select print range",
+                "PrintRange",
+                ("All", "Selected"),
+                "All",
+                recorded=False,
+            ),
+            ChoiceField(
+                "Annotation",
+                "Select whether annotations are printed",
+                "PrintAnnotation",
+                ("Print", "Omit"),
+                "Print",
+                recorded=False,
+            ),
+        ),
+        (
+            ChoiceField(
+                "Paper",
+                "Select paper size",
+                "PrintPaper",
+                ("A4", "Letter"),
+                "A4",
+                recorded=False,
+            ),
+            ChoiceField(
+                "Orientation",
+                "Select page orientation",
+                "PrintOrientation",
+                ("Portrait", "Landscape"),
+                "Portrait",
+                recorded=False,
+            ),
+            NumberField(
+                "Size",
+                "Enter type size in points",
+                "PrintSize",
+                10,
+                minimum=6,
+                maximum=24,
+                recorded=False,
+            ),
+        ),
+    ),
+    keeps_menu=True,
+)
+
+
 def _color_field(label: str, setting: str, default: str) -> ChoiceField:
     return ChoiceField(
         label,
@@ -581,6 +639,7 @@ DIALOGS: tuple[Dialog, ...] = (
     LOGARITHM,
     TRIGONOMETRY,
     SAVE,
+    PRINT,
     COLOR_MENU,
     COLOR_WORK,
 )

@@ -127,11 +127,15 @@ export function attend(given) {
 }
 
 // A worksheet on its way out of the tab. The name is the one the user typed at
-// the prompt, so the file lands under the name the program thinks it has.
-export function download(name, text) {
-  const url = URL.createObjectURL(
-    new Blob([text], { type: 'text/plain;charset=utf-8' }),
-  );
+// the prompt, so the file lands under the name the program thinks it has. A
+// printout is bytes, which come in base64 and go into the blob decoded.
+export function download(
+  name, contents, type = 'text/plain;charset=utf-8', encoded = false,
+) {
+  const data = encoded
+    ? Uint8Array.from(atob(contents), (character) => character.charCodeAt(0))
+    : contents;
+  const url = URL.createObjectURL(new Blob([data], { type }));
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = name;

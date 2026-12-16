@@ -25,8 +25,9 @@ highlights them all, Ctrl-click adds an entry or takes it out, and Shift-click e
 to the entry clicked (where the terminal passes Shift-click on). Delete, Ctrl-X and
 Ctrl-C act on all of them, as do those words of the popup menu opened on one of them,
 and Ctrl-V enters in front of the first. Every other command acts on one entry, the
-cursor (see `Session.selected`), and a prompt line or dialog highlights it alone. On a
-line those keys and clicks keep their own meaning.
+cursor (see `Session.selected`), and a prompt line or dialog about it highlights it
+alone; one about something else, such as a file name or a setting, leaves the highlight
+as it is. On a line those keys and clicks keep their own meaning.
 
 Submenus and Options dialogs stack on the command menu. Esc pops one level, and
 committing a dialog returns to the command menu, as in Derive. Commands with their own
@@ -183,7 +184,7 @@ from textual.widgets.input import Selection
 
 from rederive import __version__, platform
 from rederive.engine.client import Amount, EngineAborted
-from rederive.model import building, markdown, state, windows, worksheet
+from rederive.model import building, markdown, printout, state, windows, worksheet
 from rederive.model import demos as catalogue
 from rederive.model import help as helps
 from rederive.model import session as sessions
@@ -602,6 +603,7 @@ MERGE_PROMPT = " TRANSFER MERGE file: "
 SAVE_PROMPT = " TRANSFER SAVE DERIVE file: "
 SAVE_SOURCE_PROMPT = " TRANSFER SAVE {word} file: "
 SAVE_STATE_PROMPT = " TRANSFER SAVE STATE file: "
+PRINT_PROMPT = " TRANSFER PRINT FILE file: "
 DEMO_PROMPT = " TRANSFER DEMO OTHER file: "
 ENTER_FILE = "Enter filename (TAB completes, opens the list)"
 #: Shown while a file dialog is open for a command that reads a file; see `Chooser`.
@@ -1506,6 +1508,7 @@ class RederiveApp(App[None]):
             (menus.DECLARE, "vectoR"): self._command_declare_vector,
             (menus.TRANSFER_DEMO, menus.DEMO_FILE): self._command_demo,
             (menus.TRANSFER, "Merge"): self._command_merge,
+            (menus.TRANSFER_PRINT, "File"): self._command_print,
             (menus.TRANSFER_CLEAR, "All"): self._command_clear_all,
             (menus.TRANSFER_CLEAR, "Expressions"): self._command_clear_expressions,
             (menus.TRANSFER_CLEAR, "Functions"): self._command_clear_functions,
@@ -3034,14 +3037,11 @@ class RederiveApp(App[None]):
     # -- Options -----------------------------------------------------------
 
     def _open(self, target: Menu | Dialog) -> None:
-        """Push a submenu or an Options dialog.
-
-        A dialog asks about the cursor's entry if any, so it highlights that one alone.
-        """
+        """Push a submenu or an Options dialog. Neither is about an entry, so the
+        highlight stays as it is."""
         if isinstance(target, Menu):
             self.stack.append(MenuCursor(target))
         else:
-            self.session.collapse()
             self.stack.append(DialogEditor(target, self.settings))
         self._ask_again()
         self.refresh_screen()
@@ -3051,12 +3051,19 @@ class RederiveApp(App[None]):
         dialog: Dialog,
         answer: Callable[[dict[str, str | int]], None],
         refuses: Callable[[dict[str, str | int]], str | None] = _takes_anything,
+        alone: bool = False,
     ) -> None:
         """Push a dialog whose values go to `answer` instead of the settings.
 
         `refuses` returns the first field the command can't accept, for checks a field
         can't make itself, such as whether a label number names an existing entry.
+
+        A dialog about the cursor's entry highlights that one `alone`, as a line about
+        it does (see `_prompt`). One about the highlighted block, or about no entry,
+        leaves the highlight as it is.
         """
+        if alone:
+            self.session.collapse()
         self.answer = answer
         self.refuses = refuses
         self.asked = dialog
@@ -3160,7 +3167,13 @@ class RederiveApp(App[None]):
         self._prompt(mode, label, offered, ENTER_TO_DERIVE, keep=1)
 
     def _prompt(
-        self, mode: str, label: str, offered: str, message: str, keep: int = 0
+        self,
+        mode: str,
+        label: str,
+        offered: str,
+        message: str,
+        keep: int = 0,
+        alone: bool = True,
     ) -> None:
         """Show the prompt band for a command that reads a line.
 
@@ -3171,10 +3184,13 @@ class RederiveApp(App[None]):
         The arrow key mode is reset from the settings for each command; F6 changes it
         only for the current line.
 
-        The line is about the cursor's entry if anything, so it highlights that one
-        alone.
+        A line about the cursor's entry, as most are, highlights that one `alone`, so
+        that several highlighted entries don't seem to be what it acts on. A line about
+        something else, such as a file name or a name to declare, leaves the highlight
+        as it is.
         """
-        self.session.collapse()
+        if alone:
+            self.session.collapse()
         self.mode = mode
         self.line_edit = self.settings["ArrowKeyMode"] == "LineEdit"
         self.query_one("#menu").display = False
@@ -3324,7 +3340,9 @@ class RederiveApp(App[None]):
         if entry is None:
             self._beep()
             return
-        self._ask(menus.remove_block(entry.number), self._remove, self._both_labels)
+        self._ask(
+            menus.remove_block(entry.number), self._remove, self._both_labels, alone=True
+        )
 
     def _both_labels(self, values: dict[str, str | int]) -> str | None:
         return self._names_nothing(values, "RemoveFirst", "RemoveLast")
@@ -3348,7 +3366,12 @@ class RederiveApp(App[None]):
             self.session.unremove_highlighted()
             self._return_to_menu(ENTER_OPTION)
             return
-        self._ask(menus.unremove_before(entry.number), self._unremove, self._one_label)
+        self._ask(
+            menus.unremove_before(entry.number),
+            self._unremove,
+            self._one_label,
+            alone=True,
+        )
 
     def _one_label(self, values: dict[str, str | int]) -> str | None:
         return self._names_nothing(values, "UnremoveBefore")
@@ -3384,7 +3407,9 @@ class RederiveApp(App[None]):
         if entry is None:
             self._beep()
             return
-        self._ask(menus.move_block(entry.number), self._move, self._move_labels)
+        self._ask(
+            menus.move_block(entry.number), self._move, self._move_labels, alone=True
+        )
 
     def _highlighted_block(self) -> tuple[int, int] | None:
         """The labels of the first and the last of several highlighted entries, if
@@ -3777,7 +3802,12 @@ class RederiveApp(App[None]):
         pending.variable = text.strip()
         self._hide_prompt()
         self.mode = MODE_MENU
-        self._ask(pending.command.dialog, self._calculus_answered, self._calculus_refuses)
+        self._ask(
+            pending.command.dialog,
+            self._calculus_answered,
+            self._calculus_refuses,
+            alone=True,
+        )
 
     def _calculus_refuses(self, values: dict[str, str | int]) -> str | None:
         """The field of the final dialog the current command refuses, if any."""
@@ -3893,7 +3923,9 @@ class RederiveApp(App[None]):
             return
         self._hide_prompt()
         self.mode = MODE_MENU
-        self._ask(menus.SOLVE_BOUNDS, self._solve_bounded, self._solve_refuses)
+        self._ask(
+            menus.SOLVE_BOUNDS, self._solve_bounded, self._solve_refuses, alone=True
+        )
 
     def _solve_refuses(self, values: dict[str, str | int]) -> str | None:
         """Refuse a blank bound."""
@@ -3926,7 +3958,9 @@ class RederiveApp(App[None]):
     # their questions.
 
     def _command_declare_variable(self) -> None:
-        self._prompt(MODE_VARIABLE_NAME, VARIABLE_NAME_PROMPT, "", ENTER_VARIABLE_NAME)
+        self._prompt(
+            MODE_VARIABLE_NAME, VARIABLE_NAME_PROMPT, "", ENTER_VARIABLE_NAME, alone=False
+        )
 
     def _variable_name(self, text: str) -> None:
         """The name is known; ask what to declare it as.
@@ -3963,7 +3997,13 @@ class RederiveApp(App[None]):
         assert pending is not None
         self.stack.pop()
         if word == sessions.VALUE:
-            self._prompt(MODE_VARIABLE_VALUE, VARIABLE_VALUE_PROMPT, "", ENTER_DEFINITION)
+            self._prompt(
+                MODE_VARIABLE_VALUE,
+                VARIABLE_VALUE_PROMPT,
+                "",
+                ENTER_DEFINITION,
+                alone=False,
+            )
             return
         kind = menus.DOMAIN_OF_WORD.get(word, word)
         pending.kind = kind
@@ -4023,7 +4063,9 @@ class RederiveApp(App[None]):
         self._declared(lambda: self.session.declare_value(pending.name, text))
 
     def _command_declare_function(self) -> None:
-        self._prompt(MODE_FUNCTION_NAME, FUNCTION_NAME_PROMPT, "", ENTER_FUNCTION_NAME)
+        self._prompt(
+            MODE_FUNCTION_NAME, FUNCTION_NAME_PROMPT, "", ENTER_FUNCTION_NAME, alone=False
+        )
 
     def _function_name(self, text: str) -> None:
         name = text.strip()
@@ -4037,7 +4079,11 @@ class RederiveApp(App[None]):
         # A function the session defines offers its definition, to edit or replace.
         offered = self.session.function_definition(name)
         self._prompt(
-            MODE_FUNCTION_VALUE, FUNCTION_VALUE_PROMPT, offered, ENTER_DEFINITION
+            MODE_FUNCTION_VALUE,
+            FUNCTION_VALUE_PROMPT,
+            offered,
+            ENTER_DEFINITION,
+            alone=False,
         )
 
     def _function_value(self, text: str) -> None:
@@ -4055,6 +4101,7 @@ class RederiveApp(App[None]):
             FUNCTION_VARIABLE_PROMPT,
             "",
             ENTER_FUNCTION_VARIABLE,
+            alone=False,
         )
 
     def _function_variable(self, text: str) -> None:
@@ -4103,10 +4150,12 @@ class RederiveApp(App[None]):
         row, column = pending.place
         if pending.rows is None:
             message = ENTER_VECTOR_ELEMENT.format(number=column)
-            self._prompt(MODE_ELEMENT, VECTOR_ELEMENT_PROMPT, "", message)
+            self._prompt(MODE_ELEMENT, VECTOR_ELEMENT_PROMPT, "", message, alone=False)
             return
         message = ENTER_MATRIX_ELEMENT.format(row=row, column=column)
-        self._prompt(MODE_ELEMENT, MATRIX_ELEMENT_PROMPT, MATRIX_ZERO, message)
+        self._prompt(
+            MODE_ELEMENT, MATRIX_ELEMENT_PROMPT, MATRIX_ZERO, message, alone=False
+        )
 
     def _element(self, text: str) -> None:
         """One element of the vector or matrix being entered.
@@ -4188,7 +4237,12 @@ class RederiveApp(App[None]):
                 self._beep()
             self._done_with_menu()
             return
-        self._ask(menus.annotate_entry(entry.number), self._annotating, self._annotated)
+        self._ask(
+            menus.annotate_entry(entry.number),
+            self._annotating,
+            self._annotated,
+            alone=True,
+        )
 
     def _annotated(self, values: dict[str, str | int]) -> str | None:
         return self._names_nothing(values, "AnnotateExpression")
@@ -4217,7 +4271,11 @@ class RederiveApp(App[None]):
     def _command_ordering(self) -> None:
         """Ask for the variable order list, offering the current one."""
         self._prompt(
-            MODE_ORDER, ORDER_PROMPT, " ".join(self.session.order), ENTER_ORDER
+            MODE_ORDER,
+            ORDER_PROMPT,
+            " ".join(self.session.order),
+            ENTER_ORDER,
+            alone=False,
         )
 
     def _ordered(self, text: str) -> None:
@@ -4387,6 +4445,23 @@ class RederiveApp(App[None]):
             markdown.SUFFIX,
         )
 
+    def _command_print(self) -> None:
+        """Print the worksheet to a PDF document, or with Range Selected, the
+        highlighted entries.
+
+        It beeps with nothing to print, an empty history or nothing highlighted. The
+        name offered is the worksheet's with the document's extension, so that accepting
+        it never writes the document over the worksheet.
+        """
+        selected = self.settings["PrintRange"] == "Selected"
+        if not self.session.entries or (selected and not self.session.selection):
+            self._beep()
+            return
+        offered = None
+        if self.session.file is not None:
+            offered = str(self.session.file.with_suffix(printout.SUFFIX))
+        self._ask_file(PRINT_PROMPT, self._print, printout.SUFFIX, offered)
+
     def _begin_save(
         self, label: str, command: Callable[[str], None], suffix: str
     ) -> None:
@@ -4534,7 +4609,7 @@ class RederiveApp(App[None]):
         self.file_command = command
         self.file_suffix = suffix
         self._close_list()
-        self._prompt(MODE_FILE, label, offered, ENTER_FILE)
+        self._prompt(MODE_FILE, label, offered, ENTER_FILE, alone=False)
         self.query_one("#prompt-input", Input).suggester = FileNames(suffix)
 
     # -- file name completion and browsing ------------------------------------
@@ -4669,6 +4744,13 @@ class RederiveApp(App[None]):
     def _save_markdown(self, name: str) -> None:
         path = worksheet.path_of(name, markdown.SUFFIX)
         self._written(lambda: self.session.save_markdown(path, *self.block))
+
+    def _print(self, name: str) -> None:
+        path = worksheet.path_of(name, printout.SUFFIX)
+        chosen = self.session.selection
+        if self.settings["PrintRange"] != "Selected":
+            chosen = None
+        self._written(lambda: self.session.print_document(path, chosen))
 
     def _save_state(self, name: str) -> None:
         path = worksheet.path_of(name, state.SUFFIX)

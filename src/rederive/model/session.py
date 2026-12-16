@@ -70,7 +70,15 @@ from rederive.display.prose import MARGIN, ProseLayout, lay_out
 # half imports it separately, in `_computing_here`.
 from rederive.engine import client as engine
 from rederive.engine.replacing import same_expression
-from rederive.model import data, demonstration, dfw, markdown, state, worksheet
+from rederive.model import (
+    data,
+    demonstration,
+    dfw,
+    markdown,
+    printout,
+    state,
+    worksheet,
+)
 from rederive.model.demonstration import (
     Action,
     Computation,
@@ -3004,6 +3012,42 @@ class Session:
         )
         platform.current().storage().write(path, text)
         self.file = path
+        return len(entries)
+
+    def print_document(self, path: Path, chosen: Sequence[int] | None = None) -> int:
+        """Write the history to `path` as a PDF document to print, and say how many
+        entries went.
+
+        Every entry, or those at the indices `chosen`, drawn as the screen draws them on
+        pages as the print options lay them out, with expressions too wide for a page
+        broken into lines; see `printout`. `file` is not updated, since a printout is
+        not the worksheet and can't be read back.
+        """
+        if chosen is None:
+            entries = list(self.entries)
+        else:
+            entries = [self.entries[index] for index in sorted(chosen)]
+        annotations = self.settings["PrintAnnotation"] == "Print"
+        document = printout.write(
+            (
+                entry.prose
+                if isinstance(entry, Note)
+                else (
+                    entry.number,
+                    self._noted(entry) if annotations else None,
+                    entry.node,
+                    self._drawing(entry.exact, entry.digits),
+                )
+                for entry in entries
+            ),
+            printout.Page(
+                str(self.settings["PrintPaper"]),
+                self.settings["PrintOrientation"] == "Landscape",
+                int(self.settings["PrintSize"]),
+            ),
+            path.stem,
+        )
+        platform.current().storage().export(path, document, printout.MEDIA_TYPE)
         return len(entries)
 
     def save_state(self, path: Path) -> None:

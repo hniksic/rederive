@@ -87,6 +87,15 @@ def test_a_save_leaves_the_tab_and_is_remembered_by_name(storage, page):
     assert storage.exists(SHEET)
 
 
+def test_a_printout_leaves_the_tab_but_is_not_remembered(storage, page):
+    """Nothing opens a printout by name, and it would crowd the worksheets out of the
+    store."""
+    printout = SHEET.with_suffix(".pdf")
+    storage.export(printout, b"%PDF-1.4", "application/pdf")
+    assert page.downloads == [("work.pdf", b"%PDF-1.4")]
+    assert not storage.exists(printout)
+
+
 def test_what_the_store_holds_outlives_the_page_that_wrote_it(page, storage):
     """The reason for a persistent store: MEMFS doesn't survive to the next visit."""
     storage.write(SHEET, "sin(x)\n")

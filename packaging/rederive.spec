@@ -92,6 +92,7 @@ a = Analysis(  # noqa: F821
     binaries=[],
     datas=[
         (str(PACKAGE / "model" / "topics"), "rederive/model/topics"),
+        (str(PACKAGE / "model" / "fonts"), "rederive/model/fonts"),
         (str(PACKAGE / "ui" / "rederive.tcss"), "rederive/ui"),
     ],
     hiddenimports=collect_submodules("sympy")

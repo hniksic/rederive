@@ -241,14 +241,31 @@ def centered(field: int, width: int) -> int:
 
 def paint(box: Box) -> Layout:
     """Draw `box` into a grid of spaces and collect the selection tree."""
-    grid = [[" "] * box.width for _ in range(box.height)]
     places: dict[int, tuple[int, int]] = {}
     strings: list[tuple[int, int, int]] = []
-    _blit(grid, box, 0, 0, places, strings)
-    lines = tuple("".join(cells) for cells in grid)
+    lines = _drawn(box, places, strings)
     regions = _regions(box, places)
     assert len(regions) == 1, "the outermost box must be one selectable region"
     return Layout(lines, box.above, regions[0], tuple(strings))
+
+
+def draw(box: Box) -> tuple[str, ...]:
+    """Draw `box` into a grid of spaces, for a caller that selects nothing in it.
+
+    Unlike `paint`, this takes any box, such as one line of a wrapped expression, which
+    is several selectable regions side by side.
+    """
+    return _drawn(box, {}, [])
+
+
+def _drawn(
+    box: Box,
+    places: dict[int, tuple[int, int]],
+    strings: list[tuple[int, int, int]],
+) -> tuple[str, ...]:
+    grid = [[" "] * box.width for _ in range(box.height)]
+    _blit(grid, box, 0, 0, places, strings)
+    return tuple("".join(cells) for cells in grid)
 
 
 def _blit(

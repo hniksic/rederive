@@ -43,6 +43,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
+from rederive.display.glyphs import SHAPES
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
@@ -132,36 +134,15 @@ BUNDLED = {
 #: from.
 SERVED = {"uplot": "uplot", "three": "three", "@fontsource/dejavu-mono": "fonts"}
 
-#: The pieces of tall parentheses, brackets and braces, U+239B to U+23AD, as paths the
-#: WebGL renderer draws itself, the way it draws box drawing. Taken from the font, the
-#: pieces don't join: the renderer makes a glyph's partly covered pixels opaque, so
-#: where two pieces overlap at a row boundary, the later row paints its faint edge over
-#: the earlier row's stroke and leaves a seam. Drawn to the cell, they meet exactly.
-#:
-#: The shapes follow DejaVu Sans Mono's, in fractions of the cell from its top left, and
-#: are stroked as wide as a light box-drawing line. xterm.js has no way to add glyphs
-#: from outside, so they are spliced into the addon's own table; the canvas renderer,
-#: the fallback, still takes them from the font.
+#: The pieces of tall parentheses, brackets and braces, U+239B to U+23AD, which the
+#: WebGL renderer is taught to draw itself, the way it draws box drawing. Taken from the
+#: font, the pieces don't join: the renderer makes a glyph's partly covered pixels
+#: opaque, so where two pieces overlap at a row boundary, the later row paints its faint
+#: edge over the earlier row's stroke and leaves a seam. Drawn to the cell, they meet
+#: exactly. xterm.js has no way to add glyphs from outside, so they are spliced into the
+#: addon's own table; the canvas renderer, the fallback, still takes them from the font.
 DELIMITER_GLYPHS = {
-    "⎛": "M.707,0 C.5,.17,.306,.45,.306,1",
-    "⎜": "M.306,0 L.306,1",
-    "⎝": "M.306,0 C.306,.55,.5,.83,.707,1",
-    "⎞": "M.293,0 C.5,.17,.694,.45,.694,1",
-    "⎟": "M.694,0 L.694,1",
-    "⎠": "M.694,0 C.694,.55,.5,.83,.293,1",
-    "⎡": "M.772,.041 L.306,.041 L.306,1",
-    "⎢": "M.306,0 L.306,1",
-    "⎣": "M.306,0 L.306,.959 L.772,.959",
-    "⎤": "M.228,.041 L.694,.041 L.694,1",
-    "⎥": "M.694,0 L.694,1",
-    "⎦": "M.694,0 L.694,.959 L.228,.959",
-    "⎧": "M.5,1 L.5,.22 C.5,.1,.6,.037,.76,.037 L.987,.037",
-    "⎨": "M.5,0 L.5,.2 C.5,.42,.35,.5,.04,.5 C.35,.5,.5,.58,.5,.8 L.5,1",
-    "⎩": "M.5,0 L.5,.78 C.5,.9,.6,.963,.76,.963 L.987,.963",
-    "⎪": "M.5,0 L.5,1",
-    "⎫": "M.5,1 L.5,.22 C.5,.1,.4,.037,.24,.037 L.013,.037",
-    "⎬": "M.5,0 L.5,.2 C.5,.42,.65,.5,.96,.5 C.65,.5,.5,.58,.5,.8 L.5,1",
-    "⎭": "M.5,0 L.5,.78 C.5,.9,.4,.963,.24,.963 L.013,.963",
+    piece: shape for piece, shape in SHAPES.items() if "\u239b" <= piece <= "\u23ad"
 }
 
 #: Where the minified addon's table of glyphs begins, and an entry of it that shows the

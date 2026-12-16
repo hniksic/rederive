@@ -145,8 +145,9 @@ out, and Shift-click highlights the expressions up to the one clicked, where the
 passes Shift-click on.
 
 With several expressions highlighted, Del, Ctrl-X and Ctrl-C act on all of them, and
-Ctrl-V enters what was copied in front of them; every other command acts on the one the
-keys or the mouse moved to last.
+Ctrl-V enters what was copied in front of them, and Transfer Print prints all of them
+when its range is Selected; every other command acts on the one the keys or the mouse
+moved to last.
 
 ## Writing text
 

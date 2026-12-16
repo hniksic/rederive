@@ -53,14 +53,22 @@ _DEFAULTS = DisplayOptions()
 
 
 def render(node: Node, options: DisplayOptions = _DEFAULTS) -> Layout:
-    """Typeset `node`. The width is unlimited; the pane clips it.
+    """Typeset `node`. The width is unlimited; the pane clips it."""
+    return paint(build(node, options))
+
+
+def build(
+    node: Node, options: DisplayOptions = _DEFAULTS, flat: frozenset[int] = frozenset()
+) -> Box:
+    """`node` as a box, ready to paint, with the divisions and matrices in `flat`
+    drawn linearly (see `Engine`).
 
     A function defined by a program is drawn as an indented block (see
     `Engine.program`).
     """
     if defines_program(node):
-        return paint(Engine(options, linear=True).program(node))
-    return paint(Engine(options).box(node, 0, options.height))
+        return Engine(options, linear=True).program(node)
+    return Engine(options, flat=flat).box(node, 0, options.height)
 
 
 class Engine:
@@ -72,11 +80,20 @@ class Engine:
     program: at the level where scripts go flat, which also makes fractions linear,
     with a matrix as `[1, 2; 3, 4]`, a string in quotes, and every special form but
     `√` written as the call it is, such as `ABS(x)` and `∑(k, k, 1, n)`.
+
+    `flat` holds the identities of the divisions and matrices drawn linearly wherever
+    they are, as a page draws one too wide for it (see `wrapping`).
     """
 
-    def __init__(self, options: DisplayOptions, linear: bool = False) -> None:
+    def __init__(
+        self,
+        options: DisplayOptions,
+        linear: bool = False,
+        flat: frozenset[int] = frozenset(),
+    ) -> None:
         self.options = options
         self.linear = linear
+        self.flat = flat
         self._free: dict[tuple[int, int], Box] = {}
 
     # -- what the forms use -------------------------------------------------
@@ -155,7 +172,7 @@ class Engine:
 
     def built_up(self, node: Node, level: int, budget: int | None) -> bool:
         """Whether a division or matrix is drawn built-up here."""
-        if level > 0:
+        if level > 0 or id(node) in self.flat:
             return False
         return budget is None or self.free(node, level).height <= budget
 

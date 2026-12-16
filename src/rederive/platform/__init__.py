@@ -32,8 +32,8 @@ class Storage(Protocol):
 
     `worksheet.text_of` reads bytes rather than text, because files written by the
     original are in code page 437 and only the caller knows that. `Session.save`,
-    `save_source` and `save_state` write text. The file prompt lists directories for
-    browsing and completion.
+    `save_source` and `save_state` write text, and `print_document` exports bytes. The
+    file prompt lists directories for browsing and completion.
 
     Calls are keyed by path, since that is what the user typed and the status line
     shows. How an environment without a filesystem interprets a path is up to it;
@@ -43,6 +43,11 @@ class Storage(Protocol):
     def read(self, path: Path) -> bytes: ...
 
     def write(self, path: Path, text: str) -> None: ...
+
+    def export(self, path: Path, contents: bytes, kind: str) -> None:
+        """Write a file the program doesn't read back, such as a printout, whose media
+        type is `kind`. Raises OSError as `write` does."""
+        ...
 
     def names(self, directory: Path) -> Sequence[str]: ...
 
