@@ -350,6 +350,48 @@ def test_an_equation_is_answered_by_the_arithmetic_and_not_by_the_domains():
     assert element("x /= x") == "false"
     assert element("1 = 2") == "false"
     assert element("SQRT(-4) = 2*#i") == "true"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A member of a family of complex solutions, picked by its arbitrary integer.
+        ("SUBST(x = LAMBERTW(1, @n1), @n1, 1)", "x = LAMBERTW(1, 1)"),
+        ("SUBST(x = 2*pi*#i*@n1, @n1, 1)", "x = 2*#i*pi"),
+        (
+            "VECTOR(SUBST(x = LAMBERTW(1, @n1), @n1, n), n, -1, 1)",
+            "[x = LAMBERTW(1, -1), x = LAMBERTW(1), x = LAMBERTW(1, 1)]",
+        ),
+        (
+            "VECTOR(x = LAMBERTW(1, @n1), @n1, -1, 1)",
+            "[x = LAMBERTW(1, -1), x = LAMBERTW(1), x = LAMBERTW(1, 1)]",
+        ),
+        ("SUBST(x = a, a, #i)", "x = #i"),
+        ("SUBST(x /= a, a, #i)", "x /= #i"),
+        ("SUBST(x < a, a, #i)", "x < #i"),
+        ("SUBST(x = a OR x = 1, a, #i)", "x = #i OR x = 1"),
+        ("SUBST([x = a, y = 2], a, #i)", "[x = #i, y = 2]"),
+        # Arithmetic still decides an equation it comes to, as for `[x = x + 1]`.
+        ("SUBST(x = a + 1, a, x)", "false"),
+        ("SUBST(x^2 = a, a, -4)", "false"),
+        ("SUBST(y = a, a, 1)", "y = 1"),
+        # As a condition the equation is decided, as when written out.
+        ("SUBST(IF(x = a, 1, 2), a, #i)", "2"),
+        ("SUBST(x = a AND x > 0, a, #i)", "false"),
+    ],
+    ids=str,
+)
+def test_a_substituted_relation_is_decided_as_one_written_out(text, expected):
+    """`SUBST` decides the relation it comes to as an element of a vector is decided,
+    by arithmetic and not by domains (see the test above), so a member of a family of
+    complex solutions stands where `x` is undeclared."""
+    assert simp(text) == expected
+
+
+def test_a_substituted_equation_in_a_complex_variable_stands():
+    assert simp("SUBST(x = LAMBERTW(1, @n1), @n1, 1)", COMPLEX_X) == "x = LAMBERTW(1, 1)"
+    assert simp("SUBST(x = a, a, #i)", COMPLEX_X) == "x = #i"
+    assert simp("SUBST(x = a + 1, a, x)", COMPLEX_X) == "false"
     assert element("2*x = x + x") == "true"
     assert element("v = 5", Context(assignments={"v": parse("7")})) == "false"
     # A non-real difference leaves the equation alone.

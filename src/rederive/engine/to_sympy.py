@@ -5937,7 +5937,12 @@ def _substituted_exactly(conv: Converter, args: list) -> sp.Basic:
 def replaced_exactly(value: sp.Basic, mapping: dict[sp.Basic, sp.Basic]) -> sp.Basic:
     """`value` with each subexpression that is a key of `mapping` replaced by its value,
     all at once; inside a sum, product, integral or limit, its bound variable is left
-    alone."""
+    alone.
+
+    A relation is rebuilt unevaluated, as conversion builds one, so that simplifying
+    the result decides it as it decides the relation written out (see
+    `pipeline._relation`): sympy would decide `x = #i` false for a real `x`, where
+    `[x = #i]` stands, and fail on `x < #i`, where `[x < #i]` stands."""
     if value in mapping:
         return mapping[value]
     if not value.args or isinstance(value, StringLiteral):
@@ -5962,6 +5967,8 @@ def replaced_exactly(value: sp.Basic, mapping: dict[sp.Basic, sp.Basic]) -> sp.B
     if all(new is old for new, old in zip(parts, value.args, strict=True)):
         return value
     try:
+        if isinstance(value, Relational):
+            return value.func(*parts, evaluate=False)
         return value.func(*parts)
     except Exception:
         return value.xreplace(dict(zip(value.args, parts, strict=True)))
