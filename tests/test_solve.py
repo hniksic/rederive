@@ -172,6 +172,61 @@ EXTRANEOUS = [
             "/(SQRT(3)*TAN(a/2) - 1))/3)"
         ],
     ),
+    # Where the equation is a polynomial in the inverse, each of its roots is an angle
+    # of a candidate, which is a solution where that angle is in the range.
+    (
+        "ATAN(x)^2 = a",
+        ["x = IF(a < pi^2/4, -TAN(SQRT(a)))", "x = IF(a < pi^2/4, TAN(SQRT(a)))"],
+    ),
+    (
+        "ASIN(x)^2 = a",
+        ["x = IF(a <= pi^2/4, -SIN(SQRT(a)))", "x = IF(a <= pi^2/4, SIN(SQRT(a)))"],
+    ),
+    # `COS(-SQRT(a))` is `COS(SQRT(a))`, a solution where either root is in the range.
+    ("ACOS(x)^2 = a", ["x = IF(a <= pi^2, COS(SQRT(a)))"]),
+    (
+        "ATAN(x)^2 - 3*ATAN(x) + 2 = a",
+        [
+            "x = IF(a < (3 - pi)^2/4 - 1/4, TAN((SQRT(4*a + 1) + 3)/2))",
+            "x = IF(a < (pi + 3)^2/4 - 1/4, -TAN((SQRT(4*a + 1) - 3)/2))",
+        ],
+    ),
+    (
+        "ASIN(x)^2 - ASIN(x) = a",
+        [
+            "x = IF(a <= pi^2/4 - pi/2, SIN((SQRT(4*a + 1) + 1)/2))",
+            "x = IF(a <= pi^2/4 + pi/2, -SIN((SQRT(4*a + 1) - 1)/2))",
+        ],
+    ),
+    ("ATAN(x)^2 = 4", []),
+    # A non-real angle is in the range where its real part is strictly between the
+    # bounds, or on the end the branch cut takes for the sign of its imaginary part:
+    # `ATAN(#i*t)` is `#i*t` for every real `t`, and at `a = -pi^3` the principal cube
+    # root is `pi/2 + #i*SQRT(3)*pi/2`, which ATAN takes back, while it takes
+    # `-pi/2 + #i*SQRT(3)*pi/2` to `pi/2 + #i*SQRT(3)*pi/2`.
+    ("ATAN(x) = SQRT(a)", ["x = IF(a < pi^2/4, TAN(SQRT(a)))"]),
+    ("ATAN(x) = #i*a", ["x = #i*TANH(a)"]),
+    ("ATAN(x) = a^(1/3)", ["x = IF(-pi^3 <= a < pi^3/8, TAN(a^(1/3)))"]),
+    (
+        "ATAN(x)^3 = a",
+        [
+            "x = IF(-pi^3 <= a < pi^3/8, TAN(a^(1/3)))",
+            "x = IF(-pi^3 < a <= pi^3, -TAN((1 + SQRT(3)*#i)*a^(1/3)/2))",
+            "x = IF(-pi^3/8 < a < pi^3, -TAN((1 - SQRT(3)*#i)*a^(1/3)/2))",
+        ],
+    ),
+    (
+        "ACOS(x)^3 = a",
+        [
+            "x = IF(-8*pi^3 <= a <= 0, COS((1 + SQRT(3)*#i)*a^(1/3)/2))",
+            "x = IF(-8*pi^3 < a <= pi^3, COS(a^(1/3)))",
+        ],
+    ),
+    ("ACOS(x) = SQRT(a)", ["x = IF(a <= pi^2, COS(SQRT(a)))"]),
+    ("ASIN(x) = pi/2 - #i*a", ["x = IF(a >= 0, COSH(a))"]),
+    # Where the angle can't be taken apart, the condition is where it is real and in
+    # the range: `TAN(LN(a))` is a solution at a negative `a` too, which goes unstated.
+    ("ATAN(x) = LN(a)", ["x = IF(#e^(-pi/2) < a < #e^(pi/2), TAN(LN(a)))"]),
     # The principal cube root of -8 is `1 + SQRT(3)*#i`, so there is no solution.
     ("x^(1/3) = -2", []),
     # As a quadratic in `x^(1/3)` this offers -125 too, whose principal cube root is
@@ -3439,6 +3494,19 @@ REAL_WHERE = [
     ),
     # `MOD(a, 1)` is never negative.
     ("SOLVE(x^2 = a - FLOOR(a), x, Real)", "x = -SQRT(MOD(a)) OR x = SQRT(MOD(a))"),
+    # The forward function is real at a real angle, and SIN and COS at a non-real one
+    # on an end of the range too: `ACOS(COSH(t))` is `#i*t` for a positive `t`.
+    (
+        "SOLVE(ATAN(x)^2 = a, x, Real)",
+        "x = IF(0 <= a < pi^2/4, -TAN(SQRT(a))) OR x = IF(0 <= a < pi^2/4, TAN(SQRT(a)))",
+    ),
+    (
+        "SOLVE(ATAN(x)^3 = a, x, Real)",
+        "x = IF(0 <= a < pi^3/8, TAN(a^(1/3)))"
+        " OR x = IF(-pi^3/8 < a <= 0, -TAN((1 - SQRT(3)*#i)*a^(1/3)/2))",
+    ),
+    ("SOLVE(ACOS(x)^2 = a, x, Real)", "x = IF(a <= pi^2, COS(SQRT(a)))"),
+    ("SOLVE(ASIN(x) = pi/2 - #i*a, x, Real)", "x = IF(a >= 0, COSH(a))"),
     # Where the exact condition isn't found, the solution stays as it is:
     # `SQRT(a) - SQRT(b)` is real where `a = b < 0` too, `COS(SQRT(a))` for every `a`.
     ("SOLVE(x = SQRT(a) - SQRT(b), x, Real)", "x = SQRT(a) - SQRT(b)"),

@@ -1746,6 +1746,7 @@ def _equation(
                     variable,
                     value,
                     principal=context.branch is Branch.PRINCIPAL,
+                    real=real,
                 )
                 for value in found.args
             ]
@@ -3438,6 +3439,7 @@ def _guarded(
     value: sp.Basic,
     signs: bool = True,
     principal: bool = True,
+    real: bool = False,
 ) -> sp.Basic | None:
     """A candidate of an equation with a root of the variable, under the condition on
     its parameter for which it is a solution, or None if it is a solution for none.
@@ -3450,9 +3452,9 @@ def _guarded(
     for a single real parameter, exactly; anything else leaves the candidate as it is.
     `principal` is off where the branch isn't Principal, which leaves a root higher
     than the square root unguarded: Real takes `(a^3)^(1/3)` as `a` for a negative `a`
-    too.
+    too. `real` asks for a real candidate (see `_arc_guard`).
     """
-    arc = _arc_guard(residual, variable, value)
+    arc = _arc_guard(residual, variable, value, real)
     if arc is not None:
         return None if arc is sp.S.EmptySet else arc
     radical = any(
@@ -3491,12 +3493,17 @@ def _guarded(
 
 
 #: The inverse trigonometric functions whose inversion `_arc_guard` guards: the forward
-#: function, and the range as the bounds of a relation `low < w < high` (`<=` where the
-#: flag says the end is included).
+#: function, the range of real values as the bounds of a relation `low < w < high`
+#: (`<=` where the flag says the end is included), and the sign of the imaginary part
+#: of the non-real values whose real part is `high`, those at `low` having the other.
+#: Every non-real value whose real part is strictly between the bounds is in the range,
+#: and none outside them; at an end, the branch cut takes one side: `ATAN(2*#i)` is
+#: `pi/2 + #i*LN(3)/2`, `ASIN(2)` is `pi/2 - #i*LN(SQRT(3) + 2)`, and `ACOS(2)` is
+#: `#i*LN(SQRT(3) + 2)`, at its lower end.
 _ARC_RANGES = {
-    sp.atan: (sp.tan, -sp.pi / 2, sp.pi / 2, False),
-    sp.asin: (sp.sin, -sp.pi / 2, sp.pi / 2, True),
-    sp.acos: (sp.cos, sp.S.Zero, sp.pi, True),
+    sp.atan: (sp.tan, -sp.pi / 2, sp.pi / 2, False, 1),
+    sp.asin: (sp.sin, -sp.pi / 2, sp.pi / 2, True, -1),
+    sp.acos: (sp.cos, sp.S.Zero, sp.pi, True, -1),
 }
 
 
@@ -3505,7 +3512,7 @@ _ARC_RANGES = {
 # each is a solution only where the angle is in the inverse's range (the parametric form
 # of https://github.com/sympy/sympy/issues/30114).
 def _arc_guard(
-    residual: sp.Basic, variable: sp.Symbol, value: sp.Basic
+    residual: sp.Basic, variable: sp.Symbol, value: sp.Basic, real: bool = False
 ) -> sp.Basic | None:
     """A candidate of an equation with one inverse trigonometric function of the
     variable, under the condition that the inverse takes the angle back, the empty set
@@ -3516,8 +3523,12 @@ def _arc_guard(
     The candidate must solve the equation once the inverse is replaced by that angle,
     which is proved by substitution; the condition is stated for real parameters only.
     The angle is the forward function's argument in the candidate, or, where the
-    equation is linear in the inverse, the value it gives the inverse, so that
-    `ACOS(c) = -a` gives `IF(-pi <= a <= 0, COS(a))`, `COS(-a)` being `COS(a)`.
+    equation is a polynomial in the inverse, one of the values it gives the inverse, so
+    that `ACOS(c) = -a` gives `IF(-pi <= a <= 0, COS(a))`, `COS(-a)` being `COS(a)`, and
+    `ATAN(c)^2 = a` gives `IF(a < pi^2/4, -TAN(SQRT(a)))` for the root `-SQRT(a)`. Where
+    the candidate is the forward function at several of them, it is a solution where
+    one of them is in the range (see `_arc_condition`). With `real` the candidate must
+    be real as well.
     """
     arcs = [arc for arc in residual.atoms(*_ARC_RANGES) if arc.has(variable)]
     if len(arcs) != 1 or not value.free_symbols:
@@ -3525,7 +3536,7 @@ def _arc_guard(
     if any(symbol.is_real is not True for symbol in value.free_symbols):
         return None
     (arc,) = arcs
-    forward, low, high, closed = _ARC_RANGES[arc.func]
+    forward, *strip = _ARC_RANGES[arc.func]
     try:
         # A family's representative may come with its logarithms in parts.
         value = polar_logarithms(value)
@@ -3535,56 +3546,200 @@ def _arc_guard(
         angles = []
         if isinstance(inner, forward):
             angles.append(inner.args[0])
-        linear = None if rest.has(variable) else _polynomial(rest, unknown)
-        if linear is not None and linear.degree() == 1:
-            # The angle the equation gives the inverse, which the forward function at
-            # it may have lost: TAN(-a) is -TAN(a), and COS(-a) is COS(a).
-            slope, offset = linear.all_coeffs()
-            angles.append(-offset / slope)
+        polynomial = None if rest.has(variable) else _polynomial(rest, unknown)
+        if polynomial is not None and 1 <= polynomial.degree() <= _ARC_DEGREE:
+            # The values the equation gives the inverse, which the forward function at
+            # them may have lost: TAN(-a) is -TAN(a), and COS(-a) is COS(a).
+            angles.extend(sp.roots(polynomial))
+        matching = []
         for angle in angles:
             if (
-                not angle.has(variable)
+                angle not in matching
+                and not angle.has(variable)
                 and sp.simplify(forward(angle) - inner) == 0
                 and sp.simplify(rest.xreplace({variable: value, unknown: angle})) == 0
             ):
-                break
-        else:
+                matching.append(angle)
+        conditions = [_arc_condition(angle, *strip, real) for angle in matching]
+        if not conditions or any(condition is None for condition in conditions):
             return None
-        below = sp.Le if closed else sp.Lt
-        condition = sp.And(below(low, angle), below(angle, high))
-        if condition is sp.true:
-            return value
-        if condition is sp.false:
-            return sp.S.EmptySet
-        parameters = angle.free_symbols
-        if len(parameters) == 1:
+        parameters = set().union(*(angle.free_symbols for angle in matching))
+        if len(parameters) == 1 and all(isinstance(c, sp.Set) for c in conditions):
             (parameter,) = parameters
-            if any(
-                _repeating(each, parameter) for each in condition.atoms(Relational)
-            ):
-                # Solved over one period only (see `_repeating`): stated as it is.
-                condition = _decided_relations(condition, parameter, sp.S.Reals)
-                if condition is sp.true:
-                    return value
-                if condition is sp.false:
-                    return sp.S.EmptySet
-                return sp.Piecewise((value, condition))
-            holds = sp.Intersection(
-                *(
-                    sp.solveset(relation, parameter, sp.S.Reals)
-                    for relation in sp.And.make_args(condition)
-                )
-            )
-            if holds.has(sp.ConditionSet):
-                return None
+            holds = sp.Union(*conditions)
             if holds == sp.S.Reals:
                 return value
             if holds is sp.S.EmptySet:
                 return sp.S.EmptySet
             condition = holds.as_relational(parameter)
+        else:
+            condition = sp.Or(
+                *(
+                    each.as_relational(next(iter(angle.free_symbols)))
+                    if isinstance(each, sp.Set)
+                    else each
+                    for angle, each in zip(matching, conditions)
+                )
+            )
+            if condition is sp.true:
+                return value
+            if condition is sp.false:
+                return sp.S.EmptySet
     except Exception:
         return None
     return sp.Piecewise((value, condition))
+
+
+#: The highest degree of a polynomial in an inverse trigonometric function whose roots
+#: `_arc_guard` takes for the angles of its candidates.
+_ARC_DEGREE = 4
+
+
+def _arc_condition(
+    angle: sp.Basic,
+    low: sp.Basic,
+    high: sp.Basic,
+    closed: bool,
+    upper: int,
+    real: bool,
+) -> sp.Set | sp.Basic | None:
+    """Where `angle` is in the range of an inverse trigonometric function, given as in
+    `_ARC_RANGES`: the set of values of its one real parameter, or a condition stated as
+    it is, or None if that isn't decided exactly.
+
+    A real angle is compared with the bounds. One that may not be real, as `SQRT(a)`,
+    is taken apart into its real and imaginary parts (see `_arc_strip`, which `real`
+    restricts to the angles that give a real candidate); where that fails, as for
+    `LN(a)`, the condition is the real angles in the range, which leaves out the values
+    of the parameter where the angle is non-real and in the range nonetheless. A
+    condition in several parameters is stated as it is; so is one that sympy would
+    solve over one period only (see `_repeating`)."""
+    below = sp.Le if closed else sp.Lt
+    parameters = angle.free_symbols
+    if len(parameters) == 1:
+        (parameter,) = parameters
+        if angle.is_extended_real is not True:
+            strip = _arc_strip(angle, parameter, low, high, closed, upper, real)
+            if strip is not None:
+                return strip
+    condition = sp.And(below(low, angle), below(angle, high))
+    if condition is sp.true:
+        return sp.S.Reals
+    if condition is sp.false:
+        return sp.S.EmptySet
+    if len(parameters) != 1:
+        return condition
+    if any(_repeating(each, parameter) for each in condition.atoms(Relational)):
+        # Solved over one period only (see `_repeating`): stated as it is.
+        return _decided_relations(condition, parameter, sp.S.Reals)
+    holds = sp.Intersection(
+        *(
+            sp.solveset(relation, parameter, sp.S.Reals)
+            for relation in sp.And.make_args(condition)
+        )
+    )
+    return None if holds.has(sp.ConditionSet) else holds
+
+
+def _arc_strip(
+    angle: sp.Basic,
+    parameter: sp.Symbol,
+    low: sp.Basic,
+    high: sp.Basic,
+    closed: bool,
+    upper: int,
+    real: bool,
+) -> sp.Set | None:
+    """The real values of `parameter` at which `angle`, which may not be real, is in the
+    range of an inverse trigonometric function given as in `_ARC_RANGES`, or None if
+    they aren't found exactly.
+
+    The real line is split where the one radicand in the angle, linear in the
+    parameter, changes sign, so that each piece has the angle's real and imaginary parts
+    written out: `SQRT(a)` is `SQRT(s)` for `a = s` and `#i*SQRT(s)` for `a = -s`, `s`
+    positive. Where the imaginary part is 0 the real part is compared with the bounds;
+    elsewhere it must be strictly between them, or at the end the branch cut takes for
+    the sign of the imaginary part. So `ATAN(c) = SQRT(a)` has `TAN(SQRT(a))` for every
+    `a < pi^2/4`, the negative ones included, `ATAN(#i*SQRT(-a))` being `#i*SQRT(-a)`.
+
+    With `real`, only the angles at which the forward function is real count: the real
+    ones, and for SIN and COS the non-real ones on an end of the range, where `SIN(pi/2
+    - #i*v)` is `COSH(v)`; TAN is real at no non-real angle in the range of ATAN.
+    """
+    bases = {
+        power.base
+        for power in angle.atoms(sp.Pow)
+        if not power.exp.is_integer and power.base.has(parameter)
+    }
+    if len(bases) > 1:
+        return None
+    pieces = [(parameter, parameter, sp.S.Reals)]
+    if bases:
+        (base,) = bases
+        line = _polynomial(base, parameter)
+        if line is None or line.degree() != 1:
+            return None
+        slope, offset = line.all_coeffs()
+        size = sp.Dummy("size", positive=True)
+        positive = sp.Interval.open(0, sp.oo)
+        pieces = [
+            ((size - offset) / slope, size, positive),
+            ((-size - offset) / slope, size, positive),
+            # The point where the radicand is 0, as a set of one element.
+            (-offset / slope, sp.Dummy("point"), sp.FiniteSet(0)),
+        ]
+    below = sp.Le if closed else sp.Lt
+
+    def solved(relation: sp.Basic, local: sp.Symbol, within: sp.Set) -> sp.Set | None:
+        if isinstance(relation, Relational) and _repeating(relation, local):
+            return None
+        found = sp.solveset(relation, local, within)
+        return None if found.has(sp.ConditionSet) else found
+
+    holds = []
+    for at, local, domain in pieces:
+        placed = sp.expand_complex(angle.xreplace({parameter: at}))
+        across, up = placed.as_real_imag()
+        if any(part.has(sp.re, sp.im, sp.arg, sp.atan2) for part in (across, up)):
+            return None
+        where_real = solved(sp.Eq(up, 0), local, domain)
+        if where_real is None:
+            return None
+        elsewhere = sp.Complement(domain, where_real)
+        found = [
+            solved(below(low, across), local, where_real),
+            solved(below(across, high), local, where_real),
+            solved(sp.Lt(low, across), local, elsewhere),
+            solved(sp.Lt(across, high), local, elsewhere),
+        ]
+        if any(each is None for each in found):
+            return None
+        within = [sp.Intersection(*found[:2])]
+        if not real:
+            within.append(sp.Intersection(*found[2:]))
+        for end, sign in ((high, upper), (low, -upper)):
+            if real and not closed:
+                break
+            ends = solved(sp.Eq(across, end), local, elsewhere)
+            if ends is None:
+                return None
+            if not isinstance(ends, sp.FiniteSet):
+                taken = solved(sp.Gt(sign * up, 0), local, ends)
+                if taken is None:
+                    return None
+                within.append(taken)
+                continue
+            for each in ends:
+                side = sign * up.xreplace({local: each})
+                if side.is_positive is True:
+                    within.append(sp.FiniteSet(each))
+                elif side.is_negative is not True:
+                    return None
+        holds.append(sp.imageset(sp.Lambda(local, at), sp.Union(*within)))
+    holds = sp.Union(*holds)
+    if holds.has(sp.ImageSet) or holds.is_subset(sp.S.Reals) is not True:
+        return None
+    return holds
 
 
 # SymPy limitation, still in 1.15.0rc3: solveset leaves `sqrt(a**2*k**2 + b**2) + k*x -
@@ -4424,7 +4579,11 @@ def _families_written(
         ]
         guarded = [
             _guarded(
-                residual, variable, value, principal=context.branch is Branch.PRINCIPAL
+                residual,
+                variable,
+                value,
+                principal=context.branch is Branch.PRINCIPAL,
+                real=real,
             )
             for value in points
         ]
