@@ -60,7 +60,7 @@ const OPENING = [
   'Rederive simplifies, solves, expands and plots, symbolically and' +
     ' numerically, and typesets its answers. The menu along the foot of the' +
     ' screen is the whole of the interface.',
-  'All of it runs in this tab. About 24 MB comes down the first time and is' +
+  'All of it runs in this tab. About 41 MB comes down the first time and is' +
     ' cached afterwards, and what follows that is compiling Python a desktop' +
     ' would have compiled once.',
 ];
