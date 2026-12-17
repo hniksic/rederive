@@ -53,9 +53,13 @@
     background: #000;
     overflow: hidden;
   }
+  /* A phone's 100vh is the height with the browser's toolbars hidden, and they never
+     hide here, the page having nothing to scroll: the menu would be under them. 100dvh
+     is the height in view; 100vh is for a browser that doesn't know it. */
   #screen {
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
   }
   /* xterm draws its own scrollbar for the buffer it keeps; a full-screen
      program has no scrollback and wants none of it. */
@@ -150,6 +154,7 @@
      page. */
   #gallery {
     max-height: calc(100vh - 48px);
+    max-height: calc(100dvh - 48px);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
