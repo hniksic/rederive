@@ -9,10 +9,10 @@ font (see `glyphs.SHAPES`), so they join where the screen's may not.
 
 What the screen does that a page can't is scroll, so an expression wider than the page
 is broken into lines as Derive 6 breaks one (see `display.wrapping`), each continued
-line indented under the first, and a fraction too wide for the page is drawn linearly
-so that it can be broken too. A line that is still too wide, which a part that can't
-be broken makes, is drawn smaller until it fits, and so is a line taller than a page;
-the other lines keep their size. An expression is never cut off.
+line indented under the first. A built-up form too wide for the page, such as a
+fraction, is drawn linearly so that it can be broken too, and a part with no place to
+break, such as a long number, is broken where the line ends, which then ends in `~`.
+Everything is drawn in the one type size, and nothing is cut off.
 
 An entry's annotation, unless the print options leave it out, is drawn in gray at the
 right edge, on the label's row if the expression leaves room there and on a row of its
@@ -20,8 +20,11 @@ own above it if not. Prose is wrapped to the width of the page, in its styles, w
 and italics made from the one font (see `pdf`).
 
 Entries are separated by a blank row, as on the screen. A page breaks between entries,
-or between the lines of a broken expression, never inside a line. Each page has its
-number at the foot.
+or between the lines of a broken expression, and inside a line only when it is taller
+than a page: then each page holds as many of its rows as fit, ending at a row with
+nothing on it but the sides of delimiters where there is one in the page's lower half,
+such as the blank row between two rows of a matrix. Each page has its number at the
+foot.
 
 The page follows the print options: the paper, its orientation, and the type size.
 The type is 10 points unless they say otherwise, at which a row of an A4 page with
@@ -30,8 +33,8 @@ three-quarter-inch margins holds 80 columns, the width of a DOS screen.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from functools import cache
 from importlib import resources
 
@@ -68,6 +71,17 @@ _MISSING = {"⊻": "M.22,.3 L.5,.68 L.78,.3 M.22,.8 L.78,.8"}
 
 
 _ITALIC = pdf.Ink(italic=True)
+
+#: What a row of an expression may hold and still count as blank, a place for a page to
+#: break: the sides of delimiters, which go on through the rows around it.
+_SIDES = frozenset(
+    {glyphs.INTEGRAL[1]}
+    | {
+        piece
+        for fence in (glyphs.PARENS, glyphs.BRACKETS, glyphs.BRACES, glyphs.RAILS)
+        for piece in (fence.left[1], fence.right[1])
+    }
+)
 
 
 @cache
@@ -151,7 +165,7 @@ class _Sheet:
         label = f"#{number}:"
         indent = max(LABEL, len(label) + 1)
         room = self.columns - indent
-        lines = wrap(node, replace(options, height=None), room)
+        lines = wrap(node, options, room)
         note = annotation[: self.columns] if annotation else ""
         alongside = bool(note) and (
             indent + min(lines[0].width, room) + 2 + len(note) <= self.columns
@@ -163,24 +177,18 @@ class _Sheet:
             gap = 0.0
         previous = None
         for line in lines:
-            drawn = line.width - line.indent
-            fitted = min(
-                1.0,
-                (room - line.indent) / drawn,
-                self.room / (line.height * self.pitch),
-            )
             if previous is not None:
                 tall = previous.height > 1 or line.height > 1
-                gap = self.pitch * fitted if tall else 0.0
-            top = self._place(line.height * self.pitch * fitted, gap)
+                gap = self.pitch if tall else 0.0
             x = self.left + (indent + line.indent) * self.advance
-            self._rows(line.rows, x, top, fitted)
-            if previous is None:
-                baseline = top - (line.height // 2 * self.pitch + self.ascent) * fitted
-                plain = [pdf.PLAIN] * len(label)
-                self._text(label, self.left, baseline, self.size, plain)
-                if alongside:
-                    self._note(note, baseline)
+            middle = line.height // 2
+            for start, end, top in self._pieces(line.rows, gap):
+                self._rows(line.rows[start:end], x, top)
+                if previous is None and start <= middle < end:
+                    baseline = top - (middle - start) * self.pitch - self.ascent
+                    self._text(label, self.left, baseline, [pdf.PLAIN] * len(label))
+                    if alongside:
+                        self._note(note, baseline)
             previous = line
 
     def prose(self, text: Prose) -> None:
@@ -193,7 +201,7 @@ class _Sheet:
             for span in spans:
                 inks[span.start : span.end] = [_ink(span.style)] * (span.end - span.start)
             baseline = top - self.ascent
-            self._text(line, self.left, baseline, self.size, inks)
+            self._text(line, self.left, baseline, inks)
             for span in spans:
                 if span.style.underline:
                     self._underline(span.start, span.end, baseline, inks[span.start])
@@ -224,6 +232,44 @@ class _Sheet:
         self.filled = True
         return top
 
+    def _pieces(
+        self, rows: tuple[str, ...], gap: float
+    ) -> Iterator[tuple[int, int, float]]:
+        """Make room for `rows` after `gap`, and yield the start and end of each piece
+        of them on a page, and where its top is.
+
+        The rows are one piece if they fit on a page, and broken across pages if not
+        (see the module's docstring). A piece is yielded once there is room for it and
+        before there is room for the next, so that it is drawn on its own page.
+        """
+        count = len(rows)
+        if count * self.pitch <= self.room:
+            yield 0, count, self._place(count * self.pitch, gap)
+            return
+        if not self.pages:
+            self._page()
+        start = 0
+        while True:
+            free = self.y - MARGIN - (gap if self.filled else 0.0)
+            fit = int(free / self.pitch + 1e-6)
+            if fit < 1:
+                self._page()
+                continue
+            end = min(count, start + fit)
+            if end < count:
+                blank = [
+                    index
+                    for index in range(start + fit // 2, end)
+                    if all(each == " " or each in _SIDES for each in rows[index])
+                ]
+                if blank:
+                    end = blank[-1] + 1
+            yield start, end, self._place((end - start) * self.pitch, gap)
+            if end == count:
+                return
+            self._page()
+            start = end
+
     def _page(self) -> None:
         self.pages.append(pdf.Page(self.width, self.height, self.font))
         self.y = self.height - MARGIN
@@ -233,26 +279,21 @@ class _Sheet:
 
     def _note(self, note: str, baseline: float) -> None:
         x = self.left + (self.columns - len(note)) * self.advance
-        self._text(note, x, baseline, self.size, [pdf.Ink(GRAY)] * len(note))
+        self._text(note, x, baseline, [pdf.Ink(GRAY)] * len(note))
 
-    def _rows(self, rows: tuple[str, ...], x: float, top: float, scale: float) -> None:
-        """Rows of an expression, drawn at `scale` from `x`, the first row's top at
-        `top`."""
+    def _rows(self, rows: tuple[str, ...], x: float, top: float) -> None:
+        """Rows of an expression, drawn from `x`, the first row's top at `top`."""
         for index, row in enumerate(rows):
-            cell = top - index * self.pitch * scale
+            cell = top - index * self.pitch
             inks = [_ITALIC if each in glyphs.ITALIC else pdf.PLAIN for each in row]
             plain = "".join(glyphs.ITALIC.get(each, each) for each in row)
-            self._text(plain, x, cell - self.ascent * scale, self.size * scale, inks)
+            self._text(plain, x, cell - self.ascent, inks)
 
-    def _text(
-        self, row: str, x: float, baseline: float, size: float, inks: list[pdf.Ink]
-    ) -> None:
+    def _text(self, row: str, x: float, baseline: float, inks: list[pdf.Ink]) -> None:
         """A row of characters from `x`, one column each, on `baseline`: text in runs
         of one ink, and shapes as lines."""
         page = self.pages[-1]
-        scale = size / self.size
-        advance = self.advance * scale
-        top = baseline + self.ascent * scale
+        top = baseline + self.ascent
         column = 0
         while column < len(row):
             character = row[column]
@@ -267,17 +308,17 @@ class _Sheet:
                 if end < len(row) and row[end] == glyphs.HALF_BAR:
                     length += 0.5
                     end += 1
-                y = top - self.pitch * scale / 2
-                left = x + column * advance
+                y = top - self.pitch / 2
+                left = x + column * self.advance
                 page.stroke(
-                    [("M", [(left, y)]), ("L", [(left + length * advance, y)])],
-                    self.stroke * scale,
+                    [("M", [(left, y)]), ("L", [(left + length * self.advance, y)])],
+                    self.stroke,
                 )
                 column = end
                 continue
             shape = self._shape(character)
             if shape is not None:
-                self._draw_shape(shape, x + column * advance, top, scale)
+                self._draw_shape(shape, x + column * self.advance, top)
                 column += 1
                 continue
             ink = inks[column]
@@ -290,7 +331,7 @@ class _Sheet:
                 and row[end] != glyphs.BAR
             ):
                 end += 1
-            self._run(row[column:end], x + column * advance, baseline, size, ink)
+            self._run(row[column:end], x + column * self.advance, baseline, ink)
             column = end
 
     def _shape(self, character: str) -> str | None:
@@ -299,13 +340,10 @@ class _Sheet:
             shape = _MISSING.get(character)
         return shape
 
-    def _run(
-        self, text: str, x: float, baseline: float, size: float, ink: pdf.Ink
-    ) -> None:
+    def _run(self, text: str, x: float, baseline: float, ink: pdf.Ink) -> None:
         """Characters of one ink, broken where a glyph is not as wide as a column, so
         that every glyph stays in its column."""
         page = self.pages[-1]
-        advance = self.advance * size / self.size
         usual = self.font.advances[self.font.glyph(" ")]
         start = 0
         for index in range(len(text) + 1):
@@ -315,10 +353,10 @@ class _Sheet:
             if index == len(text) or odd:
                 if index > start:
                     found = [self.font.glyph(each) for each in text[start:index]]
-                    page.text(x + start * advance, baseline, size, found, ink)
+                    page.text(x + start * self.advance, baseline, self.size, found, ink)
                 if odd:
                     found = [self.font.glyph(text[index])]
-                    page.text(x + index * advance, baseline, size, found, ink)
+                    page.text(x + index * self.advance, baseline, self.size, found, ink)
                 start = index + 1
 
     def _underline(self, start: int, end: int, baseline: float, ink: pdf.Ink) -> None:
@@ -330,9 +368,9 @@ class _Sheet:
             [("M", [(left, y)]), ("L", [(right, y)])], 0.05 * self.size, ink.color
         )
 
-    def _draw_shape(self, shape: str, x: float, top: float, scale: float) -> None:
-        width = self.advance * scale
-        height = self.pitch * scale
+    def _draw_shape(self, shape: str, x: float, top: float) -> None:
+        width = self.advance
+        height = self.pitch
         path = []
         for command, numbers in _commands(shape):
             points = [
@@ -340,7 +378,7 @@ class _Sheet:
                 for at in range(0, len(numbers), 2)
             ]
             path.append((command, points))
-        self.pages[-1].stroke(path, self.stroke * scale)
+        self.pages[-1].stroke(path, self.stroke)
 
 
 def _commands(shape: str) -> list[tuple[str, list[float]]]:

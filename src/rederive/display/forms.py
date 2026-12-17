@@ -144,16 +144,16 @@ def is_matrix(node: Node) -> bool:
     return len({len(line.children) for line in lines}) == 1 and bool(lines[0].children)
 
 
-def body(engine, node: Node, level: int, budget: int | None, required: int) -> Box:
+def body(engine, node: Node, level: int, required: int) -> Box:
     """A form's body, fenced if `required` calls for it.
 
     A built-up quotient is never fenced because the bar already delimits it: Derive
     writes `d/dx a/b` bare but fences `d/dx (a·b)`. A quotient drawn linearly (inside a
-    script, or when the pane is too short) is treated like any other operand.
+    script, or where a page is too narrow for it) is treated like any other operand.
     """
-    if is_quotient(node) and engine.built_up(node, level, budget):
-        return engine.box(node, level, budget)
-    return engine.operand(node, level, budget, required)
+    if is_quotient(node) and engine.built_up(node, level):
+        return engine.box(node, level)
+    return engine.operand(node, level, required)
 
 
 def body_precedence(node: Node) -> int | None:
@@ -259,21 +259,21 @@ def precedence(node: Node) -> int:
 # -- the forms --------------------------------------------------------------
 
 
-def square_root(engine, node, arguments, level, budget) -> Box:
+def square_root(engine, node, arguments, level) -> Box:
     """`√u`: a prefix and ordinary fences, with no overbar."""
-    operand = engine.operand(arguments[0], level, budget, POW)
+    operand = engine.operand(arguments[0], level, POW)
     return row([text(glyphs.SQRT), operand], node, (operand,))
 
 
-def absolute_value(engine, node, arguments, level, budget) -> Box:
+def absolute_value(engine, node, arguments, level) -> Box:
     """`│u│`: rails on every row, whatever the height."""
-    inner = engine.box(arguments[0], level, budget)
+    inner = engine.box(arguments[0], level)
     left = rail(glyphs.RAILS.left, inner.above, inner.below, None)
     right = rail(glyphs.RAILS.right, inner.above, inner.below, None)
     return row([left, inner, right], node, (inner,))
 
 
-def integral(engine, node, arguments, level, budget) -> Box:
+def integral(engine, node, arguments, level) -> Box:
     """`⌠ u dx`, with the bounds stacked against the sign when there are any.
 
     The sign is as tall as the integrand but at least two rows, since a lone `⌠` looks
@@ -281,15 +281,15 @@ def integral(engine, node, arguments, level, budget) -> Box:
     on one row.
     """
     # The ` dx` terminates the integrand, so for fencing purposes nothing follows it.
-    integrand = body(engine, arguments[0], level, budget, MUL)
-    variable = engine.box(arguments[1], level, budget)
+    integrand = body(engine, arguments[0], level, MUL)
+    variable = engine.box(arguments[1], level)
     below = integrand.below
     above = max(integrand.above, 1 - below)
     head = rail(glyphs.INTEGRAL, above, below, None)
     operands = (integrand, variable)
     if len(arguments) == 4:
-        lower = engine.box(arguments[2], level + 1, budget)
-        upper = engine.box(arguments[3], level + 1, budget)
+        lower = engine.box(arguments[2], level + 1)
+        upper = engine.box(arguments[3], level + 1)
         operands += (lower, upper)
         head = Box(
             1 + max(lower.width, upper.width),
@@ -308,15 +308,15 @@ def integral(engine, node, arguments, level, budget) -> Box:
     return row([head, text(" "), integrand, text(" d"), variable], node, operands)
 
 
-def summation(engine, node, arguments, level, budget) -> Box:
-    return _big_operator(engine, node, arguments, level, budget, glyphs.SUM)
+def summation(engine, node, arguments, level) -> Box:
+    return _big_operator(engine, node, arguments, level, glyphs.SUM)
 
 
-def multiplication(engine, node, arguments, level, budget) -> Box:
-    return _big_operator(engine, node, arguments, level, budget, glyphs.PRODUCT)
+def multiplication(engine, node, arguments, level) -> Box:
+    return _big_operator(engine, node, arguments, level, glyphs.PRODUCT)
 
 
-def _big_operator(engine, node, arguments, level, budget, glyph: str) -> Box:
+def _big_operator(engine, node, arguments, level, glyph: str) -> Box:
     """`Σ` or `Π` on the baseline, `k=a` below it and `b` above it.
 
     The two-argument form (the antidifference or antiquotient, which `Calculus Sum`
@@ -324,16 +324,16 @@ def _big_operator(engine, node, arguments, level, budget, glyph: str) -> Box:
     sign and nothing goes above. The index and bounds are drawn like scripts, so a
     fraction in them stays on one row.
     """
-    inner = body(engine, arguments[0], level, budget, MUL)
-    index = engine.box(arguments[1], level + 1, budget)
+    inner = body(engine, arguments[0], level, MUL)
+    index = engine.box(arguments[1], level + 1)
     if len(arguments) == 2:
         lower, upper = index, None
         operands = (inner, index)
     else:
-        start = engine.box(arguments[2], level + 1, budget)
+        start = engine.box(arguments[2], level + 1)
         # The index and its start value print without spaces, as one label.
         lower = row([index, text("="), start])
-        upper = engine.box(arguments[3], level + 1, budget)
+        upper = engine.box(arguments[3], level + 1)
         operands = (inner, index, start, upper)
     sign = text(glyph)
     width = max(sign.width, lower.width, 0 if upper is None else upper.width)
@@ -354,7 +354,7 @@ def _big_operator(engine, node, arguments, level, budget, glyph: str) -> Box:
     return row([head, text(" "), inner], node, operands)
 
 
-def limit(engine, node, arguments, level, budget) -> Box:
+def limit(engine, node, arguments, level) -> Box:
     """`lim` on the baseline with `x→a` centered below it.
 
     `x→a` is drawn like a script, as the original draws it: a fraction in the point
@@ -365,9 +365,9 @@ def limit(engine, node, arguments, level, budget) -> Box:
     limit (written `0`, called Both in the menu). The direction isn't a selectable
     operand, since there's nothing on screen to select.
     """
-    inner = body(engine, arguments[0], level, budget, MUL)
-    variable = engine.box(arguments[1], level + 1, budget)
-    target = engine.box(arguments[2], level + 1, budget)
+    inner = body(engine, arguments[0], level, MUL)
+    variable = engine.box(arguments[1], level + 1)
+    target = engine.box(arguments[2], level + 1)
     side = "" if len(arguments) == 3 else side_of(arguments[3])
     approach = row([variable, text(glyphs.ARROW), target, text(side)])
     sign = text(glyphs.LIMIT)
@@ -386,7 +386,7 @@ def limit(engine, node, arguments, level, budget) -> Box:
     return row([head, text(" "), inner], node, (inner, variable, target))
 
 
-def derivative(engine, node, arguments, level, budget) -> Box:
+def derivative(engine, node, arguments, level) -> Box:
     """`d` over `dx`, the order raised, then the operand.
 
     This bar gets no padding, and the two `d`s are flush left rather than centered so
@@ -397,8 +397,8 @@ def derivative(engine, node, arguments, level, budget) -> Box:
     are fenced (`d/dx (a·b)`, `d/dx (-a)`) where `Σ` and `lim` leave them bare (`Σ a·b`,
     `lim -a`). Only operands binding at least as tightly as a power go unfenced.
     """
-    operand = body(engine, arguments[0], level, budget, POW)
-    variable = engine.box(arguments[1], level, budget)
+    operand = body(engine, arguments[0], level, POW)
+    variable = engine.box(arguments[1], level)
     numerator = text(glyphs.DERIVATIVE)
     denominator = row([text(glyphs.DERIVATIVE), variable])
     width = max(numerator.width, denominator.width)
@@ -417,7 +417,7 @@ def derivative(engine, node, arguments, level, budget) -> Box:
     head = quotient
     operands = (operand, variable)
     if len(arguments) == 3:
-        order = engine.box(arguments[2], level + 1, budget)
+        order = engine.box(arguments[2], level + 1)
         operands += (order,)
         head = engine.raised(fenced(quotient, glyphs.PARENS), order)
     return row([head, text(" "), operand], node, operands)

@@ -13,7 +13,6 @@ import re
 import struct
 import threading
 import zlib
-from dataclasses import replace
 
 import pytest
 from screen import band, message, prompt
@@ -204,19 +203,47 @@ def test_an_expression_too_wide_for_the_page_is_broken_into_lines():
     assert all(len(line) <= 80 for line in lines)
 
 
-def test_a_part_too_wide_for_the_page_draws_its_line_smaller():
-    """Nothing is cut off: an integral wider than the page, which can't be broken,
-    makes the type of its line smaller, and the label and the other lines keep their
-    size."""
+def test_an_integral_too_wide_for_the_page_is_written_as_a_call_at_full_size():
     integrand = " + ".join("abcdefghk") * 4
     data = printed(entry(1, f"x = y + z + INT({integrand}, x)"))
-    sizes = {text: size for _, _, size, text in runs(data)[0]}
-    assert sizes["#1:"] == printout.SIZE
-    assert sizes["z"] == printout.SIZE
-    assert sizes["dx"] < printout.SIZE
+    found = runs(data)[0]
+    assert {size for _, y, size, _ in found if y > printout.MARGIN} == {printout.SIZE}
+    assert any(text.startswith("∫(") for _, _, _, text in found)
     right = printout.PAPERS["A4"][0] - printout.MARGIN
-    for x, _, size, text in runs(data)[0]:
+    for x, _, size, text in found:
         assert x + len(text) * ADVANCE * size <= right + 0.01
+
+
+def test_a_number_too_long_for_the_page_goes_on_after_a_tilde_at_full_size():
+    digits = "1234567890" * 20
+    data = printed(entry(1, f"y + {digits}"))
+    lines = rows(data)
+    assert [len(line) for line in lines] == [80, 80, 7 + 58]
+    assert all(line.endswith("~") for line in lines[:-1])
+    assert "".join(line[7:].rstrip("~") for line in lines)[2:] == digits
+    assert {size for _, y, size, _ in runs(data)[0] if y > printout.MARGIN} == {
+        printout.SIZE
+    }
+
+
+def test_an_entry_taller_than_a_page_goes_on_to_the_next_at_full_size():
+    """Each page holds as many rows as fit, and ends at the blank row between two rows
+    of the matrix rather than inside a fraction. The label is on the middle row, on
+    the page that row is on."""
+    matrix = ", ".join(f"[{n}, a/(2·b)]" for n in range(1, 25))
+    data = printed(entry(1, "x + 1"), entry(2, f"[{matrix}]"))
+    pages = runs(data)
+    assert len(pages) == 2
+    assert {size for page in pages for _, y, size, _ in page if y > printout.MARGIN} == {
+        printout.SIZE
+    }
+    first, second = rows(data, 0), rows(data, 1)
+    # Rows 1 to 15 of the matrix on the first page, each three rows of a fraction,
+    # and 16 to 24 on the second.
+    assert first[-3:] == ["             a", "       15", "            2·b"]
+    assert second[:3] == ["             a", "       16", "            2·b"]
+    assert second[-3:] == ["             a", "       24", "            2·b"]
+    assert "#2:" in first
 
 
 def test_a_fraction_too_wide_for_the_page_is_drawn_linearly_at_full_size():
@@ -385,18 +412,6 @@ async def test_printing_the_selection_prints_what_is_highlighted(tmp_path):
         assert prompt(app) == ("TRANSFER PRINT FILE file:", "")
         await pilot.press(*"work", "enter")
         assert rows((tmp_path / "work.pdf").read_bytes()) == ["#2:  b", "#3:  c"]
-
-
-def test_a_page_draws_fractions_the_pane_was_too_short_to_build_up():
-    """The screen's height budget makes a fraction linear to fit the pane; a page has
-    its own room, and draws a tall entry smaller instead."""
-    options = replace(DEFAULTS, height=1)
-    node = parse_expression("a/b", ParseState()).node
-    assert rows(printout.write([(1, None, node, options)])) == [
-        "      a",
-        "#1:",
-        "      b",
-    ]
 
 
 # -- the printer ---------------------------------------------------------------------

@@ -1,14 +1,15 @@
 """Layout: turning a `Node` into a `Box`.
 
-A single functional pass, driven by the script level and the remaining height budget.
+A single functional pass, driven by the script level.
 
 The script level is the nesting depth inside superscripts and subscripts. Fractions and
 matrices are built up at level 0 and linear below it, and `^` stops raising at level 2,
 so an exponent tower flattens to `y^z^w` instead of climbing off the top of the pane.
 
-When the height budget is exceeded, the outermost constructs are degraded first. Each
-node's unconstrained box is memoized, so checking how tall a built-up form would be
-costs one layout per node.
+Nothing limits the height: the pane scrolls over a tall expression, and a page continues
+it on the next. Each node's box is memoized, so a part laid out to decide how to draw
+what holds it, as a call's argument is to decide whether the call keeps its
+parentheses, isn't laid out twice.
 
 Each box lists its selectable operands, following Derive's rule that you select what you
 see: a chain of sums offers its terms rather than nested pairs, a call offers its
@@ -60,15 +61,15 @@ def render(node: Node, options: DisplayOptions = _DEFAULTS) -> Layout:
 def build(
     node: Node, options: DisplayOptions = _DEFAULTS, flat: frozenset[int] = frozenset()
 ) -> Box:
-    """`node` as a box, ready to paint, with the divisions and matrices in `flat`
-    drawn linearly (see `Engine`).
+    """`node` as a box, ready to paint, with the built-up forms in `flat` drawn
+    linearly (see `Engine`).
 
     A function defined by a program is drawn as an indented block (see
     `Engine.program`).
     """
     if defines_program(node):
         return Engine(options, linear=True).program(node)
-    return Engine(options, flat=flat).box(node, 0, options.height)
+    return Engine(options, flat=flat).box(node, 0)
 
 
 class Engine:
@@ -81,8 +82,10 @@ class Engine:
     with a matrix as `[1, 2; 3, 4]`, a string in quotes, and every special form but
     `√` written as the call it is, such as `ABS(x)` and `∑(k, k, 1, n)`.
 
-    `flat` holds the identities of the divisions and matrices drawn linearly wherever
-    they are, as a page draws one too wide for it (see `wrapping`).
+    `flat` holds the identities of the built-up forms drawn linearly wherever they are,
+    as a page draws one too wide for it (see `wrapping`): divisions, matrices, raised
+    and lowered scripts, and special forms, which are then written as the calls they
+    are.
     """
 
     def __init__(
@@ -94,38 +97,22 @@ class Engine:
         self.options = options
         self.linear = linear
         self.flat = flat
-        self._free: dict[tuple[int, int], Box] = {}
+        self._boxes: dict[tuple[int, int], Box] = {}
 
     # -- what the forms use -------------------------------------------------
 
-    def box(self, node: Node, level: int, budget: int | None) -> Box:
-        """`node` as a box, degraded only as far as `budget` forces."""
-        if self.linear:
-            level = max(level, LINEAR_SCRIPTS)
-        free = self.free(node, level)
-        if budget is None or free.height <= budget:
-            return free
-        return self._build(node, level, budget)
-
-    def free(self, node: Node, level: int) -> Box:
-        """`node` laid out with no height limit, memoized."""
+    def box(self, node: Node, level: int) -> Box:
+        """`node` as a box, memoized."""
         if self.linear:
             level = max(level, LINEAR_SCRIPTS)
         key = (id(node), level)
-        box = self._free.get(key)
+        box = self._boxes.get(key)
         if box is None:
-            box = self._build(node, level, None)
-            self._free[key] = box
+            box = self._build(node, level)
+            self._boxes[key] = box
         return box
 
-    def operand(
-        self,
-        node: Node,
-        level: int,
-        budget: int | None,
-        required: int,
-        after: int = ALONE,
-    ) -> Box:
+    def operand(self, node: Node, level: int, required: int, after: int = ALONE) -> Box:
         """`node` in a position that needs at least `required` precedence.
 
         `after` is the precedence of the operator drawn to the right of the operand, or
@@ -134,7 +121,7 @@ class Engine:
         Commas, closing brackets and an integral's `dx` are terminators, so an operand
         before them is `ALONE`.
         """
-        box = self.box(node, level, budget)
+        box = self.box(node, level)
         if forms.needs_fences(node, required, after):
             return self.fence(box)
         return box
@@ -170,11 +157,9 @@ class Engine:
             operands,
         )
 
-    def built_up(self, node: Node, level: int, budget: int | None) -> bool:
+    def built_up(self, node: Node, level: int) -> bool:
         """Whether a division or matrix is drawn built-up here."""
-        if level > 0 or id(node) in self.flat:
-            return False
-        return budget is None or self.free(node, level).height <= budget
+        return level == 0 and id(node) not in self.flat
 
     # -- program blocks -----------------------------------------------------
 
@@ -186,7 +171,7 @@ class Engine:
         `PROG`, `LOOP` or `IF` anywhere else, the top level included, is drawn as the
         call it is. The engine is a `linear` one, so every line is one row.
         """
-        head = self._head(node, None)
+        head = self._head(node)
         body = self.block(node.children[1])
         assert body is not None, "only a definition of a program is drawn as one"
         lines = [(0, row([head, text(" :=")])), (2, body)]
@@ -219,15 +204,15 @@ class Engine:
         if node.kind is Kind.CALL and len(node.children) == 2:
             name, operand = node.children
             if name.value == "RETURN":
-                inner = self.box(operand, 0, None)
+                inner = self.box(operand, 0)
                 return row([text("RETURN "), inner], node, (inner,))
-        return self.box(node, 0, None)
+        return self.box(node, 0)
 
     def _if_block(self, node: Node, arguments: tuple[Node, ...]) -> Box:
         test_node, *clauses = arguments
-        test = self.box(test_node, 0, None)
+        test = self.box(test_node, 0)
         if exits(node):
-            leave = self.box(clauses[0], 0, None)
+            leave = self.box(clauses[0], 0)
             return row([text("If "), test, text(" "), leave], node, (test, leave))
         lines = [self.statement(clause) for clause in clauses]
         header = row([text("If "), test])
@@ -235,11 +220,11 @@ class Engine:
             [(0, header), *((3, line) for line in lines)], node, (test, *lines)
         )
 
-    def _head(self, node: Node, budget: int | None) -> Box:
+    def _head(self, node: Node) -> Box:
         """The head `F(x, y)` of a definition, selectable as one operand, name
         included, offering the parameters inside it."""
         parameters = node.children[0]
-        listed = self._joined(parameters.children, 0, budget)
+        listed = self._joined(parameters.children, 0)
         if parameters.value == VARIADIC:
             return row([text(f"{node.value} "), listed], parameters, (listed,))
         listed = fenced(listed, glyphs.PARENS)
@@ -247,7 +232,7 @@ class Engine:
 
     # -- dispatch -----------------------------------------------------------
 
-    def _build(self, node: Node, level: int, budget: int | None) -> Box:
+    def _build(self, node: Node, level: int) -> Box:
         match node.kind:
             case Kind.NUMBER:
                 options = self.options
@@ -268,37 +253,40 @@ class Engine:
             case Kind.UNKNOWN:
                 return text("?", node)
             case Kind.SUM | Kind.PRODUCT:
-                return self._run(node, level, budget)
+                return self._run(node, level)
             case Kind.BINOP:
-                return self._binop(node, level, budget)
+                return self._binop(node, level)
             case Kind.UNOP:
-                return self._sign(node, level, budget)
+                return self._sign(node, level)
             case Kind.POSTOP:
                 inner = self.operand(
-                    node.children[0], level, budget, forms.POSTFIX, forms.POSTFIX
+                    node.children[0], level, forms.POSTFIX, forms.POSTFIX
                 )
                 operator = str(node.value)
                 if operator == "DEG":
                     operator = glyphs.DEGREE
                 return row([inner, text(operator)], node, (inner,))
             case Kind.SUB:
-                return self._subscript(node, level, budget)
+                return self._subscript(node, level)
             case Kind.ABS:
-                return forms.absolute_value(self, node, node.children, level, budget)
+                return forms.absolute_value(self, node, node.children, level)
             case Kind.CALL | Kind.APPLY:
-                return self._application(node, node, level, budget)
+                return self._application(node, node, level)
             case Kind.FUNCPOW:
                 # The application and the exponent are two operands, as in Derive, which
                 # represents this as a power of an application. Here it's a single node,
                 # so both regions refer to it.
-                inner = self._application(node, node, level, budget)
-                exponent = self.box(node.children[1], level + 1, budget)
+                inner = self._application(node, node, level)
+                if id(node) in self.flat:
+                    exponent = self.operand(node.children[1], level + 1, forms.POW)
+                    return row([inner, text("^"), exponent], node, (inner, exponent))
+                exponent = self.box(node.children[1], level + 1)
                 return self.raised(inner, exponent, node, (inner, exponent))
             case Kind.VECTOR:
-                return self._vector(node, level, budget)
+                return self._vector(node, level)
             case Kind.SET:
                 return fenced(
-                    self._joined(node.children, level, budget),
+                    self._joined(node.children, level),
                     glyphs.BRACES,
                     threshold=1,
                     node=node,
@@ -306,38 +294,38 @@ class Engine:
             case Kind.ELLIPSIS:
                 return text(str(node.value), node)
             case Kind.SETOP:
-                return self._set_operation(node, level, budget)
+                return self._set_operation(node, level)
             case Kind.REL:
-                return self._relation(node, level, budget)
+                return self._relation(node, level)
             case Kind.NOT:
-                inner = self.operand(node.children[0], level, budget, forms.NOT)
+                inner = self.operand(node.children[0], level, forms.NOT)
                 sign = _LOGICAL[Kind.NOT]
                 if not self.options.compressed:
                     sign += " "
                 return row([text(sign), inner], node, (inner,))
             case Kind.AND | Kind.OR | Kind.XOR | Kind.IMP | Kind.IFF:
-                return self._logical(node, level, budget)
+                return self._logical(node, level)
             case Kind.INFIX:
-                return self._infix(node, level, budget)
+                return self._infix(node, level)
             case Kind.ASSIGN:
-                return self._assignment(node, level, budget)
+                return self._assignment(node, level)
             case Kind.FUNDEF:
-                return self._definition(node, level, budget)
+                return self._definition(node, level)
             case Kind.PARAMS:
                 # Definitions draw their own parameter list, so this only handles a
                 # standalone `PARAMS`, keeping the dispatch total over all kinds.
-                return self._joined(node.children, level, budget, node)
+                return self._joined(node.children, level, node)
             case Kind.DOMAIN:
-                return self._domain(node, level, budget)
+                return self._domain(node, level)
             case Kind.INTERVAL:
-                return self._interval(node, level, budget)
+                return self._interval(node, level)
             case Kind.SHOWVALUE:
                 inner = self.operand(
-                    node.children[0], level, budget, forms.ASSIGNMENT, forms.RELATION
+                    node.children[0], level, forms.ASSIGNMENT, forms.RELATION
                 )
                 return row([inner, text(self._spaced("=").rstrip())], node, (inner,))
             case Kind.QUOTE:
-                inner = self.operand(node.children[0], level, budget, forms.ATOM)
+                inner = self.operand(node.children[0], level, forms.ATOM)
                 return row([text("'"), inner], node, (inner,))
         raise AssertionError(f"unrenderable node kind: {node.kind}")
 
@@ -349,19 +337,19 @@ class Engine:
 
     # -- operators ----------------------------------------------------------
 
-    def _binop(self, node: Node, level: int, budget: int | None) -> Box:
+    def _binop(self, node: Node, level: int) -> Box:
         """`/`, `^` and the dot product, the only true binary operators."""
         operator = str(node.value)
         if operator == "/":
-            return self._division(node, level, budget)
+            return self._division(node, level)
         if operator == "^":
-            return self._power(node, level, budget)
+            return self._power(node, level)
         left, right = node.children
-        first = self.operand(left, level, budget, forms.MUL, forms.MUL)
-        second = self.operand(right, level, budget, forms.MUL)
+        first = self.operand(left, level, forms.MUL, forms.MUL)
+        second = self.operand(right, level, forms.MUL)
         return row([first, text(glyphs.DOT_PRODUCT), second], node, (first, second))
 
-    def _run(self, node: Node, level: int, budget: int | None) -> Box:
+    def _run(self, node: Node, level: int) -> Box:
         """A sum or product, drawn as a flat run of terms.
 
         Each gap has its own operator, so `a + b - c` offers three operands rather than
@@ -375,7 +363,7 @@ class Engine:
             if index:
                 parts.append(text(gaps[index - 1]))
             after = own if index < len(gaps) else ALONE
-            box = self.operand(child, level, budget, own, after)
+            box = self.operand(child, level, own, after)
             if forms.fenced_in_run(node, child):
                 box = self.fence(box)
             operands.append(box)
@@ -392,26 +380,24 @@ class Engine:
             return glyphs.TIMES[self.options.times]
         return self._spaced(str(node.value)[index])
 
-    def _sign(
-        self, node: Node, level: int, budget: int | None, detached: bool = False
-    ) -> Box:
+    def _sign(self, node: Node, level: int, detached: bool = False) -> Box:
         """`-u`, `+u` or `±u`.
 
         The sign touches a single-token operand and is separated by a space from anything
         else: `-x` and `3 - -2`, but `- SIN(x)`, `- √x`, `- [1, 2]` and `- a/b`.
         """
-        operand = self.operand(node.children[0], level, budget, forms.MUL)
+        operand = self.operand(node.children[0], level, forms.MUL)
         sign = glyphs.operator(str(node.value))
         if detached or not node.children[0].is_atom:
             sign += " "
         return row([text(sign), operand], node, (operand,))
 
-    def _division(self, node: Node, level: int, budget: int | None) -> Box:
+    def _division(self, node: Node, level: int) -> Box:
         numerator, denominator = node.children
-        if self.built_up(node, level, budget):
+        if self.built_up(node, level):
             # The bar groups the operands, so they never need fences.
-            top = self.box(numerator, level, budget)
-            bottom = self.box(denominator, level, budget)
+            top = self.box(numerator, level)
+            bottom = self.box(denominator, level)
             width = max(top.width, bottom.width) + 2
             return Box(
                 width,
@@ -426,35 +412,35 @@ class Engine:
                 ),
                 (top, bottom),
             )
-        left = self._quotient_operand(numerator, level, budget, forms.MUL, forms.MUL)
-        right = self._quotient_operand(denominator, level, budget, forms.NEG, ALONE)
+        left = self._quotient_operand(numerator, level, forms.MUL, forms.MUL)
+        right = self._quotient_operand(denominator, level, forms.NEG, ALONE)
         return row([left, text("/"), right], node, (left, right))
 
     def _quotient_operand(
-        self, node: Node, level: int, budget: int | None, required: int, after: int
+        self, node: Node, level: int, required: int, after: int
     ) -> Box:
         """An operand of a linear `/`. A built-up fraction needs no fences here."""
-        if _is_quotient(node) and self.built_up(node, level, budget):
-            return self.box(node, level, budget)
-        return self.operand(node, level, budget, required, after)
+        if _is_quotient(node) and self.built_up(node, level):
+            return self.box(node, level)
+        return self.operand(node, level, required, after)
 
-    def _power(self, node: Node, level: int, budget: int | None) -> Box:
+    def _power(self, node: Node, level: int) -> Box:
         base, exponent = node.children
-        under = self.operand(base, level, budget, forms.POSTFIX, forms.POW)
-        if level >= LINEAR_SCRIPTS:
+        under = self.operand(base, level, forms.POSTFIX, forms.POW)
+        if level >= LINEAR_SCRIPTS or id(node) in self.flat:
             # A negative exponent is fenced, `ê^(-x)`, as Derive writes it.
-            script = self.operand(exponent, level, budget, forms.POW)
+            script = self.operand(exponent, level + 1, forms.POW)
             return row([under, text("^"), script], node, (under, script))
         # A raised exponent never needs fences.
-        script = self.box(exponent, level + 1, budget)
+        script = self.box(exponent, level + 1)
         return self.raised(under, script, node, (under, script))
 
-    def _subscript(self, node: Node, level: int, budget: int | None) -> Box:
+    def _subscript(self, node: Node, level: int) -> Box:
         base, script = node.children
-        if level >= LINEAR_SCRIPTS:
+        if level >= LINEAR_SCRIPTS or id(node) in self.flat:
             # Flat `a↓b`: the arrow replaces lowering, just as `a^b` replaces raising.
-            flat = self.operand(base, level, budget, forms.POSTFIX, forms.POSTFIX)
-            deeper = self.operand(script, level, budget, forms.SCRIPT)
+            flat = self.operand(base, level, forms.POSTFIX, forms.POSTFIX)
+            deeper = self.operand(script, level, forms.SCRIPT)
             if script.kind is Kind.SUB:
                 # `a↓b↓c` reads as the chain `a SUB b SUB c`.
                 deeper = self.fence(deeper)
@@ -463,9 +449,9 @@ class Engine:
             )
         # A lowered script is written flat, whatever it holds: `x SUB (y^z)` lowers
         # `y^z`, and `x SUB (y SUB z)` lowers `y↓z`.
-        lowered = self.box(script, LINEAR_SCRIPTS, budget)
-        under = self.operand(base, level, budget, forms.POSTFIX, forms.POSTFIX)
-        if self._bare_call(base, level, budget):
+        lowered = self.box(script, LINEAR_SCRIPTS)
+        under = self.operand(base, level, forms.POSTFIX, forms.POSTFIX)
+        if self._bare_call(base, level):
             # Without its parentheses the call would seem to subscript its argument.
             under = self.fence(under)
         parts = [Placed(under, 0, 0)]
@@ -491,19 +477,19 @@ class Engine:
             (under, lowered),
         )
 
-    def _relation(self, node: Node, level: int, budget: int | None) -> Box:
+    def _relation(self, node: Node, level: int) -> Box:
         """`a = b`. Chains nest to the left and draw flat.
 
         The left operand may itself be an unfenced relation, so `a=b<c` renders as
         `a = b < c`; a relation on the right is fenced, as in `a=(b<c)`.
         """
         left, right = node.children
-        first = self.operand(left, level, budget, forms.RELATION, forms.RELATION)
-        second = self.operand(right, level, budget, forms.ADD)
+        first = self.operand(left, level, forms.RELATION, forms.RELATION)
+        second = self.operand(right, level, forms.ADD)
         operator = glyphs.operator(str(node.value))
         return row([first, text(self._spaced(operator)), second], node, (first, second))
 
-    def _set_operation(self, node: Node, level: int, budget: int | None) -> Box:
+    def _set_operation(self, node: Node, level: int) -> Box:
         """A union, intersection or difference, left-associative like the grammar."""
         own = forms.precedence(node)
         left, right = node.children
@@ -512,8 +498,8 @@ class Engine:
         fenced = forms.AND + 1 if node.kind is Kind.OR else 0
         first_needs = max(own, fenced if left.kind is Kind.AND else 0)
         second_needs = max(own + 1, fenced if right.kind is Kind.AND else 0)
-        first = self.operand(left, level, budget, first_needs, own)
-        second = self.operand(right, level, budget, second_needs)
+        first = self.operand(left, level, first_needs, own)
+        second = self.operand(right, level, second_needs)
         operator = str(node.value)
         if operator == "\\":
             symbol = operator
@@ -521,29 +507,29 @@ class Engine:
             symbol = self._spaced(glyphs.SET_OPERATORS[operator])
         return row([first, text(symbol), second], node, (first, second))
 
-    def _infix(self, node: Node, level: int, budget: int | None) -> Box:
+    def _infix(self, node: Node, level: int) -> Box:
         """A word operator of Derive 6. A subscript link (`A ROW i`, `A↓↓j`) takes an
         index as a lowered subscript does; the others are left-associative."""
         left, right = node.children
         word = str(node.value)
         symbol = f" {glyphs.INFIX.get(word, word)} "
         if is_chain(node):
-            first = self.operand(left, level, budget, forms.POSTFIX, forms.POSTFIX)
-            second = self.operand(right, level, budget, forms.SCRIPT)
+            first = self.operand(left, level, forms.POSTFIX, forms.POSTFIX)
+            second = self.operand(right, level, forms.SCRIPT)
             if word in glyphs.INFIX:
                 symbol = glyphs.INFIX[word]
             elif word.startswith("SUB"):
                 symbol = glyphs.LOWERED * len(word.split())
         else:
             own = forms.precedence(node)
-            first = self.operand(left, level, budget, own, own)
-            second = self.operand(right, level, budget, own + 1)
+            first = self.operand(left, level, own, own)
+            second = self.operand(right, level, own + 1)
             if own == forms.RELATION:
                 # `⊆` is spaced as the other relations are.
                 symbol = self._spaced(glyphs.INFIX[word])
         return row([first, text(symbol), second], node, (first, second))
 
-    def _logical(self, node: Node, level: int, budget: int | None) -> Box:
+    def _logical(self, node: Node, level: int) -> Box:
         """A logical connective. A chain of `AND`, `OR` or `XOR` is drawn as one row of
         its run, whose operands are selected as siblings, as in Derive 6."""
         symbol = self._spaced(_LOGICAL[node.kind])
@@ -551,8 +537,8 @@ class Engine:
         first_needs, second_needs = forms.logical_operands(node)
         chain = node.children if node.kind in FOLDING_LEFT else logical_run(node)
         *operands, last = chain
-        boxes = [self.operand(each, level, budget, first_needs, own) for each in operands]
-        boxes.append(self.operand(last, level, budget, second_needs))
+        boxes = [self.operand(each, level, first_needs, own) for each in operands]
+        boxes.append(self.operand(last, level, second_needs))
         parts = [boxes[0]]
         for box in boxes[1:]:
             parts += [text(symbol), box]
@@ -560,21 +546,20 @@ class Engine:
 
     # -- applications -------------------------------------------------------
 
-    def _application(
-        self, node: Node, owner: Node | None, level: int, budget: int | None
-    ) -> Box:
+    def _application(self, node: Node, owner: Node | None, level: int) -> Box:
         """A call, a bare application, or the application inside a `FUNCPOW`.
 
         `owner` is the node the box belongs to.
         """
         form = forms.special(node)
         name, arguments = forms.application(node)
-        if form is not None and (not self.linear or name.value == "SQRT"):
-            return form(self, owner, arguments, level, budget)
+        linear = self.linear or id(owner) in self.flat
+        if form is not None and (not linear or name.value == "SQRT"):
+            return form(self, owner, arguments, level)
         # Arguments never need fences inside the call's parentheses. The name has no
         # node, so it is never selectable.
-        joined = self._joined(arguments, level, budget)
-        if self._bare_call(node, level, budget):
+        joined = self._joined(arguments, level)
+        if self._bare_call(node, level):
             return row([text(f"{name.value} "), joined], owner, (joined,))
         listed = fenced(joined, glyphs.PARENS)
         if form is not None:
@@ -583,7 +568,7 @@ class Engine:
             shown = str(name.value)
         return row([text(shown), listed], owner, (listed,))
 
-    def _bare_call(self, node: Node, level: int, budget: int | None) -> bool:
+    def _bare_call(self, node: Node, level: int) -> bool:
         """Whether `node` is a call drawn without parentheses, as `DET [...]`.
 
         Following the original, they are dropped when the only argument is a vector or
@@ -596,13 +581,12 @@ class Engine:
         _, arguments = forms.application(node)
         if len(arguments) != 1 or arguments[0].kind is not Kind.VECTOR:
             return False
-        return self.box(arguments[0], level, budget).height > _SHORT_FENCE
+        return self.box(arguments[0], level).height > _SHORT_FENCE
 
     def _joined(
         self,
         children: tuple[Node, ...],
         level: int,
-        budget: int | None,
         node: Node | None = None,
     ) -> Box:
         """A comma-separated list, spaced the same way in both formats.
@@ -615,20 +599,18 @@ class Engine:
         for index, child in enumerate(children):
             if index:
                 parts.append(text(", "))
-            elements.append(self.box(child, level, budget))
+            elements.append(self.box(child, level))
             parts.append(elements[-1])
         return row(parts, node, tuple(elements))
 
     # -- vectors ------------------------------------------------------------
 
-    def _vector(self, node: Node, level: int, budget: int | None) -> Box:
-        if forms.is_matrix(node) and self.built_up(node, level, budget):
-            return self._matrix(node, level, budget)
+    def _vector(self, node: Node, level: int) -> Box:
+        if forms.is_matrix(node) and self.built_up(node, level):
+            return self._matrix(node, level)
         if self.linear and forms.is_matrix(node):
             # Rows separated by semicolons, as Derive writes a matrix on one row.
-            lines = [
-                self._joined(line.children, level, budget, line) for line in node.children
-            ]
+            lines = [self._joined(line.children, level, line) for line in node.children]
             parts = []
             for index, line in enumerate(lines):
                 if index:
@@ -640,15 +622,15 @@ class Engine:
         # A single row needs no bracket padding, but the brackets are built up as soon as
         # an element is taller than one row.
         return fenced(
-            self._joined(node.children, level, budget),
+            self._joined(node.children, level),
             glyphs.BRACKETS,
             threshold=1,
             node=node,
         )
 
-    def _matrix(self, node: Node, level: int, budget: int | None) -> Box:
+    def _matrix(self, node: Node, level: int) -> Box:
         cells = [
-            [self.box(cell, level, budget) for cell in line.children]
+            [self.box(cell, level) for cell in line.children]
             for line in node.children
         ]
         widths = [
@@ -692,36 +674,36 @@ class Engine:
 
     # -- declarations -------------------------------------------------------
 
-    def _assignment(self, node: Node, level: int, budget: int | None) -> Box:
+    def _assignment(self, node: Node, level: int) -> Box:
         operator = str(node.value)
-        left = self.box(node.children[0], level, budget)
+        left = self.box(node.children[0], level)
         if len(node.children) == 1:
             return row([left, text(self._spaced(operator).rstrip())], node, (left,))
-        right = self.box(node.children[1], level, budget)
+        right = self.box(node.children[1], level)
         return row([left, text(self._spaced(operator)), right], node, (left, right))
 
-    def _definition(self, node: Node, level: int, budget: int | None) -> Box:
-        head = self._head(node, budget)
+    def _definition(self, node: Node, level: int) -> Box:
+        head = self._head(node)
         if len(node.children) == 1:
             spelling = ":=" if self.options.compressed else " :="
             return row([head, text(spelling)], node, (head,))
-        body = self.box(node.children[1], level, budget)
+        body = self.box(node.children[1], level)
         return row([head, text(self._spaced(":=")), body], node, (head, body))
 
-    def _domain(self, node: Node, level: int, budget: int | None) -> Box:
-        name = self.box(node.children[0], level, budget)
+    def _domain(self, node: Node, level: int) -> Box:
+        name = self.box(node.children[0], level)
         domain = text(str(node.value))
         if len(node.children) == 1:
             return row([name, text(glyphs.DOMAIN), domain], node, (name,))
         # The domain and its interval are selected together, so the interval's box is
         # widened to include the domain.
-        interval = self.box(node.children[1], level, budget)
+        interval = self.box(node.children[1], level)
         span = row(
             [domain, text(" "), interval], node.children[1], interval.operands
         )
         return row([name, text(glyphs.DOMAIN), span], node, (name, span))
 
-    def _interval(self, node: Node, level: int, budget: int | None) -> Box:
+    def _interval(self, node: Node, level: int) -> Box:
         """`[0, ∞)`, always drawn flat.
 
         Derive writes interval bounds linearly, in author notation: `x :ε Real (1/2, 5)`
@@ -730,8 +712,8 @@ class Engine:
         """
         opening, closing = str(node.value)
         level = max(level, LINEAR_SCRIPTS)
-        low = self.box(node.children[0], level, budget)
-        high = self.box(node.children[1], level, budget)
+        low = self.box(node.children[0], level)
+        high = self.box(node.children[1], level)
         return row(
             [text(opening), low, text(", "), high, text(closing)], node, (low, high)
         )

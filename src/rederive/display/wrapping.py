@@ -33,32 +33,41 @@ of a vector, the bars of an absolute value. The lines of an argument line up, an
 of a group inside it further in, so the nesting shows at the left edge, as it does in
 code. The indent stops at a third of the width, to leave deep nesting room.
 
-A built-up fraction or matrix too wide for a line is drawn linearly instead, as the
-screen draws one too tall for the pane: `(a + b)/c`, which breaks inside its
-parentheses like any other run. The outermost goes first, so the fractions inside it
-stay built up where they fit.
+A built-up form too wide for a line is drawn linearly instead: a fraction as `(a + b)/c`,
+a matrix as `[[1, 2], [3, 4]]`, a raised exponent as `x^(a + b)`, an integral as
+`∫(u, x)`, which then break like any other run. The outermost goes first, so the forms
+inside it stay built up where they fit.
 
-A part still wider than a line can't be broken. The lines are then wrapped to its
-width instead, so that the rest fill them as far as it goes rather than leaving the
-wide part alone on its line, and they come out wider than asked for: the caller decides
-what to do with them, such as drawing them smaller.
+What is still wider than a line has no place to break, such as a long number, name or
+string. It is broken at the column where the line ends, and the line ends in `TILDE`
+to show that what it holds goes on. A part of several rows that can't be broken
+otherwise is broken the same way, column by column, with the mark on its baseline. A
+line is never wider than asked for, as long as it has room for one column and the mark.
+
+A definition drawn as a program is broken line by line: each line of the program that
+is too wide is broken as an expression is, its continued lines indented from where it
+starts.
 """
 
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from rederive.display import forms, glyphs
 from rederive.display.boxes import Box, Placed, draw, rail, row, text
 from rederive.display.layout import build
 from rederive.display.options import DisplayOptions
 from rederive.model.expr import Kind, Node
+from rederive.syntax.programs import defines_program
 
 #: Columns a continued line is indented by, past where the expression starts, and by
 #: how many more for each group open where it starts.
 CONTINUED = 2
 NESTED = 2
+
+#: What ends a line broken inside a part with no place to break.
+TILDE = "~"
 
 #: The marks a break may follow: the operators of runs, and the separators of lists.
 _OPERATORS = frozenset("+-±·*=≠<>≤≥,;∧∨⊻→↔∙•×∪∩⊆\\")
@@ -106,7 +115,9 @@ class _Atom:
     """A part that is not broken further: its box, how many runs it is nested in, how
     many delimited groups it is inside, and whether a line may end after it. A built-up
     delimiter is an atom too, with its `fence`, which `opens` the run or closes it; the
-    line draws its rail, and the `script` raised after a closing one."""
+    line draws its rail, and the `script` raised after a closing one. A column of a part
+    broken where it has no place to break is `cut` from the columns after it, and a
+    line that ends after it ends in `TILDE`."""
 
     box: Box
     depth: int
@@ -115,15 +126,18 @@ class _Atom:
     fence: glyphs.Fence | None = None
     opens: bool = False
     script: Box | None = None
+    cut: bool = False
 
 
 def wrap(node: Node, options: DisplayOptions, width: int) -> tuple[Line, ...]:
-    """`node` drawn in lines of `width` columns, wider only where a part is."""
+    """`node` drawn in lines of `width` columns."""
     flat: frozenset[int] = frozenset()
     while True:
         box = build(node, options, flat)
         if box.width <= width:
             return (_line(box, 0),)
+        if defines_program(node):
+            return _program(box, width)
         atoms: list[_Atom] = []
         _collect(box, 0, 0, atoms)
         wide = next(
@@ -140,11 +154,35 @@ def wrap(node: Node, options: DisplayOptions, width: int) -> tuple[Line, ...]:
         if wide is None:
             break
         flat |= {id(wide)}
-    lines = _broken(atoms, width)
-    widest = max(line.width for line in lines)
-    if widest > width:
-        lines = _broken(atoms, widest)
-    return lines
+    return _broken(_divided(atoms, width), width)
+
+
+def _program(box: Box, width: int) -> tuple[Line, ...]:
+    """A definition drawn as a program, as `box` draws it, each of its lines broken as
+    an expression is, its continued lines indented from where it starts."""
+    lines: list[Line] = []
+    for indent, statement in _statements(box, 0):
+        room = width - indent
+        if statement.width <= room:
+            lines.append(_line(statement, indent))
+            continue
+        atoms: list[_Atom] = []
+        _collect(statement, 0, 0, atoms)
+        for line in _broken(_divided(atoms, room), room):
+            lines.append(replace(line, indent=indent + line.indent))
+    return tuple(lines)
+
+
+def _statements(box: Box, indent: int) -> list[tuple[int, Box]]:
+    """The lines of a program `box` drawn `indent` columns in, each with its indent.
+    Every line of a program is one row (see `layout.Engine.program`)."""
+    if box.height == 1:
+        return [(indent, box)]
+    return [
+        found
+        for placed in box.parts
+        for found in _statements(placed.box, indent + placed.dx)
+    ]
 
 
 def _broken(atoms: list[_Atom], width: int) -> tuple[Line, ...]:
@@ -153,7 +191,10 @@ def _broken(atoms: list[_Atom], width: int) -> tuple[Line, ...]:
     while start < len(atoms):
         indent = _indent(atoms[start].groups, width) if lines else 0
         end = _end(atoms, start, max(1, width - indent), width)
-        lines.append(_line(_assembled(atoms[start:end]), indent))
+        held = atoms[start:end]
+        if held[-1].cut:
+            held.append(_Atom(text(TILDE), held[-1].depth, held[-1].groups, False))
+        lines.append(_line(_assembled(held), indent))
         start = end
     return tuple(lines)
 
@@ -163,6 +204,33 @@ def _indent(groups: int, width: int) -> int:
     columns a group, but never past a third of the width, so that deep nesting leaves
     the line room."""
     return min(CONTINUED + NESTED * groups, max(CONTINUED, width // 3))
+
+
+def _divided(atoms: list[_Atom], width: int) -> list[_Atom]:
+    """`atoms`, with each too wide for a line of its own broken into its columns.
+
+    The columns are a run nested in the part, so that a break around the part goes
+    first where it leaves the line at least half full (see `_end`).
+    """
+    divided = []
+    for atom in atoms:
+        if atom.box.width <= width - _indent(atom.groups, width):
+            divided.append(atom)
+            continue
+        rows = draw(atom.box)
+        box = atom.box
+        for column in range(box.width):
+            cells = tuple(
+                Placed(text(each[column]), 0, index - box.above)
+                for index, each in enumerate(rows)
+            )
+            piece = Box(1, box.above, box.below, None, "", cells)
+            last = column == box.width - 1
+            breaks = atom.breaks if last else True
+            divided.append(
+                _Atom(piece, atom.depth + 1, atom.groups, breaks, cut=not last)
+            )
+    return divided
 
 
 def _assembled(atoms: list[_Atom]) -> Box:
@@ -313,8 +381,8 @@ def _is_run(box: Box) -> bool:
 
 
 def _built_up_within(box: Box, room: int, flat: frozenset[int]) -> Node | None:
-    """The outermost built-up division or matrix in `box` wider than `room`, which
-    isn't drawn linearly yet, or None if there is none."""
+    """The outermost built-up form in `box` wider than `room`, which isn't drawn
+    linearly yet, or None if there is none."""
     waiting = deque([box])
     while waiting:
         each = waiting.popleft()
@@ -323,15 +391,29 @@ def _built_up_within(box: Box, room: int, flat: frozenset[int]) -> Node | None:
             node is not None
             and each.width > room
             and id(node) not in flat
-            and (
-                (node.kind is Kind.BINOP and node.value == "/")
-                or (node.kind is Kind.VECTOR and forms.is_matrix(node))
-            )
+            and _linear_form(node)
             and not _is_run(each)
         ):
             return node
         waiting.extend(placed.box for placed in each.parts)
     return None
+
+
+def _linear_form(node: Node) -> bool:
+    """Whether `node` is a form that the layout can draw linearly instead of built
+    up: a division, a matrix, a raised or lowered script, or a special form other
+    than `√`, which is a run already."""
+    match node.kind:
+        case Kind.BINOP:
+            return node.value in ("/", "^")
+        case Kind.VECTOR:
+            return forms.is_matrix(node)
+        case Kind.SUB | Kind.FUNCPOW:
+            return True
+        case Kind.CALL | Kind.APPLY:
+            name, _ = forms.application(node)
+            return forms.special(node) is not None and name.value != "SQRT"
+    return False
 
 
 def _leading(box: Box) -> str:
@@ -370,7 +452,7 @@ def _end(atoms: list[_Atom], start: int, room: int, width: int) -> int:
         # A line of nothing but an operator, such as a sign, says nothing.
         if not atom.breaks or index == start:
             continue
-        drawn = used - (len(atom.box.text) - len(atom.box.text.rstrip()))
+        drawn = used - (len(atom.box.text) - len(atom.box.text.rstrip())) + atom.cut
         if drawn > room:
             if not fits:
                 # Nothing fits: the line holds as little as it can and comes out wide.

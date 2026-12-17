@@ -7,7 +7,7 @@ rest of the program.
 from __future__ import annotations
 
 from rederive.display import DisplayOptions, render, wrap
-from rederive.display.wrapping import CONTINUED, NESTED
+from rederive.display.wrapping import CONTINUED, NESTED, TILDE
 from rederive.syntax import ParseState, parse_expression
 
 DEFAULTS = DisplayOptions()
@@ -73,8 +73,7 @@ def test_a_fraction_that_fits_on_a_line_is_never_broken():
 
 
 def test_a_fraction_too_wide_for_a_line_is_drawn_linearly_and_broken():
-    """As the screen draws a fraction linearly when it is too tall for the pane: then
-    it breaks inside its parentheses like any other run."""
+    """Then it breaks inside its parentheses like any other run."""
     assert flat(wrapped("(a + b + c + d + e + f + g + h)/2 + 1", 20)) == [
         "(a + b + c + d + e +",
         " " * (CONTINUED + NESTED) + "f + g + h)/2 + 1",
@@ -160,14 +159,76 @@ def test_a_line_never_holds_only_a_sign():
         assert line.strip() not in ("-", "- ")
 
 
-def test_a_part_wider_than_a_line_widens_every_line():
-    """An integral can't be broken. The rest fill the width it needs rather than the
-    width asked for, and the caller draws the lines smaller."""
-    lines = wrapped("INT(a + b + c + d + e + f + g + h + k, x) + 1 + 2 + 3 + 4 + 5", 12)
-    widest = max(len(row) for line in lines for row in line)
-    assert widest > 12
-    assert len(lines) == 2
-    assert lines[1] == [" " * CONTINUED + "1 + 2 + 3 + 4 + 5"]
+def test_an_integral_too_wide_for_a_line_is_written_as_a_call_and_broken():
+    assert flat(wrapped("INT(a + b + c + d + e + f + g + h + k, x) + 1 + 2 + 3", 12)) == [
+        "∫(a + b +",
+        "    c + d +",
+        "    e + f +",
+        "    g + h +",
+        "    k, x) +",
+        "  1 + 2 + 3",
+    ]
+
+
+def test_an_exponent_too_wide_for_a_line_is_written_linearly_and_broken():
+    assert flat(wrapped("2^(a + b + c + d + e + f + g)", 12)) == [
+        "2^(a + b +",
+        "    c + d +",
+        "    e + f +",
+        "    g)",
+    ]
+
+
+def test_a_number_too_long_for_a_line_is_broken_where_the_line_ends():
+    """The line ends in a tilde, which says that the number goes on, and the rest goes
+    on where a continued line does. Each line is as full as it can be."""
+    digits = "1234567890" * 5
+    lines = flat(wrapped(f"x = {digits} + y", 20))
+    assert lines == [
+        "x = 123456789012345" + TILDE,
+        "  67890123456789012" + TILDE,
+        "  34567890123456789" + TILDE,
+        "  0 + y",
+    ]
+    joined = "".join(line.rstrip(TILDE) for line in lines)
+    assert joined.replace(" ", "") == f"x={digits}+y"
+
+
+def test_a_number_too_long_for_a_line_of_its_own_goes_on_the_line_it_starts_on():
+    assert wrapped("x/y + " + "9" * 30, 12) == [
+        [" x", "─── + 99999" + TILDE, " y"],
+        ["  999999999" + TILDE],
+        ["  999999999" + TILDE],
+        ["  9999999"],
+    ]
+
+
+def test_a_long_string_is_broken_as_a_number_is():
+    assert flat(wrapped('"' + "abcdefghij" * 3 + '"', 12)) == [
+        "abcdefghija" + TILDE,
+        "  bcdefghij" + TILDE,
+        "  abcdefghij",
+    ]
+
+
+def test_a_number_that_fits_on_a_line_of_its_own_is_never_broken():
+    assert flat(wrapped("a + b + 123456789", 12)) == ["a + b +", "  123456789"]
+
+
+def test_a_program_is_broken_line_by_line():
+    """Each line keeps its place in the program, and one too wide is broken as an
+    expression is, indented from where it starts."""
+    text = "f(v) := PROG(w := [], LOOP(w := ADJOIN(FIRST(v), w), v := REST(v)))"
+    assert flat(wrapped(text, 24)) == [
+        "f(v) :=",
+        "  Prog",
+        "    w := []",
+        "    Loop",
+        "      w :=",
+        "        ADJOIN(FIRST(v),",
+        "          w)",
+        "      v := REST(v)",
+    ]
 
 
 def test_each_line_keeps_its_own_baseline():

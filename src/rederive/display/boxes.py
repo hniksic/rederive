@@ -114,8 +114,8 @@ class Layout:
 
         A route is a tuple of indices into `Region.children`, empty for the whole
         expression. Callers store it as the selection, and it survives re-rendering: the
-        selection tree depends only on the expression, so changing the times operator or
-        height budget moves rectangles without renumbering routes.
+        selection tree depends only on the expression, so changing the times operator
+        moves rectangles without renumbering routes.
         """
         region = self.root
         for index in route:
