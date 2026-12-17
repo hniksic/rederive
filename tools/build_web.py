@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Assemble the web build: a directory a static file server can serve as is.
 
-    python3 tools/build_web.py                 # into build/web
-    python3 tools/build_web.py --output DIR
-    python3 tools/build_web.py --offline       # from what is already cached
+    uv run python tools/build_web.py                 # into build/web
+    uv run python tools/build_web.py --output DIR
+    uv run python tools/build_web.py --offline       # from what is already cached
 
 Contents and their sources:
 
@@ -333,8 +333,8 @@ def _wheels(cache: Path, offline: bool) -> list[Path]:
 def _versions() -> dict[str, str]:
     """Return the installed package versions in the project's environment.
 
-    Queried via `uv run`, since this script may run under any Python, and the
-    project's environment is what the suite runs against.
+    Queried via `uv run`, since the project's environment is what the suite runs
+    against.
     """
     program = (
         "import json;from importlib.metadata import distributions;"

@@ -76,8 +76,10 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --managed-python --no-dev
 
+      # The script imports from the package, so it runs in the project's environment;
+      # `--no-sync` keeps `uv run` from adding back the dev group left out above.
       - name: Build the web version
-        run: python3 tools/build_web.py
+        run: uv run --no-sync python tools/build_web.py
 
       # Playwright is a correctness gate here and nothing else. Its Firefox runs
       # WebAssembly several times slower than a real one, which is why no timing
@@ -148,7 +150,7 @@ jobs:
       # published is a directory this job made out of this commit and nothing
       # else. It is four minutes and it removes a whole class of question.
       - name: Build the web version
-        run: python3 tools/build_web.py
+        run: uv run --no-sync python tools/build_web.py
 
       # Pages serves this compressed, which is the difference between 24 MB and
       # 64 MB on a first visit. It sets no COOP or COEP headers and needs to set
