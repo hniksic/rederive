@@ -17,10 +17,11 @@ Names carry no version, so that INSTALL.md's
 Plus `install.sh`, which the Unix instructions pipe into `sh`, and
 `SHA256SUMS` over everything.
 
-The web build is a release artifact too, and the one nobody downloads: it is
-hosted rather than attached, at <https://hniksic.github.io/rederive/>, and every
-release replaces what is there. README links to it, so it has to name the same
-version the rest of the table does.
+The web build is the release artifact most users run: it is hosted rather than
+attached, at <https://hniksic.github.io/rederive/>, and every release replaces what
+is there. A release is out when that page names its version, not when the GitHub
+release exists. README links to the page, so it has to name the same version the
+rest of the table does.
 
 ## Procedure
 
@@ -58,6 +59,17 @@ Last rather than beside, and that order is the point: README sends a reader to a
 that calls itself the latest release, so a build that fails on one platform must
 publish neither. The page carries a wheel built from the tagged source rather than
 anything the release attaches, and its link never changes.
+
+Until that job has published, the release is not done: the binaries are up, but most
+users are still on the previous version. `manifest.json` at the site's root names the
+version being served.
+
+If the web job fails after the release has been made, fixing the workflow and
+re-running the job does not help: a re-run uses the workflow as it was at the tag. Fix
+it on master, then run `web.yml` by hand with `publish` checked and `ref` set to the
+tag, which builds the tagged source with master's workflow. That works only when the
+fault is in the workflow; if it is in the tagged source, the way out is a new patch
+release.
 
 Run the build by hand on master before tagging. `build.yml` has a `workflow_dispatch`
 trigger for it, it takes the same three platforms through the same checks, and it makes
