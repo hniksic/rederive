@@ -461,12 +461,30 @@ async def test_preview_asks_for_the_preview_before_the_dialog(monkeypatch):
     assert preview
 
 
-async def test_printer_beeps_with_nothing_to_print(monkeypatch):
+@pytest.mark.parametrize("command", ["v", "p", "f"])
+async def test_with_nothing_to_print_the_commands_beep_and_say_why(
+    monkeypatch, command
+):
+    monkeypatch.setattr(printer, "start", lambda *arguments: pytest.fail("printed"))
+    app = RederiveApp()
+    beeps = []
+    monkeypatch.setattr(app, "bell", lambda: beeps.append(True))
+    async with app.run_test() as pilot:
+        await pilot.press("t", "p", command)
+        assert band(app) == [" TRANSFER PRINT: preView Printer File Options"]
+        assert message(app) == "Nothing to print: the worksheet is empty"
+        assert beeps == [True]
+
+
+async def test_printing_the_selection_with_nothing_highlighted_says_so(monkeypatch):
     monkeypatch.setattr(printer, "start", lambda *arguments: pytest.fail("printed"))
     app = RederiveApp()
     async with app.run_test() as pilot:
-        await pilot.press("t", "p", "p")
-        assert band(app) == [" TRANSFER PRINT: preView Printer File Options"]
+        await pilot.press("a", "x", "enter")
+        app.session.selected = None
+        await pilot.press("t", "p", "o", "space", "enter", "p")
+        assert app.settings["PrintRange"] == "Selected"
+        assert message(app) == "Nothing to print: nothing is highlighted"
 
 
 def test_a_page_on_the_printer_is_drawn_where_the_document_draws_it():

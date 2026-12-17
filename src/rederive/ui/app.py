@@ -606,6 +606,10 @@ SAVE_STATE_PROMPT = " TRANSFER SAVE STATE file: "
 PRINT_PROMPT = " TRANSFER PRINT FILE file: "
 #: Shown while the print dialog is open.
 PRINTING = "Printing"
+#: Shown by the Transfer Print commands with nothing to print. The second is for Range
+#: Selected in a worksheet that isn't empty.
+NOTHING_TO_PRINT = "Nothing to print: the worksheet is empty"
+NOTHING_SELECTED_TO_PRINT = "Nothing to print: nothing is highlighted"
 DEMO_PROMPT = " TRANSFER DEMO OTHER file: "
 ENTER_FILE = "Enter filename (TAB completes, opens the list)"
 #: Shown while a file dialog is open for a command that reads a file; see `Chooser`.
@@ -4463,12 +4467,11 @@ class RederiveApp(App[None]):
         """Print the worksheet, or with Range Selected, the highlighted entries,
         through the print dialog, after a preview if `preview`.
 
-        It beeps with nothing to print, as Print File does. The command is over once
-        the dialog is asked for, and how the dialog went is shown when it closes.
+        The command is over once the dialog is asked for, and how the dialog went is
+        shown when it closes.
         """
         chosen = self._printed()
         if chosen is None:
-            self._beep()
             return
         self.session.print_pages(self._print_reported, chosen, preview)
         del self.stack[1:]
@@ -4484,21 +4487,24 @@ class RederiveApp(App[None]):
 
     def _printed(self) -> Sequence[int] | None:
         """The indices of the entries to print: all of them, or with Range Selected,
-        the highlighted ones. None if there are none."""
-        if self.settings["PrintRange"] != "Selected":
-            return range(len(self.session.entries)) if self.session.entries else None
-        return self.session.selection or None
+        the highlighted ones. With none, beep, say why, and return None."""
+        selected = self.settings["PrintRange"] == "Selected"
+        entries = self.session.entries
+        chosen = self.session.selection if selected else range(len(entries))
+        if chosen:
+            return chosen
+        self._beep()
+        self._set_message(NOTHING_SELECTED_TO_PRINT if entries else NOTHING_TO_PRINT)
+        return None
 
     def _command_print(self) -> None:
         """Print the worksheet to a PDF document, or with Range Selected, the
         highlighted entries.
 
-        It beeps with nothing to print, an empty history or nothing highlighted. The
-        name offered is the worksheet's with the document's extension, so that accepting
-        it never writes the document over the worksheet.
+        The name offered is the worksheet's with the document's extension, so that
+        accepting it never writes the document over the worksheet.
         """
         if self._printed() is None:
-            self._beep()
             return
         offered = None
         if self.session.file is not None:
