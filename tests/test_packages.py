@@ -8,9 +8,8 @@ Sympy belongs to the worker. Importing it in the app process breaks nothing visi
 costs a third of a second and some thirty megabytes, so this is checked in a fresh
 interpreter by inspecting `sys.modules`.
 
-The plot toolkit, psutil and pyperclip are opt-in extras, so the client half must
-import without them. That also lets the package run where those wheels don't exist at
-all, such as a browser.
+The plot toolkit is confined to `rederive.plot.qt`. The rest of `plot/` is shared with
+the browser backend, where Qt doesn't exist, so this is checked by reading the source.
 """
 
 from __future__ import annotations
@@ -103,47 +102,6 @@ def test_the_app_side_imports_no_sympy_and_no_toolkit(module: str) -> None:
         [sys.executable, "-c", program], check=True, capture_output=True, text=True
     )
     assert imported.stdout.strip() == "[]", f"{module} imports {imported.stdout}"
-
-
-#: Packages from the optional `plot` and `desktop` extras. No client-half module may
-#: import them at module level, even transitively; code that needs the clipboard,
-#: memory usage or toolkit must import it when called, so a slim install still starts.
-OPTIONAL = ("PySide6", "pyqtgraph", "OpenGL", "psutil", "pyperclip")
-
-#: Simulates an install without the extras: a meta-path finder makes importing them fail
-#: as if they were missing, and the loop checks that the blocking actually works.
-ABSENT = """
-import sys
-
-
-class Absent:
-    def find_spec(self, name, path=None, target=None):
-        if name.partition(".")[0] in {names}:
-            raise ModuleNotFoundError(f"No module named {{name!r}}", name=name)
-        return None
-
-
-sys.meta_path.insert(0, Absent())
-
-for name in {names}:
-    try:
-        __import__(name)
-    except ModuleNotFoundError:
-        continue
-    raise AssertionError(f"{{name}} was imported; this machine is not the slim one")
-"""
-
-
-@pytest.mark.parametrize("module", CLIENT_SIDE)
-def test_the_app_side_imports_with_no_extras_installed(module: str) -> None:
-    """A bare `pip install rederive` must work.
-
-    The extras are opt-in, so this is the ordinary install, and breaking it is invisible
-    on a development machine: a top-level import that belongs inside a function works
-    here but fails on every slim install.
-    """
-    program = ABSENT.format(names=set(OPTIONAL)) + f"\nimport {module}\n"
-    subprocess.run([sys.executable, "-c", program], check=True)
 
 
 #: Top-level module names of the plot window toolkit. `OpenGL` is PyOpenGL, used by

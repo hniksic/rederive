@@ -8,9 +8,7 @@ instead of every caller checking where it runs.
 The desktop implementation is the default. Nothing checks `sys.platform`; another
 environment (the browser) calls `use` before anything else asks.
 
-The desktop implementation tolerates a partial install. psutil and pyperclip (the
-`desktop` extra) and the toolkit (the `plot` extra) are all optional, and an install
-without them can still author, compute, and save. A missing package therefore yields an
+A desktop without a clipboard tool, or a process whose memory can't be read, yields an
 empty answer rather than an error: copying falls back to the terminal alone, and the
 memory field stays empty.
 

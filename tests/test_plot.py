@@ -2566,15 +2566,15 @@ async def test_letting_go_with_no_host_says_nothing_and_starts_none():
 
 
 def test_a_host_that_will_not_start_reports_its_own_words(monkeypatch):
-    # A missing package or a display Qt can't open are the usual start failures, and
-    # their messages must be shown, not reported as a process death. Nothing is spawned;
-    # this tests how the proxy handles the handshake reply.
+    # A toolkit that can't load on this machine or a display Qt can't open are the usual
+    # start failures, and their messages must be shown, not reported as a process
+    # death. Nothing is spawned; this tests how the proxy handles the handshake reply.
     from rederive.plot import proxy as proxy_module
 
     proxy = proxy_module.PlotProxy()
 
     def refusing():
-        proxy._replies[plots.READY] = plots.Refused("no module named pyqtgraph")
+        proxy._replies[plots.READY] = plots.Refused("no libGL.so.1 to load")
 
     monkeypatch.setattr(proxy, "_spawn", refusing)
     with pytest.raises(PlotError) as refused:
@@ -2586,28 +2586,7 @@ def test_a_host_that_will_not_start_reports_its_own_words(monkeypatch):
                 kind=PlotKind.CURVE,
             )
         )
-    assert str(refused.value) == "no module named pyqtgraph"
-
-
-def test_a_plot_with_the_extra_not_installed_says_what_to_install(monkeypatch):
-    # The `plot` extra is opt-in, so its absence is a normal install. The user should
-    # be told what to install, not shown an ImportError, and without spawning a process
-    # first (`starts` stays 0).
-    from rederive.plot import proxy as proxy_module
-
-    proxy = proxy_module.PlotProxy()
-    monkeypatch.setattr(proxy_module, "_installed", lambda name: False)
-    with pytest.raises(PlotError) as refused:
-        proxy.plot(
-            plots.Add(
-                worksheet=0,
-                node=parsed("SIN(x)"),
-                context=Context(),
-                kind=PlotKind.CURVE,
-            )
-        )
-    assert str(refused.value) == proxy_module.UNINSTALLED
-    assert proxy.starts == 0
+    assert str(refused.value) == "no libGL.so.1 to load"
 
 
 async def test_a_host_takes_the_preferences_before_the_plot_that_follows(host):

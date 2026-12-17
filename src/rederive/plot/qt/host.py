@@ -45,8 +45,9 @@ def serve(connection: Connection) -> None:
 
     The handshake is sent once the toolkit is up and a window could be opened, so the
     proxy knows later requests won't pay startup costs. A failure before that point
-    (typically missing wheels or a display that won't open) is sent back as a message
-    for the message line, rather than leaving a dead process.
+    (typically a Qt or OpenGL library that can't load on this machine, or a display that
+    won't open) is sent back as a message for the message line, rather than leaving a
+    dead process.
     """
     _take_the_tty()
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -69,7 +70,7 @@ def serve(connection: Connection) -> None:
         # Keep the host running after the last window closes, ready for the next plot.
         application.setQuitOnLastWindowClosed(False)
         host = Host(connection)
-    except Exception as error:  # pragma: no cover - a broken install
+    except Exception as error:  # pragma: no cover - a toolkit or display that won't load
         _send(connection, protocol.READY, protocol.Refused(said(error)))
         return
     _send(connection, protocol.READY, protocol.Done())

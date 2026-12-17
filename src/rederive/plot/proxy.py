@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib.util
 import multiprocessing
 import sys
 import threading
@@ -43,13 +42,6 @@ REPLY_TIMEOUT = 30.0
 
 #: Message shown when the host process is gone.
 DIED = "plot window process died"
-
-#: Modules needed to draw plots. They come with the opt-in `plot` extra, so a working
-#: install may lack them.
-DRAWN_WITH = ("pyqtgraph", "PySide6", "OpenGL")
-
-#: Message shown when those modules aren't installed, saying how to install them.
-UNINSTALLED = "plot windows are not installed - `pip install rederive[plot]` adds them"
 
 
 @contextlib.contextmanager
@@ -268,9 +260,9 @@ class PlotProxy:
     def _require(self) -> None:
         """Ensure a host is running, starting one and waiting for it if needed.
 
-        A refused handshake means the host could not start (e.g. a missing wheel or a
-        display Qt can't open), and its message is reported instead of the generic
-        `DIED`. The next request will start another host.
+        A refused handshake means the host could not start (e.g. Qt or OpenGL can't load
+        on this machine, or Qt can't open the display), and its message is reported
+        instead of the generic `DIED`. The next request will start another host.
         """
         if self.running:
             return
@@ -287,16 +279,7 @@ class PlotProxy:
     # -- the process -------------------------------------------------------
 
     def _spawn(self) -> None:
-        """Start a host process, raising `PlotError` if that's impossible.
-
-        The toolkit modules are checked first. The host would report them missing
-        anyway, but as an ImportError naming a module rather than the extra, and only
-        after a spawn and Python startup. `find_spec` checks without importing, keeping
-        the toolkit out of the app process.
-        """
-        if not all(_installed(name) for name in DRAWN_WITH):
-            raise PlotError(UNINSTALLED)
-
+        """Start a host process, raising `PlotError` if that's impossible."""
         from rederive.plot.qt import host
 
         parent = child = None
@@ -378,23 +361,11 @@ class PlotProxy:
             self._replies.clear()
 
 
-def _installed(name: str) -> bool:
-    """Whether a module is installed, checked without importing it.
-
-    A broken install (e.g. PySide6 without its Qt libraries) passes this check and is
-    reported by the host; this only checks whether the wheel was installed.
-    """
-    try:
-        return importlib.util.find_spec(name) is not None
-    except ImportError:
-        return False
-
-
 def _unexpected(reply: Reply) -> str:
     """The error message for a reply of an unexpected type.
 
     This can't happen with the current host, but an error message is friendlier than
-    an assertion for an optional feature.
+    an assertion.
     """
     return f"the plot window answered with {type(reply).__name__}"
 

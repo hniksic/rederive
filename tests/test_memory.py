@@ -145,9 +145,9 @@ def test_a_tab_reads_its_own_heap_and_says_nothing_outside_one():
 
 
 def test_a_platform_that_will_not_answer_leaves_the_field_empty(monkeypatch):
-    """This is the normal case for an install without psutil, which is supported.
+    """With no reading available, the field is omitted rather than showing a wrong figure.
 
-    With no reading available, the field is omitted rather than showing a wrong figure.
+    A platform that doesn't report a resident set, or a process that is gone, gives none.
     """
     environment = type(platform.current())
     monkeypatch.setattr(environment, "process_bytes", lambda self, pid=None: None)

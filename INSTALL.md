@@ -80,4 +80,5 @@ says so if that directory is not on your `PATH`. Options go through `sh` - `sh -
 2. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 3. In the `rederive` directory, run `uv run rederive`.
 
-That gives you the whole program - `uv` installs the extras below along with it.
+The first run has `uv` install everything Rederive needs, Qt for the plot windows
+included.
