@@ -1,4 +1,4 @@
-"""Transfer Print: the worksheet as a PDF document.
+"""Transfer Print: the worksheet as a PDF document, and on a printer.
 
 The document is read back here by a small reader of the PDF this program writes, not of
 PDF in general: it finds the objects, inflates the streams, and turns the glyphs drawn
@@ -8,16 +8,19 @@ as rows of text.
 
 from __future__ import annotations
 
+import os
 import re
 import struct
+import threading
 import zlib
 from dataclasses import replace
 
 import pytest
-from screen import band, prompt
+from screen import band, message, prompt
 
 from rederive.display import DisplayOptions
-from rederive.model import printout
+from rederive.model import pdf, printout
+from rederive.platform import printer
 from rederive.model.prose import Paragraph, Prose, Run, Style
 from rederive.model.session import Session
 from rederive.syntax import ParseState, parse_expression
@@ -342,12 +345,12 @@ def test_print_draws_the_page_the_options_describe(tmp_path):
     assert b"/MediaBox [0 0 792 612]" in path.read_bytes()
 
 
-async def test_transfer_print_offers_the_file_and_the_options():
+async def test_transfer_print_offers_the_printer_the_file_and_the_options():
     app = RederiveApp()
     async with app.run_test() as pilot:
         await pilot.press("a", *"x^2", "enter")
         await pilot.press("t", "p")
-        assert band(app) == [" TRANSFER PRINT: File Options"]
+        assert band(app) == [" TRANSFER PRINT: preView Printer File Options"]
         await pilot.press("o")
         assert band(app)[0].startswith(" TRANSFER PRINT OPTIONS: Range: All")
 
@@ -377,7 +380,7 @@ async def test_printing_the_selection_prints_what_is_highlighted(tmp_path):
         await pilot.press("shift+up")
         await pilot.press("t", "p", "o", "space", "enter")
         assert app.settings["PrintRange"] == "Selected"
-        assert band(app) == [" TRANSFER PRINT: File Options"]
+        assert band(app) == [" TRANSFER PRINT: preView Printer File Options"]
         await pilot.press("f")
         assert prompt(app) == ("TRANSFER PRINT FILE file:", "")
         await pilot.press(*"work", "enter")
@@ -394,3 +397,87 @@ def test_a_page_draws_fractions_the_pane_was_too_short_to_build_up():
         "#1:",
         "      b",
     ]
+
+
+# -- the printer ---------------------------------------------------------------------
+
+
+async def test_printer_hands_the_pages_to_the_dialog_and_says_how_it_went(monkeypatch):
+    """The command is over once the dialog is asked for, and what the dialog says comes
+    later, from a thread of its own. The range is the print options', as for a file."""
+    asked = []
+    closed = threading.Event()
+
+    def start(pages, title, preview, done):
+        asked.append((pages, title, preview))
+        threading.Thread(target=lambda: closed.wait(5) and done("1 page sent")).start()
+
+    monkeypatch.setattr(printer, "start", start)
+    app = RederiveApp()
+    async with app.run_test() as pilot:
+        for text in ("a", "b", "c"):
+            await pilot.press("a", text, "enter")
+        await pilot.press("shift+up")
+        await pilot.press("t", "p", "o", "space", "enter", "p")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert message(app) == "Printing"
+        closed.set()
+        for _ in range(100):
+            if message(app) != "Printing":
+                break
+            await pilot.pause(0.01)
+        assert message(app) == "1 page sent"
+    [(pages, title, preview)] = asked
+    assert rows(printout.document(pages)) == ["#2:  b", "#3:  c"]
+    assert title == "Rederive"
+    assert not preview
+
+
+async def test_preview_asks_for_the_preview_before_the_dialog(monkeypatch):
+    asked = []
+    monkeypatch.setattr(printer, "start", lambda *arguments: asked.append(arguments))
+    app = RederiveApp()
+    async with app.run_test() as pilot:
+        await pilot.press("a", "x", "enter")
+        await pilot.press("t", "p", "v")
+        assert band(app)[0].startswith(" COMMAND:")
+    [(pages, title, preview, _done)] = asked
+    assert rows(printout.document(pages)) == ["#1:  x"]
+    assert preview
+
+
+async def test_printer_beeps_with_nothing_to_print(monkeypatch):
+    monkeypatch.setattr(printer, "start", lambda *arguments: pytest.fail("printed"))
+    app = RederiveApp()
+    async with app.run_test() as pilot:
+        await pilot.press("t", "p", "p")
+        assert band(app) == [" TRANSFER PRINT: preView Printer File Options"]
+
+
+def test_a_page_on_the_printer_is_drawn_where_the_document_draws_it():
+    """PDF counts up from the bottom of the page and Qt down from the top, so text near
+    the top of a page must land near the top of the paper, and a line low on it low."""
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PySide6 import QtCore, QtGui, QtWidgets
+
+    _application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    font = printout._font()
+    page = pdf.Page(100, 100, font)
+    page.text(10, 80, 20, [font.glyph("H")])
+    page.stroke([("M", [(10, 10)]), ("L", [(90, 10)])], 4)
+    image = QtGui.QImage(200, 200, QtGui.QImage.Format.Format_RGB32)
+    image.fill(QtGui.QColor("white"))
+    painter = QtGui.QPainter(image)
+    printer._Drawing(font).page(painter, page, QtCore.QRect(0, 0, 200, 200))
+    painter.end()
+
+    def inked(left, top, right, bottom):
+        return any(
+            image.pixelColor(x, y).lightness() < 128
+            for x in range(left, right)
+            for y in range(top, bottom)
+        )
+
+    assert inked(20, 12, 44, 40)  # the H, up from its baseline 20 points from the top
+    assert inked(20, 176, 180, 184)  # the line, 10 points from the bottom
+    assert not inked(60, 20, 180, 150)

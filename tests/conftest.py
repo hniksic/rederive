@@ -31,8 +31,12 @@ def pytest_configure(config):
     """Run the processes that run the tests with string hashing seeded as the engine's
     worker seeds it (see `rederive.engine.remote`), so that the work budgets of
     optional steps cut off what they cut off in the app. A single process (`-n0`) has
-    hashed strings since it started and keeps its own seed."""
+    hashed strings since it started and keeps its own seed.
+
+    CUPS is pointed at a server that doesn't exist, so that nothing a test does, in its
+    own process or one it starts, can reach a real printer."""
     os.environ["PYTHONHASHSEED"] = "0"
+    os.environ["CUPS_SERVER"] = "/nonexistent/cups.sock"
 
 
 #: Module holding the engine's record of answers author notation could not express. Named

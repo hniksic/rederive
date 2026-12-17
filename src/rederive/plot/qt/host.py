@@ -25,13 +25,12 @@ process, the pipe and the toolkit setup.
 
 from __future__ import annotations
 
-import os
 import signal
-import sys
 import threading
 from multiprocessing.connection import Connection
 from typing import Any
 
+from rederive import spawning
 from rederive.plot import protocol
 from rederive.plot.qt import theme
 from rederive.plot.qt.backend import QtBackend, ThreadExecutor
@@ -49,7 +48,7 @@ def serve(connection: Connection) -> None:
     won't open) is sent back as a message for the message line, rather than leaving a
     dead process.
     """
-    _take_the_tty()
+    spawning.off_screen()
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         import pyqtgraph as pg
@@ -76,27 +75,6 @@ def serve(connection: Connection) -> None:
     _send(connection, protocol.READY, protocol.Done())
     host.listen()
     application.exec()
-
-
-def _take_the_tty() -> None:
-    """Keep Qt's warnings off the app's screen.
-
-    The inherited stdout and stderr belong to the full-screen terminal app, where a Qt
-    warning would land in the middle of a worksheet. They are redirected to the null
-    device only if they are a terminal; under a test runner they are a capture buffer,
-    where a traceback helps explain why the host failed to start.
-    """
-    try:
-        if not sys.stderr or not sys.stderr.isatty():
-            return
-        null = os.open(os.devnull, os.O_WRONLY)
-    except (OSError, ValueError):
-        return
-    try:
-        os.dup2(null, 1)
-        os.dup2(null, 2)
-    finally:
-        os.close(null)
 
 
 def _send(connection: Connection, number: int, message: Any) -> None:

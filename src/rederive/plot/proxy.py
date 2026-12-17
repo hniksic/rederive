@@ -18,15 +18,14 @@ Open windows die with it and aren't restored, since view state isn't persisted.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import multiprocessing
-import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from multiprocessing.connection import Connection
 from multiprocessing.context import BaseContext
 from multiprocessing.process import BaseProcess
 
+from rederive import spawning
 from rederive.plot import protocol
 from rederive.plot.protocol import Event, Refused, Reply, Request
 
@@ -42,25 +41,6 @@ REPLY_TIMEOUT = 30.0
 
 #: Message shown when the host process is gone.
 DIED = "plot window process died"
-
-
-@contextlib.contextmanager
-def _real_stderr() -> Iterator[None]:
-    """Restore the real `sys.stderr` while spawning.
-
-    Textual replaces `sys.stderr` with an object whose `fileno` returns -1. The
-    multiprocessing resource tracker passes that descriptor to its child, so the first
-    spawn would fail with `bad value(s) in fds_to_keep`.
-    """
-    original = sys.stderr
-    if sys.__stderr__ is None or original is sys.__stderr__:
-        yield
-        return
-    sys.stderr = sys.__stderr__
-    try:
-        yield
-    finally:
-        sys.stderr = original
 
 
 class PlotError(Exception):
@@ -288,7 +268,7 @@ class PlotProxy:
             process = self._context.Process(
                 target=host.serve, args=(child,), daemon=True
             )
-            with _real_stderr():
+            with spawning.real_stderr():
                 process.start()
         except (OSError, ValueError) as error:
             _close(parent)

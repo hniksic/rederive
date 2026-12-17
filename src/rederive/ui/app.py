@@ -162,7 +162,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from os.path import commonprefix
@@ -604,6 +604,8 @@ SAVE_PROMPT = " TRANSFER SAVE DERIVE file: "
 SAVE_SOURCE_PROMPT = " TRANSFER SAVE {word} file: "
 SAVE_STATE_PROMPT = " TRANSFER SAVE STATE file: "
 PRINT_PROMPT = " TRANSFER PRINT FILE file: "
+#: Shown while the print dialog is open.
+PRINTING = "Printing"
 DEMO_PROMPT = " TRANSFER DEMO OTHER file: "
 ENTER_FILE = "Enter filename (TAB completes, opens the list)"
 #: Shown while a file dialog is open for a command that reads a file; see `Chooser`.
@@ -1508,6 +1510,8 @@ class RederiveApp(App[None]):
             (menus.DECLARE, "vectoR"): self._command_declare_vector,
             (menus.TRANSFER_DEMO, menus.DEMO_FILE): self._command_demo,
             (menus.TRANSFER, "Merge"): self._command_merge,
+            (menus.TRANSFER_PRINT, "preView"): partial(self._command_printer, True),
+            (menus.TRANSFER_PRINT, "Printer"): partial(self._command_printer, False),
             (menus.TRANSFER_PRINT, "File"): self._command_print,
             (menus.TRANSFER_CLEAR, "All"): self._command_clear_all,
             (menus.TRANSFER_CLEAR, "Expressions"): self._command_clear_expressions,
@@ -4455,6 +4459,36 @@ class RederiveApp(App[None]):
             markdown.SUFFIX,
         )
 
+    def _command_printer(self, preview: bool) -> None:
+        """Print the worksheet, or with Range Selected, the highlighted entries,
+        through the print dialog, after a preview if `preview`.
+
+        It beeps with nothing to print, as Print File does. The command is over once
+        the dialog is asked for, and how the dialog went is shown when it closes.
+        """
+        chosen = self._printed()
+        if chosen is None:
+            self._beep()
+            return
+        self.session.print_pages(self._print_reported, chosen, preview)
+        del self.stack[1:]
+        self._restart_menu()
+        self._return_to_menu(PRINTING)
+
+    def _print_reported(self, message: str) -> None:
+        """Show how printing went, from whatever thread learned it."""
+        if threading.get_ident() == self._on_loop:
+            self.call_next(self._set_message, message)
+            return
+        self.call_from_thread(self._set_message, message)
+
+    def _printed(self) -> Sequence[int] | None:
+        """The indices of the entries to print: all of them, or with Range Selected,
+        the highlighted ones. None if there are none."""
+        if self.settings["PrintRange"] != "Selected":
+            return range(len(self.session.entries)) if self.session.entries else None
+        return self.session.selection or None
+
     def _command_print(self) -> None:
         """Print the worksheet to a PDF document, or with Range Selected, the
         highlighted entries.
@@ -4463,8 +4497,7 @@ class RederiveApp(App[None]):
         name offered is the worksheet's with the document's extension, so that accepting
         it never writes the document over the worksheet.
         """
-        selected = self.settings["PrintRange"] == "Selected"
-        if not self.session.entries or (selected and not self.session.selection):
+        if self._printed() is None:
             self._beep()
             return
         offered = None
@@ -4757,9 +4790,7 @@ class RederiveApp(App[None]):
 
     def _print(self, name: str) -> None:
         path = worksheet.path_of(name, printout.SUFFIX)
-        chosen = self.session.selection
-        if self.settings["PrintRange"] != "Selected":
-            chosen = None
+        chosen = self._printed()
         self._written(lambda: self.session.print_document(path, chosen))
 
     def _save_state(self, name: str) -> None:

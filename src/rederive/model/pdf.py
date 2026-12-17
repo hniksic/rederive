@@ -258,40 +258,49 @@ class Ink:
 
 PLAIN = Ink()
 
+#: A path to stroke: moves, lines and curves, `M`, `L` or `C` with the points they take.
+Path = tuple[tuple[str, tuple[tuple[float, float], ...]], ...]
+
+
+@dataclass(frozen=True)
+class Text:
+    """Glyphs from `x`, on the baseline `y`, at `size` points, each its font's advance
+    after the last."""
+
+    x: float
+    y: float
+    size: float
+    glyphs: tuple[int, ...]
+    ink: Ink
+
+
+@dataclass(frozen=True)
+class Stroke:
+    """A path stroked `width` points wide, with flat ends and round joins."""
+
+    path: Path
+    width: float
+    color: tuple[float, float, float]
+
 
 @dataclass
 class Page:
-    """A page being drawn: its size in points, and the operators drawn on it so far.
+    """A page being drawn: its size in points, and what is drawn on it so far.
 
-    Coordinates are PDF's: points from the bottom left corner.
+    Coordinates are PDF's: points from the bottom left corner. What is drawn is kept
+    as text and strokes rather than as PDF, so that it can also be drawn on a printer.
     """
 
     width: float
     height: float
     font: Font
-    operators: list[str] = field(default_factory=list)
-    used: set[int] = field(default_factory=set)
+    drawn: list[Text | Stroke] = field(default_factory=list)
 
     def text(
         self, x: float, y: float, size: float, glyphs: Sequence[int], ink: Ink = PLAIN
     ) -> None:
-        """Glyphs from `x`, on the baseline `y`, each its font's advance after the
-        last."""
-        if not glyphs:
-            return
-        self.used.update(glyphs)
-        shown = "".join(f"{glyph:04X}" for glyph in glyphs)
-        slant = SLANT if ink.italic else 0
-        operators = [f"{_color(ink.color)} rg"]
-        if ink.bold:
-            weight = EMBOLDEN * size
-            operators += [f"{_color(ink.color)} RG", f"{_number(weight)} w", "2 Tr"]
-        operators += [
-            f"BT /F1 {_number(size)} Tf",
-            f"1 0 {_number(slant)} 1 {_number(x)} {_number(y)} Tm",
-            f"<{shown}> Tj ET",
-        ]
-        self.operators.append("q " + " ".join(operators) + " Q")
+        if glyphs:
+            self.drawn.append(Text(x, y, size, tuple(glyphs), ink))
 
     def stroke(
         self,
@@ -299,15 +308,38 @@ class Page:
         width: float,
         color: tuple[float, float, float] = (0.0, 0.0, 0.0),
     ) -> None:
-        """Stroke `path`, a list of moves, lines and curves: `M`, `L` or `C` with the
-        points they take."""
-        drawn = []
-        for command, points in path:
+        kept = tuple((command, tuple(points)) for command, points in path)
+        self.drawn.append(Stroke(kept, width, color))
+
+    @property
+    def used(self) -> set[int]:
+        """The glyphs drawn on the page."""
+        texts = (each for each in self.drawn if isinstance(each, Text))
+        return {glyph for text in texts for glyph in text.glyphs}
+
+
+def _operators(drawn: Text | Stroke) -> str:
+    """The PDF operators that draw `drawn`, in a graphics state of their own."""
+    if isinstance(drawn, Stroke):
+        path = []
+        for command, points in drawn.path:
             coordinates = " ".join(f"{_number(x)} {_number(y)}" for x, y in points)
-            drawn.append(f"{coordinates} {_PATH[command]}")
-        self.operators.append(
-            f"q {_color(color)} RG {_number(width)} w 0 J 1 j {' '.join(drawn)} S Q"
-        )
+            path.append(f"{coordinates} {_PATH[command]}")
+        width = _number(drawn.width)
+        return f"q {_color(drawn.color)} RG {width} w 0 J 1 j {' '.join(path)} S Q"
+    ink = drawn.ink
+    shown = "".join(f"{glyph:04X}" for glyph in drawn.glyphs)
+    slant = SLANT if ink.italic else 0
+    operators = [f"{_color(ink.color)} rg"]
+    if ink.bold:
+        weight = EMBOLDEN * drawn.size
+        operators += [f"{_color(ink.color)} RG", f"{_number(weight)} w", "2 Tr"]
+    operators += [
+        f"BT /F1 {_number(drawn.size)} Tf",
+        f"1 0 {_number(slant)} 1 {_number(drawn.x)} {_number(drawn.y)} Tm",
+        f"<{shown}> Tj ET",
+    ]
+    return "q " + " ".join(operators) + " Q"
 
 
 _PATH = {"M": "m", "L": "l", "C": "c"}
@@ -378,7 +410,7 @@ def document(pages: Sequence[Page], font: Font, title: str | None = None) -> byt
     tree = len(objects) + 2 * len(pages) + 1
     kids = []
     for page in pages:
-        content = add(stream("", "\n".join(page.operators).encode()))
+        content = add(stream("", "\n".join(map(_operators, page.drawn)).encode()))
         kids.append(
             add(
                 (

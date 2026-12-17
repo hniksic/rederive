@@ -1,4 +1,5 @@
-"""The desktop environment: system clipboard, `pathlib` files, psutil, and Qt.
+"""The desktop environment: system clipboard, `pathlib` files, psutil, and Qt, which
+draws the plot windows and the print dialog.
 
 Runtime failures, such as a missing clipboard tool or an unreadable resident set, are
 caught and yield an empty answer, since they are routine on a desktop and not worth an
@@ -14,6 +15,9 @@ from pathlib import Path
 
 import psutil
 import pyperclip
+
+from rederive.model import pdf
+from rederive.platform import printer
 
 __all__ = ["Desktop", "DesktopStorage"]
 
@@ -148,6 +152,17 @@ class Desktop:
             return None
 
     # -- what this is ------------------------------------------------------
+
+    def print_pages(
+        self,
+        pages: Sequence[pdf.Page],
+        title: str,
+        preview: bool,
+        done: Callable[[str], None],
+    ) -> None:
+        """Print through the system's print dialog, in a process of its own; see
+        `printer`."""
+        printer.start(pages, title, preview, done)
 
     def provenance(self) -> str:
         """Return the plotting toolkit and the machine.

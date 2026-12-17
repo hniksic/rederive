@@ -22,7 +22,7 @@ from screen import band, message, prompt
 from rederive import platform
 from rederive.model import worksheet
 from rederive.model.session import Session
-from rederive.platform.web import CLIPBOARD_REFUSED, KEPT, Web, WebStorage
+from rederive.platform.web import CLIPBOARD_REFUSED, KEPT, PRINTING, Web, WebStorage
 from rederive.ui.app import (
     CHOOSING_FILE,
     ENTER_OPTION,
@@ -171,6 +171,23 @@ def test_a_store_that_will_not_be_read_leaves_the_program_running(page):
     storage.write(SHEET, "x\n")
     assert page.downloads == [("work.mth", "x\n")]
     assert storage.read(SHEET) == b"x\n"
+
+
+# -- printing -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("where", ["dialog", "tab", "downloaded"])
+def test_a_printout_goes_to_the_browser_as_a_pdf_and_says_where(page, where):
+    """The browser's print dialog takes a PDF document, the one Print File writes."""
+    session = Session()
+    session.author("x^2")
+    page.printed_to = where
+    said = []
+    session.print_pages(said.append)
+    [(name, document)] = page.printouts
+    assert name == "Rederive.pdf"
+    assert document.startswith(b"%PDF")
+    assert said == [PRINTING[where]]
 
 
 # -- the clipboard ------------------------------------------------------------

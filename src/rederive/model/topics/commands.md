@@ -83,7 +83,7 @@ The same can be typed: `x :epsilon Real (0, inf)` declares x positive.
 | Transfer Save | write the worksheet to a file, in the format you choose |
 | Transfer Clear | start over, throwing away the expressions, the definitions, or both; or only the hidden definitions |
 | Transfer Demo | run one of Derive's demonstrations or its users', or one of your own |
-| Transfer Print | write the worksheet to a PDF document, to print or keep |
+| Transfer Print | print the worksheet through the print dialog, with a preview first if you like, or write it to a PDF document |
 | Quit | leave the program, after asking for confirmation |
 
 Load, Merge and Load Utility read files written for Derive (.mth), and Derive for Windows

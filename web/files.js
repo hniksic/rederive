@@ -1,8 +1,8 @@
 // What a tab has instead of a filesystem: a download, a picker, an address.
 //
-// A page cannot open a file and cannot write one. What it has is three
-// gestures, and this file is the three of them and the page's menu they are
-// on, and nothing else - the store that gives them names, and every decision
+// A page cannot open a file and cannot write one. What it has is a few
+// gestures, and this file is those and the page's menu they are on, and
+// nothing else - the store that gives them names, and every decision
 // about what goes where, is Python's in `rederive.platform.web` and
 // `rederive.web.files`.
 //
@@ -18,6 +18,8 @@
 // * **A link is the address.** The worksheet goes in the fragment, which is
 //   the half of a URL no server is ever sent, so a shared link carries the
 //   mathematics and tells nobody about it.
+// * **A printout goes to the browser's print dialog.** A page can't reach a
+//   printer either, but it can show the browser's dialog, which can.
 //
 // The controls are on one menu in a corner rather than in a bar, because the
 // terminal is the page and a bar would take a row of it away from the program.
@@ -143,6 +145,45 @@ export function download(
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), REVOKE_MS);
+}
+
+// A printout, a PDF document in base64, for the browser's print dialog, and
+// where it went. Chromium prints a PDF from a frame on the page, so there the
+// dialog opens over the worksheet. Other browsers show a PDF in a frame
+// without printing it, so there it opens in a tab of its own, whose viewer
+// prints it. That tab is a pop-up, which a browser allows only soon after a
+// key and may refuse, and then the printout is downloaded instead, to print
+// from wherever it lands. `userAgentData` tells Chromium from the others: no
+// other engine has it.
+let printing = null;
+
+export function print(name, contents) {
+  const data = Uint8Array.from(atob(contents), (byte) => byte.charCodeAt(0));
+  const type = 'application/pdf';
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  if (!navigator.userAgentData) {
+    // The tab reads the document for as long as it is open, so the URL stays.
+    if (window.open(url, '_blank')) return 'tab';
+    URL.revokeObjectURL(url);
+    download(name, contents, type, true);
+    return 'downloaded';
+  }
+  // The last printout's frame stays until the next, since nothing says when
+  // its dialog has closed.
+  if (printing) {
+    URL.revokeObjectURL(printing.src);
+    printing.remove();
+  }
+  // Out of sight, but not `display: none`, which would keep the PDF viewer
+  // from loading and leave nothing to print.
+  const frame = document.createElement('iframe');
+  frame.style.cssText =
+    'position: fixed; right: 0; bottom: 0; width: 0; height: 0; border: 0';
+  frame.onload = () => frame.contentWindow.print();
+  frame.src = url;
+  document.body.appendChild(frame);
+  printing = frame;
+  return 'dialog';
 }
 
 // The worksheet, in the one part of a URL that is never sent anywhere.

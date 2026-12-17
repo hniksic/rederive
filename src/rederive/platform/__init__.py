@@ -1,9 +1,9 @@
 """Services that depend on the environment, behind one protocol.
 
-The program needs a clipboard, file storage, memory readings, and version information,
-and each works differently on a desktop than in a browser (which has no resident set
-and no Qt). Gathering them here lets each environment supply its own implementation
-instead of every caller checking where it runs.
+The program needs a clipboard, file storage, a printer, memory readings, and version
+information, and each works differently on a desktop than in a browser (which has no
+resident set and no Qt). Gathering them here lets each environment supply its own
+implementation instead of every caller checking where it runs.
 
 The desktop implementation is the default. Nothing checks `sys.platform`; another
 environment (the browser) calls `use` before anything else asks.
@@ -20,7 +20,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from rederive.model import pdf
 
 __all__ = ["Platform", "Storage", "current", "use"]
 
@@ -98,6 +101,20 @@ class Platform(Protocol):
 
     def total_bytes(self) -> int | None:
         """Return the machine's physical memory, or None if unknown."""
+
+    def print_pages(
+        self,
+        pages: Sequence[pdf.Page],
+        title: str,
+        preview: bool,
+        done: Callable[[str], None],
+    ) -> None:
+        """Print `pages` through the environment's print dialog, as a job named `title`,
+        with a preview first if `preview` and the dialog has none of its own.
+
+        It returns at once, and calls `done` with a message for the message line once
+        the dialog is closed, from whatever thread learns that.
+        """
 
     def provenance(self) -> str:
         """Return environment-specific `--version` lines, one `name version` per line.

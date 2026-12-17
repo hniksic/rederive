@@ -75,6 +75,7 @@ from rederive.model import (
     demonstration,
     dfw,
     markdown,
+    pdf,
     printout,
     state,
     worksheet,
@@ -3115,17 +3116,37 @@ class Session:
         """Write the history to `path` as a PDF document to print, and say how many
         entries went.
 
-        Every entry, or those at the indices `chosen`, drawn as the screen draws them on
-        pages as the print options lay them out, with expressions too wide for a page
-        broken into lines; see `printout`. `file` is not updated, since a printout is
-        not the worksheet and can't be read back.
+        Every entry, or those at the indices `chosen`, as `printout_pages` lays them
+        out. `file` is not updated, since a printout is not the worksheet and can't be
+        read back.
         """
+        document = printout.document(self.printout_pages(chosen), path.stem)
+        platform.current().storage().export(path, document, printout.MEDIA_TYPE)
+        return len(self.entries) if chosen is None else len(chosen)
+
+    def print_pages(
+        self,
+        done: Callable[[str], None],
+        chosen: Sequence[int] | None = None,
+        preview: bool = False,
+    ) -> None:
+        """Print the history, or the entries at the indices `chosen`, through the
+        environment's print dialog, with a preview first if `preview`. How it went is
+        reported to `done`."""
+        title = self.file.stem if self.file is not None else "Rederive"
+        pages = self.printout_pages(chosen)
+        platform.current().print_pages(pages, title, preview, done)
+
+    def printout_pages(self, chosen: Sequence[int] | None = None) -> list[pdf.Page]:
+        """The pages of every entry, or those at the indices `chosen`, drawn as the
+        screen draws them on pages as the print options lay them out, with expressions
+        too wide for a page broken into lines; see `printout`."""
         if chosen is None:
             entries = list(self.entries)
         else:
             entries = [self.entries[index] for index in sorted(chosen)]
         annotations = self.settings["PrintAnnotation"] == "Print"
-        document = printout.write(
+        return printout.pages(
             (
                 entry.prose
                 if isinstance(entry, Note)
@@ -3142,10 +3163,7 @@ class Session:
                 self.settings["PrintOrientation"] == "Landscape",
                 int(self.settings["PrintSize"]),
             ),
-            path.stem,
         )
-        platform.current().storage().export(path, document, printout.MEDIA_TYPE)
-        return len(entries)
 
     def save_state(self, path: Path) -> None:
         """Write every system control setting to `path`, and the order list.

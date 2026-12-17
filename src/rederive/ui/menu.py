@@ -473,9 +473,11 @@ TRANSFER_SAVE = Menu(
 )
 
 # Derive printed to a printer or to a text file, and configured the printer driver
-# (printer type, character set, PCL strings) besides. Here printing writes a PDF
-# document, which any printer takes, so the menu is the file and the options of the page.
-TRANSFER_PRINT = Menu("TRANSFER PRINT:", ("File", "Options"))
+# (printer type, character set, PCL strings) besides. Here Printer prints through the
+# system's print dialog, where the printer and its settings are chosen, preView shows
+# the pages before that dialog, and File writes a PDF document; the options are those
+# of the page.
+TRANSFER_PRINT = Menu("TRANSFER PRINT:", ("preView", "Printer", "File", "Options"))
 
 # Alphabetical, so the broadest command comes first, as in Derive. Hidden, which forgets
 # the definitions no expression makes, is Rederive's own.

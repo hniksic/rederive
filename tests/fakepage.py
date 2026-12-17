@@ -474,6 +474,10 @@ class FakeTab:
         self.opens = True
         #: What each file dialog opened accepts, in order.
         self.dialogs = []
+        #: Every printout handed to the print dialog, as a name and the document.
+        self.printouts = []
+        #: Where the page says a printout went: the dialog, a tab, or a download.
+        self.printed_to = "dialog"
 
     async def brought(self, file):
         """The download `demos.js` performs, as awaited from Python."""
@@ -488,6 +492,11 @@ class FakeTab:
     def download(self, name, contents, kind=None, encoded=False):
         """A download, of bytes where they came `encoded` in base64."""
         self.downloads.append((name, base64.b64decode(contents) if encoded else contents))
+
+    def print(self, name, contents):
+        """A printout for the browser's print dialog, in base64."""
+        self.printouts.append((name, base64.b64decode(contents)))
+        return self.printed_to
 
     def said(self, text, kept=False, action=None):
         self.notices.append(text)

@@ -526,11 +526,12 @@ SAVE = Dialog(
 )
 
 
-# Options for the next `Transfer Print File`: which expressions, and the page they go
-# on. Derive's printer settings (printer type, character set, page length in lines)
-# have no counterpart, since the document is a PDF. Derive's range is All or Some, Some
-# asking for the first and last label; here it is the entries highlighted, which can be
-# any of them. Nothing is recorded, and committing leaves the Transfer Print menu up.
+# Options for the next `Transfer Print`: which expressions, and the page they go on.
+# Derive's printer settings (printer type, character set, page length in lines) have no
+# counterpart, since the printer and its settings are chosen in the print dialog.
+# Derive's range is All or Some, Some asking for the first and last label; here it is
+# the entries highlighted, which can be any of them. Nothing is recorded, and
+# committing leaves the Transfer Print menu up.
 PRINT = Dialog(
     "TRANSFER PRINT OPTIONS:",
     (

@@ -31,6 +31,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from rederive.model import pdf
+
 __all__ = ["Web", "WebStorage", "heap", "received"]
 
 #: localStorage key holding the whole store as JSON. Worksheets are small, and writing
@@ -43,6 +45,15 @@ BINARY = "base64"
 
 #: Message shown when the clipboard refuses the text, suggesting the browser's own copy.
 CLIPBOARD_REFUSED = "The browser did not allow the clipboard; select and copy instead"
+
+#: Messages for where a printout went: the browser's print dialog, which Chromium opens
+#: in the page, or a tab of its own, from which other browsers print. A tab the browser
+#: blocks as a pop-up becomes a download.
+PRINTING = {
+    "dialog": "The printout is in the browser's print dialog",
+    "tab": "The printout opened in a tab of its own, to print from there",
+    "downloaded": "The browser refused a tab for the printout, so it was downloaded",
+}
 
 #: Message shown when the store is full. The save already went out as a download, so
 #: only the stored copy under that name is lost.
@@ -276,6 +287,7 @@ class Web:
     """The `Platform` implementation for a browser tab."""
 
     def __init__(self, page: Any = None) -> None:
+        self._page = page
         self._storage = WebStorage(page)
 
     # -- the clipboard -----------------------------------------------------
@@ -318,6 +330,35 @@ class Web:
 
     def storage(self) -> WebStorage:
         return self._storage
+
+    # -- printing ----------------------------------------------------------
+
+    def print_pages(
+        self,
+        pages: Sequence[pdf.Page],
+        title: str,
+        preview: bool,
+        done: Callable[[str], None],
+    ) -> None:
+        """Hand the PDF document of `pages` to the page, which prints it through the
+        browser's own dialog, and say where it went.
+
+        `preview` changes nothing: Chromium's print dialog has a preview, and the
+        others show the document in a tab before it is printed.
+
+        The browser doesn't tell the page whether the dialog printed, so that is all
+        that can be said. The bytes go to the page in base64, as an export's do.
+        """
+        if self._page is None:
+            return
+        document = pdf.document(pages, pages[0].font, title)
+        encoded = base64.b64encode(document).decode("ascii")
+        try:
+            where = self._page.print(f"{title}.pdf", encoded)
+        except Exception as refused:
+            done(f"The browser refused to print: {refused}")
+            return
+        done(PRINTING[where])
 
     # -- memory ------------------------------------------------------------
 

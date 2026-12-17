@@ -8,8 +8,9 @@ Sympy belongs to the worker. Importing it in the app process breaks nothing visi
 costs a third of a second and some thirty megabytes, so this is checked in a fresh
 interpreter by inspecting `sys.modules`.
 
-The plot toolkit is confined to `rederive.plot.qt`. The rest of `plot/` is shared with
-the browser backend, where Qt doesn't exist, so this is checked by reading the source.
+The toolkit is confined to `rederive.plot.qt` and the print process. The rest of
+`plot/` is shared with the browser backend, where Qt doesn't exist, so this is checked
+by reading the source.
 """
 
 from __future__ import annotations
@@ -104,27 +105,27 @@ def test_the_app_side_imports_no_sympy_and_no_toolkit(module: str) -> None:
     assert imported.stdout.strip() == "[]", f"{module} imports {imported.stdout}"
 
 
-#: Top-level module names of the plot window toolkit. `OpenGL` is PyOpenGL, used by
+#: Top-level module names of the toolkit. `OpenGL` is PyOpenGL, used by
 #: `pyqtgraph.opengl`.
 TOOLKIT = ("PySide6", "pyqtgraph", "OpenGL")
 
-#: The only package allowed to import the toolkit. The rest of `plot/` (session, model,
-#: sampling, surface geometry, view arithmetic) is shared with the browser backend,
-#: which can't use the toolkit.
-TOOLKIT_PACKAGE = "rederive/plot/qt"
+#: The only places allowed to import the toolkit: the plot windows and the print
+#: process. The rest of `plot/` (session, model, sampling, surface geometry, view
+#: arithmetic) is shared with the browser backend, which can't use the toolkit.
+TOOLKIT_PLACES = ("rederive/plot/qt/", "rederive/platform/printer.py")
 
 
 def test_only_the_qt_backend_names_a_toolkit() -> None:
     """The plot layer's central rule, checked by reading the source.
 
     Importing wouldn't catch imports inside functions: the window classes are
-    deliberately imported where a window is made, and a module outside `plot/qt` doing
-    the same would pass an import test yet still need the toolkit in the browser.
+    deliberately imported where a window is made, and another module doing the same
+    would pass an import test yet still need the toolkit in the browser.
     """
     root = Path(__file__).resolve().parent.parent / "src"
     offenders = []
     for path in sorted(root.rglob("*.py")):
-        if TOOLKIT_PACKAGE in path.as_posix():
+        if any(place in path.as_posix() for place in TOOLKIT_PLACES):
             continue
         # The sources contain display glyphs, which Windows would otherwise decode
         # with its current code page.

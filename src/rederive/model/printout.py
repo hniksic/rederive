@@ -1,4 +1,5 @@
-"""Printing the worksheet: the PDF document Transfer Print writes.
+"""Printing the worksheet: the pages Transfer Print prints, and the PDF document of
+them it writes.
 
 The page shows the worksheet as the screen does, in the screen's own font: each entry
 with its label left of it, on the row the screen puts it on, and the expression drawn
@@ -91,21 +92,33 @@ class Page:
         return (height, width) if self.landscape else (width, height)
 
 
-def write(
+def pages(
     entries: Iterable[tuple[int, str | None, Node, DisplayOptions] | Prose],
     page: Page = Page(),
-    title: str | None = None,
-) -> bytes:
-    """The document for `entries`, each a number, an annotation or None, a tree and the
-    options it is drawn with, or prose, on pages like `page`."""
-    font = _font()
-    sheet = _Sheet(font, page)
+) -> list[pdf.Page]:
+    """The pages that show `entries`, each a number, an annotation or None, a tree and
+    the options it is drawn with, or prose, on pages like `page`."""
+    sheet = _Sheet(_font(), page)
     for entry in entries:
         if isinstance(entry, Prose):
             sheet.prose(entry)
         else:
             sheet.entry(*entry)
-    return pdf.document(sheet.finish(), font, title)
+    return sheet.finish()
+
+
+def document(drawn: list[pdf.Page], title: str | None = None) -> bytes:
+    """The PDF document of `drawn`, pages that `pages` made."""
+    return pdf.document(drawn, _font(), title)
+
+
+def write(
+    entries: Iterable[tuple[int, str | None, Node, DisplayOptions] | Prose],
+    page: Page = Page(),
+    title: str | None = None,
+) -> bytes:
+    """The PDF document of `entries`, as `pages` lays them out."""
+    return document(pages(entries, page), title)
 
 
 class _Sheet:
