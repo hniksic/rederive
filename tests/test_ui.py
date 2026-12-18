@@ -76,9 +76,9 @@ async def test_the_opening_notice_stands_across_the_empty_pane(app):
             "R E D E R I V E",
             "A Mathematical Assistant",
             f"Version {__version__}",
-            "Press Enter to Author an expression, then try",
-            "S to Simplify (evaluate), X to approXimate, L to soLve or P to Plot it",
-            "Press H for help  \N{MIDDLE DOT}  T D for demos",
+            "Press Enter to type an expression, S to Simplify (evaluate) it",
+            "Also try approX, soLve and Plot",
+            "H for help  \N{MIDDLE DOT}  T D for demos",
         ]
         # Centered, with blank rows at the top and bottom.
         width = app.query_one("#panes").size.width

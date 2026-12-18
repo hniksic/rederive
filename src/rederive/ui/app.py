@@ -653,13 +653,15 @@ GREETING = (
 #: The notice's footer lines. They give the basics, for users who don't know Derive:
 #: its menu doesn't say that Enter starts a line (it invokes Author, the highlighted
 #: word), or that an entered expression stays as typed until Simplify is asked for,
-#: which is one word among twenty. They also mention the demos, which nothing else on
+#: which is one word among twenty. Simplify shows how a command is given, by its letter;
+#: the other commands worth trying first are spelled as the menu spells them, so their
+#: capitals give the keys. The last line mentions the demos, which nothing else on
 #: screen would.
 GREETING_FOOTER = (
-    "Press Enter to Author an expression, then try",
-    "S to Simplify (evaluate), X to approXimate, L to soLve or P to Plot it",
+    "Press Enter to type an expression, S to Simplify (evaluate) it",
+    "Also try approX, soLve and Plot",
     "",
-    "Press H for help  \N{MIDDLE DOT}  T D for demos",
+    "H for help  \N{MIDDLE DOT}  T D for demos",
 )
 
 
