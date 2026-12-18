@@ -29,7 +29,7 @@ This module offers:
 
 from __future__ import annotations
 
-from rederive.engine.boundary import SETTLING, Amount, PlotForm, Result
+from rederive.engine.boundary import Amount, PlotForm, Result
 from rederive.engine.context import (
     Angle,
     Branch,
@@ -52,7 +52,6 @@ from rederive.model.expr import Kind, Node
 
 __all__ = [
     "ORDER_LIST",
-    "PATIENCE",
     "RANDOM_START",
     "Amount",
     "Angle",
@@ -69,7 +68,6 @@ __all__ = [
     "EngineError",
     "EngineMemoryExceeded",
     "EngineStepLimit",
-    "EngineTimedOut",
     "PlotForm",
     "Precision",
     "Replacement",
@@ -106,18 +104,6 @@ class EngineStepLimit(EngineError):
     """The command took more program steps than the session allows (see
     `Context.step_limit`), or nested calls of defined functions deeper than the engine
     allows, and was abandoned like an aborted one. The message says which."""
-
-
-class EngineTimedOut(EngineError):
-    """A request that must answer promptly took too long, and the worker computing it
-    was stopped as for an abort (see `PATIENCE`)."""
-
-
-#: Seconds a client that can stop its worker waits for the simplification a plot
-#: starts from (see `PlotForm`) before stopping it. The engine ends the simplification
-#: itself after `SETTLING` seconds at a program step; this is for one that takes no
-#: steps.
-PATIENCE = 2 * SETTLING
 
 
 class EngineDied(EngineError):

@@ -243,7 +243,6 @@ class Runner(Protocol):
         node: Node,
         context: engine.Context,
         state: ParseState | None = ...,
-        running: bool = ...,
     ) -> engine.PlotForm: ...
 
 
@@ -309,11 +308,10 @@ class _Here:
         node: Node,
         context: engine.Context,
         state: ParseState | None = None,
-        running: bool = True,
     ) -> engine.PlotForm:
-        # The engine ends the simplification itself at a program step past its time;
-        # one that takes no steps can't be stopped here.
-        return self._engine.plot_form(node, context, state, running)
+        # The step limit needs no report: a simplification past it is given up for the
+        # points.
+        return self._engine.plot_form(node, context, state)
 
 
 def _is_setting(node: Node) -> bool:
@@ -1582,29 +1580,12 @@ class Session:
 
         The expression is simplified first, as Derive plots it, and what its programs
         assign or define is done for the session, as by Simplify; nothing is appended.
-        A simplification that takes too long (see `PATIENCE`) is given up, and the
-        expression is plotted as evaluated where nothing runs, if that is a closed
-        form, or else point by point.
 
         Raises `DeriveSyntaxError` when `request` does not parse.
         """
         target = self.target(request)
-        try:
-            return await self._ran(
-                lambda context: self.runner.plot_form(target, context, self.state)
-            )
-        except engine.EngineTimedOut:
-            pass
-        try:
-            return await self.runner.plot_form(target, self.context, self.state, False)
-        except engine.EngineTimedOut:
-            pass
-        return engine.PlotForm(
-            target,
-            write_expression(target),
-            variables=await self.runner.expression_variables(target, self.context),
-            relation=await self.runner.relation_of(target, self.context),
-            pointwise=True,
+        return await self._ran(
+            lambda context: self.runner.plot_form(target, context, self.state)
         )
 
     def decomposes(self, request: str) -> bool:

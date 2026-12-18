@@ -50,7 +50,6 @@ from rederive import memory
 from rederive.engine import worker
 from rederive.engine.boundary import Amount, PlotForm, Result
 from rederive.engine.client import (
-    PATIENCE,
     EngineAborted,
     EngineBug,
     EngineDied,
@@ -58,7 +57,6 @@ from rederive.engine.client import (
     EngineError,
     EngineMemoryExceeded,
     EngineStepLimit,
-    EngineTimedOut,
 )
 from rederive.engine.context import Context
 from rederive.engine.policy import Deaths
@@ -169,12 +167,8 @@ class WebEngine:
         node: Node,
         context: Context,
         state: ParseState | None = None,
-        running: bool = True,
     ) -> PlotForm:
-        """The form a plot draws, given `PATIENCE` seconds, after which the worker is
-        terminated and `EngineTimedOut` raised."""
-        arguments = (node, context, state, running)
-        return await self._await("plot_form", arguments, PATIENCE)
+        return await self._await("plot_form", (node, context, state))
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -213,15 +207,11 @@ class WebEngine:
 
     # -- one request -------------------------------------------------------
 
-    async def _await(
-        self, method: str, args: tuple[Any, ...], patience: float | None = None
-    ) -> Any:
+    async def _await(self, method: str, args: tuple[Any, ...]) -> Any:
         """Send one request and await its answer.
 
         The abort count is read before waiting for the lock, so Esc pressed while this
-        call waits for the lock or for the worker to boot also aborts it. A request
-        given `patience` that has no answer that many seconds after it was sent is
-        ended like an abort, with `EngineTimedOut`.
+        call waits for the lock or for the worker to boot also aborts it.
         """
         aborts = self._aborts
         async with self._call:
@@ -236,17 +226,7 @@ class WebEngine:
                 _post(self._worker, pickle.dumps((number, method, args)))
             except Exception as error:
                 raise self._collapse(EngineDied(f"The engine stopped: {error}")) from None
-            if patience is None:
-                return await answer
-            try:
-                return await asyncio.wait_for(asyncio.shield(answer), patience)
-            except asyncio.TimeoutError:
-                overdue = EngineTimedOut(f"The engine took over {patience:g} s")
-                error = self._collapse(overdue)
-                if answer.done() and not answer.cancelled():
-                    # Failed with the same error by the collapse; nothing else awaits.
-                    answer.exception()
-                raise error from None
+            return await answer
 
     # -- plot requests -----------------------------------------------------
 

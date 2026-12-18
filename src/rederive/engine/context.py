@@ -15,7 +15,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import cache
-from time import monotonic
 from typing import Any, TypeVar
 
 from rederive import library
@@ -526,7 +525,7 @@ class PassedOverTooFar(BaseException):
 
 class Unsettled(BaseException):
     """A strict command (see `Context.strict`) met a program it can't settle over
-    symbolic values, or ran out of its time.
+    symbolic values.
 
     The simplification a plot starts from is strict: a program whose flow depends on
     the plot's variable has no single symbolic value, and is run at each point instead.
@@ -636,23 +635,16 @@ class Context:
     strict: bool = field(default=False, compare=False)
     """Whether the command must settle every program it runs, as the simplification a
     plot starts from must (see `Unsettled`): a test of a program's flow that stays
-    undecided, or an iteration carrying an undecided conditional, ends it at once, and
-    so does a step taken past `deadline`."""
-
-    deadline: float | None = field(default=None, compare=False)
-    """The `time.monotonic` time past which a strict command ends at its next program
-    step, or None for none."""
+    undecided, or an iteration carrying an undecided conditional, ends it at once."""
 
     def step(self) -> None:
         """Count one step of a program (a statement, a pass of an iteration, or a call
-        of a user function) in `Store.steps`, raise `StepLimitExceeded` once there are
-        more than `step_limit`, and end a strict command that is out of time."""
+        of a user function) in `Store.steps`, and raise `StepLimitExceeded` once there
+        are more than `step_limit`."""
         store = self.store
         store.steps += 1
         if self.step_limit is not None and store.steps > self.step_limit:
             raise StepLimitExceeded("Step limit exceeded")
-        if self.deadline is not None and monotonic() > self.deadline:
-            raise Unsettled("out of time")
 
     def unsettled(self, why: str) -> None:
         """End a strict command because a program met something it can't settle,

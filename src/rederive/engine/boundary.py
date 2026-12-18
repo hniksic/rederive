@@ -13,7 +13,7 @@ from enum import StrEnum
 
 from rederive.model.expr import Node
 
-__all__ = ["DEFAULT_AMOUNT", "SETTLING", "Amount", "PlotForm", "Result"]
+__all__ = ["DEFAULT_AMOUNT", "Amount", "PlotForm", "Result"]
 
 
 class Amount(StrEnum):
@@ -86,13 +86,6 @@ class Result:
     def exact(self) -> Node:
         """The tree to compute with: `value` if set, else `node`."""
         return self.node if self.value is None else self.value
-
-
-#: Seconds the simplification a plot starts from may take before its programs are
-#: given up and run at each point instead (see `Context.deadline`). A client that can
-#: stop its engine gives the whole request half again as long and then stops it (see
-#: `PlotForm`).
-SETTLING = 1.5
 
 
 @dataclass(frozen=True)

@@ -1214,21 +1214,19 @@ def test_a_point_past_its_step_limit_is_left_out_rather_than_waited_for(monkeypa
     assert time.monotonic() - started < 5.0
 
 
-async def test_a_simplification_that_runs_on_is_given_up_for_the_points(monkeypatch):
-    # A program whose loop ends on numbers but takes long over symbols is given up
-    # at its next step once the plot's simplification is out of time.
-    from rederive.engine import plot_form
-
-    monkeypatch.setattr(plot_form, "SETTLING", 0.05)
+async def test_a_simplification_past_the_step_limit_is_given_up_for_the_points():
+    # A loop that ends, but after more steps than the session allows a command. With no
+    # limit, as where the user can abort, it runs to its end and the answer is drawn.
     session = programmed_session(
-        "slow(x, k_) := PROG(k_ := 0, LOOP(IF(k_ > 10^6, RETURN x), k_ :+ 1))"
+        "slow(x, k_) := PROG(k_ := 0, LOOP(IF(k_ > 5000, RETURN x^2), k_ :+ 1))"
     )
     entry = session.author("slow(x)")
-    started = time.monotonic()
+    session.step_limit = 1000
     form = await session.plot_form(f"#{entry.number}")
-    assert form.pointwise
-    assert form.variables == ("x",)
-    assert time.monotonic() - started < 5.0
+    assert (form.text, form.variables, form.pointwise) == ("slow(x)", ("x",), True)
+    session.step_limit = None
+    form = await session.plot_form(f"#{entry.number}")
+    assert (form.text, form.variables, form.pointwise) == ("x^2", ("x",), False)
 
 
 def test_a_sampling_that_takes_too_long_says_so(monkeypatch):
@@ -5620,6 +5618,73 @@ async def test_a_gallery_left_for_another_demonstration_lets_its_window_go(
         await pilot.pause()
         assert (app.plots.released, app.plots.finished) == (1, False)
         assert band(app) == [" adds two numbers"]
+
+
+@pytest.fixture
+def abortable(app):
+    """The app with the engine in a worker process, as shipped, where Esc stops it."""
+    from rederive.engine.remote import RemoteEngine
+    from rederive.ui.app import RederiveApp
+
+    engine = RemoteEngine()
+    # Before the app runs, as the program starts it: the first worker can't be spawned
+    # once Textual has replaced the standard streams.
+    engine.start()
+    made = RederiveApp(Session(runner=engine))
+    made.plots = app.plots
+    made.session.author("spin(x, k_) := PROG(k_ := 0, LOOP(k_ :+ 1))")
+    yield made
+    engine.shutdown()
+
+
+async def until(pilot, condition, patience=60.0):
+    """Wait for the worker process's part in `condition`."""
+    for _ in range(int(patience / 0.05)):
+        if condition():
+            return
+        await pilot.pause(0.05)
+    raise AssertionError(f"still saying {message(pilot.app)!r}")
+
+
+async def test_esc_stops_a_plot_that_never_gets_past_simplifying(abortable):
+    app = abortable
+    async with app.run_test() as pilot:
+        # The same entry is plotted, then plotted again once its function never ends.
+        app.session.author("f(x) := x^2")
+        await authored(pilot, app, "f(x)")
+        await pilot.press("p", "p")
+        await until(pilot, lambda: message(app) == "Plotting #3")
+        app.session.author("f(x) := spin(x)")
+        app.session.selected = 2
+        await pilot.press("p", "p")
+        # The clock says that the app is computing.
+        await until(pilot, lambda: message(app).startswith("Plotting: 1s"))
+        await pilot.press("escape")
+        await until(pilot, lambda: message(app) == "Plot: Aborted")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert len(app.plots.sent) == 1
+        await authored(pilot, app, "x^3")
+        await pilot.press("p", "p")
+        await until(pilot, lambda: len(app.plots.sent) == 2)
+
+
+async def test_esc_stops_a_gallery_at_a_step_that_never_gets_past_simplifying(
+    abortable, tmp_path
+):
+    app = abortable
+    path = tmp_path / "plot2d.mth"
+    path.write_text('"Endless:"\n\nspin(x)\n\n"A parabola:"\n\nx^2\n')
+    async with app.run_test() as pilot:
+        app.demonstrate(str(path), plotting=True)
+        await until(pilot, lambda: message(app).startswith("Plotting: 1s"))
+        await pilot.press("escape")
+        await until(pilot, lambda: message(app).startswith("Aborted after"))
+        assert band(app)[0].startswith(" COMMAND:")
+        assert app.plots.sent == []
+        # Named again, the gallery goes on from the next step.
+        app.demonstrate(str(path), plotting=True)
+        await until(pilot, lambda: len(app.plots.sent) == 1)
+        assert band(app) == [" A parabola:"]
 
 
 async def test_a_script_has_no_window_to_let_go_of(app, tmp_path):

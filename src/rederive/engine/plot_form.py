@@ -14,10 +14,11 @@ anew at each point, programs running, by `Pointwise`.
 
 `plot_form` makes the choice. Its simplification is strict (see `Context.strict`): a
 program test that stays undecided, or an iteration that carries an undecided
-conditional from pass to pass, ends it at once, as does running past `SETTLING`
-seconds. What ends that way is drawn point by point, and so is an answer that is no
-closed form: one that still calls a function or program, holds a call that stands,
-decides on integers (`numeric_form`), or drew a random number.
+conditional from pass to pass, ends it at once. What ends that way, or at the session's
+step limit if it has one, is drawn point by point, and so is an answer that is no closed
+form: one that still calls a function or program, holds a call that stands, decides on
+integers (`numeric_form`), or drew a random number. Otherwise the simplification runs
+until it ends or the user aborts it, like any other command.
 
 Point evaluations are for the picture only: each starts from the session's state, and
 whatever its programs assign, define or show is dropped with it.
@@ -27,7 +28,6 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Sequence
-from time import monotonic
 from typing import Any
 
 import sympy as sp
@@ -35,7 +35,7 @@ from sympy.core.function import AppliedUndef
 from sympy.core.relational import Relational
 
 from rederive.engine import pipeline
-from rederive.engine.boundary import SETTLING, PlotForm
+from rederive.engine.boundary import PlotForm
 from rederive.engine.context import (
     Context,
     FileNeeded,
@@ -47,7 +47,6 @@ from rederive.engine.context import (
 )
 from rederive.engine.evaluate import (
     Environment,
-    Suspended,
     assigned_names,
     evaluate,
     evaluated,
@@ -88,21 +87,10 @@ def plot_form(
     node: Node,
     context: Context | None = None,
     state: ParseState | None = None,
-    running: bool = True,
 ) -> PlotForm:
-    """What the plot of `node` draws, and how (see `PlotForm`).
-
-    `running` simplifies first, as the Plot command does. Without it, the expression is
-    taken as evaluated where nothing runs, as a plot was before it simplified, which
-    the command falls back to when the simplification took too long (see `SETTLING`):
-    such an expression is drawn as it stands if that is a closed form.
-    """
+    """What the plot of `node` draws, and how (see `PlotForm`)."""
     context = context or Context()
-    if not running:
-        return _as_evaluated(node, context)
-    strict = dataclasses.replace(
-        context, strict=True, deadline=monotonic() + SETTLING
-    )
+    strict = dataclasses.replace(context, strict=True)
     try:
         result = pipeline.simplify(node, strict, state)
     except (Unsettled, StepLimitExceeded):
@@ -119,34 +107,6 @@ def plot_form(
         **taken,
         variables=main_order(variables_in(value), context.order),
         relation=relation_in(value),
-    )
-
-
-def _as_evaluated(node: Node, context: Context) -> PlotForm:
-    """The form of `node` as evaluated where nothing runs: itself, if that is a
-    closed form, or else to be evaluated at each point."""
-    if _calls_programs(node, context):
-        return _pointwise(node, context)
-    value, inert = evaluated_names(node, context)
-    try:
-        closed = not _nested_conditionals(value) and numeric_form(released(value))
-    except Exception:
-        closed = False
-    if not closed:
-        return _pointwise(node, context)
-    return PlotForm(
-        node,
-        write_expression(node),
-        variables=main_order(variables_in(value, inert), context.order),
-        relation=relation_in(value),
-    )
-
-
-def _nested_conditionals(value: sp.Basic) -> bool:
-    """Whether `value` holds an undecided conditional that holds another, as an
-    iteration over one builds: written out, their cases multiply."""
-    return any(
-        type(found).display.atoms(Suspended) for found in value.atoms(Suspended)
     )
 
 
@@ -283,9 +243,7 @@ class Pointwise:
         self.parts = tuple(parts)
         self.variables = tuple(variables)
         approximate = context.with_precision(Precision.APPROXIMATE)
-        self._context = dataclasses.replace(
-            approximate, step_limit=steps, strict=False, deadline=None
-        )
+        self._context = dataclasses.replace(approximate, step_limit=steps, strict=False)
         #: The state of `RANDOM`'s generator for the next point.
         self.random_state = context.random_state
         #: How many points were evaluated, and how many of them ran past the step

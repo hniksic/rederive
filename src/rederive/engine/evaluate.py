@@ -4133,7 +4133,7 @@ def _statement(node: Node) -> Native:
             # A statement before this one assigned a setting.
             return evaluator.statement(node)
         limit = context.step_limit
-        if context.deadline is None and (limit is None or store.steps < limit):
+        if limit is None or store.steps < limit:
             # A step `Context.step` counts, and that doesn't end the command.
             store.steps += 1
         else:

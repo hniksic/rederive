@@ -82,9 +82,9 @@ def after_the_request(engine):
     sent = threading.Event()
     reading = engine._receive
 
-    def watched(deadline=None, overdue=None):
+    def watched(deadline=None):
         sent.set()
-        return reading(deadline, overdue)
+        return reading(deadline)
 
     engine._receive = watched
     return sent
@@ -126,12 +126,12 @@ def a_worker_that_is_still_starting(engine):
     waiting = threading.Event()
     reading = engine._receive
 
-    def watched(deadline=None, overdue=None):
+    def watched(deadline=None):
         if not waiting.is_set():
             arrived.set()
             queueing.wait(PATIENCE)
             waiting.set()
-        return reading(deadline, overdue)
+        return reading(deadline)
 
     engine._receive = watched
     engine.start()
@@ -210,33 +210,6 @@ async def test_the_form_of_a_plot_comes_back_from_the_child(mortal):
     assert (form.text, form.variables, form.pointwise) == ("x^2 + x", ("x",), False)
 
 
-async def test_a_plot_whose_simplification_takes_too_long_is_drawn_regardless(
-    mortal, monkeypatch
-):
-    """The Plot command gives the simplification a plot starts from a few seconds and
-    stops the worker past them; the expression is then plotted as it stands, which for
-    a program is point by point. Newton's method over a symbolic `x` builds a rational
-    function whose degree triples at every step."""
-    from rederive.engine import remote as remote_module
-
-    engine = mortal()
-    engine.start()
-    session = Session(runner=engine)
-    session.author(
-        "nwt(x, t_, k_) := PROG(t_ := 1, k_ := 0, LOOP(IF(k_ = 8, RETURN t_), "
-        "t_ := t_ - (t_^3 - x)/(3*t_^2), k_ :+ 1))"
-    )
-    session.author("nwt(x)")
-    monkeypatch.setattr(remote_module, "PATIENCE", 0.0)
-    started = time.monotonic()
-    form = await session.plot_form("#2")
-    assert form.pointwise
-    assert form.variables == ("x",)
-    assert engine.starts >= 2
-    assert time.monotonic() - started < 30.0
-    assert (await engine.simplify(tree("2 + 3"), Context())).text == "5"
-
-
 async def test_a_session_given_one_computes_through_it(remote):
     session = Session(runner=remote)
     session.author("(x + 1)*(x - 1)")
@@ -299,6 +272,21 @@ async def test_an_aborted_program_leaves_the_session_as_it_was(mortal):
     assert len(session.entries) == count
     assert (await session.simplify("gl")).text == "1"
 
+
+async def test_an_aborted_plot_leaves_the_session_as_it_was(mortal):
+    # The simplification a plot starts from has no time limit either. Newton's method
+    # over a symbolic `x` builds a rational function whose degree triples at every step.
+    session = Session(runner=mortal())
+    session.author("gl := 1")
+    session.author(
+        "nwt(x, t_, k_) := PROG(gl := 2, t_ := 1, k_ := 0, LOOP(IF(k_ = 20, RETURN t_), "
+        "t_ := t_ - (t_^3 - x)/(3*t_^2), k_ :+ 1))"
+    )
+    assert (await session.plot_form("gl*x")).text == "x"
+    fire(after_the_request(session.runner), session.runner.abort)
+    with pytest.raises(EngineAborted):
+        await session.plot_form("nwt(x)")
+    assert (await session.plot_form("gl*x")).text == "x"
 
 
 async def test_an_abort_kills_the_worker_and_the_next_one_is_already_coming(mortal):

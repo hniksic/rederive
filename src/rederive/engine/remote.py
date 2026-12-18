@@ -42,7 +42,6 @@ from rederive import memory
 from rederive.engine import worker
 from rederive.engine.boundary import Amount, PlotForm, Result
 from rederive.engine.client import (
-    PATIENCE,
     EngineAborted,
     EngineBug,
     EngineDied,
@@ -50,7 +49,6 @@ from rederive.engine.client import (
     EngineError,
     EngineMemoryExceeded,
     EngineStepLimit,
-    EngineTimedOut,
 )
 from rederive.engine.context import Context
 from rederive.engine.policy import Deaths
@@ -66,7 +64,6 @@ __all__ = [
     "EngineError",
     "EngineMemoryExceeded",
     "EngineStepLimit",
-    "EngineTimedOut",
     "RemoteEngine",
     "default_cap",
 ]
@@ -199,18 +196,12 @@ class RemoteEngine:
         node: Node,
         context: Context,
         state: ParseState | None = None,
-        running: bool = True,
     ) -> PlotForm:
-        """The form a plot draws, given `PATIENCE` seconds, after which the worker is
-        stopped and `EngineTimedOut` raised."""
-        arguments = (node, context, state, running)
-        return await self._await("plot_form", arguments, PATIENCE)
+        return await self._await("plot_form", (node, context, state))
 
-    async def _await(
-        self, method: str, args: tuple[Any, ...], patience: float | None = None
-    ) -> Any:
+    async def _await(self, method: str, args: tuple[Any, ...]) -> Any:
         """Run one request on a thread from the loop's pool and await it."""
-        return await asyncio.to_thread(self._ask, method, args, patience)
+        return await asyncio.to_thread(self._ask, method, args)
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -253,15 +244,11 @@ class RemoteEngine:
 
     # -- one request -------------------------------------------------------
 
-    def _ask(
-        self, method: str, args: tuple[Any, ...], patience: float | None = None
-    ) -> Any:
+    def _ask(self, method: str, args: tuple[Any, ...]) -> Any:
         """Send one request and wait for its answer or the worker's death.
 
         The abort count is read before queueing, so Esc pressed while waiting for the
-        lock or for a worker to start aborts the call too. A request given `patience`
-        that has no answer that many seconds after it was sent is ended like an abort,
-        with `EngineTimedOut`.
+        lock or for a worker to start aborts the call too.
         """
         aborts = self._aborts
         with self._call:
@@ -277,12 +264,8 @@ class RemoteEngine:
                 connection.send((number, method, args))
             except (OSError, ValueError, EOFError):
                 raise self._collapse() from None
-            deadline = overdue = None
-            if patience is not None:
-                deadline = time.monotonic() + patience
-                overdue = EngineTimedOut(f"The engine took over {patience:g} s")
             while True:
-                answer = self._receive(deadline, overdue)
+                answer = self._receive()
                 # An answer with another number belongs to an abandoned request. This
                 # can't happen since aborted workers are always killed, but the check
                 # is cheap insurance.
@@ -327,14 +310,12 @@ class RemoteEngine:
                 self._deaths.ready()
                 return
 
-    def _receive(
-        self, deadline: float | None = None, overdue: EngineError | None = None
-    ) -> Any:
+    def _receive(self, deadline: float | None = None) -> Any:
         """The next message from the worker, checking its memory while waiting.
 
         Any other end to the wait is a death, classified by the death path. Past
-        `deadline` the worker is killed, the death reported as `overdue` (by default,
-        as a worker that did not start in time).
+        `deadline`, which only the wait for the handshake has, the worker is killed as
+        one that did not start in time.
         """
         connection = self._connection
         if connection is None:
@@ -351,7 +332,7 @@ class RemoteEngine:
             if self._watching:
                 self._watch(process)
             if deadline is not None and time.monotonic() > deadline:
-                self._record(overdue or EngineDied("The engine did not start in time"))
+                self._record(EngineDied("The engine did not start in time"))
                 self._kill()
 
     def _watch(self, process: BaseProcess) -> None:

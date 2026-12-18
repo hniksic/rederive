@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from rederive.engine.client import (
     ORDER_LIST,
-    PATIENCE,
     RANDOM_START,
     Amount,
     Angle,
@@ -35,7 +34,6 @@ from rederive.engine.client import (
     EngineError,
     EngineMemoryExceeded,
     EngineStepLimit,
-    EngineTimedOut,
     PlotForm,
     Precision,
     Replacement,
@@ -64,7 +62,6 @@ from rederive.engine.variables import expression_variables, relation_of
 
 __all__ = [
     "ORDER_LIST",
-    "PATIENCE",
     "RANDOM_START",
     "Amount",
     "Angle",
@@ -81,7 +78,6 @@ __all__ = [
     "EngineError",
     "EngineMemoryExceeded",
     "EngineStepLimit",
-    "EngineTimedOut",
     "PlotForm",
     "Precision",
     "Replacement",
