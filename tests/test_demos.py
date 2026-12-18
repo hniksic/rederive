@@ -59,11 +59,16 @@ def test_every_demonstration_is_named_by_the_file_it_is():
 
 def test_the_galleries_are_the_files_whose_steps_are_drawn():
     drawn = [demo.file for demo in catalogue.DEMOS if demo.plotting]
-    assert drawn == ["PLOT2D.MTH", "PLOTPARA.MTH", "PLOT3D.MTH"]
+    assert drawn == [
+        "PLOT2D.MTH",
+        "PLOTPARA.MTH",
+        "PLOT3D.MTH",
+        "2D-plotPatterns.dfw",
+    ]
     # The extension agrees with the flag: a gallery's steps are read as worksheet
     # lines, not as a script's.
     for demo in catalogue.DEMOS:
-        if demo.group is catalogue.WORKSHEETS:
+        if demo.group is catalogue.WORKSHEETS or demo.picks:
             expected = worksheet.DFW_SUFFIX
         else:
             expected = worksheet.SUFFIX if demo.plotting else worksheet.DEMO_SUFFIX
@@ -81,10 +86,22 @@ def test_every_dos_demonstration_can_be_had_from_every_dos_source():
             assert url.endswith(demo.dos)
 
 
-def test_the_scripts_are_derive_6s_and_the_galleries_only_on_dos():
-    """Derive 6.1's installer holds every script but none of the galleries."""
+def test_a_gallery_picked_from_a_worksheet_captions_each_plot():
+    picked = [demo for demo in catalogue.DEMOS if demo.picks]
+    assert [demo.file for demo in picked] == ["2D-plotPatterns.dfw"]
+    for demo in picked:
+        assert demo.group is catalogue.PLOTS
+        assert demo.plotting
+        numbers = [pick.number for pick in demo.picks]
+        assert len(set(numbers)) == len(numbers)
+        assert all(pick.caption for pick in demo.picks)
+
+
+def test_the_scripts_are_derive_6s_and_its_own_galleries_only_on_dos():
+    """Derive 6.1's installer holds every script and worksheet, but none of the
+    galleries Derive shipped."""
     for demo in catalogue.DEMOS:
-        assert (demo.piece is None) == demo.plotting
+        assert (demo.piece is None) == (demo.plotting and not demo.picks)
     # The pieces are distinct streams, one after another in the installer, the files
     # the scripts load among them.
     pieces = {demo.piece for demo in catalogue.DEMOS if demo.piece is not None}
@@ -101,7 +118,7 @@ def test_the_groups_are_listed_in_the_menus_order():
     """Derive's own scripts, its galleries, then what its users contributed: scripts,
     then worksheets."""
     assert [demo.group.word for demo in catalogue.DEMOS] == (
-        ["Derive"] * 6 + ["Plots"] * 3 + ["Contributed"] * 6 + ["Worksheets"] * 4
+        ["Derive"] * 6 + ["Plots"] * 4 + ["Contributed"] * 6 + ["Worksheets"] * 4
     )
     assert tuple(dict.fromkeys(demo.group for demo in catalogue.DEMOS)) == (
         catalogue.GROUPS
@@ -144,6 +161,9 @@ def test_a_worksheet_that_leaves_computing_to_its_reader_is_approximated():
 def test_the_message_line_names_a_demonstration_and_where_it_is_from():
     assert catalogue.named("Calculus.dmo").about == (
         "Calculus, one of Derive's own demonstrations"
+    )
+    assert catalogue.named("2D-plotPatterns.dfw").about == (
+        "Tiling patterns, a plot gallery"
     )
     assert catalogue.named("ProbabilityDistributions.dfw").about == (
         "F, t and chi-square distributions, a worksheet from Derive's users"
@@ -607,6 +627,22 @@ def test_a_file_only_in_the_installer_has_nowhere_else_to_come_from(monkeypatch,
     assert {url for url, _ in asked} == {catalogue.INSTALLER}
 
 
+def test_a_file_of_the_installer_may_be_larger_than_a_dos_file(monkeypatch, arith):
+    """A worksheet of Derive 6's can be, and its CRC says that it is the one. The page
+    has the same limits."""
+    large = bytes(fetch.LARGEST_FILE + 1)
+    whole, only = installer(dataclasses.replace(arith, dos=None), large)
+    monkeypatch.setattr(fetch, "urlopen", serving({catalogue.INSTALLER: whole}))
+    assert fetch.fetched(only) == large
+    whole, only = installer(only, bytes(fetch.LARGEST_PIECE + 1))
+    monkeypatch.setattr(fetch, "urlopen", serving({catalogue.INSTALLER: whole}))
+    with pytest.raises(OSError, match="not a file of the original"):
+        fetch.fetched(only)
+    source = (Path(__file__).resolve().parents[1] / "web" / "demos.js").read_text()
+    assert f"const LARGEST_FILE = {fetch.LARGEST_FILE};" in source
+    assert f"const LARGEST_PIECE = {fetch.LARGEST_PIECE // 1024} * 1024;" in source
+
+
 def test_the_real_pieces_are_asked_of_the_real_installer(monkeypatch, arith):
     """The catalog's own piece is what is requested, and its CRC what is checked."""
     whole = bytearray(arith.piece.start + arith.piece.length)
@@ -705,7 +741,7 @@ def test_the_diskette_hands_over_the_galleries_nobody_asked_for(monkeypatch, ari
     monkeypatch.setattr(fetch, "urlopen", serving({catalogue.IMAGE: image}))
     kept = {}
     fetch.fetched(arith, lambda file, data: kept.update({file: data}))
-    galleries = [demo.file for demo in catalogue.DEMOS if demo.plotting]
+    galleries = [demo.file for demo in catalogue.DEMOS if demo.plotting and demo.dos]
     assert sorted(kept) == sorted(galleries)
 
 

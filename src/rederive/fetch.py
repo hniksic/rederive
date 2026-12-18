@@ -2,11 +2,11 @@
 
 The counterpart of `web/demos.js`. A file of Derive 6's is cut out of Derive 6.1's
 installer: only its own bytes are requested, then inflated and checked against its CRC,
-and the same for each file it loads. Failing that, and for a gallery, the DOS copy is
-fetched: all of its URLs are queried at once and the most preferred answer taken,
-falling back to the whole diskette image when the archive's extractor is down. Unlike
-the browser, the desktop needs no CORS relay and no handwritten zip reader; it fetches
-the range or the image directly and opens the image with `zipfile`.
+and the same for each file it loads. Failing that, and for a gallery of Derive's own,
+the DOS copy is fetched: all of its URLs are queried at once and the most preferred
+answer taken, falling back to the whole diskette image when the archive's extractor is
+down. Unlike the browser, the desktop needs no CORS relay and no handwritten zip reader;
+it fetches the range or the image directly and opens the image with `zipfile`.
 
 This only runs when a demonstration is requested and not already on disk.
 
@@ -35,10 +35,13 @@ __all__ = ["fetched"]
 #: is detected while the user is still waiting.
 TIMEOUT = 10.0
 
-#: Size limits for a single demonstration and for the diskette image. The largest
-#: demonstration is a worksheet of 46 KB and the diskette about 300 KB, so anything
-#: larger is not what we asked for.
+#: Size limits for a DOS file, for a file cut out of the installer and for the diskette
+#: image. The DOS files are a few kilobytes and the diskette about 300 KB, so anything
+#: larger is not what we asked for. A file of the installer is checked against its CRC,
+#: so its limit only bounds what a wrong answer can inflate to; the largest is a
+#: worksheet of 76 KB.
 LARGEST_FILE = 65536
+LARGEST_PIECE = 256 * 1024
 LARGEST_IMAGE = 4 * 1024 * 1024
 
 #: How an HTML error page starts. Some hosts serve error pages with status 200, so the
@@ -59,11 +62,11 @@ def fetched(demo: Demo, keep: Callable[[str, bytes], None] | None = None) -> byt
     """Return the contents of `demo`. Raises OSError if no source works.
 
     A file of Derive 6's comes out of its installer, with the files it loads, which are
-    passed to `keep`. If that fails, or for a gallery, the DOS file is extracted
-    server-side by the archive. When that fails too (it fails for all URLs at once,
-    being the same service), the whole diskette is downloaded and unpacked here. Since
-    the galleries then come for free, they are passed to `keep` so they never need to
-    be fetched again. A file only in the installer has no other source.
+    passed to `keep`. If that fails, or for a gallery of Derive's own, the DOS file is
+    extracted server-side by the archive. When that fails too (it fails for all URLs at
+    once, being the same service), the whole diskette is downloaded and unpacked here.
+    Since the galleries then come for free, they are passed to `keep` so they never need
+    to be fetched again. A file only in the installer has no other source.
     """
     refused: OSError | None = None
     if demo.piece is not None:
@@ -124,11 +127,11 @@ def _inflated(raw: bytes, piece: Piece) -> bytes:
     """Return the file compressed in `raw`, if it is the one `piece` describes."""
     inflater = zlib.decompressobj(-zlib.MAX_WBITS)
     try:
-        file = inflater.decompress(raw, LARGEST_FILE + 1)
+        file = inflater.decompress(raw, LARGEST_PIECE + 1)
     except zlib.error:
         raise OSError(NOT_A_FILE) from None
     whole = inflater.eof and not inflater.unused_data
-    if not whole or zlib.crc32(file) != piece.crc:
+    if not whole or len(file) > LARGEST_PIECE or zlib.crc32(file) != piece.crc:
         raise OSError(NOT_A_FILE)
     return file
 

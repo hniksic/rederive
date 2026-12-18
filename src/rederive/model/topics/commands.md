@@ -98,7 +98,7 @@ Hidden forgets them, and where one replaced a definition an expression still sho
 expression's definition is in effect again.
 
 Transfer Demo lists the demonstrations in four groups, each a menu of its own: Derive's
-own, its plot galleries, and the scripts and the worksheets Derive's users contributed.
+own, plot galleries, and the scripts and the worksheets Derive's users contributed.
 The message line says what the highlighted one is. Each is downloaded from the Internet
 Archive when first run; a file of the same name in the working directory is used
 instead. Each runs in a worksheet of its own, opened over yours as Window Open opens

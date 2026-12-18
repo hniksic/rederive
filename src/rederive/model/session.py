@@ -84,7 +84,9 @@ from rederive.model.demonstration import (
     Action,
     Computation,
     Computed,
+    Defined,
     Demonstration,
+    Pick,
     Recomputed,
 )
 from rederive.model.expr import VARIADIC, Kind, Node, parameter_names, variable_key
@@ -3405,10 +3407,13 @@ class Session:
         path: Path,
         contents: str | dfw.Worksheet,
         action: Action = Action.SIMPLIFY,
+        picks: Sequence[Pick] = (),
     ) -> Demonstration:
         """Start the demonstration `contents`, read from `path`: a script, or a gallery
         if `action` is Plot, or a Derive for Windows worksheet, whose expressions without
-        a saved answer `action` computes (see `rederive.model.demonstration`).
+        a saved answer `action` computes (see `rederive.model.demonstration`). With
+        `picks`, only those of a worksheet's expressions are shown, and `action` computes
+        each.
 
         The history is not cleared: the steps are appended to it. A worksheet's state
         block is restored here, before any step, as loading it restores it, and saving
@@ -3422,17 +3427,20 @@ class Session:
             with self.reading_file(path), self._defining_ahead(hidden):
                 for line in hidden:
                     self._made_hidden(line, report)
-            return Demonstration(path, moves, report, action)
+            return Demonstration(path, moves, report, action, tuple(picks))
         with self.reading_file():
             restored = self._restore(contents.state)
-            moves = demonstration.worksheet_moves(contents, self._computes, action)
+            if picks:
+                moves = demonstration.picked_moves(contents, picks, action)
+            else:
+                moves = demonstration.worksheet_moves(contents, self._computes, action)
         report.not_restored = restored.not_restored
         report.refused = restored.refused
         report.ignored = restored.ignored
         report.plots = contents.plots
         report.embedded = contents.embedded
         self._read_from(path, contents)
-        return Demonstration(path, moves, report, action, typed=False)
+        return Demonstration(path, moves, report, action, tuple(picks), typed=False)
 
     def _computes(self, text: str) -> bool:
         """Whether a line of a worksheet, as the session would now read it, computes
@@ -3464,6 +3472,9 @@ class Session:
             if isinstance(move, dfw.Text):
                 self._note(move.prose)
                 continue
+            if isinstance(move, Defined):
+                self._shown_definition(move.text)
+                continue
             if isinstance(move, Recomputed):
                 source = demo.renamed.get(move.source)
                 if source is not None and move.source not in demo.kept:
@@ -3486,6 +3497,20 @@ class Session:
                 demo.comment = move.comment
                 return Computation(f"#{number}", move.action)
         return None
+
+    def _shown_definition(self, line: str) -> None:
+        """Append a definition of a worksheet's state block as an entry.
+
+        It is read as `_restore` read it, which has reported it if it doesn't parse.
+        """
+        restoring, self.state.restoring = self.state.restoring, True
+        try:
+            with self.reading_file():
+                self._entered(line)
+        except UNREADABLE:
+            pass
+        finally:
+            self.state.restoring = restoring
 
     def _demonstrated(
         self, demo: Demonstration, text: str, annotation: str, number: int

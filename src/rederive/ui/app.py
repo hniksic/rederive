@@ -188,7 +188,7 @@ from rederive.model import building, markdown, printout, state, windows, workshe
 from rederive.model import demos as catalogue
 from rederive.model import help as helps
 from rederive.model import session as sessions
-from rederive.model.demonstration import Action, Computation, Demonstration
+from rederive.model.demonstration import Action, Computation, Demonstration, Pick
 from rederive.model.expr import Node
 from rederive.model.plotting import (
     Plotted,
@@ -4982,7 +4982,14 @@ class RederiveApp(App[None]):
     def present(self, demo: catalogue.Demo, contents: str | bytes | None = None) -> None:
         """Run one of the catalogue's demos in a worksheet of its own, from whatever
         state the program is in; see `demonstrate` and `_demo`."""
-        self.demonstrate(demo.file, demo.plotting, contents, demo.approximate, own=True)
+        self.demonstrate(
+            demo.file,
+            demo.plotting,
+            contents,
+            demo.approximate,
+            own=True,
+            picks=demo.picks,
+        )
 
     def demonstrate(
         self,
@@ -4991,6 +4998,7 @@ class RederiveApp(App[None]):
         contents: str | bytes | None = None,
         approximate: bool = False,
         own: bool = False,
+        picks: Sequence[Pick] = (),
     ) -> None:
         """Run `name` as a demo, from whatever state the program is in; see `_demo`.
 
@@ -5003,7 +5011,9 @@ class RederiveApp(App[None]):
         """
         self.greeting = False
         self.at_menu(
-            partial(self._demonstrate, name, plotting, contents, approximate, own)
+            partial(
+                self._demonstrate, name, plotting, contents, approximate, own, picks
+            )
         )
 
     def _demonstrate(
@@ -5013,11 +5023,12 @@ class RederiveApp(App[None]):
         contents: str | bytes | None,
         approximate: bool,
         own: bool,
+        picks: Sequence[Pick],
     ) -> None:
         if plotting and not available():
             self._plot_refused(UNAVAILABLE)
             return
-        self._demo(name, plotting, contents, approximate, own)
+        self._demo(name, plotting, contents, approximate, own, picks)
 
     def _demo(
         self,
@@ -5026,12 +5037,15 @@ class RederiveApp(App[None]):
         contents: str | bytes | None = None,
         approximate: bool = False,
         own: bool = False,
+        picks: Sequence[Pick] = (),
     ) -> None:
         """Start the demo in `name`, or resume the paused one.
 
         Naming the paused demo's file resumes it, as the manual describes for issuing
-        another Demo command. Any other name starts from the first step. A name without
-        an extension is a script's, `.dmo`, or a gallery's, `.mth`.
+        another Demo command, if its steps would be the same: a worksheet paused as a
+        whole is not the gallery of plots picked from it. Anything else starts from the
+        first step. A name without an extension is a script's, `.dmo`, or a gallery's,
+        `.mth`.
 
         A demo runs in the active worksheet, with the settings as they are, as in
         Derive, since a file of the user's may build on what was loaded before it. One
@@ -5049,14 +5063,23 @@ class RederiveApp(App[None]):
         whatever its name. With `approximate`, a step that would be simplified is
         approximated instead: each of a script's, and of a worksheet's those that
         compute an expression without a saved answer, in a worksheet that has none (see
-        `rederive.model.demonstration`).
+        `rederive.model.demonstration`). With `picks`, only those of a worksheet's
+        expressions are shown, plotted if `plotting`.
 
         `contents` is the file's text or bytes, passed for a just-downloaded demo, which
         isn't stored under its name.
         """
         suffix = worksheet.SUFFIX if plotting else worksheet.DEMO_SUFFIX
         path = worksheet.path_of(name, suffix)
-        paused = self.demo is not None and self.demo.path == path and not self.demo.done
+        if plotting:
+            action = Action.PLOT
+        else:
+            action = Action.APPROXIMATE if approximate else Action.SIMPLIFY
+        paused = (
+            self.demo is not None
+            and self.demo.repeats(path, action, picks)
+            and not self.demo.done
+        )
         if paused and own:
             # It resumes in its own worksheet, brought to the top, if that is still open.
             paused = self.demo_session is not None and self.windows.reveal(
@@ -5075,10 +5098,6 @@ class RederiveApp(App[None]):
             except OSError:
                 self._refuse_file(CANNOT_READ)
                 return
-            if plotting:
-                action = Action.PLOT
-            else:
-                action = Action.APPROXIMATE if approximate else Action.SIMPLIFY
             if own and not self.session.pristine:
                 self.windows.open(windows.ALGEBRA, self._new_session())
             # The default settings are part of the first step, and so is the state a
@@ -5086,7 +5105,7 @@ class RederiveApp(App[None]):
             self.history.begin(self.session, DEMO_STEP)
             if own:
                 self.session.restore_defaults(record=False)
-            self.demo = self.session.begin_demonstration(path, read, action)
+            self.demo = self.session.begin_demonstration(path, read, action, picks)
             self.demo_session = self.session
             self.demo_windows = {}
             begun = True

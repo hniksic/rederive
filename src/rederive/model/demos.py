@@ -13,7 +13,8 @@ Fetching lives elsewhere, since the browser (`web/demos.js`) and the desktop
 
 A script step is authored and simplified, or approximated; a gallery step is authored
 and plotted; a worksheet is stepped through as `rederive.model.demonstration` describes.
-Scripts are `.dmo` files, galleries `.MTH` and worksheets `.dfw`.
+Scripts are `.dmo` files, galleries `.MTH` and worksheets `.dfw`. A worksheet can be a
+gallery too, of the plots its entry picks.
 
 The scripts and worksheets are Derive 6.1's, named as that version names them, and come
 from its installer (`INSTALLER`). The installer is a Wise package, which the Internet
@@ -23,8 +24,8 @@ CRC-32, at a fixed place in the file. A file is therefore fetched as the byte ra
 `Companion`, is fetched with it the same way and kept beside it, where the
 demonstration's `LOAD` finds it. A worksheet has none: its definitions are in it.
 
-The galleries are only on the DOS diskettes, and the DOS copies of Derive's own six
-scripts stand in when the installer can't be had; the contributed files have none.
+Derive's own galleries are only on the DOS diskettes, and the DOS copies of Derive's own
+six scripts stand in when the installer can't be had; the contributed files have none.
 `SOURCES` are Internet Archive URLs that extract one file from an archived image: a rar
 of Derive 4 and a zip of the Derive 3.14 diskette. Both contain all the DOS demos, so
 they can be queried in parallel. Derive 4's answer is preferred: its scripts are nearly
@@ -41,7 +42,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from rederive.model.demonstration import Action
+from rederive.model.demonstration import Action, Pick
 
 __all__ = [
     "CONTRIBUTED",
@@ -121,8 +122,8 @@ DERIVE = Group(
 PLOTS = Group(
     "Plots",
     "Plot galleries",
-    "Derive's own galleries of plots",
-    "one of Derive's own plot galleries",
+    "Galleries of plots from Derive and its users",
+    "a plot gallery",
 )
 CONTRIBUTED = Group(
     "Contributed",
@@ -185,6 +186,9 @@ class Demo:
     action: Action = Action.SIMPLIFY
     #: The files it loads, fetched with it.
     companions: tuple[Companion, ...] = ()
+    #: Of a worksheet, the expressions to show, in order, or none to step through all of
+    #: it.
+    picks: tuple[Pick, ...] = ()
 
     @property
     def plotting(self) -> bool:
@@ -238,12 +242,23 @@ def _worksheet(
     return Demo(file, title, word, WORKSHEETS, piece, action=action)
 
 
+def _picked(file: str, title: str, word: str, piece: Piece, *picks: Pick) -> Demo:
+    """A gallery of plots picked from a worksheet of one of Derive's users.
+
+    A pick's caption is in the words the worksheet has for the plot or for the functions
+    that make it. The text just above a plot is often no caption but an instruction, to
+    choose some command of Derive for Windows's plot window.
+    """
+    return Demo(file, title, word, PLOTS, piece, action=Action.PLOT, picks=picks)
+
+
 #: The utility file both tensor demonstrations load.
 _TENSORS = Companion("TensorAlgebra.mth", Piece(5551265, 4021, 0x9D4A9C8F))
 
-#: The catalog in menu order: Derive's six scripts in the original's order, the three
-#: galleries, then the files Derive's users contributed, the two tensor scripts first
-#: and the subjects of the scripts before the worksheets.
+#: The catalog in menu order: Derive's six scripts in the original's order, its three
+#: galleries and the one picked from a worksheet, then the files Derive's users
+#: contributed, the two tensor scripts first and the subjects of the scripts before the
+#: worksheets.
 DEMOS: tuple[Demo, ...] = (
     _derive(
         "Arithmetic.dmo",
@@ -290,6 +305,22 @@ DEMOS: tuple[Demo, ...] = (
     _gallery("PLOT2D.MTH", "2D plots", "2D-plots"),
     _gallery("PLOTPARA.MTH", "Parametric plots", "Parametric"),
     _gallery("PLOT3D.MTH", "3D plots", "3D-plots"),
+    _picked(
+        "2D-plotPatterns.dfw",
+        "Tiling patterns",
+        "Tilings",
+        Piece(5353429, 16322, 0x9E257F09),
+        Pick(62, "A pattern based on squares", ("tile_", "squares")),
+        Pick(63, "Squares with x^2 and y^2 for x and y"),
+        Pick(65, "Squares with quadratics for x and y"),
+        Pick(70, "A pattern restricted to a region"),
+        Pick(59, "A pattern with absolute values"),
+        Pick(69, "Squares with tangents and sines"),
+        Pick(68, "Squares with sines for x and y"),
+        Pick(60, "Patchwork patterns, overlaid", ("patches",)),
+        Pick(61, "A patchwork pattern, rotated", ("sub_", "rot_", "rotate")),
+        Pick(64, "Squares with x^2 and y^2, rotated"),
+    ),
     _contributed(
         "TensorAlgebra1.dmo",
         "Tensor algebra",

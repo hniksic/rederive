@@ -20,13 +20,16 @@ import dataclasses
 import re
 import threading
 import time
+from functools import partial
 
 import numpy as np
 import pytest
+from dfwsheet import Sheet, rtf
 from fakeplot import FakeBackend, InlineExecutor, offered, ticked
 from screen import band, content, highlighted, message, prompt
 
 from rederive.engine.context import Context
+from rederive.model.demonstration import Pick
 from rederive.model.expr import Kind
 from rederive.model.plotting import Unplottable, classify
 from rederive.model.session import Session
@@ -5709,6 +5712,71 @@ async def test_esc_stops_a_gallery_at_a_step_that_never_gets_past_simplifying(
         app.demonstrate(str(path), plotting=True)
         await until(pilot, lambda: len(app.plots.sent) == 1)
         assert band(app) == [" A parabola:"]
+
+
+async def test_a_worksheets_picks_are_drawn_as_a_gallery(app):
+    """Each is plotted under its caption, without the text of the worksheet. The
+    definition it names comes in the same step."""
+    sheet = Sheet(state=["wave(x):=SIN(x)"])
+    sheet.text(rtf("A long introduction."))
+    sheet.expression("x^3")
+    sheet.expression("wave(x)")
+    picks = (Pick(2, "A wave", ("wave",)), Pick(1, "A cubic"))
+    async with app.run_test() as pilot:
+        app.demonstrate(
+            "patterns.dfw", plotting=True, contents=sheet.bytes(), picks=picks
+        )
+        await until(pilot, lambda: len(app.plots.sent) == 1)
+        await pilot.pause()
+        assert band(app) == [" A wave"]
+        await pilot.press("space")
+        await until(pilot, lambda: len(app.plots.sent) == 2)
+        await pilot.pause()
+        assert band(app) == [" A cubic"]
+        assert [request.label for request in app.plots.sent] == ["#2", "#3"]
+        assert [entry.text for entry in app.session.entries] == [
+            "wave(x) := SIN(x)",
+            "wave(x)",
+            "x^3",
+        ]
+        await pilot.press("space")
+        await pilot.pause()
+        assert (app.plots.released, app.plots.finished) == (1, True)
+
+
+async def test_a_worksheet_paused_as_a_whole_is_not_the_gallery_picked_from_it(app):
+    """Each way of running the file starts from its first step over the other, and
+    resumes where it was itself paused."""
+    sheet = Sheet()
+    sheet.expression("1+1")
+    sheet.expression("x^2")
+    sheet.expression("x^3")
+    contents = sheet.bytes()
+    picks = (Pick(2, "A parabola"), Pick(3, "A cubic"))
+    whole = partial(app.demonstrate, "patterns.dfw", contents=contents)
+    picked = partial(whole, plotting=True, picks=picks)
+    async with app.run_test() as pilot:
+        whole()
+        await until(pilot, lambda: len(app.session.entries) == 2)
+        await until(pilot, lambda: message(app).startswith("Press any key"))
+        await pilot.press("escape")
+        picked()
+        await until(pilot, lambda: len(app.plots.sent) == 1)
+        await until(pilot, lambda: band(app) == [" A parabola"])
+        await pilot.press("escape")
+        picked()
+        await until(pilot, lambda: len(app.plots.sent) == 2)
+        await until(pilot, lambda: band(app) == [" A cubic"])
+        await pilot.press("escape")
+        picked()
+        await until(pilot, lambda: len(app.plots.sent) == 3)
+        await until(pilot, lambda: band(app) == [" A parabola"])
+        await pilot.press("escape")
+        before = len(app.session.entries)
+        whole()
+        await until(pilot, lambda: len(app.session.entries) == before + 2)
+        assert [entry.text for entry in app.session.entries[before:]] == ["1 + 1", "2"]
+        assert len(app.plots.sent) == 3
 
 
 async def test_a_script_has_no_window_to_let_go_of(app, tmp_path):

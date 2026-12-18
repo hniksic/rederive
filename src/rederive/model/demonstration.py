@@ -28,12 +28,18 @@ appended as it is, since there is nothing to compute it from. A worksheet withou
 a saved answer, as tutorials that only tell the reader what to do are, has every
 expression that computes something computed by the demonstration's own action instead.
 There is no comment: the worksheet's text is on screen.
+
+A worksheet may also be a long manual with plots in it. A `Pick` names one of its
+expressions, and a demonstration given picks shows only those, in the order given, each
+computed by its action under the pick's caption. What such an expression calls is often
+defined only in the state block, which isn't shown, so a pick also names the definitions
+to show before it (see `picked_moves`).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -54,6 +60,25 @@ class Action(StrEnum):
     SIMPLIFY = "Simplify"
     APPROXIMATE = "Approximate"
     PLOT = "Plot"
+
+
+@dataclass(frozen=True)
+class Pick:
+    """An expression of a worksheet to show: its `number` there, the `caption` the menu
+    band has while it is shown, and the names whose definitions are shown before it, the
+    ones used by others first."""
+
+    number: int
+    caption: str = ""
+    definitions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Defined:
+    """A definition from a worksheet's state block, shown to explain the expression after
+    it."""
+
+    text: str
 
 
 @dataclass(frozen=True)
@@ -90,7 +115,7 @@ class Recomputed:
     saved: dfw.Expression
 
 
-Move = Shown | Computed | Recomputed | dfw.Text
+Move = Defined | Shown | Computed | Recomputed | dfw.Text
 
 
 @dataclass(frozen=True)
@@ -111,7 +136,8 @@ class Demonstration:
     """A demonstration in progress, the one object the app steps through.
 
     End runs the remaining steps without waiting, stopping at the last computation, and
-    Esc pauses; `at` lets naming the same file again resume rather than restart it.
+    Esc pauses; `at` lets asking for the same demonstration again (see `repeats`) resume
+    rather than restart it.
     """
 
     path: Path
@@ -121,6 +147,8 @@ class Demonstration:
     #: What a step does with its expression, unless a saved answer says: Simplify,
     #: Approximate if asked for, or Plot for a gallery.
     action: Action = Action.SIMPLIFY
+    #: The picks it was started with, if it shows only those of a worksheet.
+    picks: tuple[Pick, ...] = ()
     #: Whether a line is read as typed on the Author line, as a script's is, rather than
     #: as loading reads a worksheet's.
     typed: bool = True
@@ -143,6 +171,14 @@ class Demonstration:
     def plotting(self) -> bool:
         """Whether a step is drawn rather than simplified."""
         return self.action is Action.PLOT
+
+    def repeats(self, path: Path, action: Action, picks: Sequence[Pick]) -> bool:
+        """Whether the file `path`, run with `action` and `picks`, is this demonstration.
+
+        The same file can be run in more than one way: a worksheet as a whole, or as a
+        gallery of its picked plots.
+        """
+        return (self.path, self.action, self.picks) == (path, action, tuple(picks))
 
     @property
     def done(self) -> bool:
@@ -274,3 +310,43 @@ def worksheet_moves(
         else:
             moves.append(Shown(found.text, found.annotation, found.number))
     return tuple(moves)
+
+
+def picked_moves(
+    sheet: dfw.Worksheet, picks: Sequence[Pick], action: Action
+) -> tuple[Move, ...]:
+    """The moves that show only `picks` of a worksheet, each computed by `action`.
+
+    The definitions a pick names are taken from the state block and appended before it,
+    each once. Nothing else of the worksheet is appended, and every other definition is
+    in force without being shown, as the state block, restored before the first step,
+    defines every name the worksheet does. An expression or a definition the worksheet
+    doesn't have is passed over.
+    """
+    numbered = {
+        found.number: found
+        for found in sheet.objects
+        if isinstance(found, dfw.Expression)
+    }
+    defined = {
+        head.group(1): line
+        for line in sheet.state
+        if line is not None and (head := _DEFINED.match(line)) is not None
+    }
+    moves: list[Move] = []
+    for pick in picks:
+        found = numbered.get(pick.number)
+        if found is None:
+            continue
+        for name in pick.definitions:
+            line = defined.pop(name, None)
+            if line is not None:
+                moves.append(Defined(line))
+        moves.append(
+            Computed(found.text, pick.caption, action, found.annotation, found.number)
+        )
+    return tuple(moves)
+
+
+#: The name a line of the state block defines, before its parameters if it has any.
+_DEFINED = re.compile(r"\s*(\w+)\s*(?:\([^()]*\)\s*)?:=")

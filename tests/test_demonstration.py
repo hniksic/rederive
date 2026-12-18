@@ -14,11 +14,15 @@ from rederive.model.demonstration import (
     Action,
     Computation,
     Computed,
+    Defined,
+    Pick,
     Recomputed,
     Shown,
+    picked_moves,
     worksheet_moves,
 )
 from rederive.model.session import Entry, Note, Session
+from rederive.syntax import write_expression
 
 
 @pytest.fixture(autouse=True)
@@ -291,6 +295,60 @@ async def test_answers_named_out_of_order_do_not_stop_the_steps(session):
         ("2*z", "Simp(#2)"),
         ("k", "User"),
     ]
+
+
+def patterns():
+    """A manual with plots in it, whose functions only the state block defines."""
+    sheet = Sheet(
+        state=["cube(x):=x·square(x)", "Cube(x):=x", "square(x):=x^2", "a:=2"]
+    )
+    sheet.text(rtf("A long introduction."))
+    sheet.expression("a:=2")
+    sheet.expression("square(x)")
+    sheet.text(rtf("Select: Options>Change Plot Colors (On) and 2D-plot:"))
+    sheet.expression("cube(x)+a")
+    sheet.expression("2+2")
+    sheet.expression("4", "Simp(#4)")
+    return sheet
+
+
+def test_picks_are_shown_in_their_order_after_the_definitions_they_name():
+    """Each is computed under its caption, and the text and every other expression are
+    left out, a saved answer among them. A definition is shown once, and what the
+    worksheet doesn't have is passed over."""
+    picks = [
+        Pick(3, "A cubic", ("square", "cube")),
+        Pick(99, "Nothing", ("a",)),
+        Pick(2, "A square", ("square", "nothing")),
+        Pick(3),
+    ]
+    assert picked_moves(read(patterns()), picks, Action.PLOT) == (
+        Defined("square(x):=x^2"),
+        Defined("cube(x):=x·square(x)"),
+        Computed("cube(x)+a", "A cubic", Action.PLOT, "User", 3),
+        Computed("square(x)", "A square", Action.PLOT, "User", 2),
+        Computed("cube(x)+a", "", Action.PLOT, "User", 3),
+    )
+
+
+async def test_the_definitions_belong_to_the_step_of_the_pick(session):
+    """They are entries of the history; a definition that isn't shown is in force all the
+    same, and saved as a hidden one."""
+    path = patterns().write(worksheet.Path("tour.dfw"))
+    picks = (Pick(3, "A cubic", ("square", "cube")),)
+    demo = session.begin_demonstration(path, worksheet.read(path), picks=picks)
+    assert session.next_step(demo) == Computation("#3", Action.SIMPLIFY)
+    assert demo.comment == "A cubic"
+    assert texts(session) == [
+        ("square(x) := x^2", "User"),
+        ("cube(x) := x*square(x)", "User"),
+        ("cube(x) + a", "User"),
+    ]
+    assert (await session.simplify("#3")).text == "x^3 + 2"
+    hidden = [write_expression(node) for node in session.hidden()]
+    assert "a := 2" in hidden
+    assert not any(line.startswith(("square", "cube")) for line in hidden)
+    assert session.next_step(demo) is None
 
 
 def test_after_the_demonstration_saving_is_as_after_loading(session):

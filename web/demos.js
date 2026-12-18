@@ -27,9 +27,10 @@
 // of it, which is why none of them is downloaded twice. A file a script loads
 // is stored beside it, where the script's LOAD finds it.
 //
-// **The galleries are only on the DOS diskettes, which also stand in for the
-// installer when it cannot be had, for Derive's own six scripts.** What its
-// users contributed has no other road.
+// **Derive's own galleries are only on the DOS diskettes, which also stand in
+// for the installer when it cannot be had, for Derive's own six scripts.** What
+// its users contributed, a gallery picked from a worksheet among it, has no
+// other road.
 // Ordinarily a DOS file is one of a few kilobytes, which the archive's
 // extractor takes out of one of two archived copies. Both are asked at once,
 // but Derive 4's answer is the one used and 3.14's only stands in when it
@@ -75,11 +76,13 @@ const RELAYS = [
 // get no such limit: they are the last road, and a slow one only means a wait.
 const PATIENCE = 10000;
 
-// What a demonstration file may be before it is taken for one, and what the
+// What a DOS file may be before it is taken for one, what a file of the
+// installer may be, which is checked against its CRC as well, and what the
 // whole diskette and the installer may be. A relay that answers with its own
 // error page answers it with a 200, so a page that only looked at the status
 // would put an HTML apology on the worksheet.
 const LARGEST_FILE = 65536;
+const LARGEST_PIECE = 256 * 1024;
 const LARGEST_IMAGE = 4 * 1024 * 1024;
 const LARGEST_INSTALLER = 8 * 1024 * 1024;
 
@@ -256,7 +259,7 @@ async function installed(demo) {
     } catch {
       bytes = null;
     }
-    if (bytes !== null && bytes.length <= LARGEST_FILE && crc32(bytes) === crc) {
+    if (bytes !== null && bytes.length <= LARGEST_PIECE && crc32(bytes) === crc) {
       found.set(file, bytes);
     } else if (needed.has(file)) {
       throw new Error('what came back was not a file of the original');
