@@ -2757,6 +2757,30 @@ def test_a_key_this_window_has_no_use_for_goes_back_to_the_program(flat, qt):
     assert flat.session.steps == [None, None]
 
 
+@pytest.mark.parametrize("kind", ["flat", "deep"])
+def test_a_modifier_pressed_alone_does_not_step_a_demonstration(kind, request, qt):
+    """Shift or Alt on the way to another key isn't the "any key" that continues."""
+    from pyqtgraph.Qt import QtCore
+
+    window = request.getfixturevalue(kind)
+    window.present(demonstrating=True)
+    keys = QtCore.Qt.Key
+    for key in (
+        keys.Key_Shift,
+        keys.Key_Control,
+        keys.Key_Alt,
+        keys.Key_AltGr,
+        keys.Key_Meta,
+        keys.Key_Super_L,
+        keys.Key_CapsLock,
+        keys.Key_NumLock,
+    ):
+        window.keyPressEvent(_typed(key))
+        assert window.session.steps == [], key
+    window.keyPressEvent(_typed(keys.Key_Space))
+    assert window.session.steps == [None]
+
+
 def test_the_windows_own_keys_stay_the_windows_during_a_demonstration(flat, qt):
     """A gallery can be traced and panned while it runs."""
     from pyqtgraph.Qt import QtCore

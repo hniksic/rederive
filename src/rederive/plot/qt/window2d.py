@@ -102,6 +102,26 @@ MODIFIERS = (
     | QtCore.Qt.KeyboardModifier.MetaModifier
 )
 
+#: Keys that only modify or lock other keys. Pressed alone, they don't step a
+#: demonstration, just as they don't in the program (`LONE_KEYS` in `ui.app`).
+LONE_KEYS = frozenset(
+    {
+        QtCore.Qt.Key.Key_Shift,
+        QtCore.Qt.Key.Key_Control,
+        QtCore.Qt.Key.Key_Alt,
+        QtCore.Qt.Key.Key_AltGr,
+        QtCore.Qt.Key.Key_Mode_switch,
+        QtCore.Qt.Key.Key_Meta,
+        QtCore.Qt.Key.Key_Super_L,
+        QtCore.Qt.Key.Key_Super_R,
+        QtCore.Qt.Key.Key_Hyper_L,
+        QtCore.Qt.Key.Key_Hyper_R,
+        QtCore.Qt.Key.Key_CapsLock,
+        QtCore.Qt.Key.Key_NumLock,
+        QtCore.Qt.Key.Key_ScrollLock,
+    }
+)
+
 #: Legend layout in logical pixels: the color sample's length, the gap around it, the
 #: width of the eye icon at the row's end, and the row height.
 LEGEND_SAMPLE = 18
@@ -2253,7 +2273,8 @@ class Window2D(QtWidgets.QMainWindow):
 
         During a demonstration step, other keys are forwarded to the program, since
         the desktop may have given this window focus: Space and Enter advance the
-        demonstration, while the window's own keys keep working.
+        demonstration, while the window's own keys keep working. A modifier or lock key
+        pressed alone isn't forwarded.
         """
         key = ev.key()
         shift = bool(ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
@@ -2282,7 +2303,7 @@ class Window2D(QtWidgets.QMainWindow):
                 self._trace_curve(-step)
             else:
                 self.pan(0.0, step * actions.PAN_SHARE)
-        elif self._demonstrating:
+        elif self._demonstrating and key not in LONE_KEYS:
             self._stepping(ev)
         else:
             super().keyPressEvent(ev)

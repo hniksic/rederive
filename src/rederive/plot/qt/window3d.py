@@ -80,6 +80,7 @@ from rederive.plot.model import (
 )
 from rederive.plot.qt import theme
 from rederive.plot.qt.window2d import (
+    LONE_KEYS,
     Legend,
     Sheet,
     buttoned,
@@ -1526,7 +1527,8 @@ class Window3D(QtWidgets.QMainWindow):
 
         During a demonstration step, other keys are forwarded to the program, since
         the desktop may have given this window focus: Space and Enter advance the
-        demonstration, while the arrows still rotate the surface.
+        demonstration, while the arrows still rotate the surface. A modifier or lock key
+        pressed alone isn't forwarded.
         """
         key = ev.key()
         keys = QtCore.Qt.Key
@@ -1543,7 +1545,7 @@ class Window3D(QtWidgets.QMainWindow):
             self.view.orbit(0.0, -actions.ORBIT_DEGREES)
         elif key == keys.Key_Escape:
             self.close()
-        elif self._demonstrating:
+        elif self._demonstrating and key not in LONE_KEYS:
             self._stepping(ev)
         else:
             super().keyPressEvent(ev)
