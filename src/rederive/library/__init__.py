@@ -81,11 +81,13 @@ _COMPUTED: dict[str, str] = {
     "VectorMatrixFunctions": "KRONECKER",
     "GraphicsFunctions": "ROTATE_X ROTATE_Y ROTATE_Z",
     "BesselFunctions": """
-        BESSEL_I BESSEL_K SPHERICAL_BESSEL_J SPHERICAL_BESSEL_Y HARMONIC_NUMBER
+        BESSEL_J BESSEL_Y BESSEL_I BESSEL_K SPHERICAL_BESSEL_J SPHERICAL_BESSEL_Y
+        HARMONIC_NUMBER
     """,
     "EllipticIntegrals": "ELLIPTIC_F ELLIPTIC_E",
     "ExponentialIntegrals": "EN",
     "FresnelIntegrals": "FRESNEL_SIN FRESNEL_COS",
+    "HypergeometricFunctions": "KUMMER GAUSS",
     "OrthogonalPolynomials": """
         CHEBYCHEV_T CHEBYCHEV_U LEGENDRE_P ASSOCIATED_LEGENDRE_P HERMITE_H HERMITE_HE
         LAGUERRE_L GENERALIZED_LAGUERRE JACOBI_P

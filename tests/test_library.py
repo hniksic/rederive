@@ -58,13 +58,13 @@ def math_file(path, *lines):
 # -- the texts ----------------------------------------------------------------------
 
 
-def test_the_library_has_370_definitions_two_of_them_variables_and_49_computed():
-    assert len(library.DEFINED) == 370
+def test_the_library_has_359_definitions_two_of_them_variables_and_53_computed():
+    assert len(library.DEFINED) == 359
     assert library.VARIABLES == {"default1", "random_sign"}
-    assert len(library.COMPUTED) == 49
+    assert len(library.COMPUTED) == 53
     assert not library.DEFINED & library.COMPUTED
     assert library.COMPUTED <= library.FUNCTIONS
-    assert len(library.GROUPS) == 419
+    assert len(library.GROUPS) == 412
     assert len(set(library.GROUPS.values())) == 23
 
 
@@ -354,6 +354,155 @@ async def test_a_save_writes_the_entries_not_the_library(session, tmp_path):
     other = Session()
     other.load(tmp_path / "d.mth")
     assert await simplified(other, "#1") == "[1, 2, 4, 7, 14, 28]"
+
+
+async def test_special_functions_are_read_back_from_a_saved_worksheet(tmp_path):
+    texts = [
+        "BESSEL_J(0, x) + BESSEL_Y(n, x)",
+        "KUMMER(a, b, x)",
+        "GAUSS(a, b, c, x)",
+    ]
+    for name in ("s.mth", "s.dfw"):
+        session = Session()
+        for text in texts:
+            session.author(text)
+        session.save(tmp_path / name)
+        session = Session()
+        assert not session.load(tmp_path / name)
+        assert [await simplified(session, f"#{i}") for i in (1, 2, 3)] == texts
+
+
+@pytest.mark.parametrize(
+    "call, expected",
+    [
+        ("BESSEL_Y(0, x)", "-inf"),
+        ("BESSEL_Y(2, x)", "-inf"),
+        ("BESSEL_Y(-2, x)", "-inf"),
+        ("BESSEL_Y(3, x)", "±inf"),
+        ("BESSEL_Y(1/3, x)", "±inf"),
+        # An order too large for a closed form; `Y(-25/2, x)` is `J(25/2, x)`.
+        ("BESSEL_Y(25/2, x)", "±inf"),
+        ("BESSEL_Y(-25/2, x)", "0"),
+        ("BESSEL_J(2, x)", "0"),
+        ("BESSEL_J(25/2, x)", "0"),
+        ("BESSEL_J(-25/2, x)", "±inf"),
+        ("BESSEL_J(1/3, -x)", "0"),
+        ("BESSEL_J(-1/3, -x)", "±inf"),
+        ("BESSEL_I(-2, x)", "0"),
+        ("BESSEL_I(-25/2, x)", "±inf"),
+        ("BESSEL_I(1/3, -x)", "0"),
+        ("BESSEL_K(0, x)", "inf"),
+        ("BESSEL_K(-25/2, x)", "±inf"),
+    ],
+    ids=str,
+)
+async def test_a_standing_bessel_function_has_one_value_at_0_however_it_gets_there(
+    call, expected
+):
+    name, order = call.removesuffix(")").split("(")
+    order, argument = order.split(", ")
+    general = f"{name}(v, {argument})"
+    assert await answers(
+        call.replace("x", "0"),
+        f"SUBST({call}, x, 0)",
+        f"SUBST({general}, [v, x], [{order}, 0])",
+        f"SUBST(SUBST({general}, v, {order}), x, 0)",
+        f"SUBST(SUBST({general}, x, 0), v, {order})",
+        f"FIRST(VECTOR({call}, x, 0, 1))",
+        "> x := 0",
+        call,
+    ) == [expected] * 7
+
+
+@pytest.mark.parametrize(
+    "call, value",
+    [
+        ("BESSEL_J(3/2, x)", "0"),
+        ("BESSEL_Y(-3/2, x)", "0"),
+        ("BESSEL_I(3/2, x)", "0"),
+        ("SPHERICAL_BESSEL_J(0, x)", "1"),
+        ("KUMMER(1, 2, x)", "1"),
+        ("GAUSS(1, 1, 2, x)", "1"),
+    ],
+    ids=str,
+)
+async def test_a_closed_form_is_undefined_at_a_removable_point(call, value):
+    """The closed form is written without a case for 0, as `SIN(x)/x` is for
+    `SPHERICAL_BESSEL_J(0, x)`, and is `0/0` there; the call at 0 has its value."""
+    assert await answers(call.replace("x", "0"), f"SUBST({call}, x, 0)") == [value, "?"]
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        # Next to 1, the branch point, where the argument would round to it.
+        ("GAUSS(1/3, 2/3, 1/2, 1 - 10^-7) > 0", "true"),
+        ("GAUSS(1/3, 2/3, 1, 1 - 10^-10) < 100", "true"),
+        ("MAX(GAUSS(1/3, 2/3, 1, 1 - 10^-30), 100)", "100"),
+        ("SQRT(GAUSS(1/3, 2/3, 1/2, 8/9)^2)", "GAUSS(1/3, 2/3, 1/2, 8/9)"),
+        ("APPROX(GAUSS(1/3, 2/3, 1/2, 1 - 10^-20))", "8.660254038*10^9"),
+        ("APPROX(GAUSS(1/3, 2/3, 1, 1 - 10^-20))", "13.60336200"),
+        (
+            "APPROX(GAUSS(1/3, 2/3, 1/2, 1 - 10^-30), 40)",
+            "8.660254037844388134303898374195547376156*10^14",
+        ),
+        # Next to a pole of the lower parameter.
+        ("GAUSS(1/3, 2/3, -2 + 10^-12, 1/2) > 10^11", "true"),
+        ("APPROX(KUMMER(1/3, -2 + 10^-30, 1))", "2.014329230*10^29"),
+        # At a large argument, whose digits hold the phase.
+        ("SIGN(BESSEL_Y(0, 250001/7))", "1"),
+        ("SIGN(BESSEL_J(0, 1300001/7))", "1"),
+        ("MAX(BESSEL_J(0, 10000001/3), 0)", "0"),
+        ("APPROX(BESSEL_Y(0, 10^15 + 1/3))", "2.513625459*10^-8"),
+        # At an extremum of a polynomial too long to write out.
+        ("APPROX(GAUSS(-150, 151, 1, 1/2))", "-0.06503851448"),
+        ("APPROX(GAUSS(-102, 102, 1/2, 1/2))", "-1"),
+        # At a small argument, where Y and K are large.
+        ("APPROX(BESSEL_K(0, 10^-4000))", "9210.456303"),
+        ("SIGN(BESSEL_Y(0, 10^-4000))", "-1"),
+        # On either side of a root.
+        ("SIGN(BESSEL_J(0, 24048255576957727686/10^19))", "1"),
+        ("SIGN(BESSEL_J(0, 24048255576957727687/10^19))", "-1"),
+    ],
+    ids=str,
+)
+async def test_a_special_function_keeps_its_digits_where_it_is_sensitive(line, expected):
+    assert await answers(line) == [expected]
+
+
+async def test_a_bessel_function_of_a_symbolic_order_stands_at_0():
+    """A negative order may be an integer, where J and I are 0, or not, where they are
+    infinite, and Y may be anything."""
+    for name in ("BESSEL_J", "BESSEL_Y", "BESSEL_I"):
+        assert await answers(
+            f"SUBST({name}(v, x), x, 0)",
+            "> v :∈ Real (-inf, 0)",
+            f"{name}(v, 0)",
+        ) == [f"{name}(v, 0)"] * 2
+
+
+async def test_bessel_y_of_a_fractional_order_tends_to_its_own_limit_at_0():
+    # `Y(v, x)` goes as `COT(v*pi)*J(v, x)` for a negative order, whose sign depends on
+    # it: `Y(-2/3, x)` is above 0 near 0, and `Y(-1/3, x)` below.
+    assert await answers(
+        "LIM(BESSEL_Y(-1/3, x), x, 0, 1)",
+        "LIM(BESSEL_Y(-2/3, x), x, 0, 1)",
+        "LIM(BESSEL_Y(1/3, x), x, 0, 1)",
+        "LIM(BESSEL_Y(-25/2, x), x, 0, 1)",
+        "LIM(x^(2/3)*BESSEL_Y(-2/3, x), x, 0, 1)",
+        "SUBST(DIF(BESSEL_Y(-25/2, x), x), x, 0)",
+        "SUBST(DIF(BESSEL_Y(0, x), x), x, 0)",
+    ) == ["-inf", "inf", "-inf", "0", "SQRT(3)*2^(2/3)/(9*(1/3)!)", "0", "±inf"]
+
+
+async def test_a_definition_of_a_special_function_s_name_replaces_it():
+    assert await answers(
+        "> BESSEL_J(n, z) := n + z",
+        "BESSEL_J(0, x)",
+        "> GAUSS(v) := v^2",
+        "GAUSS(x)",
+        "DIF(BESSEL_Y(0, x), x)",
+    ) == ["x", "x^2", "-BESSEL_Y(1, x)"]
 
 
 def test_a_redefinition_is_an_entry_and_is_saved(session, tmp_path):
@@ -2399,22 +2548,25 @@ LIBRARY_CASES = [
         ("APPROX(BESSEL_J(-1, 1))", "-0.4400505857"),
         ("BESSEL_J(1/2, pi/2)", "2/pi"),
         ("[BESSEL_J(0, 0), BESSEL_J(2, 0)]", "[1, 0]"),
+        # A symbolic argument or order leaves the function standing by name.
+        ("BESSEL_J(0, z)", "BESSEL_J(0, z)"),
+        ("BESSEL_J(-3, z)", "-BESSEL_J(3, z)"),
+        ("BESSEL_J(1, -z)", "-BESSEL_J(1, z)"),
+        ("DIF(BESSEL_J(0, z), z)", "-BESSEL_J(1, z)"),
+        ("DIF(BESSEL_J(n, z), z)", "BESSEL_J(n - 1, z)/2 - BESSEL_J(n + 1, z)/2"),
+        ("INT(z*BESSEL_J(0, z), z)", "z*BESSEL_J(1, z)"),
+        ("TAYLOR(BESSEL_J(0, z), z, 0, 4)", "z^4/64 - z^2/4 + 1"),
+        ("VECTOR(BESSEL_J(k, 0), k, 0, 2)", "[1, 0, 0]"),
+        ("APPROX(BESSEL_J(0, 1), 40)", "0.7651976865579665514497175261026632209092"),
         # Half an odd integer as the order gives a closed form, with `1/SQRT(z)`, which
-        # holds for a negative `z` too. The Poisson integral holds only for orders above
-        # -1/2; a negative order comes by the recurrence from two between 0 and 2.
-        ("BESSEL_J(-1/2, z)", "IF(z = 0, ±inf, SQRT(2)*COS(z)/(SQRT(pi)*SQRT(z)))"),
-        (
-            "BESSEL_J(3/2, z)",
-            "IF(z = 0, 0, SQRT(2)*(SIN(z) - z*COS(z))/(SQRT(pi)*z^(3/2)))",
-        ),
+        # holds for a negative `z` too.
+        ("BESSEL_J(-1/2, z)", "SQRT(2)*COS(z)/(SQRT(pi)*SQRT(z))"),
+        ("BESSEL_J(3/2, z)", "SQRT(2)*(SIN(z) - z*COS(z))/(SQRT(pi)*z^(3/2))"),
         ("BESSEL_J(-1/2, -2)", "-#i*COS(2)/SQRT(pi)"),
         ("APPROX(BESSEL_J(-1/2, 1))", "0.4310988680"),
         ("APPROX(BESSEL_J(-3/2, 1))", "-1.102495575"),
         ("APPROX(BESSEL_J(1/2, 1))", "0.6713967071"),
-        (
-            "BESSEL_J(-2/3, z)",
-            "IF(z = 0, ±inf, 2*BESSEL_J(1/3, z)/(3*z) - BESSEL_J(4/3, z))",
-        ),
+        ("BESSEL_J(-2/3, z)", "BESSEL_J(-2/3, z)"),
         ("APPROX(BESSEL_J(-2/3, 1))", "0.1883402921"),
         ("APPROX(BESSEL_J(-7/3, 2))", "0.7847095582"),
         ("APPROX(BESSEL_J(-SQRT(2), 1))", "-1.073954238"),
@@ -2451,18 +2603,18 @@ LIBRARY_CASES = [
             "BESSEL_Y(-3, 0)]",
             "[±inf, ±inf, -inf, -inf, ±inf]",
         ),
-        # A non-integer order is BESSEL_J's, `(J(v)*COS(v*pi) - J(-v))/SIN(v*pi)`, in
-        # closed form for half an odd integer.
-        ("BESSEL_Y(1/2, z)", "IF(z = 0, ±inf, -SQRT(2)*COS(z)/(SQRT(pi)*SQRT(z)))"),
-        (
-            "BESSEL_Y(-3/2, z)",
-            "IF(z = 0, 0, SQRT(2)*(z*COS(z) - SIN(z))/(SQRT(pi)*z^(3/2)))",
-        ),
-        ("BESSEL_Y(5/2, -3)", "SQRT(6)*#i*(3*SIN(3) - 2*COS(3))/(9*SQRT(pi))"),
+        # Whether the order is even decides the value at 0.
+        ("BESSEL_Y(n, 0)", "BESSEL_Y(n, 0)"),
+        ("DIF(BESSEL_Y(0, z), z)", "-BESSEL_Y(1, z)"),
+        # On the negative axis, its branch cut, the value is the limit from above.
+        ("APPROX(BESSEL_Y(0, -3))", "0.3768500100 - 0.5201039098*#i"),
+        # Half an odd integer as the order gives a closed form.
+        ("BESSEL_Y(1/2, z)", "-SQRT(2)*COS(z)/(SQRT(pi)*SQRT(z))"),
+        ("BESSEL_Y(-3/2, z)", "SQRT(2)*(z*COS(z) - SIN(z))/(SQRT(pi)*z^(3/2))"),
+        ("BESSEL_Y(5/2, -3)", "-SQRT(6)*#i*(2*COS(3) - 3*SIN(3))/(9*SQRT(pi))"),
         ("APPROX(BESSEL_Y(1/2, 1))", "-0.4310988680"),
         ("APPROX(BESSEL_Y(5/2, 1))", "-2.876387857"),
         ("APPROX(BESSEL_Y(-7/3, 2))", "-0.1485849051"),
-        # Real, though its integral's quadrature has an imaginary part of rounding noise.
         ("APPROX(BESSEL_Y(-2/3, 1))", "0.7991914748"),
         ("APPROX(BESSEL_Y(1/3, -1))", "-0.1394008206 + 0.9723257061*#i"),
         ("APPROX(BESSEL_Y(1/2 + #i, 1))", "-0.9388020620 - 0.6819110928*#i"),
@@ -2734,6 +2886,23 @@ LIBRARY_CASES = [
         "KUMMER",
         ("KUMMER(1, 2, z)", "(#e^z - 1)/z"),
         ("APPROX(KUMMER(1, 2, 1))", "1.718281828"),
+        ("KUMMER(a, b, z)", "KUMMER(a, b, z)"),
+        ("DIF(KUMMER(a, b, z), z)", "a*KUMMER(a + 1, b + 1, z)/b"),
+        ("[KUMMER(a, b, 0), KUMMER(0, b, z), KUMMER(a, a, z)]", "[1, 1, #e^z]"),
+        ("KUMMER(-2, 3, z)", "z^2/12 - 2*z/3 + 1"),
+        # The error functions are even quotients, so either root of `z` serves.
+        ("KUMMER(1/2, 3/2, z)", "SQRT(pi)*ERFI(SQRT(z))/(2*SQRT(z))"),
+        ("KUMMER(1/2, 3/2, -z)", "SQRT(pi)*ERF(SQRT(z))/(2*SQRT(z))"),
+        # A lower parameter of at most 0 divides by 0 unless the series ends before.
+        ("[KUMMER(-1, -2, z), KUMMER(1/3, -2, 1)]", "[z/2 + 1, ?]"),
+        (
+            "APPROX(KUMMER(1/3, 1/4, -100), 30)",
+            "-0.0618932756873071068320394989968",
+        ),
+        (
+            "VECTOR(LIM(KUMMER(1/3, 1/2, z), z, k), k, [-inf, inf])",
+            "[0, inf]",
+        ),
     ),
     (
         "KUMMER_SERIES",
@@ -2744,6 +2913,25 @@ LIBRARY_CASES = [
         "GAUSS",
         ("GAUSS(1, 1, 3, 1)", "2"),
         ("APPROX(GAUSS(1, 1, 2, 1/2))", "1.386294361"),
+        ("GAUSS(1, 1, 2, z)", "-LN(1 - z)/z"),
+        ("GAUSS(a, b, c, z)", "GAUSS(a, b, c, z)"),
+        ("DIF(GAUSS(a, b, c, z), z)", "a*b*GAUSS(a + 1, b + 1, c + 1, z)/c"),
+        ("[GAUSS(a, b, c, 0), GAUSS(a, b, b, z)]", "[1, (1 - z)^(-a)]"),
+        ("GAUSS(-2, 1, 3, z)", "z^2/6 - 2*z/3 + 1"),
+        ("GAUSS(1/2, 1/2, 3/2, z^2)", "ASIN(ABS(z))/ABS(z)"),
+        ("GAUSS(1/2, 1, 3/2, -z^2)", "ATAN(ABS(z))/ABS(z)"),
+        # Gauss's theorem at 1 holds for `c > a + b`; else the function is infinite.
+        ("GAUSS(1/2, 1/2, 2, 1)", "4/pi"),
+        ("GAUSS(a, b, c, 1)", "GAUSS(a, b, c, 1)"),
+        ("[GAUSS(1, 1, 2, 1), GAUSS(2, 2, 3, 1)]", "[inf, ±inf]"),
+        ("[GAUSS(1, 1, -2, z), GAUSS(1, 1, -2, 1/2)]", "[GAUSS(1, 1, -2, z), ?]"),
+        # On the branch cut the value is the limit from below, in closed form or not.
+        ("GAUSS(1, 1, 2, 3)", "-LN(2)/3 - #i*pi/3"),
+        ("APPROX(GAUSS(1/2, 1, 3/2, 3))", "0.3801729981 - 0.9068996821*#i"),
+        (
+            "APPROX(GAUSS(1/3, 1/2, 3/2, 2), 20)",
+            "1.1426163704211590631 - 0.39479502493196777332*#i",
+        ),
     ),
     (
         "GAUSS_SERIES",

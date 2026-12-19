@@ -540,7 +540,7 @@ def test_a_head_carrying_tuples_writes_them_as_vectors():
     ("expression", "expected"),
     [
         (sp.hyper((1, 2), (3,), x), '"hyper([1, 2], [3], x)"'),
-        (sp.besselj(1, x) + 1, '"besselj(1, x)" + 1'),
+        (sp.hankel1(1, x) + 1, '"hankel1(1, x)" + 1'),
         (sp.uppergamma(y, x), '"uppergamma(y, x)"'),
     ],
     ids=str,

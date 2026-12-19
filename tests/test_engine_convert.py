@@ -481,8 +481,8 @@ def test_a_substitution_converts_back_from_the_vectors_it_is_written_as():
 def test_a_sympy_class_name_is_no_function_name(text, letters):
     """Function names come from the notation, not from sympy's exported classes.
 
-    Sympy's hypergeometric and Bessel functions and incomplete gammas have no name here,
-    so their sympy names are read like any undefined name: letter by letter, with known
+    Sympy's names of its hypergeometric and Bessel functions and incomplete gammas are no
+    names here, so they are read like any undefined name: letter by letter, with known
     functions found among the letters as in any word.
     """
     converted = convert(text)

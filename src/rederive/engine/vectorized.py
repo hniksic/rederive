@@ -71,6 +71,40 @@ def _fresnel(value: Any) -> Any:
     return scipy.special.fresnel(array)
 
 
+def _reals(*arguments: Any) -> list[Any]:
+    """The arguments as real arrays, raising if one is not real."""
+    arrays = [np.asarray(argument) for argument in arguments]
+    if any(np.iscomplexobj(array) and np.any(array.imag != 0) for array in arrays):
+        raise TypeError("not real")
+    return [np.real(array) for array in arrays]
+
+
+def _kummer(*arguments: Any) -> Any:
+    """Kummer's function of real arguments by scipy, raising on others.
+
+    `scipy.special.hyp1f1` has an accurate algorithm for real arguments only.
+    """
+    import scipy.special
+
+    return scipy.special.hyp1f1(*_reals(*arguments))
+
+
+def _gauss(*arguments: Any) -> Any:
+    """Gauss's hypergeometric function by scipy where it is real, raising elsewhere.
+
+    On the branch cut, above 1, `scipy.special.hyp2f1` of a real argument is infinite,
+    and of a complex one takes the limit from above where the engine, as mpmath, takes
+    the one from below: `hyp2f1(1, 1, 2, 3 + 0j)` has the imaginary part 1.047 for
+    -1.047 (scipy 1.18.1).
+    """
+    import scipy.special
+
+    *parameters, point = _reals(*arguments)
+    if np.any(point > 1):
+        raise TypeError("on the branch cut")
+    return scipy.special.hyp2f1(*parameters, point)
+
+
 def _zeta(*arguments: Any) -> Any:
     """The Riemann zeta function by scipy, raising on the Hurwitz zeta function.
 
@@ -198,6 +232,8 @@ CORRECTED: dict[str, Callable[..., Any]] = {
     "factorial": _factorial,
     "loggamma": _loggamma,
     "fresnel": _fresnel,
+    "Kummer": _kummer,
+    "Gauss": _gauss,
     "zeta": _zeta,
     "quad": _quadrature,
     "nquad": _quadrature,

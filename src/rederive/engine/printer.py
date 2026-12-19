@@ -145,6 +145,8 @@ _FUNCTION_NAMES = {
     "SymmetricModulo": "MODS",
     # Sympy's special functions that the utility library names. The complete elliptic
     # integrals are those of the angle `pi/2` (see `TreePrinter._print_elliptic_k`).
+    "besselj": "BESSEL_J",
+    "bessely": "BESSEL_Y",
     "besseli": "BESSEL_I",
     "besselk": "BESSEL_K",
     "elliptic_f": "ELLIPTIC_F",

@@ -541,6 +541,28 @@ def test_a_fresnel_integral_is_right_at_four():
     assert abs(closure("FRESNEL_COS(x)")(np.array([4.0]))[0] - 0.49842603) < 1e-6
 
 
+def test_bessel_and_hypergeometric_functions_plot():
+    for text, places, expected in [
+        ("BESSEL_J(0, x)", [-1, 0, 1], [0.76519769, 1, 0.76519769]),
+        ("BESSEL_Y(0, x)", [1, 2], [0.08825696, 0.51037567]),
+        ("KUMMER(1/3, 3/2, x)", [-30, 1], [0.30685549, 1.29753278]),
+        ("GAUSS(1/3, 3/2, 11/5, x)", [-30, 1/2], [0.37905003, 1.15852636]),
+        # Next to 0, where a closed form with a power of `x` below the line cancels.
+        ("KUMMER(1, 3, x)", [1e-4], [1.00003333]),
+        ("KUMMER(1, 6, x)", [1e-4], [1.00001667]),
+        ("GAUSS(2, 3, 6, x)", [1e-4], [1.00010001]),
+    ]:
+        values = closure(text)(np.array(places, dtype=float))
+        assert values == pytest.approx(expected, abs=1e-7), text
+
+
+def test_a_hypergeometric_function_is_below_its_branch_cut_in_a_plot():
+    # Scipy takes the value from above the cut, with the other sign.
+    values = closure("IM(GAUSS(1/3, 1/2, 3/2, x))")(np.array([0.5, 2.0]))
+    assert values == pytest.approx([0, -0.39479502], abs=1e-7)
+    assert np.isnan(closure("GAUSS(1/3, 1/2, 3/2, x)")(np.array([2.0]))[0])
+
+
 def test_a_hurwitz_zeta_below_order_one_plots():
     # `scipy.special.zeta(s, a)` is NaN below order 1 rather than refusing.
     value = closure("ZETA(x, 2)")(np.array([-1.5]))[0]
