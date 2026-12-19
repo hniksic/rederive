@@ -1209,9 +1209,18 @@ def _exponentials_taken_out(total: sp.Add) -> sp.Basic:
     return sp.Add(*terms, evaluate=False)
 
 
+# SymPy behavior, still in 1.15.0rc3: `2**(n + 1)/2**(n + 1)` is left as `2**(-n -
+# 1)*2**(n + 1)`, so a term isn't divided by a factor to leave its cofactor: the quotients
+# would share an exponential factor again, without end.
 def _taken_out(factor: sp.Basic, terms: list[sp.Basic]) -> sp.Basic:
-    """The sum of `terms` as `factor` times the sum of their cofactors."""
-    cofactors = sp.Add(*(term / factor for term in terms))
+    """The sum of `terms` as `factor`, the product of the exponential factors of each,
+    times the sum of their cofactors, the products of their other factors."""
+    cofactors = sp.Add(
+        *(
+            sp.Mul(*(f for f in sp.Mul.make_args(term) if not _is_exponential(f)))
+            for term in terms
+        )
+    )
     # The sign of a bracket of negated terms goes in front: `-#e^x*(x + 1)`.
     sign = -1 if _all_negated(cofactors) else 1
     cofactors *= sign

@@ -370,6 +370,14 @@ SUMMATION_FORMULAS = [
     ("SUM(k^4, k, 1, n)", "n*(n + 1)*(2*n + 1)*(3*n^2 + 3*n - 1)/30"),
     # A vector is summed element by element, each giving a formula.
     ("SUM([k, k^2], k, 0, n)", "[n*(n + 1)/2, n*(n + 1)*(2*n + 1)/6]"),
+    # A polynomial times a power of the index, with the power taken out of its terms.
+    ("SUM(k*2^k, k, 1, n)", "2^(n + 1)*(n - 1) + 2"),
+    ("SUM(k*3^k, k, 1, n)", "3^(n + 1)*(2*n - 1)/4 + 3/4"),
+    ("SUM(k*(3/4)^k, k, 1, n)", "12 - 3*(3/4)^n*(n + 4)"),
+    (
+        "SUM(k*a^k, k, 1, n)",
+        "IF(a = 1, n^2/2 + n/2, a*(a*a^n*n - a^n*(n + 1) + 1)/(a - 1)^2)",
+    ),
 ]
 
 
@@ -470,6 +478,30 @@ def test_a_summation_formula_keeps_the_shape_it_comes_in(text, expected):
     `test_a_polynomial_is_not_factored_for_having_a_common_factor`).
     """
     assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    "summand",
+    [
+        "k*2^k",
+        "k^2*2^k",
+        "k^3*3^k",
+        "k*2^(k + 1)",
+        "k*2^k*3^k",
+        "k*2^k/3^k",
+        "k*(1/2)^k",
+        "(3*k + 1)*SQRT(2)^k",
+        "k*(-2)^k",
+        "k*pi^k",
+    ],
+)
+@pytest.mark.parametrize("low", [-2, 1])
+def test_a_polynomial_times_a_power_sums_to_what_its_terms_add_up_to(summand, low):
+    closed = simp(f"SUM({summand}, k, {low}, n)")
+    assert "SUM" not in closed
+    for high in range(low, low + 4):
+        added = f"SUM({summand}, k, {low}, {high})"
+        assert simp(f"EXPAND(SUBST({closed}, n, {high}) - {added})") == "0"
 
 
 def test_a_variable_with_a_value_is_differentiated_in_then_given_its_value():

@@ -715,6 +715,20 @@ def test_an_exponential_common_to_the_terms_is_taken_out_once():
     assert sp.expand(written - (y2 - y1 - a * y1**2) * power) == 0
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2^(n + 1)*n - 2^(n + 1) + 2", "2^(n + 1)*(n - 1) + 2"),
+        ("2^(n + 1)*n - 2^(n + 1)", "2^(n + 1)*(n - 1)"),
+        ("pi^(n + 1)*n - pi^(n + 1) + 2", "pi^(n + 1)*(n - 1) + 2"),
+    ],
+    ids=str,
+)
+def test_a_power_to_a_sum_is_taken_out_of_the_terms_written_with_it(text, expected):
+    # Sympy does not cancel `2^(n + 1)` against `2^(-n - 1)`.
+    assert simp(text) == expected
+
+
 def test_the_normal_form_does_not_depend_on_which_equal_numbers_are_shared():
     # Sympy does not intern its numbers: after its cache is cleared, `Integer(4)` is a
     # new object, equal to the old one. A product whose coefficient and the side of a
