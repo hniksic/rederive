@@ -156,8 +156,8 @@ ARBITRARY = re.compile(r"@(\d+)")
 INTEGER = re.compile(r"@n(\d+)")
 
 #: What reading a line of a file may raise when the line can't be read. Besides syntax
-#: errors, that is an expression nested deeper than the parser's recursion allows,
-#: which a file can hold in thousands of levels.
+#: errors, among them nesting too deep, that is running out of stack on what follows,
+#: such as drawing the expression, where a platform gives less of it.
 UNREADABLE = (DeriveSyntaxError, RecursionError)
 
 #: Maps a label number to its replacement, or to None to leave it unchanged.

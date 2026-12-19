@@ -14,12 +14,12 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from rederive.model.expr import Kind, Node
-from rederive.syntax.errors import DeriveSyntaxError
+from rederive.model.expr import Kind, Node, tree_depth
+from rederive.syntax.errors import NESTED_TOO_DEEPLY, DeriveSyntaxError
 from rederive.syntax.languages import LANGUAGES, Language, write_source
 from rederive.syntax.lexer import Lexer, is_name, numeral_value
 from rederive.syntax.names import PARSING_SETTINGS
-from rederive.syntax.parser import Parser
+from rederive.syntax.parser import MAX_DEPTH, MAX_TREE_DEPTH, Parser
 from rederive.syntax.source import Source
 from rederive.syntax.state import (
     CaseMode,
@@ -154,7 +154,37 @@ def _parsed(parser: Parser, source: Source, state: ParseState) -> ParseResult:
     tables = state.tables()
     try:
         node = parser.parse()
+        # A tree has no more levels than its text has characters, unless a label stands
+        # for some of them, so most need no look.
+        start = parser.lexer.start
+        long = 2 * (parser.lexer.limit - start) >= MAX_DEPTH
+        if (long or parser.referred) and _too_deep(node, state):
+            raise parser.too_deep(start)
     except DeriveSyntaxError:
         state.restore(tables)
         raise
     return ParseResult(node, tuple(parser.declarations), source)
+
+
+def _too_deep(node: Node, state: ParseState) -> bool:
+    """Whether `node` is too deep to draw and compute, or too deep to read again as the
+    writer writes it.
+
+    The writer puts parentheses where none need be typed, `x^(x^2)` for `x^x^2`, so the
+    text it saves may nest deeper than the one read, by up to two levels for each level of
+    the tree.
+    """
+    depth = tree_depth(node)
+    if 2 * depth <= MAX_DEPTH:
+        return False
+    if depth > MAX_TREE_DEPTH:
+        return True
+    source = Source.from_line(write_expression(node))
+    tables = state.tables()
+    try:
+        Parser(Lexer(source, state, 0, len(source.text))).parse()
+    except DeriveSyntaxError as error:
+        return error.message == NESTED_TOO_DEEPLY
+    finally:
+        state.restore(tables)
+    return False

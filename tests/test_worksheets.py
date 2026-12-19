@@ -12,6 +12,7 @@ import pytest
 from dfwsheet import OLD, Sheet, derive5, rtf
 
 from rederive.engine.client import DomainKind
+from rederive.model.expr import Kind
 from rederive.model.session import Entry, Note, Session
 from rederive.syntax import write_expression
 
@@ -1052,3 +1053,32 @@ async def test_greek_letters_with_digits_name_functions_and_variables(
         assert await simplified(each, "#1") == "π2 + 7"
         assert await simplified(each, "h(3)") == "2*pi + 5"
         assert await simplified(each, "Π0(2) + Γ(5)") == "30"
+
+
+@pytest.mark.parametrize("suffix", ["dfw", "mth"])
+async def test_shuffle_calls_nested_past_thirty_levels(session, tmp_path, suffix):
+    """A list built by one `APPEND` in another, as Shuffle.dfw of Derive Newsletter 121
+    nests them, deeper than a file could nest if each level took a level of Python's own
+    recursion limit for every level of precedence. It is also saved so that it loads."""
+    levels = 400
+    text = "APPEND(" * levels + "[a]" + ",[b])" * levels
+    path = tmp_path / "shuffle.dfw"
+    sheet = Sheet()
+    sheet.expression(text)
+    sheet.write(path)
+    assert not session.load(path)
+    assert session.entries[0].node.kind is Kind.CALL
+    saved = tmp_path / f"saved.{suffix}"
+    session.save(saved)
+    again = Session()
+    assert not again.load(saved)
+    assert texts(again) == texts(session)
+    assert await simplified(again, "DIMENSION(#1)") == str(levels + 1)
+
+
+def test_an_expression_nested_past_the_limit_is_kept_as_a_string(session, tmp_path):
+    path = math_file(tmp_path / "deep.mth", "(" * 50_000 + "x" + ")" * 50_000, "", "y")
+    report = session.load(path)
+    assert report.strings == [1]
+    assert session.entries[0].node.kind is Kind.STRING
+    assert texts(session)[1] == "y"

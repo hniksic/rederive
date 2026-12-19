@@ -20,7 +20,9 @@ from rederive.syntax import (
     VariableInfo,
     parse_expression,
     parse_source,
+    written,
 )
+from rederive.syntax.parser import Parser
 
 
 def parse(text, state=None):
@@ -1179,3 +1181,119 @@ def test_a_word_operator_spelled_otherwise_is_a_name_in_operand_position():
     assert sexpr("[col, iff]", word) == "(vec col iff)"
     sensitive = ParseState(input_mode=InputMode.WORD, case_mode=CaseMode.SENSITIVE)
     assert sexpr("m row 2", sensitive) == "(juxt m row 2)"
+
+
+# -- nesting ------------------------------------------------------------------
+
+
+#: An expression nested `n` levels deep, by what it nests.
+NESTED = {
+    "calls": lambda n: "REST(" * n + "v" + ")" * n,
+    "calls of two": lambda n: "APPEND(" * n + "[a]" + ", [b])" * n,
+    "unknown calls": lambda n: "g(x, " * n + "2" + ")" * n,
+    "conditionals": lambda n: "IF(x > 1, 1, " * n + "2" + ")" * n,
+    "parentheses": lambda n: "(" * n + "x" + " + 1)" * n,
+    "needless parentheses": lambda n: "(" * n + "x" + ")" * n,
+    "vectors": lambda n: "[" * n + "x" + "]" * n,
+    "sets": lambda n: "{" * n + "x" + "}" * n,
+    "bars": lambda n: "|1 + " * n + "x" + "|" * n,
+    "quotients": lambda n: "1/(1 + " * n + "x" + ")" * n,
+    "powers": lambda n: "x^" * n + "2",
+    "fenced powers": lambda n: "x^(" * n + "2" + ")" * n,
+    "signs": lambda n: "-" * n + "x",
+    "negations": lambda n: "NOT " * n + "x",
+    "quotes": lambda n: "'" * n + "x",
+    "bare applications": lambda n: "SIN " * n + "x",
+    "function powers": lambda n: "SIN^(" * n + "2" + ") x" * n,
+    "subscripts": lambda n: "a SUB (" * n + "1" + ")" * n,
+    "assignments": lambda n: "a := " * n + "1",
+    "definitions": lambda n: "[F(t) := " * n + "1" + "]" * n,
+}
+
+
+@pytest.mark.parametrize("nested", NESTED.values(), ids=NESTED)
+def test_hundreds_of_levels_read_and_read_back_as_written(nested):
+    """Derive User Group worksheets nest calls past thirty levels, where a parser that
+    takes a call per level of precedence meets Python's own recursion limit."""
+    node = parse(nested(300)).node
+    text, tree = written(node)
+    assert written(parse(text).node) == (text, tree)
+
+
+@pytest.mark.parametrize("nested", NESTED.values(), ids=NESTED)
+def test_nesting_past_the_limit_is_a_syntax_error(nested):
+    with pytest.raises(DeriveSyntaxError, match="Expression nested too deeply"):
+        parse(nested(1001))
+
+
+@pytest.mark.parametrize("operator", ["/", " SUB ", "=", " IMP ", "\\"])
+def test_a_chain_of_operators_nests_as_deep_as_it_is_long(operator):
+    """Its tree does, though its text has no brackets, and drawing a tower of fractions
+    takes the square of its height."""
+    parse(operator.join(["1"] * 900))
+    with pytest.raises(DeriveSyntaxError, match="Expression nested too deeply"):
+        parse(operator.join(["1"] * 20_000))
+
+
+def test_a_tree_made_deep_by_labels_is_refused():
+    """A label stands for the whole tree of an entry, however short the line."""
+    deep = parse("SIN(" * 990 + "x" + ")" * 990).node
+    parse_expression("SIN(#1)", ParseState(), {1: deep}.get)
+    with pytest.raises(DeriveSyntaxError, match="Expression nested too deeply"):
+        parse_expression("SIN(" * 20 + "#1" + ")" * 20, ParseState(), {1: deep}.get)
+
+
+def test_factorials_are_written_no_deeper_than_reads():
+    """`(x!)!` is written with the parentheses, as `x!!` may be the double factorial."""
+    text = written(parse("x" + "!" * 900).node)[0]
+    assert written(parse(text).node)[0] == text
+    with pytest.raises(DeriveSyntaxError, match="Expression nested too deeply"):
+        parse("x" + "!" * 1100)
+
+
+def test_a_definition_nested_too_deeply_declares_nothing():
+    state = ParseState()
+    with pytest.raises(DeriveSyntaxError):
+        parse("F(t) := " + NESTED["calls"](2000), state)
+    assert not state.functions
+    assert not state.variables
+
+
+@pytest.mark.parametrize("name", ["powers", "negations"])
+def test_what_reads_is_written_no_deeper_than_reads(name):
+    """The writer fences each operand, `x^(x^2)` for `x^x^2`, so an expression within
+    the limit as typed may be past it as saved, and is then refused when typed."""
+    parse(NESTED[name](490))
+    with pytest.raises(DeriveSyntaxError, match="Expression nested too deeply"):
+        parse(NESTED[name](900))
+
+
+def test_nested_exponents_of_a_folded_name_are_read_once(monkeypatch):
+    """Whether `n` is the function `N` depends on what follows the exponent, which is
+    read ahead, by a parser of its own. Reading it twice at each level would never end at
+    hundreds of levels, so the parsers are counted at a few first."""
+    state = ParseState()
+    state.declare(FunctionDeclaration("N", ("t",), True))
+    made = []
+    start = Parser.__init__
+
+    def counted(self, *args, **kwargs):
+        made.append(self)
+        start(self, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Parser, "__init__", counted)
+        # An exponent that declares a name is read again, but not ahead.
+        for innermost in ("2", "aa := 2"):
+            made.clear()
+            parse("n^(" * 10 + innermost + ")" * 10, state)
+            assert len(made) == 1 + 10
+    assert sexpr("n^(n^2)", state) == "(^ n (^ n 2))"
+    node = parse("n^(" * 300 + "2" + ")" * 300, state).node
+    assert written(node)[0] == "n^(" * 299 + "n^2" + ")" * 299
+    # The same where the innermost exponent doesn't read, or declares a name.
+    with pytest.raises(DeriveSyntaxError) as raised:
+        parse("n^(" * 300 + "+" + ")" * 300, state)
+    assert raised.value.offset == 901
+    result = parse("n^(" * 100 + "aa := 2" + ")" * 100, state)
+    assert result.declarations == (VariableDeclaration("aa", has_value=True),)

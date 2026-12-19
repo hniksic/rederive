@@ -98,6 +98,50 @@ class Node:
     def is_atom(self) -> bool:
         return not self.children
 
+    def __reduce__(self) -> tuple:
+        """Pickle the tree as a flat list. Pickling it node by node recurses in C, a
+        kilobyte or more of stack per level, which a thread of the app, or the browser,
+        may not have for a tree as deep as the parser reads."""
+        return _unflattened, (_flattened(self),)
+
+
+#: A node as it is pickled: its fields, with its children's places in the list in place of
+#: the children.
+_Flat = tuple[Kind, int, int, tuple[int, ...], str | None, str | None]
+
+
+def _flattened(root: Node) -> list[_Flat]:
+    """The nodes of the tree, each after its children, a node that occurs several times
+    listed once."""
+    places: dict[int, int] = {}
+    flat: list[_Flat] = []
+    pending = [root]
+    while pending:
+        node = pending[-1]
+        if id(node) in places:
+            pending.pop()
+            continue
+        missing = [child for child in node.children if id(child) not in places]
+        if missing:
+            pending.extend(missing)
+            continue
+        pending.pop()
+        places[id(node)] = len(flat)
+        children = tuple(places[id(child)] for child in node.children)
+        flat.append(
+            (node.kind, node.start, node.end, children, node.value, node.surface)
+        )
+    return flat
+
+
+def _unflattened(flat: list[_Flat]) -> Node:
+    """The tree `_flattened` listed."""
+    nodes: list[Node] = []
+    for kind, start, end, places, value, surface in flat:
+        children = tuple(nodes[place] for place in places)
+        nodes.append(Node(kind, start, end, children, value, surface))
+    return nodes[-1]
+
 
 #: The `value` of the `PARAMS` of a variadic head.
 VARIADIC = "variadic"
@@ -137,6 +181,20 @@ def logical_run(node: Node) -> list[Node]:
         operands.append(left)
     operands.append(node)
     return operands
+
+
+def tree_depth(root: Node) -> int:
+    """How many levels of nodes the tree has, a chain of `AND`, `OR` or `XOR` counting as
+    one however long it is (see `logical_run`)."""
+    deepest = 0
+    pending = [(root, 1)]
+    while pending:
+        node, level = pending.pop()
+        deepest = max(deepest, level)
+        run = node.kind in (Kind.AND, Kind.OR, Kind.XOR)
+        children = logical_run(node) if run else node.children
+        pending.extend((child, level + 1) for child in children)
+    return deepest
 
 
 def depth(node: Node) -> int:

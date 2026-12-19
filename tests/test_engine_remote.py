@@ -12,6 +12,7 @@ event (a request being sent, a worker not yet up) by wrapping one method on the
 instance, so it lands at the intended point on both fast and loaded machines.
 """
 
+import pickle
 import signal
 import threading
 import time
@@ -214,6 +215,41 @@ async def test_a_session_given_one_computes_through_it(remote):
     session = Session(runner=remote)
     session.author("(x + 1)*(x - 1)")
     assert (await session.expand("#1")).text == "x^2 - 1"
+
+
+@pytest.mark.parametrize(
+    ("text", "answer"),
+    [
+        ("REST(" * 400 + "[a, b]" + ")" * 400, "[]"),
+        ("APPEND(" * 400 + "[a]" + ", [b])" * 400, "[a" + ", b" * 400 + "]"),
+        ("(" * 400 + "x" + " + 1)" * 400, "x + 400"),
+        ("[" * 400 + "1 + 1" + "]" * 400, "[" * 400 + "2" + "]" * 400),
+        ("x^" * 400 + "2", "x^(" * 399 + "x^2" + ")" * 399),
+        ("IF(1 > 2, 1, " * 400 + "x" + ")" * 400, "x"),
+    ],
+    ids=["calls", "calls of two", "parentheses", "vectors", "powers", "conditionals"],
+)
+async def test_a_deeply_nested_expression_goes_through_the_child(remote, text, answer):
+    session = Session(runner=remote)
+    session.author(text)
+    assert (await session.simplify("#1")).text == answer
+
+
+def test_a_deep_tree_is_pickled_on_a_small_stack():
+    """As on a thread of the app, whose stack is far smaller on some platforms than the
+    main one's."""
+    node = tree("SIN(" * 900 + "x" + ")" * 900)
+    copies = []
+    previous = threading.stack_size(256 << 10)
+    try:
+        thread = threading.Thread(
+            target=lambda: copies.append(pickle.loads(pickle.dumps(node)))
+        )
+        thread.start()
+    finally:
+        threading.stack_size(previous)
+    thread.join()
+    assert copies == [node]
 
 
 async def test_a_program_past_the_step_limit_its_context_sets_is_reported(remote):

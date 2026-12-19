@@ -18,6 +18,9 @@ if TYPE_CHECKING:
 UNEXPECTED_CHARACTER = "Syntax error: Unexpected special character"
 UNEXPECTED_DELIMITER = "Syntax error: Unexpected delimiter"
 
+#: The message for an expression nested deeper than is read.
+NESTED_TOO_DEEPLY = "Expression nested too deeply"
+
 
 class DeriveSyntaxError(Exception):
     """A rejected expression.

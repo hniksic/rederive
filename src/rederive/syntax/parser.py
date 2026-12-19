@@ -41,7 +41,11 @@ from rederive.model.expr import (
     parameter_names,
 )
 from rederive.syntax import names
-from rederive.syntax.errors import UNEXPECTED_DELIMITER, DeriveSyntaxError
+from rederive.syntax.errors import (
+    NESTED_TOO_DEEPLY,
+    UNEXPECTED_DELIMITER,
+    DeriveSyntaxError,
+)
 from rederive.syntax.lexer import QUOTE, Lexer, is_letter
 from rederive.syntax.state import (
     CaseMode,
@@ -58,6 +62,20 @@ from rederive.syntax.state import (
     reserved,
 )
 from rederive.syntax.tokens import Token, TokenKind
+
+#: How deep an expression may nest: brackets and calls within each other, and operators
+#: that stand before their operand (signs, `NOT`, `'`, bare applications, exponents).
+#: Each level takes the parser some thirty Python calls, one for each level of
+#: precedence, and what walks the tree afterwards fewer; the recursion limit the package
+#: sets has room for all of them. A count rather than that limit stops the parser, so
+#: that what reads is the same everywhere and leaves room for the rest of the program.
+MAX_DEPTH = 1000
+
+#: How deep the tree of an expression may be. A level of nesting may put several nodes on
+#: top of each other, as `1/(1 + ...)` does, and a chain of operators read in a loop, such
+#: as `a/b/c/...`, nests its tree as deep as it is long. Drawing is what limits this: a
+#: tower of fractions takes memory by the square of its height.
+MAX_TREE_DEPTH = 2 * MAX_DEPTH
 
 _FACTOR_KINDS = (
     TokenKind.NUMBER,
@@ -107,6 +125,19 @@ class _Parsed:
         return cls(node, node.start, node.end)
 
 
+@dataclass(frozen=True)
+class _Scouted:
+    """What reading an exponent ahead found (see `Parser._applied_past`)."""
+
+    applied: bool
+    """Whether an operand follows the exponent, or it doesn't read."""
+    end: int
+    """Where the exponent ends."""
+    exponent: _Parsed | DeriveSyntaxError | None
+    """The exponent, or the error reading it raises, for `Parser._exponent` to take; None
+    if it must be read again, for what it declares."""
+
+
 class Parser:
     """Parser for a single expression.
 
@@ -127,6 +158,9 @@ class Parser:
         self.referred = False
         self.pos = lexer.start
         self.bars = 0
+        self.depth = 0
+        #: The exponents read ahead, by where they start (see `_applied_past`).
+        self.scouted: dict[int, _Scouted] = {}
         self.declarations: list[Declaration] = []
         #: Parameters spelled like a name known before they were declared, which stay
         #: what they were once the definition is read.
@@ -167,6 +201,18 @@ class Parser:
         else:
             message = f"{written} is a reserved name"
         return DeriveSyntaxError(offset, expected, self.lexer.source, message)
+
+    def descend(self) -> None:
+        """Go one level deeper into the expression, or refuse to past `MAX_DEPTH`. The
+        caller takes the level back once it has read it; an error ends the parse."""
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            raise self.too_deep(self.peek().start)
+
+    def too_deep(self, offset: int) -> DeriveSyntaxError:
+        """The error for an expression nested too deeply, at `offset`."""
+        source = self.lexer.source
+        return DeriveSyntaxError(offset, "less nesting", source, NESTED_TOO_DEEPLY)
 
     def expect(self, text: str, expected: str) -> Token:
         token = self.peek()
@@ -231,11 +277,13 @@ class Parser:
 
     def equivalence(self) -> _Parsed:
         """`IFF`, the loosest operator, left-associative like `IMP`."""
+        self.descend()
         left = self.implication()
         while self._word(self.peek(), "IFF"):
             self._take()
             right = self.implication()
             left = _combine(Kind.IFF, left, right)
+        self.depth -= 1
         return left
 
     def implication(self) -> _Parsed:
@@ -276,7 +324,9 @@ class Parser:
         token = self.peek()
         if _is_op(token, "NOT"):
             self.advance()
+            self.descend()
             operand = self.negation()
+            self.depth -= 1
             return _Parsed(
                 Node(Kind.NOT, token.start, operand.hi, (operand.node,)),
                 token.start,
@@ -409,7 +459,9 @@ class Parser:
         if not _is_op(token, *_SIGNS):
             return None
         self.advance()
+        self.descend()
         operand = inner()
+        self.depth -= 1
         node = Node(
             Kind.UNOP,
             token.start,
@@ -427,8 +479,21 @@ class Parser:
             self.advance()
             # Right-associative. The exponent may have its own sign, which applies only
             # to the exponent: `a^-b*c` is `(a^(-b))·c`.
-            return _combine(Kind.BINOP, base, self.factor(), "^", token.surface)
+            return _combine(Kind.BINOP, base, self._exponent(), "^", token.surface)
         return base
+
+    def _exponent(self) -> _Parsed:
+        """The exponent after a `^`, taken as read if it was read ahead."""
+        known = self.scouted.get(self.pos)
+        if known is not None and known.exponent is not None:
+            if isinstance(known.exponent, DeriveSyntaxError):
+                raise known.exponent
+            self.pos = known.end
+            return known.exponent
+        self.descend()
+        exponent = self.factor()
+        self.depth -= 1
+        return exponent
 
     def chain(self) -> _Parsed:
         """An application with its subscript links and postfix operators, left to right.
@@ -576,7 +641,9 @@ class Parser:
         self.advance()
         if not self.starts_operand(self.peek()) or _is_op(self.peek(), *_SIGNS):
             raise self.error(self.peek().start, "an operand")
+        self.descend()
         operand = self.application()
+        self.depth -= 1
         node = Node(Kind.QUOTE, token.start, operand.hi, (operand.node,))
         return _Parsed(node, token.start, operand.hi)
 
@@ -622,20 +689,35 @@ class Parser:
 
     def _applied_past(self, caret: Token) -> bool:
         """Whether an operand follows the exponent after `caret`, for a function power
-        to apply to. The exponent is read only to find its end; what it declares is
-        undone. If it doesn't read, the function power reports the error."""
+        to apply to. If the exponent doesn't read, the function power reports the error.
+
+        What the exponent declares is undone. An exponent that declares nothing is kept
+        for `_exponent`, and the answer for every exponent, since one may hold another
+        to be read ahead: reading each again would take twice as long per level.
+        """
+        known = self.scouted.get(caret.end)
+        if known is None:
+            known = self.scouted[caret.end] = self._scout(caret.end)
+        return known.applied
+
+    def _scout(self, start: int) -> _Scouted:
+        """The exponent at `start` read ahead, leaving the parser and the state alone."""
         state = self.lexer.state
         tables = state.tables()
         scout = Parser(self.lexer, self.entries, self.typed)
-        scout.pos, scout.bars, scout.formals = caret.end, self.bars, self.formals
+        scout.pos, scout.bars, scout.formals = start, self.bars, self.formals
+        scout.depth, scout.scouted = self.depth, self.scouted
+        exponent: _Parsed | DeriveSyntaxError
         try:
-            scout.factor()
-            return scout.starts_operand(scout.peek())
-        except DeriveSyntaxError:
-            return True
-        finally:
-            if scout.declarations or scout.assigned:
-                state.restore(tables)
+            exponent = scout._exponent()
+            applied = scout.starts_operand(scout.peek())
+        except DeriveSyntaxError as error:
+            exponent, applied = error, True
+        declares = bool(scout.declarations or scout.assigned)
+        if declares:
+            state.restore(tables)
+        again = declares or scout.referred
+        return _Scouted(applied, scout.pos, None if again else exponent)
 
     def return_statement(self, name: Token) -> _Parsed:
         """`RETURN u`, whose operand extends to the next comma or closing bracket, so
@@ -726,7 +808,9 @@ class Parser:
         token = self.peek()
         if not self.starts_operand(token):
             raise self.error(token.start, "an operand")
+        self.descend()
         operand = self.operand()
+        self.depth -= 1
         children = (_name_node(name), operand.node)
         return _Parsed(
             Node(Kind.APPLY, name.start, operand.hi, children), name.start, operand.hi
@@ -739,11 +823,13 @@ class Parser:
         """
         self.advance()
         self.expect("^", "'^'")
-        exponent = self.factor()
+        exponent = self._exponent()
         token = self.peek()
         if not self.starts_operand(token):
             raise self.error(token.start, "an operand")
+        self.descend()
         operand = self.operand()
+        self.depth -= 1
         children = (_name_node(name), exponent.node, operand.node)
         return _Parsed(
             Node(Kind.FUNCPOW, name.start, operand.hi, children), name.start, operand.hi
