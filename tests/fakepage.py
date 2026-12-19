@@ -201,8 +201,10 @@ class FakeSolid:
         self.presented = 0
         self.dismissed = 0
         self.message = ""
-        #: The last camera position, as (elevation, azimuth, distance).
+        #: The last camera position, as (elevation, azimuth, distance), and the one a
+        #: demonstration step's own camera replaced, which the next step turns back to.
         self.camera = None
+        self.unposed = None
         self.spinning = ""
         #: Which toolbar buttons are lit, keyed by control.
         self.buttons = {}
@@ -220,6 +222,15 @@ class FakeSolid:
     def look(self, elevation, azimuth, distance):
         self.camera = (elevation, azimuth, distance)
         self.done.append("look")
+
+    def pose(self, elevation, azimuth, distance):
+        if self.unposed is None:
+            self.unposed = self.camera
+        self.look(elevation, azimuth, distance)
+
+    def unpose(self):
+        if self.unposed is not None:
+            self.camera, self.unposed = self.unposed, None
 
     def spin(self, rotating):
         self.spinning = rotating

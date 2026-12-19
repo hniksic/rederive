@@ -103,6 +103,26 @@ def test_a_gallery_picked_from_a_worksheet_captions_each_plot():
         assert all(pick.caption for pick in demo.picks)
 
 
+def test_the_klein_bottle_follows_the_mobius_strip_each_seen_from_its_own_side():
+    """As the worksheet orders them. Its own camera is what makes the bottle read as one:
+    the window's opens looking nearly along its length, at a plain tube, and the
+    worksheet tells its reader to turn the plot."""
+    bodies = catalogue.named("BodyscanPlots.dfw")
+    assert bodies is not None
+    numbers = [pick.number for pick in bodies.picks]
+    at = numbers.index(53)
+    assert numbers[at : at + 3] == [53, 55, 56]
+    solid, through = bodies.picks[at + 1 : at + 3]
+    assert solid.camera is not None and through.camera is not None
+    # A camera stands where a window's can, keeping the window's distance unless it
+    # says.
+    for demo in catalogue.DEMOS:
+        for pick in demo.picks:
+            if pick.camera is not None:
+                assert -90.0 <= pick.camera.elevation <= 90.0
+                assert pick.camera.distance >= 0.0
+
+
 def test_the_scripts_are_derive_6s_and_its_own_galleries_only_on_dos():
     """Derive 6.1's installer holds every script and worksheet, but none of the
     galleries Derive shipped."""

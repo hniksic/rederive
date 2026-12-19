@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 from rederive.plot import view
 from rederive.plot.appearance import LEGEND_ROWS
 from rederive.plot.model import written
+from rederive.plot.protocol import Camera
 from rederive.plot.view import Ranges
 
 if TYPE_CHECKING:
@@ -45,7 +46,6 @@ __all__ = [
     "SPIN_DEGREES",
     "SPIN_MS",
     "ZOOM_FACTOR",
-    "Camera",
     "Framed",
     "Framing",
     "clipped",
@@ -203,19 +203,6 @@ class Framing:
         if ranges is not None:
             self.equal = False
         return ranges
-
-
-@dataclass(frozen=True)
-class Camera:
-    """A 3D camera position: elevation, azimuth and distance.
-
-    A distance of zero means "keep the current distance": the plane presets only rotate
-    the camera.
-    """
-
-    elevation: float
-    azimuth: float
-    distance: float = 0.0
 
 
 #: The camera of a new 3D window and of `Home view`: a three-quarter view from above,

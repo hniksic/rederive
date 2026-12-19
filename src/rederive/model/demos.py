@@ -43,6 +43,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from rederive.model.demonstration import Action, Pick
+from rederive.plot.protocol import Camera
 
 __all__ = [
     "CONTRIBUTED",
@@ -370,6 +371,17 @@ DEMOS: tuple[Demo, ...] = (
         Pick(49, "CURVE_CHASE carries a circle along a curve: a torus", ("torus_",)),
         Pick(52, "Circles that grow as CURVE_CHASE carries them up a spiral"),
         Pick(53, "A segment, half turned on its way: a Mobius strip"),
+        Pick(
+            55,
+            "kbottle chases a circle down two curves joined at their ends: a Klein bottle",
+            ("kbottle",),
+            camera=Camera(elevation=45.0, azimuth=165.0),
+        ),
+        Pick(
+            56,
+            "SEE_THROUGH shows the neck passing through the wall",
+            camera=Camera(elevation=45.0, azimuth=195.0),
+        ),
         Pick(61, "PARA_SCAN joins a point, a curve and a point with panels"),
         Pick(60, "A surface between three curves"),
         Pick(63, "A cone cut by the plane z = x/2", ("ellipse_slice",)),

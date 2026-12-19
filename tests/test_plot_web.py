@@ -788,6 +788,29 @@ async def test_the_camera_a_preset_looks_from_is_the_desktops(session, solids):
     assert pane.spinning == "Rotating - r stops it"
 
 
+async def test_a_steps_camera_is_the_steps_alone_in_a_pane_too(session, solids, page):
+    """As in a desktop window: the page keeps the camera a step's own replaced, and the
+    next step without one turns back to it. A 2D pane has none, and takes a curve with
+    one as any other."""
+    session.add(_plotted("SIN(x y)", demonstrating=True))
+    pane = solids.panes[1]
+    # Turned by hand, which the page does without Python.
+    pane.look(20.0, 10.0, 23.0)
+    session.add(_plotted("x y", "#2", demonstrating=True))
+    assert pane.camera == (20.0, 10.0, 23.0)
+    above = plots.Camera(elevation=45.0, azimuth=165.0)
+    session.add(_plotted("x^2", "#3", demonstrating=True, camera=above))
+    assert pane.camera == (45.0, 165.0, 0.0)
+    session.add(
+        _plotted("y^2", "#4", demonstrating=True, camera=plots.Camera(45.0, 195.0))
+    )
+    assert pane.camera == (45.0, 195.0, 0.0)
+    session.add(_plotted("x - y", "#5", demonstrating=True))
+    assert pane.camera == (20.0, 10.0, 23.0)
+    session.add(_landing("SIN(x)", window=plots.WindowKind.TWO_D, camera=above))
+    assert [spec["name"] for spec in page.panes[2].plots.values()] == ["#1  SIN(x)"]
+
+
 async def test_a_solids_legend_row_offers_the_menu_about_that_surface(session, solids):
     session.add(_plotted("SIN(x y)"))
     pane = solids.panes[1]

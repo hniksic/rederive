@@ -2354,11 +2354,14 @@ class Window2D(QtWidgets.QMainWindow):
             yrange=(float(low), float(high)),
         )
 
-    def present(self, demonstrating: bool = False) -> None:
+    def present(
+        self, demonstrating: bool = False, camera: protocol.Camera | None = None
+    ) -> None:
         """Show the window and bring it to the front, as a plot landed in it.
 
         A demonstration step stays on top until `release`, so the full-screen terminal
-        running the demonstration doesn't cover it.
+        running the demonstration doesn't cover it. A 2D window has no camera, so
+        `camera` changes nothing.
 
         Keyboard focus is left to the desktop, which tends to focus new windows
         anyway; `keyPressEvent` forwards unused keys to the program during a step.

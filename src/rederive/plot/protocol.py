@@ -24,6 +24,7 @@ from rederive.syntax import ParseState
 
 __all__ = [
     "Add",
+    "Camera",
     "Closed",
     "Describe",
     "Done",
@@ -197,6 +198,22 @@ class Member:
 
 
 @dataclass(frozen=True)
+class Camera:
+    """A 3D camera position: elevation, azimuth and distance, as a 3D window's inspector
+    shows them.
+
+    The angles are in degrees: the elevation above the floor, and the azimuth around
+    the vertical axis from the x axis, so that azimuth 0 looks from the positive x side.
+    A distance of zero means "keep the current distance": the plane presets only rotate
+    the camera.
+    """
+
+    elevation: float
+    azimuth: float
+    distance: float = 0.0
+
+
+@dataclass(frozen=True)
 class Options:
     """Optional per-kind extras of an `Add`.
 
@@ -268,6 +285,11 @@ class Add:
     `pointwise` says that `node` is no closed form and is evaluated anew at each point,
     programs running (see `engine.plot_form`); otherwise it is converted once and
     evaluated with numpy.
+
+    `camera` is where a 3D window is looked at from once the plot is in it; a 2D window
+    has no camera and ignores it. A demonstration step's camera is for that step only:
+    the window turns back to where it was looked at from before such a step at the
+    next step that has none.
     """
 
     worksheet: int
@@ -282,6 +304,7 @@ class Add:
     state: ParseState = field(default_factory=ParseState)
     demonstrating: bool = False
     pointwise: bool = False
+    camera: Camera | None = None
 
     def reading(self, kind: WindowKind) -> Add | None:
         """This request as drawn in a window of `kind`, or None if it isn't drawn

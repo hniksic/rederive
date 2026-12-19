@@ -340,6 +340,9 @@ class Window3D(QtWidgets.QMainWindow):
         #: Whether a demonstration step is showing in this window. While it is, the
         #: window stays on top and forwards unused keys to the program.
         self._demonstrating = False
+        #: Where the window was looked at from before a demonstration step that had a
+        #: camera of its own, until a step without one turns back to it (see `pose`).
+        self._unposed: dict[str, Any] | None = None
         self._build()
         self.retitle()
         self.home()
@@ -1362,6 +1365,31 @@ class Window3D(QtWidgets.QMainWindow):
         )
         self.say(actions.FACING.format(plane=plane))
 
+    def pose(self, camera: protocol.Camera | None, demonstrating: bool = False) -> None:
+        """Look at the box's center from `camera`, which came with a plot.
+
+        A demonstration step's camera is that step's alone: the camera it replaces is
+        kept, and the next step without one turns back to it, so the steps after it
+        arrive as they would have without it. A turn made by hand during the step goes
+        with the step. A step or a plot without a camera leaves the camera where it is,
+        turned by hand or not.
+        """
+        if camera is None:
+            if demonstrating and self._unposed is not None:
+                self.view.setCameraParams(**self._unposed)
+                self._unposed = None
+            return
+        if demonstrating and self._unposed is None:
+            standing = self.view.cameraParams()
+            standing["center"] = pg.Vector(standing["center"])
+            self._unposed = standing
+        self.view.setCameraPosition(
+            pos=pg.Vector(0.0, 0.0, 0.0),
+            distance=camera.distance or None,
+            elevation=camera.elevation,
+            azimuth=camera.azimuth,
+        )
+
     def spin(self) -> None:
         """Toggle slow automatic rotation."""
         if self._spin.isActive():
@@ -1612,15 +1640,19 @@ class Window3D(QtWidgets.QMainWindow):
             yrange=(float(self.ydomain[0]), float(self.ydomain[1])),
         )
 
-    def present(self, demonstrating: bool = False) -> None:
+    def present(
+        self, demonstrating: bool = False, camera: protocol.Camera | None = None
+    ) -> None:
         """Show the window and bring it to the front, as a plot landed in it.
 
         A demonstration step stays on top until `release`, so the full-screen terminal
-        running the demonstration doesn't cover it.
+        running the demonstration doesn't cover it. The window is looked at from
+        `camera`, if given, as `pose` says.
 
         Keyboard focus is left to the desktop, which tends to focus new windows
         anyway; `keyPressEvent` forwards unused keys to the program during a step.
         """
+        self.pose(camera, demonstrating)
         self._keep_in_front(demonstrating)
         self.show()
         self.raise_()

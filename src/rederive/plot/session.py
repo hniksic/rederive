@@ -280,7 +280,7 @@ class PlotSession:
         )
         for plot in drawing:
             window.add(plot)
-        window.present(request.demonstrating)
+        window.present(request.demonstrating, request.camera)
         self.touched(window.number)
         return protocol.Placed(window.number, replaced)
 

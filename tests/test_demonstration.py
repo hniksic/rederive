@@ -22,6 +22,7 @@ from rederive.model.demonstration import (
     worksheet_moves,
 )
 from rederive.model.session import Entry, Note, Session
+from rederive.plot.protocol import Camera
 from rederive.syntax import write_expression
 
 
@@ -345,6 +346,17 @@ async def test_a_pick_of_data_is_the_worksheets_expression_and_plots_approximate
     assert texts(session) == [("[third(1), third(2)]", "User")]
     form = await session.plot_form("#1")
     assert form.text == "[0.3333333333, 0.6666666666]"
+
+
+def test_a_picks_camera_comes_with_its_step_and_with_no_other(session):
+    """The camera a 3D plot is looked at from is the pick's, so the step after it
+    has none of its own."""
+    path = patterns().write(worksheet.Path("tour.dfw"))
+    above = Camera(elevation=90.0, azimuth=-90.0)
+    picks = (Pick(3, "A cubic", camera=above), Pick(2, "A square"))
+    demo = session.begin_demonstration(path, worksheet.read(path), Action.PLOT, picks)
+    assert session.next_step(demo) == Computation("#1", Action.PLOT, camera=above)
+    assert session.next_step(demo) == Computation("#2", Action.PLOT)
 
 
 async def test_the_definitions_belong_to_the_step_of_the_pick(session):

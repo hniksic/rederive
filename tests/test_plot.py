@@ -4054,6 +4054,38 @@ def test_a_solid_demonstration_stands_over_the_program_too(deep, qt):
     assert not deep.windowFlags() & on_top
 
 
+def test_a_steps_camera_is_the_steps_alone(deep):
+    """A turn by hand stays from one step to the next, but a step's own camera, and a
+    turn made while it shows, go with that step."""
+
+    def where():
+        camera = deep.view.cameraParams()
+        return tuple(round(camera[name], 6) for name in ("elevation", "azimuth"))
+
+    deep.view.orbit(20.0, 0.0)
+    turned = where()
+    assert turned == (30.0, -40.0)
+    deep.present(demonstrating=True)
+    assert where() == turned
+    deep.present(True, plots.Camera(elevation=45.0, azimuth=165.0))
+    assert where() == (45.0, 165.0)
+    assert deep.view.cameraParams()["distance"] == actions.CAMERA.distance
+    deep.view.orbit(10.0, 5.0)
+    deep.present(True, plots.Camera(elevation=45.0, azimuth=195.0))
+    assert where() == (45.0, 195.0)
+    deep.present(demonstrating=True)
+    assert where() == turned
+    deep.present(demonstrating=True)
+    assert where() == turned
+
+
+def test_a_flat_window_has_no_camera_to_turn(flat, qt):
+    flat.present(demonstrating=True)
+    shown = tuple(tuple(span) for span in flat.canvas.viewRange())
+    flat.present(True, plots.Camera(elevation=90.0, azimuth=-90.0))
+    assert tuple(tuple(span) for span in flat.canvas.viewRange()) == shown
+
+
 def test_the_domain_fields_read_expressions(deep):
     surface = Surface(
         worksheet=1,
@@ -5327,6 +5359,18 @@ def test_a_demonstrations_step_is_shown_without_taking_the_keyboard(registry):
     assert shown.presented == 2 and shown.quietly
 
 
+def test_a_steps_camera_is_handed_to_the_window_it_lands_in(registry):
+    """Each window decides what the camera means, a 2D one nothing, so a curve with one
+    lands as any other does."""
+    above = plots.Camera(elevation=90.0, azimuth=-90.0)
+    landed = registry.add(_landing("SIN(x)", "#1", demonstrating=True, camera=above))
+    window = registry.windows[landed.window]
+    assert window.camera == above
+    assert [plot.label for plot in window.plots] == ["#1"]
+    registry.add(_landing("COS(x)", "#2", demonstrating=True))
+    assert window.camera is None
+
+
 def test_a_demonstration_that_is_over_lets_every_window_go(registry):
     """Releasing a demonstration releases all its windows, e.g. both 2D and 3D."""
     registry.add(_landing("SIN(x)", "#1", demonstrating=True))
@@ -6253,6 +6297,24 @@ async def test_a_worksheets_picks_are_drawn_as_a_gallery(app):
         await pilot.press("space")
         await pilot.pause()
         assert (app.plots.released, app.plots.finished) == (1, True)
+
+
+async def test_a_picks_camera_comes_with_its_steps_plot(app):
+    sheet = Sheet()
+    sheet.expression("x*y")
+    sheet.expression("x^2-y^2")
+    above = plots.Camera(elevation=90.0, azimuth=-90.0)
+    picks = (Pick(1, "A saddle", camera=above), Pick(2, "Another"))
+    async with app.run_test() as pilot:
+        app.demonstrate(
+            "patterns.dfw", plotting=True, contents=sheet.bytes(), picks=picks
+        )
+        await until(pilot, lambda: len(app.plots.sent) == 1)
+        assert app.plots.sent[0].camera == above
+        await until(pilot, lambda: message(app).startswith("Press any key"))
+        await pilot.press("space")
+        await until(pilot, lambda: len(app.plots.sent) == 2)
+        assert app.plots.sent[1].camera is None
 
 
 async def test_a_worksheet_paused_as_a_whole_is_not_the_gallery_picked_from_it(app):

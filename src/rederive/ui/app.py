@@ -5200,7 +5200,9 @@ class RederiveApp(App[None]):
         work: Callable[[], Awaitable[object]]
         if computation.action is Action.PLOT:
             label = PLOTTING
-            work = partial(self._demo_plot, demo.path, computation.request)
+            work = partial(
+                self._demo_plot, demo.path, computation.request, computation.camera
+            )
         else:
             label = (
                 APPROXIMATING if computation.action is Action.APPROXIMATE else SIMPLIFYING
@@ -5208,13 +5210,16 @@ class RederiveApp(App[None]):
             work = partial(self.session.compute_step, demo, computation)
         self._compute(label, work, self._demo_ready)
 
-    async def _demo_plot(self, path: Path, request: str) -> object:
+    async def _demo_plot(
+        self, path: Path, request: str, camera: plots.Camera | None = None
+    ) -> object:
         """Plot a gallery step, as a line of the gallery in `path`, as
         `Session.compute_step` computes any other step.
 
         Classifies and draws in one computation, unlike the Plot command, since a demo
         has nothing to show in between. Each picture replaces the previous one, since
-        gallery curves are unrelated.
+        gallery curves are unrelated. A 3D picture is looked at from `camera`, if the
+        step has one, for this step only (see `Add`).
 
         The expression chooses its kind of window, and the gallery draws in windows of
         its own: its first step of each kind opens one, and later steps of that kind go
@@ -5226,7 +5231,7 @@ class RederiveApp(App[None]):
         kind = plots.dimension(drawing.kind)
         where = self.demo_windows.get(kind, kind)
         placed = await self.plots.add(
-            replace(drawing, window=where, demonstrating=True)
+            replace(drawing, window=where, demonstrating=True, camera=camera)
         )
         self.demo_windows[kind] = placed.window
         worded = REPLOTTED if placed.replaced else PLOTTED

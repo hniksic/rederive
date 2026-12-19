@@ -33,7 +33,9 @@ A worksheet may also be a long manual with plots in it. A `Pick` names one of it
 expressions, and a demonstration given picks shows only those, in the order given, each
 computed by its action under the pick's caption. What such an expression calls is often
 defined only in the state block, which isn't shown, so a pick also names the definitions
-to show before it (see `picked_moves`).
+to show before it (see `picked_moves`). A 3D plot that reads only from one side, as the
+worksheet's reader would have turned it to, has a pick that says where it is looked at
+from.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from typing import TYPE_CHECKING
 
 from rederive.model import dfw, worksheet
 from rederive.model.prose import readable
+from rederive.plot.protocol import Camera
 from rederive.syntax import Source, source_lines
 from rederive.syntax.source import string_text
 
@@ -65,12 +68,14 @@ class Action(StrEnum):
 @dataclass(frozen=True)
 class Pick:
     """An expression of a worksheet to show: its `number` there, the `caption` the menu
-    band has while it is shown, and the names whose definitions are shown before it, the
-    ones used by others first."""
+    band has while it is shown, the names whose definitions are shown before it, the
+    ones used by others first, and the `camera` its 3D plot is looked at from, if not
+    from where the window's camera stands (see `Add`)."""
 
     number: int
     caption: str = ""
     definitions: tuple[str, ...] = ()
+    camera: Camera | None = None
 
 
 @dataclass(frozen=True)
@@ -94,13 +99,15 @@ class Shown:
 @dataclass(frozen=True)
 class Computed:
     """An expression appended and then computed by `action`, while the band shows
-    `comment`; of a worksheet, with its `annotation` and its `number` there."""
+    `comment`; of a worksheet, with its `annotation` and its `number` there. A plot is
+    looked at from `camera`, if it has one."""
 
     text: str
     comment: str = ""
     action: Action = Action.SIMPLIFY
     annotation: str | None = None
     number: int | None = None
+    camera: Camera | None = None
 
 
 @dataclass(frozen=True)
@@ -123,12 +130,14 @@ class Computation:
     """What a step computes: `action` applied to the expression `request` names.
 
     `replaces` is the number in the worksheet of the saved answer the result replaces,
-    if any, so that an annotation naming that answer names the result instead.
+    if any, so that an annotation naming that answer names the result instead. `camera`
+    is where a plot is looked at from, if its move says.
     """
 
     request: str
     action: Action
     replaces: int | None = None
+    camera: Camera | None = None
 
 
 @dataclass
@@ -343,7 +352,14 @@ def picked_moves(
             if line is not None:
                 moves.append(Defined(line))
         moves.append(
-            Computed(found.text, pick.caption, action, found.annotation, found.number)
+            Computed(
+                found.text,
+                pick.caption,
+                action,
+                found.annotation,
+                found.number,
+                pick.camera,
+            )
         )
     return tuple(moves)
 

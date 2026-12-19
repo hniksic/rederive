@@ -48,6 +48,8 @@ class FakeWindow:
         #: one has been released.
         self.demonstrating = False
         self.released = 0
+        #: The camera the last plot came with.
+        self.camera = None
 
     def add(self, plot):
         existing = self.find(plot.worksheet, plot.label)
@@ -70,8 +72,9 @@ class FakeWindow:
                 return plot
         return None
 
-    def present(self, demonstrating=False):
+    def present(self, demonstrating=False, camera=None):
         self.presented += 1
+        self.camera = camera
         self.quietly = demonstrating
         self.demonstrating = demonstrating
 

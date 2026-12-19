@@ -338,8 +338,13 @@ class Pane:
                 return plot
         return None
 
-    def present(self, demonstrating: bool = False) -> None:
-        """Show the pane and bring it to the front after a plot is added."""
+    def present(
+        self, demonstrating: bool = False, camera: protocol.Camera | None = None
+    ) -> None:
+        """Show the pane and bring it to the front after a plot is added.
+
+        A 2D pane has no camera, so `camera` changes nothing.
+        """
         self.demonstrating = demonstrating
         self.page.present(demonstrating)
 
@@ -1086,8 +1091,25 @@ class Solid:
                 return plot
         return None
 
-    def present(self, demonstrating: bool = False) -> None:
-        """Show the pane and bring it to the front after a plot is added."""
+    def present(
+        self, demonstrating: bool = False, camera: protocol.Camera | None = None
+    ) -> None:
+        """Show the pane and bring it to the front after a plot is added, looked at
+        from `camera` if given.
+
+        A demonstration step's camera is that step's alone: the page keeps the camera
+        it replaces, and the next step without one turns back to it, so the steps
+        after it arrive as they would have without it. A turn made by hand during the
+        step goes with the step. A step or a plot without a camera leaves the camera
+        where it is, turned by hand or not.
+        """
+        if camera is None:
+            if demonstrating:
+                self.page.unpose()
+        elif demonstrating:
+            self.page.pose(camera.elevation, camera.azimuth, camera.distance)
+        else:
+            self._look(camera)
         self.demonstrating = demonstrating
         self.page.present(demonstrating)
 
@@ -1380,7 +1402,7 @@ class Solid:
             ),
         )
 
-    def _look(self, camera: actions.Camera) -> None:
+    def _look(self, camera: protocol.Camera) -> None:
         """Move the camera to the given elevation, azimuth and distance.
 
         The plane presets use distance zero, meaning keep the current distance.

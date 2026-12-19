@@ -3496,7 +3496,7 @@ class Session:
                 number = self._demonstrated(demo, move.text, move.annotation, move.number)
             if isinstance(move, Computed) and number is not None:
                 demo.comment = move.comment
-                return Computation(f"#{number}", move.action)
+                return Computation(f"#{number}", move.action, camera=move.camera)
         return None
 
     def _shown_definition(self, line: str) -> None:

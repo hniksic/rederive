@@ -276,6 +276,10 @@ class Solid {
     // Whether a demonstration step is showing here, which makes a click on the
     // picture the program's next step.
     this.stepping = false;
+    // Where the camera stood before a demonstration step that came with a camera
+    // of its own, until a step without one turns back to it: the position and
+    // the point it turns around.
+    this.unposed = null;
     this._build();
     this._scene();
   }
@@ -1075,6 +1079,32 @@ class Solid {
       far * Math.sin(up),
     );
     this.controls.target.set(0, 0, 0);
+    this.controls.update();
+    this._anchor();
+    this._followed();
+    this._paint();
+  }
+
+  // A demonstration step's own camera, which is that step's alone: where the
+  // camera stood is kept, once, and the next step without a camera turns back
+  // to it (`unpose`), so the steps after it arrive as they would have without
+  // it. A turn by hand during the step goes with the step.
+  pose(elevation, azimuth, distance) {
+    if (this.camera === undefined) return;
+    if (this.unposed === null) {
+      this.unposed = {
+        position: this.camera.position.clone(),
+        target: this.controls.target.clone(),
+      };
+    }
+    this.look(elevation, azimuth, distance);
+  }
+
+  unpose() {
+    if (this.camera === undefined || this.unposed === null) return;
+    this.camera.position.copy(this.unposed.position);
+    this.controls.target.copy(this.unposed.target);
+    this.unposed = null;
     this.controls.update();
     this._anchor();
     this._followed();

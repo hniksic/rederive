@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from rederive.plot.model import Plot
-from rederive.plot.protocol import Prefer, WindowInfo, WindowKind
+from rederive.plot.protocol import Camera, Prefer, WindowInfo, WindowKind
 
 __all__ = ["Backend", "WindowHandle"]
 
@@ -41,12 +41,18 @@ class WindowHandle(Protocol):
     def find(self, worksheet: int, label: str) -> Any | None:
         """The plot a worksheet and a label name, if this window has it."""
 
-    def present(self, demonstrating: bool = False) -> None:
+    def present(
+        self, demonstrating: bool = False, camera: Camera | None = None
+    ) -> None:
         """Show this window and bring it to the front because a plot landed in it.
 
         `demonstrating` means the plot is a demonstration step and the program is
         waiting for a key. The window then stays on top until `release`, so the
         terminal waiting for the key doesn't cover it.
+
+        `camera` is where a 3D window is now looked at from (see `Add`); a 2D window
+        ignores it. A demonstration step's camera lasts until the next step: one that
+        has none turns the window back to where it was looked at from before.
         """
 
     def release(self) -> None:
