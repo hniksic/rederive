@@ -32,7 +32,7 @@ from rederive.engine.context import Context
 from rederive.model.demonstration import Pick
 from rederive.model.expr import Kind
 from rederive.model.plotting import Unplottable, classify
-from rederive.model.session import Session
+from rederive.model.session import Note, Session
 from rederive.plot import actions, controls, evaluate, resample
 from rederive.plot import protocol as plots
 from rederive.plot.model import Plot, Surface
@@ -6297,6 +6297,40 @@ async def test_a_worksheets_picks_are_drawn_as_a_gallery(app):
         await pilot.press("space")
         await pilot.pause()
         assert (app.plots.released, app.plots.finished) == (1, True)
+
+
+async def test_a_picks_note_is_shown_with_its_plot_at_one_key(app):
+    """A note that fits comes on the key that plots, with the definitions after it, and
+    End runs on past the notes still to come."""
+    sheet = Sheet(state=["wave(x):=SIN(x)"])
+    sheet.expression("x^3")
+    sheet.expression("wave(x)")
+    sheet.expression("x^2")
+    picks = (
+        Pick(2, "A wave", ("wave",), note="wave is a sine.\nIt repeats."),
+        Pick(1, "A cubic", note="A cubic."),
+        Pick(3, "A parabola", note="A parabola."),
+    )
+    async with app.run_test() as pilot:
+        app.demonstrate(
+            "patterns.dfw", plotting=True, contents=sheet.bytes(), picks=picks
+        )
+        await until(pilot, lambda: len(app.plots.sent) == 1)
+        await until(pilot, lambda: message(app).startswith("Press any key"))
+        assert band(app) == [" A wave"]
+        texts = [
+            entry.prose.text if isinstance(entry, Note) else entry.text
+            for entry in app.session.entries
+        ]
+        assert texts == ["wave is a sine.\nIt repeats.", "wave(x) := SIN(x)", "wave(x)"]
+        await pilot.press("space")
+        await until(pilot, lambda: len(app.plots.sent) == 2)
+        assert app.session.entries[-2].prose.text == "A cubic."
+        await until(pilot, lambda: message(app).startswith("Press any key"))
+        await pilot.press("end")
+        await until(pilot, lambda: len(app.plots.sent) == 3)
+        assert app.session.entries[-2].prose.text == "A parabola."
+        assert [request.label for request in app.plots.sent] == ["#2", "#3", "#4"]
 
 
 async def test_a_picks_camera_comes_with_its_steps_plot(app):

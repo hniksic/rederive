@@ -246,9 +246,21 @@ def _worksheet(
 def _picked(file: str, title: str, word: str, piece: Piece, *picks: Pick) -> Demo:
     """A gallery of plots picked from a worksheet of one of Derive's users.
 
-    A pick's caption is in the words the worksheet has for the plot or for the functions
-    that make it. The text just above a plot is often no caption but an instruction, to
-    choose some command of Derive for Windows's plot window.
+    The worksheet's own text is left out: it is long and terse, and mixed with
+    instructions for the menus of Derive for Windows. Notes explain in their place, in
+    words of our own checked against the worksheet's definitions: one at the start says
+    what the gallery is about, and one where a function or an idea first appears says
+    what its arguments are, what it does with them, and how the numbers of the
+    expression make the picture. A plot that only varies what has been explained has
+    none. A note is a few lines, so that it, the definitions and the expression are on
+    a screen of 80 by 24 together wherever they fit on one at all.
+
+    A pick with a note has a caption that only names the picture; one without says in
+    its caption what is new in it.
+
+    A definition is shown where it can be read for itself. One that rests on a chain of
+    helpers, or a table of numbers that would fill a screen, is left in force unshown,
+    and the note says what it does.
     """
     return Demo(file, title, word, PLOTS, piece, action=Action.PLOT, picks=picks)
 
@@ -306,28 +318,64 @@ DEMOS: tuple[Demo, ...] = (
     _gallery("PLOT2D.MTH", "2D plots", "2D-plots"),
     _gallery("PLOTPARA.MTH", "Parametric plots", "Parametric"),
     _gallery("PLOT3D.MTH", "3D plots", "3D-plots"),
-    # The symmetry patterns at the end are made by functions such as plane14, each built
-    # from a dozen others, so only the shapes they repeat are shown, and the caption of
-    # the first plot that calls one says what it does.
+    # The symmetry patterns at the end are made by functions such as plane14, each
+    # resting on a dozen others, so only the shapes they repeat are shown.
     _picked(
         "2D-plotPatterns.dfw",
         "Tiling patterns",
         "Tilings",
         Piece(5353429, 16322, 0x9E257F09),
-        Pick(62, "A pattern based on squares", ("tile_", "squares")),
+        Pick(
+            62,
+            "A checkerboard",
+            ("tile_", "squares"),
+            note="Each plot here shades a region: the points of the plane where a "
+            "condition holds. squares(u, v, s), by way of tile_, holds where MOD(u, "
+            "2s) and MOD(v, 2s) are both below s or both above it. With u = x, v = y "
+            "and s = 1 that is a checkerboard of unit squares. u and v can be any "
+            "formulas in x and y, as the plots after this one show.",
+        ),
         Pick(63, "Squares with x^2 and y^2 for x and y"),
         Pick(65, "Squares with quadratics for x and y"),
         Pick(70, "A pattern restricted to a region"),
-        Pick(59, "A pattern with absolute values"),
+        Pick(
+            59,
+            "A pattern with absolute values",
+            note="tile_(u, v, j, k, m, n), which squares uses, can be given sizes of "
+            "its own: MOD(u, m) is compared with j and MOD(v, n) with k, and a point "
+            "is shaded where both are above or both below. Here u repeats every 1 and "
+            "is compared with 0.2, v every 2 and is compared with 0.4.",
+        ),
         Pick(69, "Squares with tangents and sines"),
         Pick(68, "Squares with sines for x and y"),
-        Pick(60, "Patchwork patterns, overlaid", ("patches",)),
-        Pick(61, "A patchwork pattern, rotated", ("sub_", "rot_", "rotate")),
+        Pick(
+            60,
+            "Patchwork patterns, overlaid",
+            ("patches",),
+            note="patches(j, k, m, n) is tile_ with u = x and v = y: a patchwork of "
+            "rectangles that repeats every m across and every n up, the shading "
+            "changing at j across and k up. Here VECTOR makes seven of them, for j = k "
+            "from 0.1 to 0.7, drawn over each other.",
+        ),
+        Pick(
+            61,
+            "A patchwork pattern, rotated",
+            ("sub_", "rot_", "rotate"),
+            note="rotate(u, α) turns a region u about the origin by the angle α. sub_ "
+            "substitutes rot_(α)·[x, y] for x and y, so that a point is shaded where "
+            "turning it back by α puts it in u. Here patches(2, 1, 3, 2) is turned by "
+            "π/6.",
+        ),
         Pick(64, "Squares with x^2 and y^2, rotated"),
         Pick(
             39,
-            "plane14 repeats a shape over a triangle grid, turned 3 ways and mirrored",
+            "Flowers on a triangle grid",
             ("flower",),
+            note="The rest are symmetry patterns. plane14(u, s) repeats the part of "
+            "region u inside a rhombus of side s, with angles of 60 and 120 degrees, "
+            "over the whole plane, turns the result three ways, and adds its mirror "
+            "image in the x-axis as a second region. Here u is flower, a dot and a "
+            "disc, and s = 3.",
         ),
         Pick(41, "plane17 turns it 6 ways instead of 3: petals", ("petal",)),
         Pick(
@@ -336,20 +384,34 @@ DEMOS: tuple[Demo, ...] = (
         Pick(55, "Plane14 with the unit square: rhombuses in two colors", ("squ_",)),
         Pick(
             52,
-            "Plane1 repeats on a square grid, Displace shifts, Cc turns a leaf 4 ways",
+            "Flowers on a checkerboard",
             ("leaf",),
+            note="Plane1(u, 2, 2, 0) repeats u on a grid of squares of side 2, and "
+            "Displace(u, [1, 1]) moves u by [1, 1]: the unit square, repeated and "
+            "repeated again moved, makes a checkerboard. Cc(leaf, 4) turns leaf, where "
+            "two discs overlap, four ways into a flower, which Displace centers in the "
+            "unit square, to be repeated the same way.",
         ),
     ),
-    # The functions that do the work, such as ZSCAN, have definitions too long to be read
-    # here, and the tables of numbers a body is made from would fill screens, so the
-    # caption of the first plot that uses one says what it is.
+    # The functions that do the work, such as ZSCAN, rest on chains of helpers, and the
+    # tables of numbers a body is made from would fill screens, so neither is shown, and
+    # the note of the first plot that uses one says what it does.
     _picked(
         "BodyscanPlots.dfw",
         "Scanned bodies",
         "Bodies",
         Piece(5388415, 14627, 0x6EB1BDC9),
         Pick(
-            23, "ZSCAN joins circles, each with its size and height: a cone", ("circ",)
+            23,
+            "A cone",
+            ("circ",),
+            note="A body scan builds a solid out of slices. ZSCAN(u, v) takes an "
+            "outline u, a list of points, and a list v of [size, height] pairs. It "
+            "puts a copy of the outline at each height, scaled to that size, and the "
+            "plot joins neighboring copies with panels.\n"
+            "Here the outline is circ(20), a circle of 20 straight sides. Size 0 at "
+            "height 1, size 1 at height 0, then size 0 at height 0 to close the base: "
+            "a cone.",
         ),
         Pick(25, "A sphere: the circle, scaled by a sine"),
         Pick(30, "ZSCAN with bottlelist, a table of 17 radii and heights: a bottle"),
@@ -360,32 +422,94 @@ DEMOS: tuple[Demo, ...] = (
         ),
         Pick(
             43,
-            "An inkpot: varyz lists sizes and heights, select a circle or square for each",
+            "An inkpot",
+            note="ZSCAN(u, v, w) takes a list u of outlines with the same number of "
+            "points, and a list w that says which outline each pair of v uses.\n"
+            "Here circX is a circle and squaX a square, of 17 points each, and varyz "
+            "holds 9 pairs. select picks the circle for the first three and the square "
+            "for the rest: a round neck on a square pot.",
         ),
         Pick(
             4,
-            "XXYSCAN fills a letter T with strips, ZSCAN makes its sides",
+            "A letter T",
             ("t_fill", "t_outline"),
+            note="XXYSCAN fills a flat shape given as rows: each [x0, x1, y] of t_fill "
+            "is the line from x0 to x1 at that y, and the strips between neighboring "
+            "lines make a T. Given [size, height] pairs, it draws the T at each "
+            "height, here 0 and 1; a negative size reverses the order of the rows. "
+            "ZSCAN of the T's outline makes the sides.",
         ),
-        Pick(9, "XYLISTSCAN fills a letter O between outlines", ("o_outer", "o_inner")),
-        Pick(49, "CURVE_CHASE carries a circle along a curve: a torus", ("torus_",)),
+        Pick(
+            9,
+            "A letter O",
+            ("o_outer", "o_inner"),
+            note="XYLISTSCAN fills between two outlines with the same number of "
+            "points, joining each point of one to the same point of the other: here "
+            "the outer and inner edges of an O. As XXYSCAN does, it draws the filling "
+            "at each [size, height] pair, and ZSCAN of both outlines makes the walls. "
+            "The O has size 1 at height 0 and 1.5 at height -1: it widens downward.",
+        ),
+        Pick(
+            49,
+            "A torus",
+            ("torus_",),
+            note="CURVE_CHASE(o, v, c, s) carries an object o along a curve c with "
+            "parameter s. Each [size, s] pair of v puts a copy of o, scaled to that "
+            "size, at that point of the curve, turned to stand across it.\n"
+            "Here o is ZSCAN(circ(12), 0), a circle of 12 sides, and c a circle of "
+            "radius 4. A copy at every step of π/12 in s makes a torus.",
+        ),
         Pick(52, "Circles that grow as CURVE_CHASE carries them up a spiral"),
-        Pick(53, "A segment, half turned on its way: a Mobius strip"),
+        Pick(
+            53,
+            "A Mobius strip",
+            note="A fifth argument r turns the object as it goes, by r times the "
+            "parameter. Here the object is a segment, the fourth argument names θ as "
+            "the parameter, and r = 0.5: as θ goes once round the ellipse, from -π to "
+            "π, the segment makes half a turn, which gives a Mobius strip.",
+        ),
         Pick(
             55,
-            "kbottle chases a circle down two curves joined at their ends: a Klein bottle",
+            "A Klein bottle",
             ("kbottle",),
             camera=Camera(elevation=45.0, azimuth=165.0),
+            note="kbottle(o) chases o along two curves that run from [-3.2, 0, -3.2], "
+            "at size 1.6, to [4, 0, 4], at size 1. Along one the size stays 1.6 until "
+            "the end: the body. Along the other it narrows to 0.7: the neck. The "
+            "curves cross at s = 2, so near there the neck passes through the body's "
+            "wall, as a Klein bottle's must in three dimensions. o is a circle of 10 "
+            "sides.",
         ),
         Pick(
             56,
             "SEE_THROUGH shows the neck passing through the wall",
             camera=Camera(elevation=45.0, azimuth=195.0),
         ),
-        Pick(61, "PARA_SCAN joins a point, a curve and a point with panels"),
+        Pick(
+            61,
+            "Two points and a curve, joined",
+            note="PARA_SCAN(u, n, r) joins curves with panels. u lists triples [curve, "
+            "start, end], each curve traced from start to end of its parameter and cut "
+            "into n pieces, and a panel joins each piece to the same piece of the next "
+            "curve. With r > 1 there is a panel only every r pieces, so they stand "
+            "apart.\n"
+            "Here the point [0, 0, 5], a sine wave and the point [0, 0, -5], in 64 "
+            "pieces, a panel every 2.3 pieces.",
+        ),
         Pick(60, "A surface between three curves"),
         Pick(63, "A cone cut by the plane z = x/2", ("ellipse_slice",)),
-        Pick(108, "SPACE_TRAN maps a slanted grid onto a cone", ("CONE", "spiralcone")),
+        Pick(
+            108,
+            "A spiral cone",
+            ("CONE", "spiralcone"),
+            note="XY_COVER(o, [a, b, m], [c, d, n]) puts copies of o on a grid, from a "
+            "to b in steps of m across and from c to d in steps of n up. "
+            "SPACE_TRAN(cc, sp, θ, φ, r) bends such a covering onto a surface: each "
+            "point's x, y and z become θ, φ and r of sp.\n"
+            "spiralcone puts points on a grid, -π to π across and -5 to 5 up, and maps "
+            "it with CONE: across goes round, up goes along the cone. SHEAR first "
+            "shifts each row across by half its height, which makes the rows spiral.",
+        ),
         Pick(
             109, "RPOLY makes a square and STR stretches it: diamonds on a spiral cone"
         ),
@@ -412,22 +536,45 @@ DEMOS: tuple[Demo, ...] = (
         Piece(5420959, 23189, 0xFA66CFF3),
         Pick(
             41,
-            "An octahedron: a triangle, turned 8 ways",
+            "An octahedron",
             ("CYCLIC", "OCTA_FACETRAN", "octahedron"),
+            note="A uniform polyhedron has regular polygons for faces, alike at every "
+            "corner. These are made of faces on the unit sphere, copied by turning: "
+            "CYCLIC(x, n) turns x to n places about the z-axis, AROT(x, axis, angle) "
+            "gives x and x turned about the axis. octahedron turns the triangle [0, 0, "
+            "1], [0, 1, 0], [1, 0, 0] 4 ways, then all 4 over: 8 faces.",
         ),
-        Pick(110, "A solid of squares and triangles", ("rhombicuboctahedron",)),
+        Pick(
+            110,
+            "A rhombicuboctahedron",
+            ("rhombicuboctahedron",),
+            note="Most uniform polyhedra have faces of more than one kind, each kind "
+            "put in place by a function of its own. rhombicuboctahedron lists two: "
+            "rhombicuboctahedron_squares, 18 squares, and "
+            "rhombicuboctahedron_triangles, 8 triangles.",
+        ),
         Pick(137, "A snub cube: squares among triangles", ("snub_cube",)),
         Pick(82, "Hexagons and pentagons: a soccer ball", ("trunc_icosahedron",)),
         Pick(117, "A solid with three kinds of faces", ("rhombicosidodecahedron",)),
         Pick(
             100,
-            "SEE_THROUGH draws only edges: a solid and its dual",
+            "A cuboctahedron and its dual, as frames",
             ("SEE_THROUGH", "cuboctahedron_frame", "dual_cuboctahedron_frame"),
+            note="cuboctahedron_frame draws the solid's edges only, with SEE_THROUGH, "
+            "so that the far side shows through. A name starting with dual_ is the "
+            "solid's dual, which has a face for each corner of the solid: the "
+            "cuboctahedron's 12 corners make the 12 faces of its dual, drawn here with "
+            "it.",
         ),
         Pick(
             47,
-            "STAR_FACE raises the center of a face: a star cube",
+            "A star cube",
             ("CUBE_FACETRAN", "star_cube"),
+            note="STAR_FACE(i, j, a, b, n) makes a face with its center pulled out to "
+            "a point: n corners, starting from the direction a and turned about the "
+            "axis b, on the sphere of radius i, and the center on the sphere of radius "
+            "j. star_cube puts such a square, with i = 1.5 and j = 5, on each of the 6 "
+            "sides of a cube with CUBE_FACETRAN: a cube with a spike on each face.",
         ),
         Pick(105, "A solid with its pentagons raised", ("star_icosidodecahedron",)),
         Pick(
@@ -437,8 +584,12 @@ DEMOS: tuple[Demo, ...] = (
         ),
         Pick(
             175,
-            "A dodecahedron with stars for faces",
+            "A small stellated dodecahedron",
             ("DODECA_FACETRAN", "small_stellated_dodecahedron"),
+            note="The last two are regular but not convex: their faces cut through "
+            "each other. small_stellated_dodecahedron puts a five-pointed star, "
+            "small_stellaface_dodecahedron, on each of the 12 faces of a dodecahedron, "
+            "with DODECA_FACETRAN.",
         ),
         Pick(186, "The great icosahedron", ("great_icosahedron",)),
     ),

@@ -88,7 +88,9 @@ def test_every_dos_demonstration_can_be_had_from_every_dos_source():
             assert url.endswith(demo.dos)
 
 
-def test_a_gallery_picked_from_a_worksheet_captions_each_plot():
+def test_a_gallery_picked_from_a_worksheet_captions_each_plot_and_opens_with_a_note():
+    """The note says what the gallery is about; the worksheet's own text, written for
+    Derive's menus, isn't shown."""
     picked = [demo for demo in catalogue.DEMOS if demo.picks]
     assert [demo.file for demo in picked] == [
         "2D-plotPatterns.dfw",
@@ -101,6 +103,7 @@ def test_a_gallery_picked_from_a_worksheet_captions_each_plot():
         numbers = [pick.number for pick in demo.picks]
         assert len(set(numbers)) == len(numbers)
         assert all(pick.caption for pick in demo.picks)
+        assert demo.picks[0].note
 
 
 def test_the_klein_bottle_follows_the_mobius_strip_each_seen_from_its_own_side():

@@ -21,6 +21,7 @@ from rederive.model.demonstration import (
     picked_moves,
     worksheet_moves,
 )
+from rederive.model.prose import Prose, typed_paragraphs
 from rederive.model.session import Entry, Note, Session
 from rederive.plot.protocol import Camera
 from rederive.syntax import write_expression
@@ -330,6 +331,51 @@ def test_picks_are_shown_in_their_order_after_the_definitions_they_name():
         Computed("square(x)", "A square", Action.PLOT, "User", 2),
         Computed("cube(x)+a", "", Action.PLOT, "User", 3),
     )
+
+
+def test_a_picks_note_comes_before_the_definitions_it_introduces():
+    """As a text of the worksheet, a paragraph per line, in the HTML subset prose is
+    typed in. A pick passed over takes its note with it."""
+    note = "<b>square</b> squares.\nThen cube cubes."
+    picks = [
+        Pick(3, "A cubic", ("square", "cube"), note=note),
+        Pick(99, "Nothing", note="Never shown."),
+        Pick(2, "A square"),
+    ]
+    moves = picked_moves(read(patterns()), picks, Action.PLOT)
+    text, *rest = moves
+    assert isinstance(text, dfw.Text)
+    assert text.prose == Prose(typed_paragraphs(note))
+    assert [paragraph.text for paragraph in text.prose.paragraphs] == [
+        "square squares.",
+        "Then cube cubes.",
+    ]
+    assert rest == [
+        Defined("square(x):=x^2"),
+        Defined("cube(x):=x·square(x)"),
+        Computed("cube(x)+a", "A cubic", Action.PLOT, "User", 3),
+        Computed("square(x)", "A square", Action.PLOT, "User", 2),
+    ]
+
+
+async def test_a_note_is_prose_of_its_step_and_of_the_worksheet_after(session):
+    """It is appended with the definitions and the expression, on the step's one key,
+    and is saved and read back as any text of a worksheet is."""
+    path = patterns().write(worksheet.Path("tour.dfw"))
+    picks = (Pick(3, "A cubic", ("square",), note="Cubes, from squares."),)
+    demo = session.begin_demonstration(path, worksheet.read(path), Action.PLOT, picks)
+    assert session.next_step(demo) == Computation("#2", Action.PLOT)
+    assert texts(session) == [
+        "Cubes, from squares.",
+        ("square(x) := x^2", "User"),
+        ("cube(x) + a", "User"),
+    ]
+    assert session.next_step(demo) is None
+    session.save(worksheet.Path("tour.mth"))
+    again = Session()
+    again.load(worksheet.Path("tour.mth"))
+    assert texts(again)[0] == "Cubes, from squares."
+    assert isinstance(again.entries[0], Note)
 
 
 async def test_a_pick_of_data_is_the_worksheets_expression_and_plots_approximated(

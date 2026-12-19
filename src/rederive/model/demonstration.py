@@ -33,7 +33,8 @@ A worksheet may also be a long manual with plots in it. A `Pick` names one of it
 expressions, and a demonstration given picks shows only those, in the order given, each
 computed by its action under the pick's caption. What such an expression calls is often
 defined only in the state block, which isn't shown, so a pick also names the definitions
-to show before it (see `picked_moves`). A 3D plot that reads only from one side, as the
+to show before it (see `picked_moves`), and may have a note, a text that explains it
+and stays on screen with it. A 3D plot that reads only from one side, as the
 worksheet's reader would have turned it to, has a pick that says where it is looked at
 from.
 """
@@ -48,7 +49,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from rederive.model import dfw, worksheet
-from rederive.model.prose import readable
+from rederive.model.prose import Prose, readable, typed_paragraphs
 from rederive.plot.protocol import Camera
 from rederive.syntax import Source, source_lines
 from rederive.syntax.source import string_text
@@ -69,13 +70,19 @@ class Action(StrEnum):
 class Pick:
     """An expression of a worksheet to show: its `number` there, the `caption` the menu
     band has while it is shown, the names whose definitions are shown before it, the
-    ones used by others first, and the `camera` its 3D plot is looked at from, if not
-    from where the window's camera stands (see `Add`)."""
+    ones used by others first, the `camera` its 3D plot is looked at from, if not from
+    where the window's camera stands (see `Add`), and a `note` that explains it.
+
+    The note is a text appended before the definitions, which it introduces, a paragraph
+    per line, as typed on the Author line (see `prose.typed_paragraphs`). Unlike the
+    caption, which the band shows only until the next step, it stays on screen with the
+    expression and the plot."""
 
     number: int
     caption: str = ""
     definitions: tuple[str, ...] = ()
     camera: Camera | None = None
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -326,11 +333,12 @@ def picked_moves(
 ) -> tuple[Move, ...]:
     """The moves that show only `picks` of a worksheet, each computed by `action`.
 
-    The definitions a pick names are taken from the state block and appended before it,
-    each once. Nothing else of the worksheet is appended, and every other definition is
-    in force without being shown, as the state block, restored before the first step,
-    defines every name the worksheet does. An expression or a definition the worksheet
-    doesn't have is passed over.
+    A pick's note is appended first, as a text of the worksheet is, then the definitions
+    it names, taken from the state block, each once, and then its expression. Nothing
+    else of the worksheet is appended, and every other definition is in force without
+    being shown, as the state block, restored before the first step, defines every name
+    the worksheet does. An expression or a definition the worksheet doesn't have is
+    passed over, and a pick whose expression it doesn't have with its note.
     """
     numbered = {
         found.number: found
@@ -347,6 +355,8 @@ def picked_moves(
         found = numbered.get(pick.number)
         if found is None:
             continue
+        if pick.note:
+            moves.append(dfw.Text(Prose(typed_paragraphs(pick.note))))
         for name in pick.definitions:
             line = defined.pop(name, None)
             if line is not None:
