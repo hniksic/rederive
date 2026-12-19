@@ -1074,6 +1074,16 @@ def _all_negated(factor: sp.Basic) -> bool:
     )
 
 
+def _negated(total: sp.Add) -> sp.Basic:
+    """The sum with the sign of each term changed.
+
+    Sympy's `-total` does that only for a sum it knows to be commutative. For one with a
+    nonscalar variable in it, `-(-a - 4)`, it is a product of -1 and the same sum, whose
+    sign would be moved out again without end.
+    """
+    return sp.Add(*(-term for term in total.args))
+
+
 def _contents_in_front(
     above: list[sp.Basic], below: list[sp.Basic]
 ) -> tuple[list[sp.Basic], list[sp.Basic]]:
@@ -1788,7 +1798,7 @@ class TreePrinter(Printer):
         )
         for index, factor in enumerate(factors):
             if _all_negated(factor):
-                factors[index] = -factor
+                factors[index] = _negated(factor)
                 negative = not negative
                 break
         for factor in factors:
@@ -1806,7 +1816,7 @@ class TreePrinter(Printer):
         if below:
             for index, factor in enumerate(above):
                 if self._leads_negative(factor):
-                    above[index] = -factor
+                    above[index] = _negated(factor)
                     negative = not negative
                     break
         parts = [self._fenced(part, level) for part in above]

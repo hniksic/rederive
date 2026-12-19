@@ -689,6 +689,9 @@ class Truth(sp.Function):
     """
 
     nargs = 1
+    #: Sympy would derive it from the operand, and it doesn't know a relation to be
+    #: commutative, so `(x < 1)*(y < 2) - (y < 2)*(x < 1)` would stand.
+    is_commutative = True
 
 
 class LogicalSymbol(sp.Symbol):

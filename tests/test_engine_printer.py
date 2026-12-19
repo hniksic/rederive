@@ -183,6 +183,19 @@ def test_a_logical_operator_is_written_with_its_keyword():
     assert written(five_and_p + 1) == "(5 AND p) + 1"
 
 
+@pytest.mark.parametrize(
+    "operand", [sp.Symbol("x", commutative=False), F(x < 1)], ids=str
+)
+def test_the_sign_of_a_sum_not_known_to_be_commutative_moves_out_once(operand):
+    """Sympy keeps -1 times such a sum as a product instead of changing the sign of each
+    term. A nonscalar variable makes a sum so, and a function of a relation."""
+    name = written(operand)
+    # Every term of the bracket has a minus sign.
+    assert written(2 * (-operand - 4)) == f"-2*({name} + 4)"
+    # Only the leading term of the numerator does.
+    assert written((y - operand - z) / 5) == f"-({name} - y + z)/5"
+
+
 def test_the_operands_of_a_commutative_operator_are_put_in_order():
     """`AND` and `OR` operands are ordered as the original does: by leading variable,
     negated first on a tie. `IMP` is not commutative and keeps its order."""

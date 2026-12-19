@@ -684,6 +684,13 @@ LOGIC = [
     ("true/2", "true/2"),
     ("x + (p AND q)", "(p AND q) + x"),
     ("x*(a < b)", "x*(a < b)"),
+    # Its products commute, so sums and quotients with it are simplified as with a
+    # variable: `2*(-x - 4)` is `-2*x - 8`.
+    ("(x < 1)*(y < 2) - (y < 2)*(x < 1)", "0"),
+    ("((x < 1) + 1)^2 - (x < 1)^2", "2*(x < 1) + 1"),
+    ("1/(-(x < 1) - 4)", "-1/((x < 1) + 4)"),
+    ("2*(-(x < 1) - 4)", "-2*(x < 1) - 8"),
+    ("(y - (x < 1) - z)/5", "-(x < 1)/5 + y/5 - z/5"),
 ]
 
 
