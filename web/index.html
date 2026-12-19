@@ -65,13 +65,13 @@
      program has no scrollback and wants none of it. */
   .xterm-viewport { overflow: hidden !important; }
 
-  /* The page's own controls: two buttons in a corner, each with a menu under
+  /* The page's own controls: three buttons in a corner, each with a menu under
      it - under one the program's own Open and Save within reach of a click,
      the gestures a tab has that a terminal does not, bringing files in and
      making a link out of the address, and the page's housekeeping beside them,
-     and the original's demonstrations under the other. They stay faded until
-     pointed at, since the program owns the screen and these are the page
-     around it. */
+     and the original's demonstrations under the other two, those that compute
+     and those that draw. They stay faded until pointed at, since the program
+     owns the screen and these are the page around it. */
   #chrome {
     position: fixed;
     top: 6px;
@@ -149,10 +149,10 @@
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
   }
   .menu[hidden] { display: none; }
-  /* The demonstrations, each group under its heading. A viewport too short for
-     them scrolls the menu rather than letting it run off the bottom of the
-     page. */
-  #gallery {
+  /* A menu of demonstrations, each group under its heading where it has more
+     than one. A viewport too short for them scrolls the menu rather than
+     letting it run off the bottom of the page. */
+  .gallery {
     max-height: calc(100vh - 48px);
     max-height: calc(100dvh - 48px);
     overflow-y: auto;
@@ -568,14 +568,22 @@
       </a>
     </div>
   </div>
-  <div class="control" data-program>
-    <button id="demo" type="button" aria-haspopup="true" aria-expanded="false"
+  <!-- The demonstrations, in two menus: `data-demos` says which of them a
+       control lists. Both are filled by `demos.js` from the catalog Python
+       hands it, which is `rederive.model.demos`. -->
+  <div class="control" data-program data-demos="algebra">
+    <button type="button" aria-haspopup="true" aria-expanded="false"
             title="Run one of the original Derive's demonstrations, or one its users contributed">
-      Demos
+      Algebra demos
     </button>
-    <!-- Filled by `demos.js` from the catalog Python hands it, which is
-         `rederive.model.demos`. -->
-    <div id="gallery" class="menu" hidden></div>
+    <div class="menu gallery" hidden></div>
+  </div>
+  <div class="control" data-program data-demos="plots">
+    <button type="button" aria-haspopup="true" aria-expanded="false"
+            title="Step through a gallery of plots, from the original Derive or from its users">
+      Plot galleries
+    </button>
+    <div class="menu gallery" hidden></div>
   </div>
 </div>
 <!-- The picker of Add supporting files, for the files a worksheet loads, and

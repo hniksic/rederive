@@ -8,13 +8,16 @@
 //
 // The list, the titles and every address come from `rederive.model.demos` and
 // arrive with `attend`, because a desktop wanting the same menu wants the same
-// files. What is *here* is the browser's half and only that: a menu, a
+// files. What is *here* is the browser's half and only that: two menus, a
 // download, and one thing a page needs that nothing else does - a relay, for
-// the road that is closed to pages. Until Python has attended there is no menu,
-// which is why the button says so rather than opening an empty one.
+// the road that is closed to pages. Until Python has attended there is nothing
+// on the menus, which is why a button says so rather than opening an empty one.
+//
+// The demonstrations that compute are on one menu and those that draw on the
+// other, so that the plots can be found without reading past the algebra.
 //
 // The download has two callers, since the same files are offered twice: the
-// menu under the button, and the program's own Transfer Demo command, which
+// menus under the buttons, and the program's own Transfer Demo command, which
 // comes back over the seam for it. A tab has one road out and it is the
 // browser's, whichever side of the seam the choice was made on.
 //
@@ -88,60 +91,69 @@ const LARGEST_INSTALLER = 8 * 1024 * 1024;
 
 let terminal = null;
 let handlers = null;
-let menu = null;
-let dropped = null;
 let warmed = false;
 
+// The two menus: the panel of each, its `show`, and whether it is the one of
+// the demonstrations that draw.
+const menus = [];
+
 // Called as the page builds itself, before Python knows any of this exists.
-// What the button opens does not exist yet either: the menu is built when the
-// list for it arrives, and until then the button says so rather than opening
+// What a button opens does not exist yet either: the menus are filled when the
+// list for them arrives, and until then a button says so rather than opening
 // an empty one.
 export function wire(term) {
   terminal = term;
-  menu = document.getElementById('gallery');
-  dropped = dropdown(term, document.getElementById('demo'), menu, () => {
-    if (handlers === null) {
-      said('Rederive is still starting; the demonstrations arrive with it');
-      return false;
-    }
-    warm();
-    return true;
-  });
+  for (const control of document.querySelectorAll('[data-demos]')) {
+    const panel = control.querySelector('.menu');
+    const dropped = dropdown(term, control.querySelector('button'), panel, () => {
+      if (handlers === null) {
+        said('Rederive is still starting; the demonstrations arrive with it');
+        return false;
+      }
+      warm();
+      return true;
+    });
+    menus.push({ panel, dropped, plotting: control.dataset.demos === 'plots' });
+  }
 }
 
 // Python's side: the demonstrations on offer, where the installer and the
 // whole diskette are, whether one is here already, and what to do with what
-// comes back. The menu is built here because this is when there is anything to
-// build it out of.
+// comes back. The menus are filled here because this is when there is anything
+// to fill them with.
 export function attend(given) {
   handlers = given;
-  fill(menu, given.demos);
+  for (const menu of menus) {
+    fill(menu, given.demos.filter((demo) => demo.plotting === menu.plotting));
+  }
 }
 
-// One column: each group under its heading, in the order Python lists them.
+// One column: each group under its heading, in the order Python lists them. A
+// menu of one group has no heading, since its button already names the group.
 // The stylesheet lets the menu scroll where the page is too short for it.
-function fill(where, demos) {
+function fill(menu, demos) {
+  const headed = new Set(demos.map((demo) => demo.group)).size > 1;
   let group = '';
   for (const demo of demos) {
-    if (demo.group !== group) {
+    if (headed && demo.group !== group) {
       group = demo.group;
       const heading = document.createElement('div');
       heading.className = 'gallery-heading';
       heading.textContent = group;
-      where.appendChild(heading);
+      menu.panel.appendChild(heading);
     }
-    where.appendChild(entry(demo));
+    menu.panel.appendChild(entry(menu, demo));
   }
 }
 
-function entry(demo) {
+function entry(menu, demo) {
   const item = document.createElement('button');
   item.type = 'button';
   item.className = 'menu-item';
   item.textContent = demo.title;
   item.title = demo.note;
   item.addEventListener('click', () => {
-    dropped.show(false);
+    menu.dropped.show(false);
     chose(demo);
   });
   return item;

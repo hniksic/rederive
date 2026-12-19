@@ -198,6 +198,13 @@ def test_the_page_module_exports_everything_python_calls_on_it():
     assert {"wire", "attend", "said", "brought"} <= exported
 
 
+def test_the_page_has_a_menu_for_each_kind_of_demonstration():
+    """`demos.js` lists a demonstration on the menu of its kind, so one whose kind has no
+    menu in the markup would be listed nowhere."""
+    markup = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text()
+    assert sorted(re.findall(r'data-demos="(\w+)"', markup)) == ["algebra", "plots"]
+
+
 # -- the page's menu ----------------------------------------------------------
 
 
@@ -306,6 +313,13 @@ def test_the_page_is_handed_the_menu_it_is_to_build(demos, page):
     assert offered[tensors]["note"] == (
         "TensorAlgebra1.dmo, a demonstration from Derive's users"
     )
+    # The ones that draw are told apart, for the menu of their own: the plot galleries.
+    assert {entry["group"] for entry in offered if entry["plotting"]} == {
+        "Plot galleries"
+    }
+    assert "Plot galleries" not in {
+        entry["group"] for entry in offered if not entry["plotting"]
+    }
 
 
 def test_the_app_is_entered_through_its_loop_and_not_from_the_click(page):

@@ -1,8 +1,9 @@
-"""The page's demonstrations menu.
+"""The page's demonstrations menus.
 
 The catalogue lives in `rederive.model.demos` (names, titles and download sources), in
 Python so a desktop menu could share it. This module hands the catalogue to the page to
-build a menu, and runs the files the page downloads.
+build its two menus, of the demonstrations that compute and of those that draw, and runs
+the files the page downloads.
 
 The page sends back a file name, plus the bytes if it had to download them. A demo
 already in storage is requested by name alone (see `kept`), which makes a second viewing
@@ -141,17 +142,19 @@ class Demos:
 
 
 def _offered() -> list[dict[str, Any]]:
-    """Return the catalogue as plain dictionaries for the page's menu.
+    """Return the catalogue as plain dictionaries for the page's menus.
 
-    Each entry carries its group's heading. Each also includes where it and the files it
-    loads are in the installer, and its DOS name and URLs, since Python decides where
-    files come from but only the page can fetch them.
+    Each entry carries its group's heading, and whether its steps are drawn: the page
+    lists the demonstrations that draw in a menu of their own. Each also includes where
+    it and the files it loads are in the installer, and its DOS name and URLs, since
+    Python decides where files come from but only the page can fetch them.
     """
     return [
         {
             "file": demo.file,
             "title": demo.title,
             "group": demo.group.heading,
+            "plotting": demo.plotting,
             "note": f"{demo.file}, {demo.group.each}",
             "piece": None if demo.piece is None else asdict(demo.piece),
             "dos": demo.dos,

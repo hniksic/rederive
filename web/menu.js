@@ -1,11 +1,11 @@
-// A menu under a button, of which the corner has two.
+// A menu under a button, of which the corner has three.
 //
 // The button and what it opens are one control, and this is the behaviour the
 // pair shares: a click on the button opens or closes the menu, a click
 // anywhere else or an Escape closes it, and no two menus stand open at once.
-// What is on a menu is its own module's business - `demos.js` fills one with
+// What is on a menu is its own module's business - `demos.js` fills two with
 // the demonstrations as they arrive, `files.js` has the page's gestures on the
-// other - and neither module has to know the other's menu exists.
+// third - and neither module has to know the other's menus exist.
 
 import { settle } from './keys.js';
 
