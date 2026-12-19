@@ -256,7 +256,7 @@ def _approximated(number: int, caption: str, *definitions: str) -> Pick:
     """A pick of a worksheet that asks for Derive's Approximate Before Plotting.
 
     Its solids are matrices of points with sines and roots in them. Simplifying those
-    exactly can take minutes, and approximating them takes about a second.
+    exactly can take minutes, and approximating them takes seconds.
     """
     return Pick(number, caption, definitions, approximate=True)
 
@@ -314,6 +314,9 @@ DEMOS: tuple[Demo, ...] = (
     _gallery("PLOT2D.MTH", "2D plots", "2D-plots"),
     _gallery("PLOTPARA.MTH", "Parametric plots", "Parametric"),
     _gallery("PLOT3D.MTH", "3D plots", "3D-plots"),
+    # The symmetry patterns at the end are made by functions such as plane14, each built
+    # from a dozen others, so only the shapes they repeat are shown, and the caption of
+    # the first plot that calls one says what it does.
     _picked(
         "2D-plotPatterns.dfw",
         "Tiling patterns",
@@ -329,9 +332,25 @@ DEMOS: tuple[Demo, ...] = (
         Pick(60, "Patchwork patterns, overlaid", ("patches",)),
         Pick(61, "A patchwork pattern, rotated", ("sub_", "rot_", "rotate")),
         Pick(64, "Squares with x^2 and y^2, rotated"),
+        Pick(
+            39,
+            "plane14 repeats a shape over a triangle grid, turned 3 ways and mirrored",
+            ("flower",),
+        ),
+        Pick(41, "plane17 turns it 6 ways instead of 3: petals", ("petal",)),
+        Pick(
+            47, "Plane14 is plane14 for lines as well as regions, here y <= |SIN(xy)|"
+        ),
+        Pick(55, "Plane14 with the unit square: rhombuses in two colors", ("squ_",)),
+        Pick(
+            52,
+            "Plane1 repeats on a square grid, Displace shifts, Cc turns a leaf 4 ways",
+            ("leaf",),
+        ),
     ),
     # The functions that do the work, such as ZSCAN, have definitions too long to be read
-    # here, so the caption of the first plot that calls one says what it does.
+    # here, and the tables of numbers a body is made from would fill screens, so the
+    # caption of the first plot that uses one says what it is.
     _picked(
         "BodyscanPlots.dfw",
         "Scanned bodies",
@@ -341,6 +360,18 @@ DEMOS: tuple[Demo, ...] = (
             23, "ZSCAN joins circles, each with its size and height: a cone", "circ"
         ),
         _approximated(25, "A sphere: the circle, scaled by a sine"),
+        _approximated(
+            30, "ZSCAN with bottlelist, a table of 17 radii and heights: a bottle"
+        ),
+        _approximated(
+            34,
+            "SEE_THROUGH draws the bottle's lines of latitude and longitude",
+            "SEE_THROUGH",
+        ),
+        _approximated(
+            43,
+            "An inkpot: varyz lists sizes and heights, select a circle or square for each",
+        ),
         _approximated(
             4,
             "XXYSCAN fills a letter T with strips, ZSCAN makes its sides",
@@ -353,12 +384,34 @@ DEMOS: tuple[Demo, ...] = (
         _approximated(
             49, "CURVE_CHASE carries a circle along a curve: a torus", "torus_"
         ),
+        _approximated(52, "Circles that grow as CURVE_CHASE carries them up a spiral"),
         _approximated(53, "A segment, half turned on its way: a Mobius strip"),
         _approximated(61, "PARA_SCAN joins a point, a curve and a point with panels"),
         _approximated(60, "A surface between three curves"),
         _approximated(63, "A cone cut by the plane z = x/2", "ellipse_slice"),
         _approximated(
             108, "SPACE_TRAN maps a slanted grid onto a cone", "CONE", "spiralcone"
+        ),
+        _approximated(
+            109, "RPOLY makes a square and STR stretches it: diamonds on a spiral cone"
+        ),
+        _approximated(
+            77,
+            "XY_COVER copies a square over a grid, and SPACE_TRAN puts it on a sphere",
+            "SPHERE",
+            "scc1_",
+            "spherepat1",
+        ),
+        _approximated(
+            99,
+            "toruspat covers a torus the same way, here with stretched octagons",
+            "TORUS",
+            "toruspat",
+        ),
+        _approximated(
+            104,
+            "spheredspiral makes one spiral strip from pole to pole, ROT turns 18 copies",
+            "spheredspiral",
         ),
     ),
     _picked(
@@ -391,6 +444,12 @@ DEMOS: tuple[Demo, ...] = (
             "star_cube",
         ),
         _approximated(105, "A solid with its pentagons raised", "star_icosidodecahedron"),
+        _approximated(
+            132,
+            "Face centers out at radius 5 make a spiked frame, in at 2 a dimpled solid",
+            "star_trunc_icosidodecahedron",
+            "star_trunc_icosidodecahedron_frame",
+        ),
         _approximated(
             175,
             "A dodecahedron with stars for faces",
