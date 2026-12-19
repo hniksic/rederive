@@ -624,6 +624,65 @@ def test_a_letter_standing_for_a_constant_becomes_the_name_a_definition_gives_it
     assert sexpr("pi", state) == "pi"
 
 
+def declaring(line, mode):
+    state = ParseState(input_mode=mode)
+    for declaration in parse(line, state).declarations:
+        state.declare(declaration)
+    return state
+
+
+#: Letters, with what each reads as by itself.
+LETTERS = {"c": "c", "α": "α", "π": "pi", "ê": "#e", "Γ": "Γ", "Π": "Π", "Σ": "Σ"}
+
+
+@pytest.mark.parametrize("mode", InputMode)
+@pytest.mark.parametrize("letter", LETTERS)
+def test_a_letter_with_digits_is_a_name_where_it_is_bound(letter, mode):
+    """`π0` is bound and then read as `c0` is, though `π` is also the constant, and `Γ`
+    and others a function."""
+    name = letter + "0"
+    assert sexpr(f"{name}(x) := x") == f"(fundef {name} (params x) x)"
+    assert sexpr(f"{name} := 5") == f"(:= {name} 5)"
+    assert sexpr(f"g({name}) := {name}") == f"(fundef g (params {name}) {name})"
+    function = declaring(f"{name}(α, Ω) := α + Ω", mode)
+    assert sexpr(f"2{name}(3, 4)", function) == f"(juxt 2 (call {name} 3 4))"
+    variable = declaring(f"{name} := 5", mode)
+    assert sexpr(f"2{name}^2 + x", variable) == f"(+ (juxt 2 (^ {name} 2)) x)"
+    # The letter by itself is what it was.
+    assert sexpr("2π^2 + Γ(x)", variable) == "(+ (juxt 2 (^ pi 2)) (call GAMMA x))"
+
+
+def test_a_letter_with_digits_that_nothing_declares_reads_by_the_input_mode():
+    character = ParseState()
+    assert sexpr("c2", character) == "(juxt c 2)"
+    assert sexpr("π2", character) == "(juxt pi 2)"
+    assert sexpr("π2x", character) == "(juxt pi 2 x)"
+    assert sexpr("Γ2", character) == "(apply GAMMA 2)"
+    word = ParseState(input_mode=InputMode.WORD)
+    assert sexpr("c2", word) == "c2"
+    assert sexpr("π2 + π 2 + 2π + πx", word) == (
+        "(+ π2 (juxt pi 2) (juxt 2 pi) (juxt pi x))"
+    )
+    assert sexpr("Γ2 + Γ 2 + Γ(2)", word) == "(+ Γ2 (apply GAMMA 2) (call GAMMA 2))"
+
+
+@pytest.mark.parametrize(
+    ("glyph", "letter"), [("\ue7c2", "π"), ("\ue7c4", "Γ"), ("\ue7c5", "ζ"), ("∏", "Π")]
+)
+def test_the_glyph_of_a_constant_or_a_function_begins_a_name_before_a_digit(
+    glyph, letter
+):
+    state = declaring(f"{glyph}1(x) := x", InputMode.CHARACTER)
+    assert sexpr(f"2{glyph}1(3)", state) == f"(juxt 2 (call {letter}1 3))"
+    # In a string it stays as it is.
+    assert parse(f'"{glyph}1"').node.value == f"{glyph}1"
+
+
+def test_the_glyph_of_pi_is_the_constant_elsewhere():
+    assert sexpr("2\ue7c2 + \ue7c2^2") == "(+ (juxt 2 pi) (^ pi 2))"
+    assert sexpr("\ue7c22") == "(juxt pi 2)"
+
+
 def test_a_glyph_operator_keeps_the_spelling_it_was_written_with():
     node = parse("a ≤ b").node
     assert (node.kind, node.value, node.surface) == (Kind.REL, "<=", "≤")

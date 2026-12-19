@@ -1019,3 +1019,36 @@ async def test_ds_gauss_declarations_and_a_load_of_a_missing_file(session, tmp_p
     assert str(session.load(path)) == "vector could not be found"
     assert {"ROW_SWAP", "ROW_SCALE"} <= set(session.state.functions)
     assert await simplified(session, "ROWS([[1, 2], [3, 4]])") == "2"
+
+
+@pytest.mark.parametrize("version", [5, 6])
+async def test_greek_letters_with_digits_name_functions_and_variables(
+    session, tmp_path, version
+):
+    """Version 5 has one character for the letter and for the constant or function, so
+    that only the place tells them apart."""
+    lines = [
+        "h(x):=π0(x, 1) + 2·π",
+        "π0(α, Ω):=α + 2·Ω",
+        "Π0(x):=3·x",
+        "Γ1:=7",
+        "π2:=",
+    ]
+    stored = {"π": 0xB9, "Π": 0xA3, "Γ": 0x9B, "α": 0xA9, "Ω": 0xA8}
+    if version == 5:
+        state = [bytes(stored.get(each, ord(each)) for each in line) for line in lines]
+        sheet = Sheet(OLD, state=state)
+    else:
+        sheet = Sheet(state=[*lines, *settings()])
+    sheet.expression("π2 + Γ1" if version == 6 else b"\xb92 + \x9b1")
+    assert not session.load(sheet.write(tmp_path / "greek.dfw"))
+    assert {"h", "π0", "Π0"} == set(session.functions)
+    session.save(tmp_path / "greek.mth")
+    reloaded = Session()
+    assert not reloaded.load(tmp_path / "greek.mth")
+    for each in (session, reloaded):
+        assert texts(each) == ["π2 + Γ1"]
+        assert each.entries[0].layout.lines == ("π2 + Γ1",)
+        assert await simplified(each, "#1") == "π2 + 7"
+        assert await simplified(each, "h(3)") == "2*pi + 5"
+        assert await simplified(each, "Π0(2) + Γ(5)") == "30"

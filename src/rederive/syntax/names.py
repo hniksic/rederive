@@ -346,6 +346,20 @@ DOS_GREEK: dict[str, str] = {
 # letter as a name, as `π(a) := a + 1` does; from then on they are that name.
 DISPLACEABLE_GLYPHS: frozenset[str] = frozenset("πΓΣΠêî")
 
+# The letters that glyphs of constants and functions also stand for where they begin a
+# name (see `source.lettered`). The fonts of Derive 5 and Derive for DOS have one
+# character for both, so a name such as `π0` in their files begins with the glyph.
+GLYPH_LETTERS: dict[str, str] = {
+    "\ue7c0": "ê",
+    "\ue7c1": "î",
+    "\ue7c2": "π",
+    "\ue7c4": "Γ",
+    "\ue7c5": "ζ",
+    "∏": "Π",
+    "╥": "Π",
+    "∑": "Σ",
+}
+
 # Operator glyphs and their canonical spelling, ASCII or a keyword operator. Note that
 # `·` U+00B7 is multiplication, and `∙` U+2219 and Derive's `⋅` U+22C5 the dot product.
 OPERATOR_GLYPHS: dict[str, str] = {
@@ -456,7 +470,7 @@ OPERATORS: tuple[str, ...] = (
 # Area. Every other such character is a letter, as in Derive 6 and in
 # Derive for DOS, so names such as `Lotfußpunkt`, `■`, `m₀` or `F21` followed by a
 # no-break space read whole. The letters `DISPLACEABLE_GLYPHS` begin a name or stand for
-# a constant or a function, depending on the declarations.
+# a constant or a function, depending on the declarations and on what follows.
 NON_LETTERS: frozenset[str] = (
     ((frozenset(CONSTANT_GLYPHS) | frozenset(FUNCTION_GLYPHS)) - DISPLACEABLE_GLYPHS)
     | frozenset(op for op in OPERATOR_GLYPHS if len(op) == 1)

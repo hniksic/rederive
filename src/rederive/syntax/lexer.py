@@ -322,9 +322,14 @@ class Lexer:
         """The end of the maximal run of `[letter | digit | _]` at `pos`.
 
         A letter that may stand for a constant or a function, such as `π`, is a run of
-        its own when it begins one.
+        its own when it begins one, unless a digit follows: `π0` is a run, which may be
+        a name, as `c0` may.
         """
-        if pos < self.limit and self.text[pos] in names.DISPLACEABLE_GLYPHS:
+        if (
+            pos < self.limit
+            and self.text[pos] in names.DISPLACEABLE_GLYPHS
+            and not self._digit_follows(pos + 1)
+        ):
             return pos + 1
         end = pos
         while end < self.limit and _is_continuation(self.text[end]):

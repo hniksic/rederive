@@ -57,7 +57,7 @@ from typing import ClassVar
 
 from rederive.model import prose
 from rederive.syntax.names import SETTINGS
-from rederive.syntax.source import QUOTE_ESCAPE, string_text, unescaped
+from rederive.syntax.source import QUOTE_ESCAPE, lettered, string_text, unescaped
 
 #: The banner that identifies a worksheet, up to and including the end marker.
 _BANNER = re.compile(
@@ -392,12 +392,15 @@ class _Archive:
         return self.raw(length)
 
     def text(self, stored: bytes | str) -> str:
-        """A string in the file as Unicode, expanding the version 6 escapes."""
+        """A string in the file as Unicode, expanding the version 6 escapes, with the
+        glyphs that begin a name as letters (see `lettered`)."""
         if isinstance(stored, str):
-            return unescaped(stored)
-        if self.modern:
-            return unescaped(stored.decode("cp1252", "replace"))
-        return unescaped(_version5_text(stored))
+            decoded = stored
+        elif self.modern:
+            decoded = stored.decode("cp1252", "replace")
+        else:
+            decoded = _version5_text(stored)
+        return lettered(unescaped(decoded))
 
     def state_line(self) -> str | None:
         """The next line of the state block, or None if it can't be decoded for certain.
@@ -419,7 +422,7 @@ class _Archive:
         else:
             decoded = _version5_text(line)
         decoded = unescaped(decoded)
-        return None if "\x7f" in decoded.replace(QUOTE_ESCAPE, "") else decoded
+        return None if "\x7f" in decoded.replace(QUOTE_ESCAPE, "") else lettered(decoded)
 
     def rectangle(self) -> None:
         self.skip(16)

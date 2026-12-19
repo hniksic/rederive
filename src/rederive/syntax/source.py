@@ -10,6 +10,8 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from rederive.syntax.names import GLYPH_LETTERS
+
 
 @dataclass(frozen=True)
 class Source:
@@ -50,7 +52,7 @@ class Source:
     @classmethod
     def from_line(cls, text: str) -> Source:
         """The author line: no comments, no splices, identity offset map."""
-        return cls(text=text, original=text, origin=None, offsets=())
+        return cls(text=lettered(text), original=text, origin=None, offsets=())
 
     @classmethod
     def from_file(cls, text: str, origin: str | None = None) -> Source:
@@ -67,7 +69,8 @@ class Source:
         5. classify the lines: a line starting with `;` is an annotation, which applies
            to the next expression line (a later one before it replaces it) and is
            blanked; in any other line a `;` outside strings and square brackets starts a
-           comment, which is cut off.
+           comment, which is cut off;
+        6. write the glyphs that begin a name as letters (see `lettered`).
 
         Strings are tracked on the joined line, so a `;` in a string that a wrap split
         is still data. Blank lines remain, so `source_lines` finds each expression
@@ -81,7 +84,7 @@ class Source:
         body, offsets = _decode_escapes(body, offsets)
         body, offsets, comments = _classify_lines(body, offsets)
         return cls(
-            text=body,
+            text=lettered(body),
             original=text,
             origin=origin,
             offsets=tuple(offsets),
@@ -114,6 +117,25 @@ def unescaped(text: str) -> str:
     stand in a line of Derive text. So is `QUOTE_ESCAPE`, for the lexer to read.
     """
     return _decode_escapes(text, [])[0] if "\x7f" in text else text
+
+
+#: A string, or a glyph directly before a digit and not after a letter.
+_STRING_OR_GLYPH = re.compile(
+    rf'"[^"\n]*"?|(?<![^\W\d])(?P<glyph>[{"".join(GLYPH_LETTERS)}])(?=[0-9])'
+)
+
+
+def lettered(text: str) -> str:
+    """`text` with the glyph of a constant or function that begins a name, as the glyph
+    of pi does in `π0(x) := x`, replaced by the letter it looks like.
+
+    Those are the glyphs directly before a digit, except in strings. Derive doesn't
+    write a product or a call so: it puts a blank or a sign between the factors and an
+    argument in parentheses. The text keeps its length.
+    """
+    return _STRING_OR_GLYPH.sub(
+        lambda found: GLYPH_LETTERS[found[0]] if found["glyph"] else found[0], text
+    )
 
 
 def _decode_escapes(text: str, offsets: list[int]) -> tuple[str, list[int]]:
