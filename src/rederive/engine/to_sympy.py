@@ -2160,6 +2160,23 @@ class Converter:
             if not isinstance(symbol, StringLiteral)
         )
 
+    def conditional_values(self, value: sp.Basic) -> list[sp.Basic] | None:
+        """Every value the conditional `value` takes, one for each way its tests may
+        come out, or None if `value` is no conditional or has none for some outcome.
+
+        A `Piecewise` has one for every outcome where its last condition is true. An
+        inert `IF` with three or four arguments has its arms: the fourth is its value
+        where the test is undecidable, and without one the conditional stands.
+        `IF(c, u)` has the value `?` where `c` is false, and gives None.
+        """
+        if isinstance(value, sp.Piecewise):
+            if value.args[-1].cond != sp.true:
+                return None
+            return [pair.expr for pair in value.args]
+        if is_conditional(value) and len(value.args) >= 3:
+            return list(value.args[1:])
+        return None
+
     def _sub(self, node: Node) -> sp.Basic:
         """Element access on a vector, string or integer, a lookup in a set of pairs,
         or a subscripted variable otherwise (see `_element_at`).
@@ -7942,6 +7959,13 @@ def _dimension(conv: Converter, args: list) -> sp.Basic:
 
     Vectors of anything count: the shipped libraries branch on the number of `SOLVE`
     solutions, and no solutions is an empty vector rather than an error.
+
+    A conditional whose values all have one dimension has that dimension, however its
+    test comes out: `DIM(IF(s < 0, [1, 2, 3], [4, 5, 6]))` is 3. Its dimension is the
+    conditional of its values' dimensions, `IF(s < 0, 3, 3)`, which is 3 whatever the
+    test, undecidable included, as `_conditional` takes a conditional of one value. A
+    conditional with no value for some outcome has none: `IF(c, u)` is `?` where `c`
+    is false (see `Converter.conditional_values`).
     """
     value = _one(args)
     if is_set(value):
@@ -7950,6 +7974,12 @@ def _dimension(conv: Converter, args: list) -> sp.Basic:
         return size(value)
     if isinstance(value, Vector):
         return sp.Integer(value.size())
+    arms = conv.conditional_values(value)
+    if arms is not None:
+        dimensions = {_dimension(conv, [arm]) for arm in arms}
+        if len(dimensions) != 1:
+            raise TypeError("not of one dimension")
+        return dimensions.pop()
     return sp.Integer(len(_as_sequence_of(value).items))
 
 

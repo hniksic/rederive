@@ -981,6 +981,14 @@ class _Evaluator(Converter):
             for symbol in _free_symbols(value)
         )
 
+    def conditional_values(self, value: sp.Basic) -> list[sp.Basic] | None:
+        """`Converter.conditional_values`, also of a suspended conditional, whose values
+        are its branches evaluated (see `branched`)."""
+        if isinstance(value, Suspended):
+            cases = branched(value)
+            return None if cases is None else super().conditional_values(cases)
+        return super().conditional_values(value)
+
     def over_equations(
         self, build: Callable[[list[sp.Basic]], sp.Basic], operands: list[sp.Basic]
     ) -> sp.Basic | None:

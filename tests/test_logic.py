@@ -1192,6 +1192,40 @@ def test_an_undecidable_conditional_keeps_the_variables_it_depends_on():
     assert simp("DIF(IF(x > 0, x^2, 0), x)") == "IF(x > 0, 2*x, 0)"
 
 
+DIMENSIONS_OF_CONDITIONALS = [
+    # Every value has three elements, whichever the test picks.
+    ("DIM(IF(s < 0, [1, 2, 3], [4, 5, 6]))", "3"),
+    ("DIM(IF(s < -3, [1, 2], IF(s > 7/2, [3, 4], [5, 6])))", "2"),
+    # A matrix's dimension is its rows, a string's its characters.
+    ("DIM(IF(s < 0, [[1, 2], [3, 4]], [5, 6]))", "2"),
+    ('DIM(IF(s < 0, "ab", "cd"))', "2"),
+    # An arm is evaluated for its dimension, not read as written.
+    ("DIM(IF(s < 0, APPEND([1], [2]), [a, b]))", "2"),
+    # So a program can branch on it: Derive 6.10's `CURVE_CHASE` tests `DIM(c) = 2` of a
+    # curve defined by cases.
+    ("IF(DIM(IF(s < 0, [s, 0, s], [s, s^2, s])) = 2, a, b)", "b"),
+    # Values of other dimensions, or of none, leave it standing.
+    ("DIM(IF(s < 0, [1, 2], [4, 5, 6]))", "DIM(IF(s < 0, [1, 2], [4, 5, 6]))"),
+    ("DIM(IF(s < 0, [1, 2], x))", "DIM(IF(s < 0, [1, 2], x))"),
+    # Without an else clause the value is `?` where the test is false.
+    ("DIM(IF(s < 0, [1, 2]))", "DIM(IF(s < 0, [1, 2]))"),
+    (
+        "DIM(IF(s < 0, [1, 2], IF(s > 1, [3, 4])))",
+        "DIM(IF(s < 0, [1, 2], IF(s > 1, [3, 4])))",
+    ),
+    # `VECTOR?` tests the form of the value, as `INTEGER?(FLOOR(x))` does, and an
+    # undecided conditional is no vector.
+    ("VECTOR?(IF(s < 0, [1, 2, 3], [4, 5, 6]))", "false"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), DIMENSIONS_OF_CONDITIONALS, ids=str)
+def test_an_undecidable_conditional_has_the_dimension_all_its_values_have(
+    text, expected
+):
+    assert simp(text) == expected
+
+
 def test_a_decided_conditional_simplifies_the_branch_it_took():
     assert simp("IF(2 = 2, (x + 1)^2 - x^2, -1)") == "2*x + 1"
     assert simp("1 + IF(2 = 2, 3, 4)") == "4"
