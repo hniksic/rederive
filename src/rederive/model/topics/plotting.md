@@ -42,7 +42,10 @@ a vector of three expressions in one variable, a space curve, open a 3D window t
 | u = v in three variables | the surface where the two sides are equal: `x^2 + y^2 + z^2 = 25` |
 | [u, v, w] in two variables | a parametric surface, the points [x, y, z]: `[2COS(s)SIN(t), 2SIN(s)SIN(t), 2COS(t)]` |
 | [u, v, w] in one variable | a space curve: `[2COS(s), 2SIN(s), s/2]` |
-| a vector of those | one for each: `[[s*COS(t), s*SIN(t), SQRT(s^2 - 1)], [s*COS(t), s*SIN(t), -SQRT(s^2 - 1)]]` |
+| [a, b, c] of numbers | a point; as the one row of a matrix too |
+| a matrix of such rows | a line from point to point: `[[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 0]]` is a triangle |
+| a vector of equally long matrices of them | a mesh: each matrix is a row of it, joined to the next by flat panels: `[[[0, 0, 0], [1, 0, 0]], [[0, 1, 0], [1, 1, 1]]]` |
+| a vector of any of those | all of them in one picture, nested to any depth: `[[s*COS(t), s*SIN(t), s], [[0, 0, 0], [0, 0, 3]]]` |
 | other vectors | each member as it is, in one picture: `[x + y, x - y]`, `[x^2 + y^2 = 4, z = x]` |
 
 The three expressions of a parametric surface together depend on the two variables, so
@@ -50,6 +53,15 @@ some may depend on one or none, as in `[2, s, t]`. Written as equations, three
 expressions are plotted each as it is: `[y = x, y = x^2, y = x^3]` is three curves in a
 2D window and `[z = x*y, z = x + y, z = x - y]` three surfaces. Shapes such as SPHERE and
 TORUS from the graphics utility functions plot as parametric surfaces.
+
+The numeric points of an expression are one plot with one name in the legend, however many
+shapes they make. Up to eight faces or lines each have a color of their own, starting with
+the color of the name; where there are more, each member of the outermost vector does. Three
+numbers by themselves are a point only in a 3D window: in a 2D window, and where none is
+open, `[1, 2, 3]` is three horizontal lines.
+
+An exact matrix of points can take minutes to simplify, as when it holds sines of fractions
+of π. Plot its approximation instead, with Approximate first or as `APPROX(u)`.
 
 To draw two curves together, Plot each expression in turn. Plotting an expression again
 replaces its old picture in the window it is drawn in rather than adding one; other
@@ -170,9 +182,11 @@ stays visible.
 A parametric surface or space curve is computed over its own parameters rather than the
 domain: each runs from -π to π (in degrees, -180 to 180) until you type other bounds, as
 expressions, into the fields for them at the top. They show the plot last added, or the
-one whose legend entry was last right-clicked. A parametric surface uses the grid's
+one whose legend entry was last right-clicked. The legend names twelve plots at a time;
+click its last row for the next ones. A parametric surface uses the grid's
 fineness. With one in the window, the box has the same scale on all three axes, so a
-sphere is round, and fits the parametric surfaces, space curves and domain. Other
+sphere is round, and fits the parametric surfaces, space curves and domain. So it does
+with a shape given as numeric points, which has no range to type and is always whole. Other
 surfaces are cut where they leave it, unless no more than the highest or lowest
 hundredth of the values of one of them would be inside: then the box fits the surfaces
 too. To see more of a surface that is cut, type a larger box into the view... dialog.

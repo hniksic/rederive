@@ -285,15 +285,16 @@ def domaining(kinds: Iterable[PlotKind]) -> tuple[bool, bool, bool]:
     A field shows only while it can change the picture. The domain is what surfaces
     are evaluated over, and the floor of the box an implicit surface is evaluated over,
     so a window of parametric surfaces and space curves, which have their own parameter
-    ranges, hides it. The grid also sets how finely a parametric or implicit surface is
-    sampled, but a space curve is sampled adaptively, so a window of space curves alone
-    hides it too. An empty window shows everything, ready for the next plot.
+    ranges, and of shapes given as numbers hides it. The grid also sets how finely a
+    parametric or implicit surface is sampled, but a space curve is sampled adaptively
+    and a numeric shape not at all, so a window of those alone hides it too. An empty
+    window shows everything, ready for the next plot.
     """
     held = set(kinds)
     if not held:
         return True, True, True
     floor = bool(held - SPATIAL)
-    return floor, floor, bool(held - {PlotKind.SPACE_CURVE})
+    return floor, floor, bool(held - {PlotKind.SPACE_CURVE, PlotKind.POINTS})
 
 
 #: The parameter ranges of the selected parametric surface or space curve in a 3D

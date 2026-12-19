@@ -75,6 +75,10 @@ class PlotKind(StrEnum):
     than as a height over the floor. An implicit surface is an equation in three
     variables, drawn where its two sides are equal, as an implicit curve is in two.
 
+    `POINTS` is the 3D counterpart of `DATA`: points `[x, y, z]` given as numbers, whose
+    arrangement says how they are drawn (see `evaluate.figure`). A whole vector of
+    such shapes, nested to any depth, is one plot.
+
     Classification never produces `POLAR`, and no `Add` carries it. Polar coordinates
     are those of a 2D window, which reads every plot in them (see `Plot.reread`); the
     kind marks the plots in its list that are one polar coordinate as a function of
@@ -93,6 +97,7 @@ class PlotKind(StrEnum):
     PARAMETRIC_SURFACE = "parametric surface"
     SPACE_CURVE = "space curve"
     IMPLICIT_SURFACE = "implicit surface"
+    POINTS = "points"
 
 
 class WindowKind(StrEnum):
@@ -117,6 +122,7 @@ DIMENSION: dict[PlotKind, WindowKind] = {
     PlotKind.PARAMETRIC_SURFACE: WindowKind.THREE_D,
     PlotKind.SPACE_CURVE: WindowKind.THREE_D,
     PlotKind.IMPLICIT_SURFACE: WindowKind.THREE_D,
+    PlotKind.POINTS: WindowKind.THREE_D,
 }
 
 
@@ -134,10 +140,13 @@ DRAWN = frozenset(PlotKind)
 #: drawn over one turn until the fields say otherwise.
 PARAMETRIZED = frozenset({PlotKind.PARAMETRIC, PlotKind.POLAR})
 
-#: Kinds drawn as points in space over their own parameters, to which the 3D window's
-#: parameter fields apply. Each parameter runs over one turn until the fields say
-#: otherwise.
-SPATIAL = frozenset({PlotKind.PARAMETRIC_SURFACE, PlotKind.SPACE_CURVE})
+#: Kinds drawn as points in space rather than as a height over the domain. A parametric
+#: surface and a space curve have parameters of their own, to which the 3D window's
+#: parameter fields apply: each runs over one turn until the fields say otherwise. The
+#: points of numeric shapes are given, so nothing is sampled.
+SPATIAL = frozenset(
+    {PlotKind.PARAMETRIC_SURFACE, PlotKind.SPACE_CURVE, PlotKind.POINTS}
+)
 
 #: Kinds that are shapes in space, drawn at one scale on all three axes, so that a
 #: sphere is round: the spatial kinds, and implicit surfaces, which are sampled over

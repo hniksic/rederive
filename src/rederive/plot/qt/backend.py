@@ -95,8 +95,15 @@ class QtBackend:
         return window
 
     def close(self, number: int) -> None:
-        """Forget a window that has reported itself closed."""
-        self.windows.pop(number, None)
+        """Forget a window that has reported itself closed, and have Qt delete it.
+
+        Qt only hides a window that closes, and one with a 3D view would keep its OpenGL
+        context, its driver's threads and its meshes. A driver has room for a limited
+        number of contexts, and crashes the process past it.
+        """
+        window = self.windows.pop(number, None)
+        if window is not None:
+            window.deleteLater()
 
     def stop(self) -> None:
         """Close every window and quit the Qt loop.

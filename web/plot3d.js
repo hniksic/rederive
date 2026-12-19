@@ -253,6 +253,8 @@ class Solid {
     // The upright edge the z axis was last put on, kept as the camera turns.
     this.upright = null;
     this.listed = true;
+    // The first plot the legend names, where it has no room for all of them.
+    this.first = 0;
     this.boxed = true;
     // Whether the axis rays are drawn, which the box's own toggle leaves alone.
     // Not `axes`, which is what the three axes are called, below.
@@ -820,7 +822,10 @@ class Solid {
     }
     this.card.style.display = '';
     this.card.textContent = '';
-    for (const serial of this.order) {
+    const rows = look.legend.rows;
+    const listed = (first) => Math.max(0, Math.min(first, this.order.length - rows));
+    this.first = listed(this.first);
+    for (const serial of this.order.slice(this.first, this.first + rows)) {
       const plot = this.plots.get(serial);
       if (plot === undefined) continue;
       const row = document.createElement('div');
@@ -847,6 +852,22 @@ class Solid {
         event.preventDefault();
         event.stopPropagation();
         this._card(event, serial);
+      });
+      this.card.appendChild(row);
+    }
+    const more = rest(this.order.length);
+    if (more) {
+      const row = document.createElement('div');
+      row.className = 'plot-more';
+      row.textContent = more;
+      // A click turns the legend to the next plots, and from the end back to the
+      // first, as `turned` in `plot/actions.py` does for the desktop's.
+      row.addEventListener('pointerdown', (event) => {
+        event.stopPropagation();
+        if (event.button !== 0) return;
+        const onward = this.first + rows;
+        this.first = onward >= this.order.length ? 0 : listed(onward);
+        this._relabel();
       });
       this.card.appendChild(row);
     }
@@ -1277,12 +1298,18 @@ class Solid {
     return shot;
   }
 
-  // The plots a photograph names: those drawn, while the legend is shown.
+  // The names a photograph lists, each with its color on paper: those of the plots
+  // drawn, while the legend is shown and as many as it has room for.
   _named() {
     if (!this.listed) return [];
-    return this.order
+    const drawn = this.order
       .map((serial) => this.plots.get(serial))
       .filter((plot) => plot !== undefined && !plot.hidden);
+    const named = drawn.slice(0, look.legend.rows)
+      .map((plot) => ({ name: plot.name, paper: plot.paper }));
+    const more = rest(drawn.length);
+    if (more) named.push({ name: more, paper: look.sheet.text });
+    return named;
   }
 
   // The card's colors switched between the screen's and paper's: the ground, the
@@ -1617,6 +1644,13 @@ function typed(array, label, kind = Float32Array) {
     return kind.from(array || []);
   }
   return array;
+}
+
+// What the legend says in its last row about the plots it has no room to name, of
+// `count` in all, or nothing where it names them all. The words are Python's.
+function rest(count) {
+  const left = count - look.legend.rows;
+  return left > 0 ? look.legend.more.replace('{count}', left) : '';
 }
 
 // Show or hide the group of a strip one field is in: the run of words and fields

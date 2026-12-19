@@ -2589,6 +2589,81 @@ def test_a_space_curve_crosses_as_lines_alone():
     assert answer["parameters"] == pytest.approx([-np.pi, np.pi])
 
 
+#: A panel beside a line: two parts, so two colors, and lines on a face and off it.
+NUMERIC = "[[[[0,0,0],[4,0,0]],[[0,4,0],[4,4,1]]], [[0,0,0],[0,0,4]]]"
+
+
+def test_a_numeric_shape_crosses_as_plot_surface_builds_it_color_by_color():
+    from rederive.plot import evaluate
+    from rederive.plot import view as framing
+    from rederive.plot.surface import Box, brightened, edged, extents, paneled
+
+    request = _shape_grid(NUMERIC, PlotKind.POINTS, ())
+    answer = _standing(request)
+    assert answer["trouble"] == "" and answer["words"] == ""
+    figure = evaluate.figure(parsed(NUMERIC), Context())
+    spans = extents(figure.points, whole=True)
+    box = framing.boxed(VIEW, VIEW, [], [spans]).spans
+    built = paneled(*figure, Box(*box))
+    assert np.array_equal(answer["vertices"], built.vertexes.ravel())
+    assert np.array_equal(answer["faces"], built.faces.ravel())
+    assert np.array_equal(answer["wire"], built.points.ravel())
+    shape = request.model
+    for colors, paper in ((shape.colors, ""), (shape.papers, "paper")):
+        for name, tints in [
+            ("colors", brightened(built.shading, colors, built.parts)),
+            ("wirecolors", brightened(built.shades, colors, built.strands)),
+            ("edgecolors", edged(built.shades, colors, built.strands, built.lone)),
+        ]:
+            assert np.array_equal(answer[paper + name], tints[:, :3].ravel()), name
+    assert len(answer["span"]) == 12 and answer["parameters"] == []
+
+
+def test_the_worker_keeps_the_points_of_a_numeric_shape():
+    # Drawn again in another box, it isn't evaluated again.
+    held = sampler.Closures()
+    request = _shape_grid(NUMERIC, PlotKind.POINTS, ())
+    sampler._gridded(held, request)
+    figure = sampler._standing(held, request.model).closure
+    assert figure is not None
+    answer = sampler._gridded(held, dataclasses.replace(request, box=((-9.0, 9.0),) * 3))
+    assert sampler._standing(held, request.model).closure is figure
+    assert answer["ranges"] == [-9.0, 9.0] * 3
+
+
+def test_a_numeric_shape_with_no_real_points_says_so():
+    answer = _standing(_shape_grid("[[SQRT(-1), 0, 0]]", PlotKind.POINTS, ()))
+    assert (answer["empty"], answer["words"]) == (True, "#1: no real points")
+
+
+async def test_a_numeric_shape_has_no_fields_in_a_pane(session, solids):
+    session.add(_shaped(NUMERIC, "#1", PlotKind.POINTS, ()))
+    pane = solids.panes[1]
+    assert pane.offered_groups == (False, False, False)
+    assert pane.parametric is None
+    session.add(_shaped(SPHERE, "#2"))
+    session.add(_shaped(NUMERIC, "#3", PlotKind.POINTS, ()))
+    assert pane.parametric[0] == 2
+
+
+def test_the_page_cuts_a_long_legend_as_the_desktop_does():
+    """The legend card and the names over an export list as many plots as the desktop's
+    legend, and say how many they leave out in Python's words."""
+    source = (PAGE / "plot3d.js").read_text(encoding="utf-8")
+    assert "look.legend.more.replace('{count}', left)" in source
+    names = _method(_drawing("plot3d.js", "Solid"), "_named")
+    assert "slice(0, look.legend.rows)" in names and "rest(drawn.length)" in names
+    # Its last row turns to the next plots by the rule of `actions.turned`.
+    card = _method(_drawing("plot3d.js", "Solid"), "_relabel")
+    assert "const rows = look.legend.rows;" in card and "rest(" in card
+    assert "Math.max(0, Math.min(first, this.order.length - rows))" in card
+    assert "this.order.slice(this.first, this.first + rows)" in card
+    assert "onward >= this.order.length ? 0 : listed(onward)" in card
+    look = backend._look()
+    legend = look["legend"] if isinstance(look, dict) else look.legend
+    assert legend == {"rows": appearance.LEGEND_ROWS, "more": appearance.LEGEND_MORE}
+
+
 def test_the_worker_evaluates_typed_parameter_bounds():
     bounds = tuple(parsed(text) for text in ("-π", "π", "-1.3", "1.3"))
     answer = _standing(

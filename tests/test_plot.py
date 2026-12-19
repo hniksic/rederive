@@ -285,7 +285,7 @@ def test_three_variables_are_refused_by_name():
 
 def test_a_shape_that_is_not_a_plot_says_so_without_naming_variables():
     with pytest.raises(Unplottable) as refusal:
-        kind_of("[[1, 2, 3], [4, 5, 6]]", ())
+        kind_of("[[1, 2, 3, 4], [5, 6, 7, 8]]", ())
     assert "not an expression this can plot" in str(refusal.value)
 
 
@@ -1109,6 +1109,32 @@ async def test_a_random_draw_is_drawn_anew_at_every_point():
     assert len(set(values)) > 1
 
 
+async def test_random_points_are_drawn_once_as_the_matrix_they_make():
+    # A vector of numbers is a whole, not something to evaluate at each point: the
+    # shape is the one the simplification drew, whatever call it is written as.
+    session = Session()
+    text = "VECTOR([[RANDOM(9), RANDOM(9), k]], k, 1, 5)"
+    entry = session.author(text)
+    form = await session.plot_form(f"#{entry.number}")
+    assert not form.pointwise and form.variables == ()
+    assert classify(form.exact, form.variables, text).chosen.kind is PlotKind.POINTS
+    drawn = evaluate.figure(form.exact, session.context)
+    assert drawn.points[:, 2].tolist() == [1.0, 2.0, 3.0, 4.0, 5.0]
+    # The next plot draws others.
+    again = await session.plot_form(f"#{entry.number}")
+    assert again.exact != form.exact
+
+
+async def test_a_flat_vector_of_random_numbers_draws_each_curve_at_every_point():
+    # As `RANDOM(9)` alone does: three numbers are three curves, not a shape.
+    session = Session()
+    text = "[RANDOM(9), RANDOM(9), RANDOM(9)]"
+    entry = session.author(text)
+    form = await session.plot_form(f"#{entry.number}")
+    assert form.pointwise and form.exact == entry.node
+    assert classify(form.exact, form.variables, text).chosen.kind is PlotKind.FAMILY
+
+
 async def test_the_globals_a_plotted_program_assigns_stay_assigned():
     # Worksheets rely on Derive making a plotted program's assignments, once, as
     # Simplify makes them; the points evaluated for the picture assign nothing.
@@ -1651,10 +1677,104 @@ def test_a_triple_is_read_as_one_plot_whatever_its_parameters_are_called():
     assert kind_of("[SIN(3*t), SIN(4*t), COS(5*t)]", ("t",)).kind is PlotKind.SPACE_CURVE
 
 
-def test_a_constant_triple_and_a_constant_matrix_keep_their_old_readings():
-    assert kind_of("[1, 2, 3]", ()).kind is PlotKind.FAMILY
-    with pytest.raises(Unplottable):
-        kind_of("[[1, 2, 3], [4, 5, 6]]", ())
+def _solid_reading(text, variables=()):
+    return classify(parsed(text), variables, text).solid
+
+
+def test_a_constant_triple_is_a_point_in_space_and_three_curves_in_the_plane():
+    readings = classify(parsed("[1, 2, 3]"), (), "[1, 2, 3]")
+    assert readings.chosen.kind is PlotKind.FAMILY
+    assert readings.solid.kind is PlotKind.POINTS
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[[1, 2, 3]]",
+        "[[1, 2, 3], [4, 5, 6]]",
+        "[[1, 2, 3], [4, 5, 6], [7, 8, SQRT(2)]]",
+        "[[[0, 0, 0]], [[2, 0, 0]]]",
+        "[[[0, 0, 0], [1, 0, 0]], [[0, 1, 0], [1, 1, 0]]]",
+        "[[1, 2, 3], [[4, 5, 6], [7, 8, 9]], [[[[1, 1, 1]]]]]",
+    ],
+)
+def test_numeric_triples_nested_to_any_depth_are_one_plot_in_space(text):
+    readings = classify(parsed(text), (), text)
+    assert readings.flat is None
+    assert readings.chosen.kind is PlotKind.POINTS
+    assert readings.chosen.members == ()
+
+
+def test_a_numeric_pair_among_the_triples_is_no_shape_in_space():
+    for text in ["[[1, 2], [3, 4]]", "[[[1, 2], [3, 4]], [[1, 1], [2, 2]]]"]:
+        assert classify(parsed(text), (), text).solid is None
+    for text in ["[[1, 2, 3], [4, 5]]", "[[1, 2, 3, 4], [5, 6, 7, 8]]"]:
+        with pytest.raises(Unplottable):
+            classify(parsed(text), (), text)
+
+
+def test_numeric_shapes_beside_others_are_one_plot_after_them():
+    # The vectors inside are taken apart, so the members are flat, and each is drawn
+    # and named as what it is there.
+    text = (
+        "[[[0, 0, 0], [1, 1, 1]], [[s, t, s*t], [[COS(s), SIN(s), s], [2, 2, 2]]],"
+        " z = x, [x + y, x - y, x*y, 1]]"
+    )
+    plotted = _solid_reading(text, ("x", "y", "z", "s", "t"))
+    assert plotted.kind is PlotKind.SURFACES
+    assert [(member.kind, member.variables) for member in plotted.members] == [
+        (PlotKind.PARAMETRIC_SURFACE, ("s", "t")),
+        (PlotKind.SPACE_CURVE, ("s",)),
+        (PlotKind.SURFACE, ("x", "y")),
+        (PlotKind.SURFACE, ("x", "y")),
+        (PlotKind.SURFACE, ("x", "y")),
+        (PlotKind.SURFACE, ("x", "y")),
+        (PlotKind.SURFACE, ("x", "y")),
+        (PlotKind.POINTS, ()),
+    ]
+    written = [write_expression(one) for one in plotted.written.children]
+    drawn = [write_expression(one) for one in plotted.node.children]
+    assert written[2] == "z = x" and drawn[2] == "x"
+    assert written[-1] == "[[[0, 0, 0], [1, 1, 1]], [2, 2, 2]]"
+    # Each in a vector of its own, where it is drawn as the shape it is by itself.
+    assert drawn[-1] == "[[[[0, 0, 0], [1, 1, 1]]], [[2, 2, 2]]]"
+
+
+def test_numeric_shapes_drawn_together_stay_the_shapes_they_are():
+    # Straight in one vector the points would be a line, and the lines a panel.
+    line = "[[0, 0, 0], [1, 1, 1]]"
+    for text, grids in [
+        ("[[s, t, s], [1, 2, 3], [4, 5, 6]]", [(1, 1), (1, 1)]),
+        (f"[[s, t, s], {line}, {line}]", [(1, 2), (1, 2)]),
+        (f"[[s, t, s], [{line}, {line}], [1, 2, 3]]", [(2, 2), (1, 1)]),
+        # In an inner vector too, alone there or joined by more outside it.
+        ("[[[s, t, s], [1, 2, 3], [4, 5, 6]]]", [(1, 1), (1, 1)]),
+        (f"[[[s, t, s], {line}, {line}]]", [(1, 2), (1, 2)]),
+        (
+            f"[[[[s, t, s], {line}, {line}], [1, 2, 3]], [4, 5, 6]]",
+            [(1, 2), (1, 2), (1, 1), (1, 1)],
+        ),
+    ]:
+        drawn = _solid_reading(text, ("s", "t")).node.children[-1]
+        found = evaluate.figure(drawn, Context()).grids
+        assert [tuple(grid[:2]) for grid in found.tolist()] == grids, text
+
+
+async def test_the_plot_command_names_each_shape_of_a_nested_vector(registry):
+    import types
+
+    from rederive.ui.app import RederiveApp
+
+    session = Session()
+    entry = session.author("[[[1, 2, 3], [4, 5, 6]], [[s, s^2, 0], [0, 0, 1]]]")
+    app = types.SimpleNamespace(session=session)
+    request = await RederiveApp._classified(app, f"#{entry.number}")
+    registry.add(request)
+    (window,) = registry.windows.values()
+    assert [(plot.label, plot.kind, plot.text) for plot in window.plots] == [
+        ("#1.1", PlotKind.SPACE_CURVE, "[s, s^2, 0]"),
+        ("#1.2", PlotKind.POINTS, "[[[1, 2, 3], [4, 5, 6]], [0, 0, 1]]"),
+    ]
 
 
 def test_a_triple_with_a_relation_in_it_is_plotted_member_by_member():
@@ -1694,7 +1814,7 @@ def test_a_vector_with_a_row_that_is_no_triple_is_refused():
     with pytest.raises(Unplottable):
         kind_of("[[s, t, s*t], [s, t]]", ("s", "t"))
     with pytest.raises(Unplottable):
-        kind_of("[[s, t, s*t], [1, 2, 3]]", ("s", "t"))
+        kind_of("[[s, t, s*t], [1, 2]]", ("s", "t"))
 
 
 def _located(text, variables=("s", "t"), context=None):
@@ -2078,6 +2198,173 @@ def test_the_drawing_of_any_kind_is_the_one_its_own_builder_makes(solid):
     xs, ys, zs, field = _volume(lambda x, y, z: x**2 + y**2 + z**2 - 4.0, n=9)
     drawn = solid.drawing(PlotKind.IMPLICIT_SURFACE, xs, ys, field, box, zs=zs)
     assert np.array_equal(drawn.faces, solid.carved(xs, ys, zs, field, box).faces)
+
+
+# -- shapes given as numeric points -------------------------------------------------
+
+#: The open box of Derive's help on 3D data points.
+OPEN_BOX = (
+    "[[[3, 3, 3], [3, 3, -3]], [[3, -3, 3], [3, -3, -3]], [[-3, -3, 3], [-3, -3, -3]],"
+    " [[-3, 3, 3], [-3, 3, -3]], [[3, 3, 3], [3, 3, -3]]]"
+)
+
+#: Six faces, three to each of two vectors, and eight octahedron faces as two rows each.
+CUBE_FACES = (
+    "[[[[0,0,0],[1,0,0]],[[0,1,0],[1,1,0]]], [[[0,0,1],[1,0,1]],[[0,1,1],[1,1,1]]],"
+    " [[[0,0,0],[1,0,0]],[[0,0,1],[1,0,1]]]]"
+)
+
+
+def _figure(text):
+    return evaluate.figure(parsed(text), Context())
+
+
+def _paneled(solid, text, box=None):
+    figure = _figure(text)
+    return solid.paneled(*figure, box or _fitted(solid, figure.points))
+
+
+def test_the_arrangement_of_numeric_points_says_what_they_are():
+    """As Derive's help lists them: an isolated point, isolated points, connected
+    segments, and the panels of a grid."""
+    for text, grids in [
+        ("[1, 2, 3]", [(1, 1)]),
+        ("[[1, 2, 3]]", [(1, 1)]),
+        ("[[[0, 0, 0]], [[2, 0, 0]], [[0, 2, 0]]]", [(1, 1)] * 3),
+        ("[[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 0]]", [(1, 4)]),
+        ("[[[0, 0, 0], [2, 0, 0], [0, 2, 0]]]", [(1, 3)]),
+        (OPEN_BOX, [(5, 2)]),
+        # Rows of different lengths are lines, and a deeper vector is all it holds.
+        ("[[[0, 0, 0], [1, 1, 1]], [[0, 0, 0], [1, 1, 1], [2, 2, 2]]]", [(1, 2), (1, 3)]),
+        (
+            f"[{OPEN_BOX}, [[9, 9, 9], [[[1, 1, 1], [2, 2, 2]]]]]",
+            [(5, 2), (1, 1), (1, 2)],
+        ),
+    ]:
+        found = _figure(text)
+        assert [tuple(grid[:2]) for grid in found.grids.tolist()] == grids, text
+        assert len(found.points) == sum(rows * columns for rows, columns in grids)
+    assert _figure(OPEN_BOX).points[:3].tolist() == [[3, 3, 3], [3, 3, -3], [3, -3, 3]]
+
+
+def test_a_point_that_is_not_real_is_left_out_of_a_numeric_shape(solid):
+    figure = _figure("[[0, 0, 0], [1, SQRT(-1), 0], [2, 0, 0], [3, 1/0, 0], [4, 0, 1]]")
+    left_out = np.isnan(figure.points).all(axis=1)
+    assert left_out.tolist() == [False, True, False, True, False]
+    drawn = solid.paneled(*figure, _fitted(solid, figure.points))
+    assert not drawn.points.size
+
+
+def test_the_parts_of_a_numeric_shape_are_its_faces_or_else_its_members():
+    def parts(text):
+        return _figure(text).grids[:, 2].tolist()
+
+    quad = "[[[0,0,0],[1,0,0]],[[0,1,0],[1,1,0]]]"
+    line = "[[0,0,0],[1,1,1]]"
+    assert parts(CUBE_FACES) == [0, 1, 2]
+    assert parts(f"[{CUBE_FACES}, {CUBE_FACES}]") == [0, 1, 2, 3, 4, 5]
+    # More faces than there are colors are told apart by the member they are in.
+    assert parts(f"[{CUBE_FACES}, {CUBE_FACES}, {CUBE_FACES}]") == [0] * 3 + [1] * 3 + [
+        2
+    ] * 3
+    many = ", ".join([quad] * 10)
+    assert parts(f"[[[{many}], {line}]]") == [0] * 10 + [1]
+    # Lines are parts too, but the many lines of a wire frame are one, and so are points.
+    three = "[[0,0,0],[1,1,1],[2,0,0]]"
+    assert parts(f"[{line}, {three}]") == [0, 1]
+    frame = ", ".join([f"[{line}]"] * 9)
+    assert parts(f"[{frame}]") == [0] * 9
+    assert parts(f"[{quad}, [{frame}]]") == [0] + [1] * 9
+    assert parts("[[[0,0,0]],[[2,0,0]],[[0,2,0]]]") == [0, 0, 0]
+
+
+def test_the_colors_of_the_parts_start_at_the_plots_own():
+    from rederive.plot.model import SOLID_PALETTE, SOLID_PAPER
+
+    shape = _shape("[1, 2, 3]", PlotKind.POINTS, ())
+    shape.color, shape.paper = SOLID_PALETTE[6], SOLID_PAPER[6]
+    assert shape.colors == SOLID_PALETTE[6:] + SOLID_PALETTE[:6]
+    assert shape.papers == SOLID_PAPER[6:] + SOLID_PAPER[:6]
+
+
+def test_every_panel_is_flat_lit_and_in_the_color_of_its_part(solid):
+    drawn = _paneled(solid, CUBE_FACES)
+    # No vertex is shared, so neither light nor color runs from one panel to the next.
+    assert len(drawn.vertexes) == 12 and len(drawn.faces) == 6
+    assert drawn.parts.tolist() == [0] * 4 + [1] * 4 + [2] * 4
+    level = drawn.shading[:4]
+    assert np.allclose(level, level[0])
+    colors = solid.brightened(drawn.shading, ("#ff0000", "#00ff00"), drawn.parts)
+    assert (colors[:4, 0] > 0).all() and (colors[:4, 1:3] == 0).all()
+    assert (colors[4:8, 1] > 0).all() and (colors[4:8, 0] == 0).all()
+    # A third part goes around to the first color.
+    assert (colors[8:, 0] > 0).all()
+
+
+def test_a_panel_with_two_corners_in_one_place_is_a_triangle(solid):
+    text = "[[[0, 0, 1], [0, 0, 1]], [[1, 0, 0], [0, 1, 0]]]"
+    drawn = _paneled(solid, text)
+    assert np.isfinite(drawn.shading).all() and len(np.unique(drawn.faces)) == 4
+    # Three sides, and nothing for the row that is one point.
+    assert len(drawn.points) == 6
+    # A panel without area is none, but its lines are drawn.
+    drawn = _paneled(solid, "[[[0, 0, 0], [1, 0, 0]], [[2, 0, 0], [3, 0, 0]]]")
+    assert not drawn.faces.size and len(drawn.points) == 8
+
+
+def test_the_edges_along_the_walls_of_its_own_box_are_all_drawn(solid):
+    # The box's ends are computed and rounded, so the walls are a hair off the points.
+    text = CUBE_FACES.replace("1", "(1/3 + 1/10^7)")
+    drawn = _paneled(solid, text)
+    assert len(drawn.faces) == 6 and len(drawn.vertexes) == 12
+    assert len(drawn.points) == 2 * 4 * 3
+
+
+def test_lines_by_themselves_keep_their_light_beside_solid_faces(solid):
+    drawn = _paneled(solid, f"[{CUBE_FACES}, [[0, 0, 0], [2, 2, 2]], [2, 0, 0]]")
+    lone = drawn.lone
+    # The line, and the three strokes that mark the point.
+    assert np.count_nonzero(lone) == 2 + 6
+    assert drawn.strands[lone].tolist() == [3] * 2 + [4] * 6
+    colors = solid.edged(drawn.shades, ("#ffffff",), drawn.strands, lone)
+    assert np.allclose(colors[~lone, :3], solid.EDGE)
+    assert (colors[lone, 0] > 0.6).all()
+    # As a wire, every line has its own light.
+    wire = solid.brightened(drawn.shades, ("#ffffff",), drawn.strands)
+    assert (wire[:, 0] > solid.EDGE).all()
+
+
+def test_a_numeric_shape_is_clipped_to_a_typed_box(solid):
+    box = solid.Box((-1.0, 1.0), (-4.0, 4.0), (-4.0, 4.0))
+    drawn = _paneled(solid, f"[{OPEN_BOX}, [2, 0, 0], [0, 0, 0]]", box)
+    corners = _data(solid, box, drawn.vertexes[drawn.faces.ravel()])
+    assert np.abs(corners[:, 0]).max() == pytest.approx(1.0)
+    assert (drawn.shading >= 0.0).all() and len(drawn.parts) == len(drawn.vertexes)
+    # Of the two points only the one inside is marked.
+    marks = drawn.points[drawn.lone]
+    assert len(marks) == 6 and np.abs(marks).max() == pytest.approx(solid.MARK)
+
+
+def test_a_point_far_from_the_others_is_not_taken_for_a_spike(solid):
+    from rederive.plot import view as framing
+
+    points = np.concatenate([np.random.default_rng(1).random((400, 3)), [[50, 0, 0]]])
+    (x, _, _) = solid.extents(points, whole=True)
+    assert (x.low, x.high) == (x.inner_low, x.inner_high)
+    whole = framing.boxed(VIEW, VIEW, [], [solid.extents(points, whole=True)])
+    assert not whole.clipped and whole.spans[0][1] == pytest.approx(50.0)
+    assert framing.boxed(VIEW, VIEW, [], [solid.extents(points)]).clipped
+
+
+def test_the_points_of_a_numeric_shape_are_evaluated_once():
+    shape = _shape(OPEN_BOX, PlotKind.POINTS, ())
+    made, grids, nothing, points, boundary, ranges = resample.grid_job(
+        shape, VIEW, VIEW, (8, 8)
+    )(None)
+    assert nothing is None and boundary is None and ranges == ()
+    assert grids.tolist() == [[5, 2, 0]] and points.shape == (10, 3)
+    shape.closure = made
+    assert resample.grid_job(shape, VIEW, VIEW, (64, 64))(None)[3] is points
 
 
 # -- implicit surfaces ------------------------------------------------------------
@@ -3819,6 +4106,7 @@ def test_the_rule_for_the_domain_fields_is_one_for_both_backends():
 
     assert forms.domaining([]) == (True, True, True)
     assert forms.domaining([PlotKind.SPACE_CURVE]) == (False, False, False)
+    assert forms.domaining([PlotKind.POINTS]) == (False, False, False)
     assert forms.domaining([PlotKind.PARAMETRIC_SURFACE]) == (False, False, True)
     assert forms.domaining([PlotKind.SURFACE, PlotKind.SPACE_CURVE]) == (
         True,
@@ -3890,6 +4178,104 @@ def controls_card(window):
     from rederive.plot import controls
 
     return controls.card(window.snapshot())
+
+
+def _numeric(text, label="#1"):
+    return _shape(text, PlotKind.POINTS, (), label=label)
+
+
+def test_a_numeric_shape_is_one_plot_in_several_colors(deep, solid):
+    shape = deep.add(_numeric(CUBE_FACES))
+    assert shape.item.visible() and shape.wires.visible()
+    assert deep.legend.shown == 1
+    assert deep.axis_names == ("x", "y", "z")
+    lengths = deep.box_now.lengths
+    assert lengths[0] == pytest.approx(lengths[1]) == pytest.approx(lengths[2])
+    drawn = solid.paneled(shape.xs, shape.values, deep.box_now)
+    tints = shape.item.opts["meshdata"].vertexColors()
+    assert np.allclose(tints, solid.brightened(drawn.shading, shape.colors, drawn.parts))
+    hues = tints[:, :3] / tints[:, :3].max(axis=1, keepdims=True)
+    assert len(np.unique(np.round(hues, 3), axis=0)) == 3
+    # It has no parameters, domain or grid to type.
+    assert deep.parameter_bar.isHidden()
+    assert not any(one.isVisible() for group in deep._domain_groups for one in group)
+    # As a wire, its faces are the occluder and its lines have the colors.
+    deep.toggle_wire(shape)
+    assert not shape.item.opts["meshdata"].hasVertexColor()
+    assert np.allclose(
+        shape.wires.color, solid.brightened(drawn.shades, shape.colors, drawn.strands)
+    )
+
+
+def test_the_parameter_fields_stay_with_the_shape_that_has_parameters(deep):
+    sphere = deep.add(_shape(SPHERE))
+    deep.add(_numeric(OPEN_BOX, "#2"))
+    assert deep._ranged() is sphere
+
+
+def test_a_numeric_shape_with_no_real_points_says_so(deep):
+    deep.add(_numeric("[[SQRT(-1), 0, 0], [0, 0, 1/0]]"))
+    assert deep.status.text() == "#1: no real points"
+
+
+def test_a_long_legend_names_its_plots_twelve_at_a_time(deep):
+    from pyqtgraph.Qt import QtCore
+
+    from rederive.plot.appearance import LEGEND_ROWS
+
+    left = QtCore.Qt.MouseButton.LeftButton
+
+    for index in range(LEGEND_ROWS):
+        deep.add(_numeric(f"[{index}, 0, 0]", f"#{index + 1}"))
+    rows = deep.legend._rows
+    assert deep.legend.shown == LEGEND_ROWS == len(rows)
+    deep.add(_numeric("[0, 1, 0]", "#98"))
+    deep.add(_numeric("[0, 2, 0]", "#99"))
+    assert rows[LEGEND_ROWS].name == "… and 2 more"
+    # That row is no plot: it has no color sample, and a click turns to the others.
+    assert deep.legend.shown == LEGEND_ROWS
+    assert [row.more for row in rows] == [False] * LEGEND_ROWS + [True]
+    spot = rows[LEGEND_ROWS].geometry().center()
+    assert deep.legend._at(spot) == LEGEND_ROWS
+    deep._legend_picked(LEGEND_ROWS, left)
+    assert rows[LEGEND_ROWS - 1].name.startswith("#99")
+    assert rows[LEGEND_ROWS].name == "… and 2 more"
+    deep._legend_picked(LEGEND_ROWS - 1, left)
+    assert [plot.label for plot in deep.plots if plot.hidden] == ["#99"]
+    # From the end it starts over.
+    deep._legend_picked(LEGEND_ROWS, left)
+    assert rows[0].name.startswith("#1 ")
+    deep._legend_picked(LEGEND_ROWS, left)
+    deep.remove(deep.plots[0])
+    deep.remove(deep.plots[0])
+    assert rows[LEGEND_ROWS].isHidden() and rows[0].name.startswith("#3 ")
+    deep._legend_picked(0, left)
+    assert deep.plots[0].hidden
+
+
+def test_every_plot_of_a_long_legend_has_its_turn():
+    rows = 12
+    for count, starts in [(13, [0, 1]), (24, [0, 12]), (30, [0, 12, 18])]:
+        first, seen = 0, []
+        for _ in starts:
+            seen.append(first)
+            first = actions.turned(first, count)
+        assert seen == starts and first == 0
+        named = {at for start in seen for at in range(start, start + rows)}
+        assert named == set(range(count))
+    assert actions.turned(0, 5) == 0 and actions.listed(18, 20) == 8
+
+
+def test_a_sampled_shape_redraws_the_others_only_if_it_moves_the_box(deep, monkeypatch):
+    deep.add(_numeric(OPEN_BOX))
+    drawn = []
+    draw = deep._draw
+    monkeypatch.setattr(deep, "_draw", lambda one: (drawn.append(one.label), draw(one)))
+    deep.add(_numeric("[1, 1, 1]", "#2"))
+    assert drawn == ["#2"]
+    drawn.clear()
+    deep.add(_numeric("[9, 9, 9]", "#3"))
+    assert drawn == ["#1", "#2", "#3"]
 
 
 def test_a_surface_beside_a_shape_names_the_axes_and_shares_its_scale(deep):
@@ -4784,6 +5170,58 @@ def _landing(text, label, **keywords):
         options=plots.Options(variables=("x",)),
         **keywords,
     )
+
+
+def test_a_closed_window_is_deleted_and_not_only_hidden(windowed, space, qt):
+    # Qt would keep it, and with a 3D view its OpenGL context, until the driver ran out
+    # of those and crashed the host.
+    import shiboken6
+    from pyqtgraph.Qt import QtCore
+
+    for kind in (plots.WindowKind.THREE_D, plots.WindowKind.TWO_D):
+        window = windowed.windows[windowed.open(kind).window]
+        window.close()
+        assert windowed.windows == {} and windowed.backend.windows == {}
+        QtCore.QCoreApplication.sendPostedEvents(
+            None, QtCore.QEvent.Type.DeferredDelete.value
+        )
+        assert not shiboken6.isValid(window)
+
+
+def test_an_answer_for_a_window_that_has_closed_is_dropped():
+    from rederive.plot.session import PlotSession
+
+    class Late(InlineExecutor):
+        """An executor whose jobs are run when the test says so."""
+
+        def wake(self):
+            pass
+
+        def run(self):
+            super().wake()
+
+    executor = Late()
+    session = PlotSession(FakeBackend(), executor)
+    number = session.open(plots.WindowKind.THREE_D).window
+    heard = []
+
+    def living(report):
+        report(1)
+        return 2
+
+    session.sample((number, "shape"), living, heard.append, heard.append)
+    executor.run()
+    assert heard == [1, 2]
+
+    def closing(report):
+        session.windows[number].close()
+        report(3)
+        return 4
+
+    session.sample((number, "shape"), closing, heard.append, heard.append)
+    executor.run()
+    assert session.windows == {}
+    assert heard == [1, 2]
 
 
 def test_a_plots_arrival_counts_as_a_touch(registry):

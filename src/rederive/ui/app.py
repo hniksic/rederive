@@ -5370,9 +5370,10 @@ class RederiveApp(App[None]):
             if plotted.kind in (plots.PlotKind.FAMILY, plots.PlotKind.SURFACES):
                 # A vector is one expression but several plots, so each element
                 # carries its own text.
+                written = plotted.written or drawn
                 options = replace(
                     options,
-                    texts=tuple(write_expression(each) for each in drawn.children),
+                    texts=tuple(write_expression(each) for each in written.children),
                 )
             # The side of `y = u(x)` that is drawn, if that is not the whole tree.
             node = drawn if plotted.node is None else plotted.node

@@ -326,7 +326,21 @@ class PlotSession:
         done: Callable[[Any], None],
         report: Callable[..., None] | None = None,
     ) -> None:
-        self.sampler.submit(key, work, done, report)
+        """Queue a sampling job for the window whose number starts `key`.
+
+        An answer for a window that has closed since, which a job can't always be
+        stopped from giving, is dropped here, as there is no window left to take it.
+        """
+
+        def answered(answer: Any) -> None:
+            if key[0] in self.windows:
+                done(answer)
+
+        def reported(*values: Any) -> None:
+            if report is not None and key[0] in self.windows:
+                report(*values)
+
+        self.sampler.submit(key, work, answered, reported)
 
     def event(self, message: Any) -> None:
         """Send an asynchronous event to the listener, if any."""

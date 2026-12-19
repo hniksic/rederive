@@ -15,9 +15,9 @@ The sampling jobs come unchanged from `plot/resample.py`. The record built here 
 same fields as the desktop window's, so both backends sample identically and differ
 only in where the result is drawn.
 
-For surfaces, parametric surfaces, space curves and implicit surfaces, the answer is
-the geometry from `plot/surface.py` (triangles, wireframe and per-vertex colors) rather
-than the sampled grid; the page only displays and rotates it.
+For everything in a 3D window, the answer is the geometry from `plot/surface.py`
+(triangles, wireframe and per-vertex colors) rather than the sampled grid; the page only
+displays and rotates it.
 
 Two things the desktop gets from pyqtgraph are done here: the zero contour of an
 implicit plot, by the marching squares in `plot/contour.py`, and region shading sent as
@@ -362,10 +362,12 @@ def _built(
     if it has one); `wanted` is the box this surface would use alone, by `view.boxed`;
     and `span` summarizes its values, which the pane pools across surfaces to choose
     the box: four numbers for a surface's z, twelve for the x, y and z of a parametric
-    surface's or space curve's points. For a single surface all three agree.
+    surface's, space curve's or numeric shape's points. For a single surface all three
+    agree.
     """
     spatial = surface.kind in SPATIAL
-    shape = geometry.extents(values) if spatial else None
+    whole = surface.kind is PlotKind.POINTS
+    shape = geometry.extents(values, whole) if spatial else None
     height = None if spatial else geometry.spanned(values)
     spans = shape or ((height,) if height is not None else None)
     if spans is None:
@@ -428,16 +430,19 @@ def _carved(
 def _arrays(surface: Gridded, drawn: geometry.Drawing) -> dict[str, Any]:
     """The arrays of a drawing as the page takes them: vertices, triangles, lines and
     their colors on the screen and on paper."""
+    screen, paper = surface.colors, surface.papers
+    shading, parts = drawn.shading, drawn.parts
+    shades, strands, lone = drawn.shades, drawn.strands, drawn.lone
     return {
         "vertices": _placed(drawn.vertexes),
         "faces": np.ascontiguousarray(drawn.faces, dtype=np.uint32).ravel(),
-        "colors": _tinted(drawn.shading, surface.color),
-        "papercolors": _tinted(drawn.shading, surface.paper),
+        "colors": _rgb(geometry.brightened(shading, screen, parts)),
+        "papercolors": _rgb(geometry.brightened(shading, paper, parts)),
         "wire": _placed(drawn.points),
-        "wirecolors": _tinted(drawn.shades, surface.color),
-        "paperwirecolors": _tinted(drawn.shades, surface.paper),
-        "edgecolors": _rgb(geometry.edged(drawn.shades, surface.color)),
-        "paperedgecolors": _rgb(geometry.edged(drawn.shades, surface.paper)),
+        "wirecolors": _rgb(geometry.brightened(shades, screen, strands)),
+        "paperwirecolors": _rgb(geometry.brightened(shades, paper, strands)),
+        "edgecolors": _rgb(geometry.edged(shades, screen, strands, lone)),
+        "paperedgecolors": _rgb(geometry.edged(shades, paper, strands, lone)),
     }
 
 
@@ -533,11 +538,6 @@ def _placed(points: np.ndarray) -> np.ndarray:
     more for surfaces with many more numbers.
     """
     return np.ascontiguousarray(points, dtype=np.float32).ravel()
-
-
-def _tinted(shading: np.ndarray, color: str) -> np.ndarray:
-    """Return per-vertex RGB colors: the surface color scaled by brightness."""
-    return _rgb(geometry.brightened(shading, color))
 
 
 def _rgb(colors: np.ndarray) -> np.ndarray:

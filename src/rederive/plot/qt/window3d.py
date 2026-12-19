@@ -54,6 +54,8 @@ from rederive.plot.appearance import (
     CURVE_WIDTH,
     EDGE_ON,
     LABEL_OUT,
+    LEGEND_MORE,
+    LEGEND_ROWS,
     NAME_OUT,
     PAPER_BOX,
     PAPER_GROUND,
@@ -147,7 +149,8 @@ class Drawn(Surface):
     `values` is kept because the mesh is rebuilt whenever the box changes, e.g. when
     another surface is added. For a parametric surface `xs` and `ys` are its
     parameters' samples and `values` its points; for a space curve `xs` holds its
-    parameter's samples and `values` its points. An implicit surface has samples on
+    parameter's samples and `values` its points; for a numeric shape `xs` holds its grids
+    and `values` their points (see `evaluate.Figure`). An implicit surface has samples on
     three axes, the third in `zs`, and is sampled anew whenever the box changes, since
     the box is what it is sampled over.
     """
@@ -303,6 +306,8 @@ class Window3D(QtWidgets.QMainWindow):
         #: when a surface is added.
         self.zrange = DEFAULT_ZRANGE
         self.spans: view.Spans | None = None
+        #: The box the meshes were last built for.
+        self._standing: Box | None = None
         #: The axis names, taken from the first surface.
         self.axis_names = ("x", "y", "z")
         self._fixed: view.Spans | None = None
@@ -326,6 +331,8 @@ class Window3D(QtWidgets.QMainWindow):
         self._axial = True
         self._named = True
         self._legend = True
+        #: The first surface the legend names, where it has no room for all of them.
+        self._first = 0
         self._papered = False
         self._inspector: Inspector | None = None
         #: The surface whose legend row was right-clicked, for that row's menu.
@@ -720,7 +727,10 @@ class Window3D(QtWidgets.QMainWindow):
             self.remove(surface)
 
     def _relabel(self) -> None:
-        """Rebuild the legend from the current surfaces."""
+        """Rebuild the legend from the current surfaces, as many as it has room for."""
+        self._first = actions.listed(self._first, len(self.plots))
+        left = len(self.plots) - LEGEND_ROWS
+        ink = PAPER_TEXT if self._papered else TEXT_COLOR
         self.legend.rebuild(
             [
                 (
@@ -728,9 +738,10 @@ class Window3D(QtWidgets.QMainWindow):
                     surface.paper if self._papered else surface.color,
                     surface.hidden,
                 )
-                for surface in self.plots
+                for surface in self.plots[self._first : self._first + LEGEND_ROWS]
             ],
             paper=self._papered,
+            more=(LEGEND_MORE.format(count=left), ink) if left > 0 else None,
         )
         # Hide an empty legend. The toggle state is kept separately from the widget,
         # so a legend the user hid stays hidden when a surface is added.
@@ -800,7 +811,7 @@ class Window3D(QtWidgets.QMainWindow):
             self._show_parameters()
         # Clear messages about the previous domain before reporting on the new one.
         self._quiet()
-        self._frame()
+        self._frame(surface)
         if surface.implicit:
             said = carving(
                 surface,
@@ -821,7 +832,7 @@ class Window3D(QtWidgets.QMainWindow):
 
     # -- the box -----------------------------------------------------------
 
-    def _frame(self) -> None:
+    def _frame(self, sampled: Drawn | None = None) -> None:
         """Compute the box, and rebuild every mesh for it.
 
         All surfaces share one box so they can be compared on the same vertical scale,
@@ -829,6 +840,9 @@ class Window3D(QtWidgets.QMainWindow):
         (see `view.boxed`). So adding a surface rebuilds the other meshes, without
         re-evaluation, except for implicit surfaces, which are sampled over the box
         and so are sampled anew when it moves.
+
+        After one surface was `sampled`, the others are rebuilt only if the box moved,
+        since a vector of hundreds of curves is as many samplings.
         """
         heights, shapes, implicit = self._measured()
         framed = view.boxed(
@@ -845,8 +859,11 @@ class Window3D(QtWidgets.QMainWindow):
         else:
             self.spans = None
         self._reshape()
+        moved = self.box_now != self._standing
+        self._standing = self.box_now
         for surface in self.plots:
-            self._draw(surface)
+            if moved or sampled is None or surface is sampled:
+                self._draw(surface)
         self._anchor()
         if said:
             self.say(said)
@@ -871,7 +888,8 @@ class Window3D(QtWidgets.QMainWindow):
             elif not surface.values.size:
                 continue
             elif surface.spatial:
-                found = extents(surface.values)
+                whole = surface.kind is protocol.PlotKind.POINTS
+                found = extents(surface.values, whole)
                 if found is not None:
                     shapes.append(found)
             else:
@@ -926,7 +944,8 @@ class Window3D(QtWidgets.QMainWindow):
         mode the faces are pushed slightly back by the polygon offset to let the lines
         win.
 
-        A space curve is only lines, drawn as a wireframe with nothing to occlude. An
+        A space curve is only lines, drawn as a wireframe with nothing to occlude. A
+        numeric shape can have such lines beside its faces (see `surface.edged`). An
         implicit surface sampled over another box than the window's is not drawn
         until it has been sampled over this one.
         """
@@ -936,7 +955,7 @@ class Window3D(QtWidgets.QMainWindow):
             surface.item.setVisible(False)
             surface.wires.setVisible(False)
             return
-        color = surface.paper if self._papered else surface.color
+        colors = surface.papers if self._papered else surface.colors
         lined = surface.wire or surface.kind is protocol.PlotKind.SPACE_CURVE
         drawn = drawing(
             surface.kind,
@@ -950,8 +969,11 @@ class Window3D(QtWidgets.QMainWindow):
         vertexes, faces, shading = drawn.vertexes, drawn.faces, drawn.shading
         surface.faced = bool(faces.size)
         points, shades = drawn.points, drawn.shades
-        tint = brightened if lined else edged
-        surface.wires.setData(pos=points, color=tint(shades, color))
+        if lined:
+            tints = brightened(shades, colors, drawn.strands)
+        else:
+            tints = edged(shades, colors, drawn.strands, drawn.lone)
+        surface.wires.setData(pos=points, color=tints)
         surface.wires.setVisible(surface.visible and bool(points.size))
         surface.item.setGLOptions(WIRE_OCCLUDER)
         if faces.size and lined:
@@ -960,9 +982,8 @@ class Window3D(QtWidgets.QMainWindow):
             surface.item.setColor(pg.mkColor(PAPER_GROUND if self._papered else BACKGROUND))
             surface.item.setMeshData(vertexes=vertexes, faces=faces)
         elif faces.size:
-            surface.item.setMeshData(
-                vertexes=vertexes, faces=faces, vertexColors=brightened(shading, color)
-            )
+            tints = brightened(shading, colors, drawn.parts)
+            surface.item.setMeshData(vertexes=vertexes, faces=faces, vertexColors=tints)
         surface.item.setVisible(surface.visible and bool(faces.size))
 
     def _anchor(self) -> None:
@@ -1255,10 +1276,10 @@ class Window3D(QtWidgets.QMainWindow):
         it is the traced curve; otherwise the last one added.
         """
         pointed = self._pointed
-        if pointed is not None and pointed in self.plots and pointed.spatial:
+        if pointed is not None and pointed in self.plots and pointed.parameters:
             return pointed
         for surface in reversed(self.plots):
-            if surface.spatial:
+            if surface.parameters:
                 return surface
         return None
 
@@ -1362,10 +1383,13 @@ class Window3D(QtWidgets.QMainWindow):
     # -- the legend --------------------------------------------------------
 
     def _legend_picked(self, row: int, button: Any) -> None:
-        """Handle a legend row click: toggle visibility, or show the row's menu."""
-        if not 0 <= row < len(self.plots):
+        """Handle a legend row click: toggle visibility, or show the row's menu. A click
+        on the row for more surfaces turns the legend to those."""
+        if row >= self.legend.shown:
+            self._first = actions.turned(self._first, len(self.plots))
+            self._relabel()
             return
-        surface = self.plots[row]
+        surface = self.plots[self._first + row]
         if button == QtCore.Qt.MouseButton.RightButton:
             self._pointed = surface
             self._show_parameters()
@@ -1493,7 +1517,11 @@ class Window3D(QtWidgets.QMainWindow):
         # The frame buffer is in device pixels and the widget in logical ones, so
         # scale for high-DPI displays.
         scale = image.height() / max(self.view.height(), 1)
-        strip = NAME_TOP + NAME_LINE * len(shown)
+        names = [(surface.named, surface.paper) for surface in shown[:LEGEND_ROWS]]
+        if len(shown) > LEGEND_ROWS:
+            more = LEGEND_MORE.format(count=len(shown) - LEGEND_ROWS)
+            names.append((more, PAPER_TEXT))
+        strip = NAME_TOP + NAME_LINE * len(names)
         named = QtGui.QImage(
             image.width(), image.height() + round(strip * scale), image.format()
         )
@@ -1508,9 +1536,9 @@ class Window3D(QtWidgets.QMainWindow):
         painter.scale(scale, scale)
         painter.setFont(QtGui.QFont("Helvetica", 9))
         painter.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
-        for index, surface in enumerate(shown):
-            painter.setPen(pg.mkColor(surface.paper))
-            painter.drawText(16, NAME_TOP + index * NAME_LINE, surface.named)
+        for index, (name, color) in enumerate(names):
+            painter.setPen(pg.mkColor(color))
+            painter.drawText(16, NAME_TOP + index * NAME_LINE, name)
         painter.end()
         return named
 

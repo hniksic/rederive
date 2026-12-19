@@ -20,7 +20,8 @@ and `[x+y, x-y]` is a pair of surfaces, since parametric needs exactly one varia
 vector of three expressions in one or two variables is one space curve or one
 parametric surface in space, as Derive reads it, rather than three curves or three
 surfaces; written as equations (`[y = x, y = x^2, y = x^3]`, `[z = x*y, z = x + y, z =
-x - y]`), its members are plotted one by one again.
+x - y]`), its members are plotted one by one again. Three numbers are a point in a 3D
+window, but still three curves in a 2D one, and where no window is open.
 
 An expression with no reading in either kind of window is refused with a message
 explaining why, never just a beep.
@@ -54,7 +55,7 @@ __all__ = ["Plotted", "Readings", "Unplottable", "classify", "learned", "prefere
 #: what to reduce.
 TOO_MANY = "{text} depends on {names} - reduce to one or two variables"
 
-#: Refusal for an expression whose shape can't be plotted, such as a three-column
+#: Refusal for an expression whose shape can't be plotted, such as a four-column
 #: matrix, a string or an assignment.
 NOT_A_PLOT = "{text} is not an expression this can plot"
 
@@ -95,7 +96,9 @@ class Plotted:
     `node` is what to evaluate when it isn't the tree classified: the right side of
     `y = u(x)` or `z = f(x, y)`, or a vector with such members replaced by their right
     sides. `members` classifies each member of a family or a vector of surfaces, or
-    each row of a vector of space curves and parametric surfaces.
+    each shape of a vector of them. Where those are not the members of the tree
+    classified, since a nested vector was taken apart, `written` is the vector of them
+    as they are written.
     """
 
     kind: PlotKind
@@ -103,6 +106,7 @@ class Plotted:
     vertical: str = ""
     node: Node | None = None
     members: tuple[Plotted, ...] = ()
+    written: Node | None = None
 
     @property
     def options(self) -> Options:
@@ -337,9 +341,9 @@ def _vector(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None
 
     A pair of plain expressions is a point or a parametric curve, and in space three
     are a space curve or a parametric surface (see `_spatial`). Constant points, alone
-    or in vectors nested to any depth, are a data plot, and a vector of such triples is
-    one space curve or parametric surface per row. Otherwise each member is plotted as
-    what it is (see `_members`).
+    or in vectors nested to any depth, are a data plot: pairs in the plane, triples in
+    space. A vector that holds vectors is in space all the shapes it holds (see
+    `_pieces`). Otherwise each member is plotted as what it is (see `_members`).
     """
     if node.kind is not Kind.VECTOR or not node.children:
         return None
@@ -355,11 +359,15 @@ def _vector(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None
     spatial = _spatial(node, names) if solid else None
     if spatial is not None:
         return spatial
-    if flat and not names and _points(node):
+    if flat and not names and _points(node, 2):
         return Plotted(PlotKind.DATA, names)
-    if names and all(child.kind is Kind.VECTOR for child in children):
-        return _rows(node, names) if solid else None
-    if len(children) < 2 or any(child.kind is Kind.VECTOR for child in children):
+    # A lone triple of numbers is a point in space, but in the plane it is three
+    # curves, as any vector of expressions is, and the plane comes first.
+    if solid and not (flat and plain) and not names and _points(node, 3):
+        return Plotted(PlotKind.POINTS, names)
+    if any(child.kind is Kind.VECTOR for child in children):
+        return _pieces(node, names, scope.only(WindowKind.THREE_D)) if solid else None
+    if len(children) < 2:
         return None
     return _members(node, names, scope)
 
@@ -381,22 +389,6 @@ def _spatial(node: Node, names: tuple[str, ...]) -> Plotted | None:
     if len(names) == 2:
         return Plotted(PlotKind.PARAMETRIC_SURFACE, names)
     return None
-
-
-def _rows(node: Node, names: tuple[str, ...]) -> Plotted | None:
-    """A vector of triples, such as a matrix of three columns: one plot per row.
-
-    Each row is read alone, in the variables it holds, so a row in one variable is a
-    space curve beside surfaces in two. A row that is no such triple refuses the whole.
-    """
-    members = []
-    for row in node.children:
-        held = names_in(row)
-        member = _spatial(row, tuple(name for name in names if name in held))
-        if member is None:
-            return None
-        members.append(member)
-    return _family(node, PlotKind.SURFACES, names, "", members)
 
 
 def _members(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
@@ -487,17 +479,65 @@ def _floored(node: Node, names: tuple[str, ...], found: list[Plotted]) -> Plotte
 
 def _pieces(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
     """The members of a vector in space, each read alone in the variables it holds:
-    `z = f`, an equation in two of x, y and z, or anything else that is a surface by
-    itself."""
-    found = []
+    `z = f`, an equation in two of x, y and z, a triple such as a row of a matrix of
+    three columns, or anything else that is a surface or a curve by itself.
+
+    Members that are vectors of such things are taken apart, to any depth, so the plot
+    is a flat list of shapes. The numeric shapes among them are one plot together, so a
+    polyhedron beside a surface is one name in the legend rather than one for each face.
+    It comes last, since its parts take the colors that follow its own in the palette.
+    A member that is no shape in space refuses the whole.
+    """
+    found: list[tuple[Plotted, Node]] = []
     for child in node.children:
         held = names_in(child)
-        member = _read(child, tuple(name for name in names if name in held), scope)
+        inside = tuple(name for name in names if name in held)
+        if child.kind is Kind.VECTOR and not _standing(child, bool(inside)):
+            return None
+        member = _read(child, inside, scope)
         if member is None:
             return None
-        found.append(member)
-    vertical = next((member.vertical for member in found if member.vertical), "")
-    return _family(node, PlotKind.SURFACES, names, vertical, found)
+        if member.kind is PlotKind.SURFACES:
+            drawn, written = member.node or child, member.written or child
+            found += [
+                (replace(one, node=side), each)
+                for one, side, each in zip(
+                    member.members, drawn.children, written.children, strict=True
+                )
+            ]
+        else:
+            found.append((member, child))
+    numeric = [one for one in found if one[0].kind is PlotKind.POINTS]
+    found = [one for one in found if one[0].kind is not PlotKind.POINTS]
+    if len(numeric) > 1:
+        # Each in a vector of its own, which keeps it the shape it is: straight in one
+        # vector, two points would be a line and two lines a panel. One that comes from
+        # an inner vector may be such a collection already, in its member's node.
+        apart = tuple(
+            replace(node, children=(member.node or each,)) for member, each in numeric
+        )
+        together = Plotted(PlotKind.POINTS, node=replace(node, children=apart))
+        each = replace(node, children=tuple(each for _, each in numeric))
+        numeric = [(together, each)]
+    found += numeric
+    members = [member for member, _ in found]
+    vertical = next((member.vertical for member in members if member.vertical), "")
+    written = replace(node, children=tuple(each for _, each in found))
+    if written.children == node.children:
+        return _family(node, PlotKind.SURFACES, names, vertical, members)
+    plotted = _family(written, PlotKind.SURFACES, names, vertical, members)
+    return replace(plotted, node=plotted.node or written, written=written)
+
+
+def _standing(node: Node, variable: bool) -> bool:
+    """Whether a vector in a vector can be a shape in space, or hold some, given whether
+    it has any variables.
+
+    Numbers are one only as triples. A pair of expressions is a point or a curve of the
+    plane, and so nothing here, though by itself it is two surfaces in a 3D window."""
+    if not variable:
+        return _points(node, 3)
+    return not (len(node.children) == 2 and all(_plain(child) for child in node.children))
 
 
 def _member(node: Node, names: tuple[str, ...], floor: bool) -> Plotted | None:
@@ -556,18 +596,20 @@ def _component(node: Node) -> bool:
     )
 
 
-def _points(node: Node) -> bool:
-    """Whether `node` is a point `[a, b]`, or a vector of such, nested to any depth.
+def _points(node: Node, size: int) -> bool:
+    """Whether `node` is a point of `size` coordinates, `[a, b]` or `[a, b, c]`, or a
+    vector of such, nested to any depth.
 
-    Each innermost vector of points is drawn as its own line, which is how
-    `ISOMETRICS` draws a surface as lines of points.
+    In the plane, each innermost vector of points is drawn as its own line, which is
+    how `ISOMETRICS` draws a surface as lines of points. For space, see
+    `evaluate.figure`.
     """
     if node.kind is not Kind.VECTOR or not node.children:
         return False
     children = node.children
-    if len(children) == 2 and all(child.kind is not Kind.VECTOR for child in children):
+    if len(children) == size and all(_component(child) for child in children):
         return True
-    return all(_points(child) for child in children)
+    return all(_points(child, size) for child in children)
 
 
 def _scalar(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:

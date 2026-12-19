@@ -51,12 +51,13 @@ import time
 import warnings
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
 from rederive.engine.context import Context
 from rederive.model.expr import Kind, Node
+from rederive.plot.model import SOLID_PALETTE
 
 __all__ = [
     "CROSSING",
@@ -75,6 +76,7 @@ __all__ = [
     "closure",
     "difference",
     "features",
+    "figure",
     "finite_fraction",
     "grid_boundary",
     "grid_eval",
@@ -402,13 +404,6 @@ def points(
     """
     from rederive.engine.vectors import Vector
 
-    if pointwise:
-        try:
-            expression: Any = _batch([node], context, ()).pointwise.value()
-        except Exception as error:
-            raise Unplottable(_said(error)) from None
-    else:
-        expression = _converted(node, context)
     lines: list[list[Any]] = []
 
     def gather(value: Any) -> None:
@@ -422,7 +417,7 @@ def points(
             for part in value.args:
                 gather(part)
 
-    gather(expression)
+    gather(_constant(node, context, pointwise))
     gap = [np.nan, np.nan]
     rows: list[list[complex | float]] = []
     try:
@@ -438,6 +433,126 @@ def points(
     return _real_part(table[:, 0]), _real_part(table[:, 1])
 
 
+#: The most parts of a figure that each have a color of their own.
+COLORS = len(SOLID_PALETTE)
+
+
+class Figure(NamedTuple):
+    """The shapes given as numeric points in space, as grids of points.
+
+    Each row of `grids` is one grid: its rows, its columns, and the number of the part
+    of the picture it belongs to, which has a color of its own (see `_parts`). Its
+    points, row by row, follow those of the grids before it in `points`, whose rows are
+    x, y and z. A grid of one row is a line through its points, and one of one point is
+    that point.
+    """
+
+    grids: np.ndarray
+    points: np.ndarray
+
+
+def figure(node: Node, context: Context, pointwise: bool = False) -> Figure:
+    """The shapes of a numeric triple, or a vector of such, nested to any depth.
+
+    The arrangement says what the shapes are, as Derive's help on 3D data points lists
+    them. `[x, y, z]`, alone or as the one row of a matrix, is a point. A matrix of such
+    rows is a line through its points. A vector of equally many of those matrices is a
+    grid: each matrix is a row of it, and neighbors are joined by panels; where each
+    matrix has one row, they are separate points. Any other vector is whatever its
+    elements are, together.
+
+    A point with a coordinate that isn't a real number is all NaN, which leaves it out.
+    The expression is evaluated once, with its programs running if `pointwise`.
+    """
+    from rederive.engine.plot_form import number_of
+
+    known: dict[Any, complex] = {}
+
+    def coordinate(part: Any) -> complex:
+        # The same few numbers make up the points of most shapes, and an exact one is
+        # slow to evaluate.
+        found = known.get(part)
+        if found is None:
+            value = number_of(part)
+            found = known[part] = complex(np.nan) if value is None else complex(value)
+        return found
+
+    grids = []
+    coordinates: list[complex] = []
+    for number, shape in _parts(_shaped(_constant(node, context, pointwise))):
+        grids.append((len(shape), len(shape[0]), number))
+        coordinates += [
+            coordinate(part) for row in shape for point in row for part in point.args
+        ]
+    points = _real_part(np.array(coordinates, dtype=np.complex128).reshape(-1, 3))
+    points[np.isnan(points).any(axis=1)] = np.nan
+    return Figure(np.array(grids, dtype=np.int64), points)
+
+
+class _Grid(tuple):
+    """One grid of points: its rows, each a tuple of points. With a single row it is a
+    line or a point, and otherwise it has panels."""
+
+
+def _shaped(value: Any) -> Any:
+    """A nested vector of triples as nested lists of the grids in it (see `figure`)."""
+    from rederive.engine.vectors import Vector
+
+    def row(one: Any) -> tuple[Any, ...] | None:
+        """The points of a matrix with one point per row, or None for anything else."""
+        if isinstance(one, Vector) and one.args and all(map(_triple, one.args)):
+            return tuple(one.args)
+        return None
+
+    if not isinstance(value, Vector) or not value.args:
+        raise Unplottable("a 3D data plot needs points of three coordinates")
+    if _triple(value):
+        return _Grid([(value,)])
+    line = row(value)
+    if line is not None:
+        return _Grid([line])
+    rows = [row(one) for one in value.args]
+    if all(one is not None and len(one) == len(rows[0] or ()) for one in rows):
+        if len(rows) == 1 or len(rows[0] or ()) > 1:
+            return _Grid(rows)
+    return [_shaped(one) for one in value.args]
+
+
+def _parts(shapes: Any) -> list[tuple[int, _Grid]]:
+    """The grids of a figure in order, each with the number of its part.
+
+    The parts are what should be told apart by color. Where there are few of them, they
+    are the single grids with panels, and the lines of a vector that holds nothing else:
+    each face of a cube, or each of three curves. Points beside each other are one part,
+    and so are many lines, such as those of a wire frame. Where that is more parts than
+    there are colors, they are the members of the outermost vector: the triangles of a
+    polyhedron and its squares, where those are its two members.
+    """
+
+    def flat(one: Any) -> list[_Grid]:
+        if isinstance(one, _Grid):
+            return [one]
+        return [grid for part in one for grid in flat(part)]
+
+    def units(one: Any) -> list[Any]:
+        if isinstance(one, _Grid):
+            return [one]
+        if len(one) == 1:
+            return units(one[0])
+        inside = flat(one)
+        if any(len(grid) > 1 for grid in inside):
+            return [each for part in one for each in units(part)]
+        separate = all(len(grid[0]) == 1 for grid in inside)
+        return [one] if separate or len(one) > COLORS else list(one)
+
+    found = units(shapes)
+    if len(found) > COLORS:
+        while len(shapes) == 1:
+            shapes = shapes[0]
+        found = shapes
+    return [(number, shape) for number, one in enumerate(found) for shape in flat(one)]
+
+
 def _element(part: Any, pointwise: bool) -> complex:
     """A coordinate of a data point as a number; evaluated `pointwise`, NaN for one
     that isn't a number, which leaves the point out."""
@@ -449,15 +564,31 @@ def _element(part: Any, pointwise: bool) -> complex:
     return complex(np.nan) if found is None else found
 
 
-def _point(value: Any) -> bool:
-    """Whether a converted value is a point: a vector of two non-vectors."""
+def _constant(node: Node, context: Context, pointwise: bool) -> Any:
+    """The value of an expression without variables, evaluated once; with its programs
+    running if `pointwise`."""
+    if not pointwise:
+        return _converted(node, context)
+    try:
+        return _batch([node], context, ()).pointwise.value()
+    except Exception as error:
+        raise Unplottable(_said(error)) from None
+
+
+def _point(value: Any, size: int = 2) -> bool:
+    """Whether a converted value is a point: a vector of `size` non-vectors."""
     from rederive.engine.vectors import Vector
 
     return (
         isinstance(value, Vector)
-        and len(value.args) == 2
+        and len(value.args) == size
         and not any(isinstance(part, Vector) for part in value.args)
     )
+
+
+def _triple(value: Any) -> bool:
+    """Whether a converted value is a point in space."""
+    return _point(value, 3)
 
 
 def number(node: Node | None, context: Context, default: float) -> float:

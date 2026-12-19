@@ -129,7 +129,8 @@ def grid_job(
     box: view.Spans | None = None,
 ) -> Callable[..., Any]:
     """The sampling job for a 3D plot: a surface over a domain, a parametric surface
-    or space curve over its own parameters, or an implicit surface over the box.
+    or space curve over its own parameters, an implicit surface over the box, or the
+    points of a numeric shape, which are evaluated once.
 
     This is the only evaluation in a 3D window. Camera moves never re-evaluate; only
     typing a new domain, grid or parameter range does, and for an implicit surface,
@@ -140,10 +141,13 @@ def grid_job(
     boundary, and the parameter ranges sampled over (none for a surface). An implicit
     surface's answer is the closure, the samples of the three axes, the values of
     `u - v` over them, and the box it was sampled over: `box`, or without one the box
-    of a window holding it alone.
+    of a window holding it alone. A numeric shape has its `evaluate.Figure` for a
+    closure, and that figure's grids and points for samples and values.
     """
     from rederive.plot import evaluate
 
+    if surface.kind is PlotKind.POINTS:
+        return _figure(surface)
     if surface.kind in SPATIAL:
         return _spatial(surface, grid)
     if surface.kind is PlotKind.IMPLICIT_SURFACE:
@@ -167,6 +171,22 @@ def grid_job(
         xs, ys, values = evaluate.grid_eval(f, xdomain, ydomain, nx, ny)
         boundary = evaluate.grid_boundary(f, xs, ys, values)
         return f, xs, ys, values, boundary, ()
+
+    return work
+
+
+def _figure(plot: Any) -> Callable[..., Any]:
+    """The job for a numeric shape, which evaluates its points the first time."""
+    from rederive.plot import evaluate
+
+    node, context, pointwise = plot.node, plot.context, plot.pointwise
+    made = getattr(plot, "closure", None)
+
+    def work(_report: Callable[..., None]) -> Any:
+        found = made
+        if found is None:
+            found = evaluate.figure(node, context, pointwise)
+        return found, found.grids, None, found.points, None, ()
 
     return work
 

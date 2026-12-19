@@ -110,6 +110,9 @@ FUNCTIONS = frozenset({PlotKind.CURVE, PlotKind.FAMILY})
 #: view.
 FIELDS = frozenset({PlotKind.IMPLICIT, PlotKind.REGION})
 
+#: How many parameters the kinds that have any are drawn over.
+PARAMETERS = {PlotKind.PARAMETRIC_SURFACE: 2, PlotKind.SPACE_CURVE: 1}
+
 #: Kinds drawn as a height over a rectangle, held by 3D windows. They are evaluated
 #: over a grid like fields, as functions of two variables.
 SOLIDS = frozenset({PlotKind.SURFACE, PlotKind.SURFACES})
@@ -460,14 +463,14 @@ class Surface(Plot):
 
     @property
     def spatial(self) -> bool:
-        """Whether this is drawn as points in space: a parametric surface or a space
-        curve, rather than a height over the floor."""
+        """Whether this is drawn as points in space: a parametric surface, a space
+        curve or a numeric shape, rather than a height over the floor."""
         return self.kind in SPATIAL
 
     @property
     def shape(self) -> bool:
         """Whether this is a shape in space, drawn at one scale on all three axes: a
-        parametric surface, a space curve or an implicit surface."""
+        parametric surface, a space curve, a numeric shape or an implicit surface."""
         return self.kind in SHAPES
 
     @property
@@ -477,8 +480,9 @@ class Surface(Plot):
 
     @property
     def parameters(self) -> tuple[str, ...]:
-        """The names of a parametric surface's two parameters or a space curve's one."""
-        count = 2 if self.kind is PlotKind.PARAMETRIC_SURFACE else 1
+        """The names of a parametric surface's two parameters or a space curve's one;
+        nothing else has any."""
+        count = PARAMETERS.get(self.kind, 0)
         names = self.options.variables
         return tuple(names[:count]) + ("s", "t")[len(names[:count]) : count]
 
@@ -486,6 +490,17 @@ class Surface(Plot):
     def limits(self) -> tuple[tuple[float, float], ...]:
         """The ranges of the parameters: the last sampled, or else one turn each."""
         return self.ranges or turns(self.context, len(self.parameters))
+
+    @property
+    def colors(self) -> tuple[str, ...]:
+        """The colors of the plot's parts: the palette from the plot's own color on. Only
+        a numeric shape has more than one part (see `surface.Drawing`)."""
+        return _cycled(SOLID_PALETTE, self.color)
+
+    @property
+    def papers(self) -> tuple[str, ...]:
+        """The colors of the plot's parts on paper."""
+        return _cycled(SOLID_PAPER, self.paper)
 
     @property
     def axes(self) -> tuple[str, str]:
@@ -505,6 +520,12 @@ class Surface(Plot):
         return names[2]
 
 
+def _cycled(palette: tuple[str, ...], color: str) -> tuple[str, ...]:
+    """`palette` from `color` on, around its end."""
+    start = palette.index(color) if color in palette else 0
+    return (color, *palette[start + 1 :], *palette[:start])
+
+
 def kept_ranges(existing: Surface, replacing: Surface) -> tuple[tuple[float, float], ...]:
     """The parameter ranges a replotted surface starts with: those it replaces, if both
     are parametric in as many parameters, so replotting doesn't undo typed ranges."""
@@ -515,6 +536,8 @@ def kept_ranges(existing: Surface, replacing: Surface) -> tuple[tuple[float, flo
 
 def unreal(surface: Surface) -> str:
     """The message for a 3D plot with no real values where it was sampled."""
+    if surface.kind is PlotKind.POINTS:
+        return f"{surface.label}: no real points"
     if surface.spatial:
         return f"{surface.label}: no real points over its parameter ranges"
     if surface.implicit:
@@ -555,8 +578,8 @@ def axis_names(surfaces: Sequence[Surface]) -> tuple[str, str, str]:
     A surface's axes are its expression's variables and the vertical name an equation
     gave, and an implicit surface's its three variables; with surfaces in different
     variables, the first one names them. The parameters of a parametric surface or
-    space curve name no axis, so a window holding only those labels its axes x, y and
-    z.
+    space curve name no axis, and a numeric shape has no names, so a window holding only
+    those labels its axes x, y and z.
     """
     for surface in surfaces:
         if not surface.spatial:

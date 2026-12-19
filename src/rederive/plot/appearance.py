@@ -30,6 +30,8 @@ __all__ = [
     "HIT_PX",
     "LABEL_OUT",
     "LEGEND_FADED",
+    "LEGEND_MORE",
+    "LEGEND_ROWS",
     "LIGHT",
     "MARKER_PX",
     "MARKER_WIDTH",
@@ -95,6 +97,12 @@ REGION_ALPHA = 0.25
 #: Opacity of a hidden curve's legend row. Dimmed rather than struck through, since
 #: the curve is still part of the plot.
 LEGEND_FADED = 0.4
+
+#: The most plots a 3D window's legend names at a time, and its last row where there are
+#: more, which turns to the next ones (see `actions.turned`). A vector of many curves or
+#: surfaces is as many plots, whose names would cover the picture.
+LEGEND_ROWS = 12
+LEGEND_MORE = "… and {count} more"
 
 #: The trace marker: ring size (a ring rather than a dot, so the point stays visible)
 #: and pen width, the opacity of the hairline down to the axis, and how far the value

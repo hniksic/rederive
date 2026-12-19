@@ -359,7 +359,8 @@ class Canvas(pg.ViewBox):
 
 
 class _Row(QtWidgets.QWidget):
-    """A legend row: a color sample, the plot's name, and a visibility eye.
+    """A legend row: a color sample, the plot's name, and a visibility eye; or, for the
+    row that stands for further plots, its text alone.
 
     Painted directly, which is simpler than composing styled labels.
 
@@ -376,14 +377,18 @@ class _Row(QtWidgets.QWidget):
         self.hidden = False
         self.over = False
         self.paper = False
+        self.more = False
 
-    def describe(self, name: str, color: str, hidden: bool, paper: bool) -> None:
+    def describe(
+        self, name: str, color: str, hidden: bool, paper: bool, more: bool = False
+    ) -> None:
         """Set what the row shows, and repaint.
 
         The width is a minimum, so the layout stretches all rows to the widest one,
         aligning the eyes in a column and giving all hover highlights the same shape.
         """
         self.name, self.color, self.hidden, self.paper = name, color, hidden, paper
+        self.more = more
         self.setMinimumWidth(
             LEGEND_GAP
             + LEGEND_SAMPLE
@@ -409,10 +414,11 @@ class _Row(QtWidgets.QWidget):
         pen = QtGui.QPen(color)
         pen.setWidthF(CURVE_WIDTH)
         painter.setPen(pen)
-        painter.drawLine(
-            QtCore.QPointF(LEGEND_GAP, middle),
-            QtCore.QPointF(LEGEND_GAP + LEGEND_SAMPLE, middle),
-        )
+        if not self.more:
+            painter.drawLine(
+                QtCore.QPointF(LEGEND_GAP, middle),
+                QtCore.QPointF(LEGEND_GAP + LEGEND_SAMPLE, middle),
+            )
         painter.setPen(color)
         painter.setFont(self.font())
         left = LEGEND_GAP + LEGEND_SAMPLE + LEGEND_GAP
@@ -424,7 +430,7 @@ class _Row(QtWidgets.QWidget):
             ),
             self.name,
         )
-        if self.over:
+        if self.over and not self.more:
             painter.setOpacity(1.0)
             self._eye(painter, rectangle)
         painter.end()
@@ -471,7 +477,8 @@ class Legend(QtWidgets.QFrame):
     live layout tends to leave stale rows.
     """
 
-    #: A click on a row: the row's index in the plot list, and the mouse button.
+    #: A click on a row: the row's index among those shown, and the mouse button. The
+    #: row for further plots comes after the plots' own.
     picked = QtCore.Signal(int, object)
 
     def __init__(self, parent: Any) -> None:
@@ -483,6 +490,8 @@ class Legend(QtWidgets.QFrame):
         layout.setSpacing(1)
         self._rows: list[_Row] = []
         self.shown = 0
+        #: How many rows are in use: one for each plot shown, and the one for more.
+        self._used = 0
         #: The current entries, for drawing the same list elsewhere (e.g. exports).
         self.entries: tuple[tuple[str, str, bool], ...] = ()
         self._over = -1
@@ -499,27 +508,33 @@ class Legend(QtWidgets.QFrame):
         )
 
     def rebuild(
-        self, entries: Sequence[tuple[str, str, bool]], paper: bool = False
+        self,
+        entries: Sequence[tuple[str, str, bool]],
+        paper: bool = False,
+        more: tuple[str, str] | None = None,
     ) -> None:
         """Show one row per plot: its name in its color, dimmed if hidden.
 
-        Colors are passed in, so an export can rebuild the card in paper colors.
+        Colors are passed in, so an export can rebuild the card in paper colors. `more`
+        is the text and color of a last row that stands for the plots left out.
         """
         if paper != self._paper:
             self._paper = paper
             self._dress()
         self.entries = tuple(entries)
-        while len(self._rows) < len(entries):
+        self.shown = len(entries)
+        listed = [*entries, (*more, False)] if more is not None else entries
+        self._used = len(listed)
+        while len(self._rows) < len(listed):
             row = _Row(self)
             self.layout().addWidget(row)
             self._rows.append(row)
-        self.shown = len(entries)
         for index, row in enumerate(self._rows):
-            if index >= len(entries):
+            if index >= len(listed):
                 row.setVisible(False)
                 continue
-            name, color, hidden = entries[index]
-            row.describe(name, color, hidden, paper)
+            name, color, hidden = listed[index]
+            row.describe(name, color, hidden, paper, more=index >= self.shown)
             row.over = index == self._over
             row.setVisible(True)
         # The card floats outside any layout, so it must size itself, after its own
@@ -547,13 +562,13 @@ class Legend(QtWidgets.QFrame):
         if row == self._over:
             return
         self._over = row
-        for index, one in enumerate(self._rows[: self.shown]):
+        for index, one in enumerate(self._rows[: self._used]):
             one.over = index == row
             one.update()
 
     def _at(self, point: Any) -> int:
         """The index of the row containing the point, or -1."""
-        for index, row in enumerate(self._rows[: self.shown]):
+        for index, row in enumerate(self._rows[: self._used]):
             if row.geometry().contains(point):
                 return index
         return -1

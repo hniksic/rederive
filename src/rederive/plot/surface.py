@@ -11,7 +11,8 @@ as a shape, `f` and `100*f` look the same, and a camera framing one surface fram
 any. The numbers along the box edges show the actual values. Parametric surfaces and
 space curves are shapes in space rather than heights, so a window holding one gives
 the three ranges one length (see `view.boxed`), and they are drawn at one scale. The
-box is sized by them and the domain, and surfaces beside them are cut at its walls. An
+box is sized by them and the domain, and surfaces beside them are cut at its walls. A
+shape given as numeric points is one too, and is always wholly inside. An
 implicit surface, an equation in three variables, is a shape too, but it is sampled
 over the box rather than sizing it, and cut out of that grid by marching cubes.
 
@@ -35,6 +36,12 @@ light depends only on the angle between the normal and the light, not on the sid
 falls on, and the two coverings, like the two sides of a sheet, are lit alike. An
 implicit surface's normal, the gradient of `u - v`, points to whichever side `u` is
 the greater, which says nothing about the shape, so it is lit the same way.
+
+**A numeric shape is its panels.** Nothing lies between the points of a shape given as
+numbers but the panels that join them, so each panel is flat and has one light, and every
+line of its grid is drawn. Its parts have colors of their own, so the arrays of its
+`Drawing` say which part a point belongs to, and which lines stand by themselves rather
+than on panels.
 """
 
 from __future__ import annotations
@@ -60,6 +67,7 @@ __all__ = [
     "extent",
     "extents",
     "mesh",
+    "paneled",
     "patch",
     "patch_wire",
     "path",
@@ -97,6 +105,10 @@ WIRE_LINES = 20
 #: same along every line, so the lines read as drawn on the faces rather than lit with
 #: them.
 EDGE = 0.16
+
+#: Half the length of the three strokes crossing at a single point of a numeric shape,
+#: in world units.
+MARK = 0.17
 
 #: Target number of tick marks per axis.
 TICKS = 5
@@ -168,11 +180,16 @@ def spanned(values: np.ndarray) -> Span | None:
     )
 
 
-def extents(points: np.ndarray) -> tuple[Span, Span, Span] | None:
-    """The x, y and z spans of a parametric surface's or space curve's points.
+def extents(
+    points: np.ndarray, whole: bool = False
+) -> tuple[Span, Span, Span] | None:
+    """The x, y and z spans of a parametric surface's, space curve's or numeric shape's
+    points.
 
     `view.boxed` pools them over the window into its box. Returns None if no point is
-    real.
+    real. With `whole`, the full ranges stand for the percentile ranges too, so that the
+    box isn't clipped to fewer of the points: a point given as numbers that is far from
+    the others is no spike.
     """
     flat = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     flat = flat[np.isfinite(flat).all(axis=1)]
@@ -180,6 +197,8 @@ def extents(points: np.ndarray) -> tuple[Span, Span, Span] | None:
         return None
     x, y, z = (spanned(flat[:, axis]) for axis in range(3))
     assert x is not None and y is not None and z is not None
+    if whole:
+        x, y, z = (Span(one.low, one.high, one.low, one.high) for one in (x, y, z))
     return x, y, z
 
 
@@ -624,13 +643,21 @@ def _lit(upright: np.ndarray) -> np.ndarray:
 class Drawing:
     """Everything a window draws of one plot: the triangles of the solid with a shade
     per vertex, and line segments, as consecutive pairs of points, with a shade per
-    point. A space curve has only segments."""
+    point. A space curve has only segments.
+
+    For a numeric shape, `parts` and `strands` give the number of the part each vertex
+    and each line point belongs to, and `lone` the line points that are on no panel.
+    Other plots have one part, and lines on their triangles, if they have any.
+    """
 
     vertexes: np.ndarray
     faces: np.ndarray
     shading: np.ndarray
     points: np.ndarray
     shades: np.ndarray
+    parts: np.ndarray | None = None
+    strands: np.ndarray | None = None
+    lone: np.ndarray | None = None
 
 
 def drawing(
@@ -646,14 +673,17 @@ def drawing(
 
     For a surface, `xs` and `ys` are the domain's samples and `values` the heights; for
     a parametric surface they are the parameters' samples and the points; for a space
-    curve `values` are its points and the rest is unused; for an implicit surface,
-    `xs`, `ys` and `zs` are the samples of the box and `values` those of `u - v` (see
-    `carved`). A surface has both triangles and mesh lines, since it is drawn with its
-    lines whether it is wire or solid; a space curve is only lines.
+    curve `values` are its points and the rest is unused; for a numeric shape `xs` and
+    `values` are the grids and the points of its `evaluate.Figure`; for an implicit
+    surface, `xs`, `ys` and `zs` are the samples of the box and `values` those of
+    `u - v` (see `carved`). A surface has both triangles and mesh lines, since it is
+    drawn with its lines whether it is wire or solid; a space curve is only lines.
     """
     if kind is PlotKind.IMPLICIT_SURFACE:
         assert zs is not None
         return carved(xs, ys, zs, values, box)
+    if kind is PlotKind.POINTS:
+        return paneled(xs, values, box)
     if kind is PlotKind.SPACE_CURVE:
         points, shades = path(values, box)
         return Drawing(_no_vertexes(), _no_faces(), np.empty(0), points, shades)
@@ -823,13 +853,20 @@ def _segments(
     a: np.ndarray, b: np.ndarray, box: Box
 ) -> tuple[np.ndarray, np.ndarray]:
     """Segments `a`-`b` (rows of x, y, z and shade in data coordinates) clipped to the
-    box, as consecutive pairs of placed points and their shades.
-
-    Clipped by the parametric line form of each wall (Liang-Barsky), for all segments
-    at once, interpolating the shade with the position.
-    """
+    box, as consecutive pairs of placed points and their shades."""
     if not len(a):
         return _no_lines()
+    data = _walled(a, b, box)
+    return _placed(data[:, :3], box).astype(np.float32), data[:, 3]
+
+
+def _walled(a: np.ndarray, b: np.ndarray, box: Box) -> np.ndarray:
+    """The parts of the segments `a`-`b` inside the box, as consecutive pairs of rows.
+
+    The rows are x, y and z in data coordinates and any number of further columns.
+    Clipped by the parametric line form of each wall (Liang-Barsky), for all segments
+    at once, interpolating the other columns with the position.
+    """
     first = np.zeros(len(a))
     last = np.ones(len(a))
     kept = np.ones(len(a), dtype=bool)
@@ -848,8 +885,200 @@ def _segments(
     a, b, first, last = a[kept], b[kept], first[kept, None], last[kept, None]
     start = a + first * (b - a)
     end = a + last * (b - a)
-    data = np.stack([start, end], axis=1).reshape(-1, 4)
-    return _placed(data[:, :3], box).astype(np.float32), data[:, 3]
+    return np.stack([start, end], axis=1).reshape(-1, a.shape[1])
+
+
+# -- shapes given as numeric points ---------------------------------------------
+
+
+def paneled(grids: np.ndarray, values: np.ndarray, box: Box) -> Drawing:
+    """The grids of points of a numeric shape (see `evaluate.Figure`), placed in `box`.
+
+    A grid of several rows is a panel for each cell whose corners are all real, and the
+    lines of its rows and columns; a single row is a line, and a single point three
+    short strokes crossing at it. All of them are clipped to the box, which only cuts a
+    shape where it was typed.
+
+    Shapes of hundreds of panels usually have only a few sizes of grid among them, so
+    the grids of each size are made together.
+    """
+    grids = np.asarray(grids, dtype=np.int64).reshape(-1, 3)
+    points = _snapped(np.asarray(values, dtype=np.float64).reshape(-1, 3), box)
+    counts = grids[:, 0] * grids[:, 1]
+    starts = np.cumsum(counts) - counts
+    panels: list[np.ndarray] = []
+    starting: list[np.ndarray] = []
+    ending: list[np.ndarray] = []
+    marked: list[np.ndarray] = []
+    for rows, columns in np.unique(grids[:, :2], axis=0):
+        one = np.flatnonzero((grids[:, 0] == rows) & (grids[:, 1] == columns))
+        at = starts[one, None] + np.arange(rows * columns)
+        sheets = points[at].reshape(len(one), rows, columns, 3)
+        parts = grids[one, 2].astype(np.float64)
+        if rows == columns == 1:
+            marked.append(np.column_stack([sheets[:, 0, 0], parts]))
+            continue
+        light = None
+        if rows > 1 and columns > 1:
+            found, light = _panels(sheets, parts, box)
+            panels.append(found)
+        for first, second in _strands(sheets, parts, light, box):
+            starting.append(first)
+            ending.append(second)
+    vertexes, faces, shading, held = _cornered(panels, box)
+    lines = _walled(
+        np.concatenate([np.empty((0, 6)), *starting]),
+        np.concatenate([np.empty((0, 6)), *ending]),
+        box,
+    )
+    marks = np.concatenate([np.empty((0, 4)), *marked])
+    marks = marks[_within(marks[:, :3], box)]
+    strokes = _placed(marks[:, :3], box)[:, None, :] + MARK * np.concatenate(
+        [np.stack([-arm, arm]) for arm in np.eye(3)]
+    )
+    ends = strokes.shape[1]
+    bright = _shaded(marks[:, 2], box, np.ones(len(marks)))
+    return Drawing(
+        vertexes,
+        faces,
+        shading,
+        np.concatenate([_placed(lines[:, :3], box), strokes.reshape(-1, 3)]).astype(
+            np.float32
+        ),
+        np.concatenate([lines[:, 3], np.repeat(bright, ends)]),
+        held,
+        np.concatenate([lines[:, 4], np.repeat(marks[:, 3], ends)]).astype(np.int64),
+        np.concatenate([lines[:, 5] > 0.5, np.ones(len(marks) * ends, dtype=bool)]),
+    )
+
+
+def _snapped(points: np.ndarray, box: Box) -> np.ndarray:
+    """Points with the coordinates that are on a wall of the box up to rounding put
+    exactly on it. A shape reaches the walls of the box it sizes, whose ends are
+    rounded, and an edge or a panel along a wall must not be cut off there."""
+    points = points.copy()
+    for axis, (low, high) in enumerate(box.spans):
+        for wall in (low, high):
+            with np.errstate(invalid="ignore"):
+                near = np.abs(points[:, axis] - wall) <= 1e-9 * (high - low)
+            points[near, axis] = wall
+    return points
+
+
+def _panels(
+    sheets: np.ndarray, parts: np.ndarray, box: Box
+) -> tuple[np.ndarray, np.ndarray]:
+    """The panels of equally large grids: the four corners of each in order around it,
+    as rows of x, y, z, shade and part, and the light of every cell, NaN where there is
+    no panel.
+
+    A panel is lit by the normal of its plane, the cross product of its diagonals, which
+    is defined where two corners meet, as in a triangle given as two rows. One with no
+    area is left out, and so is one with a corner that isn't real.
+    """
+    corners = np.stack(
+        [
+            sheets[:, :-1, :-1],
+            sheets[:, 1:, :-1],
+            sheets[:, 1:, 1:],
+            sheets[:, :-1, 1:],
+        ],
+        axis=3,
+    )
+    world = _placed(corners, box)
+    normals = np.cross(
+        world[..., 2, :] - world[..., 0, :], world[..., 3, :] - world[..., 1, :]
+    )
+    size = np.abs(world - world[..., :1, :]).max(axis=(-1, -2))
+    with np.errstate(invalid="ignore"):
+        flat = ~(np.linalg.norm(normals, axis=-1) > 1e-9 * size**2)
+    light = np.where(flat, np.nan, _normal_lit(normals))
+    kept = ~flat
+    chosen = corners[kept]
+    shade = _shaded(chosen[..., 2], box, light[kept][:, None])
+    part = np.broadcast_to(parts[:, None, None], kept.shape)[kept]
+    rest = np.stack([shade, np.broadcast_to(part[:, None], shade.shape)], axis=-1)
+    return np.concatenate([chosen, rest], axis=-1), light
+
+
+def _strands(
+    sheets: np.ndarray, parts: np.ndarray, light: np.ndarray | None, box: Box
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The lines along the rows and the columns of equally large grids, as segments from
+    the rows of one array to those of the other: x, y, z, shade, part, and 1 for a line
+    by itself.
+
+    A line on panels has the light of those on either side of it, or neither light nor
+    shadow where they have no area, and one by itself, as a space curve, is fully lit.
+    It is by itself if its grid has no panels. Segments of no length are left out, such
+    as those of a row that is one point.
+    """
+    middling = AMBIENT + (1.0 - AMBIENT) * UNLIT
+    found = []
+    for across in (False, True):
+        if across:
+            sheets = sheets.swapaxes(1, 2)
+            light = None if light is None else light.swapaxes(1, 2)
+        a, b = sheets[:, :, :-1], sheets[:, :, 1:]
+        lone = np.ones(a.shape[:-1], dtype=bool)
+        lit = np.ones(a.shape[:-1])
+        if light is not None:
+            lone[np.isfinite(light).any(axis=(1, 2))] = False
+            lit[~lone] = middling
+            sides = np.full((2, *a.shape[:-1]), np.nan)
+            sides[0, :, 1:] = light
+            sides[1, :, :-1] = light
+            beside = np.isfinite(sides).any(axis=0)
+            lit[beside] = np.nanmean(sides[:, beside], axis=0)
+        kept = np.isfinite(a).all(axis=-1) & np.isfinite(b).all(axis=-1)
+        kept &= (a != b).any(axis=-1)
+        part = np.broadcast_to(parts[:, None, None], kept.shape)[kept]
+        ends = [
+            np.column_stack(
+                [
+                    end[kept],
+                    _shaded(end[kept][:, 2], box, lit[kept]),
+                    part,
+                    lone[kept],
+                ]
+            )
+            for end in (a, b)
+        ]
+        found.append((ends[0], ends[1]))
+    return found
+
+
+def _cornered(
+    panels: list[np.ndarray], box: Box
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Panels as vertices placed in the box, triangles, and a shade and a part number
+    per vertex. No two panels share a vertex, so each keeps its own light and color."""
+    corners = np.concatenate([np.empty((0, 4, 5)), *panels])
+    inside = _within(corners[..., :3], box).all(axis=1)
+    cut = corners[~inside]
+    corners = corners[inside]
+    index = 4 * np.arange(len(corners))[:, None]
+    rows = [corners.reshape(-1, 5)]
+    faces = [index + (0, 1, 2), index + (0, 2, 3)]
+    base = 4 * len(corners)
+    for panel in cut:
+        part = panel[0, 4]
+        corner = [tuple(float(value) for value in one[:4]) for one in panel]
+        for triangle in _fanned(corner):
+            clipped = _boxed(triangle, box)
+            if len(clipped) < 3:
+                continue
+            rows.append(np.array([(*point, part) for point in clipped]))
+            fan = range(1, len(clipped) - 1)
+            faces.append(np.array([(base, base + k, base + k + 1) for k in fan]))
+            base += len(clipped)
+    held = np.concatenate(rows)
+    return (
+        _placed(held[:, :3], box).astype(np.float32),
+        np.concatenate(faces).astype(np.uint32),
+        held[:, 3],
+        held[:, 4].astype(np.int64),
+    )
 
 
 def _no_vertexes() -> np.ndarray:
@@ -1519,20 +1748,39 @@ def rays(box: Box) -> np.ndarray:
     return points.astype(np.float32)
 
 
-def brightened(shading: np.ndarray, color: str) -> np.ndarray:
-    """Per-vertex colors: the surface's color scaled by each vertex's brightness."""
-    rgb = np.array(_channels(color), dtype=np.float32)
+def brightened(
+    shading: np.ndarray, colors: str | Sequence[str], parts: np.ndarray | None = None
+) -> np.ndarray:
+    """Per-vertex colors: the surface's color scaled by each vertex's brightness.
+
+    A numeric shape is drawn in several colors, `Surface.colors`: each vertex in that of
+    its part, by the number in `parts` (see `Drawing`), around the end of the colors if
+    there are more parts.
+    """
+    each = (colors,) if isinstance(colors, str) else colors
+    channels = np.array([_channels(color) for color in each], dtype=np.float32)
+    rgb = channels[0] if parts is None else channels[parts % len(channels)]
     scale = np.clip(np.asarray(shading, dtype=np.float32), 0.0, 1.0)[:, None]
-    colors = np.ones((int(np.size(shading)), 4), dtype=np.float32)
-    colors[:, :3] = rgb * scale
-    return colors
+    found = np.ones((int(np.size(shading)), 4), dtype=np.float32)
+    found[:, :3] = rgb * scale
+    return found
 
 
-def edged(shades: np.ndarray, color: str) -> np.ndarray:
+def edged(
+    shades: np.ndarray,
+    colors: str | Sequence[str],
+    parts: np.ndarray | None = None,
+    lone: np.ndarray | None = None,
+) -> np.ndarray:
     """Per-point colors of the mesh lines drawn over a shaded surface: the surface's
     color at `EDGE` brightness, one per point of `shades` (the lines' wire shading,
-    which they don't follow)."""
-    return brightened(np.full(int(np.size(shades)), EDGE), color)
+    which they don't follow). `parts` are as in `brightened`. The `lone` points, whose
+    lines are on no panel, keep their shading: they are drawn on the background, where
+    the dark color of an edge would hardly show."""
+    edge = np.full(int(np.size(shades)), EDGE)
+    if lone is not None:
+        edge = np.where(lone, shades, edge)
+    return brightened(edge, colors, parts)
 
 
 def _channels(color: str) -> tuple[float, float, float]:

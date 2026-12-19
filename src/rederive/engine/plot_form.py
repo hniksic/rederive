@@ -17,7 +17,8 @@ program test that stays undecided, or an iteration that carries an undecided
 conditional from pass to pass, ends it at once. What ends that way, or at the session's
 step limit if it has one, is drawn point by point, and so is an answer that is no closed
 form: one that still calls a function or program, holds a call that stands, decides on
-integers (`numeric_form`), or drew a random number. Otherwise the simplification runs
+integers (`numeric_form`), or drew a random number, unless it is a matrix of numbers,
+whose points are a whole. Otherwise the simplification runs
 until it ends or the user aborts it, like any other command.
 
 Point evaluations are for the picture only: each starts from the session's state, and
@@ -100,13 +101,24 @@ def plot_form(
     taken = {
         field.name: getattr(result, field.name) for field in dataclasses.fields(result)
     }
-    value = None if result.random is not None else _closed(result.exact, context)
-    if value is None:
+    value = _closed(result.exact, context)
+    if value is None or (result.random is not None and not _matrix(value)):
         return dataclasses.replace(_pointwise(node, context), **_effects(taken))
     return PlotForm(
         **taken,
         variables=main_order(variables_in(value), context.order),
         relation=relation_in(value),
+    )
+
+
+def _matrix(value: sp.Basic) -> bool:
+    """Whether `value` is a vector of vectors of numbers, which is drawn as points. A
+    plain vector of numbers is several curves in the plane, each of which draws its
+    random numbers anew at every point, as one alone does."""
+    return (
+        isinstance(value, Vector)
+        and all(isinstance(element, Vector) for element in value.args)
+        and not variables_in(value)
     )
 
 
@@ -201,6 +213,9 @@ def numeric_form(value: Any) -> bool:
     """
     if isinstance(value, Vector):
         return bool(value.args) and all(numeric_form(element) for element in value.args)
+    if isinstance(value, sp.Rational):
+        # Most elements of a large numeric matrix, each of which would compile below.
+        return True
     if not isinstance(value, sp.Basic):
         return False
     for part in sp.preorder_traversal(value):

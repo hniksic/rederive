@@ -1748,10 +1748,10 @@ class Solid:
     def _ranged_plot(self) -> Standing | None:
         """Return the plot the parameter fields describe, or None."""
         pointed = self._pointed
-        if pointed is not None and pointed in self.plots and pointed.spatial:
+        if pointed is not None and pointed in self.plots and pointed.parameters:
             return pointed
         for plot in reversed(self.plots):
-            if plot.spatial:
+            if plot.parameters:
                 return plot
         return None
 
@@ -1905,6 +1905,10 @@ def _look() -> Any:
             "hit": appearance.HIT_PX,
             "region": appearance.REGION_ALPHA,
             "faded": appearance.LEGEND_FADED,
+            "legend": {
+                "rows": appearance.LEGEND_ROWS,
+                "more": appearance.LEGEND_MORE,
+            },
             "marker": {
                 "size": appearance.MARKER_PX,
                 "width": appearance.MARKER_WIDTH,

@@ -11,7 +11,7 @@ range and returns a `Framed`: the new rectangle and a message, either of which m
 empty.
 
 For 3D there is only the initial camera, the three presets and the step for one key
-press, since a camera has no history.
+press, since a camera has no history, and which plots a long legend names.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from rederive.plot import view
+from rederive.plot.appearance import LEGEND_ROWS
 from rederive.plot.model import written
 from rederive.plot.view import Ranges
 
@@ -50,6 +51,8 @@ __all__ = [
     "clipped",
     "clipping",
     "facing",
+    "listed",
+    "turned",
 ]
 
 #: How far the arrow keys pan a 2D view, as a fraction of it, and the factor by which
@@ -269,3 +272,17 @@ def clipping(found: view.Boxed, spatial: bool) -> str:
     if found.clipped:
         return CLIPPED_POINTS if spatial else clipped(*found.spans[2])
     return ""
+
+
+def listed(first: int, count: int) -> int:
+    """The first plot a 3D window's legend names of `count`, where it named those from
+    `first` on before plots were added or removed. It always names `LEGEND_ROWS` of them
+    if there are as many, so its last row stays in place from one click to the next."""
+    return max(0, min(first, count - LEGEND_ROWS))
+
+
+def turned(first: int, count: int) -> int:
+    """The first plot the legend names after a click on its last row: the next ones, or
+    from the end, the first again. The page turns its own legend by the same rule."""
+    onward = first + LEGEND_ROWS
+    return 0 if onward >= count else listed(onward, count)
