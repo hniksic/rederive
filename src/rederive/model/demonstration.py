@@ -33,7 +33,9 @@ A worksheet may also be a long manual with plots in it. A `Pick` names one of it
 expressions, and a demonstration given picks shows only those, in the order given, each
 computed by its action under the pick's caption. What such an expression calls is often
 defined only in the state block, which isn't shown, so a pick also names the definitions
-to show before it (see `picked_moves`).
+to show before it (see `picked_moves`). Derive for Windows could approximate an expression
+before plotting it, as an option of its plot window, and some worksheets ask for that. A
+pick that needs it is appended as `APPROX(u)`, so that the history has what was plotted.
 """
 
 from __future__ import annotations
@@ -66,11 +68,14 @@ class Action(StrEnum):
 class Pick:
     """An expression of a worksheet to show: its `number` there, the `caption` the menu
     band has while it is shown, and the names whose definitions are shown before it, the
-    ones used by others first."""
+    ones used by others first.
+
+    One to `approximate` is shown and computed as `APPROX` of the expression."""
 
     number: int
     caption: str = ""
     definitions: tuple[str, ...] = ()
+    approximate: bool = False
 
 
 @dataclass(frozen=True)
@@ -342,8 +347,9 @@ def picked_moves(
             line = defined.pop(name, None)
             if line is not None:
                 moves.append(Defined(line))
+        text = f"APPROX({found.text})" if pick.approximate else found.text
         moves.append(
-            Computed(found.text, pick.caption, action, found.annotation, found.number)
+            Computed(text, pick.caption, action, found.annotation, found.number)
         )
     return tuple(moves)
 

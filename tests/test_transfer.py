@@ -2506,7 +2506,9 @@ GROUP_MENUS = {
         " TRANSFER DEMO DERIVE: Arithmetic alGebra Trigonometry Functions Calculus",
         "                       Matrices",
     ],
-    "p": [" TRANSFER DEMO PLOTS: 2D-plots Parametric 3D-plots Tilings"],
+    "p": [
+        " TRANSFER DEMO PLOTS: 2D-plots Parametric 3D-plots Tilings Bodies pOlyhedra"
+    ],
     "c": [
         " TRANSFER DEMO CONTRIBUTED: Tensors Metric Simplex sUbstitution Logic Euler"
     ],

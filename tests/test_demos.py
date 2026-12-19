@@ -64,6 +64,8 @@ def test_the_galleries_are_the_files_whose_steps_are_drawn():
         "PLOTPARA.MTH",
         "PLOT3D.MTH",
         "2D-plotPatterns.dfw",
+        "BodyscanPlots.dfw",
+        "UniformPolyhedra.dfw",
     ]
     # The extension agrees with the flag: a gallery's steps are read as worksheet
     # lines, not as a script's.
@@ -88,13 +90,20 @@ def test_every_dos_demonstration_can_be_had_from_every_dos_source():
 
 def test_a_gallery_picked_from_a_worksheet_captions_each_plot():
     picked = [demo for demo in catalogue.DEMOS if demo.picks]
-    assert [demo.file for demo in picked] == ["2D-plotPatterns.dfw"]
+    assert [demo.file for demo in picked] == [
+        "2D-plotPatterns.dfw",
+        "BodyscanPlots.dfw",
+        "UniformPolyhedra.dfw",
+    ]
     for demo in picked:
         assert demo.group is catalogue.PLOTS
         assert demo.plotting
         numbers = [pick.number for pick in demo.picks]
         assert len(set(numbers)) == len(numbers)
         assert all(pick.caption for pick in demo.picks)
+    # Some of the solids take minutes to simplify exactly.
+    for demo in picked[1:]:
+        assert all(pick.approximate for pick in demo.picks)
 
 
 def test_the_scripts_are_derive_6s_and_its_own_galleries_only_on_dos():
@@ -118,7 +127,7 @@ def test_the_groups_are_listed_in_the_menus_order():
     """Derive's own scripts, its galleries, then what its users contributed: scripts,
     then worksheets."""
     assert [demo.group.word for demo in catalogue.DEMOS] == (
-        ["Derive"] * 6 + ["Plots"] * 4 + ["Contributed"] * 6 + ["Worksheets"] * 4
+        ["Derive"] * 6 + ["Plots"] * 6 + ["Contributed"] * 6 + ["Worksheets"] * 4
     )
     assert tuple(dict.fromkeys(demo.group for demo in catalogue.DEMOS)) == (
         catalogue.GROUPS

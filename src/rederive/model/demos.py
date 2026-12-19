@@ -252,11 +252,20 @@ def _picked(file: str, title: str, word: str, piece: Piece, *picks: Pick) -> Dem
     return Demo(file, title, word, PLOTS, piece, action=Action.PLOT, picks=picks)
 
 
+def _approximated(number: int, caption: str, *definitions: str) -> Pick:
+    """A pick of a worksheet that asks for Derive's Approximate Before Plotting.
+
+    Its solids are matrices of points with sines and roots in them. Simplifying those
+    exactly can take minutes, and approximating them takes about a second.
+    """
+    return Pick(number, caption, definitions, approximate=True)
+
+
 #: The utility file both tensor demonstrations load.
 _TENSORS = Companion("TensorAlgebra.mth", Piece(5551265, 4021, 0x9D4A9C8F))
 
 #: The catalog in menu order: Derive's six scripts in the original's order, its three
-#: galleries and the one picked from a worksheet, then the files Derive's users
+#: galleries and those picked from worksheets, then the files Derive's users
 #: contributed, the two tensor scripts first and the subjects of the scripts before the
 #: worksheets.
 DEMOS: tuple[Demo, ...] = (
@@ -320,6 +329,75 @@ DEMOS: tuple[Demo, ...] = (
         Pick(60, "Patchwork patterns, overlaid", ("patches",)),
         Pick(61, "A patchwork pattern, rotated", ("sub_", "rot_", "rotate")),
         Pick(64, "Squares with x^2 and y^2, rotated"),
+    ),
+    # The functions that do the work, such as ZSCAN, have definitions too long to be read
+    # here, so the caption of the first plot that calls one says what it does.
+    _picked(
+        "BodyscanPlots.dfw",
+        "Scanned bodies",
+        "Bodies",
+        Piece(5388415, 14627, 0x6EB1BDC9),
+        _approximated(
+            23, "ZSCAN joins circles, each with its size and height: a cone", "circ"
+        ),
+        _approximated(25, "A sphere: the circle, scaled by a sine"),
+        _approximated(
+            4,
+            "XXYSCAN fills a letter T with strips, ZSCAN makes its sides",
+            "t_fill",
+            "t_outline",
+        ),
+        _approximated(
+            9, "XYLISTSCAN fills a letter O between outlines", "o_outer", "o_inner"
+        ),
+        _approximated(
+            49, "CURVE_CHASE carries a circle along a curve: a torus", "torus_"
+        ),
+        _approximated(53, "A segment, half turned on its way: a Mobius strip"),
+        _approximated(61, "PARA_SCAN joins a point, a curve and a point with panels"),
+        _approximated(60, "A surface between three curves"),
+        _approximated(63, "A cone cut by the plane z = x/2", "ellipse_slice"),
+        _approximated(
+            108, "SPACE_TRAN maps a slanted grid onto a cone", "CONE", "spiralcone"
+        ),
+    ),
+    _picked(
+        "UniformPolyhedra.dfw",
+        "Uniform polyhedra",
+        "pOlyhedra",
+        Piece(5420959, 23189, 0xFA66CFF3),
+        _approximated(
+            41,
+            "An octahedron: a triangle, turned 8 ways",
+            "CYCLIC",
+            "OCTA_FACETRAN",
+            "octahedron",
+        ),
+        _approximated(110, "A solid of squares and triangles", "rhombicuboctahedron"),
+        _approximated(137, "A snub cube: squares among triangles", "snub_cube"),
+        _approximated(82, "Hexagons and pentagons: a soccer ball", "trunc_icosahedron"),
+        _approximated(117, "A solid with three kinds of faces", "rhombicosidodecahedron"),
+        _approximated(
+            100,
+            "SEE_THROUGH draws only edges: a solid and its dual",
+            "SEE_THROUGH",
+            "cuboctahedron_frame",
+            "dual_cuboctahedron_frame",
+        ),
+        _approximated(
+            47,
+            "STAR_FACE raises the center of a face: a star cube",
+            "CUBE_FACETRAN",
+            "star_cube",
+        ),
+        _approximated(105, "A solid with its pentagons raised", "star_icosidodecahedron"),
+        _approximated(
+            175,
+            "A dodecahedron with stars for faces",
+            "DODECA_FACETRAN",
+            "small_stellated_dodecahedron",
+        ),
+        _approximated(186, "The great icosahedron", "great_icosahedron"),
     ),
     _contributed(
         "TensorAlgebra1.dmo",

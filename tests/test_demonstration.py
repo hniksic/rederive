@@ -331,6 +331,18 @@ def test_picks_are_shown_in_their_order_after_the_definitions_they_name():
     )
 
 
+async def test_a_pick_to_approximate_is_an_approximation_in_the_history(session):
+    """The entry says what is plotted, and entering it again gives the same."""
+    sheet = Sheet(state=["third(x):=x/3"])
+    sheet.expression("[third(1),third(2)]")
+    path = sheet.write(worksheet.Path("tour.dfw"))
+    picks = (Pick(1, "Thirds", approximate=True),)
+    demo = session.begin_demonstration(path, worksheet.read(path), Action.PLOT, picks)
+    assert session.next_step(demo) == Computation("#1", Action.PLOT)
+    assert texts(session) == [("APPROX([third(1), third(2)])", "User")]
+    assert (await session.simplify("#1")).text == "[0.3333333333, 0.6666666666]"
+
+
 async def test_the_definitions_belong_to_the_step_of_the_pick(session):
     """They are entries of the history; a definition that isn't shown is in force all the
     same, and saved as a hidden one."""
