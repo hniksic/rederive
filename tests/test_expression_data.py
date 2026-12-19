@@ -400,6 +400,16 @@ SUBSTITUTED = [
     ("SUBST(GRAD(x^4*y, [x, y])/(x^4*y), [x, y], 1)", "[4, 1]"),
     ("SUBST(x^2*y + 3*x, [x, y], 2)", "14"),
     ("SUBS(x^2, [x], [3])", "9"),
+    # A number for the variable of a function defined by cases decides its test, also
+    # in the cases a derivative gives, where the test compares two numbers.
+    ("SUBST(DIF(IF(s < 0, s^2, s), s), s, 1)", "1"),
+    ("SUBST(DIF(IF(s < 0, s^2, s), s), s, -1)", "-2"),
+    ("SUBST(DIF(IF(s < SQRT(2), s^2, s), s), s, 7/5)", "14/5"),
+    ("SUBST(DIF(IF(s < -3, [0, s, 0], [s, s^2, s]), s), s, 1)", "[1, 2, 1]"),
+    ("SUBST(DIF(IF(s <= 1, s^2, s^3), s), s, 1)", "2"),
+    ("SUBST(DIF(IF(s = 1, s^2, s^3), s), s, 1)", "2"),
+    ("SUBST(DIF(IF(s /= 1, s^3, s^2), s), s, 1)", "2"),
+    ("SUBST(DIF(IF(s < 0, s^2, s), s), s, a)", "IF(a < 0, 2*a, 1)"),
 ]
 
 

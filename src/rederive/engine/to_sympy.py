@@ -36,10 +36,12 @@ import sympy.printing.precedence as sp_precedence
 from sympy.concrete.gosper import gosper_term
 from sympy.core import relational as sympy_relational
 from sympy.core.function import AppliedUndef, UndefinedFunction
-from sympy.core.relational import Relational, _canonical_coeff
+from sympy.core.relational import Relational
 from sympy.functions.combinatorial.numbers import stirling
 from sympy.functions.elementary import integers as sympy_integers
+from sympy.functions.elementary import piecewise as sympy_piecewise
 from sympy.functions.elementary.piecewise import ExprCondPair
+from sympy.integrals import meijerint as sympy_meijerint
 from sympy.logic.boolalg import Boolean, BooleanAtom, BooleanFunction
 from sympy.matrices.exceptions import MatrixError
 from sympy.ntheory.factor_ import factorint, perfect_power
@@ -7518,11 +7520,39 @@ def settled_condition(condition: sp.Basic) -> sp.Basic | None:
     `Piecewise` within `condition` is the exception: it is left as it is here, while
     sympy first folds it into the condition."""
     for _ in range(_SETTLING_STEPS):
-        rewritten = condition.replace(lambda e: e.is_Relational, _canonical_coeff)
+        rewritten = condition.replace(lambda e: e.is_Relational, _canonical_coefficient)
         if rewritten == condition:
             return condition
         condition = rewritten
     return None
+
+
+# SymPy issue, fixed in 1.15.0rc3, so drop this with 1.15: the rewriting of a relation
+# that `Piecewise` applies to its conditions, `-2*x + 1 < 0` as `x > 1/2`, divides by
+# the coefficient of the unknown side, which is zero where both sides are numbers, and
+# raises `TypeError`: `Piecewise((2, Lt(1, 0, evaluate=False)), (1, True))`. Such a
+# relation is what substituting a number into a conditional's test leaves, since
+# relations are built unevaluated (see `replaced_exactly`), so `SUBST` failed on a
+# derivative of a function defined by cases. A relation of numbers is evaluated, as
+# 1.15 does, through the hooks below that decide every evaluated relation. `Piecewise`
+# and `meijerint` hold the rewriting under their own names.
+def _canonical_coefficient(relation: sp.Basic) -> sp.Basic:
+    """The relation `relation` as `Piecewise` spells it in a condition."""
+    canonical = relation.canonical
+    if (
+        canonical.is_Relational
+        and isinstance(canonical.lhs, sp.Expr)
+        and not canonical.rhs.is_Boolean
+        and canonical.lhs.as_coeff_Add(rational=True)[1] == 0
+    ):
+        return canonical.func(*canonical.args)
+    return _sympy_canonical_coeff(relation)
+
+
+_sympy_canonical_coeff = sympy_relational._canonical_coeff
+sympy_relational._canonical_coeff = _canonical_coefficient
+sympy_piecewise._canonical_coeff = _canonical_coefficient
+sympy_meijerint._canonical_coeff = _canonical_coefficient
 
 
 #: Built-ins answering true or false, which may stay a call until their argument is
