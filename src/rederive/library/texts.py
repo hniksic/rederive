@@ -1340,3 +1340,27 @@ TEXTS: dict[str, tuple[str, ...]] = {
         "LERCH_PHI(z,s,a,m):=SUM(z^k/(a+k)^s,k,0,m)",
     ),
 }
+
+#: Derive's definitions of the functions of its utility files that are built in here, by
+#: name. They are not part of the library: a worksheet saves them when its session had
+#: loaded their file, and they are what tells such a line from a user's own definition
+#: (see `Session._restore`). Each is here only if the built-in computes what it defines,
+#: so that nothing is lost where the line is left out. POLYGAMMA(n, z, m), the partial
+#: sum of Derive for DOS, is not: the built-in has no such form.
+#:
+#: EI, SI, CI, POLYLOG and DILOG are the texts of the Derive for DOS 3.14 files
+#: EXP_INT.MTH and ZETA.MTH. Derive 6 worksheets hold other definitions of EXP_INT.MTH
+#: unchanged (`LI`, `EN_ASYMP`); of ZETA.MTH there is no worksheet copy to compare. The
+#: POLYGAMMA text, in terms of Derive 6's built-in DIGAMMA(z) and ZETA(s, z), has no
+#: recorded source. A worksheet whose text differs from these is reported.
+BUILT_IN: dict[str, str] = {
+    "EI": "EI(x,m):=euler_gamma+LN(x)+SUM(x^n_/(n_*n_!),n_,1,m)",
+    "SI": "SI(z):=INT(SIN(t_)/t_,t_,0,z)",
+    "CI": "CI(z):=euler_gamma+LN(z)+INT((COS(t_)-1)/t_,t_,0,z)",
+    "POLYGAMMA": (
+        "POLYGAMMA(n,z):=IF(n=-1,LN(GAMMA(z)),IF(n=0,DIGAMMA(z),"
+        "(-1)^(n+1)*n!*ZETA(n+1,z)))"
+    ),
+    "POLYLOG": "POLYLOG(n,z,m):=SUM(z^k/k^n,k,1,m)",
+    "DILOG": "DILOG(x):=INT(LN(t)/(1-t),t,1,x)",
+}

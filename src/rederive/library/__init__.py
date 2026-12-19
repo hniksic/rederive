@@ -39,6 +39,10 @@ Neither kind of library function is a built-in:
 - The definitions are never entries of the worksheet, so a save never writes them, and
   a load report never mentions them.
 
+A few functions of Derive's utility files are built in here instead, such as `EI` and
+`POLYGAMMA`. `BUILT_IN` holds Derive's definitions of them, which a worksheet's saved
+state may repeat, only to recognize them.
+
 This package is plain data, imported by the parse state. Each definition is parsed where
 it is first called, once per process (`engine.context`), so starting a session costs
 nothing and the engine worker never receives the library with a request.
@@ -51,6 +55,7 @@ from __future__ import annotations
 
 import re
 
+from rederive.library.texts import BUILT_IN as BUILT_IN
 from rederive.library.texts import TEXTS
 
 #: The name a definition text defines, and what follows it: `(` for a function, `:=` for

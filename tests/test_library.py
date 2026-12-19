@@ -87,7 +87,9 @@ def test_no_library_name_is_a_built_in_or_reserved():
 
 
 def test_the_functions_rederive_builds_in_are_not_defined():
-    assert not library.DEFINED & {"EI", "SI", "CI", "POLYGAMMA", "POLYLOG", "DILOG"}
+    built_in = {"EI", "SI", "CI", "POLYGAMMA", "POLYLOG", "DILOG"}
+    assert set(library.BUILT_IN) == built_in
+    assert not library.DEFINED & built_in
 
 
 def test_the_names_derive_does_not_load_by_itself_are_not_defined():

@@ -10,6 +10,7 @@ import pytest
 from dfwsheet import MODERN, OLD, Sheet
 from screen import entries, message
 
+from rederive import library
 from rederive.__main__ import Usage, named, read
 from rederive.model import dfw, prose, worksheet
 from rederive.model.session import Entry, Note, Session
@@ -427,11 +428,67 @@ async def test_a_setting_assigned_in_a_saved_body_is_left_for_the_body(session, 
     assert session.settings["Trigonometry"] == "Auto"
 
 
-async def test_a_saved_definition_of_a_built_in_is_refused(session, file):
-    Sheet(state=["EI(x, m):=\ue7c3 + LN(x) + ∑(x^n_/(n_·n_!), n_, 1, m)"]).write(file)
-    assert str(session.load(file)) == "1 refused as built-in (EI)"
+#: Derive's definitions of functions of its utility files that are built in here, as it
+#: displays them, which is how it saves them.
+DERIVES_OWN = {
+    "EI": "EI(x, m):=\ue7c3 + LN(x) + ∑(x^n_/(n_·n_!), n_, 1, m)",
+    "SI": "SI(z):=∫(SIN(t_)/t_, t_, 0, z)",
+    "CI": "CI(z):=\ue7c3 + LN(z) + ∫((COS(t_) - 1)/t_, t_, 0, z)",
+    "POLYGAMMA": (
+        "POLYGAMMA(n, z):=IF(n = -1, LN(\ue7c4(z)), IF(n = 0, \ue7c7(z), "
+        "(-1)^(n + 1)·n!·\ue7c5(n + 1, z)))"
+    ),
+    "POLYLOG": "POLYLOG(n, z, m):=∑(z^k/k^n, k, 1, m)",
+    "DILOG": "DILOG(x):=∫(LN(t)/(1 - t), t, 1, x)",
+}
+
+
+async def test_derive_s_own_definitions_of_built_ins_are_passed_over(session, file):
+    """Derive saves the definitions of a utility file it loaded by itself."""
+    assert set(DERIVES_OWN) == set(library.BUILT_IN)
+    state = [*DERIVES_OWN.values(), "LI(x, m):=EI(LN(x), m)", *SETTINGS]
+    Sheet(state=state).expression("x").write(file)
+    assert not session.load(file)
+    assert set(session.functions) == {"LI"}
     assert (await session.simplify("INT(EXP(x)/x, x)")).text == "EI(x)"
     assert (await session.simplify("EI(x, 1)")).text == "LN(x) + x + euler_gamma"
+    assert not Session().load_utility(file)
+    demo = Session().begin_demonstration(file, worksheet.read(file))
+    assert not demo.report
+
+
+def test_derive_s_own_definition_is_known_under_any_parameter_names(session, file):
+    Sheet(state=["SI(x):=∫(SIN(t_)/t_, t_, 0, x)"]).write(file)
+    assert not session.load(file)
+
+
+@pytest.mark.parametrize(
+    ("name", "line"),
+    [
+        ("EI", "EI(x, m):=x + m"),
+        ("EI", "EI(x):=∫(\ue7c0^t_/t_, t_, 1, x)"),
+        ("SI", "SI(z):=∫(SIN(t_)/t_, t_, 1, z)"),
+        ("SI", "SI(z):="),
+        ("SI", "SI:=3"),
+        ("CI", "CI(p):=1 - p"),
+        ("POLYGAMMA", "POLYGAMMA(z, n):=" + DERIVES_OWN["POLYGAMMA"].split(":=")[1]),
+        ("DIGAMMA", "DIGAMMA(z):=LN(z)"),
+        ("SORT", "SORT(v):=v"),
+    ],
+)
+def test_a_saved_definition_of_a_built_in_by_the_user_is_refused(
+    session, file, name, line
+):
+    others = [each for known, each in DERIVES_OWN.items() if known != name]
+    Sheet(state=[*others, line]).write(file)
+    assert str(session.load(file)) == f"1 refused as built-in ({name})"
+
+
+def test_a_worksheet_s_expression_defining_a_built_in_is_refused(session, file):
+    """An expression of the worksheet is the user's, whatever it defines."""
+    line = DERIVES_OWN["SI"]
+    Sheet(state=[line]).expression(line).write(file)
+    assert str(session.load(file)) == "1 refused as built-in (SI)"
 
 
 # -- what is read as what --------------------------------------------------

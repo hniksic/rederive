@@ -3722,6 +3722,11 @@ class Session:
         a variable: it is passed over. The lines read as Derive displayed them, with a
         product of a function's name and an operand, `k x`, a product whatever `k` is
         (see `ParseState.restoring`).
+
+        Derive saves the definitions of the utility files it loaded by itself along with
+        the user's. One of a function that is built in here is passed over, as the
+        built-in computes the same (see `_derives_own`); any other definition of a
+        built-in may be the user's, so it is refused and reported.
         """
         restored = _Restored()
         definitions: list[str] = []
@@ -3749,7 +3754,8 @@ class Session:
         for line in failed:
             built_in = _built_in_defined(line)
             if built_in is not None:
-                restored.refused.append(built_in)
+                if not _derives_own(built_in, line):
+                    restored.refused.append(built_in)
             else:
                 restored.not_restored.append(_defined_name(line))
         for name, binding in bindings.items():
@@ -4729,8 +4735,8 @@ class _Restored:
     `applied` holds the parse of each line applied, and `names` are the names those
     lines define or declare. `not_restored` has the name each line that couldn't be
     decoded or parsed would have defined, or None where that is not known, except for
-    the definitions of built-ins, whose names are in `refused`. `ignored` counts the
-    settings assigned that changed nothing.
+    the definitions of built-ins, whose names are in `refused` unless the definition is
+    Derive's own. `ignored` counts the settings assigned that changed nothing.
     """
 
     applied: list[ParseResult] = field(default_factory=list)
@@ -4760,9 +4766,10 @@ class LoadReport:
     that couldn't be read, the name it would have defined, or None if that is not
     known. `refused` names the built-ins the file defined, whose definitions were
     refused, since no file may redefine one; on Load and Merge such a line is kept as a
-    string all the same. `ignored` counts the settings assigned that changed nothing,
-    `missing` names the files a `LOAD` could not find, and `plots` and `embedded` count
-    the plots and embedded objects of a worksheet, which are left out.
+    string all the same. A worksheet's state block may hold Derive's own definition of
+    one, which is not reported. `ignored` counts the settings assigned that changed
+    nothing, `missing` names the files a `LOAD` could not find, and `plots` and
+    `embedded` count the plots and embedded objects of a worksheet, which are left out.
     """
 
     strings: list[int] = field(default_factory=list)
@@ -4940,6 +4947,38 @@ def _built_in_defined(line: str) -> str | None:
         return None
     name, parameters = head
     return name if reserved(name, function=parameters is not None) else None
+
+
+def _derives_own(name: str, line: str) -> bool:
+    """Whether `line`, a definition of the built-in `name`, is the one in Derive's own
+    utility files, perhaps with its parameters named otherwise.
+
+    Only the whole definition tells: a state block has no mark of where a line came
+    from, and a user may define a function of the same name and parameters.
+    """
+    text = library.BUILT_IN.get(name)
+    if text is None:
+        return False
+    theirs, ours = _read_definition(text), _read_definition(line)
+    return theirs is not None and ours is not None and _renamed_definition(ours, theirs)
+
+
+def _read_definition(line: str) -> engine.Definition | None:
+    """The definition of a built-in function that `line` would make, or None if it
+    doesn't read as one.
+
+    The parser refuses the name of a built-in, so the line is read as the definition of
+    a free name, in a state of its own: no name of the session bears on it.
+    """
+    head = _FUNCTION_HEAD.match(line)
+    if head is None:
+        return None
+    state = ParseState(input_mode=InputMode.WORD)
+    try:
+        node = parse_expression("definition_" + line[head.end(1) :], state).node
+    except UNREADABLE:
+        return None
+    return engine.Definition.of(node) if node.kind is Kind.FUNDEF else None
 
 
 #: The settings a file saved with the State option starts with, in Derive 6's order.
