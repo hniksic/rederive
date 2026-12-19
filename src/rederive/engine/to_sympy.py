@@ -36,7 +36,7 @@ import sympy.printing.precedence as sp_precedence
 from sympy.concrete.gosper import gosper_term
 from sympy.core import relational as sympy_relational
 from sympy.core.function import AppliedUndef, UndefinedFunction
-from sympy.core.relational import Relational
+from sympy.core.relational import Relational, _canonical_coeff
 from sympy.functions.combinatorial.numbers import stirling
 from sympy.functions.elementary import integers as sympy_integers
 from sympy.functions.elementary.piecewise import ExprCondPair
@@ -7201,24 +7201,28 @@ def _conditional(conv: Converter, args: list) -> sp.Basic:
     `IF(c)` alone is the test as 1 or 0, so `SUM(IF(PRIME(n)), n, 1, 100)` counts
     primes.
 
-    A test sympy doesn't take as a condition, like `PRIME(m)` for a variable `m`, also
-    leaves an inert head, which shows the test as written. A conditional whose values
-    are all the same is that value, whatever its test: `IF(? >= ?, ?, ?)` is `?`.
+    A test sympy doesn't take as a condition, like `PRIME(m)` for a variable `m`, or
+    can't build a `Piecewise` on (see `settled_condition`), also leaves an inert head,
+    which shows the test as written. A conditional whose values are all the same is that
+    value, whatever its test: `IF(? >= ?, ?, ?)` is `?`.
     """
     if len(args) >= 3 and all(arg == args[1] for arg in args[2:]):
         return args[1]
-    if not isinstance(as_condition(args[0]), Boolean) or args[0].has(PlusMinus):
-        # A `Piecewise` on a test with a plus-or-minus never finishes building.
+    condition = as_condition(args[0])
+    if (
+        not isinstance(condition, Boolean)
+        or args[0].has(PlusMinus)
+        or settled_condition(condition) is None
+    ):
+        # A `Piecewise` on a test with a plus-or-minus, or on one that doesn't settle,
+        # never finishes building.
         return conv.opaque("IF", args)
     if len(args) == 1:
-        return sp.Piecewise(
-            (sp.Integer(1), as_condition(args[0])), (sp.Integer(0), sp.true)
-        )
+        return sp.Piecewise((sp.Integer(1), condition), (sp.Integer(0), sp.true))
     if len(args) == 2:
-        test, then = args
-        return sp.Piecewise((then, as_condition(test)))
-    test, then, otherwise = args
-    return sp.Piecewise((then, as_condition(test)), (otherwise, sp.true))
+        return sp.Piecewise((args[1], condition))
+    _, then, otherwise = args
+    return sp.Piecewise((then, condition), (otherwise, sp.true))
 
 
 def authored_conditionals(
@@ -7479,6 +7483,29 @@ def as_condition(test: sp.Basic) -> sp.Basic:
     if isinstance(test, AppliedUndef) and type(test).__name__ in _PREDICATES:
         return test
     return sp.Eq(test, 0)
+
+
+#: How many times `settled_condition` rewrites a condition before giving up on it. One
+#: that settles takes a step or two.
+_SETTLING_STEPS = 10
+
+
+# SymPy issue, still in 1.15.0rc3: `Piecewise` rewrites the relations of its conditions
+# and builds itself again until they stop changing, but the rewriting can alternate
+# between two spellings forever, as it does for `-sqrt(2)*x/2 + sqrt(2)*y/2 >
+# 7*sqrt(2)*x/2 + 7*sqrt(2)*y/2`. `Piecewise` then recurses to the recursion limit,
+# which takes seconds at the limit the engine runs with, and raises `RecursionError`.
+def settled_condition(condition: sp.Basic) -> sp.Basic | None:
+    """The condition `condition` as a `Piecewise` built with it spells it, or None if
+    it has no such spelling, and so can't be given to an evaluated `Piecewise`. A
+    `Piecewise` within `condition` is the exception: it is left as it is here, while
+    sympy first folds it into the condition."""
+    for _ in range(_SETTLING_STEPS):
+        rewritten = condition.replace(lambda e: e.is_Relational, _canonical_coeff)
+        if rewritten == condition:
+            return condition
+        condition = rewritten
+    return None
 
 
 #: Built-ins answering true or false, which may stay a call until their argument is

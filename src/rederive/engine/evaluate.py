@@ -170,6 +170,7 @@ from rederive.engine.to_sympy import (
     run_of,
     place_of,
     settled,
+    settled_condition,
     sorted_by,
     steps,
     table_row,
@@ -4002,9 +4003,9 @@ def _with_test(conditional: sp.Basic, test: sp.Basic) -> sp.Basic:
     is: `IF(n = 0, ...)` with `m - 3` for `n` stays `IF(m = 3, ...)`."""
     try:
         if isinstance(conditional, sp.Piecewise):
-            (arm, _), *rest = conditional.args
+            (arm, shown), *rest = conditional.args
             condition = as_condition(test)
-            if sp.Piecewise((arm, condition), *rest) == conditional:
+            if settled_condition(condition) == shown:
                 return conditional
             with sp.evaluate(False):
                 return sp.Piecewise(ExprCondPair(arm, condition), *rest)
@@ -5921,8 +5922,9 @@ def branched(found: Suspended) -> sp.Piecewise | None:
     which works on each branch where its test picks it. A conditional in a branch is
     suspended in turn, and a call a branch holds is taken as calculus takes it (see
     `_Evaluator._opened_calls`): with `F(z) := IF(z = 0, 1, 'F(z))`, `DIF(F(x), x)` is
-    `IF(x = 0, 0, F'(x))`. A test that assigns, or isn't a condition, gives None, as
-    does a branch that fails to evaluate.
+    `IF(x = 0, 0, F'(x))`. A test that assigns, isn't a condition, or can't be built
+    into a `Piecewise` (see `settled_condition`) gives None, as does a branch that fails
+    to evaluate.
     """
     cls = type(found)
     test_node, *branches = cls.node.children[1:]
@@ -5947,6 +5949,8 @@ def branched(found: Suspended) -> sp.Piecewise | None:
         if not isinstance(condition, sp.logic.boolalg.Boolean) or isinstance(
             condition, sp.Expr
         ):
+            return None
+        if settled_condition(condition) is None:
             return None
         if len(arms) == 1:
             return sp.Piecewise((arms[0], condition))

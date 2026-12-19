@@ -2450,6 +2450,22 @@ async def test_a_quote_written_out_has_the_locals_filled_in():
     )
 
 
+async def test_an_undecided_test_sympy_spells_two_ways_is_shown_computed():
+    """Sympy can't build an evaluated `Piecewise` on the second link of this test, whose
+    canonical spelling alternates between two (see `settled_condition`)."""
+    await run(
+        "> InputMode := Word",
+        "> wedge(a, b) := a >= 0 AND b > 7*a",
+        "> petal(a, b) := IF(wedge(a, b), 1, 0)",
+        "> r := SQRT(2)/2",
+        (
+            "petal(r*x + r*y, r*y - r*x)",
+            "IF(SQRT(2)*x/2 + SQRT(2)*y/2 >= 0 AND "
+            "SQRT(2)*y/2 - SQRT(2)*x/2 > 7*SQRT(2)*x/2 + 7*SQRT(2)*y/2, 1, 0)",
+        ),
+    )
+
+
 async def test_display_shows_a_held_value_as_written():
     session = await run(
         "> InputMode := Word",
