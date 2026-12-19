@@ -1580,8 +1580,9 @@ class Session:
     async def plot_form(self, request: str) -> engine.PlotForm:
         """What plotting what `request` names draws, and how (see `PlotForm`).
 
-        The expression is simplified first, as Derive plots it, and what its programs
-        assign or define is done for the session, as by Simplify; nothing is appended.
+        The expression is simplified first, as Derive plots it, or approximated if it
+        has no variable, and what its programs assign or define is done for the session,
+        as by Simplify; nothing is appended.
 
         Raises `DeriveSyntaxError` when `request` does not parse.
         """

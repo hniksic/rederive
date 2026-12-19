@@ -1170,6 +1170,79 @@ async def test_a_data_plot_of_program_calls_is_a_matrix_of_numbers():
         assert list(ys[:7]) == [0.0, 1.0, 1.0, 2.0, 3.0, 5.0, 8.0][:rows]
 
 
+async def test_data_is_approximated_before_it_is_drawn():
+    # With no variable to sample over, what is drawn is numbers, which approximating
+    # gives at once where a solid of points could take minutes to simplify exactly. The
+    # variables of `VECTOR` and the other binding calls are bound, and a function or a
+    # name with a value is worked out.
+    session = programmed_session(
+        "third(u) := u/3",
+        "rows(n) := VECTOR([k, k/3], k, 1, n)",
+        "a := 1/3",
+    )
+    for text, drawn in [
+        ("[1/3, 2/3]", "[0.3333333333, 0.6666666666]"),
+        ("VECTOR([k, third(k)], k, 1, 2)", "[[1, 0.3333333333], [2, 0.6666666666]]"),
+        ("rows(2)", "[[1, 0.3333333333], [2, 0.6666666666]]"),
+        ("[[a, 1], [2, 3]]", "[[0.3333333333, 1], [2, 3]]"),
+        ("SQRT(2)", "1.414213562"),
+    ]:
+        entry = session.author(text)
+        form = await session.plot_form(f"#{entry.number}")
+        assert form.text == drawn, text
+        assert form.variables == () and not form.pointwise, text
+
+
+async def test_a_formula_with_variables_is_simplified_exactly():
+    # Only data is approximated, so that no plot of a formula changes: one with a
+    # variable is drawn from its exact answer, whether the variable is written, the
+    # value of a name, a global in a function's body, or the bound of a sum.
+    session = programmed_session("b := x/3", "g(u) := u/3 + y")
+    for text, drawn, variables in [
+        ("x/3 + 1/3", "x/3 + 1/3", ("x",)),
+        ("b", "x/3", ("x",)),
+        ("g(1)", "y + 1/3", ("y",)),
+        ("SUM(k/3, k, 1, n)", "n*(n + 1)/6", ("n",)),
+        ("[SQRT(2)*t, t/3]", "[SQRT(2)*t, t/3]", ("t",)),
+    ]:
+        entry = session.author(text)
+        form = await session.plot_form(f"#{entry.number}")
+        assert (form.text, form.variables) == (drawn, variables), text
+
+
+async def test_data_made_by_a_program_assigning_names_is_simplified_exactly():
+    # What a plotted program assigns is done for the session, as by Simplify, so its
+    # approximation is not drawn: the names would hold decimals.
+    session = programmed_session("h(u) := PROG(k_ := u/3, [[k_, 1], [2, 3]])")
+    entry = session.author("h(1)")
+    form = await session.plot_form(f"#{entry.number}")
+    assert form.text == "[[1/3, 1], [2, 3]]"
+    assert (await session.simplify("k_")).text == "1/3"
+
+
+async def test_an_approximation_that_has_a_variable_is_dropped():
+    # Every expression is approximated first, and an approximation that holds a variable
+    # is dropped with everything its programs did: the plot is made from the exact
+    # answer.
+    session = programmed_session("p(u) := PROG(c_ := u/3, [c_, x])")
+    for text, drawn in [("x/3", "x/3"), ("p(1)", "[1/3, x]")]:
+        entry = session.author(text)
+        form = await session.plot_form(f"#{entry.number}")
+        assert (form.text, form.variables) == (drawn, ("x",)), text
+    assert (await session.simplify("c_")).text == "1/3"
+
+
+async def test_under_approximate_precision_every_plot_is_approximated():
+    session = programmed_session("Precision := Approximate")
+    for text, drawn in [
+        ("x/3", "0.3333333333*x"),
+        ("[1/3, 2/3]", "[0.3333333333, 0.6666666666]"),
+    ]:
+        entry = session.author(text)
+        form = await session.plot_form(f"#{entry.number}")
+        assert form.text == drawn, text
+
+
 async def test_an_ordinary_expression_never_builds_a_point_evaluator():
     session = programmed_session()
     for text in ["SIN(x)", "x^3 - 2*x + 1", "IF(x < 0, -x, x^2)", "MOD(x, 3)", "x!"]:

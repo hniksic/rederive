@@ -60,9 +60,6 @@ the color of the name; where there are more, each member of the outermost vector
 numbers by themselves are a point only in a 3D window: in a 2D window, and where none is
 open, `[1, 2, 3]` is three horizontal lines.
 
-An exact matrix of points can take minutes to simplify, as when it holds sines of fractions
-of π. Plot its approximation instead, with Approximate first or as `APPROX(u)`.
-
 To draw two curves together, Plot each expression in turn. Plotting an expression again
 replaces its old picture in the window it is drawn in rather than adding one; other
 windows keep theirs. Other than an equation in three, an expression in three or more
@@ -75,8 +72,10 @@ sphere has its y; so does a variable of an equation in three with the name of an
 window's axes.
 
 The expression is simplified first, so a program it calls runs before anything is drawn.
-Where that leaves no formula, as with a program whose tests depend on the variable, the
-program runs again at each point, which is slower.
+One with no variable, such as a matrix of points, is approximated instead, since what it
+draws is numbers: simplified exactly, a matrix holding sines of fractions of π can take
+minutes. Where simplifying leaves no formula, as with a program whose tests depend on the
+variable, the program runs again at each point, which is slower.
 
 ## The 2D window
 

@@ -252,15 +252,6 @@ def _picked(file: str, title: str, word: str, piece: Piece, *picks: Pick) -> Dem
     return Demo(file, title, word, PLOTS, piece, action=Action.PLOT, picks=picks)
 
 
-def _approximated(number: int, caption: str, *definitions: str) -> Pick:
-    """A pick of a worksheet that asks for Derive's Approximate Before Plotting.
-
-    Its solids are matrices of points with sines and roots in them. Simplifying those
-    exactly can take minutes, and approximating them takes seconds.
-    """
-    return Pick(number, caption, definitions, approximate=True)
-
-
 #: The utility file both tensor demonstrations load.
 _TENSORS = Companion("TensorAlgebra.mth", Piece(5551265, 4021, 0x9D4A9C8F))
 
@@ -356,62 +347,50 @@ DEMOS: tuple[Demo, ...] = (
         "Scanned bodies",
         "Bodies",
         Piece(5388415, 14627, 0x6EB1BDC9),
-        _approximated(
-            23, "ZSCAN joins circles, each with its size and height: a cone", "circ"
+        Pick(
+            23, "ZSCAN joins circles, each with its size and height: a cone", ("circ",)
         ),
-        _approximated(25, "A sphere: the circle, scaled by a sine"),
-        _approximated(
-            30, "ZSCAN with bottlelist, a table of 17 radii and heights: a bottle"
-        ),
-        _approximated(
+        Pick(25, "A sphere: the circle, scaled by a sine"),
+        Pick(30, "ZSCAN with bottlelist, a table of 17 radii and heights: a bottle"),
+        Pick(
             34,
             "SEE_THROUGH draws the bottle's lines of latitude and longitude",
-            "SEE_THROUGH",
+            ("SEE_THROUGH",),
         ),
-        _approximated(
+        Pick(
             43,
             "An inkpot: varyz lists sizes and heights, select a circle or square for each",
         ),
-        _approximated(
+        Pick(
             4,
             "XXYSCAN fills a letter T with strips, ZSCAN makes its sides",
-            "t_fill",
-            "t_outline",
+            ("t_fill", "t_outline"),
         ),
-        _approximated(
-            9, "XYLISTSCAN fills a letter O between outlines", "o_outer", "o_inner"
-        ),
-        _approximated(
-            49, "CURVE_CHASE carries a circle along a curve: a torus", "torus_"
-        ),
-        _approximated(52, "Circles that grow as CURVE_CHASE carries them up a spiral"),
-        _approximated(53, "A segment, half turned on its way: a Mobius strip"),
-        _approximated(61, "PARA_SCAN joins a point, a curve and a point with panels"),
-        _approximated(60, "A surface between three curves"),
-        _approximated(63, "A cone cut by the plane z = x/2", "ellipse_slice"),
-        _approximated(
-            108, "SPACE_TRAN maps a slanted grid onto a cone", "CONE", "spiralcone"
-        ),
-        _approximated(
+        Pick(9, "XYLISTSCAN fills a letter O between outlines", ("o_outer", "o_inner")),
+        Pick(49, "CURVE_CHASE carries a circle along a curve: a torus", ("torus_",)),
+        Pick(52, "Circles that grow as CURVE_CHASE carries them up a spiral"),
+        Pick(53, "A segment, half turned on its way: a Mobius strip"),
+        Pick(61, "PARA_SCAN joins a point, a curve and a point with panels"),
+        Pick(60, "A surface between three curves"),
+        Pick(63, "A cone cut by the plane z = x/2", ("ellipse_slice",)),
+        Pick(108, "SPACE_TRAN maps a slanted grid onto a cone", ("CONE", "spiralcone")),
+        Pick(
             109, "RPOLY makes a square and STR stretches it: diamonds on a spiral cone"
         ),
-        _approximated(
+        Pick(
             77,
             "XY_COVER copies a square over a grid, and SPACE_TRAN puts it on a sphere",
-            "SPHERE",
-            "scc1_",
-            "spherepat1",
+            ("SPHERE", "scc1_", "spherepat1"),
         ),
-        _approximated(
+        Pick(
             99,
             "toruspat covers a torus the same way, here with stretched octagons",
-            "TORUS",
-            "toruspat",
+            ("TORUS", "toruspat"),
         ),
-        _approximated(
+        Pick(
             104,
             "spheredspiral makes one spiral strip from pole to pole, ROT turns 18 copies",
-            "spheredspiral",
+            ("spheredspiral",),
         ),
     ),
     _picked(
@@ -419,44 +398,37 @@ DEMOS: tuple[Demo, ...] = (
         "Uniform polyhedra",
         "pOlyhedra",
         Piece(5420959, 23189, 0xFA66CFF3),
-        _approximated(
+        Pick(
             41,
             "An octahedron: a triangle, turned 8 ways",
-            "CYCLIC",
-            "OCTA_FACETRAN",
-            "octahedron",
+            ("CYCLIC", "OCTA_FACETRAN", "octahedron"),
         ),
-        _approximated(110, "A solid of squares and triangles", "rhombicuboctahedron"),
-        _approximated(137, "A snub cube: squares among triangles", "snub_cube"),
-        _approximated(82, "Hexagons and pentagons: a soccer ball", "trunc_icosahedron"),
-        _approximated(117, "A solid with three kinds of faces", "rhombicosidodecahedron"),
-        _approximated(
+        Pick(110, "A solid of squares and triangles", ("rhombicuboctahedron",)),
+        Pick(137, "A snub cube: squares among triangles", ("snub_cube",)),
+        Pick(82, "Hexagons and pentagons: a soccer ball", ("trunc_icosahedron",)),
+        Pick(117, "A solid with three kinds of faces", ("rhombicosidodecahedron",)),
+        Pick(
             100,
             "SEE_THROUGH draws only edges: a solid and its dual",
-            "SEE_THROUGH",
-            "cuboctahedron_frame",
-            "dual_cuboctahedron_frame",
+            ("SEE_THROUGH", "cuboctahedron_frame", "dual_cuboctahedron_frame"),
         ),
-        _approximated(
+        Pick(
             47,
             "STAR_FACE raises the center of a face: a star cube",
-            "CUBE_FACETRAN",
-            "star_cube",
+            ("CUBE_FACETRAN", "star_cube"),
         ),
-        _approximated(105, "A solid with its pentagons raised", "star_icosidodecahedron"),
-        _approximated(
+        Pick(105, "A solid with its pentagons raised", ("star_icosidodecahedron",)),
+        Pick(
             132,
             "Face centers out at radius 5 make a spiked frame, in at 2 a dimpled solid",
-            "star_trunc_icosidodecahedron",
-            "star_trunc_icosidodecahedron_frame",
+            ("star_trunc_icosidodecahedron", "star_trunc_icosidodecahedron_frame"),
         ),
-        _approximated(
+        Pick(
             175,
             "A dodecahedron with stars for faces",
-            "DODECA_FACETRAN",
-            "small_stellated_dodecahedron",
+            ("DODECA_FACETRAN", "small_stellated_dodecahedron"),
         ),
-        _approximated(186, "The great icosahedron", "great_icosahedron"),
+        Pick(186, "The great icosahedron", ("great_icosahedron",)),
     ),
     _contributed(
         "TensorAlgebra1.dmo",

@@ -101,9 +101,6 @@ def test_a_gallery_picked_from_a_worksheet_captions_each_plot():
         numbers = [pick.number for pick in demo.picks]
         assert len(set(numbers)) == len(numbers)
         assert all(pick.caption for pick in demo.picks)
-    # Some of the solids take minutes to simplify exactly.
-    for demo in picked[1:]:
-        assert all(pick.approximate for pick in demo.picks)
 
 
 def test_the_scripts_are_derive_6s_and_its_own_galleries_only_on_dos():

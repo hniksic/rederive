@@ -96,7 +96,9 @@ class PlotForm(Result):
     assignments to globals made, and plots the result. So does Rederive: the fields of
     `Result` are that simplification (`performed` and `random` for the session to take
     over as for Simplify), and the answer is drawn when it is a closed form, one that
-    evaluates as numbers at every point by itself.
+    evaluates as numbers at every point by itself. An expression with no variable, data
+    such as a matrix of points, is approximated rather than simplified exactly (see
+    `engine.plot_form`).
 
     Where it isn't, `pointwise` is true and `node` is the expression as written, which is
     evaluated anew at each point the plot samples, programs running: a function defined

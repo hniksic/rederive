@@ -21,6 +21,17 @@ integers (`numeric_form`), or drew a random number, unless it is a matrix of num
 whose points are a whole. Otherwise the simplification runs
 until it ends or the user aborts it, like any other command.
 
+An expression is simplified under Approximate first, as Derive does with Approximate
+Before Plotting on, and that answer is drawn where it is data: a closed form of numbers
+with no variable to sample over, made without assigning or defining anything. Data is
+numbers to draw either way, and the programs that build solids out of points
+(`ZSCAN(circ(16), bottlelist)`) take minutes to simplify exactly where they take a second
+to approximate. Any other approximation is dropped with everything its programs did, and
+the expression is simplified exactly, so a formula with variables is always drawn from
+its exact answer, and what a plotted program assigns is exact. A formula is so
+approximated to no use, which costs it at most as long again; telling it from data
+beforehand takes evaluating it, which costs data more than that.
+
 Point evaluations are for the picture only: each starts from the session's state, and
 whatever its programs assign, define or show is dropped with it.
 """
@@ -91,6 +102,10 @@ def plot_form(
 ) -> PlotForm:
     """What the plot of `node` draws, and how (see `PlotForm`)."""
     context = context or Context()
+    if context.precision is not Precision.APPROXIMATE:
+        approximated = _approximated(node, context, state)
+        if approximated is not None:
+            return approximated
     strict = dataclasses.replace(context, strict=True)
     try:
         result = pipeline.simplify(node, strict, state)
@@ -109,6 +124,37 @@ def plot_form(
         variables=main_order(variables_in(value), context.order),
         relation=relation_in(value),
     )
+
+
+def _approximated(
+    node: Node, context: Context, state: ParseState | None
+) -> PlotForm | None:
+    """The plot of `node` where it is data, simplified under Approximate at the
+    session's digits, as `Pointwise` evaluates a point: a closed form of numbers. None
+    where the answer is anything else (it holds a variable, stands, draws random numbers
+    for curves, or the simplification fails) or its programs assigned or defined
+    something, and the plot is then made from the exact answer, the approximation and
+    everything its programs did forgotten."""
+    approximate = context.with_precision(Precision.APPROXIMATE)
+    strict = dataclasses.replace(approximate, strict=True)
+    try:
+        result = pipeline.simplify(node, strict, state)
+    except (Exception, Unsettled, StepLimitExceeded):
+        return None
+    if result.needs is not None:
+        return PlotForm(result.node, result.text, needs=result.needs)
+    value = _closed(result.exact, approximate)
+    if (
+        value is None
+        or variables_in(value)
+        or result.performed
+        or (result.random is not None and not _matrix(value))
+    ):
+        return None
+    taken = {
+        field.name: getattr(result, field.name) for field in dataclasses.fields(result)
+    }
+    return PlotForm(**taken, relation=relation_in(value))
 
 
 def _matrix(value: sp.Basic) -> bool:
