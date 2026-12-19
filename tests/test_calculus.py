@@ -8,7 +8,7 @@ mathematics. Integrals are tested in `test_integrate.py`.
 from __future__ import annotations
 
 import pytest
-from simplifying import declared, declaring, parse, simp
+from simplifying import COMPLEX_X, declared, declaring, parse, simp
 
 from rederive.engine.computing import Context, Definition, simplify
 from rederive.model.expr import Kind
@@ -478,6 +478,95 @@ def test_a_summation_formula_keeps_the_shape_it_comes_in(text, expected):
     `test_a_polynomial_is_not_factored_for_having_a_common_factor`).
     """
     assert simp(text) == expected
+
+
+#: Sums whose closed form divides by zero at more than one value of a parameter.
+SUMS_WITH_POLES = [
+    (
+        "SUM(k*x^(2*k), k, 1, n)",
+        "IF(x = -1 OR x = 1, n*(n + 1)/2, "
+        "x^2*(n*x^2*x^(2*n) - x^(2*n)*(n + 1) + 1)/((x + 1)^2*(x - 1)^2))",
+    ),
+    ("SUBST(SUM(k*x^(2*k), k, 1, n), x, 1)", "n*(n + 1)/2"),
+    # The terms are undefined at 0, so the sum stands there.
+    (
+        "SUM(k*a^k, k, -2, n)",
+        "IF(a = 0, SUM(k*0^k, k, -2, n), IF(a = 1, (n - 2)*(n + 3)/2, "
+        "(a^4*a^n*n - a^3*a^n*(n + 1) + 3*a - 2)/(a^2*(a - 1)^2)))",
+    ),
+    # From 1/2 on the index isn't an integer, so `(-1)^(2*k)` isn't 1.
+    (
+        "SUBST(SUM(k*x^(2*k), k, 1/2, n), x, -1)",
+        "n^2*(-1)^(2*n)/2 + n*(-1)^(2*n)/2 - 1/8",
+    ),
+    # A divisor that the terms share, and one that is zero at one of the poles.
+    ("SUBST(SUM(k*x^(2*k)/a, k, 1, n), x, 1)", "n*(n + 1)/(2*a)"),
+    ("SUBST(SUM(k*x^(2*k)/(x - a), k, 1, n), x, -1)", "-n*(n + 1)/(2*(a + 1))"),
+    ("SUBST(SUM(k*x^(2*k)/(x - 1), k, 1, n), x, 1)", "?"),
+    # A term that stands in one of its cases, and one that needs a rule of its own.
+    (
+        "SUBST(SUM(k*x^(2*k) + k*a^k, k, -2, n), [x, a], [1, 1])",
+        "(n - 2)*(n + 3)",
+    ),
+    ("SUBST(SUM(k*x^(2*k) + COMB(n, k), k, 0, n), x, 1)", "2^n + n^2/2 + n/2"),
+    # The denominator has the factor `ABS(x)^(2*n)`.
+    ("SUBST(SUM(k*(1/x^2)^k, k, 1, n), x, 1)", "n*(n + 1)/2"),
+    # The product of the bases is 1.
+    (
+        "SUBST(SUM(k*(x - 1)^(2*k)*x^(2*k), k, 1, n), x, SQRT(5)/2 + 1/2)",
+        "n*(n + 1)/2",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), SUMS_WITH_POLES, ids=str)
+def test_a_sum_has_a_case_for_each_pole_of_its_closed_form(text, expected):
+    assert simp(text) == expected
+    assert simp(expected) == expected
+
+
+@pytest.mark.parametrize(
+    ("summand", "low", "points"),
+    [
+        ("k*x^(2*k)", 1, ["1", "-1", "2"]),
+        ("k^2*x^(2*k)", 0, ["1", "-1", "2"]),
+        ("k*x^(-2*k)", 1, ["1", "-1", "2"]),
+        ("k*x^k", -2, ["1", "-1"]),
+        ("k*(x^2 - 2)^k", 1, ["SQRT(3)", "-SQRT(3)", "2"]),
+        ("k*(x^2 + x)^k", 1, ["SQRT(5)/2 - 1/2", "-SQRT(5)/2 - 1/2", "1"]),
+        ("k*x^(2*k)/(x - 2)", 1, ["1", "-1", "3"]),
+        # Several closed forms, each with its cases.
+        ("(k + 1)^2*x^(2*k)", 1, ["1", "-1", "2"]),
+        ("k*x^(2*k) + k", 1, ["1", "-1", "2"]),
+    ],
+)
+def test_a_sum_at_a_pole_of_its_closed_form_is_what_its_terms_add_up_to(
+    summand, low, points
+):
+    closed = simp(f"SUM({summand}, k, {low}, n)")
+    for point in points:
+        at = simp(f"SUBST({closed}, x, {point})")
+        for high in (1, 2, 5):
+            added = simp(f"SUBST(SUM({summand}, k, {low}, {high}), x, {point})")
+            assert simp(f"SUBST({at}, n, {high}) - ({added})") == "0"
+
+
+def test_real_poles_written_with_complex_cube_roots_get_no_more_cases():
+    assert " OR " not in simp("SUM(k*(x^3 - 3*x)^k, k, 1, n)")
+
+
+def test_complex_poles_do_not_keep_the_real_ones_from_a_case():
+    # `x^3 + x - 1` and `x^3 + x + 1` have a real root each.
+    closed = simp("SUM(k*(x^3 + x)^(2*k), k, 1, n)")
+    root = "(SQRT(93)/18 + 1/2)^(1/3) - 1/(3*(SQRT(93)/18 + 1/2)^(1/3))"
+    assert f"x = {root}" in closed
+
+
+def test_a_complex_parameter_has_cases_for_complex_poles():
+    closed = simp("SUM(k*x^(4*k), k, 1, n)", COMPLEX_X)
+    for point in ("1", "-1", "#i", "-#i"):
+        at = simp(f"SUBST({closed}, x, {point})", COMPLEX_X)
+        assert simp(f"SUBST({at}, n, 3)", COMPLEX_X) == "6"
 
 
 @pytest.mark.parametrize(

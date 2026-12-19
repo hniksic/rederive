@@ -3411,6 +3411,7 @@ def _summation(head: sp.Sum) -> sp.Basic:
     ) or value
     value = _over_the_counts(head, value)
     value = _standing_where_not_summed(head, value)
+    value = _summed_at_poles(head, value)
     if isinstance(value, Vector):
         # Each element of a vector sum is its own closed form: `SUM([k, k^2], k, 0, n)`
         # is a vector of the two factored formulas.
@@ -3441,6 +3442,119 @@ def _standing_where_not_summed(head: sp.Sum, value: sp.Basic) -> sp.Basic:
             for case, condition in folded.args
         )
     )
+
+
+#: The most roots of a closed form's denominator that `_summed_at_poles` makes cases of.
+_POLES = 8
+
+
+# SymPy limitation, still in 1.15.0rc3: `Sum(k*x**(2*k), (k, 1, n))` has a case for
+# `x = -1` and none for `x = 1`, where its closed form is undefined too.
+# `eval_sum_symbolic` makes a case of the first root of the denominator only.
+def _summed_at_poles(head: sp.Sum, value: sp.Basic) -> sp.Basic:
+    """`value`, the closed form of the sum `head`, with a case for every value of the
+    parameter it has a case for at which the form is undefined and the sum is not.
+
+    `SUM(k*x^(2*k), k, 1, n)` is `n*(n + 1)/2` at both -1 and 1, where the closed form
+    divides by zero. The value in a case is the sum of the terms with the root put in. At
+    a root where that can't be found, such as 0 where a term is a negative power, there
+    is no case, or the one `value` has.
+
+    A sum of several closed forms, each with cases of its own, is summed term by term.
+    """
+    if len(head.limits) != 1 or not value.has(sp.Piecewise):
+        return value
+    if isinstance(value, sp.Add):
+        if not any(map(_poles, value.atoms(sp.Piecewise))):
+            return value
+        spread = sp.expand(head.function, power_base=False, power_exp=False)
+        if not isinstance(spread, sp.Add):
+            return value
+        total = []
+        for term in spread.args:
+            closed = _summation(sp.Sum(term, *head.limits))
+            if isinstance(closed, sp.Sum) or closed.has(*_UNDEFINED):
+                return value
+            total.append(closed)
+        return sp.Add(*total)
+    poles = _poles(value)
+    if not poles:
+        return value
+    variable = value.args[0].cond.lhs
+    cases = {condition: case for case, condition in value.args[:-1]}
+    for pole in poles:
+        total = _summed_at(head, variable, pole)
+        if total is not None:
+            cases[sp.Eq(variable, pole)] = total
+    return sp.Piecewise(*((c, test) for test, c in cases.items()), value.args[-1])
+
+
+def _poles(value: sp.Basic) -> list[sp.Basic]:
+    """The roots of the denominator of a closed form that comes with a case for one value
+    of a parameter, in that parameter and as its domain allows. None are given for
+    another conditional, or where that value is the only root.
+
+    A root that isn't found exactly is left out, and so is a root for a real parameter
+    that is written with `#i`: it isn't real, or is a sum of complex cube roots, as the
+    roots of `x^3 - 3*x - 1` are."""
+    if not isinstance(value, sp.Piecewise) or len(value.args) != 2:
+        return []
+    condition = value.args[0].cond
+    if not isinstance(condition, sp.Eq) or not condition.lhs.is_Symbol:
+        return []
+    variable = condition.lhs
+    poles = []
+    try:
+        denominator = sp.fraction(sp.together(value.args[1].expr))[1]
+        for factor in sp.Mul.make_args(denominator):
+            base = factor.as_base_exp()[0]
+            if not base.has(variable) or not base.is_polynomial(variable):
+                continue
+            poles += [root for root in sp.solve(base, variable) if root not in poles]
+    except Exception:
+        return []
+    if variable.is_real:
+        poles = [root for root in poles if not root.has(sp.I)]
+    return [] if len(poles) > _POLES or poles == [condition.rhs] else poles
+
+
+def _summed_at(head: sp.Sum, variable: sp.Symbol, point: sp.Basic) -> sp.Basic | None:
+    """The sum with `point` put in for a parameter, or None if it has no closed form
+    that is certain to be defined."""
+    index, low, high = head.limits[0]
+    if variable in low.free_symbols | high.free_symbols:
+        return None
+    # From an integer on, the index takes integers only: `(-1)^(2*k)` is 1.
+    running = sp.Dummy(index.name, integer=True) if low.is_integer else index
+
+    def plain(base: sp.Basic) -> sp.Basic:
+        base = sp.expand(base)
+        return sp.radsimp(base) if base.is_number else base
+
+    def term_at(term: sp.Basic) -> sp.Basic:
+        # A power's base is 1 at most roots, which a root in radicals hides.
+        term = term.subs(index, running).subs(variable, point)
+        return sp.powsimp(term, combine="base").replace(
+            lambda e: isinstance(e, sp.Pow) and e.exp.has(running),
+            lambda e: plain(e.base) ** e.exp,
+        )
+
+    term = attempt(head.function, term_at)
+    if term is None:
+        return None
+    # A divisor all the terms share, such as a parameter, isn't the closed form's doing.
+    factor, varying = term.as_independent(running, as_Add=False)
+    if sp.expand(sp.fraction(factor)[1]).is_zero:
+        return None
+    total = attempt(sp.Sum(varying, (running, low, high)), lambda s: s.doit(deep=False))
+    if total is None or total.has(sp.Sum, sp.Piecewise, running):
+        return None
+    if sp.fraction(sp.together(total))[1].is_zero is not False:
+        return None
+    total *= factor
+    if total.has(*_UNDEFINED):
+        return None
+    return _factored(total)
 
 
 def _as_an_interval(condition: sp.Basic) -> sp.Basic:
