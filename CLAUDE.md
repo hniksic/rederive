@@ -35,6 +35,9 @@ terminal UIO over over a SymPy-based engine. Python 3.14+, managed with `uv`.
   test runs can freeze the machine. When spawning several agents, limit how many run at
   once and tell each one to watch its memory use; when running a sweep or the suite
   alongside other work, do the same yourself.
+- Run the tests a change can reach, not the whole suite: a plotting change has no use for
+  the integration tests. Run the whole suite when the reach can't be bounded (simplifier
+  core, parsing, printing, a sympy upgrade) or when asked.
 - A test or docstring is not evidence of intent just by being there: tests often record
   what the code did when they were written, and a docstring often just restates the
   code. Give weight to a rationale in proportion to its argument and sources: one that
