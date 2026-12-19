@@ -85,7 +85,7 @@ const PATIENCE = 10000;
 // error page answers it with a 200, so a page that only looked at the status
 // would put an HTML apology on the worksheet.
 const LARGEST_FILE = 65536;
-const LARGEST_PIECE = 256 * 1024;
+const LARGEST_PIECE = 1024 * 1024;
 const LARGEST_IMAGE = 4 * 1024 * 1024;
 const LARGEST_INSTALLER = 8 * 1024 * 1024;
 

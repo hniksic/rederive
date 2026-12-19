@@ -215,6 +215,10 @@ class PlotSession:
         #: active window.
         self._used: list[int] = []
         self._made = 0
+        #: The plots of the demonstration step that last cleared each window, by the
+        #: window's number, as (worksheet, label): a step drawn over the picture keeps
+        #: them and no others.
+        self._ground: dict[int, set[tuple[int, str]]] = {}
 
     # -- requests ----------------------------------------------------------
 
@@ -265,22 +269,30 @@ class PlotSession:
         request = read
         drawing = curves(preferred(request, self.preferences))
         # Remove leftover elements of a family that has grown shorter. A
-        # demonstration clears the window entirely.
+        # demonstration clears the window entirely, or down to its ground if the step
+        # is drawn over it.
         kept = {plot.label for plot in drawing}
+        ground = self._ground.get(window.number, set()) if request.over else set()
         for plot in list(window.plots):
-            if request.demonstrating or (
+            if (
+                request.demonstrating and (plot.worksheet, plot.label) not in ground
+            ) or (
                 plot.worksheet == request.worksheet
                 and plot.label.startswith(f"{request.label}.")
                 and plot.label not in kept
             ):
                 window.remove(plot)
+        if request.demonstrating and not request.over:
+            self._ground[window.number] = {
+                (plot.worksheet, plot.label) for plot in drawing
+            }
         # Whether this replaces an existing plot, for the acknowledgement message.
         replaced = any(
             window.find(plot.worksheet, plot.label) is not None for plot in drawing
         )
         for plot in drawing:
             window.add(plot)
-        window.present(request.demonstrating, request.camera)
+        window.present(request.demonstrating, request.camera, request.frame)
         self.touched(window.number)
         return protocol.Placed(window.number, replaced)
 
@@ -394,6 +406,7 @@ class PlotSession:
         """
         if self.windows.pop(number, None) is None:
             return
+        self._ground.pop(number, None)
         self.backend.close(number)
         self.sampler.drop(lambda key: key[0] == number)
         if number in self._used:

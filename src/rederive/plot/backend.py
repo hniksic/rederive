@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from rederive.plot.model import Plot
-from rederive.plot.protocol import Camera, Prefer, WindowInfo, WindowKind
+from rederive.plot.protocol import Camera, Frame, Prefer, WindowInfo, WindowKind
 
 __all__ = ["Backend", "WindowHandle"]
 
@@ -42,7 +42,10 @@ class WindowHandle(Protocol):
         """The plot a worksheet and a label name, if this window has it."""
 
     def present(
-        self, demonstrating: bool = False, camera: Camera | None = None
+        self,
+        demonstrating: bool = False,
+        camera: Camera | None = None,
+        frame: Frame | None = None,
     ) -> None:
         """Show this window and bring it to the front because a plot landed in it.
 
@@ -53,6 +56,8 @@ class WindowHandle(Protocol):
         `camera` is where a 3D window is now looked at from (see `Add`); a 2D window
         ignores it. A demonstration step's camera lasts until the next step: one that
         has none turns the window back to where it was looked at from before.
+
+        `frame` is what a 2D window now shows (see `Add`); a 3D window ignores it.
         """
 
     def release(self) -> None:

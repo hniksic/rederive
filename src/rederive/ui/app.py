@@ -1445,6 +1445,9 @@ class RederiveApp(App[None]):
         #: The plot window a gallery opened of each kind, which its later steps of that
         #: kind are drawn in.
         self.demo_windows: dict[plots.WindowKind, int] = {}
+        #: The last step a gallery drew of each kind that cleared its window, which a
+        #: step drawn over the picture draws again where that window has been closed.
+        self.demo_ground: dict[plots.WindowKind, plots.Add] = {}
         #: The menu and the index of the word under the pointer whose message the
         #: message line says, or None; see `_say_pointed`.
         self.pointed: tuple[Menu, int] | None = None
@@ -5110,6 +5113,7 @@ class RederiveApp(App[None]):
             self.demo = self.session.begin_demonstration(path, read, action, picks)
             self.demo_session = self.session
             self.demo_windows = {}
+            self.demo_ground = {}
             begun = True
         else:
             begun = False
@@ -5201,7 +5205,12 @@ class RederiveApp(App[None]):
         if computation.action is Action.PLOT:
             label = PLOTTING
             work = partial(
-                self._demo_plot, demo.path, computation.request, computation.camera
+                self._demo_plot,
+                demo.path,
+                computation.request,
+                computation.camera,
+                computation.frame,
+                computation.over,
             )
         else:
             label = (
@@ -5211,15 +5220,24 @@ class RederiveApp(App[None]):
         self._compute(label, work, self._demo_ready)
 
     async def _demo_plot(
-        self, path: Path, request: str, camera: plots.Camera | None = None
+        self,
+        path: Path,
+        request: str,
+        camera: plots.Camera | None = None,
+        frame: plots.Frame | None = None,
+        over: bool = False,
     ) -> object:
         """Plot a gallery step, as a line of the gallery in `path`, as
         `Session.compute_step` computes any other step.
 
         Classifies and draws in one computation, unlike the Plot command, since a demo
         has nothing to show in between. Each picture replaces the previous one, since
-        gallery curves are unrelated. A 3D picture is looked at from `camera`, if the
-        step has one, for this step only (see `Add`).
+        gallery curves are unrelated, unless the step is drawn `over` it: then it
+        replaces only what other such steps drew over the last picture that replaced
+        one (see `Add`). Where the window of that picture has been closed, the picture
+        is drawn again first in a new one. A 3D picture is looked at from `camera`, if
+        the step has one, for this step only, and a 2D picture shown in `frame` (see
+        `Add`).
 
         The expression chooses its kind of window, and the gallery draws in windows of
         its own: its first step of each kind opens one, and later steps of that kind go
@@ -5229,11 +5247,23 @@ class RederiveApp(App[None]):
         with self.session.reading_file(path, typed=True):
             drawing = await self._classified(request)
         kind = plots.dimension(drawing.kind)
+        ground = self.demo_ground.get(kind)
+        if over and kind not in self.demo_windows and ground is not None:
+            placed = await self.plots.add(replace(ground, window=kind))
+            self.demo_windows[kind] = placed.window
         where = self.demo_windows.get(kind, kind)
-        placed = await self.plots.add(
-            replace(drawing, window=where, demonstrating=True, camera=camera)
+        drawing = replace(
+            drawing,
+            window=where,
+            demonstrating=True,
+            camera=camera,
+            frame=frame,
+            over=over,
         )
+        placed = await self.plots.add(drawing)
         self.demo_windows[kind] = placed.window
+        if not over:
+            self.demo_ground[kind] = drawing
         worded = REPLOTTED if placed.replaced else PLOTTED
         return worded.format(label=drawing.label)
 

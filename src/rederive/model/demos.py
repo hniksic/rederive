@@ -43,7 +43,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from rederive.model.demonstration import Action, Pick
-from rederive.plot.protocol import Camera
+from rederive.plot.protocol import Camera, Frame
 
 __all__ = [
     "CONTRIBUTED",
@@ -264,6 +264,10 @@ def _picked(file: str, title: str, word: str, piece: Piece, *picks: Pick) -> Dem
     """
     return Demo(file, title, word, PLOTS, piece, action=Action.PLOT, picks=picks)
 
+
+#: What a picture of the Venn diagrams' circles shows: they reach from -3.95 to 3.95
+#: across and from -3.45 to 3.95 up.
+_VENN = Frame(-4.5, 4.5, -4.0, 4.5)
 
 #: The utility file both tensor demonstrations load.
 _TENSORS = Companion("TensorAlgebra.mth", Piece(5551265, 4021, 0x9D4A9C8F))
@@ -592,6 +596,46 @@ DEMOS: tuple[Demo, ...] = (
             "with DODECA_FACETRAN.",
         ),
         Pick(186, "The great icosahedron", ("great_icosahedron",)),
+    ),
+    # The worksheet's numbers and letters, to be dragged into the regions by hand, are
+    # left out. The regions are drawn over the three circles, and all of it in a frame
+    # that holds the circles, which the default framing cuts at the top and bottom.
+    _picked(
+        "VennDiagrams.dfw",
+        "Venn diagrams",
+        "Venn",
+        Piece(5451704, 21186, 0x93738644),
+        Pick(
+            1,
+            "Two circles",
+            ("A", "B"),
+            frame=_VENN,
+            note="A Venn diagram draws sets as regions and shades what a set operation "
+            "makes of them. Here a set is the inside of a circle, an inequality in x "
+            "and y. A is the inside of the left circle, of radius √6 around (-3/2, -1), "
+            "and B of the right one, around (3/2, -1). The plot draws their outlines.",
+        ),
+        Pick(
+            2,
+            "Three circles",
+            ("C",),
+            frame=_VENN,
+            note="C is the inside of a third circle of radius √6, around (0, 3/2), above "
+            "the other two. The three outlines cut the plane into eight parts: inside "
+            "all three circles, inside two, inside one, and outside them all.",
+        ),
+        Pick(
+            7,
+            "A ∩ B ∩ C: inside all three circles",
+            note="From here each plot shades a set over the three circles. ∩ is "
+            "intersection, the points in both sets; ∪ is union, the points in either; "
+            "a backquote after a set is its complement, the points not in it. ∩ binds "
+            "tighter than ∪.",
+            over=True,
+        ),
+        Pick(12, "A ∩ B` ∩ C`: inside A, but neither B nor C", over=True),
+        Pick(9, "(A` ∩ B) ∪ C`: inside B but not A, or outside C", over=True),
+        Pick(14, "(A ∪ B ∪ C)`: outside all three circles", over=True),
     ),
     _contributed(
         "TensorAlgebra1.dmo",

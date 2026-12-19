@@ -36,7 +36,9 @@ defined only in the state block, which isn't shown, so a pick also names the def
 to show before it (see `picked_moves`), and may have a note, a text that explains it
 and stays on screen with it. A 3D plot that reads only from one side, as the
 worksheet's reader would have turned it to, has a pick that says where it is looked at
-from.
+from; a 2D plot that the default framing would cut off, one that says what part of the
+plane it shows; and a plot that means something only over another, as a shaded region
+of a Venn diagram does over its circles, one that says it is drawn over the picture.
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ from typing import TYPE_CHECKING
 
 from rederive.model import dfw, worksheet
 from rederive.model.prose import Prose, readable, typed_paragraphs
-from rederive.plot.protocol import Camera
+from rederive.plot.protocol import Camera, Frame
 from rederive.syntax import Source, source_lines
 from rederive.syntax.source import string_text
 
@@ -71,7 +73,9 @@ class Pick:
     """An expression of a worksheet to show: its `number` there, the `caption` the menu
     band has while it is shown, the names whose definitions are shown before it, the
     ones used by others first, the `camera` its 3D plot is looked at from, if not from
-    where the window's camera stands (see `Add`), and a `note` that explains it.
+    where the window's camera stands, the `frame` its 2D plot is shown in, if not the
+    window's, whether its plot is drawn `over` the picture rather than in place of it
+    (for these three, see `Add`), and a `note` that explains it.
 
     The note is a text appended before the definitions, which it introduces, a paragraph
     per line, as typed on the Author line (see `prose.typed_paragraphs`). Unlike the
@@ -83,6 +87,8 @@ class Pick:
     definitions: tuple[str, ...] = ()
     camera: Camera | None = None
     note: str = ""
+    frame: Frame | None = None
+    over: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,7 +113,8 @@ class Shown:
 class Computed:
     """An expression appended and then computed by `action`, while the band shows
     `comment`; of a worksheet, with its `annotation` and its `number` there. A plot is
-    looked at from `camera`, if it has one."""
+    looked at from `camera` and shown in `frame`, if it has them, and drawn `over` the
+    picture if it says."""
 
     text: str
     comment: str = ""
@@ -115,6 +122,8 @@ class Computed:
     annotation: str | None = None
     number: int | None = None
     camera: Camera | None = None
+    frame: Frame | None = None
+    over: bool = False
 
 
 @dataclass(frozen=True)
@@ -138,13 +147,16 @@ class Computation:
 
     `replaces` is the number in the worksheet of the saved answer the result replaces,
     if any, so that an annotation naming that answer names the result instead. `camera`
-    is where a plot is looked at from, if its move says.
+    is where a plot is looked at from and `frame` what part of the plane it shows, if
+    its move says, and `over` whether it is drawn over the picture.
     """
 
     request: str
     action: Action
     replaces: int | None = None
     camera: Camera | None = None
+    frame: Frame | None = None
+    over: bool = False
 
 
 @dataclass
@@ -369,6 +381,8 @@ def picked_moves(
                 found.annotation,
                 found.number,
                 pick.camera,
+                pick.frame,
+                pick.over,
             )
         )
     return tuple(moves)

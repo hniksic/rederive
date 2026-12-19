@@ -29,6 +29,7 @@ __all__ = [
     "Describe",
     "Done",
     "Event",
+    "Frame",
     "Member",
     "Open",
     "Options",
@@ -214,6 +215,18 @@ class Camera:
 
 
 @dataclass(frozen=True)
+class Frame:
+    """A rectangle of the plane for a 2D window to show: x from `left` to `right` and y
+    from `bottom` to `top`, at equal scales, so that one of the ranges is widened to
+    the window's shape."""
+
+    left: float
+    right: float
+    bottom: float
+    top: float
+
+
+@dataclass(frozen=True)
 class Options:
     """Optional per-kind extras of an `Add`.
 
@@ -280,7 +293,10 @@ class Add:
 
     `demonstrating` marks a demonstration step rather than a user command. The window
     is cleared of other plots first, and shown without taking keyboard focus, because
-    the program is waiting for a key to continue.
+    the program is waiting for a key to continue. A step marked `over` is drawn over
+    the picture instead: the window keeps the plots of the last step that cleared it,
+    and loses any other, such as those of an earlier step drawn over them. So a run of
+    such steps each shows its plot over the same picture, one at a time.
 
     `pointwise` says that `node` is no closed form and is evaluated anew at each point,
     programs running (see `engine.plot_form`); otherwise it is converted once and
@@ -290,6 +306,9 @@ class Add:
     has no camera and ignores it. A demonstration step's camera is for that step only:
     the window turns back to where it was looked at from before such a step at the
     next step that has none.
+
+    `frame` is what a 2D window shows once the plot is in it, as if it had been framed
+    so by hand: later plots leave it as it is; a 3D window ignores it.
     """
 
     worksheet: int
@@ -305,6 +324,8 @@ class Add:
     demonstrating: bool = False
     pointwise: bool = False
     camera: Camera | None = None
+    frame: Frame | None = None
+    over: bool = False
 
     def reading(self, kind: WindowKind) -> Add | None:
         """This request as drawn in a window of `kind`, or None if it isn't drawn

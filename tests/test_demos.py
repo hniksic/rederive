@@ -66,6 +66,7 @@ def test_the_galleries_are_the_files_whose_steps_are_drawn():
         "2D-plotPatterns.dfw",
         "BodyscanPlots.dfw",
         "UniformPolyhedra.dfw",
+        "VennDiagrams.dfw",
     ]
     # The extension agrees with the flag: a gallery's steps are read as worksheet
     # lines, not as a script's.
@@ -96,6 +97,7 @@ def test_a_gallery_picked_from_a_worksheet_captions_each_plot_and_opens_with_a_n
         "2D-plotPatterns.dfw",
         "BodyscanPlots.dfw",
         "UniformPolyhedra.dfw",
+        "VennDiagrams.dfw",
     ]
     for demo in picked:
         assert demo.group is catalogue.PLOTS
@@ -126,6 +128,26 @@ def test_the_klein_bottle_follows_the_mobius_strip_each_seen_from_its_own_side()
                 assert pick.camera.distance >= 0.0
 
 
+def test_the_venn_diagrams_shade_each_set_over_the_whole_of_the_circles():
+    """A shaded region alone says nothing of which sets it is made of, so each is drawn
+    over the three circles, and the circles in a frame that holds them, since the
+    default framing cuts them at the top and bottom."""
+    venn = catalogue.named("VennDiagrams.dfw")
+    assert venn is not None
+    numbers = [pick.number for pick in venn.picks]
+    at = numbers.index(2)
+    circles, regions = venn.picks[: at + 1], venn.picks[at + 1 :]
+    assert regions and all(pick.over for pick in regions)
+    assert not any(pick.over for pick in circles)
+    # Every circle reaches √6 from its center, at (±3/2, -1) and (0, 3/2).
+    reach = 6**0.5
+    for pick in circles:
+        frame = pick.frame
+        assert frame is not None
+        assert frame.left <= -1.5 - reach and frame.right >= 1.5 + reach
+        assert frame.bottom <= -1 - reach and frame.top >= 1.5 + reach
+
+
 def test_the_scripts_are_derive_6s_and_its_own_galleries_only_on_dos():
     """Derive 6.1's installer holds every script and worksheet, but none of the
     galleries Derive shipped."""
@@ -147,7 +169,7 @@ def test_the_groups_are_listed_in_the_menus_order():
     """Derive's own scripts, its galleries, then what its users contributed: scripts,
     then worksheets."""
     assert [demo.group.word for demo in catalogue.DEMOS] == (
-        ["Derive"] * 6 + ["Plots"] * 6 + ["Contributed"] * 6 + ["Worksheets"] * 4
+        ["Derive"] * 6 + ["Plots"] * 7 + ["Contributed"] * 6 + ["Worksheets"] * 4
     )
     assert tuple(dict.fromkeys(demo.group for demo in catalogue.DEMOS)) == (
         catalogue.GROUPS

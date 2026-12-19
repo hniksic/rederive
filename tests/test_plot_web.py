@@ -811,6 +811,22 @@ async def test_a_steps_camera_is_the_steps_alone_in_a_pane_too(session, solids, 
     assert [spec["name"] for spec in page.panes[2].plots.values()] == ["#1  SIN(x)"]
 
 
+async def test_a_steps_frame_is_shown_at_equal_scales_in_a_pane_too(session, page):
+    """As in a desktop window: the page frames the rectangle with the scales locked,
+    and a later step without a frame leaves the view where it is."""
+    framed = plots.Frame(-4.5, 4.5, -4.0, 4.5)
+    session.add(_landing("SIN(x)", demonstrating=True, frame=framed))
+    pane = page.panes[1]
+    assert ("reframe", (-4.5, 4.5, -4.0, 4.5), True) in pane.done
+    framings = sum(1 for done in pane.done if done[0] == "reframe")
+    session.add(_landing("COS(x)", "#2", demonstrating=True, over=True))
+    assert sum(1 for done in pane.done if done[0] == "reframe") == framings
+    assert [spec["name"] for spec in pane.plots.values()] == [
+        "#1  SIN(x)",
+        "#2  COS(x)",
+    ]
+
+
 async def test_a_solids_legend_row_offers_the_menu_about_that_surface(session, solids):
     session.add(_plotted("SIN(x y)"))
     pane = solids.panes[1]

@@ -134,6 +134,18 @@ class Framing:
         self.default = True
         return Framed(view.home_range(width, height))
 
+    def framed(self, here: Ranges | None, ranges: Ranges) -> Framed:
+        """Frame ranges a plot came with, at equal scales, as `Add.frame` asks.
+
+        The history is pushed first, as for typed ranges, but the scales stay locked, so
+        that one range is widened to the window's shape, and the view counts as moved,
+        so that resizing the window doesn't put the default framing back.
+        """
+        self.remember(here)
+        self.equal = True
+        self.default = False
+        return Framed(ranges)
+
     def stepped(self, here: Ranges | None, direction: int) -> Framed:
         """Step back or forward through the view history."""
         if here is None:

@@ -339,12 +339,19 @@ class Pane:
         return None
 
     def present(
-        self, demonstrating: bool = False, camera: protocol.Camera | None = None
+        self,
+        demonstrating: bool = False,
+        camera: protocol.Camera | None = None,
+        frame: protocol.Frame | None = None,
     ) -> None:
         """Show the pane and bring it to the front after a plot is added.
 
-        A 2D pane has no camera, so `camera` changes nothing.
+        A 2D pane has no camera, so `camera` changes nothing. The pane is framed on
+        `frame`, if given, at equal scales (see `Framing.framed`).
         """
+        if frame is not None:
+            ranges = (frame.left, frame.right), (frame.bottom, frame.top)
+            self._apply(self._framing.framed(self._where(), ranges))
         self.demonstrating = demonstrating
         self.page.present(demonstrating)
 
@@ -1092,10 +1099,14 @@ class Solid:
         return None
 
     def present(
-        self, demonstrating: bool = False, camera: protocol.Camera | None = None
+        self,
+        demonstrating: bool = False,
+        camera: protocol.Camera | None = None,
+        frame: protocol.Frame | None = None,
     ) -> None:
         """Show the pane and bring it to the front after a plot is added, looked at
-        from `camera` if given.
+        from `camera` if given. A 3D pane has no framing of the plane, so `frame`
+        changes nothing.
 
         A demonstration step's camera is that step's alone: the page keeps the camera
         it replaces, and the next step without one turns back to it, so the steps

@@ -39,9 +39,9 @@ TIMEOUT = 10.0
 #: image. The DOS files are a few kilobytes and the diskette about 300 KB, so anything
 #: larger is not what we asked for. A file of the installer is checked against its CRC,
 #: so its limit only bounds what a wrong answer can inflate to; the largest is a
-#: worksheet of 76 KB.
+#: worksheet of 587 KB.
 LARGEST_FILE = 65536
-LARGEST_PIECE = 256 * 1024
+LARGEST_PIECE = 1024 * 1024
 LARGEST_IMAGE = 4 * 1024 * 1024
 
 #: How an HTML error page starts. Some hosts serve error pages with status 200, so the

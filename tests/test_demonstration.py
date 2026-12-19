@@ -23,7 +23,7 @@ from rederive.model.demonstration import (
 )
 from rederive.model.prose import Prose, typed_paragraphs
 from rederive.model.session import Entry, Note, Session
-from rederive.plot.protocol import Camera
+from rederive.plot.protocol import Camera, Frame
 from rederive.syntax import write_expression
 
 
@@ -403,6 +403,22 @@ def test_a_picks_camera_comes_with_its_step_and_with_no_other(session):
     demo = session.begin_demonstration(path, worksheet.read(path), Action.PLOT, picks)
     assert session.next_step(demo) == Computation("#1", Action.PLOT, camera=above)
     assert session.next_step(demo) == Computation("#2", Action.PLOT)
+
+
+def test_a_picks_frame_and_over_come_with_its_step_and_with_no_other(session):
+    """What part of the plane a 2D plot shows, and whether it is drawn over the picture,
+    are the pick's, so the step after it is drawn as any other."""
+    path = patterns().write(worksheet.Path("tour.dfw"))
+    framed = Frame(-4.5, 4.5, -4.0, 4.5)
+    picks = (
+        Pick(3, "A cubic", frame=framed),
+        Pick(2, "A square", over=True),
+        Pick(1, "A line"),
+    )
+    demo = session.begin_demonstration(path, worksheet.read(path), Action.PLOT, picks)
+    assert session.next_step(demo) == Computation("#1", Action.PLOT, frame=framed)
+    assert session.next_step(demo) == Computation("#2", Action.PLOT, over=True)
+    assert session.next_step(demo) == Computation("#3", Action.PLOT)
 
 
 async def test_the_definitions_belong_to_the_step_of_the_pick(session):

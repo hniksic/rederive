@@ -2507,7 +2507,7 @@ GROUP_MENUS = {
         "                       Matrices",
     ],
     "p": [
-        " TRANSFER DEMO PLOTS: 2D-plots Parametric 3D-plots Tilings Bodies pOlyhedra"
+        " TRANSFER DEMO PLOTS: 2D-plots Parametric 3D-plots Tilings Bodies pOlyhedra Venn"
     ],
     "c": [
         " TRANSFER DEMO CONTRIBUTED: Tensors Metric Simplex sUbstitution Logic Euler"

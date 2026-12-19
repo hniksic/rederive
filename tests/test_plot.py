@@ -4086,6 +4086,26 @@ def test_a_flat_window_has_no_camera_to_turn(flat, qt):
     assert tuple(tuple(span) for span in flat.canvas.viewRange()) == shown
 
 
+def test_a_steps_frame_is_shown_whole_at_equal_scales(flat, qt):
+    """One range is widened to the window's shape, and the view counts as moved, so a
+    resize doesn't put the default framing back; a later step without a frame leaves
+    it as it is."""
+    flat.present(True, frame=plots.Frame(-4.5, 4.5, -4.0, 4.5))
+    (left, right), (low, high) = flat.canvas.viewRange()
+    assert left <= -4.5 and right >= 4.5 and low <= -4.0 and high >= 4.5
+    assert flat.equal.isChecked() and not flat._framing.default
+    shown = flat.canvas.viewRange()
+    flat.present(demonstrating=True)
+    assert flat.canvas.viewRange() == shown
+
+
+def test_a_solid_window_has_no_plane_to_frame(deep, qt):
+    flat_frame = plots.Frame(-4.5, 4.5, -4.0, 4.5)
+    camera = deep.view.cameraParams()
+    deep.present(True, frame=flat_frame)
+    assert deep.view.cameraParams() == camera
+
+
 def test_the_domain_fields_read_expressions(deep):
     surface = Surface(
         worksheet=1,
@@ -5371,6 +5391,43 @@ def test_a_steps_camera_is_handed_to_the_window_it_lands_in(registry):
     assert window.camera is None
 
 
+def test_a_step_drawn_over_the_picture_keeps_the_step_that_replaced_it(registry):
+    """A step drawn over the picture keeps the plots of the last step that cleared the
+    window and loses the rest, so a run of them shows each over the same picture. A
+    step not drawn over clears the window as usual."""
+
+    def shown():
+        return [plot.label for plot in window.plots]
+
+    landed = registry.add(_landing("SIN(x)", "#1", demonstrating=True))
+    window = registry.windows[landed.window]
+    registry.add(_landing("COS(x)", "#2", demonstrating=True, over=True))
+    assert shown() == ["#1", "#2"]
+    registry.add(_landing("TAN(x)", "#3", demonstrating=True, over=True))
+    assert shown() == ["#1", "#3"]
+    registry.add(_landing("x", "#4", demonstrating=True))
+    assert shown() == ["#4"]
+    registry.add(_landing("x^2", "#5", demonstrating=True, over=True))
+    assert shown() == ["#4", "#5"]
+
+
+def test_a_step_drawn_over_a_window_no_step_cleared_is_drawn_alone(registry):
+    """A user's plot is no picture of the demonstration's."""
+    landed = registry.add(_landing("SIN(x)", "#1"))
+    window = registry.windows[landed.window]
+    registry.add(_landing("COS(x)", "#2", demonstrating=True, over=True))
+    assert [plot.label for plot in window.plots] == ["#2"]
+
+
+def test_a_steps_frame_is_handed_to_the_window_it_lands_in(registry):
+    framed = plots.Frame(-4.5, 4.5, -4.0, 4.5)
+    landed = registry.add(_landing("SIN(x)", "#1", demonstrating=True, frame=framed))
+    window = registry.windows[landed.window]
+    assert window.frame == framed
+    registry.add(_landing("COS(x)", "#2", demonstrating=True))
+    assert window.frame is None
+
+
 def test_a_demonstration_that_is_over_lets_every_window_go(registry):
     """Releasing a demonstration releases all its windows, e.g. both 2D and 3D."""
     registry.add(_landing("SIN(x)", "#1", demonstrating=True))
@@ -6361,6 +6418,61 @@ async def test_a_caption_that_wraps_the_band_does_not_stop_the_gallery(app):
             await pilot.press("space")
         await until(pilot, lambda: len(app.plots.sent) == 30, patience=5.0)
         assert band(app) == [" Last"]
+
+
+async def test_a_picks_frame_and_over_come_with_its_steps_plot(app):
+    sheet = Sheet()
+    sheet.expression("SIN(x)")
+    sheet.expression("COS(x)")
+    framed = plots.Frame(-4.5, 4.5, -4.0, 4.5)
+    picks = (Pick(1, "A wave", frame=framed), Pick(2, "Another", over=True))
+    async with app.run_test() as pilot:
+        app.demonstrate(
+            "patterns.dfw", plotting=True, contents=sheet.bytes(), picks=picks
+        )
+        await until(pilot, lambda: len(app.plots.sent) == 1)
+        first = app.plots.sent[0]
+        assert (first.frame, first.over) == (framed, False)
+        await until(pilot, lambda: message(app).startswith("Press any key"))
+        await pilot.press("space")
+        await until(pilot, lambda: len(app.plots.sent) == 2)
+        second = app.plots.sent[1]
+        assert (second.frame, second.over, second.window) == (None, True, 1)
+
+
+async def test_a_step_drawn_over_a_closed_picture_draws_the_picture_again(app):
+    """Esc in the window closes the picture a step is drawn over, which the step means
+    nothing without: the next step drawn over it draws it again in a new window, with
+    its frame, and then itself in that window."""
+    sheet = Sheet()
+    sheet.expression("SIN(x)")
+    sheet.expression("COS(x)")
+    sheet.expression("TAN(x)")
+    framed = plots.Frame(-4.5, 4.5, -4.0, 4.5)
+    picks = (
+        Pick(1, "A wave", frame=framed),
+        Pick(2, "Over it", over=True),
+        Pick(3, "Over it too", over=True),
+    )
+    async with app.run_test() as pilot:
+        app.demonstrate(
+            "patterns.dfw", plotting=True, contents=sheet.bytes(), picks=picks
+        )
+        await until(pilot, lambda: message(app).startswith("Press any key"))
+        await pilot.press("space")
+        await until(pilot, lambda: len(app.plots.sent) == 2)
+        await until(pilot, lambda: message(app).startswith("Press any key"))
+        app._plot_event(plots.Closed(1))
+        await pilot.press("space")
+        await until(pilot, lambda: len(app.plots.sent) == 4)
+        ground, over = app.plots.sent[2:]
+        assert (ground.label, ground.window, ground.over) == (
+            "#1",
+            plots.WindowKind.TWO_D,
+            False,
+        )
+        assert ground.frame == framed and ground.demonstrating
+        assert (over.label, over.window, over.over) == ("#3", 1, True)
 
 
 async def test_a_picks_camera_comes_with_its_steps_plot(app):
