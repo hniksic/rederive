@@ -14,13 +14,23 @@ The active window is the one last opened, clicked in or drawn in, and only it is
 "(current)" in its title. It decides what kind of picture the expression makes: in a 2D
 window it is drawn in the plane, in a 3D window in space, so `SIN(x)` is a curve in one
 and the surface z = SIN(x) in the other. Where the active window can't draw the
-expression, as a 2D window can't draw `x*y`, Plot says so: use Plot 3D for a new 3D
-window, or click in a 3D window to make it active.
+expression, as a 3D window can't draw `x^2 + y^2 < 9`, Plot says so: use Plot 2D for a
+new 2D window, or click in a 2D window to make it active.
 
-Only when no window is open does the expression choose the kind of window. It opens a
-2D window where a 2D window can draw it, and otherwise a 3D window. An equation solved
-for z in x, y or neither, such as `z = x^2` or `z = 5`, a vector of such equations, and
-a vector of three expressions in one variable, a space curve, open a 3D window too.
+An expression in more variables than the window can draw it over is drawn over some of
+them, and the others get [sliders](help:plotting/sliders): `SIN(m*x)` in a 2D window is a
+curve over x with a slider for m.
+
+Only when no window is open does the expression choose the kind of window. The variables
+on the order list, which are x, y and z unless Manage Ordering changed it, are then its
+axes, and all others get sliders, so `a*x` is a curve and `a*x^2 + b*y^2` a surface. It
+opens a 3D window where two of them are in a plain expression or three in an equation, for
+an equation solved for z, such as `z = x^2` or `z = 5`, and for a vector of three
+expressions, and otherwise a 2D window. An expression with none of them opens a 2D window
+too, unless it is such a vector or holds one. An equation solved for the only one of them
+it has is drawn over its other variables too: `y = t^2` is a curve, and `z = s*t` a
+surface over s and t. With just a name on the other side, as in `y = a`, it is a level
+line with a slider for a.
 
 | In 2D | Drawn as |
 |---|---|
@@ -62,8 +72,7 @@ open, `[1, 2, 3]` is three horizontal lines.
 
 To draw two curves together, Plot each expression in turn. Plotting an expression again
 replaces its old picture in the window it is drawn in rather than adding one; other
-windows keep theirs. Other than an equation in three, an expression in three or more
-variables cannot be plotted. The axes take their names from the expression's own
+windows keep theirs. The axes take their names from the expression's own
 variables, except that a parametric surface or space curve has its parameters as
 variables, which name no axis, so its axes are x, y and z. In a 3D window, a surface's
 variable with the name of one of the window's horizontal axes goes on that axis, so
@@ -89,8 +98,9 @@ variable, the program runs again at each point, which is slower.
 | click a legend entry | hide that plot, or show it again |
 | right click | the window's menu |
 
-The menu also acts on the plot the click was over: remove it, or join a data plot's points
-and change their size.
+The menu also acts on the plot the click was over: choose its
+[variables](help:plotting/sliders), remove it, or join a data plot's points and change
+their size.
 
 | Key | Action |
 |---|---|
@@ -133,6 +143,40 @@ or polar curve is first drawn for parameter values from -π to π; type other bo
 the fields at the top of the window to change that.
 
 Copies and saved files use dark lines on a white background, and include the legend.
+
+## Sliders
+
+A variable that a plot has no axis for has a slider under the picture, and moving the
+slider redraws the plot. A window has one slider for each name, which sets that variable
+in every plot that has it as a slider. The view, or the box of a 3D window, stays as it is
+while a slider moves.
+
+A window draws an expression over as many of its variables as it can: one for a curve, a
+parametric curve or a space curve, two for an equation or inequality in the plane and for a
+surface, three for an equation in space. Those are, first, the ones on the order list, and
+then the others from the end of the alphabet backward, Greek letters last, since early
+letters are usually coefficients. In polar coordinates r and a Greek letter come first.
+
+To choose others, right-click the plot or its legend entry and use Variables..., which
+shows the variables the plot is drawn over. Type other names in their place, and the rest
+get sliders: `t` makes `[a*COS(t), a*SIN(t), b*t]` in a 3D window a helix with sliders a
+and b, and `x` makes `SIN(m*x)` there a surface constant along y. Plotting the expression
+again keeps the choice.
+
+| Key | Action |
+|---|---|
+| comma and period | move the selected slider a step down or up; ten steps with Shift |
+| S | select the next slider |
+
+The slider last moved or clicked is the selected one, its name in color. The fields of a
+slider hold its value and the two ends of its range, and take expressions, such as π/2; a
+value outside the range widens it. A slider runs from -5 to 5 and starts at 1. Where the
+variable is declared on an interval, the slider runs over that, or over ten units from the
+end it has, and never leaves it. There are a hundred steps from end to end, but an Integer
+variable moves in whole numbers. An assigned variable has no slider, since it has a value.
+
+Tracing, and the points Tab finds, are those of the curve as it is drawn. Copies and saved
+files list the values of the sliders after the legend.
 
 ## Tracing
 

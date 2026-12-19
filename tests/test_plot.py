@@ -20,6 +20,7 @@ import dataclasses
 import re
 import threading
 import time
+from dataclasses import replace
 from functools import partial
 
 import numpy as np
@@ -29,6 +30,7 @@ from fakeplot import FakeBackend, InlineExecutor, offered, ticked
 from screen import band, content, highlighted, message, prompt
 
 from rederive.engine.context import Context
+from rederive.model import plotting
 from rederive.model.demonstration import Pick
 from rederive.model.expr import Kind
 from rederive.model.plotting import Unplottable, classify
@@ -250,13 +252,20 @@ def test_an_equation_in_three_variables_is_an_implicit_surface_and_nothing_else_
         ("x", "y", "z"),
         None,
     )
-    # An expression or an inequality in three variables is refused by name, and so is
-    # an equation in four.
-    for text in ("x*y*z", "x^2 + y^2 + z^2 < 25"):
-        with pytest.raises(Unplottable, match="depends on x, y, z"):
-            kind_of(text, ("x", "y", "z"))
-    with pytest.raises(Unplottable, match="depends on w, x, y, z"):
-        kind_of("w*x*y*z = 1", ("w", "x", "y", "z"))
+    # An expression or an inequality in three variables is drawn over two of them, and
+    # an equation in four over three.
+    for text, kind in (
+        ("x*y*z", PlotKind.SURFACE),
+        ("x^2 + y^2 + z^2 < 25", PlotKind.REGION),
+    ):
+        plotted = kind_of(text, ("x", "y", "z"))
+        assert (plotted.kind, plotted.variables, plotted.sliders) == (
+            kind,
+            ("x", "y"),
+            ("z",),
+        )
+    plotted = kind_of("w*x*y*z = 1", ("x", "y", "z", "w"))
+    assert (plotted.kind, plotted.sliders) == (PlotKind.IMPLICIT_SURFACE, ("w",))
     # In space, a vector is read member by member: a sphere and a saddle.
     plotted = kind_of("[x^2 + y^2 + z^2 = 25, z = x*y]", ("x", "y", "z"))
     assert plotted.kind is PlotKind.SURFACES
@@ -274,13 +283,6 @@ def test_a_constant_two_vector_is_one_point_and_a_variable_one_is_a_path():
     assert kind_of("[1, 2]", ()).kind is PlotKind.DATA
     assert kind_of("[t, t^2]", ("t",)).kind is PlotKind.PARAMETRIC
     assert kind_of("[t, t^2]", ("t",)).variables == ("t",)
-
-
-def test_three_variables_are_refused_by_name():
-    with pytest.raises(Unplottable) as refusal:
-        kind_of("a*x*y", ("x", "y", "a"))
-    assert "depends on x, y, a" in str(refusal.value)
-    assert "one or two variables" in str(refusal.value)
 
 
 def test_a_shape_that_is_not_a_plot_says_so_without_naming_variables():
@@ -2712,21 +2714,19 @@ async def _add(session, host, text, **keywords):
     """Plot an expression as the Plot command does, returning its window number."""
     entry = session.author(text)
     label = f"#{entry.number}"
-    readings = classify(entry.node, await session.variables(label), text)
-    plotted, other = readings.chosen, readings.other
-    fields = {
-        "worksheet": id(session),
-        "node": entry.node if plotted.node is None else plotted.node,
-        "context": session.context,
-        "kind": plotted.kind,
-        "label": label,
-        "text": text,
-        "options": plotted.options,
-    }
-    if other is not None:
-        node = entry.node if other.node is None else other.node
-        fields["other"] = plots.Reading(other.kind, node, other.options)
-    placed = await host.add(plots.Add(**{**fields, **keywords}))
+    variables = await session.variables(label)
+    plotted = classify(entry.node, variables, text).chosen
+    request = plots.Add(
+        worksheet=id(session),
+        node=entry.node,
+        context=session.context,
+        kind=plotted.kind,
+        subject=plots.Subject(entry.node, variables),
+        label=label,
+        text=text,
+    )
+    request = replace(plotting.drawn(request, plotted), **keywords)
+    placed = await host.add(request)
     return placed.window
 
 
@@ -3741,6 +3741,7 @@ def test_the_canvas_menu_is_the_windows_own_and_not_pyqtgraphs(flat):
         ("Export...", "Ctrl+S"),
         ("Clear", "Del"),
         ("Close", "Q"),
+        ("Variables...", ""),
         ("Remove", ""),
         ("Connect points", ""),
         ("Point size", ""),
@@ -3818,7 +3819,7 @@ def test_the_menus_keys_and_the_windows_keys_are_one_table(flat):
     # Keys dispatch through the menu's own table, so entries and their keys can't
     # drift apart. Secondary keys count too: Home framing also answers to 0, and Trace
     # to F3.
-    assert set(flat._keyed.values()) <= set(flat.menu.actions())
+    assert set(flat._keyed.values()) <= {*flat.menu.actions(), *flat._sliding}
     keys = QtCore.Qt.Key
     for key, text in (
         (keys.Key_A, "View all"),
@@ -5483,10 +5484,9 @@ def test_closing_the_active_window_hands_it_to_the_last_activated_survivor(regis
 def _either(text, label, **keywords):
     """A request for an expression in x, which is a curve in the plane and the surface
     `z = f(x)` in space."""
-    surface = plots.Reading(
-        PlotKind.SURFACE, parsed(text), plots.Options(variables=("x", "y"))
+    return _landing(
+        text, label, subject=plots.Subject(parsed(text), ("x",)), **keywords
     )
-    return _landing(text, label, other=surface, **keywords)
 
 
 def test_the_active_window_decides_how_an_expression_is_read(registry):
@@ -5926,9 +5926,7 @@ async def test_p_p_plots_the_highlighted_expression_with_no_question(app):
         # it is the curve or the surface `z = SIN(x)`.
         assert request.window is None
         assert request.options.variables == ("x",)
-        assert request.other == plots.Reading(
-            PlotKind.SURFACE, request.node, plots.Options(variables=("x", "y"))
-        )
+        assert request.subject == plots.Subject(request.node, ("x",))
         # The submenu is done and the command menu is back.
         assert band(app)[0].startswith(" COMMAND:")
 
@@ -5987,13 +5985,17 @@ async def test_a_kind_no_window_draws_yet_is_refused_before_it_is_sent(app, monk
         assert app.plots.sent == []
 
 
-async def test_an_expression_of_three_variables_is_refused_by_name(app):
+async def test_an_expression_of_three_variables_is_sent_with_a_slider(app):
     async with app.run_test() as pilot:
+        await authored(pilot, app, "a :epsilon Real (0, 2*pi]")
         await authored(pilot, app, "a*x*y")
         await pilot.press("p", "p")
-        assert message(app) == (
-            "Plot: a*x*y depends on x, y, a - reduce to one or two variables"
-        )
+        (request,) = app.plots.sent
+        assert request.options.variables == ("x", "y")
+        assert request.options.sliders == ("a",)
+        (allowed,) = request.subject.allowed
+        assert (allowed.name, allowed.low, allowed.closed_high) == ("a", 0.0, True)
+        assert allowed.high == pytest.approx(2 * np.pi)
 
 
 async def test_a_parametric_pair_is_sent_with_no_question_asked(app):
@@ -6599,7 +6601,7 @@ async def test_a_gallery_step_is_the_only_picture_the_window_keeps(app, gallery)
 
 async def test_a_gallery_line_that_will_not_draw_is_walked_past(app, gallery):
     """An unplottable line is skipped, like an unparseable one."""
-    gallery.write_text('"Not a picture:"\n\nx+y+z\n\n"A spike:"\n\n2*SIN(x)\n')
+    gallery.write_text('"Not a picture:"\n\n[[1, 2, 3, 4]]\n\n"A spike:"\n\n2*SIN(x)\n')
     async with app.run_test() as pilot:
         app.demonstrate(str(gallery), plotting=True)
         await pilot.pause()

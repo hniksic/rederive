@@ -8,12 +8,13 @@ worker side.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 
 from rederive.model.expr import Node
 
-__all__ = ["DEFAULT_AMOUNT", "Amount", "PlotForm", "Result"]
+__all__ = ["DEFAULT_AMOUNT", "Allowed", "Amount", "PlotForm", "Result"]
 
 
 class Amount(StrEnum):
@@ -89,6 +90,30 @@ class Result:
 
 
 @dataclass(frozen=True)
+class Allowed:
+    """The values a variable may take in a plot, as its declaration says.
+
+    The ends of its interval are numbers here, for a picture, whatever expressions they
+    were declared as. An end that is no number, such as a symbolic one, is none.
+    """
+
+    name: str
+    integer: bool = False
+    low: float = -math.inf
+    high: float = math.inf
+    closed_low: bool = False
+    closed_high: bool = False
+
+    def holds(self, value: float) -> bool:
+        """Whether the variable may take `value`."""
+        if self.integer and value != math.floor(value):
+            return False
+        above = value >= self.low if self.closed_low else value > self.low
+        below = value <= self.high if self.closed_high else value < self.high
+        return above and below
+
+
+@dataclass(frozen=True)
 class PlotForm(Result):
     """What a plot draws, as the Plot command's simplification finds it.
 
@@ -108,9 +133,11 @@ class PlotForm(Result):
 
     `variables` are the variables of what is drawn, most main first, without the names
     a program standing in it assigns, and `relation` the relation operator it comes to,
-    if any (see `relation_of`).
+    if any (see `relation_of`). `allowed` has the values declared for each of the
+    variables that has a declaration.
     """
 
     variables: tuple[str, ...] = ()
     relation: str | None = None
     pointwise: bool = False
+    allowed: tuple[Allowed, ...] = ()

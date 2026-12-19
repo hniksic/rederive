@@ -81,14 +81,14 @@ from rederive.plot.model import (
     written,
 )
 from rederive.plot.qt import theme
+from rederive.plot.qt.sheets import Sheet
+from rederive.plot.qt.sliders import SlidingWindow
 from rederive.plot.qt.window2d import (
     LONE_KEYS,
     Legend,
-    Sheet,
     buttoned,
     commanded,
     loosened,
-    pressed,
     rendered,
 )
 from rederive.plot.surface import (
@@ -280,7 +280,7 @@ class View(gl.GLViewWidget):
         super().mouseMoveEvent(ev)
 
 
-class Window3D(QtWidgets.QMainWindow):
+class Window3D(QtWidgets.QMainWindow, SlidingWindow):
     """A top-level 3D plot window."""
 
     def __init__(
@@ -291,6 +291,7 @@ class Window3D(QtWidgets.QMainWindow):
         self.kind = protocol.WindowKind.THREE_D
         self.session = session
         self.plots: list[Drawn] = []
+        self.polar = False
         self.current = False
         self.xdomain = DEFAULT_DOMAIN
         self.ydomain = DEFAULT_DOMAIN
@@ -325,6 +326,9 @@ class Window3D(QtWidgets.QMainWindow):
         #: What the box last said about clipping or cutting surfaces, taken back when
         #: it no longer holds.
         self._framed = ""
+        #: The surface last said to have nothing to draw, and what was said, which is
+        #: taken back when a slider gives it something.
+        self._void: tuple[Drawn | None, str] = (None, "")
         #: Visibility of the box and ticks, the axis rays, the tick labels and axis
         #: names, and the legend.
         self._boxed = True
@@ -384,6 +388,7 @@ class Window3D(QtWidgets.QMainWindow):
         layout.addWidget(self._toolbar())
         layout.addWidget(self._parameter_bar())
         layout.addWidget(self.view, 1)
+        layout.addWidget(self._make_sliders())
         self.status = QtWidgets.QLabel("")
         self.status.setStyleSheet(f"color: {theme.STATUS_TEXT}; background: transparent;")
         line = QtWidgets.QFrame()
@@ -537,6 +542,8 @@ class Window3D(QtWidgets.QMainWindow):
         self._loose: dict[int, Any] = {}
         #: The menu's actions, by control name.
         self._offered: dict[str, Any] = {}
+        #: The actions that move sliders.
+        self._sliding: list[Any] = []
         self.menu = QtWidgets.QMenu(self)
         self.menu.aboutToShow.connect(self._read_menu)
         self._make_controls()
@@ -555,11 +562,16 @@ class Window3D(QtWidgets.QMainWindow):
                 self._remove_menu = QtWidgets.QMenu(controls.plain(one), self)
                 action = self._remove_menu.menuAction()
             else:
-                keyed = self._keyed if one.menu else None
+                # The sliders' keys mean something else with Shift, so they are matched
+                # with their modifiers, as the menu's are.
+                exact = one.menu or one in controls.SLIDING
+                keyed = self._keyed if exact else None
                 action = commanded(self, keyed, one, handlers[one.name])
+            if one in controls.SLIDING:
+                self._sliding.append(action)
             if not one.menu:
                 for key in loosened(one):
-                    self._loose[key] = action
+                    self._loose.setdefault(key, action)
                 continue
             if group is not None and one.group != group:
                 self.menu.addSeparator()
@@ -587,6 +599,7 @@ class Window3D(QtWidgets.QMainWindow):
             "legend": self._toggle_legend,
             "surface.wire": self._wire_pointed,
             "plot.remove": self._remove_pointed,
+            **self.slider_handlers(),
         }
 
     def _facing(self, name: str) -> Callable[[], None]:
@@ -634,7 +647,10 @@ class Window3D(QtWidgets.QMainWindow):
             pointed=None
             if pointed is None
             else controls.Pointed(
-                named=pointed.named, kind=pointed.kind, wire=pointed.wire
+                named=pointed.named,
+                kind=pointed.kind,
+                wire=pointed.wire,
+                varying=bool(pointed.choices),
             ),
         )
 
@@ -657,7 +673,7 @@ class Window3D(QtWidgets.QMainWindow):
             surface.color, surface.paper = existing.color, existing.paper
             surface.wire = existing.wire
             surface.ranges = kept_ranges(existing, surface)
-            self.remove(existing)
+            self._take_out(existing)
         else:
             index = self._counter % len(SOLID_PALETTE)
             surface.color, surface.paper = SOLID_PALETTE[index], SOLID_PAPER[index]
@@ -693,6 +709,7 @@ class Window3D(QtWidgets.QMainWindow):
         self._name_axes()
         self._show_parameters()
         self._offer_domain()
+        self._sync_sliders()
         self._start(surface)
         if self.view.broken:
             self._quiet()
@@ -706,7 +723,13 @@ class Window3D(QtWidgets.QMainWindow):
         return None
 
     def remove(self, surface: Drawn) -> None:
-        """Remove a surface from the window, along with its legend row."""
+        """Remove a surface from the window, along with its legend row and the sliders
+        no other one has."""
+        self._take_out(surface)
+        self._sync_sliders()
+
+    def _take_out(self, surface: Drawn) -> None:
+        """Remove a surface, leaving its sliders for one that takes its place."""
         if surface.item is not None:
             self.view.removeItem(surface.item)
             surface.item = None
@@ -757,33 +780,51 @@ class Window3D(QtWidgets.QMainWindow):
 
     # -- evaluation --------------------------------------------------------
 
-    def _start(self, surface: Drawn) -> None:
+    def _start(self, surface: Drawn, slid: bool = False) -> None:
         """Request sampling of this surface over the domain and grid, or for an
         implicit surface, over the box as it stands.
+
+        After a slider moved (`slid`), the box stays as it is, so that what changes in
+        the picture is the surface; one that was never drawn still gets its box.
 
         This is the only place evaluation starts; camera moves never get here.
         """
         surface.generation += 1
         generation = surface.generation
         box = None
+        slid = slid and bool(surface.values.size) and self._standing is not None
         if surface.implicit:
-            framed = self._boxed_now(implicit=True)
-            assert framed is not None
-            box = surface.asked = framed.spans
+            if slid:
+                box = self.box_now.spans
+            else:
+                framed = self._boxed_now(implicit=True)
+                assert framed is not None
+                box = framed.spans
+            surface.asked = box
+        self.sliders.asked(surface)
         self.session.sample(
             resample.keyed(self.number, surface),
             resample.grid_job(surface, self.xdomain, self.ydomain, self.grid, box),
-            lambda answer: self._sampled(surface, generation, answer),
+            lambda answer: self._sampled(surface, generation, answer, slid),
         )
 
-    def _sampled(self, surface: Drawn, generation: int, answer: Any) -> None:
-        """Handle a sampled grid: reframe the box, and report problems.
+    def _sampled(
+        self, surface: Drawn, generation: int, answer: Any, slid: bool = False
+    ) -> None:
+        """Take a sampled grid, and sample again if a slider moved meanwhile."""
+        if surface.generation != generation or surface not in self.plots:
+            return
+        self._take(surface, answer, slid)
+        if self.sliders.landed(surface):
+            self._start(surface, slid=True)
+
+    def _take(self, surface: Drawn, answer: Any, slid: bool) -> None:
+        """Handle a sampled grid: reframe the box, unless only a slider moved, and
+        report problems.
 
         A parametric surface or space curve also reports the parameter ranges it was
         sampled over, which is how typed bounds that came to no range revert.
         """
-        if surface.generation != generation or surface not in self.plots:
-            return
         if isinstance(answer, Exception):
             surface.trouble = str(answer)
             surface.bounds = None
@@ -812,9 +853,14 @@ class Window3D(QtWidgets.QMainWindow):
         if surface.spatial:
             surface.ranges, surface.bounds = ranges, None
             self._show_parameters()
-        # Clear messages about the previous domain before reporting on the new one.
-        self._quiet()
-        self._frame(surface)
+        if slid:
+            if self._void[0] is surface and self._message == self._void[1]:
+                self._quiet()
+            self._draw(surface)
+        else:
+            # Clear messages about the previous domain before reporting on the new one.
+            self._quiet()
+            self._frame(surface)
         if surface.implicit:
             said = carving(
                 surface,
@@ -823,10 +869,13 @@ class Window3D(QtWidgets.QMainWindow):
                 len(surface.xs),
                 resample.volume_count(surface, self.grid),
             )
-            if said:
-                self.say(said)
         elif evaluate.finite_fraction(surface.values) == 0.0:
-            self.say(unreal(surface))
+            said = unreal(surface)
+        else:
+            said = ""
+        if said:
+            self._void = (surface, said)
+            self.say(said)
 
     def reevaluate(self) -> None:
         """Resample every surface, after a domain or grid change."""
@@ -1536,7 +1585,8 @@ class Window3D(QtWidgets.QMainWindow):
         The names are written outside the picture rather than over it, since a plot's
         name is often as wide as the window allows and the top of the picture is where
         the box, its z axis and tall surfaces reach. Only the surfaces in the picture
-        are named; one switched off in the legend isn't drawn, so it isn't listed.
+        are named; one switched off in the legend isn't drawn, so it isn't listed. The
+        values of their sliders follow the names.
         Without names the image is returned as it is.
         """
         shown = [surface for surface in self.plots if not surface.hidden]
@@ -1549,6 +1599,7 @@ class Window3D(QtWidgets.QMainWindow):
         if len(shown) > LEGEND_ROWS:
             more = LEGEND_MORE.format(count=len(shown) - LEGEND_ROWS)
             names.append((more, PAPER_TEXT))
+        names += [(line, PAPER_TEXT) for line in self.sliders.lines(shown)]
         strip = NAME_TOP + NAME_LINE * len(names)
         named = QtGui.QImage(
             image.width(), image.height() + round(strip * scale), image.format()
@@ -1588,7 +1639,7 @@ class Window3D(QtWidgets.QMainWindow):
         """
         key = ev.key()
         keys = QtCore.Qt.Key
-        command = self._keyed.get(pressed(ev)) or self._loose.get(key)
+        command = self._command(ev)
         if command is not None:
             command.trigger()
         elif key == keys.Key_Left:
@@ -1728,10 +1779,11 @@ class Window3D(QtWidgets.QMainWindow):
         super().changeEvent(ev)
 
     def closeEvent(self, ev: Any) -> None:
-        """Stop rotation, close the inspector, and report the close to the session."""
+        """Stop rotation, close the dialogs, and report the close to the session."""
         self._spin.stop()
-        if self._inspector is not None:
-            self._inspector.close()
+        for dialog in (self._inspector, self.chooser):
+            if dialog is not None:
+                dialog.close()
         self.session.closed(self.number)
         super().closeEvent(ev)
 

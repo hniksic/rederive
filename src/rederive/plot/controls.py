@@ -142,6 +142,8 @@ class Pointed:
     kind: PlotKind
     connected: bool = False
     wire: bool = False
+    #: Whether its expression has variables, to choose which of them it is drawn over.
+    varying: bool = False
 
 
 @dataclass(frozen=True)
@@ -185,6 +187,48 @@ POINT_SIZES = (3.0, 5.0, 8.0, 12.0)
 
 #: Placeholder for the clicked plot's name in labels.
 PLOT = "{plot}"
+
+
+#: The keys of the sliders, the same in both kinds of window. With Shift, a comma and a
+#: period are other characters, and not the same ones on every keyboard. Those come
+#: first, since the page takes a plain key with Shift held too.
+SLIDING: tuple[Control, ...] = (
+    Control(
+        name="slider.next",
+        label="Next slider",
+        keys=("S",),
+        web=("s",),
+        menu=False,
+    ),
+    Control(
+        name="slider.down.fast",
+        label="Slider down ten steps",
+        keys=("Shift+<", "Shift+,", "Shift+;"),
+        web=("<", "Shift+,", "Shift+;"),
+        menu=False,
+    ),
+    Control(
+        name="slider.up.fast",
+        label="Slider up ten steps",
+        keys=("Shift+>", "Shift+.", "Shift+:"),
+        web=(">", "Shift+.", "Shift+:"),
+        menu=False,
+    ),
+    Control(
+        name="slider.down",
+        label="Slider down",
+        keys=(",",),
+        web=(",",),
+        menu=False,
+    ),
+    Control(
+        name="slider.up",
+        label="Slider up",
+        keys=(".",),
+        web=(".",),
+        menu=False,
+    ),
+)
 
 
 #: The 2D window's controls, in menu order. Entries with `menu=False` are toolbar
@@ -274,6 +318,11 @@ FLAT: tuple[Control, ...] = (
         group=2,
     ),
     Control(
+        name="plot.variables",
+        label="Variables...",
+        group=3,
+    ),
+    Control(
         name="plot.remove",
         label=f"Remove {PLOT}",
         group=3,
@@ -332,6 +381,7 @@ FLAT: tuple[Control, ...] = (
         web=("-",),
         menu=False,
     ),
+    *SLIDING,
 )
 
 
@@ -469,7 +519,7 @@ SOLID: tuple[Control, ...] = (
         menu=False,
     ),
     # Per-surface entries of a legend row's menu: wireframe toggle (overriding the
-    # `mesh` box) and removal.
+    # `mesh` box), the variables it is drawn over, and removal.
     Control(
         name="surface.wire",
         label="Draw as wire mesh",
@@ -477,10 +527,16 @@ SOLID: tuple[Control, ...] = (
         menu=False,
     ),
     Control(
+        name="plot.variables",
+        label="Variables...",
+        menu=False,
+    ),
+    Control(
         name="plot.remove",
         label=f"Remove {PLOT}",
         menu=False,
     ),
+    *SLIDING,
 )
 
 
@@ -569,7 +625,11 @@ def card(
     if state.pointed is None:
         return ()
     flat = isinstance(state, Flat)
-    names = ("plot.remove", "points.connect") if flat else ("surface.wire", "plot.remove")
+    names = (
+        ("plot.variables", "plot.remove", "points.connect")
+        if flat
+        else ("surface.wire", "plot.variables", "plot.remove")
+    )
     controls = FLAT if flat else SOLID
     resolve = _flat if flat else _solid
     found = (
@@ -583,6 +643,8 @@ def card(
 def _flat(one: Control, state: Flat, page: bool) -> Entry | None:
     """An entry of a 2D window's menu, or None if it doesn't apply."""
     pointed = state.pointed
+    if one.name == "plot.variables" and (pointed is None or not pointed.varying):
+        return None
     if one.name in ("plot.remove", "points.connect", "points.size"):
         if pointed is None:
             return None
@@ -603,6 +665,8 @@ def _solid(one: Control, state: Solid, page: bool) -> Entry | None:
     """An entry of a 3D window's menu, or None if it doesn't apply."""
     pointed = state.pointed
     if one.name in ("plot.remove", "surface.wire") and pointed is None:
+        return None
+    if one.name == "plot.variables" and (pointed is None or not pointed.varying):
         return None
     # A space curve is a line, with no solid to draw instead.
     if one.name == "surface.wire" and pointed is not None:

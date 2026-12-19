@@ -39,6 +39,7 @@ whatever its programs assign, define or show is dropped with it.
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -47,9 +48,10 @@ from sympy.core.function import AppliedUndef
 from sympy.core.relational import Relational
 
 from rederive.engine import pipeline
-from rederive.engine.boundary import PlotForm
+from rederive.engine.boundary import Allowed, PlotForm
 from rederive.engine.context import (
     Context,
+    DomainKind,
     FileNeeded,
     Precision,
     StepLimitExceeded,
@@ -102,6 +104,12 @@ def plot_form(
 ) -> PlotForm:
     """What the plot of `node` draws, and how (see `PlotForm`)."""
     context = context or Context()
+    form = _formed(node, context, state)
+    return dataclasses.replace(form, allowed=_allowed(form.variables, context))
+
+
+def _formed(node: Node, context: Context, state: ParseState | None) -> PlotForm:
+    """The form of `node`, but for what its variables may be."""
     if context.precision is not Precision.APPROXIMATE:
         approximated = _approximated(node, context, state)
         if approximated is not None:
@@ -124,6 +132,40 @@ def plot_form(
         variables=main_order(variables_in(value), context.order),
         relation=relation_in(value),
     )
+
+
+def _allowed(names: Sequence[str], context: Context) -> tuple[Allowed, ...]:
+    """The values declared for those of `names` that are integers or have an interval,
+    its ends as numbers."""
+
+    def end(bound: Node | None, default: float) -> float:
+        if bound is None:
+            return default
+        try:
+            found = number_of(evaluated(bound, context.fresh()))
+        except Exception:
+            return default
+        if found is None or found.imag or not math.isfinite(found.real):
+            return default
+        return found.real
+
+    found = []
+    for name in names:
+        domain = context.domain(name)
+        integer = domain.kind is DomainKind.INTEGER
+        if not integer and not domain.has_interval:
+            continue
+        found.append(
+            Allowed(
+                name,
+                integer,
+                end(domain.low, -math.inf),
+                end(domain.high, math.inf),
+                domain.closed_low,
+                domain.closed_high,
+            )
+        )
+    return tuple(found)
 
 
 def _approximated(
@@ -334,11 +376,14 @@ class Pointwise:
             self.random_state = store.random
         return found
 
-    def value(self) -> sp.Basic:
-        """The first part evaluated once, its variables standing, for a plot whose value
-        is a whole (the matrix of a data plot)."""
+    def value(self, *values: float) -> sp.Basic:
+        """The first part evaluated as a whole, for a plot that is one (the matrix of a
+        data plot), with the variables at `values`, or standing without any."""
+        store = Store()
+        for name, value in zip(self.variables, values):
+            store.assign(name, sp.Rational(value))
         context = dataclasses.replace(
-            self._context, store=Store(), random_state=self.random_state
+            self._context, store=store, random_state=self.random_state
         )
         with reporting(None):
             return _evaluated(self.parts[0], context)

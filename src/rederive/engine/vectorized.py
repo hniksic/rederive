@@ -20,6 +20,7 @@ Numpy is imported here, so the app process must not import this module (see
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -139,6 +140,58 @@ def _powm1(base: Any, exponent: Any) -> Any:
     return np.where(real & np.isfinite(close), close, direct)
 
 
+#: The most terms of a sum or product with a variable limit that are added up. One with
+#: more has no value in a picture rather than keep it waiting: each is computed over all
+#: the points of a sampling, at tens of microseconds a term.
+MOST_TERMS = 100_000
+
+
+def _ranged(
+    term: Callable[[Any], Any],
+    low: Any,
+    high: Any,
+    start: Any,
+    joined: Callable[[Any, Any], Any],
+) -> tuple[Any, bool]:
+    """The terms of a sum or product from `low` to `high`, each `joined` to those before
+    it from `start` on, and whether the range runs backward, when they are the ones
+    between its ends, to be taken away again.
+
+    The limits are one number each, whole or not, as Simplify takes them: from 1/2 to
+    5/2 there are three terms. Raises for limits that differ from point to point, which
+    are evaluated at each point then, and for an infinite one.
+
+    The terms are never held together, since each may be an array over all the points.
+    """
+    ends = [complex(np.asarray(end).item()) for end in (low, high)]
+    if not all(np.isfinite(end) for end in ends):
+        raise ValueError("an infinite sum is no finite one")
+    if any(end.imag for end in ends):
+        return np.nan, False
+    first, last = (end.real for end in ends)
+    # A limit computed in floating point may fall short of the whole number it is.
+    count = int(np.floor(last - first + 1e-9)) + 1
+    if abs(count) > MOST_TERMS:
+        return np.nan, False
+    index: int | float = int(first) if first == int(first) else first
+    total = start
+    for step in range(count) if count >= 0 else range(count, 0):
+        total = joined(total, term(index + step))
+    return total, count < 0
+
+
+def _summed(term: Callable[[Any], Any], low: Any, high: Any) -> Any:
+    """The sum of `term(k)` for k from `low` to `high`."""
+    total, backward = _ranged(term, low, high, 0, operator.add)
+    return -total if backward else total
+
+
+def _multiplied(term: Callable[[Any], Any], low: Any, high: Any) -> Any:
+    """The product of `term(k)` for k from `low` to `high`."""
+    total, backward = _ranged(term, low, high, 1, operator.mul)
+    return 1 / total if backward else total
+
+
 #: Replacements for sympy's translations into scipy, by the name the lambdified code
 #: calls.
 CORRECTED: dict[str, Callable[..., Any]] = {
@@ -151,6 +204,8 @@ CORRECTED: dict[str, Callable[..., Any]] = {
     "log1p": _log1p,
     "cosm1": _cosm1,
     "powm1": _powm1,
+    "summed": _summed,
+    "multiplied": _multiplied,
 }
 
 #: The modules `lambdify` compiles with. Numpy has no special functions, which scipy
@@ -165,7 +220,42 @@ def lambdified(symbols: Sequence[sp.Symbol], expression: Any) -> Callable[..., A
         expression = [_rewritten(part) for part in expression]
     else:
         expression = _rewritten(expression)
-    return sp.lambdify(list(symbols), expression, modules=MODULES)
+    return sp.lambdify(
+        list(symbols), expression, modules=MODULES, printer=_printer()
+    )
+
+
+def _printer() -> Any:
+    """The printer `lambdify` uses for `MODULES`, but for sums and products.
+
+    Sympy writes a sum over `range(low, high + 1)`, which takes no limit that is a
+    number in floating point, as a variable one is here, and has no code for a product.
+    This is the same in sympy 1.15-dev.
+    """
+    from sympy.printing.numpy import SciPyPrinter
+
+    class Printer(SciPyPrinter):
+        def _print_Sum(self, expression: Any) -> str:
+            return self._ranged("summed", expression)
+
+        def _print_Product(self, expression: Any) -> str:
+            return self._ranged("multiplied", expression)
+
+        def _ranged(self, name: str, expression: Any) -> str:
+            text = self._print(expression.function)
+            for index, *limits in expression.limits:
+                low, high = map(self._print, limits)
+                text = f"{name}(lambda {self._print(index)}: {text}, {low}, {high})"
+            return text
+
+    return Printer(
+        {
+            "fully_qualified_modules": False,
+            "inline": True,
+            "allow_unknown_functions": True,
+            "user_functions": {name: name for name in CORRECTED},
+        }
+    )
 
 
 def _rewritten(expression: Any) -> Any:

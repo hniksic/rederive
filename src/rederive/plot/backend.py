@@ -28,6 +28,9 @@ class WindowHandle(Protocol):
     #: holds. The session routes plots by both.
     number: int
     kind: WindowKind
+    #: Whether the coordinates of a 2D window are polar, which the variables a plot is
+    #: drawn over depend on.
+    polar: bool
     #: The window's plots in the order added. The session uses it to find leftover
     #: members of a family that was replaced by a shorter one.
     plots: list[Any]

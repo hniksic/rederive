@@ -402,6 +402,29 @@
     color: #d0d0d0;
   }
   .plot-mark.name { color: #dde3ec; }
+  /* The sliders of the variables the plots are not drawn over, a row for each, under
+     the picture. A formula with many coefficients scrolls them rather than leave its
+     picture no room. */
+  .plot-sliders {
+    flex: none;
+    max-height: 134px;
+    padding: 3px 10px;
+    overflow-y: auto;
+    border-top: 1px solid #23232b;
+    user-select: none;
+  }
+  .plot-slider { display: flex; align-items: center; gap: 6px; height: 26px; }
+  .plot-slider-name { min-width: 22px; white-space: nowrap; cursor: pointer; }
+  .plot-slider-name.on { color: #65b2f1; }
+  .plot-slider .plot-field { width: 60px; text-align: right; }
+  .plot-track {
+    flex: 1;
+    min-width: 40px;
+    margin: 0;
+    accent-color: #65b2f1;
+    /* A finger along the track moves the slider, and does not scroll the rows. */
+    touch-action: none;
+  }
   .plot-status {
     padding: 4px 10px;
     min-height: 17px;

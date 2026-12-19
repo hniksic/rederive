@@ -55,6 +55,7 @@ import * as controls from './controls.js';
 import * as sheets from './forms.js';
 import * as keys from './keys.js';
 import * as place from './place.js';
+import * as sliders from './sliders.js';
 
 // What the picture is drawn at, which is `plot/appearance.py`'s and arrives
 // with `dress` below: the ground, the box, its rays and the marks along its
@@ -297,6 +298,7 @@ class Solid {
       '<div class="plot-tools"></div>' +
       '<div class="plot-canvas"><div class="plot-legend"></div>' +
       '<div class="plot-marks"></div></div>' +
+      '<div class="plot-sliders"></div>' +
       '<div class="plot-status"></div>';
     this.element = pane;
     this.bar = pane.querySelector('.plot-bar');
@@ -309,6 +311,11 @@ class Solid {
     this.writing = pane.querySelector('.plot-marks');
     this.labels = [];
     this.status = pane.querySelector('.plot-status');
+    this.sliderLines = [];
+    this.sliderRows = sliders.panel(
+      pane.querySelector('.plot-sliders'), this.say, () => this.element.focus(),
+      (by) => place.grow(this.element, by),
+    );
     surface().appendChild(pane);
     pane.querySelector('.plot-close').addEventListener('click', () => {
       this.dismiss();
@@ -680,6 +687,29 @@ class Solid {
   named(across, along, up) {
     this.axes = [across, along, up];
     this._anchor();
+  }
+
+  // The sliders under the picture, as Python says they stand, and the lines that say
+  // their values in a picture that leaves the pane.
+  sliders(rows, lines) {
+    this.sliderRows.show(rows);
+    this.sliderLines = lines;
+  }
+
+  // One form, put up over the pane and filled with the values it opens on, as a flat
+  // pane puts one up. An inspector that is open gives way to it.
+  ask(form, values) {
+    if (this.sheet !== null) this.sheet.close();
+    this.sheet = sheets.ask(
+      this.element,
+      form,
+      values,
+      (said, role) => this.say.typed(form.name, said, role),
+      () => {
+        this.sheet = null;
+        this.element.focus();
+      },
+    );
   }
 
   // The inspector, opened over the pane or taken away again. The six box
@@ -1329,7 +1359,8 @@ class Solid {
   }
 
   // The names a photograph lists, each with its color on paper: those of the plots
-  // drawn, while the legend is shown and as many as it has room for.
+  // drawn, while the legend is shown and as many as it has room for, and then the
+  // values of their sliders.
   _named() {
     if (!this.listed) return [];
     const drawn = this.order
@@ -1339,6 +1370,9 @@ class Solid {
       .map((plot) => ({ name: plot.name, paper: plot.paper }));
     const more = rest(drawn.length);
     if (more) named.push({ name: more, paper: look.sheet.text });
+    for (const line of this.sliderLines) {
+      named.push({ name: line, paper: look.sheet.text });
+    }
     return named;
   }
 

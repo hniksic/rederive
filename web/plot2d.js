@@ -55,6 +55,7 @@ import * as controls from './controls.js';
 import * as sheets from './forms.js';
 import * as keys from './keys.js';
 import * as place from './place.js';
+import * as sliders from './sliders.js';
 
 // What the picture is drawn at, which is `plot/appearance.py`'s and arrives
 // with `dress` below: the ground and the ruling, the weight of a stroke, the
@@ -342,6 +343,7 @@ class Pane {
       '<button class="plot-close" title="Close">×</button></div>' +
       '<div class="plot-tools"></div>' +
       '<div class="plot-canvas"><div class="plot-legend"></div></div>' +
+      '<div class="plot-sliders"></div>' +
       '<div class="plot-status"></div>';
     this.element = pane;
     this.bar = pane.querySelector('.plot-bar');
@@ -350,6 +352,11 @@ class Pane {
     this.canvas = pane.querySelector('.plot-canvas');
     this.card = pane.querySelector('.plot-legend');
     this.status = pane.querySelector('.plot-status');
+    this.sliderLines = [];
+    this.sliderRows = sliders.panel(
+      pane.querySelector('.plot-sliders'), this.say, () => this.element.focus(),
+      (by) => place.grow(this.element, by),
+    );
     // The keyboard is taken back from the button before the command runs rather
     // than after it, so that a command which raises a dialog keeps the focus it
     // gives to the dialog's first field.
@@ -615,6 +622,13 @@ class Pane {
     if (!fields.get('high').matches(':focus')) fields.get('high').value = high;
   }
 
+  // The sliders under the picture, as Python says they stand, and the lines that say
+  // their values in a picture that leaves the pane.
+  sliders(rows, lines) {
+    this.sliderRows.show(rows);
+    this.sliderLines = lines;
+  }
+
   // Look at exactly this rectangle, with the scales locked or not as the
   // framing that asked for it left them. Every framing Python decides - the
   // history, the four typed bounds, Home - arrives here.
@@ -837,6 +851,11 @@ class Pane {
       ctx.fillText(plot.name, LEGEND_MARGIN_PX * ratio, down);
       down += size * 1.4;
     }
+    ctx.fillStyle = PAPER_TEXT;
+    for (const line of this.sliderLines) {
+      ctx.fillText(line, LEGEND_MARGIN_PX * ratio, down);
+      down += size * 1.4;
+    }
     ctx.restore();
   }
 
@@ -860,6 +879,9 @@ class Pane {
     if (message.reply === 'features') return this._readFeatures(message);
     const plot = this.plots.get(message.plot);
     if (plot === undefined || message.generation !== plot.generation) return;
+    // Any curve that is drawn anew may cross the others elsewhere, so the points
+    // found on them are found again.
+    this.features = null;
     if (message.trouble) {
       this.said(`${plot.label}: ${message.trouble}`);
       return;

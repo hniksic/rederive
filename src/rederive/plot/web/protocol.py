@@ -46,6 +46,9 @@ class Sample:
 
     `generation` works as on the desktop plot record: an answer for a generation the
     pane has moved past is for a stale view and is dropped.
+
+    `slid` says that only a slider moved, so the plot is sent whole and not in outline
+    first.
     """
 
     pane: int
@@ -56,6 +59,7 @@ class Sample:
     yrange: tuple[float, float]
     size: tuple[float, float]
     degrees: bool = False
+    slid: bool = False
 
 
 @dataclass(frozen=True)

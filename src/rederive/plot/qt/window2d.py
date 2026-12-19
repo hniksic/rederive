@@ -80,9 +80,11 @@ from rederive.plot.model import (
 )
 from rederive.plot.protocol import PlotKind
 from rederive.plot.qt import theme
+from rederive.plot.qt.sheets import Sheet
+from rederive.plot.qt.sliders import SlidingWindow
 from rederive.syntax import ParseState
 
-__all__ = ["Drawn", "Legend", "Sheet", "Window2D"]
+__all__ = ["Drawn", "Legend", "Window2D"]
 
 #: The color of the axis numbers and trace marker ring, specific to this window. Other
 #: canvas colors are in `plot.appearance` (shared with the page), and the chrome's in
@@ -92,15 +94,6 @@ TEXT_COLOR = "#d0d0d0"
 #: Resolution of exported SVGs. Qt's SVG writer defaults to 72 dpi while other Qt paint
 #: devices use 96, so this keeps the file the size of the picture.
 SVG_DPI = 96
-
-#: The modifiers used in key bindings. Others, such as the keypad flag of a `0` typed on
-#: the numeric pad, are masked off before looking up a key in the command table.
-MODIFIERS = (
-    QtCore.Qt.KeyboardModifier.ControlModifier
-    | QtCore.Qt.KeyboardModifier.ShiftModifier
-    | QtCore.Qt.KeyboardModifier.AltModifier
-    | QtCore.Qt.KeyboardModifier.MetaModifier
-)
 
 #: Keys that only modify or lock other keys. Pressed alone, they don't step a
 #: demonstration, just as they don't in the program (`LONE_KEYS` in `ui.app`).
@@ -186,11 +179,6 @@ def buttoned(owner: Any, one: controls.Control, handler: Callable[..., None]) ->
         action.setToolTip(one.hint)
     action.triggered.connect(handler)
     return action
-
-
-def pressed(ev: Any) -> tuple[int, int]:
-    """A key event as a command table key: (modifiers, key)."""
-    return ((ev.modifiers() & MODIFIERS).value, int(ev.key()))
 
 
 def rendered(
@@ -657,7 +645,7 @@ def _ruled(reach: float) -> float:
     return float(10.0 * power)
 
 
-class Window2D(QtWidgets.QMainWindow):
+class Window2D(QtWidgets.QMainWindow, SlidingWindow):
     """A top-level 2D plot window."""
 
     def __init__(self, number: int, session: Any) -> None:
@@ -680,6 +668,12 @@ class Window2D(QtWidgets.QMainWindow):
         #: than the abscissa.
         self._trace_t = 0.0
         self._message = ""
+        #: The plot last said to have nothing to draw in view, and what was said, which
+        #: is taken back once it has something.
+        self._void: tuple[Drawn | None, str] = (None, "")
+        #: Counter of samplings drawn, so that a feature scan whose curves changed
+        #: meanwhile is made again.
+        self._samplings = 0
         #: Whether this window's expressions use degrees, taken from the context of
         #: each added plot, since it is a worksheet setting.
         self.degrees = False
@@ -781,6 +775,7 @@ class Window2D(QtWidgets.QMainWindow):
         self._range_actions = self._range_strip(bar)
         layout.addWidget(bar)
         layout.addWidget(self.plot, 1)
+        layout.addWidget(self._make_sliders())
         layout.addWidget(self._status_line())
         return holder
 
@@ -913,6 +908,8 @@ class Window2D(QtWidgets.QMainWindow):
         self._loose: dict[int, Any] = {}
         #: The menu's actions, by control name, updated whenever the menu opens.
         self._offered: dict[str, Any] = {}
+        #: The actions that move sliders.
+        self._sliding: list[Any] = []
         self.menu = QtWidgets.QMenu(self)
         self.menu.aboutToShow.connect(self._read_menu)
         self._make_controls()
@@ -932,11 +929,16 @@ class Window2D(QtWidgets.QMainWindow):
             if one.kind is controls.Kind.CHOICE:
                 action = self._choice(one)
             else:
-                keyed = self._keyed if one.menu else None
+                # The sliders' keys mean something else with Shift, so they are matched
+                # with their modifiers, as the menu's are.
+                exact = one.menu or one in controls.SLIDING
+                keyed = self._keyed if exact else None
                 action = commanded(self, keyed, one, handlers[one.name])
+            if one in controls.SLIDING:
+                self._sliding.append(action)
             if not one.menu:
                 for key in loosened(one):
-                    self._loose[key] = action
+                    self._loose.setdefault(key, action)
                 continue
             if group is not None and one.group != group:
                 self.menu.addSeparator()
@@ -965,6 +967,7 @@ class Window2D(QtWidgets.QMainWindow):
             "points.connect": self._toggle_connected,
             "scales.equal": self._equal_scales,
             "view.polar": self._polar_mode,
+            **self.slider_handlers(),
         }
 
     def _choice(self, one: controls.Control) -> Any:
@@ -1001,7 +1004,10 @@ class Window2D(QtWidgets.QMainWindow):
             pointed=None
             if pointed is None
             else controls.Pointed(
-                named=pointed.named, kind=pointed.kind, connected=pointed.connected
+                named=pointed.named,
+                kind=pointed.kind,
+                connected=pointed.connected,
+                varying=bool(pointed.choices),
             ),
         )
 
@@ -1017,7 +1023,7 @@ class Window2D(QtWidgets.QMainWindow):
         existing = self.find(plot.worksheet, plot.label)
         if existing is not None:
             plot.color, plot.paper = existing.color, existing.paper
-            self.remove(existing)
+            self._take_out(existing)
         else:
             index = self._counter % len(PALETTE)
             plot.color, plot.paper = PALETTE[index], PAPER_PALETTE[index]
@@ -1047,6 +1053,7 @@ class Window2D(QtWidgets.QMainWindow):
         self.retitle()
         self._axis_names()
         self._show_trange()
+        self._sync_sliders()
         self._start(plot, fresh=True)
         return plot
 
@@ -1104,7 +1111,13 @@ class Window2D(QtWidgets.QMainWindow):
         return None
 
     def remove(self, plot: Drawn) -> None:
-        """Remove a plot from the window, along with its legend entry."""
+        """Remove a plot from the window, along with its legend entry and the sliders
+        no other plot has."""
+        self._take_out(plot)
+        self._sync_sliders()
+
+    def _take_out(self, plot: Drawn) -> None:
+        """Remove a plot, leaving its sliders for one that takes its place."""
         if plot.item is not None:
             self.item.removeItem(plot.item)
         if plot.fill is not None:
@@ -1170,8 +1183,11 @@ class Window2D(QtWidgets.QMainWindow):
 
     # -- sampling ----------------------------------------------------------
 
-    def _start(self, plot: Drawn, fresh: bool = False) -> None:
+    def _start(self, plot: Drawn, fresh: bool = False, slid: bool = False) -> None:
         """Request sampling of this plot over the visible range.
+
+        After a slider moved (`slid`), the plot stands as it was until the sampling is
+        done, rather than being drawn in outline at every step of a drag.
 
         All expensive work (conversion, lambdify, sampling) happens on the sampling
         thread, so the window stays responsive with slow curves. `resample` decides
@@ -1184,11 +1200,12 @@ class Window2D(QtWidgets.QMainWindow):
         generation = plot.generation
         xrange, yrange = self.canvas.viewRange()
         size = (max(self.plot.width(), 100), max(self.plot.height(), 100))
+        self.sliders.asked(plot)
         self.session.sample(
             resample.keyed(self.number, plot),
             resample.job(plot, xrange, yrange, size, self.degrees),
             lambda answer: self._sampled(plot, generation, fresh, answer),
-            lambda xs, ys: self._outlined(plot, generation, xs, ys),
+            None if slid else lambda xs, ys: self._outlined(plot, generation, xs, ys),
         )
 
     def _outlined(
@@ -1200,9 +1217,23 @@ class Window2D(QtWidgets.QMainWindow):
         plot.item.setData(xs, ys, connect="finite")
 
     def _sampled(self, plot: Drawn, generation: int, fresh: bool, answer: Any) -> None:
-        """Draw the sampled result, or report if there is nothing to draw."""
+        """Draw the sampled result, and sample again if a slider moved meanwhile."""
         if plot.generation != generation or plot.item is None:
             return
+        # The intersections of every curve with this one may have moved.
+        self._samplings += 1
+        for other in self.plots:
+            other.features = None
+        self._draw(plot, fresh, answer)
+        if self.sliders.landed(plot):
+            self._start(plot, slid=True)
+
+    def _draw(self, plot: Drawn, fresh: bool, answer: Any) -> None:
+        """Draw the sampled result, or report if there is nothing to draw."""
+        if self._void[0] is plot:
+            if self._message == self._void[1]:
+                self.say("")
+            self._void = (None, "")
         if isinstance(answer, Exception):
             plot.trouble = str(answer)
             self.session.trouble(self.number, plot.label, str(answer))
@@ -1212,9 +1243,6 @@ class Window2D(QtWidgets.QMainWindow):
             self._shaded(plot, answer)
         elif plot.kind in PARAMETRIZED:
             self._ridden(plot, answer)
-        elif plot.kind is PlotKind.DATA:
-            plot.xs, plot.ys = answer
-            plot.item.setData(plot.xs, plot.ys, connect="finite")
         else:
             plot.closure, plot.xs, plot.ys = answer
             plot.item.setData(plot.xs, plot.ys, connect="finite")
@@ -1280,11 +1308,13 @@ class Window2D(QtWidgets.QMainWindow):
         name = plot.abscissa or plot.variable
         span = f"{roughly(left)} ≤ {name} ≤ {roughly(right)}"
         if plot.kind is PlotKind.IMPLICIT:
-            self.say(f"{plot.label}: no solutions in view for {span}")
-            return
-        # The key comes from the control table, rather than being spelled here.
-        key = controls.keys(controls.control("view.all", controls.FLAT))[0]
-        self.say(f"{plot.label}: no real values for {span} - try {key} to autoscale")
+            said = f"{plot.label}: no solutions in view for {span}"
+        else:
+            # The key comes from the control table, rather than being spelled here.
+            key = controls.keys(controls.control("view.all", controls.FLAT))[0]
+            said = f"{plot.label}: no real values for {span} - try {key} to autoscale"
+        self._void = (plot, said)
+        self.say(said)
 
     def _frame_new(self, plot: Drawn) -> None:
         """Autoscale for a new plot that has points, but none of them in view.
@@ -1959,7 +1989,7 @@ class Window2D(QtWidgets.QMainWindow):
             and other.closure is not None
         ]
         assert plot.closure is not None
-        generation = plot.generation
+        generation, samplings = plot.generation, self._samplings
         crossed = tuple(other.named for other in others)
         # Captured here rather than in the job, since by the time it runs the arrays
         # may have been replaced (see `resample`).
@@ -1972,13 +2002,16 @@ class Window2D(QtWidgets.QMainWindow):
         self.session.sample(
             (self.number, "features", id(plot)),
             work,
-            lambda answer: self._scanned(plot, generation, crossed, backwards, answer),
+            lambda answer: self._scanned(
+                plot, generation, samplings, crossed, backwards, answer
+            ),
         )
 
     def _scanned(
         self,
         plot: Drawn,
         generation: int,
+        samplings: int,
         crossed: tuple[str, ...],
         backwards: bool,
         answer: Any,
@@ -1986,9 +2019,13 @@ class Window2D(QtWidgets.QMainWindow):
         """Store the finished scan, and take the requested step.
 
         The result is dropped if the curve was resampled, trace ended, or the marker
-        moved to another curve.
+        moved to another curve. If only another curve was resampled, as when its slider
+        moved, the scan is made again, since it may cross this one elsewhere now.
         """
         if plot.generation != generation or self._active is not plot:
+            return
+        if self._samplings != samplings:
+            self._find_features(plot, backwards)
             return
         if isinstance(answer, Exception):
             self.say(f"{plot.label}: {answer}")
@@ -2236,8 +2273,9 @@ class Window2D(QtWidgets.QMainWindow):
         """Paint the plot list into the corner of an exported picture.
 
         The legend is a widget over the canvas, not part of the scene, so exports would
-        lack it. The names are painted in paper colors, as in the 3D window. The painter
-        must be scaled to the item's coordinates.
+        lack it. The names are painted in paper colors, as in the 3D window, and the
+        values of the sliders after them, so that the picture says what it shows. The
+        painter must be scaled to the item's coordinates.
         """
         if not self._legend or not self.plots:
             return
@@ -2248,6 +2286,12 @@ class Window2D(QtWidgets.QMainWindow):
             painter.setPen(pg.mkColor(plot.paper))
             painter.drawText(
                 int(corner.x()) + 16, int(corner.y()) + 24 + index * 14, plot.named
+            )
+        shown = [plot for plot in self.plots if plot.visible]
+        painter.setPen(pg.mkColor("k"))
+        for index, line in enumerate(self.sliders.lines(shown), start=len(self.plots)):
+            painter.drawText(
+                int(corner.x()) + 16, int(corner.y()) + 24 + index * 14, line
             )
 
     # -- keys --------------------------------------------------------------
@@ -2294,7 +2338,7 @@ class Window2D(QtWidgets.QMainWindow):
         key = ev.key()
         shift = bool(ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
         keys = QtCore.Qt.Key
-        command = self._keyed.get(pressed(ev)) or self._loose.get(key)
+        command = self._command(ev)
         if command is not None:
             command.trigger()
         elif key == keys.Key_Escape:
@@ -2458,9 +2502,10 @@ class Window2D(QtWidgets.QMainWindow):
         super().changeEvent(ev)
 
     def closeEvent(self, ev: Any) -> None:
-        """Close the range dialog, if open, and report the close to the session."""
-        if self._bounds is not None:
-            self._bounds.close()
+        """Close the dialogs, if open, and report the close to the session."""
+        for dialog in (self._bounds, self.chooser):
+            if dialog is not None:
+                dialog.close()
         self.session.closed(self.number)
         super().closeEvent(ev)
 
@@ -2469,128 +2514,6 @@ class Window2D(QtWidgets.QMainWindow):
 TRACEABLE = frozenset(
     {PlotKind.CURVE, PlotKind.FAMILY, PlotKind.PARAMETRIC, PlotKind.POLAR}
 )
-
-
-class Sheet(QtWidgets.QDialog):
-    """A `plot.forms` form, rendered as a dialog.
-
-    The form defines the fields, labels, groups and buttons; this builds the QDialog.
-    Both windows' dialogs use it, so they look alike.
-
-    The dialog only collects strings; the caller fills and validates the fields.
-    """
-
-    def __init__(self, window: Any, form: forms.Form) -> None:
-        super().__init__(window)
-        self._window = window
-        self.form = form
-        self.setWindowTitle(form.heading.format(number=window.number))
-        self.fields: dict[str, QtWidgets.QLineEdit] = {}
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(10)
-        layout.addWidget(self._headed())
-        for group in form.groups:
-            layout.addWidget(self._grouped(group))
-        layout.addWidget(self._buttons())
-
-    def _headed(self) -> QtWidgets.QWidget:
-        """The dialog's title and subtitle."""
-        holder = QtWidgets.QWidget()
-        column = QtWidgets.QVBoxLayout(holder)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(1)
-        title = QtWidgets.QLabel(self.form.title.format(number=self._window.number))
-        title.setStyleSheet(f"color: {theme.FIELD_TEXT}; font-weight: 600;")
-        subtitle = QtWidgets.QLabel(self.form.subtitle)
-        subtitle.setStyleSheet(f"color: {theme.DIM};")
-        column.addWidget(title)
-        column.addWidget(subtitle)
-        return holder
-
-    def _grouped(self, group: forms.Group) -> QtWidgets.QWidget:
-        """A group of fields, laid out as a grid.
-
-        Row labels go at the start of each row, with column headings above. Fields
-        with their own labels get them in front.
-        """
-        box = QtWidgets.QGroupBox(group.title)
-        grid = QtWidgets.QGridLayout(box)
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
-        headed = any(row.label for row in group.rows)
-        for column, head in enumerate(group.heads):
-            grid.addWidget(self._head(head), 0, column + (1 if headed else 0))
-        for row, line in enumerate(group.rows, start=1 if group.heads else 0):
-            if headed:
-                grid.addWidget(self._label(line.label), row, 0)
-            for column, name in enumerate(line.fields):
-                one = self.form.field(name)
-                at = column * (1 if group.heads else 2) + (1 if headed else 0)
-                if one.label:
-                    grid.addWidget(self._label(one.label), row, at)
-                grid.addWidget(self._field(one), row, at + (1 if one.label else 0))
-        return box
-
-    def _buttons(self) -> QtWidgets.QWidget:
-        """The form's buttons, with the primary one highlighted.
-
-        A button box places buttons according to platform convention. A form without
-        buttons gets the standard OK and Cancel.
-        """
-        if not self.form.buttons:
-            standard = QtWidgets.QDialogButtonBox.StandardButton
-            buttons = QtWidgets.QDialogButtonBox(standard.Ok | standard.Cancel)
-            buttons.button(standard.Ok).setObjectName(theme.PRIMARY)
-            buttons.accepted.connect(self.accept)
-            buttons.rejected.connect(self.reject)
-            return buttons
-        roles = {
-            forms.Role.APPLY: QtWidgets.QDialogButtonBox.ButtonRole.ApplyRole,
-            forms.Role.RESET: QtWidgets.QDialogButtonBox.ButtonRole.ResetRole,
-            forms.Role.CLOSE: QtWidgets.QDialogButtonBox.ButtonRole.RejectRole,
-        }
-        buttons = QtWidgets.QDialogButtonBox()
-        for one in self.form.buttons:
-            button = buttons.addButton(one.label, roles[one.role])
-            if one.primary:
-                button.setObjectName(theme.PRIMARY)
-        buttons.clicked.connect(
-            lambda button: self.answered(self._role(button.text()))
-        )
-        return buttons
-
-    def _role(self, label: str) -> forms.Role:
-        """The role of a button, found by its label."""
-        return next(one.role for one in self.form.buttons if one.label == label)
-
-    def answered(self, role: forms.Role) -> None:
-        """Handle one of the form's buttons. Does nothing unless overridden."""
-
-    def _field(self, one: forms.Field) -> QtWidgets.QLineEdit:
-        edit = theme.field(one.width)
-        self.fields[one.name] = edit
-        return edit
-
-    def _label(self, text: str) -> QtWidgets.QLabel:
-        label = QtWidgets.QLabel(text)
-        label.setStyleSheet(f"color: {theme.TEXT};")
-        return label
-
-    def _head(self, text: str) -> QtWidgets.QLabel:
-        head = QtWidgets.QLabel(text)
-        head.setAlignment(QtCore.Qt.AlignmentFlag.AlignHCenter)
-        head.setStyleSheet(f"color: {theme.DIM};")
-        return head
-
-    def said(self, names: Sequence[str]) -> tuple[str, ...]:
-        """The texts of the named fields, in order."""
-        return tuple(self.fields[name].text() for name in names)
-
-    def fill(self, texts: dict[str, str]) -> None:
-        """Fill the named fields with texts."""
-        for name, text in texts.items():
-            self.fields[name].setText(text)
 
 
 class Bounds(Sheet):

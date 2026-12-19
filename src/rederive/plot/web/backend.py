@@ -69,6 +69,8 @@ from rederive.plot.model import (
 )
 from rederive.plot.protocol import PARAMETRIZED, PlotKind, Prefer, WindowKind
 from rederive.plot.session import said
+from rederive.plot.sliders import FIELDS as SLIDER_FIELDS
+from rederive.plot.sliders import Sliders, Sliding
 from rederive.plot.web import protocol as asking
 from rederive.syntax import ParseState
 
@@ -108,9 +110,10 @@ class Shown(Plot):
     serial: int = 0
     #: Current resample generation. The page drops answers for older generations.
     generation: int = 0
-    #: Whether this plot has been sampled. Data plots are sampled only once, since
-    #: per `plot/resample.py` a constant matrix is the same at every zoom.
-    sampled: bool = False
+    #: The slider values this plot was last sampled at, if it was. Data plots are
+    #: sampled only once at each, since per `plot/resample.py` a matrix is the same at
+    #: every zoom.
+    sampled: tuple[float, ...] | None = None
     hidden: bool = False
 
     @property
@@ -137,6 +140,80 @@ class Standing(Surface):
     #: The box an implicit surface's last evaluation was asked for, which is the box
     #: it is sampled over, so that one already on its way isn't asked for again.
     asked: view.Spans | None = None
+    #: Whether its last evaluation was asked for because a slider moved, which leaves
+    #: the pane's box as it is.
+    slid: bool = False
+
+
+class SlidingPane(Sliding):
+    """The sliders of a pane, which the page draws under its picture."""
+
+    page: Any
+
+    def _make_sliders(self) -> None:
+        self.sliders = Sliders()
+        #: The plot that the `Variables...` form now open is about.
+        self._choosing: Any = None
+
+    def _slider_commands(self) -> dict[str, Callable[[Any], None]]:
+        """The commands of the sliders' keys and of `Variables...`."""
+        return {
+            name: lambda _value, run=run: run()
+            for name, run in self.slider_handlers().items()
+        }
+
+    def _slider_callbacks(self) -> dict[str, Callable[..., Any]]:
+        """What the page calls as its sliders are moved, clicked and typed into."""
+        return {
+            "slid": lambda name, position: self.slide(str(name), int(position)),
+            "selected": lambda name: self.select_slider(str(name)),
+            "slider": lambda name, field, text: self.type_slider(
+                str(name), str(field), str(text)
+            ),
+        }
+
+    def say(self, message: str) -> None:
+        """Show a message on the pane's status line."""
+        self.page.said(message)
+
+    def _show_sliders(self) -> None:
+        """Have the page draw the sliders, and know what a picture says of them."""
+        rows = [
+            {
+                "name": slider.name,
+                **dict(zip(SLIDER_FIELDS, slider.texts(), strict=True)),
+                "steps": slider.steps,
+                "position": slider.position,
+                "selected": slider.name == self.sliders.selected,
+            }
+            for slider in self.sliders
+        ]
+        shown = [plot for plot in self.plots if plot.visible]
+        self.page.sliders(_js(rows), _js(list(self.sliders.lines(shown))))
+
+    def _restore_slider(self, name: str, field: str) -> None:
+        self._show_sliders()
+
+    def _evaluated(self, key: Any, node: Any, done: Callable[[float], None]) -> None:
+        """Have the worker evaluate a typed expression, as it does a form's bounds."""
+        request = asking.Numbers(
+            pane=self.number, nodes=(node,), context=self._context
+        )
+
+        def answered(answer: Any) -> None:
+            one = isinstance(answer, (tuple, list)) and len(answer) == 1
+            done(float(answer[0]) if one else float("nan"))
+
+        self.session.sample(key, lambda _report: request, answered)
+
+    def _ask_variables(self, plot: Any, form: forms.Form, text: str) -> None:
+        self._choosing = plot
+        self.page.ask(_form(form, self.number), _js([text]))
+
+    def _take_variables(self, values: Any) -> None:
+        """Draw the plot the form was about over the variables typed there."""
+        if self._choosing in self.plots:
+            self._chosen(self._choosing, str(next(iter(values), "")))
 
 
 class WebBackend:
@@ -203,7 +280,7 @@ class WebBackend:
         return to_js(proxies, dict_converter=js.Object.fromEntries)
 
 
-class Pane:
+class Pane(SlidingPane):
     """One 2D plot window, drawn by the page and tracked here.
 
     Implements what the session asks of a window, plus callbacks for the page: the
@@ -241,6 +318,7 @@ class Pane:
         self._pointed: Shown | None = None
         #: The plot last traced, which selects whose parameter range the tool row shows.
         self._ridden: Shown | None = None
+        self._make_sliders()
         self.page = backend.page.open(
             number,
             # Resample debounce delay, shared with the desktop via `plot/resample.py`.
@@ -269,6 +347,7 @@ class Pane:
                     "spanned": self.spanned,
                     "copied": self.copied,
                     "exported": self.exported,
+                    **self._slider_callbacks(),
                 }
             ),
         )
@@ -289,7 +368,7 @@ class Pane:
         existing = self.find(plot.worksheet, plot.label)
         if existing is not None:
             shown.color, shown.paper = existing.color, existing.paper
-            self.remove(existing)
+            self._take_out(existing)
         else:
             index = self._counter % len(PALETTE)
             shown.color, shown.paper = PALETTE[index], PAPER_PALETTE[index]
@@ -307,11 +386,17 @@ class Pane:
         self.retitle()
         self._axes()
         self._parameter()
+        self._sync_sliders()
         self._start(shown, fresh=True)
         return shown
 
     def remove(self, plot: Shown) -> None:
-        """Remove one plot from the pane."""
+        """Remove one plot from the pane, and the sliders no other plot has."""
+        self._take_out(plot)
+        self._sync_sliders()
+
+    def _take_out(self, plot: Shown) -> None:
+        """Remove a plot, leaving its sliders for one that takes its place."""
         if plot in self.plots:
             self.plots.remove(plot)
             self.page.remove(plot.serial)
@@ -484,7 +569,7 @@ class Pane:
         for plot in self.plots:
             plot.reread(self.polar)
             plot.trange, plot.bounds = turns(plot.context, 1)[0], None
-            plot.sampled = False
+            plot.sampled = None
             self.page.respec(plot.serial, self._spec(plot))
             self._start(plot)
         # A plot's parameter and axes depend on its reading, so the range fields and
@@ -512,6 +597,7 @@ class Pane:
             return
         plot.hidden = bool(hidden)
         self.page.respec(plot.serial, self._spec(plot))
+        self._show_sliders()
         if not plot.hidden:
             self._start(plot)
 
@@ -535,14 +621,19 @@ class Pane:
     def typed(self, name: Any, values: Any, role: Any = None) -> None:
         """Handle an applied form.
 
-        `role` is the form button pressed. A 2D pane's single form has one button, but
-        `role` is checked anyway so the interface matches the 3D inspector's.
+        `role` is the form button pressed. A 2D pane's forms have one button, but `role`
+        is checked anyway so the interface matches the 3D inspector's.
 
-        The form is the four view bounds, which are expressions like `-π`, not just
-        floats. `plot/forms.py` parses them with the last plot's grammar, and the worker
-        evaluates them, since the main thread evaluates nothing.
+        The form is that of `Variables...`, or the four view bounds, which are
+        expressions like `-π`, not just floats. `plot/forms.py` parses them with the
+        last plot's grammar, and the worker evaluates them, since the main thread
+        evaluates nothing.
         """
-        if str(name) != forms.RANGE.name or not _applying(role):
+        if not _applying(role):
+            return
+        if str(name) == forms.VARIABLES.name:
+            self._take_variables(values)
+        if str(name) != forms.RANGE.name:
             return
         texts = [str(one) for one in values]
         nodes = forms.parsed(texts, self._state)
@@ -671,6 +762,7 @@ class Pane:
             "plot.remove": lambda _value: self._drop(),
             "points.connect": lambda _value: self._reconnect(),
             "points.size": lambda value: self._resize(value),
+            **self._slider_commands(),
         }
 
     def command(self, name: Any, value: Any = None) -> None:
@@ -715,7 +807,10 @@ class Pane:
             pointed=None
             if pointed is None
             else controls.Pointed(
-                named=pointed.named, kind=pointed.kind, connected=pointed.connected
+                named=pointed.named,
+                kind=pointed.kind,
+                connected=pointed.connected,
+                varying=bool(pointed.choices),
             ),
         )
 
@@ -856,15 +951,16 @@ class Pane:
 
     # -- sampling ----------------------------------------------------------
 
-    def _start(self, plot: Shown, fresh: bool = False) -> None:
-        """Request a sampling of this plot over the current view.
+    def _start(self, plot: Shown, fresh: bool = False, slid: bool = False) -> None:
+        """Request a sampling of this plot over the current view, or at new values of
+        its sliders if only those moved (`slid`).
 
         `plot/resample.py`'s rule that data plots are sampled only once is
         reimplemented here, since it reads samples and this side has none.
         """
         if plot.hidden:
             return
-        if plot.kind is PlotKind.DATA and plot.sampled:
+        if plot.kind is PlotKind.DATA and plot.sampled == plot.slider_values:
             return
         plot.generation += 1
         (left, right), (low, high) = self._where()
@@ -877,17 +973,21 @@ class Pane:
             yrange=(low, high),
             size=self._size(),
             degrees=self.degrees,
+            slid=slid,
         )
-        plot.sampled = True
+        generation = plot.generation
+        self.sliders.asked(plot)
+        plot.sampled = plot.slider_values
         self.page.starting(plot.serial, plot.generation, fresh)
         self.session.sample(
             (self.number, plot.serial),
             lambda _report: request,
-            lambda answer: self._answered(plot, answer),
+            lambda answer: self._answered(plot, generation, answer),
         )
 
-    def _answered(self, plot: Shown, answer: Any) -> None:
-        """Handle a finished sampling, as reported by the page.
+    def _answered(self, plot: Shown, generation: int, answer: Any) -> None:
+        """Handle a finished sampling, as reported by the page, and sample the plot
+        again if a slider moved meanwhile.
 
         The arrays were already drawn by the page; only an error arrives here, and is
         reported to the app.
@@ -896,6 +996,8 @@ class Pane:
         plot.trouble = message
         if message:
             self.session.trouble(self.number, plot.label, message)
+        if plot.generation == generation and self.sliders.landed(plot):
+            self._start(plot, slid=True)
 
     def _said(self, answer: Any) -> None:
         """Handle a finished reading or scan, reporting only failures."""
@@ -952,7 +1054,7 @@ class Pane:
         return (max(float(shown[4]), 100.0), max(float(shown[5]), 100.0))
 
 
-class Solid:
+class Solid(SlidingPane):
     """One 3D plot window, drawn by the page and tracked here.
 
     Like `Pane` but simpler: there's no view to move, trace marker or framing. It owns
@@ -975,6 +1077,7 @@ class Solid:
         self.number = number
         self.backend = backend
         self.plots: list[Standing] = []
+        self.polar = False
         self.current = False
         self.title = ""
         #: Whether a demonstration step is showing here, which decides whether the pane
@@ -1009,6 +1112,7 @@ class Solid:
         self._serial = 0
         #: The surface under the last context menu, which per-surface entries act on.
         self._pointed: Standing | None = None
+        self._make_sliders()
         self.page = backend.solids.open(
             number,
             _controls(controls.SOLID, self.commands()),
@@ -1030,6 +1134,7 @@ class Solid:
                     "typed": self.typed,
                     "copied": self.copied,
                     "exported": self.exported,
+                    **self._slider_callbacks(),
                 }
             ),
         )
@@ -1053,7 +1158,7 @@ class Solid:
             standing.color, standing.paper = existing.color, existing.paper
             standing.wire = existing.wire
             standing.ranges = kept_ranges(existing, standing)
-            self.remove(existing)
+            self._take_out(existing)
         else:
             index = self._counter % len(SOLID_PALETTE)
             standing.color, standing.paper = SOLID_PALETTE[index], SOLID_PAPER[index]
@@ -1070,11 +1175,18 @@ class Solid:
         self._axes()
         self._parameters()
         self._offered()
+        self._sync_sliders()
         self._start(standing)
         return standing
 
     def remove(self, plot: Standing) -> None:
-        """Remove one surface from the pane and recompute the box without it."""
+        """Remove one surface from the pane, with the sliders no other one has, and
+        recompute the box without it."""
+        self._take_out(plot)
+        self._sync_sliders()
+
+    def _take_out(self, plot: Standing) -> None:
+        """Remove a surface, leaving its sliders for one that takes its place."""
         if plot in self.plots:
             self.plots.remove(plot)
             self.page.remove(plot.serial)
@@ -1277,13 +1389,19 @@ class Solid:
         then show; that is how typed bounds that came to no range revert, and whether
         the answer's own words, such as that it has nothing to draw, must stand rather
         than the box's. The spans are pooled into the pane's box via `plot/view.py`,
-        and any mesh built for a different box is rebuilt. An implicit surface has no
-        spans, since it is sampled over the box rather than sizing it.
+        and any mesh built for a different box is rebuilt, unless only a slider moved. An
+        implicit surface has no spans, since it is sampled over the box rather than
+        sizing it.
         """
         plot = self._plot(serial)
         if plot is None:
             return
         plot.spans = _spans(span)
+        if plot.slid:
+            # The box's own words still hold, as the box does.
+            if self._framed and not quiet:
+                self.page.said(self._framed)
+            return
         plot.standing = _box(drawn)
         ranges = _ranges(parameters)
         if plot.spatial and ranges:
@@ -1339,6 +1457,7 @@ class Solid:
             return
         plot.hidden = bool(hidden)
         self.page.respec(plot.serial, self._spec(plot))
+        self._show_sliders()
         self._rebox()
 
     # -- controls ----------------------------------------------------------
@@ -1369,6 +1488,7 @@ class Solid:
             "legend": lambda _value: self.page.legend(),
             "surface.wire": lambda _value: self._rewire_one(),
             "plot.remove": lambda _value: self._drop(),
+            **self._slider_commands(),
         }
 
     def command(self, name: Any, value: Any = None) -> None:
@@ -1409,7 +1529,10 @@ class Solid:
             pointed=None
             if pointed is None
             else controls.Pointed(
-                named=pointed.named, kind=pointed.kind, wire=pointed.wire
+                named=pointed.named,
+                kind=pointed.kind,
+                wire=pointed.wire,
+                varying=bool(pointed.choices),
             ),
         )
 
@@ -1470,7 +1593,7 @@ class Solid:
         return [end for span in self._current() for end in ends(*span)]
 
     def typed(self, name: Any, values: Any, role: Any = None) -> None:
-        """Handle an inspector button.
+        """Handle an inspector button, or the variables typed for a plot.
 
         `View all` returns the box to the plots, undoing a typed one. `Apply` takes
         the nine fields, the box's ends and the camera, as expressions such as `-π`:
@@ -1478,6 +1601,8 @@ class Solid:
         the domain fields are. Either way the box fields are refilled to match the
         result.
         """
+        if str(name) == forms.VARIABLES.name and _applying(role):
+            self._take_variables(values)
         if str(name) != forms.VIEW.name:
             return
         if str(role or "") == forms.Role.RESET:
@@ -1578,13 +1703,17 @@ class Solid:
         for plot in self.plots:
             self._start(plot)
 
-    def _start(self, plot: Standing) -> None:
+    def _start(self, plot: Standing, slid: bool = False) -> None:
         """Request this surface's geometry over the domain and grid, or for an implicit
         surface, over the box as it stands.
+
+        After a slider moved (`slid`), the box stays as it is, so that what changes in
+        the picture is the surface; one that was never drawn still gets its box.
 
         This is the only thing that starts an evaluation; camera moves never do.
         """
         plot.generation += 1
+        plot.slid = slid and plot.standing is not None
         request = asking.Grid(
             pane=self.number,
             plot=plot.serial,
@@ -1593,15 +1722,17 @@ class Solid:
             xdomain=self.xdomain,
             ydomain=self.ydomain,
             grid=self.grid,
-            box=self._box(plot),
+            box=self._current() if plot.slid else self._box(plot),
         )
+        generation = plot.generation
+        self.sliders.asked(plot)
         if plot.implicit:
             plot.asked = request.box
         self.page.starting(plot.serial, plot.generation)
         self.session.sample(
             (self.number, plot.serial),
             lambda _report: request,
-            lambda answer: self._answered(plot, answer),
+            lambda answer: self._answered(plot, generation, answer),
         )
 
     def _box(self, plot: Standing) -> view.Spans | None:
@@ -1706,8 +1837,9 @@ class Solid:
             self.page.unsaid(self._framed)
         self._framed = said
 
-    def _answered(self, plot: Standing, answer: Any) -> None:
-        """Handle a finished evaluation, as reported by the page.
+    def _answered(self, plot: Standing, generation: int, answer: Any) -> None:
+        """Handle a finished evaluation, as reported by the page, and evaluate the
+        surface again if a slider moved meanwhile.
 
         The arrays were already drawn by the page; only an error arrives here, and is
         reported to the app.
@@ -1716,6 +1848,8 @@ class Solid:
         plot.trouble = message
         if message:
             self.session.trouble(self.number, plot.label, message)
+        if plot.generation == generation and self.sliders.landed(plot):
+            self._start(plot, slid=True)
 
     # -- bookkeeping -------------------------------------------------------
 
@@ -1905,8 +2039,10 @@ def _named(request: Any) -> str:
 
 
 def _bare(plot: Shown) -> Plot:
-    """Strip a `Shown` down to a plain `Plot` for the worker, without pane bookkeeping."""
-    return Plot(**{name: getattr(plot, name) for name in Plot.__dataclass_fields__})
+    """Strip a `Shown` down to a plain `Plot` for the worker, without pane bookkeeping
+    or the request it was made from."""
+    fields = {name: getattr(plot, name) for name in Plot.__dataclass_fields__}
+    return Plot(**{**fields, "source": None})
 
 
 def _solid(plot: Standing) -> Surface:
@@ -1915,9 +2051,8 @@ def _solid(plot: Standing) -> Surface:
     Unlike a curve, the color matters to the worker, since it computes the shaded
     per-vertex colors.
     """
-    return Surface(
-        **{name: getattr(plot, name) for name in Surface.__dataclass_fields__}
-    )
+    fields = {name: getattr(plot, name) for name in Surface.__dataclass_fields__}
+    return Surface(**{**fields, "source": None})
 
 
 def _look() -> Any:

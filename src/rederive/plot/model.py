@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from rederive.engine.context import Angle, Context
 from rederive.model.expr import Kind, Node
-from rederive.plot.protocol import SHAPES, SPATIAL, Options, PlotKind
+from rederive.plot.protocol import SHAPES, SPATIAL, Add, Options, PlotKind
 from rederive.syntax import ParseState
 from rederive.syntax.names import GREEK_NAMES
 
@@ -329,11 +329,23 @@ class Plot:
     #: Whether the plot is read in polar coordinates, which are those of the window it
     #: is in (see `reread`).
     polar: bool = False
+    #: The values of the plot's sliders, one per name in `options.sliders`, which the
+    #: window's sliders set.
+    slider_values: tuple[float, ...] = ()
+    #: The request the plot was made from, as it was read, for reading its expression
+    #: over other variables.
+    source: Add | None = None
 
     @property
     def named(self) -> str:
         """The plot's name in the legend and the status line."""
         return naming(self.label, self.text)
+
+    @property
+    def choices(self) -> tuple[str, ...]:
+        """The variables of the plot's expression, some of which it is drawn over."""
+        subject = None if self.source is None else self.source.subject
+        return () if subject is None else subject.variables
 
     @property
     def variable(self) -> str:
@@ -342,7 +354,32 @@ class Plot:
         This is the abscissa of a function, the parameter of a parametric pair, or the
         angle of a polar curve.
         """
-        return self.options.variables[0] if self.options.variables else "x"
+        names = self.options.variables
+        return names[0] if names else self._unused("x")
+
+    def _unused(self, *names: str, other: str = "") -> str:
+        """A name for a variable the expression doesn't hold: the first of `names`, or
+        else letter, that is none of its variables or sliders, nor `other`."""
+        taken = (*self.options.variables, *self.options.sliders, other)
+        letters = "xyztuvwabcdefghijklmnopqrs"
+        return next(name for name in (*names, *letters) if name not in taken)
+
+    @property
+    def arguments(self) -> tuple[str, ...]:
+        """The variables the plot's closure takes, in order: those it is drawn over,
+        and then its sliders, set to `slider_values` (see `evaluate.slid`)."""
+        names = self.options.variables
+        if self.kind in FIELDS or self.kind in SOLIDS:
+            names = self.axes
+        elif self.kind is PlotKind.POLAR:
+            names = self.curve.variables or (self._unused("t"),)
+        elif self.kind is PlotKind.PARAMETRIC:
+            names = names or (self._unused("t"),)
+        elif self.kind in FUNCTIONS:
+            names = (self.variable,)
+        elif self.kind in (PlotKind.DATA, PlotKind.POINTS):
+            names = ()
+        return (*names, *self.options.sliders)
 
     @property
     def parameter(self) -> str:
@@ -423,12 +460,15 @@ class Plot:
         """
         names = self.options.variables
         if self.polar:
-            return polar_axes(names)
+            radius, angle = polar_axes(names)
+            radius = radius if radius in names else self._unused(radius)
+            angle = angle if angle in names else self._unused(angle, other=radius)
+            return radius, angle
         if len(names) >= 2:
             return names[0], names[1]
         order = list(self.context.order)
-        lone = names[0] if names else "x"
-        other = next((name for name in order[:2] if name != lone), "y")
+        lone = names[0] if names else self._unused("x")
+        other = self._unused(*order[:2], "y", other=lone)
         if lone in order and other in order and order.index(other) < order.index(lone):
             return other, lone
         return lone, other
@@ -501,6 +541,14 @@ class Surface(Plot):
     def papers(self) -> tuple[str, ...]:
         """The colors of the plot's parts on paper."""
         return _cycled(SOLID_PAPER, self.paper)
+
+    @property
+    def arguments(self) -> tuple[str, ...]:
+        """The variables the closure takes, in order (see `Plot.arguments`): a
+        surface's axes or a shape's parameters, and then the sliders."""
+        if self.kind in PARAMETERS:
+            return (*self.parameters, *self.options.sliders)
+        return super().arguments
 
     @property
     def axes(self) -> tuple[str, str]:

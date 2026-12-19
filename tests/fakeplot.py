@@ -40,6 +40,8 @@ class FakeWindow:
         #: wire look reaches a real window.
         self.preferences = preferences
         self.plots = []
+        #: Whether the coordinates are polar; a test sets it.
+        self.polar = False
         self.current = False
         self.title = ""
         #: How many times a plot was added here and the window brought to the front.

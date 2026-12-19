@@ -18,11 +18,12 @@ and a backend may lay out a form its own way.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from rederive.model.expr import Node
+from rederive.model.expr import Kind, Node
 from rederive.plot.model import roughly
 from rederive.plot.protocol import SPATIAL, PlotKind
 from rederive.plot.view import MAX_GRID
@@ -39,7 +40,11 @@ __all__ = [
     "PARAMETERS",
     "PARAMETER_EXPRESSIONS",
     "RANGE",
+    "STRANGE",
     "TRANGE",
+    "UNDRAWABLE",
+    "VARIABLES",
+    "VARIABLE_NAMES",
     "VIEW",
     "VIEW_EXPRESSIONS",
     "Button",
@@ -57,8 +62,10 @@ __all__ = [
     "evaluating",
     "framed",
     "named",
+    "named_variables",
     "parsed",
     "showing",
+    "varying",
     "viewed",
 ]
 
@@ -232,6 +239,17 @@ VIEW = Form(
     ),
 )
 
+#: The variables a plot is drawn over, typed as names; its others are sliders. The
+#: title and the subtitle name the expression and its variables (see `varying`).
+VARIABLES = Form(
+    name="variables",
+    heading="Variables of {label}",
+    title="Variables of {label}",
+    subtitle="draw over some of {names}; the others are sliders",
+    fields=(Field("over", "Draw over", width=140),),
+    groups=(Group(title="", rows=(Row("", ("over",)),)),),
+)
+
 #: The domain a 3D window evaluates over and its sampling grid. Unlike the inspector,
 #: changing these requires re-evaluation.
 DOMAIN = Strip(
@@ -335,6 +353,10 @@ DOMAIN_BACKWARDS = "The domain runs from a lower bound to a higher one"
 GRID_NUMBERS = "The grid is a pair of numbers"
 EVALUATING = "Evaluating over the new domain at {nx} by {ny}"
 VIEW_EXPRESSIONS = "The view is described in expressions, like -π or 2π"
+SLIDER_EXPRESSIONS = "The {name} slider takes expressions, like -π or π/2"
+VARIABLE_NAMES = "The variables are names, like x or s, t"
+STRANGE = "{label} has no variable {name}"
+UNDRAWABLE = "{label} can't be drawn over {names} in a {kind} window"
 
 
 def parsed(texts: Sequence[str], state: ParseState) -> tuple[Node, ...] | None:
@@ -346,6 +368,28 @@ def parsed(texts: Sequence[str], state: ParseState) -> tuple[Node, ...] | None:
         return tuple(parse_expression(text.strip(), state).node for text in texts)
     except DeriveSyntaxError:
         return None
+
+
+def varying(label: str, names: Sequence[str]) -> Form:
+    """The form asking which of its variables `names` the expression `label` is drawn
+    over. A backend puts the window's number into the headings of a form, so braces in
+    `label` are doubled."""
+    label = label.replace("{", "{{").replace("}", "}}")
+    return replace(
+        VARIABLES,
+        heading=VARIABLES.heading.format(label=label),
+        title=VARIABLES.title.format(label=label),
+        subtitle=VARIABLES.subtitle.format(names=", ".join(names)),
+    )
+
+
+def named_variables(text: str, state: ParseState) -> tuple[str, ...] | None:
+    """The names typed into the `VARIABLES` form, apart by commas or spaces, or None if
+    something there is no name. They are read as in the worksheet, so `theta` is θ."""
+    nodes = parsed([one for one in re.split(r"[,\s]+", text) if one], state)
+    if nodes is None or any(node.kind is not Kind.NAME for node in nodes):
+        return None
+    return tuple(dict.fromkeys(str(node.value) for node in nodes))
 
 
 def counts(texts: Sequence[str], most: int = MAX_GRID) -> tuple[int, int] | None:
@@ -391,8 +435,10 @@ def showing(left: float, right: float, bottom: float, top: float) -> str:
 
 
 def named(parameters: Sequence[str]) -> str:
-    """The parameters of a plot, named together in a message, as in `s and t`."""
-    return " and ".join(parameters)
+    """The parameters of a plot, named together in a message, as in `s and t` or
+    `r, s and t`."""
+    *others, last = parameters or ("",)
+    return f"{', '.join(others)} and {last}" if others else last
 
 
 def evaluating(grid: tuple[int, int]) -> str:

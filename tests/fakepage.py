@@ -62,6 +62,9 @@ class FakePane:
         #: The axis names, and which plot the parameter range fields refer to.
         self.axes = ("", "")
         self.parameters = (None, "", "", "")
+        #: The sliders under the picture, and what a picture says of them.
+        self.rows = []
+        self.lines = []
         #: The form currently shown over the pane, as passed to the page.
         self.form = None
         self.values = ()
@@ -89,6 +92,9 @@ class FakePane:
         self.form = form
         self.values = tuple(values)
         self.done.append("ask")
+
+    def sliders(self, rows, lines):
+        self.rows, self.lines = list(rows), list(lines)
 
     def copy(self):
         self.done.append("copy")
@@ -191,6 +197,9 @@ class FakeSolid:
         #: What the parameter fields show: the plot, its parameters' names and the
         #: bounds, or None while they are hidden.
         self.parametric = None
+        #: The sliders under the picture, and what a picture says of them.
+        self.rows = []
+        self.lines = []
         #: Which groups of the domain strip are shown: x, y and the grid.
         self.offered_groups = None
         self.say = handlers
@@ -305,6 +314,13 @@ class FakeSolid:
 
     def said(self, message):
         self.message = message
+
+    def ask(self, form, values):
+        self.form_asked, self.values = form, tuple(values)
+        self.done.append("ask")
+
+    def sliders(self, rows, lines):
+        self.rows, self.lines = list(rows), list(lines)
 
     def unsaid(self, message):
         if self.message == message:

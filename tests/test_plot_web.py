@@ -483,6 +483,7 @@ FLAT_CONTROLS = (
     ("image.export", "Export...", "Ctrl+S", "Ctrl+S", True),
     ("clear", "Clear", "Del", "Delete", True),
     ("close", "Close", "Q", "q", True),
+    ("plot.variables", "Variables...", "", "", True),
     ("plot.remove", "Remove", "", "", True),
     ("points.connect", "Connect points", "", "", True),
     ("points.size", "Point size", "", "", True),
@@ -505,7 +506,7 @@ SOLID_CONTROLS = (
 
 
 #: Menu entries present only when the click was over a plot.
-_POINTED = ("plot.remove", "points.connect", "points.size")
+_POINTED = ("plot.variables", "plot.remove", "points.connect", "points.size")
 
 
 def _flat(pointed=jsnull, **fields):
@@ -953,11 +954,15 @@ def _fields(body):
 
 
 def _asked(named):
-    """Every method a backend pane class calls on its page object."""
+    """Every method a backend pane class calls on its page object, itself or in what it
+    shares with the other kind of pane."""
     source = Path(backend.__file__).read_text(encoding="utf-8")
-    start = source.index(f"\nclass {named}:\n")
-    body = source[start : source.find("\n\nclass ", start + 1)]
-    return set(re.findall(r"self\.page\.([A-Za-z_]\w*)\(", body))
+    called = set()
+    for opening in (f"\nclass {named}(SlidingPane):\n", "\nclass SlidingPane(Sliding):\n"):
+        start = source.index(opening)
+        body = source[start : source.find("\n\nclass ", start + 1)]
+        called |= set(re.findall(r"self\.page\.([A-Za-z_]\w*)\(", body))
+    return called
 
 
 @pytest.mark.parametrize("module, named, fake", DRAWN)

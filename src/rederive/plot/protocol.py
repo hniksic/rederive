@@ -15,9 +15,10 @@ the app can classify an expression and name it in a refusal.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import StrEnum
 
+from rederive.engine.boundary import Allowed
 from rederive.engine.context import Context
 from rederive.model.expr import Node
 from rederive.syntax import ParseState
@@ -38,13 +39,13 @@ __all__ = [
     "Placed",
     "Prefer",
     "Preferred",
-    "Reading",
     "Refused",
     "Release",
     "Reply",
     "Request",
     "Shutdown",
     "Stepped",
+    "Subject",
     "Traced",
     "Trouble",
     "WindowInfo",
@@ -134,8 +135,8 @@ def dimension(kind: PlotKind) -> WindowKind:
 
 
 #: The kinds windows can draw, currently all of them. Both sides refuse plots of other
-#: kinds. It is kept so that future kinds (such as a slider) can be recognized before
-#: they are drawable and named in the refusal.
+#: kinds. It is kept so that future kinds can be recognized before they are drawable and
+#: named in the refusal.
 DRAWN = frozenset(PlotKind)
 
 #: Kinds drawn over a parameter, to which the 2D window's range fields apply. They are
@@ -190,12 +191,13 @@ class Member:
     The kind and variables are those of the member alone, so `x = 4` in
     `[x = 4, x - 6, x^2]` is an implicit curve beside two functions of x, and each row
     of a matrix of three columns is a parametric surface or a space curve in its own
-    parameters.
+    parameters. `sliders` are the ones of the whole expression that the member holds.
     """
 
     kind: PlotKind
     variables: tuple[str, ...] = ()
     vertical: str = ""
+    sliders: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -238,9 +240,11 @@ class Options:
     `vertical` is the vertical axis name if the expression gives one, like the `z` of
     `z = x^2 + y^2`.
 
-    `texts` are the one-line renderings of a family's elements, made app-side like
-    `text`, since the host never renders expressions. `members` says how each element
-    is drawn; without it, every element is a curve or a surface in `variables`.
+    `sliders` are the expression's other variables, each set by a slider of the window.
+
+    `texts` are the one-line renderings of a family's elements, made like `text` (see
+    `model.plotting.drawn`). `members` says how each element is drawn; without it, every
+    element is a curve or a surface in `variables`.
 
     The rest describe how a data plot draws its points. None means "use the
     preferences", filled in by the host from the last `Prefer` it received.
@@ -250,6 +254,7 @@ class Options:
     vertical: str = ""
     texts: tuple[str, ...] = ()
     members: tuple[Member, ...] = ()
+    sliders: tuple[str, ...] = ()
     connected: bool | None = None
     point_size: float | None = None
 
@@ -258,14 +263,23 @@ class Options:
 
 
 @dataclass(frozen=True)
-class Reading:
-    """How an expression is drawn in the kind of window its `Add` doesn't choose: the
-    surface `z = SIN(x)` for the curve `SIN(x)`, the cylinder for the circle
-    `x^2 + y^2 = 4`."""
+class Subject:
+    """The expression of an `Add` before it is read as a plot of some kind, so that the
+    window it lands in can read it (see `model.plotting`).
 
-    kind: PlotKind
+    `SIN(x)` is a curve in a 2D window and the surface `z = SIN(x)` in a 3D one, and
+    `SIN(m*x)` is a curve over x with a slider for m, or over m with one for x if the
+    user says so there.
+
+    `node` is the whole tree, `variables` its variables, most main first, `relation` the
+    relation operator it comes to, if any, and `allowed` the values declared for those
+    variables that have a declaration.
+    """
+
     node: Node
-    options: Options = field(default_factory=Options)
+    variables: tuple[str, ...] = ()
+    relation: str | None = None
+    allowed: tuple[Allowed, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -276,16 +290,15 @@ class Add:
     the user last activated, opening one if none exists. A `WindowKind` asks for a new
     window of that kind, and a number names an open window.
 
-    `kind`, `node` and `options` are how the expression is drawn in the kind of window
-    it chooses where none is open, and `other`, if there is one, how it is drawn in the
-    other kind. The window decides which is drawn (see `reading`).
+    `kind`, `node` and `options` are how the expression is drawn where no window is
+    open, in a window of the kind it chooses there. An open window reads `subject` in
+    its own way; without one, the request is drawn as it is or not at all.
 
     `worksheet` is an opaque id of the algebra worksheet the label belongs to. Plots are
     keyed by both, so re-plotting `#3` from the same worksheet replaces its curve, while
     `#3` from another worksheet is a separate plot.
 
-    `text` is the expression on one line, rendered app-side by the syntax writer. The
-    host never renders expressions, it only evaluates the tree.
+    `text` is the expression on one line, rendered by the syntax writer.
 
     `state` is the expression's parse state. The window's fields (parameter range,
     surface domain) accept expressions, which the window parses with this state and
@@ -316,7 +329,7 @@ class Add:
     context: Context
     kind: PlotKind
     window: int | WindowKind | None = None
-    other: Reading | None = None
+    subject: Subject | None = None
     label: str = ""
     text: str = ""
     options: Options = field(default_factory=Options)
@@ -327,17 +340,14 @@ class Add:
     frame: Frame | None = None
     over: bool = False
 
-    def reading(self, kind: WindowKind) -> Add | None:
-        """This request as drawn in a window of `kind`, or None if it isn't drawn
-        there."""
-        if dimension(self.kind) is kind:
-            return self
-        other = self.other
-        if other is None or dimension(other.kind) is not kind:
-            return None
-        return replace(
-            self, kind=other.kind, node=other.node, options=other.options, other=None
-        )
+    @property
+    def drawn_over(self) -> tuple[str, ...]:
+        """The variables of the expression that this draws it over: those that are no
+        sliders."""
+        if self.subject is None:
+            return self.options.variables
+        sliders = self.options.sliders
+        return tuple(name for name in self.subject.variables if name not in sliders)
 
 
 @dataclass(frozen=True)

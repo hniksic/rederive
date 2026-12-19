@@ -33,6 +33,11 @@ parameters are close. Otherwise (tolerance, depth cap, gaps at jumps) they work 
 same. A space curve is sampled the same way in space, where there are no pixels until
 the box is known, so distances are measured against the curve's own size instead.
 
+A variable with a slider is a further argument of the closure, after those the plot is
+sampled over, and `slid` fills in the values the sliders have. So moving one samples the
+same closure again and converts nothing, and a closure kept with its samples goes on
+giving the curve as it was drawn.
+
 `features` finds roots and extrema on the drawn samples and then refines them on the
 closure, so they are accurate to full precision rather than to a pixel.
 
@@ -92,7 +97,10 @@ __all__ = [
     "sample_adaptive",
     "sample_curve",
     "sample_space",
+    "shapes",
+    "slid",
     "spatial",
+    "table",
     "volume_eval",
 ]
 
@@ -275,6 +283,29 @@ def parts(
     return tuple(_lambdified(element, variables) for element in elements)
 
 
+class Slid:
+    """A closure with its last arguments, the variables that have sliders, given."""
+
+    def __init__(self, closure: Callable[..., Any], values: Sequence[float]) -> None:
+        self.closure = closure
+        self.values = tuple(values)
+
+    def __call__(self, *arguments: Any) -> Any:
+        return self.closure(*arguments, *self.values)
+
+
+def slid(made: Any, values: Sequence[float]) -> Any:
+    """A closure, or a tuple of them, with its sliders at `values`, whatever values it
+    was given before. Without sliders it is itself."""
+    if made is None or not values:
+        return made
+    if isinstance(made, tuple):
+        return tuple(slid(one, values) for one in made)
+    if isinstance(made, Located):
+        return Located([slid(one, values) for one in made.closures])
+    return Slid(made.closure if isinstance(made, Slid) else made, values)
+
+
 class Located:
     """The point `[x, y, z]` of a parametric surface or a space curve, as one function.
 
@@ -390,47 +421,116 @@ def polar_grids(
     return tuple(grids)
 
 
+class _Given:
+    """Points given as numbers, as a function of the sliders their coordinates hold.
+
+    `arranged` takes the expression's value apart, into how its points are arranged and
+    the coordinates of all of them in order, and `put` makes the answer of the two, the
+    coordinates being numbers then. A coordinate that holds a slider is compiled once,
+    and the others are evaluated once. Evaluated `pointwise`, the expression is
+    evaluated as a whole at each value of the sliders.
+
+    The last answer is kept, since a picture asks for it again as it changes around it.
+    """
+
+    def __init__(
+        self,
+        node: Node,
+        context: Context,
+        sliders: Sequence[str],
+        pointwise: bool,
+        arranged: Callable[[Any], tuple[Any, list[Any]]],
+        put: Callable[[Any, np.ndarray], Any],
+    ) -> None:
+        self._node, self._context = node, context
+        self._sliders, self._pointwise = tuple(sliders), pointwise
+        self._arranged, self._put = arranged, put
+        self._made: tuple[Any, np.ndarray, list[Any]] | None = None
+        self._last: tuple[tuple[float, ...], Any] | None = None
+
+    def __call__(self, *values: float) -> Any:
+        if self._last is None or self._last[0] != values:
+            self._last = (values, self._at(values))
+        return self._last[1]
+
+    def _at(self, values: tuple[float, ...]) -> Any:
+        if self._made is None or self._pointwise:
+            whole = _constant(
+                self._node, self._context, self._pointwise, self._sliders, values
+            )
+            arrangement, parts = self._arranged(whole)
+            self._made = (arrangement, *self._compiled(parts))
+        arrangement, numbers, moving = self._made
+        numbers = numbers.copy()
+        for places, closure in moving:
+            numbers[places] = closure(*values)
+        return self._put(arrangement, numbers)
+
+    def _compiled(self, parts: list[Any]) -> tuple[np.ndarray, list[Any]]:
+        """The coordinates that are numbers, and the closures of the others, each with
+        the places it goes to."""
+        from rederive.engine.plot_form import number_of
+
+        # The same few numbers make up the points of most shapes, and an exact one is
+        # slow to evaluate.
+        known: dict[Any, complex] = {}
+        moving: dict[Any, list[int]] = {}
+        numbers = np.full(len(parts), np.nan, dtype=np.complex128)
+        for place, part in enumerate(parts):
+            if self._sliders and getattr(part, "free_symbols", None):
+                moving.setdefault(part, []).append(place)
+                continue
+            found = known.get(part)
+            if found is None:
+                value = number_of(part)
+                found = known[part] = complex(np.nan) if value is None else value
+            numbers[place] = found
+        return numbers, [
+            (places, _lambdified(part, self._sliders)) for part, places in moving.items()
+        ]
+
+
 def points(
     node: Node, context: Context, pointwise: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The two columns of a constant matrix, as a data plot's x and y.
+    """The two columns of a constant matrix, as a data plot's x and y (see `table`)."""
+    return table(node, context, (), pointwise)()
+
+
+def table(
+    node: Node, context: Context, sliders: Sequence[str] = (), pointwise: bool = False
+) -> Callable[..., tuple[np.ndarray, np.ndarray]]:
+    """The two columns of a matrix as a function of its sliders, if it has any.
 
     A single point like `[1, 2]` is read as a one-row matrix. Vectors of such matrices,
     nested to any depth, are several lines of points, as `ISOMETRICS` gives: each
     innermost matrix is its own line, and a NaN row between lines keeps them apart.
 
-    Evaluated `pointwise`, the matrix is evaluated once with its programs running, and
-    an element that doesn't come to a number leaves its point out.
+    Evaluated `pointwise`, the matrix is evaluated once with its programs running. An
+    element that doesn't come to a number leaves its point out.
     """
     from rederive.engine.vectors import Vector
 
-    lines: list[list[Any]] = []
-
-    def gather(value: Any) -> None:
+    def gathered(value: Any) -> list[list[Any]]:
         if not isinstance(value, Vector) or not value.args:
             raise Unplottable("a data plot needs a matrix of two columns")
         if _point(value):
-            lines.append([value])
-        elif all(_point(row) for row in value.args):
-            lines.append(list(value.args))
-        else:
-            for part in value.args:
-                gather(part)
+            return [[value]]
+        if all(_point(row) for row in value.args):
+            return [list(value.args)]
+        return [line for part in value.args for line in gathered(part)]
 
-    gather(_constant(node, context, pointwise))
-    gap = [np.nan, np.nan]
-    rows: list[list[complex | float]] = []
-    try:
-        for index, line in enumerate(lines):
-            if index:
-                rows.append(gap)
-            rows += [
-                [_element(part, pointwise) for part in point.args] for point in line
-            ]
-    except Exception as error:
-        raise Unplottable(_said(error)) from None
-    table = np.array(rows, dtype=np.complex128)
-    return _real_part(table[:, 0]), _real_part(table[:, 1])
+    def arranged(value: Any) -> tuple[list[int], list[Any]]:
+        lines = gathered(value)
+        parts = [part for line in lines for point in line for part in point.args]
+        # Where each line but the first begins, for the gap before it.
+        return list(np.cumsum([len(line) for line in lines[:-1]], dtype=int)), parts
+
+    def put(gaps: list[int], numbers: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        rows = np.insert(numbers.reshape(-1, 2), gaps, np.nan, axis=0)
+        return _real_part(rows[:, 0]), _real_part(rows[:, 1])
+
+    return _Given(node, context, sliders, pointwise, arranged, put)
 
 
 #: The most parts of a figure that each have a color of their own.
@@ -452,7 +552,15 @@ class Figure(NamedTuple):
 
 
 def figure(node: Node, context: Context, pointwise: bool = False) -> Figure:
-    """The shapes of a numeric triple, or a vector of such, nested to any depth.
+    """The shapes of a numeric triple, or a vector of such (see `shapes`)."""
+    return shapes(node, context, (), pointwise)()
+
+
+def shapes(
+    node: Node, context: Context, sliders: Sequence[str] = (), pointwise: bool = False
+) -> Callable[..., Figure]:
+    """The shapes of a numeric triple, or a vector of such, nested to any depth, as a
+    function of the sliders they have, if any.
 
     The arrangement says what the shapes are, as Derive's help on 3D data points lists
     them. `[x, y, z]`, alone or as the one row of a matrix, is a point. A matrix of such
@@ -464,29 +572,20 @@ def figure(node: Node, context: Context, pointwise: bool = False) -> Figure:
     A point with a coordinate that isn't a real number is all NaN, which leaves it out.
     The expression is evaluated once, with its programs running if `pointwise`.
     """
-    from rederive.engine.plot_form import number_of
 
-    known: dict[Any, complex] = {}
+    def arranged(value: Any) -> tuple[np.ndarray, list[Any]]:
+        grids, parts = [], []
+        for number, shape in _parts(_shaped(value)):
+            grids.append((len(shape), len(shape[0]), number))
+            parts += [part for row in shape for point in row for part in point.args]
+        return np.array(grids, dtype=np.int64), parts
 
-    def coordinate(part: Any) -> complex:
-        # The same few numbers make up the points of most shapes, and an exact one is
-        # slow to evaluate.
-        found = known.get(part)
-        if found is None:
-            value = number_of(part)
-            found = known[part] = complex(np.nan) if value is None else complex(value)
-        return found
+    def put(grids: np.ndarray, numbers: np.ndarray) -> Figure:
+        points = _real_part(numbers.reshape(-1, 3))
+        points[np.isnan(points).any(axis=1)] = np.nan
+        return Figure(grids, points)
 
-    grids = []
-    coordinates: list[complex] = []
-    for number, shape in _parts(_shaped(_constant(node, context, pointwise))):
-        grids.append((len(shape), len(shape[0]), number))
-        coordinates += [
-            coordinate(part) for row in shape for point in row for part in point.args
-        ]
-    points = _real_part(np.array(coordinates, dtype=np.complex128).reshape(-1, 3))
-    points[np.isnan(points).any(axis=1)] = np.nan
-    return Figure(np.array(grids, dtype=np.int64), points)
+    return _Given(node, context, sliders, pointwise, arranged, put)
 
 
 class _Grid(tuple):
@@ -553,24 +652,19 @@ def _parts(shapes: Any) -> list[tuple[int, _Grid]]:
     return [(number, shape) for number, one in enumerate(found) for shape in flat(one)]
 
 
-def _element(part: Any, pointwise: bool) -> complex:
-    """A coordinate of a data point as a number; evaluated `pointwise`, NaN for one
-    that isn't a number, which leaves the point out."""
-    if not pointwise:
-        return complex(part.evalf())
-    from rederive.engine.plot_form import number_of
-
-    found = number_of(part)
-    return complex(np.nan) if found is None else found
-
-
-def _constant(node: Node, context: Context, pointwise: bool) -> Any:
-    """The value of an expression without variables, evaluated once; with its programs
-    running if `pointwise`."""
+def _constant(
+    node: Node,
+    context: Context,
+    pointwise: bool,
+    sliders: Sequence[str] = (),
+    values: Sequence[float] = (),
+) -> Any:
+    """The value of an expression with no variables but `sliders`; with its programs
+    running and the sliders at `values` if `pointwise`."""
     if not pointwise:
         return _converted(node, context)
     try:
-        return _batch([node], context, ()).pointwise.value()
+        return _batch([node], context, sliders).pointwise.value(*values)
     except Exception as error:
         raise Unplottable(_said(error)) from None
 
@@ -860,6 +954,8 @@ def _at(
 def budgeted(f: Callable[..., Any]) -> Callable[..., Any]:
     """`f`, its time limit started anew if it is evaluated point by point (see
     `POINTWISE_SECONDS`), as each sampling job does before it samples."""
+    if isinstance(f, Slid):
+        budgeted(f.closure)
     if isinstance(f, _Pointwise):
         f.batch.started = None
     if isinstance(f, Located):

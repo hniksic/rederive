@@ -169,6 +169,16 @@ QPushButton#{PRIMARY} {{
 }}
 QPushButton#{PRIMARY}:hover {{ background: {ACCENT_TEXT}; border-color: {ACCENT_TEXT}; }}
 
+QSlider::groove:horizontal {{ height: 4px; background: {FIELD_EDGE}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {ACCENT_EDGE}; border-radius: 2px; }}
+QSlider::handle:horizontal {{
+    width: 12px;
+    margin: -4px 0px;
+    background: {ACCENT};
+    border-radius: 6px;
+}}
+QSlider::handle:horizontal:hover {{ background: {ACCENT_TEXT}; }}
+
 QCheckBox, QRadioButton {{ color: {TEXT}; background: transparent; }}
 QSpinBox, QDoubleSpinBox, QComboBox {{
     color: {FIELD_TEXT};

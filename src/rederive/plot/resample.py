@@ -17,7 +17,10 @@ and plot, so all kinds are debounced the same way.
 them, so it is sampled in the plane as any other plot is.
 
 **Data plots are not resampled on view changes.** The drawing side clips and
-downsamples them itself.
+downsamples them itself. A slider they hold does have them evaluated again.
+
+**A plot is sampled at its sliders' values.** They are the last arguments of its closure
+(see `evaluate.slid`), so a slider that moves costs a sampling and no conversion.
 
 **A job reads everything it needs up front.** It runs elsewhere (a thread or worker),
 by which time the view may have changed or the plot may be gone, so it captures values
@@ -35,18 +38,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from rederive.engine.context import Context
 from rederive.plot import view
 from rederive.plot.model import (
     DEFAULT_TURN,
     DEFAULT_TURN_DEGREES,
     FIELDS,
     Plot,
-    PolarCurve,
 )
 from rederive.plot.protocol import PARAMETRIZED, SPATIAL, PlotKind
 
-__all__ = ["expressed", "grid_job", "job", "keyed", "volume_count", "wanted"]
+__all__ = ["grid_job", "job", "keyed", "volume_count", "wanted"]
 
 #: Delay after the last view change before resampling: long enough that a drag causes
 #: one resample rather than sixty, short enough to feel immediate on release.
@@ -82,7 +83,9 @@ def keyed(window: int, plot: Plot) -> tuple[int, int]:
 
 def wanted(plot: Any) -> bool:
     """Whether a view change asks this plot to be sampled again."""
-    return not (plot.kind is PlotKind.DATA and plot.xs.size)
+    return not (plot.kind is PlotKind.DATA and plot.xs.size) or (
+        getattr(plot.closure, "values", ()) != plot.slider_values
+    )
 
 
 def job(
@@ -94,8 +97,8 @@ def job(
 ) -> Callable[..., Any]:
     """The sampling job for a 2D plot over a view.
 
-    The result depends on the plot kind: a pair of arrays for a function or data plot,
-    a sampled path for a parametric or polar curve, grids for a field.
+    The result depends on the plot kind: the closure and a pair of arrays for a function
+    or data plot, a sampled path for a parametric or polar curve, grids for a field.
     """
     from rederive.plot import evaluate
 
@@ -107,13 +110,13 @@ def job(
         return _curve(plot, xrange, yrange, size, degrees)
     if plot.kind is PlotKind.DATA:
         return _points(plot, degrees)
-    variables = plot.options.variables
-    closure = plot.closure
+    names, closure, held = plot.arguments, plot.closure, plot.slider_values
 
     def work(report: Callable[..., None]) -> Any:
         made = closure
         if made is None:
-            made = evaluate.closure(node, context, variables or ("x",), pointwise)
+            made = evaluate.closure(node, context, names, pointwise)
+        made = evaluate.slid(made, held)
         evaluate.budgeted(made)
         xs, ys = evaluate.sample_adaptive(made, xrange, yrange, size, report=report)
         return made, xs, ys
@@ -156,9 +159,9 @@ def grid_job(
             assert alone is not None
             box = alone.spans
         return _volume(surface, box, grid)
-    node, context, names = surface.node, surface.context, surface.axes
+    node, context, names = surface.node, surface.context, surface.arguments
     pointwise = getattr(surface, "pointwise", False)
-    made = surface.closure
+    made, held = surface.closure, surface.slider_values
     nx, ny = grid
     if pointwise:
         nx, ny = min(nx, POINTWISE_SURFACE), min(ny, POINTWISE_SURFACE)
@@ -167,6 +170,7 @@ def grid_job(
         f = made
         if f is None:
             f = evaluate.closure(node, context, names, pointwise)
+        f = evaluate.slid(f, held)
         evaluate.budgeted(f)
         xs, ys, values = evaluate.grid_eval(f, xdomain, ydomain, nx, ny)
         boundary = evaluate.grid_boundary(f, xs, ys, values)
@@ -181,12 +185,15 @@ def _figure(plot: Any) -> Callable[..., Any]:
 
     node, context, pointwise = plot.node, plot.context, plot.pointwise
     made = getattr(plot, "closure", None)
+    names, held = plot.arguments, plot.slider_values
 
     def work(_report: Callable[..., None]) -> Any:
-        found = made
-        if found is None:
-            found = evaluate.figure(node, context, pointwise)
-        return found, found.grids, None, found.points, None, ()
+        f = made
+        if f is None:
+            f = evaluate.shapes(node, context, names, pointwise)
+        f = evaluate.slid(f, held)
+        found = f()
+        return f, found.grids, None, found.points, None, ()
 
     return work
 
@@ -203,7 +210,7 @@ def _spatial(plot: Any, grid: tuple[int, int]) -> Callable[..., Any]:
 
     node, context = plot.node, plot.context
     pointwise = getattr(plot, "pointwise", False)
-    names = plot.parameters
+    names, held = plot.arguments, plot.slider_values
     made = getattr(plot, "closure", None)
     known, pending = plot.limits, plot.bounds
     curve = plot.kind is PlotKind.SPACE_CURVE
@@ -215,6 +222,7 @@ def _spatial(plot: Any, grid: tuple[int, int]) -> Callable[..., Any]:
         f = made
         if f is None:
             f = evaluate.spatial(node, context, names, pointwise)
+        f = evaluate.slid(f, held)
         evaluate.budgeted(f)
         ranges = list(known)
         if pending is not None:
@@ -255,7 +263,7 @@ def _volume(surface: Any, box: view.Spans, grid: tuple[int, int]) -> Callable[..
     from rederive.plot import surface as geometry
 
     node, context = surface.node, surface.context
-    names = surface.options.variables
+    names, held = surface.arguments, surface.slider_values
     pointwise = getattr(surface, "pointwise", False)
     made = getattr(surface, "closure", None)
     count = volume_count(surface, grid)
@@ -264,6 +272,7 @@ def _volume(surface: Any, box: view.Spans, grid: tuple[int, int]) -> Callable[..
         f = made
         if f is None:
             f = evaluate.difference(node, context, names, pointwise)
+        f = evaluate.slid(f, held)
         evaluate.budgeted(f)
         side = count
         while True:
@@ -302,19 +311,22 @@ def _curve(
     pending, polar = plot.bounds, plot.polar
     curve = plot.curve if plot.kind is PlotKind.POLAR else None
     node, context = plot.node, plot.context
-    names = plot.options.variables or ("t",)
+    names, held = plot.arguments, plot.slider_values
     turn = DEFAULT_TURN_DEGREES if degrees else DEFAULT_TURN
 
     def work(report: Callable[..., None]) -> Any:
         pair, closure, trange = made, inner, known
         if pair is None:
-            if curve is not None:
-                if closure is None:
-                    closure = expressed(curve, context, pointwise)
-                pair = evaluate.polar_curve(closure, curve.angle)
-            else:
-                pair = evaluate.pair(node, context, names, pointwise)
             trange = (-turn, turn)
+        if curve is not None:
+            if closure is None:
+                closure = evaluate.closure(curve.expression, context, names, pointwise)
+            closure = evaluate.slid(closure, held)
+            pair = evaluate.polar_curve(closure, curve.angle)
+        else:
+            if pair is None:
+                pair = evaluate.pair(node, context, names, pointwise)
+            pair = evaluate.slid(pair, held)
         for one in (closure, pair[0]):
             if one is not None:
                 evaluate.budgeted(one)
@@ -332,16 +344,6 @@ def _curve(
     return work
 
 
-def expressed(
-    curve: PolarCurve, context: Context, pointwise: bool = False
-) -> Callable[..., Any]:
-    """The closure of a polar curve's expression, in its variable."""
-    from rederive.plot import evaluate
-
-    names = curve.variables or ("t",)
-    return evaluate.closure(curve.expression, context, names, pointwise)
-
-
 def _points(plot: Any, degrees: bool) -> Callable[..., Any]:
     """The sampling job for a data plot: its points, which in polar coordinates are
     `[r, θ]`, as Derive reads them."""
@@ -349,12 +351,17 @@ def _points(plot: Any, degrees: bool) -> Callable[..., Any]:
 
     node, context, polar = plot.node, plot.context, plot.polar
     pointwise = getattr(plot, "pointwise", False)
+    made, names, held = plot.closure, plot.arguments, plot.slider_values
 
     def work(_report: Callable[..., None]) -> Any:
-        xs, ys = evaluate.points(node, context, pointwise)
+        f = made
+        if f is None:
+            f = evaluate.table(node, context, names, pointwise)
+        f = evaluate.slid(f, held)
+        xs, ys = f()
         if polar:
-            return evaluate.polar_points(xs, ys, degrees)
-        return xs, ys
+            xs, ys = evaluate.polar_points(xs, ys, degrees)
+        return f, xs, ys
 
     return work
 
@@ -380,7 +387,7 @@ def _field(
 
     node, context = plot.node, plot.context
     pointwise = getattr(plot, "pointwise", False)
-    names = plot.axes
+    names, held = plot.arguments, plot.slider_values
     made = plot.closure
     implicit = plot.kind is PlotKind.IMPLICIT
     polar = plot.polar
@@ -393,6 +400,7 @@ def _field(
         if f is None:
             reading = evaluate.difference if implicit else evaluate.mask
             f = reading(node, context, names, pointwise)
+        f = evaluate.slid(f, held)
         evaluate.budgeted(f)
         if polar:
             grids = evaluate.polar_grids(f, xrange, yrange, nx, ny, degrees, implicit)

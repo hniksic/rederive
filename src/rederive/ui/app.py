@@ -191,9 +191,9 @@ from rederive.model import session as sessions
 from rederive.model.demonstration import Action, Computation, Demonstration, Pick
 from rederive.model.expr import Node
 from rederive.model.plotting import (
-    Plotted,
     Unplottable,
     classify,
+    drawn,
     learned,
     preferences,
 )
@@ -5350,7 +5350,8 @@ class RederiveApp(App[None]):
     #
     # The app holds no plot state. The host owns which window is active and what it
     # contains, since only it sees the user interact with windows. So the app sends
-    # what the expression is in either kind of window, and the window decides.
+    # how the expression is drawn where no window is open, and an open one reads it in
+    # its own way.
 
     def _command_open(self, kind: plots.WindowKind) -> None:
         """Open a new empty plot window of `kind`, for the plots that follow."""
@@ -5391,51 +5392,38 @@ class RederiveApp(App[None]):
         """
         target, label = self.session.named_target(request)
         form = await self.session.plot_form(request)
-        drawn = form.exact
         text = write_expression(target)
         context = self.session.context
-        readings = classify(
-            drawn,
+        chosen = classify(
+            form.exact,
             form.variables,
             text,
             form.relation,
             lambda name: context.assigned(name) is not None,
-        )
-
-        def reading(plotted: Plotted) -> plots.Reading:
-            options = plotted.options
-            if plotted.kind in (plots.PlotKind.FAMILY, plots.PlotKind.SURFACES):
-                # A vector is one expression but several plots, so each element
-                # carries its own text.
-                written = plotted.written or drawn
-                options = replace(
-                    options,
-                    texts=tuple(write_expression(each) for each in written.children),
-                )
-            # The side of `y = u(x)` that is drawn, if that is not the whole tree.
-            node = drawn if plotted.node is None else plotted.node
-            return plots.Reading(plotted.kind, node, options)
-
-        chosen = reading(readings.chosen)
-        other = None if readings.other is None else reading(readings.other)
+            context.order,
+        ).chosen
+        assert chosen is not None
         if chosen.kind not in plots.DRAWN:
             raise PlotError(plots.UNDRAWN.format(kind=chosen.kind.value))
-        return plots.Add(
+        request = plots.Add(
             # Identify the worksheet by identity, since two overlays can each have a
             # `#3`; plots are keyed by the pair.
             worksheet=id(self.session),
-            node=chosen.node,
-            context=self.session.context,
+            node=form.exact,
+            context=context,
             kind=chosen.kind,
-            other=other,
+            # A window that is open reads the expression itself.
+            subject=plots.Subject(
+                form.exact, form.variables, form.relation, form.allowed
+            ),
             label=label,
             text=text,
-            options=chosen.options,
             # The parse state lets the window's fields (parameter range, surface
             # domain) parse typed bounds like the worksheet does.
             state=self.session.state,
             pointwise=form.pointwise,
         )
+        return drawn(request, chosen)
 
     def _plot_classified(self, outcome: Outcome) -> None:
         """Send the classified plot, without asking anything.

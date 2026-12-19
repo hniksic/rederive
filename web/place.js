@@ -66,6 +66,21 @@ export function pane(element, width, height) {
   element.style.top = `${Math.round(down(MARGIN_PX + step, size, tall))}px`;
 }
 
+// Make a pane this much taller, or shorter, for what it now shows beside its picture.
+// Where the page has no room for that, the picture gives way instead.
+export function grow(element, by) {
+  const known = sizes.get(element);
+  if (known === undefined) return;
+  known.asked = {
+    width: pixels(element.style.width),
+    height: pixels(element.style.height) + by,
+  };
+  known.set = fitted(known.asked);
+  sized(element, known.set);
+  const top = down(element.offsetTop, known.set, page().tall);
+  element.style.top = `${Math.round(top)}px`;
+}
+
 // Fit every open pane to the page as it now is. A pane that the page has no
 // longer room for is cut down to what there is, a pane cut down earlier grows
 // back towards what it was given, and one that changed size is moved to where

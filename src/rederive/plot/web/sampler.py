@@ -4,7 +4,8 @@ This runs beside sympy in the worker and is the only part of browser plotting th
 numpy. Its answers are arrays sent straight to the page's JavaScript, never becoming
 Python objects on the main thread.
 
-The only state kept between requests is a cache of lambdified closures, which the
+The only state kept between requests is a cache of lambdified closures, whatever values
+their sliders had (see `evaluate.slid`), which the
 worker's statelessness contract allows ("a content-keyed cache the protocol treats as
 maybe-empty"). It is keyed by the tree, its context and its variables, so resampling a
 dragged view or plotting the same expression in another window reuses a closure, while
@@ -38,8 +39,6 @@ from rederive.plot.contour import contour
 from rederive.plot import surface as geometry
 from rederive.plot.model import (
     FIELDS,
-    FUNCTIONS,
-    SOLIDS,
     Plot,
     Surface,
     carving,
@@ -184,11 +183,18 @@ def _drawn(
     if kind in PARAMETRIZED:
         return _path(held, plot, work(_nothing), request)
     if kind is PlotKind.DATA:
-        xs, ys = work(_nothing)
+        made, xs, ys = work(_nothing)
+        _remember(held, plot, made)
         return _stroke(xs, ys) | _empty(plot, xs, ys, request)
-    made, xs, ys = work(
-        lambda ax, ay: post(_about(request) | _stroke(ax, ay) | {"partial": True})
-    )
+
+
+    def outlined(ax: Any, ay: Any) -> None:
+        # A plot whose slider moved stands as it was until it is sampled, rather than
+        # being drawn in outline at every step of a drag.
+        if not request.slid:
+            post(_about(request) | _stroke(ax, ay) | {"partial": True})
+
+    made, xs, ys = work(outlined)
     _remember(held, plot, made)
     return _stroke(xs, ys) | _empty(plot, xs, ys, request)
 
@@ -674,7 +680,8 @@ def _riding(held: Closures, model: Plot) -> Riding:
     plot = Riding(
         **{name: getattr(model, name) for name in model.__dataclass_fields__}
     )
-    made = held.get(held.keyed(plot, _names(plot), _reading_of(plot)))
+    made = held.get(held.keyed(plot, plot.arguments, _reading_of(plot)))
+    made = evaluate.slid(made, plot.slider_values)
     if plot.kind is PlotKind.PARAMETRIC:
         plot.pair = made
         return plot
@@ -696,9 +703,8 @@ def _standing(held: Closures, model: Surface) -> Gridded:
     surface = Gridded(
         **{name: getattr(model, name) for name in model.__dataclass_fields__}
     )
-    surface.closure = held.get(
-        held.keyed(surface, _names(surface), _reading_of(surface))
-    )
+    made = held.get(held.keyed(surface, surface.arguments, _reading_of(surface)))
+    surface.closure = evaluate.slid(made, surface.slider_values)
     return surface
 
 
@@ -711,28 +717,31 @@ def _ensured(held: Closures, model: Plot) -> Riding:
     plot = _riding(held, model)
     if plot.kind is PlotKind.PARAMETRIC:
         if plot.pair is None:
-            plot.pair = evaluate.pair(
-                plot.node, plot.context, _names(plot), plot.pointwise
+            made = evaluate.pair(
+                plot.node, plot.context, plot.arguments, plot.pointwise
             )
+            plot.pair = evaluate.slid(made, plot.slider_values)
             _remember(held, plot, None, plot.pair)
         return plot
     if plot.kind is PlotKind.DATA or plot.closure is not None:
         return plot
     if plot.kind is PlotKind.POLAR:
         curve = plot.curve
-        plot.closure = resample.expressed(curve, plot.context, plot.pointwise)
+        made = evaluate.closure(
+            curve.expression, plot.context, plot.arguments, plot.pointwise
+        )
+        plot.closure = evaluate.slid(made, plot.slider_values)
         plot.pair = evaluate.polar_curve(plot.closure, curve.angle)
     else:
-        plot.closure = _maker(plot)(
-            plot.node, plot.context, _names(plot), plot.pointwise
-        )
+        made = _maker(plot)(plot.node, plot.context, plot.arguments, plot.pointwise)
+        plot.closure = evaluate.slid(made, plot.slider_values)
     _remember(held, plot, plot.closure)
     return plot
 
 
 def _maker(plot: Plot) -> Callable[..., Any]:
     """Return the closure builder for this plot's reading of its tree, other than a
-    polar curve's (see `resample.expressed`)."""
+    polar curve's, which is of its expression alone."""
     if plot.kind is PlotKind.IMPLICIT:
         return evaluate.difference
     if plot.kind is PlotKind.REGION:
@@ -749,24 +758,7 @@ def _remember(held: Closures, plot: Riding, made: Any, pair: Any = None) -> None
     """
     kept = pair if plot.kind is PlotKind.PARAMETRIC else made
     if kept is not None:
-        held.put(held.keyed(plot, _names(plot), _reading_of(plot)), kept)
-
-
-def _names(plot: Plot) -> tuple[str, ...]:
-    """Return the variables of a plot's closure, in axis order."""
-    if isinstance(plot, Surface) and plot.spatial:
-        return plot.parameters
-    if plot.kind is PlotKind.IMPLICIT_SURFACE:
-        return plot.options.variables
-    if plot.kind in FIELDS or plot.kind in SOLIDS:
-        return plot.axes
-    if plot.kind is PlotKind.POLAR:
-        return plot.curve.variables or ("t",)
-    if plot.kind in PARAMETRIZED:
-        return plot.options.variables or ("t",)
-    if plot.kind in FUNCTIONS:
-        return plot.options.variables or ("x",)
-    return ()
+        held.put(held.keyed(plot, plot.arguments, _reading_of(plot)), kept)
 
 
 def _reading_of(plot: Plot) -> str:
@@ -783,6 +775,8 @@ def _reading_of(plot: Plot) -> str:
         return "pair"
     if plot.kind in SPATIAL:
         return "points"
+    if plot.kind is PlotKind.DATA:
+        return "table"
     return "closure"
 
 
