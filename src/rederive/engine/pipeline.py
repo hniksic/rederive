@@ -136,6 +136,7 @@ from rederive.engine.to_sympy import (
     connected,
     digit_count,
     in_written_order,
+    is_number,
     is_statement,
     floors_as_residues,
     hurwitz_zeta,
@@ -996,7 +997,7 @@ def compared(
     if isinstance(left, BooleanAtom) and isinstance(right, BooleanAtom):
         return verdict(left is right)
     for one, other in ((left, right), (right, left)):
-        if _is_number(other) and is_statement(one):
+        if is_number(other) and is_statement(one):
             # A statement is a truth value, which is no number: `[x = 1] = [1]` is
             # false. A logical operator on variables may be bitwise on numbers, so
             # `(n AND d) = 0` stands.
@@ -1027,15 +1028,6 @@ def compared(
         if isinstance(one, (Vector, StringLiteral)) and _another_kind(one, other):
             return verdict(False)
     return None
-
-
-def _is_number(value: sp.Basic) -> bool:
-    """Whether `value` is a number, not a truth value used in arithmetic."""
-    return (
-        isinstance(value, sp.Expr)
-        and value.is_number is True
-        and not value.has(Truth, Logical)
-    )
 
 
 def _number_valued(value: sp.Basic) -> bool:

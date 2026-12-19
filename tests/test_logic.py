@@ -692,6 +692,89 @@ def test_logic(text, expected):
     assert simp(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Derive's way to write a range that may run backwards, as the worksheet
+        # 2DIntegralPlots.dfw of Derive 6.10 does: "pi >> x >> -pi".
+        ("3 IMP x IMP -3", "(3 IMP x) IMP -3"),
+        ("pi IMP x IMP -pi", "(pi IMP x) IMP -pi"),
+        ("-SQRT(2) IMP x IMP 2*pi", "(-SQRT(2) IMP x) IMP 2*pi"),
+        ("#e IMP x IMP 1/2", "(#e IMP x) IMP 1/2"),
+        ("pi IMP x", "pi IMP x"),
+        ("x IMP pi", "x IMP pi"),
+        ("#i IMP x", "#i IMP x"),
+        ("x IFF pi", "x IFF pi"),
+        ("pi AND x", "pi AND x"),
+        ("NOT pi", "NOT pi"),
+        ("SUBST(pi IMP x IMP -pi, x, 5)", "(pi IMP 5) IMP -pi"),
+        # The ends are read off the tree of the range.
+        ("STRING(pi IMP t IMP -pi)", '["→", pi IMP t, -pi]'),
+        ("STRING((STRING(pi IMP t IMP -pi)) SUB 2)", '["→", pi, t]'),
+    ],
+    ids=str,
+)
+def test_a_number_beside_a_variable_is_no_truth_value(text, expected):
+    """`pi` and `SQRT(2)` are numbers as 3 is, so the operator stands on them too."""
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # As `IF` reads a number: the test `u = 0`.
+        ("x > 1 OR 3", "x > 1"),
+        ("x > 1 OR pi", "x > 1"),
+        ("pi AND x > 1", "false"),
+        ("3 IMP x > 1", "true"),
+        ("pi IMP x > 1", "true"),
+        ("x > 1 IMP pi", "x <= 1"),
+        ("pi IMP false", "true"),
+        ("SIN(1)^2 + COS(1)^2 - 1 IMP x > 1", "x > 1"),
+        ("SQRT(2) + SQRT(3) - SQRT(5 + 2*SQRT(6)) OR x > 1", "true"),
+        # A number that isn't real is no such test.
+        ("#i IMP x > 1", "#i IMP x > 1"),
+    ],
+    ids=str,
+)
+def test_a_number_beside_a_statement_is_a_test(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("VARIABLES(3 IMP t IMP -3)", "[t]"),
+        ("VARIABLES(pi IMP t IMP -pi)", "[t]"),
+        ("VARIABLES([3 AND t, NOT (s + 1)])", "[s, t]"),
+        ("VARIABLES(pi AND 3)", "[]"),
+    ],
+    ids=str,
+)
+def test_a_logical_operator_is_no_variable(text, expected):
+    assert simp(text) == expected
+
+
+async def test_an_operator_in_the_value_of_a_variable_is_no_variable():
+    session = Session()
+    session.author("u := 3 AND t")
+    assert (await session.simplify("VARIABLES(u + s)")).text == "[s, t]"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("(3 AND 1/2) + 1 > 2", "(3 AND 1/2) > 1"),
+        ("[2*(pi AND 3) = 4]", "[(pi AND 3) = 2]"),
+        ("(pi AND 3) > 1 AND x > 2", "(pi AND 3) > 1 AND x > 2"),
+    ],
+    ids=str,
+)
+def test_an_operator_on_numbers_is_rearranged_as_a_variable_is(text, expected):
+    """An operator that stands isn't a number, so the numbers beside it move right."""
+    assert simp(text) == expected
+
+
 def test_a_bitwise_operator_is_read_again_once_its_operands_are_numbers():
     """`12 AND k_` waits, and is reconsidered as bitwise once `k_` gets a value.
 

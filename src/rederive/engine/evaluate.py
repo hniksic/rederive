@@ -176,6 +176,7 @@ from rederive.engine.to_sympy import (
     terms_by_expansion,
     vector_from,
     with_worked_test,
+    without_operators,
 )
 from rederive.engine.sets import SetOf, is_set
 from rederive.engine.vectors import mapped
@@ -2257,7 +2258,7 @@ class _Evaluator(Converter):
                 (value,) = self._simplified([value])
             return {
                 symbol
-                for symbol in _free_symbols(value)
+                for symbol in without_operators(_free_symbols(value), value)
                 if type(symbol) is not StringLiteral
             }
         if kind in (Kind.ASSIGN, Kind.FUNDEF, Kind.DOMAIN, Kind.STRING):

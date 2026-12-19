@@ -921,8 +921,20 @@ def unwritten(expression: sp.Basic) -> sp.Basic:
 class Logical(sp.Function):
     """A boolean operator sympy declines, such as `3 AND p`.
 
-    The first argument names the operator; the rest are its operands.
+    The first argument names the operator; the rest are its operands. The name is among
+    the free symbols, so that an operator on numbers alone, as in `(3 AND 1/2) > 1`, isn't
+    taken for a number; `without_operators` gives the variables.
     """
+
+
+def without_operators(
+    symbols: set[sp.Basic] | frozenset[sp.Basic], value: sp.Basic
+) -> set[sp.Basic] | frozenset[sp.Basic]:
+    """`symbols`, the free symbols of `value`, without the names of the operators that
+    stand in it: `3 AND p` holds the variable `p` only (see `Logical`)."""
+    if not any(getattr(each, "name", None) in _OPERATOR_NAMES for each in symbols):
+        return symbols
+    return symbols - {operator.args[0] for operator in value.atoms(Logical)}
 
 
 class Assign(sp.Function):
@@ -1574,6 +1586,8 @@ LOGICAL_WORDS: dict[Kind, str] = {
     Kind.IMP: "IMP",
     Kind.IFF: "IFF",
 }
+
+_OPERATOR_NAMES = frozenset(LOGICAL_WORDS.values())
 
 #: The nodes that are statements, true or false: relations and their connectives.
 STATEMENT_KINDS = frozenset({Kind.REL, *LOGICAL_WORDS})
@@ -6731,7 +6745,8 @@ def _variables(conv: Converter, args: list) -> sp.Basic:
 
     The evaluator adds the variables written in `u` (see `_Evaluator._variables`).
     """
-    found = _one(args).free_symbols
+    value = _one(args)
+    found = without_operators(value.free_symbols, value)
     by_name = {symbol.name: symbol for symbol in found if type(symbol) is sp.Symbol}
     strings = sorted(
         (symbol for symbol in found if isinstance(symbol, StringLiteral)),
@@ -9216,7 +9231,12 @@ def connected(word: str, operands: list[sp.Basic]) -> sp.Basic:
     A `false` operand decides a conjunction and a `true` one a disjunction, whatever the
     others are: `1/2 AND false` is `false`, as in Derive. A `true` operand drops out of
     a conjunction and a `false` one out of a disjunction: `true AND 2` is 2. Beside a
-    statement, a number `u` is the test `u = 0`.
+    statement, a real number `u` is the test `u = 0`.
+
+    Beside anything else a number is no truth value, whether it is written as a numeral
+    or not, and the operator stands: `pi IMP x IMP -pi` is kept, as `3 IMP x IMP -3` is.
+    Programs use `IMP` so for a range that may run backwards, and take it apart with
+    `STRING`.
 
     A conjunction or disjunction remembers the order of its operands (see `Written`).
     """
@@ -9249,18 +9269,17 @@ def connected(word: str, operands: list[sp.Basic]) -> sp.Basic:
         isinstance(each, BooleanAtom) or is_statement(each) for each in operands
     ):
         # A number beside a statement is read as a test, as `IF` reads one: `u = 0`.
-        # So `x > 1 OR 0` is `true`, and `IF(5 = 0 OR MOD(5, 3), 1, 2)` is 2.
+        # So `x > 1 OR 0` is `true`, and `IF(5 = 0 OR MOD(5, 3), 1, 2)` is 2. Where it
+        # isn't known at once whether the number is zero, the test stands for it.
         tested = [
-            (sp.true if each == 0 else sp.false)
-            if isinstance(each, sp.Number) and each.is_real
-            else each
+            sp.Eq(each, 0) if is_number(each) and each.is_real else each
             for each in operands
         ]
         if tested != operands:
             return connected(word, tested)
-    if head is not None and not any(isinstance(each, sp.Number) for each in operands):
-        # A number beside a statement is no truth value: sympy would read `p IFF 3`
-        # as `p`.
+    if head is not None and not any(is_number(each) for each in operands):
+        # A number is no truth value: sympy would read `p IFF 3` as `p`, and `pi IMP p`
+        # as `p OR NOT pi`.
         try:
             joined = head(*operands)
         except Exception:
@@ -9273,6 +9292,16 @@ def connected(word: str, operands: list[sp.Basic]) -> sp.Basic:
             same = _canonical(unwritten(ordered)) == _canonical(unwritten(joined))
             return ordered if same else joined
     return Logical(sp.Symbol(word), *operands)
+
+
+def is_number(value: sp.Basic) -> bool:
+    """Whether `value` is a number, such as 3, `pi` or `SQRT(2) + #i`, not a truth value
+    used in arithmetic."""
+    return isinstance(value, sp.Number) or (
+        isinstance(value, sp.Expr)
+        and value.is_number is True
+        and not value.has(Truth, Logical)
+    )
 
 
 def _undecided_kinds(lhs: sp.Basic, rhs: sp.Basic) -> bool:
