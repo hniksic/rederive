@@ -6333,6 +6333,36 @@ async def test_a_picks_note_is_shown_with_its_plot_at_one_key(app):
         assert [request.label for request in app.plots.sent] == ["#2", "#3", "#4"]
 
 
+async def test_a_caption_that_wraps_the_band_does_not_stop_the_gallery(app):
+    """A caption longer than the band is wide grows the band and shortens the pane
+    after the step was placed in it, leaving the pane a row short of the bottom: a key
+    shows the rest, and the next goes on to the next step."""
+    sheet = Sheet()
+    for power in range(1, 31):
+        sheet.expression(f"x^{power}")
+    long = "RPOLY makes a square and STR stretches it: diamonds on a spiral cone"
+    picks = tuple(Pick(power, "Short") for power in range(1, 29)) + (
+        Pick(29, long),
+        Pick(30, "Last"),
+    )
+    async with app.run_test(size=(38, 42)) as pilot:
+        app.demonstrate(
+            "patterns.dfw", plotting=True, contents=sheet.bytes(), picks=picks
+        )
+        for step in range(1, 30):
+            await until(pilot, lambda: len(app.plots.sent) == step)
+            await until(pilot, lambda: message(app).startswith("Press any key"))
+            await pilot.pause()
+            await pilot.press("space")
+        for _ in range(3):
+            if len(app.plots.sent) == 30:
+                break
+            await pilot.pause()
+            await pilot.press("space")
+        await until(pilot, lambda: len(app.plots.sent) == 30, patience=5.0)
+        assert band(app) == [" Last"]
+
+
 async def test_a_picks_camera_comes_with_its_steps_plot(app):
     sheet = Sheet()
     sheet.expression("x*y")

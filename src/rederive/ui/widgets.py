@@ -774,8 +774,15 @@ class WorkArea(VerticalScroll):
             return False
         top = self._placing if self._placing is not None else round(self.scroll_y)
         self._unread = max(self._unread, min(top + self._tall, self._rows))
+        if self._placing is None and top >= self.max_scroll_y:
+            # The pane is at its end, so its last row is in view, whatever height the
+            # rows were painted for.
+            self._unread = self._rows
         if self._unread >= self._rows or self._tall <= 0:
             return False
+        # Placed afresh, even where the last page was put: the pane may not have got
+        # there, as when it was taller when scrolled and shrank after.
+        self._placed = None
         self._place()
         return True
 
