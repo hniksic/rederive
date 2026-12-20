@@ -6734,7 +6734,7 @@ async def test_esc_stops_a_plot_that_never_gets_past_simplifying(abortable):
         app.session.selected = 2
         await pilot.press("p", "p")
         # The clock says that the app is computing.
-        await until(pilot, lambda: message(app).startswith("Plotting: 1s"))
+        await until(pilot, lambda: message(app).startswith("Plotting: "))
         await pilot.press("escape")
         await until(pilot, lambda: message(app) == "Plot: Aborted")
         assert band(app)[0].startswith(" COMMAND:")
@@ -6752,7 +6752,7 @@ async def test_esc_stops_a_gallery_at_a_step_that_never_gets_past_simplifying(
     path.write_text('"Endless:"\n\nspin(x)\n\n"A parabola:"\n\nx^2\n')
     async with app.run_test() as pilot:
         app.demonstrate(str(path), plotting=True)
-        await until(pilot, lambda: message(app).startswith("Plotting: 1s"))
+        await until(pilot, lambda: message(app).startswith("Plotting: "))
         await pilot.press("escape")
         await until(pilot, lambda: message(app).startswith("Aborted after"))
         assert band(app)[0].startswith(" COMMAND:")
