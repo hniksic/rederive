@@ -19,6 +19,7 @@ import math
 import re
 
 import mpmath
+import numpy as np
 import pytest
 import sympy as sp
 import sympy.integrals.manualintegrate as sympy_manual
@@ -30,6 +31,7 @@ from rederive.engine.integration import definite, form, indefinite
 from rederive.engine.integration.definite import between_the_ends
 from rederive.engine.integration.indefinite import by_a_positive_substitution
 from rederive.engine.integration.proof import unbroken
+from rederive.engine.integration.waves import zeros_between, zeros_in_a_period
 from rederive.model.expr import Kind
 from rederive.syntax import ParseState, parse_expression
 
@@ -2217,6 +2219,228 @@ STEP_INTEGRALS = [
 
 @pytest.mark.parametrize(("text", "expected"), STEP_INTEGRALS, ids=str)
 def test_a_step_function_is_integrated_between_its_jumps(text, expected):
+    assert simp(text) == expected
+
+
+PERIODIC_INTEGRALS = [
+    ("INT(#e^(-t/10)*STEP(SIN(t)), t, 0, inf)", "10/(#e^(-pi/10) + 1)"),
+    ("INT(#e^(-s*t)*SIGN(SIN(t)), t, 0, inf)", "(#e^(pi*s) - 1)/(s*(#e^(pi*s) + 1))"),
+    ("INT(#e^(-t)*(t - FLOOR(t)), t, 0, inf)", "(2 - #e)/(1 - #e)"),
+    # With a parameter of unknown sign, where it is positive.
+    (
+        "INT(#e^(-a*t)*SIGN(SIN(t)), t, 0, inf)",
+        "IF(a > 0, (#e^(pi*a) - 1)/(a*(#e^(pi*a) + 1)), INT(#e^(-a*t)*SIGN(SIN(t)), t, "
+        "0, inf))",
+    ),
+    (
+        "INT(#e^(-a*t)*CEILING(t), t, 0, inf)",
+        "IF(a > 0, -1/(a*(#e^(-a) - 1)), INT(-#e^(-a*t)*FLOOR(-t), t, 0, inf))",
+    ),
+    # A power of -1 has twice the period of the floor in its exponent.
+    ("INT(#e^(-t)*(-1)^FLOOR(t), t, 0, inf)", "(#e - 1)/(#e + 1)"),
+    # Odd, and with the mean 1/2 of the step on both sides.
+    ("INT(#e^(-ABS(t))*SIGN(SIN(t)), t, -inf, inf)", "0"),
+    ("INT(#e^(-ABS(t))*STEP(SIN(t)), t, -inf, inf)", "1"),
+    # The mean isn't 0 and the integral of the rest diverges.
+    ("INT(STEP(SIN(t))/t, t, 1, inf)", "inf"),
+    ("INT(ABS(SIN(t)), t, 0, inf)", "inf"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), PERIODIC_INTEGRALS, ids=str)
+def test_an_integrand_that_breaks_in_every_period_is_summed_over_them(text, expected):
+    """Sympy's antiderivative of a step of a wave, or of a floor, is right only near the
+    origin, so taken between the ends it would count the jumps of one period."""
+    assert simp(text, declared("s :epsilon Real (0, inf)")) == expected
+
+
+@pytest.mark.parametrize(
+    ("integrand", "low", "high"),
+    [
+        ("#e^(-t/4)*ATAN(TAN(t))", "0", "inf"),
+        ("#e^(-t/4)*ACOT(TAN(t))", "1", "inf"),
+        ("#e^t*STEP(COS(t))", "-inf", "0"),
+        ("#e^(-t)*STEP(SIN(t))", "inf", "0"),
+        ("#e^(-t/4)*MAX(SIN(t), 0)", "0", "inf"),
+        ("#e^(-t)*FLOOR(t)", "0", "inf"),
+        ("t*#e^(-t)*MOD(t, 2)", "1/2", "inf"),
+        ("#e^(-t)*SIGN(SIN(2*t))*ABS(COS(3*t))", "0", "inf"),
+        ("#e^(-t)*ATAN(SIN(t), COS(t))", "0", "inf"),
+        ("2*ATAN(SIN(t), COS(t))", "7", "20"),
+        ("ATAN(COS(t), SIN(t))", "0", "10"),
+        ("#e^(-t)*ABS(SIN(t))*ABS(t^2 - 2)", "0", "inf"),
+        # Steps of sums and products of waves.
+        ("#e^(-t)*MAX(SIN(t), COS(t))", "0", "inf"),
+        ("#e^(-t)*(FLOOR(t) + ABS(SIN(t) + COS(2*t)))", "0", "inf"),
+        ("#e^(7 - t)*(FLOOR(t) + ABS(SIN(t) + COS(t)))", "7", "inf"),
+        ("#e^(-t)*ABS(SIN(t))*ABS(SIN(t/3))", "0", "inf"),
+        ("ABS(2*SIN(t/2) + SIN(2*t)/3)", "2", "9"),
+        # A step that jumps once is cut at its jump.
+        ("#e^(-t)*(ABS(SIN(t)) + SIGN(t - 1))", "0", "inf"),
+        # Finitely many jumps, at irrational points, with and without a parameter.
+        ("#e^(-t)*ATAN(TAN(t))", "0", "5"),
+        ("2*MAX(SIN(t), 0)", "0", "10"),
+        ("SIGN(TAN(t))", "1", "3"),
+    ],
+)
+def test_the_sum_over_the_periods_is_the_integral(integrand, low, high):
+    """The value agrees with one summed numerically over stretches much shorter than the
+    distance between the jumps."""
+    answer = simp(f"INT({integrand}, t, {low}, {high})")
+    assert "INT" not in answer and "inf" not in answer
+    t = sp.Symbol("t", real=True)
+    shape = to_sympy(parse(integrand), Context())
+    function = sp.lambdify(*shape.free_symbols, shape, "numpy")
+    far = {"inf": 60.0, "-inf": -60.0}
+    start, stop = (far[e] if e in far else float(sp.S(e)) for e in (low, high))
+    count = 10**6
+    width = (stop - start) / count
+    total = width * np.sum(function(start + (np.arange(count) + 0.5) * width))
+    value = to_sympy(parse(answer), Context())
+    assert float(value) == pytest.approx(total, abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The jumps accumulate at 0.
+        "INT(SIGN(SIN(1/t)), t, 0, 1)",
+        "INT(ATAN(TAN(1/t)), t, 0, 1)",
+        # No exponential to sum a series with, and the mean of the sign is 0.
+        "INT(STEP(SIN(t))/(t^2 + 1), t, 0, inf)",
+        "INT(SIGN(SIN(t)), t, 0, inf)",
+        "INT(SIGN(SIN(t))/t, t, 1, inf)",
+        # No closed form for a period, or the jumps of a floor of a wave aren't found.
+        "INT(#e^(-t)*ATAN(SIN(t), 2*COS(t)), t, 0, inf)",
+        "INT(a*#e^(-t)*ATAN(SIN(t), 2*COS(t)), t, 0, 10)",
+        "INT(FLOOR(SIN(t)/2), t, 7, 20)",
+        "INT(FLOOR(SIN(t) + 3/2), t, 7, 20)",
+        "INT(#e^(7 - t)*FLOOR(SIN(t)/2), t, 7, inf)",
+        # The cosine is `COSH(SQRT(t))` toward infinity, where the integral is infinite,
+        # as it is with the other sign toward 0.
+        "INT(ABS(COS(SQRT(-t)))*(t - 1)/t^3, t, 0, inf)",
+        # The jumps aren't periodic.
+        "INT(#e^(-t)*ABS(SIN(t^2)), t, 0, inf)",
+    ],
+)
+def test_an_integral_over_endless_jumps_stands_where_it_is_not_summed(text):
+    assert "INT(" in simp(text)
+
+
+def test_a_floor_toward_its_endless_jumps_diverges_as_its_argument():
+    """Toward 0, `FLOOR(1/t)` lies between `1/t - 1` and `1/t`. Past 1 it is 0."""
+    assert simp("INT(FLOOR(1/t), t, 0, 1)") == "inf"
+    assert simp("INT(FLOOR(1/t), t, 1, inf)") == "0"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # The arctangent tends to `pi/2` at the end from inside, and to `-pi/2` beyond.
+        ("INT(a*ATAN(TAN(x)), x, 0, pi/2)", "pi^2*a/8"),
+        ("INT(a*ATAN(SIN(x)/(COS(x) + 1)), x, 0, pi)", "pi^2*a/4"),
+        # The sign changes at the pole too.
+        ("INT(SIGN(1/(x - 1)), x, 0, 3)", "1"),
+    ],
+)
+def test_a_step_is_followed_to_a_pole_of_its_argument(text, expected):
+    assert simp(text) == expected
+
+
+def test_an_arctangent_of_an_angle_that_may_be_constant_stays():
+    """`u - 2*pi*FLOOR(u/(2*pi) + 1/2)` is `-pi` at `u = pi`, where the arctangent of
+    `SIN(u)` and `COS(u)` is `pi`, and an angle without the variable, or with it times a
+    parameter that may be 0, can be `pi` throughout."""
+    answer = simp("INT(#e^(-t)*FLOOR(t)*ATAN(SIN(a), COS(a)), t, 0, inf)")
+    assert answer == "-ATAN(SIN(a), COS(a))/(1 - #e)"
+    for angle in ("a*t", "a + b*t"):
+        text = f"INT(#e^(-t)*ATAN(SIN({angle}), COS({angle})), t, 0, inf)"
+        assert simp(text) == text
+
+
+def test_the_sum_over_the_periods_does_not_search_a_composition(monkeypatch):
+    """Heuristic Risch takes 20 seconds to fail on `#e^(-t - SIN(t))`."""
+    searched = []
+    monkeypatch.setattr(
+        "sympy.integrals.heurisch.heurisch",
+        lambda f, *args, **kwargs: searched.append(f),
+    )
+    indefinite._integral.forget()
+    text = "INT(#e^(-(ABS(SIN(t)) + t)), t, 0, inf)"
+    assert simp(text) == text
+    assert not searched
+
+
+def test_a_bounded_step_toward_infinity_leaves_a_divergence_at_zero():
+    """Toward infinity `ABS(COS(SQRT(t)))` is bounded, and toward 0 it is nearly 1."""
+    assert simp("INT(ABS(COS(SQRT(t)))/t^2, t, 0, inf)") == "inf"
+
+
+@pytest.mark.parametrize(
+    ("wave", "count"),
+    [
+        (sp.sin(_T) - sp.cos(_T), 2),
+        (sp.sin(_T) + sp.cos(2 * _T), 3),
+        (sp.sin(_T) - sp.sqrt(3) * sp.cos(_T), 2),
+        (sp.sin(_T) - sp.sin(1), 2),
+        (sp.cos(_T) + 1, 1),
+        (sp.sin(_T) + 2, 0),
+        (sp.sin(_T) + sp.cos(_T) + 2, 0),
+        (sp.tan(_T) - 1, 2),
+        # `solveset` misses the zero at `2*pi`.
+        (2 * sp.sin(_T / 2) + sp.sin(2 * _T) / 3, 2),
+        (sp.sin(_T) + sp.sin(3 * _T), 4),
+    ],
+    ids=str,
+)
+def test_every_zero_of_a_wave_is_found(wave, count):
+    """An integral split at some of the jumps of a step alone would be wrong."""
+    period, zeros = zeros_in_a_period(wave, _T)
+    assert len(zeros) == count
+    assert all(abs(sp.N(wave.subs(_T, zero))) < 1e-12 for zero in zeros)
+    later = zeros_between(wave, _T, 3 * period - 1, 5 * period - 1)
+    assert len(later) == 2 * count
+
+
+def test_the_zeros_of_waves_are_all_found_or_none():
+    """Those of `3*SIN(t) + COS(4*t) - 1/3` have no closed form, and waves without a
+    common period have no period to look in."""
+    unwritable = 3 * sp.sin(_T) + sp.cos(4 * _T) - sp.Rational(1, 3)
+    assert zeros_in_a_period(unwritable, _T) is None
+    assert zeros_in_a_period(sp.sin(_T) + sp.sin(sp.sqrt(2) * _T), _T) is None
+
+
+def test_a_bounded_step_with_endless_jumps_is_integrable_where_it_is_odd():
+    assert simp("INT(SIGN(SIN(1/t)), t, -1, 1)") == "0"
+
+
+def test_an_integral_of_a_floor_that_stands_is_approximated_to_order_a_sum():
+    """Sympy approximates the terms of a sum without variables to order them, and fails on
+    a floor in an integral, with its variable given as an mpmath number."""
+    answer = simp("INT(FLOOR(t)*#e^(-t^2), t, 0, 2) + SQRT(2)")
+    assert answer == simp("SQRT(2) + INT(FLOOR(t)*#e^(-t^2), t, 0, 2)")
+    floor = sp.Integral(sp.floor(_T) * sp.exp(-_T), (_T, 0, 3)).evalf(5)
+    assert float(floor) == pytest.approx(0.4530, abs=0.05)
+
+
+def test_the_jumps_of_a_step_over_many_periods_are_counted_with_a_parameter():
+    """No quadrature can refute the value of an integral with a parameter, so one with
+    the jumps of the first periods alone, `(COS(1000) + 3)*a`, would be taken."""
+    assert simp("INT(a*ABS(SIN(t)), t, 0, 1000)") == "(637 - COS(1000))*a"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("LAPLACE(STEP(SIN(t)), t, s)", "1/(s*(#e^(-pi*s) + 1))"),
+        (
+            "LAPLACE(ATAN(TAN(t)), t, s)",
+            "(pi*s*#e^(-pi*s/2) + #e^(-pi*s) - 1)/(s^2*(#e^(-pi*s) - 1))",
+        ),
+    ],
+)
+def test_a_laplace_transform_of_a_periodic_step_counts_every_period(text, expected):
+    """The transform is proved against the integral that defines it."""
     assert simp(text) == expected
 
 

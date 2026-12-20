@@ -60,6 +60,7 @@ __all__ = [
     "NORMAL_FORM",
     "RESPELLED",
     "REWRITING",
+    "SUMMED",
     "TABLED",
     "TRANSFORMED",
     "TRIGONOMETRIC",
@@ -112,6 +113,11 @@ RESPELLED = 1_000_000
 #: `INVERSE_LAPLACE(1/(SQRT(s)*(s + 1)), s, t)`.
 TABLED = 2_000_000
 TRANSFORMED = 5_000_000
+
+#: An integral over an infinite range as a sum over the periods of its integrand. Of a
+#: dozen that end, with sums, products and powers of waves in steps, the most one needs is
+#: 2.5 million units, for `LAPLACE(ABS(SIN(t))*ABS(SIN(t/3)), t, s)`.
+SUMMED = 4_000_000
 
 #: A square-free factorization of a radicand over the field its numeric roots span,
 #: done to take powers out of a root. The most one needs is 15,000 units, in the suite.

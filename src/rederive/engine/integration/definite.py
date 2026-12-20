@@ -12,9 +12,12 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from typing import Any, NamedTuple
 
+import mpmath
 import sympy as sp
+from sympy.core import evalf as sympy_evalf
 from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
+from sympy.simplify.fu import TR8
 
 # Import the module rather than its names, since `indefinite` imports from this one.
 from rederive.engine.integration import indefinite
@@ -23,9 +26,11 @@ from rederive.engine.integration.proof import (
     Stretch,
     agrees,
     agrees_at,
+    breaks_in_waves,
     proved_zero,
     unbroken,
 )
+from rederive.engine.integration.waves import waving, zeros_between, zeros_in_a_period
 from rederive.engine import budget
 from rederive.engine.budget import within
 from rederive.engine.fresh import forgotten
@@ -42,13 +47,18 @@ __all__ = [
     "between_the_ends",
     "between_the_steps",
     "beyond_convergence",
+    "breaks_endlessly",
     "by_reflection",
     "by_the_antiderivative",
     "by_the_place_of_the_poles",
     "by_the_sign_of_a_parameter",
     "convergent_toward",
     "definite",
+    "end_verdict",
     "ends",
+    "held_at",
+    "in_increasing_order",
+    "jumps_between",
     "odd_about_the_middle",
     "off_the_polar_plane",
     "past_a_singular_end",
@@ -56,6 +66,7 @@ __all__ = [
     "unresolved",
     "up_to_the_steps",
     "with_moving_poles",
+    "with_steps_settled",
     "within_each_case",
 ]
 
@@ -90,6 +101,34 @@ def _expanded_whole(self: sp.Integral, **hints: Any) -> sp.Basic:
 # out, cancels or factors, so only the integral's own expansion sees every such place.
 _sympy_expand_basic = sp.Integral._eval_expand_basic
 sp.Integral._eval_expand_basic = _expanded_whole
+
+
+# SymPy issue, still in 1.15.0rc3: `Integral(floor(t)*exp(-t), (t, 0, 3)).evalf()` raises
+# AttributeError: quadrature gives the variable as an mpmath number, and rounding asks it
+# whether it is a whole number as it would a sympy one. Sympy approximates an integral
+# that stands also to order the terms of a sum.
+def _integer_part(
+    expression: sp.Basic, rounding: int, options: dict[str, Any], return_ints=False
+) -> Any:
+    """Sympy's floor or ceiling of a number, with the values of the variables given as
+    sympy's own numbers."""
+    values = options.get("subs")
+    if values and any(isinstance(value, mpmath.mpf) for value in values.values()):
+        options = {
+            **options,
+            "subs": {
+                symbol: sp.Float(value, precision=max(53, value.man.bit_length()))
+                if isinstance(value, mpmath.mpf)
+                else value
+                for symbol, value in values.items()
+            },
+            "_cache": {},
+        }
+    return _sympy_integer_part(expression, rounding, options, return_ints)
+
+
+_sympy_integer_part = sympy_evalf.get_integer_part
+sympy_evalf.get_integer_part = _integer_part
 
 
 # SymPy issue, still in 1.15.0rc3: `integrate(log(x)/(x + 1), (x, 0, 1))` is
@@ -490,7 +529,7 @@ def _between_the_jumps(
     jumps: set = set()
     for step in steps:
         try:
-            found = _jumps(step, variable, low, high)
+            found = jumps_between(step, variable, low, high)
         except (TypeError, ValueError, NotImplementedError):
             return None
         if found is None:
@@ -500,7 +539,7 @@ def _between_the_jumps(
             return None
     if not jumps:
         return None
-    points = _ordered(jumps | {low, high})
+    points = in_increasing_order(jumps | {low, high})
     if points is None:
         return None
     if not all(
@@ -531,6 +570,88 @@ def _defined_past(value: sp.Basic, antiderivative: sp.Basic, variable: sp.Basic)
 def definite(head: sp.Basic) -> bool:
     """Whether this is an integral over one variable between two limits."""
     return len(head.limits) == 1 and len(head.limits[0]) == 3
+
+
+# SymPy issue, still in 1.15.0rc3: `integrate(exp(-t)*(sign(sin(t)) + 1)/2, (t, 0, oo))`
+# is `-exp(-pi) + exp(-2*pi)/2 + 1`, with the jumps of the first period alone, and
+# `integrate(exp(-t)*atan(tan(t)), (t, 0, oo))` is 1, with none (`1 - pi` in 1.14). The
+# same cause as https://github.com/sympy/sympy/issues/15402.
+def breaks_endlessly(head: sp.Basic) -> bool:
+    """Whether the integrand has a break that may come again and again between limits of
+    the integral, as `breaks_in_waves` tells it: the sign of a wave, or a floor, or, over
+    an infinite range, a root or a logarithm of a wave.
+
+    Sympy's antiderivative is then right only near the origin, so its methods aren't
+    asked for the definite integral, whether its range holds finitely many of the breaks
+    or not: where `between_the_steps` finds them all, it has answered already.
+    """
+    for variable, *bounds in head.limits:
+        if len(bounds) != 2:
+            continue
+        low, high = bounds
+        orientation = _orientation(low, high)
+        infinite = low.is_infinite or high.is_infinite
+        if orientation is None:
+            low, high = sp.S.NegativeInfinity, sp.S.Infinity
+        elif orientation < 0:
+            low, high = high, low
+        if breaks_in_waves(head.function, variable, low, high, roots=bool(infinite)):
+            return True
+    return False
+
+
+def with_steps_settled(head: sp.Basic) -> sp.Basic | None:
+    """A definite integral with each arctangent that gives an angle back written as the
+    floor it is, and each step proved not to jump on the interval as what it is there, or
+    None if there is none.
+
+    `ATAN(TAN(u))` is `u - pi*FLOOR(u/pi + 1/2)`, and `ATAN(SIN(u), COS(u))` the same with
+    `2*pi`, but for its value at its jumps, so they are written so only for an angle `u`
+    that varies whatever the parameters are. `FLOOR(1/t)` is 0 from 1 to infinity, and
+    `ABS(SIN(t))` is `SIN(t)` from 0 to `pi`.
+    """
+    variable, low, high = head.limits[0]
+    orientation = _orientation(low, high)
+
+    def turned(arc: sp.Basic) -> sp.Basic:
+        wave = arc.args[0]
+        angle, turn = wave.args[0] if wave.args else wave, sp.pi
+        if isinstance(arc, sp.atan2):
+            turn = 2 * sp.pi
+            if arc.args == (sp.cos(angle), sp.sin(angle)):
+                angle = sp.pi / 2 - angle
+            elif arc.args != (sp.sin(angle), sp.cos(angle)):
+                return arc
+        elif not isinstance(wave, sp.tan):
+            return arc
+        if not (angle.is_real and angle.is_polynomial(variable)):
+            return arc
+        if not angle.has(variable) or sp.LC(angle, variable).is_zero is not False:
+            return arc
+        return angle - turn * sp.floor(angle / turn + sp.S.Half)
+
+    function = head.function.replace(
+        lambda e: isinstance(e, (sp.atan, sp.atan2)), turned
+    )
+    if orientation is not None:
+        stretch = Stretch(variable, *((low, high) if orientation > 0 else (high, low)))
+        settled = {}
+        for step in function.atoms(sp.floor, sp.sign, sp.Abs, sp.Heaviside):
+            if not step.has(variable):
+                continue
+            there = held_at(step, variable, stretch.middle)
+            if there is None:
+                continue
+            argument = step.args[0]
+            if isinstance(step, sp.floor):
+                above = argument - there
+                steady = stretch.nonnegative(above) and stretch.positive(1 - above)
+            else:
+                steady = stretch.continuous(argument) and stretch.nonzero(argument)
+            if steady:
+                settled[step] = there
+        function = function.xreplace(settled)
+    return None if function == head.function else head.func(function, *head.limits)
 
 
 # SymPy limitation, still in 1.15.0rc3: `limit(atan((cos(a) + x)/Abs(sin(a))), x, oo)` is
@@ -632,7 +753,7 @@ def past_a_singular_end(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
 
     `INT(1/x^2, x, 0, alpha)` comes back as `inf - 1/alpha`, correct only for positive
     `alpha`. If the endpoint is the integrand's only real singularity and the integrand
-    is real on both sides, the integral diverges to the infinity `_end_verdict` finds,
+    is real on both sides, the integral diverges to the infinity `end_verdict` finds,
     whatever the other end: `INT(COS(a*x)/x, x, 0, alpha)` is `inf`. If the two sides
     disagree, the integral is left unevaluated.
     """
@@ -654,8 +775,8 @@ def past_a_singular_end(head: sp.Basic, value: sp.Basic) -> sp.Basic | None:
         near = attempt(integrand, lambda f: f.subs(variable, point + side * distance))
         if near is None or near.is_extended_real is not True:
             return None
-    above = _end_verdict(integrand, variable, point, 1)
-    below = _end_verdict(integrand, variable, point, -1)
+    above = end_verdict(integrand, variable, point, 1)
+    below = end_verdict(integrand, variable, point, -1)
     if above not in (sp.oo, -sp.oo) or below not in (sp.oo, -sp.oo):
         return None
     # Integrating up from the singular end on its upper side, or down to it from there.
@@ -841,7 +962,7 @@ def at_the_singularities(head: sp.Basic) -> sp.Basic | None:
     An integral across a singularity exists only if both improper halves do, but an
     antiderivative taken straight through gives a number anyway: sympy finds
     `INT(#e^(1/x), x, -1, 1)` finite, though it diverges at zero. So the interval is cut
-    at every singularity sympy can locate, and `_end_verdict` examines each side and any
+    at every singularity sympy can locate, and `end_verdict` examines each side and any
     infinite end. One infinity with all other ends converging is the integral; two of
     opposite signs give `?`. If everything converges, the parts are integrated
     separately, since an antiderivative can jump at an interior singularity; with no
@@ -868,14 +989,14 @@ def at_the_singularities(head: sp.Basic) -> sp.Basic | None:
     poles = _poles_between(integrand, variable, low, high)
     if not poles:
         return None
-    ends = _ordered({low, high, *poles})
+    ends = in_increasing_order({low, high, *poles})
     if ends is None:
         return None
     verdicts = []
     for left, right in zip(ends, ends[1:]):
         for end, side in ((left, 1), (right, -1)):
             if end in poles or end.is_infinite:
-                verdicts.append(_end_verdict(integrand, variable, end, side))
+                verdicts.append(end_verdict(integrand, variable, end, side))
     infinities = {verdict for verdict in verdicts if verdict.is_infinite}
     if len(infinities) > 1:
         return sp.nan
@@ -1045,7 +1166,7 @@ def _cuts(relations: list[sp.Basic], parameter: sp.Basic) -> list[sp.Basic] | No
     closed = (from_lower and lower in cuts) or (to_upper and upper in cuts)
     if not (inside or closed) or len(inside) > _CUTS:
         return None
-    return _ordered(inside)
+    return in_increasing_order(inside)
 
 
 def _domain(parameter: sp.Basic) -> tuple[sp.Basic, sp.Basic, bool, bool]:
@@ -1464,7 +1585,7 @@ def _orientation(low: sp.Basic, high: sp.Basic) -> int | None:
     return sign or None
 
 
-def _ordered(points: set) -> list[sp.Basic] | None:
+def in_increasing_order(points: set) -> list[sp.Basic] | None:
     """Real numbers in increasing order, or None if they can't be ordered. Points are
     compared by the sign of their difference, so `p` and `2*p` work for positive `p`.
     """
@@ -1491,7 +1612,7 @@ _NEAR = (sp.Rational(1, 2), sp.Rational(9, 10))
 _FAR = (sp.Integer(2), sp.Rational(11, 10))
 
 
-def _end_verdict(
+def end_verdict(
     integrand: sp.Basic, variable: sp.Basic, end: sp.Basic, side: int
 ) -> sp.Basic:
     """How the integral behaves at one end of a part of the interval.
@@ -1502,7 +1623,23 @@ def _end_verdict(
     infinity of its sign (`UNDECIDED` if unknown). If it stays bounded times a power of
     the distance below 1 (above 1 at infinity), the part converges by comparison.
     Otherwise it is `_UNSETTLED`.
+
+    Sympy's limits don't see steps that jump endlessly toward the end. There the part
+    converges where it does with bounded steps, as `SIGN(SIN(1/t))` at 0, replaced by
+    constants. An integrand linear in one floor, as `FLOOR(1/t)`, lies between itself
+    with the floor's argument in its place, and that less 1, and is settled where both
+    have the same verdict.
     """
+    endless = _endless_toward(integrand, variable, end, side)
+    if endless:
+        parts = _beside_bounded_steps(integrand, variable, end, side, endless)
+        if parts and all(
+            end_verdict(part, variable, end, side) is CONVERGENT for part in parts
+        ):
+            return CONVERGENT
+        bounds = _with_the_floor_bounded(integrand, variable, endless)
+        verdicts = {end_verdict(bound, variable, end, side) for bound in bounds}
+        return verdicts.pop() if len(verdicts) == 1 else _UNSETTLED
     if end.is_infinite:
         distance = variable if end is sp.oo else -variable
         powers = _FAR
@@ -1551,11 +1688,96 @@ def _end_verdict(
     return _UNSETTLED
 
 
+def _endless_toward(
+    integrand: sp.Basic, variable: sp.Basic, end: sp.Basic, side: int
+) -> set[sp.Basic]:
+    """The waves and floors, in the steps of the integrand or as steps themselves, whose
+    argument isn't known to tend to a finite limit at an end, so that the steps may jump
+    endlessly toward it."""
+    inside = {
+        call
+        for step in integrand.atoms(
+            *_STEPS, sp.Max, sp.Min, sp.Piecewise, sp.atan, sp.acot, sp.asin, sp.acos,
+            sp.atan2,
+        )
+        for call in step.atoms(TrigonometricFunction, *_ROUNDING)
+        if call.has(variable)
+    }
+
+    def tends(call: sp.Basic) -> bool:
+        limit = attempt(
+            call.args[0], lambda a: sp.limit(a, variable, end, "+" if side > 0 else "-")
+        )
+        return limit is not None and limit.is_finite is True
+
+    return {call for call in inside if not tends(call)}
+
+
+def _beside_bounded_steps(
+    integrand: sp.Basic,
+    variable: sp.Basic,
+    end: sp.Basic,
+    side: int,
+    endless: set[sp.Basic],
+) -> list[sp.Basic]:
+    """The coefficients of an integrand that is a polynomial in bounded functions with the
+    `endless` waves and floors inside them, or none: the integral converges absolutely
+    toward an end if those of the coefficients do."""
+    bounded: dict[sp.Basic, sp.Dummy] = {}
+    distance = sp.Dummy("d", positive=True)
+    if end.is_infinite:
+        near = distance if end is sp.oo else -distance
+    else:
+        near = end + side * distance
+
+    def real(argument: sp.Basic) -> bool:
+        beside = attempt(argument, lambda a: a.subs(variable, near))
+        return beside is not None and beside.is_extended_real is True
+
+    def held(part: sp.Basic) -> sp.Basic:
+        if not part.has(*endless):
+            return part
+        wave = part.args[0] if isinstance(part, sp.Abs) else part
+        if (
+            isinstance(wave, (sp.sin, sp.cos, sp.sign, sp.Heaviside, sp.atan, sp.frac))
+            and real(wave.args[0])
+        ):
+            return bounded.setdefault(part, sp.Dummy("w", real=True))
+        return part.func(*map(held, part.args)) if part.args else part
+
+    written = attempt(integrand, held)
+    if written is None or not bounded or written.has(*endless):
+        return []
+    if written.is_polynomial(*bounded.values()) is not True:
+        return []
+    return sp.Poly(written, *bounded.values()).coeffs()
+
+
+def _with_the_floor_bounded(
+    integrand: sp.Basic, variable: sp.Basic, endless: set[sp.Basic]
+) -> list[sp.Basic]:
+    """Two functions the integrand lies between, for one linear in its only endless
+    floor, as `end_verdict` takes them, or none."""
+    written = attempt(integrand, _in_signs_and_floors)
+    if written is None or not all(isinstance(call, _ROUNDING) for call in endless):
+        return []
+    floors = [call for call in written.atoms(sp.floor) if call.has(variable)]
+    if len(floors) != 1:
+        return []
+    (floor,) = floors
+    level = sp.Dummy("w", real=True)
+    written = written.xreplace({floor: level})
+    if sp.diff(written, level).has(level) or written.has(sp.sign, sp.Piecewise):
+        return []
+    argument = floor.args[0]
+    return [sp.expand(written.subs(level, argument - below)) for below in (0, 1)]
+
+
 def convergent_toward(integrand: sp.Basic, variable: sp.Basic, end: sp.Basic) -> bool:
     """Whether the integral of `integrand` is known to converge toward the infinite
     `end`.
 
-    It does absolutely where `_end_verdict` bounds the integrand's magnitude by a power
+    It does absolutely where `end_verdict` bounds the integrand's magnitude by a power
     of the variable below -1. Otherwise, by Dirichlet's test, it does where the
     integrand is `g` times a sine or cosine of an argument linear in the variable with
     a real slope, and `g` is real (no logarithm or fractional power of a negative
@@ -1565,7 +1787,7 @@ def convergent_toward(integrand: sp.Basic, variable: sp.Basic, end: sp.Basic) ->
     from some point on.
     """
     side = -1 if end is sp.oo else 1
-    if _end_verdict(integrand, variable, end, side) is CONVERGENT:
+    if end_verdict(integrand, variable, end, side) is CONVERGENT:
         return True
     oscillating = [
         call for call in integrand.atoms(sp.sin, sp.cos) if call.has(variable)
@@ -1660,7 +1882,7 @@ def between_the_steps(head: sp.Basic) -> sp.Basic | None:
     jumps: set = set()
     for step in steps:
         try:
-            found = _jumps(step, variable, low, high)
+            found = jumps_between(step, variable, low, high)
         except (TypeError, ValueError, NotImplementedError):
             return None
         if found is None:
@@ -1668,26 +1890,61 @@ def between_the_steps(head: sp.Basic) -> sp.Basic | None:
         jumps |= found
         if len(jumps) >= _STEP_PIECES:
             return None
-    ends = _ordered(jumps | {low, high})
+    ends = in_increasing_order(jumps | {low, high})
     if ends is None:
         return None
     total = sp.S.Zero
     for left, right in zip(ends, ends[1:]):
         middle = (left + right) / 2
-        held = {step: _held(step, variable, middle) for step in steps}
+        held = {step: held_at(step, variable, middle) for step in steps}
         if any(value is None for value in held.values()):
             return None
         piece = attempt(head.function, lambda f: f.xreplace(held))
         if piece is None:
             return None
-        value = indefinite.integral(sp.Integral(piece, (variable, left, right)))
+        piece = _with_waves_in_sums(piece, variable)
+        constant, rest = piece.as_independent(variable, as_Add=False)
+        value = indefinite.integral(sp.Integral(rest, (variable, left, right)))
         if value.has(sp.Integral):
             return None
+        if constant.is_number or not value.has(sp.oo, -sp.oo, sp.nan):
+            value *= constant
+        else:
+            # An infinite integral has the sign of the constant.
+            value = indefinite.integral(sp.Integral(piece, (variable, left, right)))
         total += value
     return orientation * total
 
 
-def _jumps(
+# SymPy slowness, gone in 1.15.0rc3, which leaves it unevaluated:
+# `Integral(exp(-t)*sin(t)*sin(2*t), (t, 0, pi)).doit(meijerg=False, heurisch=False)` runs
+# for more than a minute, where that of `exp(-t)*(cos(t) - cos(3*t))/2` takes a second.
+def _with_waves_in_sums(piece: sp.Basic, variable: sp.Basic) -> sp.Basic:
+    """A product of an exponential and more than one sine or cosine, with the sines and
+    cosines as a sum of them, and any other `piece` as it is."""
+    exponentials, rest = sp.sift(
+        sp.Mul.make_args(piece), lambda factor: isinstance(factor, sp.exp), binary=True
+    )
+
+    def waves(product: sp.Basic) -> int:
+        return sum(
+            int(power)
+            for base, power in (f.as_base_exp() for f in sp.Mul.make_args(product))
+            if isinstance(base, (sp.sin, sp.cos))
+            and base.has(variable)
+            and power.is_Integer
+            and power > 0
+        )
+
+    function = sp.Mul(*rest)
+    products = {function} | function.atoms(sp.Mul, sp.Pow)
+    if not exponentials or all(waves(product) < 2 for product in products):
+        return piece
+    written = attempt(function, lambda f: sp.expand(TR8(f)))
+    return piece if written is None else sp.Mul(*exponentials) * written
+
+
+def jumps_between(
     step: sp.Basic, variable: sp.Basic, low: sp.Basic, high: sp.Basic
 ) -> set | None:
     """The points strictly between the limits where a step function jumps, or None if
@@ -1701,7 +1958,10 @@ def _jumps(
         except sp.PolynomialError:
             return None
         coefficients = polynomial.all_coeffs()
-        if polynomial.degree() > 2 or not all(c.is_Rational for c in coefficients):
+        if polynomial.degree() > 2 or not all(
+            c.is_Rational or (polynomial.degree() == 1 and c.is_extended_real)
+            for c in coefficients
+        ):
             return None
         turns = [
             point
@@ -1717,14 +1977,47 @@ def _jumps(
             roots = sp.solve(argument - level, variable)
             crossings |= {root for root in roots if root.is_real and low < root < high}
         return crossings
+    poles = _poles_of_a_step(argument, variable, low, high)
+    if poles is None:
+        return None
+    if waving(argument, variable):
+        listed = zeros_between(argument, variable, low, high)
+        if listed is None or len(listed) > _STEP_PIECES:
+            return None
+        return set(listed) | poles
     zeros = attempt(
         argument, lambda a: sp.solveset(a, variable, sp.Interval.open(low, high))
     )
     if zeros is sp.S.EmptySet:
-        return set()
+        return poles
     if not isinstance(zeros, sp.FiniteSet) or len(zeros) > _STEP_PIECES:
         return None
-    return set(zeros)
+    return set(zeros) | poles
+
+
+def _poles_of_a_step(
+    argument: sp.Basic, variable: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> set | None:
+    """The points strictly between the limits where the argument of a step breaks, as
+    `TAN(x)` does at `pi/2` with a change of sign, or None if they can't be found. The
+    breaks of the steps inside it are found as those steps' own jumps."""
+    inner = {step: sp.Dummy("w", real=True) for step in argument.atoms(*_STEPS)}
+    argument = argument.xreplace(inner)
+    if unbroken(argument, variable, low, high):
+        return set()
+    poles = attempt(
+        argument,
+        lambda a: sp.singularities(a, variable, sp.Interval.open(low, high)),
+    )
+    if not isinstance(poles, sp.FiniteSet) or len(poles) > _STEP_PIECES:
+        return None
+    points = in_increasing_order({low, high, *poles})
+    if points is None or not all(
+        unbroken(argument, variable, left, right)
+        for left, right in zip(points, points[1:])
+    ):
+        return None
+    return set(poles)
 
 
 #: The maximum number of jumps of a step within one period of its argument.
@@ -1789,9 +2082,9 @@ def across_the_steps(head: sp.Basic) -> sp.Basic | None:
 # https://github.com/sympy/sympy/issues/15402; this form is
 # https://github.com/sympy/sympy/issues/27379.
 def up_to_the_steps(head: sp.Basic) -> sp.Basic | None:
-    """A definite integral of a step function with a symbolic limit, as the difference
-    of `across_the_steps` at the limits, or None if no step has infinitely many jumps
-    or a limit is infinite.
+    """A definite integral of a step function with a symbolic limit, or over more jumps
+    than `between_the_steps` takes one by one, as the difference of `across_the_steps` at
+    the limits, or None if no step has infinitely many jumps or a limit is infinite.
 
     ELLIPTIC.MTH's `ELLIPTIC_E(phi, 1)` is `INT(ABS(COS(t)), t, 0, phi)`, which is
     `SIGN(COS(phi))*SIN(phi) + 2*FLOOR(phi/pi + 1/2)` for every `phi`. Sympy's answer,
@@ -1801,24 +2094,25 @@ def up_to_the_steps(head: sp.Basic) -> sp.Basic | None:
     if not definite(head):
         return None
     variable, low, high = head.limits[0]
-    if not (low.free_symbols or high.free_symbols):
-        return None
     if low.is_infinite or high.is_infinite or low.has(variable) or high.has(variable):
         return None
     if variable.is_real is not True or not _endless_steps(head.function, variable):
         return None
     if not (low.is_extended_real is not False and high.is_extended_real is not False):
         return None
+    # Between numbers, the methods that prove their antiderivative unbroken are left to
+    # try.
+    unanswered = head if low.free_symbols or high.free_symbols else None
     antiderivative = across_the_steps(sp.Integral(head.function, variable))
     if antiderivative is None:
         return None
     if antiderivative.has(sp.Integral):
-        return head
+        return unanswered
     at_ends = [_at(antiderivative, variable, end) for end in (high, low)]
     if None in at_ends:
-        return head
+        return unanswered
     value = at_ends[0] - at_ends[1]
-    return head if value.has(sp.nan, sp.zoo, sp.Limit) else value
+    return unanswered if value.has(sp.nan, sp.zoo, sp.Limit) else value
 
 
 def _at(antiderivative: sp.Basic, variable: sp.Basic, end: sp.Basic) -> sp.Basic | None:
@@ -1850,7 +2144,7 @@ def _at(antiderivative: sp.Basic, variable: sp.Basic, end: sp.Basic) -> sp.Basic
     steps = [step for step in antiderivative.atoms(*_STEPS) if step.has(variable)]
     sides = []
     for near in (end + _BESIDE, end - _BESIDE):
-        held = {step: _held(step, variable, near) for step in steps}
+        held = {step: held_at(step, variable, near) for step in steps}
         if any(value is None for value in held.values()):
             return None
         value = attempt(
@@ -1955,18 +2249,13 @@ def _lattice(step: sp.Basic, variable: sp.Basic) -> _Lattice | None:
                 -offset / slope, -1 / slope, lambda k: -k - 1, -step - 1, False
             )
         return None
-    period = attempt(argument, lambda a: sp.periodicity(a, variable))
-    if period is None or not period.is_extended_positive or period.free_symbols:
+    periodic = zeros_in_a_period(argument, variable)
+    if periodic is None:
         return None
-    window = sp.Interval.Ropen(0, period)
-    poles = attempt(argument, lambda a: sp.singularities(a, variable, window))
-    if poles is not sp.S.EmptySet:
+    period, ordered = periodic
+    if not 0 < len(ordered) <= _PERIOD_JUMPS or len(ordered) % 2:
         return None
-    zeros = attempt(argument, lambda a: sp.solveset(a, variable, window))
-    if not isinstance(zeros, sp.FiniteSet) or not 0 < len(zeros) <= _PERIOD_JUMPS:
-        return None
-    ordered = _ordered(set(zeros))
-    if ordered is None or len(ordered) % 2:
+    if not unbroken(argument, variable, -sp.oo, sp.oo):
         return None
     spacing = period / len(ordered)
     if any(
@@ -2060,7 +2349,7 @@ def _parity(exponent: sp.Basic, index: sp.Basic, parity: sp.Basic) -> sp.Basic:
     return parity**slope * sp.Pow(-1, offset)
 
 
-def _held(step: sp.Basic, variable: sp.Basic, point: sp.Basic) -> sp.Basic | None:
+def held_at(step: sp.Basic, variable: sp.Basic, point: sp.Basic) -> sp.Basic | None:
     """What a step function equals between two jumps, judged by its value at a point
     between them, or None if that value is undecided."""
     argument = step.args[0]

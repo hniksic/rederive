@@ -34,7 +34,9 @@ from sympy.integrals import manualintegrate as sympy_manual
 from sympy.integrals.risch import NonElementaryIntegral, risch_integrate
 from sympy.simplify.fu import TR8
 
+from rederive.engine import budget
 from rederive.engine.approximation import by_quadrature
+from rederive.engine.budget import within
 from rederive.engine.fresh import forgotten, remembered
 from rederive.engine.integration.definite import (
     CONVERGENT,
@@ -45,6 +47,7 @@ from rederive.engine.integration.definite import (
     between_the_ends,
     between_the_steps,
     beyond_convergence,
+    breaks_endlessly,
     by_reflection,
     by_the_antiderivative,
     by_the_place_of_the_poles,
@@ -58,6 +61,7 @@ from rederive.engine.integration.definite import (
     unresolved,
     up_to_the_steps,
     with_moving_poles,
+    with_steps_settled,
     within_each_case,
 )
 from rederive.engine.integration.form import (
@@ -71,6 +75,7 @@ from rederive.engine.integration.form import (
     somewhere_only,
     unwritable,
 )
+from rederive.engine.integration.periodic import over_the_periods
 from rederive.engine.integration.proof import differentiates_back, holds, unbroken
 from rederive.engine.integration.special import by_a_definite_rule
 from rederive.engine.printer import shadowed_names
@@ -93,9 +98,11 @@ def integral(head: sp.Basic) -> sp.Basic:
 
     Definite integrals are first split at step-function jumps and examined at their
     singularities; an answer that depends on a parameter's sign is recomputed for each
-    sign. Results are cached, since an unevaluated integral is requested again by
-    simplification and by later commands. The answers that can be written depend on the
-    built-ins the user has redefined, so those are part of the key.
+    sign. One whose integrand breaks again and again is summed over its periods, or
+    answered by the methods that prove their antiderivative unbroken. Results are
+    cached, since an unevaluated integral is requested again by simplification and by
+    later commands. The answers that can be written depend on the built-ins the user has
+    redefined, so those are part of the key.
 
     Products of exponentials are combined first, as Simplify combines them, and an
     integral left unevaluated is tried once more with its radicals resolved (see
@@ -103,13 +110,15 @@ def integral(head: sp.Basic) -> sp.Basic:
 
     Within `numerically`, heuristic Risch isn't run; see there.
     """
-    return _integral(head, shadowed_names(), _numerically.get())
+    return _integral(head, shadowed_names(), _numerically.get(), _unsearched.get())
 
 
 @remembered(256)
-def _integral(head: sp.Basic, shadowed: frozenset[str], numeric: bool) -> sp.Basic:
-    """`integral`, with `shadowed` the built-ins the answer may not use, and `numeric`
-    whether it is within `numerically`."""
+def _integral(
+    head: sp.Basic, shadowed: frozenset[str], numeric: bool, unsearched: bool
+) -> sp.Basic:
+    """`integral`, with `shadowed` the built-ins the answer may not use, `numeric` whether
+    it is within `numerically`, and `unsearched` the value of `_unsearched`."""
     if definite(head) and head.limits[0][1] == head.limits[0][2]:
         # Even with a pole there, as at `c = 0` in `INT(1/x, x, -c, c)`.
         return sp.S.Zero
@@ -148,7 +157,34 @@ def _integral(head: sp.Basic, shadowed: frozenset[str], numeric: bool) -> sp.Bas
     up_to = up_to_the_steps(head)
     if up_to is not None:
         return up_to
-    value = _integral_through(head)
+    endless = breaks_endlessly(head)
+    if endless and definite(head):
+        settled = with_steps_settled(head)
+        if settled is not None:
+            return integral(settled)
+        constant, rest = head.function.as_independent(head.limits[0][0], as_Add=False)
+        if constant != 1:
+            varying = head.func(rest, *head.limits)
+            found = integral(varying)
+            # An infinite integral has the sign of the constant.
+            if constant.is_number or not found.has(sp.oo, -sp.oo, sp.nan):
+                if not isinstance(found, sp.Piecewise):
+                    return constant * found
+                cases = [
+                    (head if case == varying else constant * case, condition)
+                    for case, condition in found.args
+                ]
+                return sp.Piecewise(*cases)
+        # An attempt that may not end in reasonable time, and without which the integral
+        # stands.
+        token = _unsearched.set(True)
+        try:
+            summed = within(budget.SUMMED, lambda: over_the_periods(head))
+        finally:
+            _unsearched.reset(token)
+        if summed is not None:
+            return summed
+    value = _integral_through(head, _PROVED_METHODS if endless else _METHODS)
     moving = with_moving_poles(head, value)
     value = within_each_case(real_where_real(head, value if moving is None else moving))
     placed = by_the_place_of_the_poles(head, value)
@@ -219,6 +255,23 @@ def _is_square_root(power: sp.Pow, variable: sp.Basic) -> bool:
 
 #: Whether the integral being computed is a number that is going to be approximated.
 _numerically: ContextVar[bool] = ContextVar("_numerically", default=False)
+
+
+#: Whether the integral being computed is one over a period, in an attempt to sum those
+#: over every period. Heuristic Risch isn't run there on a function of a function of the
+#: variable, which rarely has an elementary integral: on `INT(#e^(-t - SIN(t)), t, 0, pi)`
+#: it takes 20 seconds to fail.
+_unsearched: ContextVar[bool] = ContextVar("_unsearched", default=False)
+
+
+def _composed(head: sp.Basic) -> bool:
+    """Whether the integrand has a function of the variable within another."""
+    variable = head.limits[0][0]
+    return any(
+        inner.has(variable)
+        for call in head.function.atoms(sp.Function)
+        for inner in sp.Tuple(*call.args).atoms(sp.Function)
+    )
 
 
 def _by_quadrature(head: sp.Basic) -> bool:
@@ -520,8 +573,8 @@ def _half_angle_square(base: sp.Basic) -> sp.Basic | None:
     return None
 
 
-def _integral_through(head: sp.Basic) -> sp.Basic:
-    """An integral evaluated by the methods, after step functions are handled; see
+def _integral_through(head: sp.Basic, methods: tuple[Method, ...]) -> sp.Basic:
+    """An integral evaluated by the methods given, after step functions are handled; see
     `integral`.
 
     A definite integral's answer is checked against the verdicts of `definite`. Only
@@ -542,11 +595,15 @@ def _integral_through(head: sp.Basic) -> sp.Basic:
         reflected = by_reflection(head, verdict is CONVERGENT)
         if reflected is not None:
             return reflected
-        value = _answered(head, _METHODS)
+        value = _answered(head, methods)
         if value is None:
             value = head
         if isinstance(value, sp.Integral) and definite(head):
-            value = by_the_antiderivative(head) or value
+            # Over an infinite range with endless breaks, no antiderivative is found
+            # that `unbroken` proves continuous, and the search can be long.
+            _, low, high = head.limits[0]
+            if methods is _METHODS or not (low.is_infinite or high.is_infinite):
+                value = by_the_antiderivative(head) or value
         infinite = value.has(sp.nan, sp.zoo) or value.is_finite is False
         # SymPy issue, still in 1.15.0rc3: integrate goes through a singularity inside
         # the interval, as described at `at_the_singularities`.
@@ -565,7 +622,14 @@ def _integral_through(head: sp.Basic) -> sp.Basic:
             return signed
     if definite(head) and value.has(sp.zoo) and value is not sp.zoo:
         return head
-    return _by_linearity(head) if value == head else value
+    if value != head:
+        return value
+    split = _by_linearity(head)
+    if methods is _PROVED_METHODS and split.has(sp.Integral):
+        # A sum with an integral of endless steps in it takes long to print: sympy
+        # approximates each term to order them.
+        return head
+    return split
 
 
 class Candidate(NamedTuple):
@@ -839,9 +903,9 @@ def _of_a_power_times_its_derivative(head: sp.Basic) -> Candidate | None:
 
 def _between_the_ends_by_a_rule(head: sp.Basic) -> Candidate | None:
     """A definite integral as the endpoint difference of the antiderivative
-    `_of_a_binomial_power`, `_of_a_power_times_its_derivative` or
-    `_by_parts_over_a_polynomial` finds, or None. Integration by parts is used only
-    without parameters, where sympy's answer is better written.
+    `_of_a_binomial_power`, `_of_a_power_times_its_derivative`,
+    `_by_parts_over_a_polynomial` or `_term_by_term` finds, or None. The last two are used
+    only without parameters, where sympy's answer is better written.
 
     `INT(COS(x)*(SIN(x) + 2)^12, x, 0, pi/2)` is `1586131/13` at once, where the other
     methods run for more than five minutes, and `INT(ASIN(2*x/(x^2 + 1)), x, 0,
@@ -855,7 +919,7 @@ def _between_the_ends_by_a_rule(head: sp.Basic) -> Candidate | None:
     indefinite = sp.Integral(head.function, variable)
     methods = [_of_a_binomial_power, _of_a_power_times_its_derivative]
     if not head.free_symbols:
-        methods.append(_by_parts_over_a_polynomial)
+        methods += [_by_parts_over_a_polynomial, _term_by_term]
     for method in methods:
         candidate = method(indefinite)
         if candidate is not None:
@@ -2075,10 +2139,17 @@ def _by_parts_with(head: sp.Basic, over_a_polynomial: bool) -> Candidate | None:
         if primitive.has(sp.Integral):
             return None
     else:
-        if any(
-            call.has(variable) and not isinstance(call, sp.Abs)
-            for call in slope.atoms(sp.Function)
-        ):
+
+        def algebraic(slope: sp.Basic) -> bool:
+            return not any(
+                call.has(variable) and not isinstance(call, sp.Abs)
+                for call in slope.atoms(sp.Function)
+            )
+
+        if not algebraic(slope) and not over_a_polynomial:
+            # The derivative of `ATAN(SIN(x)/(COS(x) + 1))` is 1/2.
+            slope = attempt(slope, sp.simplify)
+        if slope is None or not algebraic(slope):
             return None
         primitive = rational_antiderivative(factor, variable)
         if primitive is None or primitive.is_rational_function(variable) is not True:
@@ -2430,6 +2501,7 @@ def _by_the_full_methods(head: sp.Basic) -> Candidate | None:
         or _unaffordable(head)
         or _elliptic(head)
         or _by_quadrature(head)
+        or (_unsearched.get() and _composed(head))
     ):
         return None
     hints = within_reach(head)
@@ -3054,3 +3126,7 @@ _METHODS: tuple[Method, ...] = (
     _by_the_full_methods,
     _by_parts,
 )
+
+#: The methods for a definite integral of an integrand that breaks again and again: those
+#: that prove their antiderivative unbroken between the ends.
+_PROVED_METHODS: tuple[Method, ...] = (_between_the_ends_by_a_rule,)

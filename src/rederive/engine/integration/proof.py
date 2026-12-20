@@ -10,13 +10,16 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import sympy as sp
+from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
+from rederive.engine.integration.waves import waving, zeros_between, zeros_in_a_period
 from rederive.engine.rewriting import Rewrite, attempt
 
 __all__ = [
     "Stretch",
     "agrees",
     "agrees_at",
+    "breaks_in_waves",
     "differentiates_back",
     "holds",
     "proved_zero",
@@ -70,7 +73,7 @@ class Stretch:
     Signs are decided by sympy's assumptions, with the variable written as an endpoint
     plus or minus a positive offset `p`, or as the point `p/(1 + p)` of the way along.
     Failing that, a parameter-free argument is decided by `solveset` on the interval
-    and its sign at the middle.
+    and its sign at the middle, or between its zeros if it has waves in it.
     """
 
     #: The functions continuous for any continuous argument.
@@ -303,13 +306,42 @@ class Stretch:
         return False
 
     def _nowhere(self, relation: sp.Basic) -> bool:
-        """Whether `solveset` finds that a relation in the variable alone holds nowhere
-        on the interval."""
+        """Whether `solveset` finds that a relation in the variable alone, without waves
+        in it, holds nowhere on the interval."""
         if relation.free_symbols != {self.variable}:
             return False
         inside = sp.Interval.open(self.low, self.high)
         found = attempt(relation, lambda r: sp.solveset(r, self.variable, inside))
         return found is not None and found.is_empty is True
+
+    def _signs(self, expression: sp.Basic) -> list[sp.Basic] | None:
+        """The values of a continuous real function with waves in it, one between each two
+        of its zeros, which have every sign it takes on the interval off its zeros,
+        followed by 0 if it has a zero; None if its zeros aren't found.
+
+        `solveset` misses zeros of waves, so they are those of `integration.waves`, over a
+        period unless both ends are numbers.
+        """
+        variable, low, high = self.variable, self.low, self.high
+        if low.is_number and high.is_number and low.is_finite and high.is_finite:
+            zeros = zeros_between(expression, variable, low, high)
+        else:
+            found = zeros_in_a_period(expression, variable)
+            if found is None:
+                return None
+            period, zeros = found
+            low, high = (zeros[-1] - period, zeros[-1]) if zeros else (sp.S.Zero, period)
+        if zeros is None:
+            return None
+        points = [low, *zeros, high]
+        values = [
+            attempt(expression, lambda e: e.subs(variable, (left + right) / 2))
+            for left, right in zip(points, points[1:])
+            if left != right
+        ]
+        if None in values:
+            return None
+        return [*values, sp.S.Zero] if zeros else values
 
     def _plain(self, expression: sp.Basic) -> bool:
         """Whether the expression is a continuous real function of the variable alone."""
@@ -322,7 +354,12 @@ class Stretch:
     def _positive(self, expression: sp.Basic) -> bool:
         if self._assumed(expression, lambda e: e.is_positive):
             return True
-        if not self._plain(expression) or not self._nowhere(sp.Eq(expression, 0)):
+        if not self._plain(expression):
+            return False
+        if waving(expression, self.variable):
+            signs = self._signs(expression)
+            return signs is not None and all(value.is_positive for value in signs)
+        if not self._nowhere(sp.Eq(expression, 0)):
             return False
         at_middle = attempt(expression, lambda e: e.subs(self.variable, self.middle))
         return at_middle is not None and at_middle.is_positive is True
@@ -330,7 +367,12 @@ class Stretch:
     def _nonnegative(self, expression: sp.Basic) -> bool:
         if self._assumed(expression, lambda e: e.is_nonnegative):
             return True
-        return self._plain(expression) and self._nowhere(sp.Lt(expression, 0))
+        if not self._plain(expression):
+            return False
+        if waving(expression, self.variable):
+            signs = self._signs(expression)
+            return signs is not None and all(value.is_nonnegative for value in signs)
+        return self._nowhere(sp.Lt(expression, 0))
 
     def _nonzero(self, expression: sp.Basic) -> bool:
         if self._assumed(expression, lambda e: e.is_zero is False):
@@ -346,7 +388,12 @@ class Stretch:
             product = attempt(expression * conjugate, sp.expand)
             if product is not None and self.nonzero(product):
                 return True
-        return self._plain(expression) and self._nowhere(sp.Eq(expression, 0))
+        if not self._plain(expression):
+            return False
+        if waving(expression, self.variable):
+            signs = self._signs(expression)
+            return signs is not None and len(signs) == 1
+        return self._nowhere(sp.Eq(expression, 0))
 
     def _conjugate(self, expression: sp.Basic) -> sp.Basic | None:
         """The sum with the sign of its single square-root term flipped, or None.
@@ -367,6 +414,92 @@ class Stretch:
         if len(rooted) != 1:
             return None
         return expression - 2 * rooted[0]
+
+
+#: Steps that jump as often as their argument grows by 1.
+_ROUNDING = (sp.floor, sp.ceiling, sp.frac)
+
+
+def breaks_in_waves(
+    expression: sp.Basic,
+    variable: sp.Basic,
+    low: sp.Basic,
+    high: sp.Basic,
+    roots: bool,
+) -> bool:
+    """Whether the expression may break again and again in the variable between `low` and
+    `high`: it has a floor of it, or a function with a break whose argument has a wave or
+    a floor in it, and isn't proved to stay off the break.
+
+    The sign of a wave breaks where the wave is zero, and an arctangent where its argument
+    has a pole; an arcsine has a kink where its argument is 1 or -1. Functions of
+    anything else, such as the sign of a polynomial, an exponential or a logarithm, have
+    finitely many zeros. Roots and logarithms of waves count only if `roots`.
+    """
+
+    def waving(part: sp.Basic) -> bool:
+        return any(
+            call.has(variable) and (not isinstance(call, sp.exp) or call.has(sp.I))
+            for call in part.atoms(TrigonometricFunction, sp.exp, *_ROUNDING)
+        )
+
+    if not waving(expression):
+        return False
+    stretch = Stretch(variable, low, high)
+
+    def steady(part: sp.Basic) -> bool:
+        """Whether a function with a break, of a waving argument, stays off it, at the
+        finite ends too: sympy takes a value there from either side of a break."""
+        if len(part.args) > 1 and not isinstance(part, (sp.Heaviside, sp.Pow)):
+            return False
+        argument = part.args[0]
+        at_ends = [
+            attempt(argument, lambda a: sp.limit(a, variable, end, side))
+            for end, side in ((low, "+"), (high, "-"))
+            if not end.is_infinite
+        ]
+        if not stretch.continuous(argument) or not all(
+            at_end is not None and at_end.is_finite for at_end in at_ends
+        ):
+            return False
+        if isinstance(part, (sp.sign, sp.Abs, sp.Heaviside)):
+            off = stretch.nonzero(argument)
+            return off and all(at_end.is_zero is False for at_end in at_ends)
+        if isinstance(part, (sp.atan, sp.acot)):
+            return stretch.continuous(part) and (
+                isinstance(part, sp.atan)
+                or all(at_end.is_zero is False for at_end in at_ends)
+            )
+        if isinstance(part, (sp.asin, sp.acos)):
+            room = 1 - argument**2
+            return stretch.positive(room) and all(
+                (1 - at_end**2).is_positive for at_end in at_ends
+            )
+        if isinstance(part, (sp.Pow, sp.log)):
+            return stretch.positive(argument) and all(
+                at_end.is_positive for at_end in at_ends
+            )
+        return False
+
+    broken = (
+        sp.sign, sp.Abs, sp.Heaviside, sp.Max, sp.Min, sp.Piecewise, sp.arg,
+        sp.atan, sp.acot, sp.asin, sp.acos, sp.asec, sp.acsc, sp.atan2,
+    )
+    for part in expression.atoms(*_ROUNDING):
+        if part.has(variable):
+            return True
+    parts = expression.atoms(*broken)
+    if roots:
+        parts |= expression.atoms(sp.log)
+        parts |= {
+            power
+            for power in expression.atoms(sp.Pow)
+            if power.exp.is_integer is not True and power.base.has(variable)
+        }
+    return any(
+        waving(part) and not steady(part)
+        for part in sorted(parts, key=sp.default_sort_key)
+    )
 
 
 def agrees(candidate: sp.Basic, answer: sp.Basic) -> bool:
