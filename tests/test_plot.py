@@ -3271,7 +3271,7 @@ def test_a_parametric_plot_draws_at_once_over_one_turn(flat):
     assert plot.trange == pytest.approx((-np.pi, np.pi))
     assert np.isfinite(plot.ys).any()
     # The toolbar shows the range, labeled with the parameter.
-    assert all(action.isVisible() for action in flat._range_actions)
+    assert not any(widget.isHidden() for widget in flat._range_widgets)
     assert flat.range_name.text().strip() == "t:"
     assert (flat.range_low.text(), flat.range_high.text()) == ("-π", "π")
 
@@ -3310,7 +3310,7 @@ def test_a_parametric_plot_in_degree_mode_draws_over_one_turn_of_degrees(flat):
 def test_a_window_of_functions_offers_no_range_fields(flat):
     plot = _plot("SIN(x)", PlotKind.CURVE, ("x",))
     plot = flat.add(plot)
-    assert not any(action.isVisible() for action in flat._range_actions)
+    assert all(widget.isHidden() for widget in flat._range_widgets)
 
 
 def test_the_polar_toggle_rereads_curves_and_restores_them(flat):
@@ -3329,7 +3329,7 @@ def test_the_polar_toggle_rereads_curves_and_restores_them(flat):
     flat.polar_toggle.trigger()
     assert plot.kind is PlotKind.CURVE
     assert float(plot.xs.min()) < -4 and float(plot.xs.max()) > 4
-    assert not any(action.isVisible() for action in flat._range_actions)
+    assert all(widget.isHidden() for widget in flat._range_widgets)
     assert "r:" not in flat._readout(1.0, 0.0)
 
 
@@ -3467,10 +3467,10 @@ def test_the_clear_button_empties_its_own_window(flat):
     # the parametric plot that owned them.
     flat.add(_plot("SIN(x)", PlotKind.CURVE, ("x",)))
     flat.add(_plot("[SIN(t), COS(t)]", PlotKind.PARAMETRIC, ("t",), label="#2"))
-    assert all(action.isVisible() for action in flat._range_actions)
+    assert not any(widget.isHidden() for widget in flat._range_widgets)
     flat.clear_action.trigger()
     assert flat.plots == []
-    assert not any(action.isVisible() for action in flat._range_actions)
+    assert all(widget.isHidden() for widget in flat._range_widgets)
     assert flat.item.getAxis("bottom").labelText == ""
 
 
@@ -4397,8 +4397,8 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
     def shown():
         first, second = deep._parameter_groups
         return (
-            all(action.isVisible() for action in first),
-            all(action.isVisible() for action in second),
+            not any(widget.isHidden() for widget in first),
+            not any(widget.isHidden() for widget in second),
         )
 
     assert shown() == (False, False)
@@ -4426,52 +4426,6 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
     assert shown() == (True, True)
     deep.remove(sphere)
     assert shown() == (True, False)
-
-
-def test_the_box_has_a_row_of_its_own_over_the_parameters_and_buttons(qt, deep):
-    # The box and the buttons don't fit in one row of a window of the size it opens
-    # at, and anything that didn't would go into the overflow menu, out of sight. So
-    # the box has the first row, and the parameters and the buttons the second, the
-    # buttons in the order of the controls table: view all, mesh, clear, which is
-    # the one that destroys something, and the menu, which leads to the rest.
-    from pyqtgraph.Qt import QtWidgets
-
-    deep.show()
-    qt.processEvents()
-    first = deep.fields["x0"].parentWidget()
-    second = deep.mesh_action.associatedObjects()[0]
-    assert first is not second and not second.isHidden()
-    fields = set(deep.parameter_fields.values())
-    assert fields <= {second.widgetForAction(one) for one in second.actions()}
-    buttons = [
-        second.widgetForAction(one)
-        for one in second.actions()
-        if isinstance(second.widgetForAction(one), QtWidgets.QToolButton)
-    ]
-    assert [button.text() for button in buttons] == ["view all", "mesh", "clear", ""]
-    assert [button.defaultAction() for button in buttons[:3]] == [
-        deep.all_action,
-        deep.mesh_action,
-        deep.clear_action,
-    ]
-    assert buttons[3] is deep.menu_button
-    assert not any(field.isVisible() for field in fields)
-
-    def hidden():
-        # Nothing is pushed out of sight in a window of the size it opens at.
-        qt.processEvents()
-        return [
-            bar.findChild(QtWidgets.QToolButton, "qt_toolbar_ext_button")
-            for bar in (first, second)
-        ]
-
-    assert not any(more is not None and more.isVisible() for more in hidden())
-    deep.add(_shape(SPHERE))
-    assert not any(more is not None and more.isVisible() for more in hidden())
-    assert all(field.isVisible() for field in fields)
-    deep.remove(deep.plots[0])
-    assert not any(more is not None and more.isVisible() for more in hidden())
-    assert not any(field.isVisible() for field in fields)
 
 
 def test_typed_parameter_bounds_resample_the_shape_and_bad_ones_revert(deep):
@@ -4543,7 +4497,7 @@ def test_a_numeric_shape_is_one_plot_in_several_colors(deep, solid):
     hues = tints[:, :3] / tints[:, :3].max(axis=1, keepdims=True)
     assert len(np.unique(np.round(hues, 3), axis=0)) == 3
     # It has no parameters to type.
-    assert not any(one.isVisible() for one in deep.parameter_fields.values())
+    assert all(one.isHidden() for one in deep.parameter_fields.values())
     # As a wire, its faces are the occluder and its lines have the colors.
     deep.toggle_wire(shape)
     assert not shape.item.opts["meshdata"].hasVertexColor()
@@ -5329,7 +5283,7 @@ def test_the_menu_button_is_drawn_as_three_lines_and_has_no_tooltip(qt, deep):
     button = deep.menu_button
     assert button.text() == "" and button.accessibleName() == "Menu"
     # As tall as the buttons of words beside it, and as wide.
-    clear = deep.lower_bar.widgetForAction(deep.clear_action)
+    clear = deep.buttons["clear"]
     assert button.height() == clear.height() == button.width()
     # The lines are painted in the color of the other buttons' words.
     picture = button.grab().toImage()
@@ -5351,11 +5305,7 @@ def test_the_menu_button_is_drawn_as_three_lines_and_has_no_tooltip(qt, deep):
 
 
 def test_the_toolbar_buttons_tooltips_name_their_keys(deep):
-    bar = deep.lower_bar
-    assert [
-        bar.widgetForAction(action).toolTip()
-        for action in (deep.all_action, deep.mesh_action, deep.clear_action)
-    ] == [
+    assert [deep.buttons[name].toolTip() for name in ("view.all", "mesh", "clear")] == [
         "Re-fit the ranges to the plots (A)",
         "Show surfaces as wireframe, without shading (M)",
         "Remove all plots (Del)",

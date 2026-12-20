@@ -384,13 +384,12 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.resize(760, 620)
 
     def _laid_out(self) -> QtWidgets.QWidget:
-        """The view under two toolbars and over the status line.
+        """The view under two toolbar rows and over the status line.
 
-        The first toolbar has the box fields, and fills the window's width: fields
-        pushed into its overflow menu would be out of sight. So the second has the
-        parameter ranges of a parametric surface or space curve, shown while there is
-        one, and the buttons at its right end, the last of which drops the window's
-        menu, where everything else is. The camera is controlled with the mouse.
+        The first row has the box fields. The second has the parameter ranges of a
+        parametric surface or space curve, shown while there is one, and the buttons at
+        its right end, the last of which drops the window's menu, where everything else
+        is. The camera is controlled with the mouse.
         """
         holder = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(holder)
@@ -400,7 +399,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         layout.addWidget(self._lower_bar())
         layout.addWidget(self.view, 1)
         layout.addWidget(self._make_sliders())
-        self.status = QtWidgets.QLabel("")
+        self.status = theme.message()
         self.status.setStyleSheet(f"color: {theme.STATUS_TEXT}; background: transparent;")
         line = QtWidgets.QFrame()
         line.setObjectName("statusline")
@@ -415,9 +414,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         return holder
 
     def _toolbar(self) -> QtWidgets.QWidget:
-        """The first toolbar: the box's x, y and z fields, separated by dividers."""
-        bar = QtWidgets.QToolBar()
-        bar.setMovable(False)
+        """The first toolbar row: the box's x, y and z fields, separated by dividers."""
+        bar = theme.row()
+        layout = bar.layout()
         self.fields: dict[str, QtWidgets.QLineEdit] = {}
         pieces = forms.BOX.pieces
         for piece in pieces:
@@ -425,27 +424,29 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 # The row ends here, so the closing hairline would separate nothing.
                 break
             if piece.divider:
-                bar.addWidget(theme.divider())
+                layout.addWidget(theme.divider())
             elif piece.entry:
-                bar.addWidget(self._field(forms.BOX.field(piece.entry)))
+                layout.addWidget(self._field(forms.BOX.field(piece.entry)))
             else:
-                bar.addWidget(theme.word(piece.word))
+                layout.addWidget(theme.word(piece.word))
+        layout.addStretch(1)
         self._show_box()
         return bar
 
     def _lower_bar(self) -> QtWidgets.QWidget:
-        """The second toolbar: the parameter range fields, hidden until a parametric
-        surface or space curve is in the window, and the buttons at the right end.
+        """The second toolbar row: the parameter range fields, hidden until a
+        parametric surface or space curve is in the window, and the buttons at the
+        right end.
 
-        The fields' layout and labels come from `plot.forms`. Their actions are kept in
+        The fields' layout and labels come from `plot.forms`. Their widgets are kept in
         two groups, one per parameter, since a space curve has only the first. The
-        buttons are the controls `plot.controls` gives a button, in its order. The
-        `view all` button is enabled while a typed box is in force, and the menu
-        button drops the menu a right click raises, under itself.
+        buttons are the controls `plot.controls` gives a button, in its order, and
+        `buttons` has them by control name. The `view all` button is enabled while a
+        typed box is in force, and the menu button drops the menu a right click raises,
+        under itself.
         """
-        bar = QtWidgets.QToolBar()
-        bar.setMovable(False)
-        self.lower_bar = bar
+        bar = theme.row()
+        layout = bar.layout()
         self.parameter_fields: dict[str, QtWidgets.QLineEdit] = {}
         self._parameter_names: dict[str, tuple[QtWidgets.QLabel, str]] = {}
         self._parameter_groups: tuple[list[Any], list[Any]] = ([], [])
@@ -456,47 +457,44 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 # The row ends here, so the closing hairline would separate nothing.
                 continue
             if piece.divider:
-                action = bar.addWidget(theme.divider())
+                widget = theme.divider()
             elif piece.entry:
                 one = forms.PARAMETERS.field(piece.entry)
-                edit = theme.field(one.width)
-                edit.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
-                edit.editingFinished.connect(self._parameters_edited)
-                self.parameter_fields[one.name] = edit
-                action = bar.addWidget(edit)
+                widget = theme.field(one.width)
+                widget.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
+                widget.editingFinished.connect(self._parameters_edited)
+                self.parameter_fields[one.name] = widget
             else:
-                label = theme.word(piece.word)
+                widget = theme.word(piece.word)
                 if piece.name:
-                    self._parameter_names[piece.name] = (label, piece.word)
-                action = bar.addWidget(label)
-            action.setVisible(False)
-            self._parameter_groups[group].append(action)
+                    self._parameter_names[piece.name] = (widget, piece.word)
+            widget.setVisible(False)
+            layout.addWidget(widget)
+            self._parameter_groups[group].append(widget)
             if piece.divider:
                 group = 1
-        spacer = QtWidgets.QWidget()
-        spacer.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred
-        )
-        bar.addWidget(spacer)
+        layout.addStretch(1)
         # The `mesh` button is what toggles; its key and its menu entry trigger the
         # button.
         handlers = {**self._handlers(), "mesh": self._mesh_mode}
-        buttons = {}
+        commands = {}
+        self.buttons: dict[str, QtWidgets.QToolButton] = {}
         for one in controls.SOLID:
             if not one.bar and not one.icon:
                 continue
             if one.kind is controls.Kind.MENU:
                 self.menu_button = self._dropping(one)
-                bar.addWidget(self.menu_button)
+                layout.addWidget(self.menu_button)
                 continue
-            buttons[one.name] = buttoned(self, one, handlers[one.name])
-            bar.addAction(buttons[one.name])
-        self.all_action = buttons["view.all"]
+            commands[one.name] = buttoned(self, one, handlers[one.name])
+            self.buttons[one.name] = theme.button(commands[one.name])
+            layout.addWidget(self.buttons[one.name])
+        self.all_action = commands["view.all"]
         self.all_action.setEnabled(self._fixed is not None)
-        self.mesh_action = buttons["mesh"]
+        self.mesh_action = commands["mesh"]
         self.mesh_action.setChecked(self.wired)
-        self.clear_action = buttons["clear"]
-        theme.dangerous(bar, self.clear_action)
+        self.clear_action = commands["clear"]
+        theme.dangerous(self.buttons["clear"])
         return bar
 
     def _dropping(self, one: controls.Control) -> QtWidgets.QToolButton:
@@ -1448,9 +1446,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         """
         plot = self._ranged()
         names = plot.parameters if plot is not None else ()
-        for group, actions_ in enumerate(self._parameter_groups):
-            for action in actions_:
-                action.setVisible(len(names) > group)
+        for group, widgets in enumerate(self._parameter_groups):
+            for widget in widgets:
+                widget.setVisible(len(names) > group)
         if plot is None:
             return
         for (name, (label, word)), parameter in zip(

@@ -14,7 +14,18 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["dangerous", "dress", "divider", "field", "monospace", "pictured", "word"]
+__all__ = [
+    "button",
+    "dangerous",
+    "dress",
+    "divider",
+    "field",
+    "message",
+    "monospace",
+    "pictured",
+    "row",
+    "word",
+]
 
 #: The toolbar background and its bottom border.
 CHROME = "#131318"
@@ -67,12 +78,18 @@ CARD_PAPER_EDGE = "rgba(0, 0, 0, 0.12)"
 CARD_PAPER_ROW_OVER = (0, 0, 0, 18)
 
 #: Object names the style sheet selects on: destructive controls (`clear`), a toolbar
-#: button that drops a menu (`menu`), a dialog's primary button (`Apply`), and dividers
-#: between groups of toolbar controls.
+#: button that drops a menu (`menu`), a dialog's primary button (`Apply`), dividers
+#: between groups of toolbar controls, and the toolbar rows themselves.
 DANGER = "danger"
 DROPPING = "dropping"
 PRIMARY = "primary"
 DIVIDER = "divider"
+ROW = "row"
+
+#: A toolbar row's margins (left, top, right, bottom) and the gap between its controls.
+#: The bottom margin is one less than the top, for the border under it.
+ROW_MARGINS = (6, 6, 6, 5)
+ROW_SPACING = 3
 
 #: Divider height, before the style sheet's margin trims both ends.
 DIVIDER_LENGTH = 22
@@ -85,14 +102,12 @@ STYLESHEET = f"""
 QMainWindow, QDialog {{ background: {CHROME}; }}
 QWidget {{ color: {TEXT}; }}
 
-QToolBar {{
+QFrame#{ROW} {{
     background: {CHROME};
     border: 0px;
     border-bottom: 1px solid {CHROME_EDGE};
-    padding: 4px 6px;
-    spacing: 3px;
 }}
-QToolBar QLabel {{ color: {MUTED}; background: transparent; padding: 0px 1px; }}
+QFrame#{ROW} QLabel {{ color: {MUTED}; background: transparent; padding: 0px 1px; }}
 QFrame#{DIVIDER} {{ background: {CHROME_EDGE}; border: 0px; margin: 4px 7px; }}
 
 QToolButton {{
@@ -239,11 +254,44 @@ def dress(application: Any) -> None:
     application.setStyleSheet(STYLESHEET)
 
 
+def row() -> Any:
+    """A toolbar row, which its controls are added to through its layout.
+
+    It is a frame with a layout rather than a `QToolBar`. A toolbar moves what doesn't
+    fit behind an overflow button, which suits buttons that are also on a menu but
+    would hide fields that are nowhere else. A layout gives the row a minimum width
+    that holds all of its controls, and the window can't be made narrower than that.
+    Its controls are left-aligned, so a row that ends with them needs a stretch.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    frame = QtWidgets.QFrame()
+    frame.setObjectName(ROW)
+    layout = QtWidgets.QHBoxLayout(frame)
+    layout.setContentsMargins(*ROW_MARGINS)
+    layout.setSpacing(ROW_SPACING)
+    return frame
+
+
+def button(action: Any) -> Any:
+    """A toolbar button for `action`, made as a `QToolBar` makes one.
+
+    It takes its text, tooltip, checked and enabled state from the action, and
+    clicking it triggers the action. It takes no focus, which the window's keys need.
+    """
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    made = QtWidgets.QToolButton()
+    made.setDefaultAction(action)
+    made.setAutoRaise(True)
+    made.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+    return made
+
+
 def divider(vertical: bool = True) -> Any:
     """A thin divider between groups of toolbar controls.
 
-    A widget rather than a `QToolBar` separator, so the style sheet can draw it. It is
-    given an explicit size, since an empty frame would otherwise have none.
+    It is given an explicit size, since an empty frame would otherwise have none.
     """
     from pyqtgraph.Qt import QtWidgets
 
@@ -530,11 +578,55 @@ def _lines(painter: Any, rect: Any, ratio: float, color: Any, metrics: Any) -> N
 _DRAWINGS = {"lines": _lines}
 
 
-def dangerous(bar: Any, action: Any) -> None:
-    """Mark an action's toolbar button as destructive, for its warning hover style."""
-    button = bar.widgetForAction(action)
-    if button is not None:
-        button.setObjectName(DANGER)
+def dangerous(button: Any) -> None:
+    """Mark a toolbar button as destructive, for its warning hover style."""
+    button.setObjectName(DANGER)
+
+
+#: The status message class, created on the first call to `message`, since defining it
+#: at module scope would import Qt.
+_ELIDED: Any = None
+
+
+def message() -> Any:
+    """A label for the status line, which elides a message too long for it.
+
+    A plain label is at least as wide as its text, so a long message would widen the
+    window and keep it from being made narrower. This one can shrink to nothing, and
+    shows as much of its text as fits, with an ellipsis where it is cut. Its text is
+    the whole message.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    global _ELIDED
+    if _ELIDED is None:
+
+        class Elided(QtWidgets.QLabel):
+            """A one-line label that elides its text at the end."""
+
+            def minimumSizeHint(self) -> Any:
+                return QtCore.QSize(0, super().minimumSizeHint().height())
+
+            def paintEvent(self, event: Any) -> None:
+                room = self.contentsRect()
+                shown = self.fontMetrics().elidedText(
+                    self.text(), QtCore.Qt.TextElideMode.ElideRight, room.width()
+                )
+                painter = QtGui.QPainter(self)
+                self.style().drawItemText(
+                    painter,
+                    room,
+                    int(self.alignment().value),
+                    self.palette(),
+                    self.isEnabled(),
+                    shown,
+                    self.foregroundRole(),
+                )
+                painter.end()
+
+        _ELIDED = Elided
+
+    return _ELIDED("")
 
 
 def monospace(size: int = 9) -> Any:

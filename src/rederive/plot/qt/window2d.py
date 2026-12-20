@@ -770,18 +770,19 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         layout = QtWidgets.QVBoxLayout(holder)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        bar = QtWidgets.QToolBar()
-        bar.setMovable(False)
+        bar = theme.row()
         handlers = self._handlers()
+        self.buttons: dict[str, QtWidgets.QToolButton] = {}
         self.equal = self._button(bar, "scales.equal", handlers)
         self.equal.setChecked(True)
         self.polar_toggle = self._button(bar, "view.polar", handlers)
-        bar.addWidget(theme.divider())
+        bar.layout().addWidget(theme.divider())
         self.clear_action = self._button(bar, "clear", handlers)
-        theme.dangerous(bar, self.clear_action)
+        theme.dangerous(self.buttons["clear"])
         # The parameter range of the selected parametric or polar plot, hidden
         # (along with its divider) while there is no such plot.
-        self._range_actions = self._range_strip(bar)
+        self._range_widgets = self._range_strip(bar)
+        bar.layout().addStretch(1)
         layout.addWidget(bar)
         layout.addWidget(self.plot, 1)
         layout.addWidget(self._make_sliders())
@@ -800,7 +801,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             f"QFrame#statusline {{ background: {theme.STATUS};"
             f" border-top: 1px solid {theme.STATUS_EDGE}; }}"
         )
-        self.status = QtWidgets.QLabel("")
+        self.status = theme.message()
         self.status.setStyleSheet(f"color: {theme.STATUS_TEXT}; background: transparent;")
         self.readout = QtWidgets.QLabel("")
         self.readout.setTextFormat(QtCore.Qt.TextFormat.RichText)
@@ -813,35 +814,37 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         return line
 
     def _button(self, bar: Any, name: str, handlers: dict[str, Any]) -> Any:
-        """Add a toolbar button for one of this window's controls."""
+        """Add a toolbar button for one of this window's controls, kept in `buttons`,
+        and return its action.
+        """
         action = buttoned(self, controls.control(name, controls.FLAT), handlers[name])
-        bar.addAction(action)
+        self.buttons[name] = theme.button(action)
+        bar.layout().addWidget(self.buttons[name])
         return action
 
     def _range_strip(self, bar: Any) -> tuple[Any, ...]:
         """Add the parameter range fields to the toolbar, initially hidden.
 
-        Their layout and labels come from `plot.forms`. Returns the strip's actions,
+        Their layout and labels come from `plot.forms`. Returns the strip's widgets,
         including its divider, to show and hide together.
         """
         self.range_fields: dict[str, QtWidgets.QLineEdit] = {}
         raised = []
         for piece in forms.TRANGE.pieces:
             if piece.divider:
-                raised.append(bar.addWidget(theme.divider()))
+                widget = theme.divider()
             elif piece.entry:
-                edit = self._range_field(forms.TRANGE.field(piece.entry))
-                self.range_fields[piece.entry] = edit
-                raised.append(bar.addWidget(edit))
+                widget = self._range_field(forms.TRANGE.field(piece.entry))
+                self.range_fields[piece.entry] = widget
             else:
-                label = QtWidgets.QLabel("" if piece.name else piece.word)
+                widget = QtWidgets.QLabel("" if piece.name else piece.word)
                 if piece.name:
-                    self.range_name = label
-                raised.append(bar.addWidget(label))
+                    self.range_name = widget
+            widget.setVisible(False)
+            bar.layout().addWidget(widget)
+            raised.append(widget)
         self.range_low = self.range_fields["low"]
         self.range_high = self.range_fields["high"]
-        for action in raised:
-            action.setVisible(False)
         return tuple(raised)
 
     def _range_field(self, one: forms.Field) -> QtWidgets.QLineEdit:
@@ -1388,8 +1391,8 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         A field being typed into is left alone, so a resample doesn't overwrite typing.
         """
         plot = self._ranged_plot()
-        for action in self._range_actions:
-            action.setVisible(plot is not None)
+        for widget in self._range_widgets:
+            widget.setVisible(plot is not None)
         if plot is None:
             return
         named = next(
