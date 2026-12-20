@@ -44,7 +44,6 @@ __all__ = [
     "aligned",
     "angular",
     "axis_names",
-    "carving",
     "ends",
     "entered",
     "kept_ranges",
@@ -57,7 +56,6 @@ __all__ = [
     "roughly",
     "solutions",
     "turns",
-    "unreal",
     "written",
 ]
 
@@ -637,44 +635,6 @@ def kept_ranges(
     if existing.spatial and replacing.spatial and existing.kind is replacing.kind:
         return existing.ranges, existing.spelled
     return replacing.ranges, replacing.spelled
-
-
-def unreal(surface: Surface) -> str:
-    """The message for a 3D plot with no real values where it was sampled."""
-    if surface.kind is PlotKind.POINTS:
-        return f"{surface.label}: no real points"
-    if surface.spatial:
-        return f"{surface.label}: no real points over its parameter ranges"
-    if surface.implicit:
-        return f"{surface.label}: no solution found in the box"
-    return f"{surface.label}: no real values over this domain"
-
-
-def carving(
-    surface: Surface, drawn: bool, touched: bool, count: int, finest: int
-) -> str:
-    """The message for an implicit surface sampled `count` to a side, or "".
-
-    Said where nothing was `drawn`: that the sampling found no solution in the box,
-    or, where some sample was exactly a solution (`touched`), that the sides meet
-    without crossing, which leaves no surface between samples of opposite sign to
-    draw, as `(x + y + z)^2 = 0` does. Neither is a claim about the equation, only
-    about its samples. Said where something was drawn: that it was sampled more
-    coarsely than the `finest` the grid asked for, to keep the mesh small enough.
-    """
-    if not drawn and touched:
-        return (
-            f"{surface.label}: the sides meet in the box without crossing,"
-            " so no surface is drawn"
-        )
-    if not drawn:
-        return unreal(surface)
-    if count < finest:
-        return (
-            f"{surface.label}: sampled {count} to a side,"
-            " since a finer grid makes too many triangles"
-        )
-    return ""
 
 
 def axis_names(surfaces: Sequence[Surface]) -> tuple[str, str, str]:

@@ -761,7 +761,9 @@ def test_sliding_leaves_the_box_and_view_all_fits_it(deep):
     deep.slide("a", 80)
     assert surface.values.max() == pytest.approx(15)
     assert deep.zrange == (-5, 5)
-    deep.view_all()
+    # View all is there to be pressed, though nothing was typed.
+    assert deep.all_action.isEnabled()
+    deep.all_action.trigger()
     assert deep.zrange == (-15, 15)
 
 
@@ -769,7 +771,30 @@ def test_an_implicit_surface_slides_in_the_box_it_stands_in(deep):
     ball = deep.add(_plot("x^2 + y^2 + z^2 = r^2", PlotKind.IMPLICIT_SURFACE, "xyz", "r"))
     box = deep.box_now
     deep.slide("r", 90)
-    assert ball.faced and ball.volume == box.spans == deep.box_now.spans
+    assert ball.item.visible() and ball.volume == box.spans == deep.box_now.spans
+
+
+def test_a_sphere_a_slider_grows_out_of_the_box_is_fitted_by_view_all(deep):
+    # With r at 4 the sphere has a radius of 16, beyond the box, which stays.
+    text = "x^2 + y^2 + z^2 = 16*r^2"
+    ball = deep.add(_plot(text, PlotKind.IMPLICIT_SURFACE, "xyz", "r"))
+    box = deep.box_now
+    deep.slide("r", 90)
+    assert deep.box_now == box and not ball.item.visible()
+    assert deep.status.text() == ""
+    # View all finds it, and draws it whole in a box that holds it.
+    assert deep.all_action.isEnabled()
+    deep.all_action.trigger()
+    for low, high in deep.box_now.spans:
+        assert -18.0 < low < -16.0 and 16.0 < high < 18.0
+    assert ball.item.visible() and ball.volume == deep.box_now.spans
+    # Slid smaller, it stays in that box until View all fits it again.
+    deep.slide("r", 70)
+    fitted = deep.box_now
+    assert ball.volume == fitted.spans
+    deep.view_all()
+    for low, high in deep.box_now.spans:
+        assert -9.0 < low < -8.0 and 8.0 < high < 9.0
 
 
 def test_a_plot_with_nothing_to_draw_says_so_until_a_slider_gives_it_something(flat):
@@ -881,7 +906,9 @@ async def test_a_slide_in_a_3d_pane_keeps_its_box(page):
     assert request.box == ((-5, 5), (-5, 5), (-25, 25))
     pane.say["stood"](1, [-75.0, 75.0, -75.0, 75.0], box)
     assert solid.zrange == (-25, 25)
-    solid.view_all()
+    # View all is there to be pressed, though nothing was typed.
+    assert pane.enabled["view.all"] is True
+    pane.say["command"]("view.all", None)
     assert solid.zrange == (-75, 75)
 
 

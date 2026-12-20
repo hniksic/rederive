@@ -402,9 +402,9 @@ FLAT: tuple[Control, ...] = (
 #: The 3D window's controls. The menu lists every one of them that has an entry: the
 #: camera first, then the box and the grid, how surfaces are drawn and what is shown
 #: around them, the picture, and the plots. The toolbar's buttons are the commands used
-#: in every session, and they stand in the order of the table: `view all`, `mesh`,
-#: `clear`, which is the one that destroys something, and the menu, drawn as three
-#: lines, which leads to the rest.
+#: in every session, and they stand in the order of the table: `view all` and the two
+#: that double and halve the box, `mesh`, `clear`, which is the one that destroys
+#: something, and the menu, drawn as three lines, which leads to the rest.
 SOLID: tuple[Control, ...] = (
     Control(
         name="camera.home",
@@ -452,7 +452,27 @@ SOLID: tuple[Control, ...] = (
         web=("a",),
         group=1,
         bar="view all",
-        hint="Re-fit the ranges to the plots (A)",
+        hint="Fit the box to the plots (A)",
+    ),
+    # The keys are the 2D window's zoom keys, which do the same to the picture: `+`
+    # makes it larger, so it halves the box, and `-` doubles it.
+    Control(
+        name="box.double",
+        label="Double the box",
+        keys=("-",),
+        web=("-",),
+        group=1,
+        bar="×2",
+        hint="Double the box on every axis (-)",
+    ),
+    Control(
+        name="box.halve",
+        label="Halve the box",
+        keys=("+", "="),
+        web=("+", "="),
+        group=1,
+        bar="÷2",
+        hint="Halve the box on every axis (+)",
     ),
     Control(
         name="view.inspect",
@@ -740,6 +760,9 @@ def _solid(one: Control, state: Solid, page: bool) -> Entry | None:
     }.get(one.name, False)
     flipped = one.name == "surface.wire" and pointed is not None and pointed.wire
     entry = _made(one, state, page, checked=checked, flipped=flipped)
+    if one.name == "view.all":
+        # With no plot there is nothing to fit the box to.
+        return replace(entry, enabled=bool(state.surfaces))
     if one.name != "surface.remove":
         return entry
     # In an empty window the submenu is shown disabled rather than omitted.

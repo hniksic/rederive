@@ -21,7 +21,7 @@ from rederive.model.expr import Node
 from rederive.plot.model import Plot, Surface
 from rederive.plot.view import Spans
 
-__all__ = ["DRAWING", "Features", "Grid", "Numbers", "Sample", "Trace"]
+__all__ = ["DRAWING", "Features", "Grid", "Numbers", "Reach", "Sample", "Trace"]
 
 #: Method names in the worker's request table, alongside the engine calls. A separate
 #: channel would gain nothing, since the worker is single-threaded.
@@ -30,9 +30,10 @@ TRACE = "plot_trace"
 FEATURES = "plot_features"
 GRID = "plot_grid"
 NUMBERS = "plot_numbers"
+REACH = "plot_reach"
 
-#: Requests answered with arrays sent to the page. Others (only `Numbers`) are answered
-#: with a pickle to the main thread's Python.
+#: Requests answered with arrays sent to the page. Others (`Numbers` and `Reach`) are
+#: answered with a pickle to the main thread's Python.
 DRAWING = (SAMPLE, TRACE, FEATURES, GRID)
 
 
@@ -117,6 +118,21 @@ class Numbers:
     nodes: tuple[Node, ...]
     context: Context
     spelled: bool = False
+
+
+@dataclass(frozen=True)
+class Reach:
+    """Search for where an implicit surface is, for View all to fit the box to it.
+
+    Answered with numbers rather than a picture: for each axis, the low and high end
+    of the surface's span, or None where it has none, as `surface.reach` finds it
+    starting from the box `start`. The pane then has the surface sampled over the box
+    it fits, as for any other box.
+    """
+
+    pane: int
+    model: Surface
+    start: Spans
 
 
 @dataclass(frozen=True)

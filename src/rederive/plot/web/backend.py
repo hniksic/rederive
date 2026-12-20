@@ -86,6 +86,9 @@ FEATURES = "features"
 RANGE = "range"
 BOX = "box"
 CAMERA = "camera"
+#: The key of the job that searches for an implicit surface, beside the one that
+#: samples it.
+REACH = "reach"
 
 #: Messages for copying and exporting. These are the only commands each backend
 #: implements entirely on its own, so their messages live here rather than in the
@@ -145,6 +148,9 @@ class Standing(Surface):
     #: Whether its last evaluation was asked for because a slider moved, which leaves
     #: the pane's box as it is.
     slid: bool = False
+    #: Where an implicit surface was found to be, the last time View all searched for
+    #: it (see `surface.reach`).
+    reach: view.Reach = view.UNREACHED
 
 
 class SlidingPane(Sliding):
@@ -1119,9 +1125,11 @@ class Solid(SlidingPane):
         self.zrange = view.DEFAULT_ZRANGE
         self.box: view.Spans | None = None
         self._fixed: view.Spans | None = None
-        #: What the box last said about clipping or cutting surfaces, taken back when
-        #: it no longer holds.
-        self._framed = ""
+        #: The number of the last search View all made for implicit surfaces, and the
+        #: surfaces it still waits for, so that the box is fitted once, when all are
+        #: found, and an older search's answers are dropped.
+        self._search = 0
+        self._seeking: list[Standing] = []
         #: Parse state and context for typed bounds, taken from the last surface added.
         self._state = ParseState()
         self._context = Context()
@@ -1181,6 +1189,10 @@ class Solid(SlidingPane):
             standing.color, standing.paper = existing.color, existing.paper
             standing.wire = existing.wire
             standing.ranges, standing.spelled = kept_ranges(existing, standing)
+            # Where View all found it stays where the box is fitted to, so that plotting
+            # it again leaves the box as it is.
+            if existing.implicit and standing.implicit:
+                standing.reach = existing.reach
             self._take_out(existing)
         else:
             index = self._counter % len(SOLID_PALETTE)
@@ -1198,6 +1210,7 @@ class Solid(SlidingPane):
         self._axes()
         self._parameters()
         self._sync_sliders()
+        self.page.enable("view.all", True)
         self._start(standing)
         return standing
 
@@ -1395,7 +1408,6 @@ class Solid(SlidingPane):
         span: Any,
         drawn: Any,
         parameters: Any = None,
-        quiet: Any = None,
         spelled: Any = None,
     ) -> None:
         """Record a drawn plot's value spans and the box it was built in.
@@ -1403,21 +1415,16 @@ class Solid(SlidingPane):
         The page passes these on from the answer it drew, with the parameter ranges a
         parametric surface or space curve was sampled over and the texts of their ends'
         exact values, which the parameter fields then show; that is how typed bounds
-        that came to no range revert, and whether
-        the answer's own words, such as that it has nothing to draw, must stand rather
-        than the box's. The spans are pooled into the pane's box via `plot/view.py`,
-        and any mesh built for a different box is rebuilt, unless only a slider moved. An
-        implicit surface has no spans, since it is sampled over the box rather than
-        sizing it.
+        that came to no range revert. The spans are pooled into the pane's box via
+        `plot/view.py`, and any mesh built for a different box is rebuilt, unless only
+        a slider moved. An implicit surface has no spans: it is sampled over the box,
+        and gives it its reach once View all has searched for it.
         """
         plot = self._plot(serial)
         if plot is None:
             return
         plot.spans = _spans(span)
         if plot.slid:
-            # The box's own words still hold, as the box does.
-            if self._framed and not quiet:
-                self.page.said(self._framed)
             return
         plot.standing = _box(drawn)
         ranges = _ranges(parameters)
@@ -1425,7 +1432,7 @@ class Solid(SlidingPane):
             plot.ranges, plot.bounds = ranges, None
             plot.spelled = _spelled([end for span in ranges for end in span], spelled)
             self._parameters()
-        self._rebox(quiet=not plot.spans if quiet is None else bool(quiet))
+        self._rebox()
 
     def ranged(self, serial: Any, *typed: Any) -> None:
         """Resample a parametric surface or space curve over the ranges typed into its
@@ -1494,6 +1501,8 @@ class Solid(SlidingPane):
             "camera.yz": lambda _value: self._face("camera.yz"),
             "camera.spin": lambda _value: self.page.spin(self._rotating()),
             "view.all": lambda _value: self.view_all(),
+            "box.double": lambda _value: self.scale_box(2.0),
+            "box.halve": lambda _value: self.scale_box(0.5),
             "view.inspect": lambda _value: self._inspect(),
             "grid.set": lambda _value: self._ask_grid(),
             "image.copy": lambda _value: self.page.copy(),
@@ -1567,7 +1576,6 @@ class Solid(SlidingPane):
         """Face the plane named by a camera preset control."""
         one = controls.control(name, controls.SOLID)
         self._look(actions.facing(one.value))
-        self.page.said(actions.FACING.format(plane=one.value))
 
     def _rotating(self) -> str:
         """Return the message shown while spinning, naming the key that stops it."""
@@ -1676,21 +1684,72 @@ class Solid(SlidingPane):
         if not any(edited):
             self._show()
             return
-        floor = self._floor()
         if edited[0]:
             self.xdomain = xrange
         if edited[1]:
             self.ydomain = yrange
         if (self._spatial() and any(edited)) or edited[2]:
             self._fixed = typed
-        if self._floor() != floor:
-            self.page.said(forms.evaluating(self.grid))
         self._rebox()
 
     def view_all(self) -> None:
-        """Return the box to autoscaling, undoing a typed one."""
+        """Fit the box to the plots, undoing a typed one.
+
+        Each implicit surface shown is searched for first (see `surface.reach`), from
+        the box the other plots give, and the box is fitted once all are found; an
+        implicit surface is not searched for otherwise, so a new one keeps the box.
+        """
         self._fixed = None
-        self._rebox()
+        self._search += 1
+        self._seeking = [plot for plot in self.plots if plot.implicit and plot.visible]
+        if not self._seeking:
+            self._rebox()
+            return
+        heights, shapes, implicit = self._measured()
+        start = view.boxed(
+            self.xdomain,
+            self.ydomain,
+            heights,
+            shapes,
+            implicit=[view.UNREACHED] * len(implicit),
+        )
+        assert start is not None
+        search = self._search
+        for plot in self._seeking:
+            request = asking.Reach(
+                pane=self.number, model=_solid(plot), start=start.spans
+            )
+            self.session.sample(
+                (self.number, plot.serial, REACH),
+                lambda _report, request=request: request,
+                lambda answer, plot=plot: self._reached(search, plot, answer),
+            )
+
+    def _reached(self, search: int, plot: Standing, answer: Any) -> None:
+        """Take where an implicit surface was found to be, and fit the box once the
+        last one searched for is found. One the search failed for has no reach, and
+        the pane says why."""
+        if search != self._search or plot not in self._seeking:
+            return
+        self._seeking.remove(plot)
+        plot.reach = _reach(answer)
+        if isinstance(answer, str) and answer:
+            self.page.said(f"{plot.label}: {answer}")
+        if not self._seeking:
+            self._rebox()
+
+    def scale_box(self, factor: float) -> None:
+        """Double or halve the box on every axis about its center, as if typed into
+        the fields, so it holds through later plots and View all undoes it. A box the
+        numbers can't hold is refused (see `view.scaled`)."""
+        box = view.scaled(self._current(), factor)
+        if box is None:
+            self.page.said(actions.unscaled(factor))
+            return
+        x, y, z = box
+        self._spelled = ()
+        self._edit += 1
+        self.reframe(x, y, z, (True, True, True))
 
     # -- the grid ----------------------------------------------------------
 
@@ -1716,7 +1775,6 @@ class Solid(SlidingPane):
             return
         self.session.adjusted(grid=max(grid))
         self.grid = grid
-        self.page.said(forms.evaluating(grid))
         self.reevaluate()
 
     # -- evaluation --------------------------------------------------------
@@ -1800,18 +1858,20 @@ class Solid(SlidingPane):
 
     def _measured(
         self,
-    ) -> tuple[list[view.Span], list[tuple[view.Span, view.Span, view.Span]], bool]:
+    ) -> tuple[
+        list[view.Span], list[tuple[view.Span, view.Span, view.Span]], list[view.Reach]
+    ]:
         """What the shown plots give the box, as `view.boxed` takes it: the spans of
-        the surfaces' heights, those of the shapes' points, and whether an implicit
-        surface is shown."""
+        the surfaces' heights, those of the shapes' points, and the reach of each
+        implicit surface."""
         heights: list[view.Span] = []
         shapes: list[tuple[view.Span, view.Span, view.Span]] = []
-        implicit = False
+        implicit: list[view.Reach] = []
         for plot in self.plots:
             if not plot.visible:
                 continue
             if plot.implicit:
-                implicit = True
+                implicit.append(plot.reach)
             elif not plot.spans:
                 continue
             elif len(plot.spans) == 3:
@@ -1831,26 +1891,23 @@ class Solid(SlidingPane):
         """The box `view.boxed` gives the plots as they stand, with an implicit
         surface in the pane if `implicit`."""
         heights, shapes, shown = self._measured()
+        if implicit and not shown:
+            shown = [view.UNREACHED]
         return view.boxed(
-            self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit or shown
+            self.xdomain, self.ydomain, heights, shapes, self._fixed, shown
         )
 
-    def _rebox(self, quiet: bool = False) -> None:
+    def _rebox(self) -> None:
         """Recompute the shared box and show it, and rebuild meshes built for a
         different one, evaluating implicit surfaces anew over it and surfaces over a
-        floor that moved (see `_floor`). The `view all` button is enabled while a typed
-        box is in force.
+        floor that moved (see `_floor`). The `view all` button is enabled while the
+        pane has a plot.
 
         The floor doesn't depend on the surfaces' heights, so evaluating them anew
-        moves it no further, and the box settles after one round.
-
-        Spans are pooled with `plot/view.py`, as on the desktop, and what the box says
-        about clipping and cutting is said each time, since the page shows each answer's
-        own words first, and taken back once it no longer holds. `quiet` keeps it from
-        replacing the words of an answer that must stand, such as one with no real
-        value, as the desktop says those after it.
+        moves it no further, and the box settles after one round. Spans are pooled with
+        `plot/view.py`, as on the desktop.
         """
-        self.page.enable("view.all", self._fixed is not None)
+        self.page.enable("view.all", bool(self.plots))
         heights, shapes, implicit = self._measured()
         found = view.boxed(
             self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit
@@ -1860,9 +1917,6 @@ class Solid(SlidingPane):
             for plot in self.plots:
                 if plot.visible and not plot.shape and plot.ground != floor:
                     self._start(plot)
-            if self._framed:
-                self.page.unsaid(self._framed)
-            self._framed = ""
             self._show()
             return
         box = found.spans
@@ -1879,12 +1933,6 @@ class Solid(SlidingPane):
                 self._start(plot)
             elif plot.standing not in (None, box) and plot.asked != box:
                 self._start(plot)
-        said = actions.clipping(found, bool(shapes))
-        if said and not quiet:
-            self.page.said(said)
-        elif not said and self._framed:
-            self.page.unsaid(self._framed)
-        self._framed = said
 
     def _answered(self, plot: Standing, generation: int, answer: Any) -> None:
         """Handle a finished evaluation, as reported by the page, and evaluate the
@@ -2089,6 +2137,8 @@ def _named(request: Any) -> str:
         return asking.GRID
     if isinstance(request, asking.Numbers):
         return asking.NUMBERS
+    if isinstance(request, asking.Reach):
+        return asking.REACH
     return asking.FEATURES
 
 
@@ -2367,6 +2417,18 @@ def _box(values: Any) -> view.Spans | None:
     if len(numbers) != 6:
         return None
     return (numbers[0], numbers[1]), (numbers[2], numbers[3]), (numbers[4], numbers[5])
+
+
+def _reach(answer: Any) -> view.Reach:
+    """An implicit surface's reach from a `Reach` answer: a span or None for each axis.
+    A worker's error, a string, has none."""
+    if not isinstance(answer, (tuple, list)) or len(answer) != 3:
+        return view.UNREACHED
+    x, y, z = (
+        None if span is None else view.Span(*(float(span[at]) for at in (0, 1, 0, 1)))
+        for span in answer
+    )
+    return x, y, z
 
 
 def _spans(values: Any) -> tuple[view.Span, ...] | None:

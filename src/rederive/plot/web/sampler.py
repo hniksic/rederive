@@ -34,24 +34,22 @@ from typing import Any
 
 import numpy as np
 
-from rederive.plot import actions, evaluate, resample, view
+from rederive.plot import evaluate, resample, view
 from rederive.plot.contour import contour
 from rederive.plot import surface as geometry
 from rederive.plot.model import (
     FIELDS,
     Plot,
     Surface,
-    carving,
     naming,
     pointed,
     reading,
     roughly,
-    unreal,
     written,
 )
 from rederive.plot.protocol import PARAMETRIZED, SPATIAL, PlotKind
 from rederive.plot.web import protocol
-from rederive.plot.web.protocol import Features, Grid, Numbers, Sample, Trace
+from rederive.plot.web.protocol import Features, Grid, Numbers, Reach, Sample, Trace
 
 __all__ = ["Closures", "methods"]
 
@@ -134,6 +132,7 @@ def methods(post: Callable[[dict[str, Any]], None]) -> dict[str, Callable[..., A
         protocol.FEATURES: lambda request: _found(held, request),
         protocol.GRID: lambda request: _gridded(held, request),
         protocol.NUMBERS: _numbers,
+        protocol.REACH: lambda request: _reached(held, request),
     }
 
 
@@ -352,8 +351,7 @@ def _gridded(held: Closures, request: Grid) -> dict[str, Any]:
         if surface.implicit:
             made, xs, ys, zs, values, box = work(_nothing)
             _remember(held, surface, made)
-            finest = resample.volume_count(surface, request.grid)
-            return answer | _carved(surface, xs, ys, zs, values, box, finest)
+            return answer | _carved(surface, xs, ys, zs, values, box)
         made, xs, ys, values, boundary, ranges, spelled = work(_nothing)
         _remember(held, surface, made)
         sampled = {
@@ -363,6 +361,19 @@ def _gridded(held: Closures, request: Grid) -> dict[str, Any]:
         return answer | sampled | _built(surface, xs, ys, values, boundary, request)
     except Exception as error:  # reported as the surface's trouble
         return answer | {"trouble": _said(error)}
+
+
+def _reached(held: Closures, request: Reach) -> Any:
+    """Search for where an implicit surface is, with `plot/resample.py`'s job: the low
+    and high end of its span on each axis, or None where it has none. An error is
+    answered with its words, and leaves the surface with no reach."""
+    surface = _standing(held, request.model)
+    try:
+        made, reach = resample.reach_job(surface, request.start)(_nothing)
+    except Exception as error:  # the sampling reports it as the surface's trouble
+        return _said(error)
+    _remember(held, surface, made)
+    return tuple(None if span is None else (span.low, span.high) for span in reach)
 
 
 def _built(
@@ -388,16 +399,13 @@ def _built(
     height = None if spatial else geometry.spanned(values)
     spans = shape or ((height,) if height is not None else None)
     if spans is None:
-        return _undrawn() | {"empty": True, "quiet": True, "words": unreal(surface)}
+        return _undrawn() | {"empty": True}
     heights = [] if height is None else [height]
     shapes = [] if shape is None else [shape]
     framed = view.boxed(request.xdomain, request.ydomain, heights, shapes)
     assert framed is not None
     wanted, clipped = framed.spans, framed.clipped
     spanned = wanted if request.box is None else request.box
-    said = ""
-    if request.box is None:
-        said = actions.clipping(framed, spatial)
     box = geometry.Box(*spanned)
     drawn = geometry.drawing(surface.kind, xs, ys, values, box, boundary)
     return _arrays(surface, drawn) | {
@@ -408,7 +416,6 @@ def _built(
             for value in (span.low, span.high, span.inner_low, span.inner_high)
         ],
         "clipped": bool(clipped),
-        "words": said,
     } | _box(box)
 
 
@@ -419,29 +426,22 @@ def _carved(
     zs: np.ndarray,
     values: np.ndarray,
     spans: view.Spans,
-    finest: int,
 ) -> dict[str, Any]:
     """Build the triangles, mesh lines and shading of an implicit surface, placed in the
     box it was sampled over.
 
     It has no spans to pool, since it is sampled over the pane's box rather than
-    sizing it, and wants that box. Its words say where nothing was drawn, or where it
-    was sampled more coarsely than the `finest` asked for, as `model.carving` words
-    them; the box's own words are not said over them.
+    sizing it, and wants that box.
     """
     box = geometry.Box(*spans)
     drawn = geometry.drawing(surface.kind, xs, ys, values, box, zs=zs)
-    empty = not drawn.faces.size
-    said = carving(surface, not empty, geometry.touches(values), len(xs), finest)
     return _arrays(surface, drawn) | {
         "wanted": _flat(spans),
         "span": [],
         "parameters": [],
         "spelled": [],
         "clipped": False,
-        "empty": empty,
-        "quiet": bool(said),
-        "words": said,
+        "empty": not drawn.faces.size,
     } | _box(box)
 
 
@@ -479,7 +479,6 @@ def _about_solid(request: Grid) -> dict[str, Any]:
         "trouble": "",
         "words": "",
         "empty": False,
-        "quiet": False,
     }
 
 

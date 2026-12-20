@@ -35,7 +35,7 @@ from rederive.model.demonstration import Pick
 from rederive.model.expr import Kind
 from rederive.model.plotting import Unplottable, classify
 from rederive.model.session import Note, Session
-from rederive.plot import actions, controls, evaluate, resample
+from rederive.plot import actions, controls, evaluate, resample, view
 from rederive.plot import protocol as plots
 from rederive.plot.model import TURN_SPELLED, Plot, Surface, ends, entered
 from rederive.plot.protocol import PlotKind
@@ -2174,12 +2174,7 @@ def test_a_surface_beside_a_shape_is_drawn_at_the_shapes_scale_and_cut(solid):
     # The box holds the surface's domain and the sphere at one scale, and the surface
     # is cut at it.
     assert np.allclose(found.spans, VIEW, atol=0.01)
-    assert found.cut and not found.clipped
-    assert actions.clipping(found, True) == "Surfaces are cut at the box"
-    assert actions.clipping(found._replace(clipped=True), True) == (
-        "The box is clipped to the 1st-99th percentile of the points, and surfaces"
-        " are cut at it"
-    )
+    assert not found.clipped
 
 
 def test_a_sphere_beside_a_paraboloid_keeps_the_box_of_the_sphere(solid):
@@ -2195,7 +2190,6 @@ def test_a_sphere_beside_a_paraboloid_keeps_the_box_of_the_sphere(solid):
     heights = [solid.spanned(x**2 + 2 * y**2 - 3)]
     found = framing.boxed(VIEW, VIEW, heights, [solid.extents(sphere)])
     assert np.allclose(found.spans, VIEW)
-    assert found.cut
     # The paraboloid is drawn up to the lid and no further.
     box = solid.Box(*found.spans)
     vertexes, faces, _ = solid.mesh(xs, xs, x**2 + 2 * y**2 - 3, box)
@@ -2214,11 +2208,10 @@ def test_a_surface_wholly_outside_a_shapes_box_makes_the_box_hold_it(solid):
     found = framing.boxed(VIEW, VIEW, heights, shapes)
     wide = ((-13.5, 13.5), (-13.5, 13.5), (-2.0, 25.0))
     assert np.allclose(found.spans, wide, atol=0.01)
-    assert not found.cut and not found.clipped
+    assert not found.clipped
     # A surface that touches the box is inside it, and isn't cut.
     found = framing.boxed(VIEW, VIEW, [solid.Span(5.0, 5.0, 5.0, 5.0)], shapes)
     assert np.allclose(found.spans, VIEW, atol=0.01)
-    assert not found.cut
     # So is one whose middle range is outside, with only a sliver or a spike inside:
     # z = x^2 + y^2 + 4.99 reaches into the box only at its lowest point, and
     # z = 100 - 1/(x^2 + y^2) only through its pole.
@@ -2611,7 +2604,7 @@ def test_where_the_sides_touch_without_crossing_no_specks_are_drawn(solid):
         lambda x, y, z: x**2 + y**2 + z**2,
     ):
         values = _volume(touching)[3]
-        assert solid.touches(values) and solid.triangles(values)
+        assert (values == 0.0).any() and solid.triangles(values)
         drawn = solid.carved(*_volume(touching), box)
         assert not drawn.faces.size and not drawn.points.size
     # A cone keeps its sides and loses only the specks at its tip.
@@ -2681,7 +2674,6 @@ def test_an_implicit_surface_of_too_many_triangles_is_sampled_more_coarsely(
     monkeypatch,
 ):
     from rederive.plot import surface as geometry
-    from rederive.plot.model import carving
 
     # SIN(x*y*z) = 0 folds so often that 128 to a side would make 1.9 million
     # triangles; it is sampled again, more coarsely, until its mesh fits.
@@ -2691,49 +2683,200 @@ def test_an_implicit_surface_of_too_many_triangles_is_sampled_more_coarsely(
     assert values.shape == (len(xs),) * 3
     assert 0.6 * geometry.MOST_TRIANGLES < geometry.triangles(values)
     assert geometry.triangles(values) <= geometry.MOST_TRIANGLES
-    assert carving(folded, True, False, len(xs), 128) == (
-        f"#1: sampled {len(xs)} to a side, since a finer grid makes too many triangles"
-    )
     # Never below a floor of its own.
     monkeypatch.setattr(geometry, "MOST_TRIANGLES", 10)
     _, xs, *_ = resample.grid_job(folded, VIEW, VIEW, (64, 64))(None)
     assert len(xs) == resample.COARSEST_VOLUME
-    # What the message says where nothing is drawn is what the sampling found.
-    assert carving(folded, False, False, 64, 64) == "#1: no solution found in the box"
-    assert carving(folded, False, True, 64, 64) == (
-        "#1: the sides meet in the box without crossing, so no surface is drawn"
-    )
-    assert carving(folded, True, True, 64, 64) == ""
 
 
-def test_an_implicit_surface_stands_in_a_cube_on_the_domain_and_does_not_size_it(
-    solid,
-):
+def test_an_implicit_surface_not_searched_for_stands_in_a_cube_on_the_domain(solid):
     from rederive.plot import view as framing
 
+    unreached = [framing.UNREACHED]
     # Alone, a cube on the domain, from -5 to 5 on every axis to start with.
-    found = framing.boxed(VIEW, VIEW, [], [], implicit=True)
+    found = framing.boxed(VIEW, VIEW, [], [], implicit=unreached)
     assert found == framing.Boxed((VIEW, VIEW, VIEW))
     # Beside z = x^2 + 2*y^2 - 3, whose heights reach 72, it keeps that box, and the
     # paraboloid is cut at it, as beside a parametric sphere.
     xs = np.linspace(-5.0, 5.0, 64)
     x, y = np.meshgrid(xs, xs, indexing="ij")
     heights = [solid.spanned(x**2 + 2 * y**2 - 3)]
-    found = framing.boxed(VIEW, VIEW, heights, [], implicit=True)
-    assert found.spans == (VIEW, VIEW, VIEW) and found.cut
+    found = framing.boxed(VIEW, VIEW, heights, [], implicit=unreached)
+    assert found.spans == (VIEW, VIEW, VIEW)
     # A surface wholly above that box makes the box hold it.
     high = [solid.spanned(np.linspace(95.0, 105.0, 100))]
-    assert framing.boxed(VIEW, VIEW, high, [], implicit=True).spans == (
+    assert framing.boxed(VIEW, VIEW, high, [], implicit=unreached).spans == (
         VIEW,
         VIEW,
         (95.0, 105.0),
     )
     # A shape wider than the domain widens it, and a typed box is the box as typed.
     wide = (framing.Span(-7.0, 7.0, -7.0, 7.0),) * 3
-    found = framing.boxed(VIEW, VIEW, [], [wide], implicit=True)
+    found = framing.boxed(VIEW, VIEW, [], [wide], implicit=unreached)
     assert found.spans == ((-7.0, 7.0),) * 3
     typed = ((-1.0, 1.0), (-2.0, 2.0), (-3.0, 3.0))
-    assert framing.boxed(VIEW, VIEW, [], [], typed, implicit=True).spans == typed
+    assert framing.boxed(VIEW, VIEW, [], [], typed, implicit=unreached).spans == typed
+
+
+def test_an_implicit_surface_found_counts_on_each_axis_it_has_a_span_on():
+    from rederive.plot import view as framing
+
+    ten = framing.Span(-10.0, 10.0, -10.0, 10.0)
+    one = framing.Span(-1.0, 1.0, -1.0, 1.0)
+    # A sphere found fills the box, larger or smaller than the domain, as a
+    # parametric one does.
+    for span in (ten, one):
+        found = framing.boxed(VIEW, VIEW, [], [], implicit=[(span,) * 3])
+        assert found.spans == ((span.low, span.high),) * 3
+    # A cylinder is fitted across, whichever axis it lies along, and the axis along
+    # it has the same length, about the middle of the domain or zero.
+    for reach in ((ten, ten, None), (None, ten, ten), (ten, None, ten)):
+        found = framing.boxed(VIEW, VIEW, [], [], implicit=[reach])
+        assert found.spans == ((-10.0, 10.0),) * 3
+    for reach in ((one, one, None), (None, one, one), (one, None, one)):
+        found = framing.boxed(VIEW, VIEW, [], [], implicit=[reach])
+        assert found.spans == ((-1.0, 1.0),) * 3
+    found = framing.boxed((10.0, 20.0), VIEW, [], [], implicit=[(None, one, one)])
+    assert found.spans == ((14.0, 16.0), (-1.0, 1.0), (-1.0, 1.0))
+    # Beside a shape, the cylinder and the shape set the box between them.
+    sphere = (framing.Span(-3.0, 3.0, -3.0, 3.0),) * 3
+    found = framing.boxed(VIEW, VIEW, [], [sphere], implicit=[(None, one, one)])
+    assert found.spans == ((-3.0, 3.0),) * 3
+    found = framing.boxed(VIEW, VIEW, [], [sphere], implicit=[(None, ten, ten)])
+    assert found.spans == ((-10.0, 10.0),) * 3
+    # A plane z = 3, found on z alone, has no size: the domain is the box, about its
+    # height.
+    flat = framing.Span(2.9, 3.1, 2.9, 3.1)
+    found = framing.boxed(VIEW, VIEW, [], [], implicit=[(None, None, flat)])
+    assert found.spans == (VIEW, VIEW, (-2.0, 8.0))
+    found = framing.boxed(VIEW, VIEW, [], [], implicit=[(flat, None, None)])
+    assert found.spans == ((-2.0, 8.0), VIEW, VIEW)
+    # Surfaces stand on the domain, which then holds the sphere too.
+    heights = [framing.Span(-1.0, 1.0, -1.0, 1.0)]
+    found = framing.boxed(VIEW, VIEW, heights, [], implicit=[(one,) * 3])
+    assert found.spans == (VIEW, VIEW, VIEW)
+    assert framing.floored(VIEW, VIEW, [], None, [(ten,) * 3]) == ((-10, 10),) * 2
+    # The reach of another implicit surface pools with it, and a typed box wins.
+    found = framing.boxed(
+        VIEW, VIEW, [], [], implicit=[(one,) * 3, (ten, ten, None)]
+    )
+    assert found.spans == ((-10.0, 10.0),) * 3
+    typed = ((-1.0, 1.0), (-2.0, 2.0), (-3.0, 3.0))
+    assert framing.boxed(VIEW, VIEW, [], [], typed, [(ten,) * 3]).spans == typed
+
+
+def _reached(solid, f, start=(VIEW, VIEW, VIEW), count=32):
+    """The spans `surface.reach` finds, as pairs, None where there is none."""
+    return [
+        None if span is None else (span.low, span.high)
+        for span in solid.reach(f, start, count)
+    ]
+
+
+def test_view_all_finds_a_sphere_wherever_it_is_and_however_large(solid):
+    # x^2 + y^2 + z^2 = 100 reaches the walls at 5 and at 10, and is clear of them
+    # at 20: it is found whole, to a cube of the grid.
+    reach = _reached(solid, lambda x, y, z: x**2 + y**2 + z**2 - 100)
+    for low, high in reach:
+        assert -11.5 < low < -10.0 and 10.0 < high < 11.5
+    # A small sphere in a big box is found as tightly.
+    reach = _reached(
+        solid, lambda x, y, z: x**2 + y**2 + z**2 - 16, ((-50.0, 50.0),) * 3
+    )
+    for low, high in reach:
+        assert -8.0 < low < -4.0 and 4.0 < high < 8.0
+    # Off center, it is found where it is.
+    reach = _reached(solid, lambda x, y, z: (x - 30) ** 2 + y**2 + z**2 - 4)
+    assert 26.0 < reach[0][0] < 28.0 and 32.0 < reach[0][1] < 34.0
+    # Sampled point by point, on a coarser grid, it is found too.
+    reach = _reached(solid, lambda x, y, z: x**2 + y**2 + z**2 - 100, count=16)
+    assert all(-13.0 < low < -10.0 and 10.0 < high < 13.0 for low, high in reach)
+
+
+def test_view_all_fits_a_cylinder_across_and_leaves_it_along(solid):
+    # x^2 + y^2 = 100 is found on x and y, and runs on along z at every size.
+    reach = _reached(solid, lambda x, y, z: x**2 + y**2 - 100 + 0 * z)
+    assert reach[2] is None
+    for low, high in reach[:2]:
+        assert -11.5 < low < -10.0 and 10.0 < high < 11.5
+    # Along x, it is found on y and z.
+    reach = _reached(solid, lambda x, y, z: y**2 + z**2 - 4 + 0 * x)
+    assert reach[0] is None and reach[1] == reach[2]
+    assert -2.5 < reach[1][0] < -2.0 and 2.0 < reach[1][1] < 2.5
+    # Along any axis, View all fits the box across it, as it does a sphere.
+    from rederive.plot import view as framing
+
+    for f in (
+        lambda x, y, z: x**2 + y**2 - 100 + 0 * z,
+        lambda x, y, z: y**2 + z**2 - 100 + 0 * x,
+        lambda x, y, z: x**2 + z**2 - 100 + 0 * y,
+    ):
+        reach = solid.reach(f, (VIEW,) * 3, 32)
+        found = framing.boxed(VIEW, VIEW, [], [], implicit=[reach])
+        for low, high in found.spans:
+            assert -11.5 < low < -10.0 and 10.0 < high < 11.5
+
+
+def test_view_all_finds_no_span_on_an_axis_a_surface_runs_on_along(solid):
+    surfaces = {
+        "plane": lambda x, y, z: x + y + z,
+        "cone": lambda x, y, z: x**2 + y**2 - z**2,
+        "paraboloid": lambda x, y, z: x**2 + y**2 - z,
+        "hyperboloid": lambda x, y, z: x**2 + y**2 - z**2 / 100 - 1,
+        "periodic": lambda x, y, z: np.sin(x) + np.sin(y) + np.sin(z),
+    }
+    for name, f in surfaces.items():
+        assert _reached(solid, f) == [None, None, None], name
+    # A level plane has a span only across itself, about its height.
+    reach = _reached(solid, lambda x, y, z: z - 3 + 0 * x)
+    assert reach[:2] == [None, None] and reach[2][0] < 3.0 < reach[2][1]
+
+
+def test_view_all_finds_nothing_where_the_sides_never_cross(solid):
+    for f in (
+        lambda x, y, z: x**2 + y**2 + z**2 + 1,
+        lambda x, y, z: (x + y + z) ** 2,
+        lambda x, y, z: x**2 + y**2 + z**2,
+        lambda x, y, z: np.full(np.broadcast(x, y, z).shape, np.nan),
+    ):
+        assert _reached(solid, f) == [None, None, None]
+
+
+def test_the_search_for_a_surface_samples_a_coarse_grid_a_bounded_number_of_times(
+    solid, monkeypatch
+):
+    from rederive.plot import evaluate
+    from rederive.plot import view as framing
+
+    asked = []
+    sample = evaluate.volume_eval
+
+    def counted(f, xrange, yrange, zrange, count):
+        asked.append(count)
+        return sample(f, xrange, yrange, zrange, count)
+
+    monkeypatch.setattr(evaluate, "volume_eval", counted)
+    budgets = []
+    monkeypatch.setattr(evaluate, "budgeted", lambda f: budgets.append(len(asked)) or f)
+    _reached(solid, lambda x, y, z: x + y + z)
+    assert asked == [32] * (solid.REACH_DOUBLINGS + 1)
+    # Each grid has the time limit of a sampling, started anew before it.
+    assert budgets == list(range(solid.REACH_DOUBLINGS + 1))
+    # The job's grid is coarser for an expression evaluated point by point.
+    monkeypatch.setattr(
+        evaluate, "difference", lambda *_arguments: lambda x, y, z: x + y + z
+    )
+    grids = ((False, resample.REACH_GRID), (True, resample.POINTWISE_REACH))
+    for pointwise, count in grids:
+        plane = _shape(
+            "x + y + z = 0",
+            PlotKind.IMPLICIT_SURFACE,
+            ("x", "y", "z"),
+            pointwise=pointwise,
+        )
+        asked.clear()
+        _, reach = resample.reach_job(plane, (VIEW, VIEW, VIEW))(None)
+        assert reach == framing.UNREACHED and set(asked) == {count}
 
 
 # -- window titles ---------------------------------------------------------------
@@ -3706,6 +3849,8 @@ def test_a_menu_is_described_off_a_snapshot_and_needs_no_window():
         ("Face the yz plane", "3"),
         ("Rotate", "R"),
         ("View all", "A"),
+        ("Double the box", "-"),
+        ("Halve the box", "+"),
         ("Camera...", ""),
         ("Grid...", ""),
         ("Mesh", "M"),
@@ -4306,14 +4451,13 @@ def test_the_grid_dialog_opens_on_the_windows_grid_and_sets_it(deep, qt):
     assert sheet.typed == ("64", "64")
     assert sheet.focusWidget() is sheet.fields["nx"]
     assert sheet.fields["nx"].selectedText() == "64"
-    # OK samples the surface anew on the grid typed, says so, and hands the finer count
-    # back as the sticky one; the box fields are framing and send nothing.
+    # OK samples the surface anew on the grid typed, and hands the finer count back as
+    # the sticky one; the box fields are framing and send nothing.
     sheet.fields["nx"].setText("128")
     sheet.fields["ny"].setText("32")
     sheet.accept()
     assert deep.grid == (128, 32)
     assert surface.values.shape == (128, 32)
-    assert deep.status.text() == "Evaluating on a grid of 128 by 32"
     assert deep.session.adjustments == {"grid": 128}
     deep.fields["x0"].setText("-2")
     deep._edited()
@@ -4512,9 +4656,9 @@ def test_the_parameter_fields_stay_with_the_shape_that_has_parameters(deep):
     assert deep._ranged() is sphere
 
 
-def test_a_numeric_shape_with_no_real_points_says_so(deep):
-    deep.add(_numeric("[[SQRT(-1), 0, 0], [0, 0, 1/0]]"))
-    assert deep.status.text() == "#1: no real points"
+def test_a_numeric_shape_with_no_real_points_draws_nothing_and_says_nothing(deep):
+    shape = deep.add(_numeric("[[SQRT(-1), 0, 0], [0, 0, 1/0]]"))
+    assert not shape.item.visible() and deep.status.text() == ""
 
 
 def test_a_long_legend_names_its_plots_twelve_at_a_time(deep):
@@ -4597,19 +4741,13 @@ def test_a_surface_beside_a_shape_names_the_axes_and_shares_its_scale(deep):
     # sphere and the domain set, so it is cut at the box.
     assert box.x == box.y == pytest.approx((-5.0, 5.0))
     assert box.z == pytest.approx((-5.0, 5.0), abs=0.01)
-    assert deep.status.text() == "Surfaces are cut at the box"
+    assert deep.status.text() == ""
     from pyqtgraph.Qt import QtCore
 
-    # Hidden, the surface is cut no more, and the message is taken back; but a message
-    # of something else is left alone.
+    # Hidden and shown again, the box is the same.
     deep._legend_picked(1, QtCore.Qt.MouseButton.LeftButton)
-    assert deep.status.text() == ""
     deep._legend_picked(1, QtCore.Qt.MouseButton.LeftButton)
-    assert deep.status.text() == "Surfaces are cut at the box"
-    deep.say("Facing the xy plane")
-    deep._legend_picked(1, QtCore.Qt.MouseButton.LeftButton)
-    assert deep.status.text() == "Facing the xy plane"
-    deep._legend_picked(1, QtCore.Qt.MouseButton.LeftButton)
+    assert deep.box_now == box
     deep.remove(deep.plots[0])
     # Alone again, the surface stands over its domain as it always did.
     assert deep.box_now.spans == ((-5.0, 5.0), (-5.0, 5.0), (-25.0, 25.0))
@@ -4679,30 +4817,84 @@ def test_an_implicit_surface_is_sampled_over_the_box_wherever_it_goes(deep):
     assert sphere.item.visible()
 
 
-def test_an_implicit_surface_with_no_solution_in_the_box_says_so(deep):
-    far = deep.add(_implicit("x^2 + y^2 + z^2 = 400"))
-    assert deep.status.text() == "#1: no solution found in the box"
-    assert not far.item.visible() and not far.wires.visible()
-    # The sphere of radius 4 has none inside a box from -2 to 2.
+def test_view_all_fits_a_cylinder_across_whichever_axis_it_lies_along(deep):
+    along = ("x^2 + y^2 = 100 + 0*z", "y^2 + z^2 = 100 + 0*x", "x^2 + z^2 = 100 + 0*y")
+    for text in along:
+        deep.clear()
+        cylinder = deep.add(_implicit(text))
+        assert deep.box_now.spans == (VIEW, VIEW, VIEW)
+        deep.view_all()
+        for low, high in deep.box_now.spans:
+            assert -11.5 < low < -10.0 and 10.0 < high < 11.5
+        assert cylinder.volume == deep.box_now.spans and cylinder.item.visible()
+    # A level plane keeps the box's size, about its height, and a tilted one, a cone
+    # and a paraboloid keep the box.
     deep.clear()
-    sphere = deep.add(_implicit())
-    assert sphere.item.visible()
+    deep.add(_implicit("z = 3 + 0*x*y"))
+    deep.view_all()
+    assert deep.box_now.spans[:2] == (VIEW, VIEW)
+    assert deep.box_now.z == pytest.approx((-2.0, 8.0), abs=0.2)
+    for text in ("x + 2*y = z", "x^2 + y^2 = z^2", "x^2 + y^2 = z"):
+        deep.clear()
+        deep.add(_implicit(text))
+        deep.view_all()
+        assert deep.box_now.spans == (VIEW, VIEW, VIEW), text
+
+
+def test_an_implicit_surface_outside_the_box_is_found_by_view_all(deep):
+    # A new plot keeps the box, and a sphere outside it draws nothing, silently.
+    far = deep.add(_implicit("x^2 + y^2 + z^2 = 400"))
+    assert deep.box_now.spans == (VIEW, VIEW, VIEW)
+    assert deep.status.text() == ""
+    assert not far.item.visible() and not far.wires.visible()
+    # View all searches for it, and fits the box to it.
+    assert deep.all_action.isEnabled()
+    deep.all_action.trigger()
+    for low, high in deep.box_now.spans:
+        assert -23.0 < low < -20.0 and 20.0 < high < 23.0
+    assert far.volume == deep.box_now.spans and far.item.visible()
+    assert deep._fixed is None and deep.status.text() == ""
+    # Plotted again, it keeps what View all found, and the box stays.
+    fitted = deep.box_now.spans
+    again = deep.add(_implicit("x^2 + y^2 + z^2 = 400"))
+    assert again is not far and deep.box_now.spans == fitted
+    assert again.volume == fitted and again.item.visible()
+    far = again
+    # Typing a box it is not in leaves it out again, and View all finds it again.
     deep.reframe((-2.0, 2.0), (-2.0, 2.0), (-2.0, 2.0))
-    assert not sphere.item.visible()
-    assert deep.status.text() == "#1: no solution found in the box"
+    assert not far.item.visible()
+    deep.view_all()
+    assert 20.0 < deep.box_now.x[1] < 23.0 and far.item.visible()
+    # A small sphere in that box is found as tightly, from the box the others give.
+    deep.clear()
+    small = deep.add(_implicit())
+    deep.reframe((-40.0, 40.0), (-40.0, 40.0), (-40.0, 40.0))
+    deep.view_all()
+    for low, high in deep.box_now.spans:
+        assert -7.0 < low < -4.0 and 4.0 < high < 7.0
+    assert small.item.visible()
     # On an odd grid the plane (x + y + z)^2 = 0 falls on samples that are solutions,
-    # but the sides never cross, which is not the same as no solution.
+    # but the sides never cross, so there is nothing to draw, and nothing to find.
     deep.clear()
     deep.regrid(("33", "33"))
     touching = deep.add(_implicit("(x + y + z)^2 = 0"))
-    assert not touching.item.visible()
-    assert deep.status.text() == (
-        "#1: the sides meet in the box without crossing, so no surface is drawn"
-    )
+    assert not touching.item.visible() and deep.status.text() == ""
+    box = deep.box_now.spans
+    deep.view_all()
+    assert deep.box_now.spans == box
     # Its axes are its variables, the third upright.
     deep.clear()
     deep.add(_implicit("a*b = c", variables=("c", "a", "b")))
     assert deep.axis_names == ("c", "a", "b")
+
+
+def test_a_search_that_fails_says_why(deep):
+    broken = deep.add(_implicit("1/0 + x = y + z"))
+    assert broken.trouble
+    deep.say("")
+    deep.view_all()
+    assert deep.status.text() == f"#1: {broken.trouble}"
+    assert deep.box_now.spans == (VIEW, VIEW, VIEW)
 
 
 def test_a_surfaces_boundary_arrives_beside_its_arrays(deep):
@@ -4724,7 +4916,7 @@ def test_a_surfaces_boundary_arrives_beside_its_arrays(deep):
     assert np.isfinite(surface.boundary.along).any()
 
 
-def test_an_all_nan_surface_still_says_no_real_values(deep):
+def test_an_all_nan_surface_draws_nothing_and_says_nothing(deep):
     surface = Surface(
         worksheet=1,
         label="#5",
@@ -4736,7 +4928,7 @@ def test_an_all_nan_surface_still_says_no_real_values(deep):
         state=ParseState(),
     )
     surface = deep.add(surface)
-    assert deep.status.text() == "#5: no real values over this domain"
+    assert not surface.item.visible() and deep.status.text() == ""
 
 
 def test_the_3d_clear_button_empties_its_own_window(deep):
@@ -5197,6 +5389,8 @@ def test_the_3d_menu_lists_every_control_with_its_keys(deep):
         ("Face the yz plane", "3"),
         ("Rotate", "R"),
         ("View all", "A"),
+        ("Double the box", "-"),
+        ("Halve the box", "+"),
         ("Camera...", ""),
         ("Grid...", ""),
         ("Mesh", "M"),
@@ -5221,7 +5415,7 @@ def test_the_3d_menu_lists_every_control_with_its_keys(deep):
             QtCore.Qt.KeyboardModifier.NoModifier,
         )
     )
-    assert deep.status.text() == "Facing the xy plane"
+    assert deep.view.cameraParams()["elevation"] == actions.PLANES["xy"].elevation
 
 
 def test_the_3d_menu_a_window_opens_is_the_description_rendered(deep):
@@ -5305,11 +5499,15 @@ def test_the_menu_button_is_drawn_as_three_lines_and_has_no_tooltip(qt, deep):
 
 
 def test_the_toolbar_buttons_tooltips_name_their_keys(deep):
-    assert [deep.buttons[name].toolTip() for name in ("view.all", "mesh", "clear")] == [
-        "Re-fit the ranges to the plots (A)",
+    names = ("view.all", "box.double", "box.halve", "mesh", "clear")
+    assert [deep.buttons[name].toolTip() for name in names] == [
+        "Fit the box to the plots (A)",
+        "Double the box on every axis (-)",
+        "Halve the box on every axis (+)",
         "Show surfaces as wireframe, without shading (M)",
         "Remove all plots (Del)",
     ]
+    assert [deep.buttons[name].text() for name in names[1:3]] == ["×2", "÷2"]
     assert controls.control("clear", controls.FLAT).hint == "Remove all plots (Del)"
 
 
@@ -5371,7 +5569,7 @@ def test_the_mesh_entry_the_mesh_button_and_m_are_one_toggle(deep):
     assert deep.session.adjustments == {"wire": False}
 
 
-def test_view_all_is_pressable_while_a_typed_box_is_in_force(deep):
+def test_view_all_is_pressable_while_the_window_has_a_plot(deep):
     from pyqtgraph.Qt import QtCore, QtGui
 
     def press_a():
@@ -5383,32 +5581,113 @@ def test_view_all_is_pressable_while_a_typed_box_is_in_force(deep):
             )
         )
 
-    deep.add(_surface("x^2 + y^2"))
-    assert not deep.all_action.isEnabled()
-    # A typed floor alone leaves the box the plots', so there is nothing to give back.
-    _typed_box(deep, x1="4")
-    assert deep._fixed is None and not deep.all_action.isEnabled()
+    def enabled():
+        deep.menu.aboutToShow.emit()
+        entry = _entry(deep.menu, "View all")
+        assert entry.isEnabled() == deep.all_action.isEnabled()
+        return deep.all_action.isEnabled()
+
+    # The button, the menu entry and the key agree: nothing to fit in an empty window.
+    assert not enabled()
+    surface = deep.add(_surface("x^2 + y^2"))
+    assert enabled()
     plots_own = deep.box_now.z
     # A typed z is in force until the button, the key or an emptied field ends it.
     _typed_box(deep, z0="0", z1="10")
-    assert deep.all_action.isEnabled()
     deep.all_action.trigger()
-    assert deep._fixed is None and not deep.all_action.isEnabled()
-    assert deep.box_now.z == plots_own
+    assert deep._fixed is None and deep.box_now.z == plots_own and enabled()
     _typed_box(deep, z0="0", z1="10")
-    assert deep.all_action.isEnabled()
     press_a()
-    assert deep._fixed is None and not deep.all_action.isEnabled()
+    assert deep._fixed is None and deep.box_now.z == plots_own
     _typed_box(deep, z0="0", z1="10")
     _typed_box(deep, z1="")
-    assert deep._fixed is None and not deep.all_action.isEnabled()
+    assert deep._fixed is None
     # With a shape in the window, any typed range fixes the box as typed.
     deep.add(_shape(SPHERE, label="#2"))
-    assert not deep.all_action.isEnabled()
     _typed_box(deep, x0="-6")
-    assert deep._fixed is not None and deep.all_action.isEnabled()
+    assert deep._fixed is not None and enabled()
     deep.all_action.trigger()
-    assert not deep.all_action.isEnabled()
+    assert deep._fixed is None
+    deep.remove(surface)
+    deep.clear()
+    assert not enabled()
+
+
+def test_the_box_doubles_and_halves_and_view_all_gives_it_back(deep):
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    def press(key, modifiers=QtCore.Qt.KeyboardModifier.NoModifier):
+        deep.keyPressEvent(QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key, modifiers))
+
+    keys = QtCore.Qt.Key
+    sphere = deep.add(_shape(SPHERE))
+    fitted = deep.box_now.spans
+    # Doubled about its middle on every axis, as typed, so it holds through a plot.
+    deep.buttons["box.double"].click()
+    assert deep.box_now.spans == view.scaled(fitted, 2.0) == deep._fixed
+    deep.add(_shape("[COS(s), SIN(s), t/10]", label="#2"))
+    assert deep.box_now.spans == view.scaled(fitted, 2.0)
+    # Halved by its button, and by `+`, typed with Shift or not, and doubled by `-`.
+    deep.buttons["box.halve"].click()
+    assert np.allclose(deep.box_now.spans, fitted)
+    press(keys.Key_Plus, QtCore.Qt.KeyboardModifier.ShiftModifier)
+    assert np.allclose(deep.box_now.spans, view.scaled(fitted, 0.5))
+    press(keys.Key_Equal)
+    assert np.allclose(deep.box_now.spans, view.scaled(fitted, 0.25))
+    press(keys.Key_Minus)
+    assert np.allclose(deep.box_now.spans, view.scaled(fitted, 0.5))
+    # View all fits the box to the shapes again.
+    deep.view_all()
+    assert deep._fixed is None and deep.box_now.spans == fitted
+    assert sphere.item.visible()
+    # In a window of surfaces, x and y are the floor the surfaces are computed over,
+    # which stays doubled, as typed.
+    deep.clear()
+    deep.reframe(VIEW, VIEW, VIEW)
+    surface = deep.add(_surface("x*y"))
+    deep.buttons["box.double"].click()
+    assert (deep.xdomain, deep.ydomain) == ((-10.0, 10.0), (-10.0, 10.0))
+    assert surface.xs[0] == -10.0 and surface.xs[-1] == 10.0
+    deep.view_all()
+    assert deep.box_now.x == (-10.0, 10.0) and deep.box_now.z == (-100.0, 100.0)
+    # The menu has them with their keys.
+    assert ("Double the box", "-") in _entries(deep.menu)
+    # Halved toward a single number, the box stops where the numbers can't hold it,
+    # and says so; it can be doubled back from there.
+    deep.reframe((2.0, 4.0), (2.0, 4.0), (2.0, 4.0))
+    for _ in range(60):
+        deep.scale_box(0.5)
+    narrowest = deep.box_now.x
+    assert narrowest[0] < 3.0 < narrowest[1]
+    assert deep.status.text() == "The box can't be halved any further"
+    deep.scale_box(2.0)
+    assert deep.box_now.x[1] - deep.box_now.x[0] == pytest.approx(
+        2 * (narrowest[1] - narrowest[0])
+    )
+
+
+def test_a_box_is_doubled_and_halved_only_as_far_as_floats_hold_it():
+    box = ((2.0, 4.0), (-5.0, 5.0), (-1.0, 1.0))
+    assert view.scaled(box, 2.0) == ((1.0, 5.0), (-10.0, 10.0), (-2.0, 2.0))
+    assert view.scaled(box, 0.5) == ((2.5, 3.5), (-2.5, 2.5), (-0.5, 0.5))
+    halvings = 0
+    while (smaller := view.scaled(box, 0.5)) is not None:
+        box, halvings = smaller, halvings + 1
+    # Stopped well before both ends of x are one number, which it could never leave.
+    assert halvings < 40 and box[0][0] < 3.0 < box[0][1]
+    assert view.scaled(((-1e308, 1e308),) * 3, 2.0) is None
+    # A box typed that narrow, or fitted to points clustered far from zero, is not
+    # halved further, but it is doubled.
+    for narrow in (
+        ((3.0, 3.000000001),) * 3,
+        ((1e6, 1e6 + 1e-4), (-1.0, 1.0), (-1.0, 1.0)),
+    ):
+        assert view.scaled(narrow, 0.5) is None
+        wider = view.scaled(narrow, 2.0)
+        assert wider is not None
+        assert wider[0][1] - wider[0][0] == pytest.approx(
+            2 * (narrow[0][1] - narrow[0][0]), rel=1e-6
+        )
 
 
 def _typed_box(window, **texts):
@@ -5571,7 +5850,6 @@ def test_a_surface_beside_a_wider_shape_covers_the_whole_floor(deep):
     assert paraboloid.ground == (box.x, box.y)
     assert (paraboloid.xs[0], paraboloid.xs[-1]) == pytest.approx(box.x)
     assert (paraboloid.ys[0], paraboloid.ys[-1]) == pytest.approx(box.y)
-    assert deep.status.text() == "Surfaces are cut at the box"
     # The typed floor stays what it was, and the box falls back to it without the
     # sphere.
     assert (deep.xdomain, deep.ydomain) == ((-5.0, 5.0), (-5.0, 5.0))

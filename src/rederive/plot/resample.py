@@ -49,7 +49,7 @@ from rederive.plot.model import (
 )
 from rederive.plot.protocol import PARAMETRIZED, SPATIAL, PlotKind
 
-__all__ = ["grid_job", "job", "keyed", "volume_count", "wanted"]
+__all__ = ["grid_job", "job", "keyed", "reach_job", "volume_count", "wanted"]
 
 #: Delay after the last view change before resampling: long enough that a drag causes
 #: one resample rather than sixty, short enough to feel immediate on release.
@@ -76,6 +76,11 @@ POINTWISE_VOLUME = 16
 
 #: The coarsest grid an implicit surface is sampled on to keep its mesh small.
 COARSEST_VOLUME = 8
+
+#: The samples per axis of the coarse grids View all searches for an implicit surface
+#: on (see `surface.reach`), and of those evaluated point by point.
+REACH_GRID = 32
+POINTWISE_REACH = 16
 
 
 def keyed(window: int, plot: Plot) -> tuple[int, int]:
@@ -157,7 +162,7 @@ def grid_job(
         return _spatial(surface, grid)
     if surface.kind is PlotKind.IMPLICIT_SURFACE:
         if box is None:
-            alone = view.boxed(xdomain, ydomain, (), (), implicit=True)
+            alone = view.boxed(xdomain, ydomain, (), (), implicit=[view.UNREACHED])
             assert alone is not None
             box = alone.spans
         return _volume(surface, box, grid)
@@ -262,7 +267,7 @@ def _volume(surface: Any, box: view.Spans, grid: tuple[int, int]) -> Callable[..
     would make millions of triangles on a fine grid, more than the browser's worker
     has memory for. So the triangles are counted first, which is cheap, and where
     there would be more than `surface.MOST_TRIANGLES`, the box is sampled again more
-    coarsely until they fit; the window says so.
+    coarsely until they fit.
     """
     from rederive.plot import evaluate
     from rederive.plot import surface as geometry
@@ -288,6 +293,32 @@ def _volume(surface: Any, box: view.Spans, grid: tuple[int, int]) -> Callable[..
             # A surface's triangles grow with the square of the samples per side.
             fewer = int(side * 0.95 * (geometry.MOST_TRIANGLES / many) ** 0.5)
             side = max(COARSEST_VOLUME, min(side - 1, fewer))
+
+    return work
+
+
+def reach_job(surface: Any, start: view.Spans) -> Callable[..., Any]:
+    """The job that searches for where an implicit surface is, starting from the box
+    `start`, for View all to fit the box to it.
+
+    The answer is the closure and the surface's reach, as `surface.reach` finds it on
+    grids of `REACH_GRID` to a side, or `POINTWISE_REACH` evaluated point by point.
+    """
+    from rederive.plot import evaluate
+    from rederive.plot import surface as geometry
+
+    node, context = surface.node, surface.context
+    names, held = surface.arguments, surface.slider_values
+    pointwise = getattr(surface, "pointwise", False)
+    made = getattr(surface, "closure", None)
+    count = POINTWISE_REACH if pointwise else REACH_GRID
+
+    def work(_report: Callable[..., None]) -> Any:
+        f = made
+        if f is None:
+            f = evaluate.difference(node, context, names, pointwise)
+        f = evaluate.slid(f, held)
+        return f, geometry.reach(f, start, count)
 
     return work
 

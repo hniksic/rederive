@@ -207,7 +207,8 @@ The mouse and keys move only the camera.
 | Home or 0 | back to the starting view |
 | 1, 2, 3 | look straight at the xy, xz or yz plane |
 | R | spin slowly; R again stops |
-| A | re-fit the ranges to the plots, as View all |
+| A | fit the box to the plots, as View all |
+| minus, plus | double or halve the box on every axis |
 | M | draw the surfaces as wire mesh alone, or shaded with the mesh on them |
 | B | show or hide the box around the surfaces |
 | O | show or hide the axis lines |
@@ -220,12 +221,13 @@ The mouse and keys move only the camera.
 The fields at the top show the box the plots stand in, as its low and high end on x, y and
 z. Typing into them, expressions like -π as anywhere, changes the box: surfaces are
 computed over its x and y, and a z typed cuts them there and stays through later plots.
-The view all button, enabled while a box you typed is in force, or emptying one of the
-fields, re-fits the ranges to the plots. Grid... on the menu sets how many points a
-surface is computed on along x and along y, from 2 to 256; changing it computes every
-surface again. Camera... on the menu shows where the camera stands, as azimuth, elevation
-and distance you can edit. A surface running off to infinity has its spike cut short, so
-that the rest of the shape stays visible.
+The view all button, enabled while the window has a plot, or emptying one of the fields,
+drops a box you typed and fits the box to the plots. The ×2 and ÷2 buttons double or halve
+the box on every axis about its middle, as typing it would. Grid... on the menu sets how
+many points a surface is computed on along x and along y, from 2 to 256; changing it
+computes every surface again. Camera... on the menu shows where the camera stands, as
+azimuth, elevation and distance you can edit. A surface running off to infinity has its
+spike cut short, so that the rest of the shape stays visible.
 
 A parametric surface or space curve is computed over its own parameters rather than the
 box: each runs from -π to π (in degrees, -180 to 180) until you type other bounds, as
@@ -243,17 +245,21 @@ larger box at the top. Where a parametric surface has no real value it has a hol
 space curve a gap.
 
 An equation in three variables is computed over the box itself, with as many points along
-each axis as the larger of the two grid numbers, at most 128, and it never changes the
-box. A surface that would take too many triangles that finely, such as `SIN(x*y*z) = 0`,
-is computed more coarsely, and the window says how. Like a parametric surface, it gives
-the box the same scale on all three axes. Alone in the window, the box stands on the x and
-y typed last, from -5 to 5 on every axis to start with; a parametric surface or space
-curve beside it widens the box to hold them, and a box typed at the top is computed over
-in turn. Where the points computed show the two sides neither equal nor crossing anywhere
-in the box, the window says it found no solution; where they are equal at some points but
-never cross, as in `(x + y + z)^2 = 0`, it says that instead, since there is then no
-surface between the points to draw. Where the sides have no real value there is no
-surface, and it ends up to a step of the grid short of that.
+each axis as the larger of the two grid numbers, at most 128. A surface that would take
+too many triangles that finely, such as `SIN(x*y*z) = 0`, is computed more coarsely. Like
+a parametric surface, it gives the box the same scale on all three axes. Plotted, it
+doesn't change the box: alone in the window, the box stands on the x and y typed last,
+from -5 to 5 on every axis to start with; a parametric surface or space curve beside it
+widens the box to hold them, and a box typed at the top is computed over in turn. View all
+searches for where the surface is, coarsely, starting from that box and doubling it along
+each axis whose walls the surface reaches, up to six times, and fits the box to what it
+finds: so a sphere of any size fills the box. Where the surface runs on at every size, as
+a plane, a cone or a paraboloid does, the box is left as it is on those axes. So a
+cylinder is fitted across but not along, whichever axis it lies along, while a level
+plane such as `z = 3` keeps the size of the box, about its height. Plotting the equation
+again keeps what View all found. Where the sides meet without crossing, as in
+`(x + y + z)^2 = 0`, there is no surface between the points to draw. Where the sides have
+no real value there is no surface, and it ends up to a step of the grid short of that.
 
 The grid and the wire or shaded drawing chosen here, and the joining and size of points
 chosen in a 2D window, become the defaults for new plots.

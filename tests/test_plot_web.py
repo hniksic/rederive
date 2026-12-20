@@ -29,7 +29,7 @@ from fakepage import (
 )
 
 from rederive.engine.context import Angle, Context
-from rederive.plot import appearance, controls, forms
+from rederive.plot import appearance, controls, forms, view
 from rederive.plot import protocol as plots
 from rederive.plot.model import Plot, Surface, written
 from rederive.plot.protocol import PlotKind
@@ -497,6 +497,8 @@ SOLID_CONTROLS = (
     ("camera.yz", "Face the yz plane", "3", "3", True),
     ("camera.spin", "Rotate", "R", "r", True),
     ("view.all", "View all", "A", "a", True),
+    ("box.double", "Double the box", "-", "-", True),
+    ("box.halve", "Halve the box", "+", "+", True),
     ("view.inspect", "Camera...", "", "v", True),
     ("grid.set", "Grid...", "", "g", True),
     ("mesh", "Mesh", "M", "m", True),
@@ -764,6 +766,8 @@ async def test_a_solid_pane_offers_every_control_and_what_it_holds(session, soli
         "Face the yz plane",
         "Rotate",
         "View all",
+        "Double the box",
+        "Halve the box",
         "Camera...",
         "Grid...",
         "Mesh",
@@ -797,7 +801,6 @@ async def test_the_camera_a_preset_looks_from_is_the_desktops(session, solids):
     assert pane.camera == (30.0, -60.0, 23.0)
     pane.say["command"]("camera.xz", None)
     assert pane.camera == (0.0, -90.0, 0.0)
-    assert pane.message == "Facing the xz plane"
     pane.say["command"]("camera.home", None)
     assert pane.camera == (30.0, -60.0, 23.0)
     # The rotation message names the stop key in the page's spelling.
@@ -1953,14 +1956,13 @@ async def test_the_grid_dialog_opens_on_the_panes_grid_and_sets_it(
     # A form naming no buttons gets the standard OK and Cancel, as `Set range...`.
     assert pane.form_asked["buttons"] == []
     assert pane.values == ("64", "64")
-    # OK evaluates every plot anew on the grid typed, says so, and hands the finer
-    # count to the next pane.
+    # OK evaluates every plot anew on the grid typed, and hands the finer count to the
+    # next pane.
     pane.say["typed"]("grid", ["128", "32"], "apply")
     await settle()
     assert heard[-1] == plots.Preferred(plots.Prefer(grid=128))
     asked = [one[2] for one in engine.sent if one[1] == asking.GRID]
     assert [one.grid for one in asked] == [(128, 32)]
-    assert pane.message == "Evaluating on a grid of 128 by 32"
     pane.say["command"]("grid.set", None)
     assert pane.values == ("128", "32")
     # The same numbers again change nothing, and Cancel sends nothing at all.
@@ -2014,17 +2016,22 @@ async def test_a_pane_of_curves_takes_a_grid_for_the_surfaces_to_come(
 async def test_a_panes_buttons_stand_as_the_desktops_with_the_menu_last(session, solids):
     session.add(_plotted("SIN(x y)"))
     buttons = [one for one in solids.panes[1].commands if one["bar"] or one["icon"]]
-    assert [one["name"] for one in buttons] == ["view.all", "mesh", "clear", "menu"]
+    assert [one["name"] for one in buttons] == [
+        "view.all", "box.double", "box.halve", "mesh", "clear", "menu"
+    ]
     # The menu button runs no command and answers to no key: the page drops the menu
     # under it, the same the canvas raises on a right click.
-    assert [one["opens"] for one in buttons] == [False, False, False, True]
-    assert buttons[3]["keys"] == []
+    assert [one["opens"] for one in buttons] == [False] * 5 + [True]
+    assert buttons[5]["keys"] == []
     # It is drawn as three lines, with no words and no tooltip, and named for a screen
     # reader.
-    assert [(one["bar"], one["icon"]) for one in buttons][3] == ("", "lines")
-    assert buttons[3]["label"] == "Menu"
+    assert [(one["bar"], one["icon"]) for one in buttons][5] == ("", "lines")
+    assert buttons[5]["label"] == "Menu"
+    assert [one["bar"] for one in buttons][:3] == ["view all", "×2", "÷2"]
     assert [one["hint"] for one in buttons] == [
-        "Re-fit the ranges to the plots (A)",
+        "Fit the box to the plots (A)",
+        "Double the box on every axis (-)",
+        "Halve the box on every axis (+)",
         "Show surfaces as wireframe, without shading (M)",
         "Remove all plots (Del)",
         "",
@@ -2079,31 +2086,138 @@ async def test_typed_box_fields_show_exact_values_until_the_box_is_fitted_again(
     assert "π" not in pane.fields[4] + pane.fields[5]
 
 
-async def test_view_all_is_pressable_while_a_typed_box_is_in_force(
+async def test_view_all_is_pressable_while_the_pane_has_a_plot(
     session, solids, engine
 ):
+    def offered():
+        entries = pane.say["menu"](_deep())
+        entry = next(entry for entry in entries if entry["name"] == "view.all")
+        assert entry["enabled"] is pane.enabled["view.all"]
+        return pane.enabled["view.all"]
+
     session.add(_plotted("SIN(x y)"))
     pane = solids.panes[1]
     pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [*DOMAIN, -1.0, 1.0])
-    assert pane.enabled["view.all"] is False
-    # A typed floor alone leaves the box the plots'.
-    await _boxed(solids, engine, ["-5", "4", "-5", "5", "-1", "1"])
-    assert pane.enabled["view.all"] is False
-    # A typed z is in force until the button, the key or an emptied field ends it.
-    await _boxed(solids, engine, ["-5", "4", "-5", "5", "-4", "4"])
-    assert pane.enabled["view.all"] is True
+    assert offered() is True
+    plots_own = pane.fields[4:]
+    # A typed z is in force until the button, the key or an emptied field ends it,
+    # and the button stays pressable.
+    await _boxed(solids, engine, ["-5", "5", "-5", "5", "-4", "4"])
+    assert offered() is True and pane.fields[4:] == ("-4", "4")
     pane.say["command"]("view.all", None)
-    assert pane.enabled["view.all"] is False
-    await _boxed(solids, engine, ["-5", "4", "-5", "5", "-4", "4"])
-    assert pane.enabled["view.all"] is True
-    await _boxed(solids, engine, ["-5", "4", "-5", "5", "-4", ""])
-    assert pane.enabled["view.all"] is False
-    # With a shape in the pane, any typed range fixes the box as typed.
-    session.add(_shaped(SPHERE, "#2"))
+    assert offered() is True and pane.fields[4:] == plots_own
+    await _boxed(solids, engine, ["-5", "5", "-5", "5", "-4", "4"])
+    await _boxed(solids, engine, ["-5", "5", "-5", "5", "-4", ""])
+    assert pane.fields[4:] == plots_own
+    # With nothing in the pane, there is nothing to fit the box to.
+    pane.say["command"]("clear", None)
+    assert offered() is False
+
+
+async def test_the_box_doubles_and_halves_and_view_all_gives_it_back_in_a_pane(
+    session, solids, engine
+):
+    session.add(_shaped(SPHERE))
+    pane = solids.panes[1]
+    pane.say["stood"](1, [-2.0, 2.0, -2.0, 2.0] * 3, [-2.0, 2.0] * 3, [0, 1, 0, 1])
+    assert pane.fields == ("-2", "2") * 3
+    # Doubled about its middle on every axis, as typed, so it holds through a plot.
+    pane.say["command"]("box.double", None)
+    assert pane.fields == ("-4", "4") * 3
     await drain(page_of(solids), engine)
-    assert pane.enabled["view.all"] is False
-    await _boxed(solids, engine, ["-6", "4", "-5", "5", "-1", "1"])
-    assert pane.enabled["view.all"] is True
+    session.add(_shaped(HELIX, "#2", PlotKind.SPACE_CURVE, ("s",)))
+    pane.say["stood"](2, [-1.0, 1.0, -1.0, 1.0] * 3, [-4.0, 4.0] * 3, [0, 1])
+    assert pane.fields == ("-4", "4") * 3
+    # Halved, by its button and its keys, which are the page's, as the desktop's are.
+    pane.say["command"]("box.halve", None)
+    pane.say["command"]("box.halve", None)
+    assert pane.fields == ("-1", "1") * 3
+    keyed = {one["name"]: one["keys"] for one in pane.commands}
+    assert keyed["box.double"] == ["-"] and keyed["box.halve"] == ["+", "="]
+    # The worker is asked for the surfaces over the box as it stands.
+    await drain(page_of(solids), engine)
+    asked = [one[2] for one in engine.sent if one[1] == asking.GRID]
+    assert asked[-1].box == ((-1.0, 1.0),) * 3
+    # View all fits the box to the shapes again.
+    pane.say["command"]("view.all", None)
+    assert pane.fields == ("-2", "2") * 3
+    # Halved toward a single number, it stops where the numbers can't hold it.
+    await _boxed(solids, engine, ["2", "4", "2", "4", "2", "4"])
+    for _ in range(60):
+        pane.say["command"]("box.halve", None)
+    assert pane.message == "The box can't be halved any further"
+    low, high = session.backend.panes[1].box[0]
+    assert low < 3.0 < high
+
+
+async def test_view_all_fits_a_cylinder_along_x_across_in_a_pane(
+    session, solids, engine
+):
+    cylinder = _shaped(
+        "y^2 + z^2 = 100 + 0*x",
+        kind=PlotKind.IMPLICIT_SURFACE,
+        variables=("x", "y", "z"),
+    )
+    session.add(cylinder)
+    solid = session.backend.panes[1]
+    await drain(page_of(solids), engine)
+    found = sampler.methods(lambda _partial: None)[asking.REACH](
+        asking.Reach(pane=1, model=backend._solid(solid.plots[0]), start=CUBE)
+    )
+    assert found[0] is None
+    engine.answers.append(found)
+    solids.panes[1].say["command"]("view.all", None)
+    await settle()
+    await settle()
+    for low, high in solid.box:
+        assert -11.5 < low < -10.0 and 10.0 < high < 11.5
+
+
+async def test_view_all_searches_for_an_implicit_surface_outside_the_box(
+    session, solids, engine
+):
+    sphere = _shaped(
+        "x^2 + y^2 + z^2 = 400", kind=PlotKind.IMPLICIT_SURFACE, variables=("x", "y", "z")
+    )
+    session.add(sphere)
+    pane = solids.panes[1]
+    await drain(page_of(solids), engine)
+    # A new plot keeps the box, and draws nothing in it, silently.
+    pane.say["stood"](1, [], [*DOMAIN, -5.0, 5.0])
+    assert pane.fields == ("-5", "5") * 3 and pane.message == ""
+    # View all asks the worker where the surface is, from the box the others give, and
+    # fits the box once it answers.
+    solid = session.backend.panes[1]
+    start = ((-5.0, 5.0),) * 3
+    found = sampler.methods(lambda _partial: None)[asking.REACH](
+        asking.Reach(pane=1, model=backend._solid(solid.plots[0]), start=start)
+    )
+    engine.answers.append(found)
+    engine.sent.clear()
+    pane.say["command"]("view.all", None)
+    await settle()
+    await settle()
+    (request,) = [one[2] for one in engine.sent if one[1] == asking.REACH]
+    assert request.start == start
+    for low, high in solid.box:
+        assert -23.0 < low < -20.0 and 20.0 < high < 23.0
+    assert pane.fields[0] == written(solid.box[0][0])
+    # The surface is asked for anew over that box.
+    asked = [one[2] for one in engine.sent if one[1] == asking.GRID]
+    assert asked[-1].box == solid.box
+    # Plotted again, it keeps what View all found, and the box stays.
+    fitted = solid.box
+    session.add(sphere)
+    assert solid.box == fitted and solid.plots[0].reach != view.UNREACHED
+    # An answer that is an error leaves it unfound, the box as the others give it, and
+    # says why.
+    await drain(page_of(solids), engine)
+    engine.answers.append("the worker failed")
+    pane.say["command"]("view.all", None)
+    await settle()
+    await settle()
+    assert solid.box == start
+    assert pane.message == "#1: the worker failed"
 
 
 async def test_the_box_and_the_grid_are_typed_apart(session, solids, engine):
@@ -2240,24 +2354,17 @@ async def test_two_surfaces_are_drawn_in_one_box(session, solids, engine):
     assert all(one[2].box[:2] == ((-5.0, 5.0), (-5.0, 5.0)) for one in asked)
 
 
-async def test_a_pooled_box_that_cuts_a_spike_says_so_in_the_desktops_words(
-    session, solids
-):
+async def test_a_pooled_box_that_cuts_a_spike_is_the_desktops(session, solids):
     session.add(_plotted("SIN(x y)"))
     pane = solids.panes[1]
     # The full range far exceeds the middle 98%, i.e. a spike. The box uses the
-    # middle, and the message comes from `plot/actions.py`, shared with the desktop.
+    # middle, as `plot/view.py` pools it for the desktop too, and says nothing.
     pane.say["stood"](1, [-500.0, 500.0, -3.0, 3.0], [*DOMAIN, -500.0, 500.0])
-    assert pane.message == "z clipped to the 1st-99th percentile: -3 to 3"
-    # Hidden, the surface leaves nothing to box, and the message is taken back.
+    assert pane.fields[4:] == ("-3", "3") and pane.message == ""
+    # Hidden, the surface leaves nothing to box, and shown, the same box.
     pane.say["hide"](1, True)
-    assert pane.message == ""
     pane.say["hide"](1, False)
-    assert pane.message == "z clipped to the 1st-99th percentile: -3 to 3"
-    # So it is when the surface is removed.
-    solid = session.backend.panes[1]
-    solid.remove(solid.plots[0])
-    assert pane.message == ""
+    assert pane.fields[4:] == ("-3", "3")
 
 
 def test_a_pooled_box_is_the_box_a_window_holding_the_arrays_would_build():
@@ -2461,7 +2568,6 @@ async def test_a_tiny_box_reads_back_so_another_field_alone_can_be_typed(
     assert pane.fields[4:6] == ("-2.5*10^-6", "2.5*10^-6")
     engine.sent.clear()
     await _boxed(solids, engine, ["-5", "4", *pane.fields[2:]])
-    assert pane.message == forms.evaluating((64, 64))
     assert session.backend.panes[1]._fixed is None
     assert session.backend.panes[1].xdomain == (-5.0, 4.0)
 
@@ -2656,10 +2762,10 @@ def test_a_dome_stops_where_it_stops_rather_than_a_grid_step_short():
     assert answer["trouble"] == ""
 
 
-def test_a_spike_clips_the_box_to_the_percentiles_and_says_so():
+def test_a_spike_clips_the_box_to_the_percentiles_without_a_word():
     answer = _standing(_grid("1/(x^2 + y^2)", grid=(32, 32)))
     assert answer["clipped"] is True
-    assert answer["words"].startswith("z clipped to the 1st-99th percentile")
+    assert answer["words"] == ""
 
 
 def test_a_surface_placed_in_a_box_it_was_given_asks_for_nothing():
@@ -2671,10 +2777,10 @@ def test_a_surface_placed_in_a_box_it_was_given_asks_for_nothing():
     assert answer["clipped"] is False
 
 
-def test_a_surface_with_nothing_real_over_the_domain_says_so():
+def test_a_surface_with_nothing_real_over_the_domain_draws_nothing_silently():
     answer = _standing(_grid("SQRT(-1 - x^2 - y^2)"))
     assert answer["empty"] is True
-    assert answer["words"] == "#1: no real values over this domain"
+    assert answer["words"] == ""
     assert answer["vertices"].size == 0
 
 
@@ -2774,7 +2880,6 @@ async def test_typed_parameter_bounds_go_to_the_worker_as_trees(session, solids,
         [-2.0, 2.0, -2.0, 2.0] * 3,
         [-2.0, 2.0] * 3,
         [-np.pi, np.pi, -1.3, 1.3],
-        None,
         ["-π", "π", "-13/10", "13/10"],
     )
     assert pane.parametric == (1, ("s", "t"), TURN + ("-1.3", "1.3"))
@@ -2802,7 +2907,7 @@ async def test_a_shape_in_a_pane_makes_its_box_one_scale(session, solids, engine
     )
 
 
-async def test_a_surface_beside_a_shape_is_cut_at_its_box_and_says_so(
+async def test_a_surface_beside_a_shape_is_cut_at_its_box_silently(
     session, solids, engine
 ):
     # A sphere of radius 5 and a paraboloid reaching 72.
@@ -2812,34 +2917,19 @@ async def test_a_surface_beside_a_shape_is_cut_at_its_box_and_says_so(
     await settle()
     pane.say["stood"](1, [-5.0, 5.0, -5.0, 5.0] * 3, [-5.0, 5.0] * 3, [0, 1, 0, 1])
     await answered(solids, engine)
-    assert pane.message == ""
     pane.say["stood"](2, [-3.0, 72.0, -3.0, 70.0], [*DOMAIN, -3.0, 72.0])
     await answered(solids, engine)
     # The box holds the sphere and the domain, not the paraboloid's heights, so it
-    # doesn't move, and the paraboloid is cut at it, in words that say so.
+    # doesn't move, and the paraboloid is cut at it, without a word.
     assert session.backend.panes[1].box == ((-5.0, 5.0), (-5.0, 5.0), (-5.0, 5.0))
-    assert pane.message == "Surfaces are cut at the box"
-    # The page shows each answer's words, here none, before passing its spans on, so
-    # the box says it again.
-    pane.message = ""
-    pane.say["stood"](1, [-5.0, 5.0, -5.0, 5.0] * 3, [-5.0, 5.0] * 3, [0, 1, 0, 1])
-    assert pane.message == "Surfaces are cut at the box"
-    # Hidden, the paraboloid is cut no more, and the message is taken back; but a
-    # message of something else is left alone.
-    pane.say["hide"](2, True)
     assert pane.message == ""
-    pane.say["hide"](2, False)
-    assert pane.message == "Surfaces are cut at the box"
-    pane.message = "Facing the xy plane"
+    # Hidden and shown again, the box is the same, and a message of something else
+    # is left alone.
+    pane.message = "Copied the plot to the clipboard"
     pane.say["hide"](2, True)
-    assert pane.message == "Facing the xy plane"
     pane.say["hide"](2, False)
-    # But not over the words of an answer with no real value.
-    session.add(_plotted("SQRT(-1 - x^2)", "#3"))
-    await settle()
-    pane.message = "#3: no real values over this domain"
-    pane.say["stood"](3, [], [*DOMAIN, -5.0, 5.0])
-    assert pane.message == "#3: no real values over this domain"
+    assert session.backend.panes[1].box == ((-5.0, 5.0), (-5.0, 5.0), (-5.0, 5.0))
+    assert pane.message == "Copied the plot to the clipboard"
 
 
 async def test_a_box_wider_than_the_floor_moves_it_only_where_edited(
@@ -2894,7 +2984,6 @@ async def test_a_surface_beside_a_wider_shape_covers_the_whole_floor(
     pane.say["stood"](1, [0.0, 200.0, 0.0, 180.0], [-10.0, 10.0] * 3)
     await drain(page_of(solids), engine)
     assert engine.sent[at:] == []
-    assert pane.message == "Surfaces are cut at the box"
     assert pane.fields[:6] == ("-10", "10", "-10", "10", "-10", "10")
 
 
@@ -3036,9 +3125,9 @@ def test_the_worker_keeps_the_points_of_a_numeric_shape():
     assert answer["ranges"] == [-9.0, 9.0] * 3
 
 
-def test_a_numeric_shape_with_no_real_points_says_so():
+def test_a_numeric_shape_with_no_real_points_draws_nothing_silently():
     answer = _standing(_shape_grid("[[SQRT(-1), 0, 0]]", PlotKind.POINTS, ()))
-    assert (answer["empty"], answer["words"]) == (True, "#1: no real points")
+    assert (answer["empty"], answer["words"]) == (True, "")
 
 
 async def test_a_numeric_shape_has_no_fields_in_a_pane(session, solids):
@@ -3076,10 +3165,10 @@ def test_the_worker_evaluates_typed_parameter_bounds():
     assert answer["parameters"] == pytest.approx([-np.pi, np.pi, -1.3, 1.3])
 
 
-def test_a_shape_with_no_real_points_says_so_in_its_own_words():
+def test_a_shape_with_no_real_points_draws_nothing_silently():
     answer = _standing(_shape_grid("[s, t, SQRT(-1 - s^2)]"))
     assert answer["empty"] is True
-    assert answer["words"] == "#1: no real points over its parameter ranges"
+    assert answer["words"] == ""
 
 
 # -- implicit surfaces in a pane --------------------------------------------------
@@ -3113,27 +3202,42 @@ def test_an_implicit_surface_crosses_as_plot_surface_builds_it():
     assert (answer["empty"], answer["words"]) == (False, "")
 
 
-def test_an_implicit_surface_with_nothing_in_the_box_says_so():
+def test_an_implicit_surface_with_nothing_in_the_box_draws_nothing_silently():
     answer = _standing(_carved("x^2 + y^2 + z^2 = 400"))
-    assert (answer["empty"], answer["quiet"]) == (True, True)
-    assert answer["words"] == "#1: no solution found in the box"
+    assert (answer["empty"], answer["words"]) == (True, "")
     assert answer["vertices"].size == 0
-    # Sides that only touch are not said to have no solution.
+    # Nor do sides that only touch.
     touching = dataclasses.replace(_carved("(x + y + z)^2 = 0"), grid=(17, 17))
     answer = _standing(touching)
     assert answer["empty"] is True and answer["faces"].size == 0
-    assert answer["words"] == (
-        "#1: the sides meet in the box without crossing, so no surface is drawn"
-    )
+    assert answer["words"] == ""
 
 
-def test_an_implicit_surface_of_too_many_triangles_says_how_it_was_sampled():
+def test_an_implicit_surface_of_too_many_triangles_is_sampled_coarsely_silently():
     answer = _standing(dataclasses.replace(_carved("SIN(x*y*z) = 0"), grid=(128, 128)))
-    assert answer["empty"] is False and answer["quiet"] is True
-    assert re.fullmatch(
-        r"#1: sampled \d+ to a side, since a finer grid makes too many triangles",
-        answer["words"],
+    assert answer["empty"] is False and answer["words"] == ""
+
+
+def test_the_worker_finds_where_an_implicit_surface_is():
+    table = sampler.methods(lambda _partial: None)
+    request = _carved("x^2 + y^2 + z^2 = 100")
+    found = table[asking.REACH](
+        asking.Reach(pane=1, model=request.model, start=CUBE)
     )
+    assert len(found) == 3
+    for low, high in found:
+        assert -11.5 < low < -10.0 and 10.0 < high < 11.5
+    # A cylinder along z is found across it only, and a plane nowhere.
+    request = _carved("x^2 + y^2 = 100")
+    found = table[asking.REACH](asking.Reach(pane=1, model=request.model, start=CUBE))
+    assert found[2] is None and found[0] == found[1]
+    request = _carved("x + y + z = 0")
+    found = table[asking.REACH](asking.Reach(pane=1, model=request.model, start=CUBE))
+    assert found == (None, None, None)
+    # An error is its words.
+    request = _carved("1/0 + x = y + z")
+    found = table[asking.REACH](asking.Reach(pane=1, model=request.model, start=CUBE))
+    assert isinstance(found, str) and found
 
 
 def _implicit(text=BALL, label="#1", variables=("x", "y", "z")):
@@ -3148,11 +3252,11 @@ async def test_an_implicit_surface_is_asked_for_over_the_box_wherever_it_goes(
     assert pane.axes == ("x", "y", "z")
     await settle()
     assert engine.sent[-1][2].box == CUBE
-    pane.say["stood"](1, [], [*DOMAIN, -5.0, 5.0], [], False)
+    pane.say["stood"](1, [], [*DOMAIN, -5.0, 5.0], [])
     await answered(solids, engine)
     # Drawn in the box it asked for, it is asked for nothing more.
     at = len(engine.sent)
-    pane.say["stood"](1, [], [*DOMAIN, -5.0, 5.0], [], False)
+    pane.say["stood"](1, [], [*DOMAIN, -5.0, 5.0], [])
     await answered(solids, engine)
     assert engine.sent[at:] == []
     # A parametric sphere of radius 7 widens the box, and the implicit surface is asked
@@ -3185,19 +3289,6 @@ async def test_a_plane_through_an_implicit_sphere_stands_on_the_box_typed(
     assert asked[1].box == ((-3.0, 3.0),) * 3
     assert (asked[2].xdomain, asked[2].ydomain) == ((-3.0, 3.0),) * 2
     assert pane.fields[:6] == ("-3", "3") * 3
-
-
-async def test_an_implicit_surface_with_no_solutions_keeps_its_words(session, solids):
-    session.add(_plotted("x^2 + 2*y^2 - 3"))
-    session.add(_implicit("x^2 + y^2 + z^2 = 400", "#2"))
-    pane = solids.panes[1]
-    await settle()
-    pane.say["stood"](1, [-3.0, 72.0, -3.0, 70.0], [*DOMAIN, -5.0, 5.0])
-    assert pane.message == "Surfaces are cut at the box"
-    # The page shows the answer's words, and the box's are not said over them.
-    pane.message = "#2: no solution found in the box"
-    pane.say["stood"](2, [], [*DOMAIN, -5.0, 5.0], [], True)
-    assert pane.message == "#2: no solution found in the box"
 
 
 async def test_a_legend_row_picks_the_shape_its_fields_are_about(session, solids):

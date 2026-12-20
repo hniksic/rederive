@@ -59,7 +59,6 @@ __all__ = [
     "bounded",
     "counts",
     "edited",
-    "evaluating",
     "framed",
     "named",
     "named_variables",
@@ -329,7 +328,6 @@ BACKWARDS = "A range runs from a lower bound to a higher one"
 SHOWING = "Showing {left} ≤ x ≤ {right}   {bottom} ≤ y ≤ {top}"
 BOX_EXPRESSIONS = "The bounds of the box are expressions, like -π or 2π"
 GRID_NUMBERS = "The grid is a pair of numbers"
-EVALUATING = "Evaluating on a grid of {nx} by {ny}"
 CAMERA_EXPRESSIONS = "The camera is described in expressions, like -π or 2π"
 SLIDER_EXPRESSIONS = "The {name} slider takes expressions, like -π or π/2"
 VARIABLE_NAMES = "The variables are names, like x or s, t"
@@ -419,11 +417,6 @@ def named(parameters: Sequence[str]) -> str:
     `r, s and t`."""
     *others, last = parameters or ("",)
     return f"{', '.join(others)} and {last}" if others else last
-
-
-def evaluating(grid: tuple[int, int]) -> str:
-    """The message shown when a 3D window re-evaluates on a new floor or grid."""
-    return EVALUATING.format(nx=grid[0], ny=grid[1])
 
 
 def aimed(values: Sequence[float]) -> str:

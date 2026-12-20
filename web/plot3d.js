@@ -273,7 +273,6 @@ class Solid {
     // The camera dialog now up over the pane, so that a second `Camera...` closes
     // it rather than standing a second one on top of it.
     this.sheet = null;
-    this.message = '';
     this.spinning = null;
     // Whether a demonstration step is showing here, which makes a click on the
     // picture the program's next step.
@@ -772,13 +771,7 @@ class Solid {
   }
 
   said(text) {
-    this.message = text || '';
-    this.status.textContent = this.message;
-  }
-
-  // Take back a message that no longer holds, if nothing has replaced it.
-  unsaid(text) {
-    if (this.message === text) this.said('');
+    this.status.textContent = text || '';
   }
 
   dismiss() {
@@ -811,14 +804,13 @@ class Solid {
     this.said(message.words || '');
     this._relabel();
     this._paint();
-    // What the surface's values measure, the box it was drawn in, the
-    // parameter ranges it was sampled over and the texts of their ends, and
-    // whether its own words must stand rather than the box's. The pane on the
-    // Python side is what pools the first into the second, since one box for the
-    // window is a rule about a picture and not about a surface.
+    // What the surface's values measure, the box it was drawn in, and the
+    // parameter ranges it was sampled over and the texts of their ends. The pane
+    // on the Python side is what pools the first into the second, since one box
+    // for the window is a rule about a picture and not about a surface.
     this.say.stood(
       message.plot, message.span, message.ranges, message.parameters,
-      message.quiet, message.spelled || [],
+      message.spelled || [],
     );
   }
 

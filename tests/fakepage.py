@@ -322,10 +322,6 @@ class FakeSolid:
     def sliders(self, rows, lines):
         self.rows, self.lines = list(rows), list(lines)
 
-    def unsaid(self, message):
-        if self.message == message:
-            self.message = ""
-
     def dismiss(self):
         self.dismissed += 1
 

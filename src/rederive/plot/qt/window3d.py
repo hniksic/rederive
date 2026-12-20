@@ -74,12 +74,10 @@ from rederive.plot.model import (
     Surface,
     aligned,
     axis_names,
-    carving,
     ends,
     entered,
     kept_ranges,
     placed,
-    unreal,
     written,
 )
 from rederive.plot.qt import theme
@@ -106,7 +104,6 @@ from rederive.plot.surface import (
     rays,
     spanned,
     ticks,
-    touches,
     upright,
 )
 from rederive.plot.view import DEFAULT_DOMAIN, DEFAULT_GRID, DEFAULT_ZRANGE
@@ -174,14 +171,15 @@ class Drawn(Surface):
     #: The evaluation these values came from; results of outdated jobs are dropped.
     generation: int = 0
     #: An implicit surface's samples along the third axis, the box `values` were
-    #: sampled over, the box its last sampling was asked for, and whether its last
-    #: drawing had any triangles.
+    #: sampled over, and the box its last sampling was asked for.
     zs: np.ndarray = field(default_factory=lambda: np.empty(0))
     volume: view.Spans | None = None
     asked: view.Spans | None = None
-    faced: bool = False
     #: The floor a surface's last sampling was asked over, its x and y ranges.
     ground: view.Ranges | None = None
+    #: Where an implicit surface was found to be, the last time View all searched for
+    #: it (see `surface.reach`).
+    reach: view.Reach = view.UNREACHED
 
     @classmethod
     def of(cls, surface: Surface) -> Drawn:
@@ -333,12 +331,14 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self._spelled: tuple[Spelled, ...] = ()
         self._counter = 0
         self._message = ""
-        #: What the box last said about clipping or cutting surfaces, taken back when
-        #: it no longer holds.
-        self._framed = ""
-        #: The surface last said to have nothing to draw, and what was said, which is
-        #: taken back when a slider gives it something.
-        self._void: tuple[Drawn | None, str] = (None, "")
+        #: The number of the last search View all made for implicit surfaces, and the
+        #: surfaces it still waits for, so that the box is fitted once, when all are
+        #: found, and an older search's answers are dropped.
+        self._search = 0
+        self._seeking: list[Drawn] = []
+        #: The surface whose sampling last failed, and what was said, which is taken
+        #: back when a slider gives it something.
+        self._failed: tuple[Drawn | None, str] = (None, "")
         #: Visibility of the box and ticks, the axis rays, the tick labels and axis
         #: names, and the legend.
         self._boxed = True
@@ -359,6 +359,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         #: camera of its own, until a step without one turns back to it (see `pose`).
         self._unposed: dict[str, Any] | None = None
         self._build()
+        self._enable()
         self.retitle()
         self.home()
 
@@ -438,8 +439,8 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         two groups, one per parameter, since a space curve has only the first; the
         hairline between the two belongs to the second, so it goes when that does. The
         buttons are the controls `plot.controls` gives a button, in its order, and
-        `buttons` has them by control name. The `view all` button is enabled while a
-        typed box is in force, and the menu button drops the menu a right click raises,
+        `buttons` has them by control name. The `view all` button is enabled while the
+        window has a plot, and the menu button drops the menu a right click raises,
         under itself.
         """
         bar = theme.row()
@@ -482,7 +483,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             self.buttons[one.name] = theme.button(commands[one.name])
             layout.addWidget(self.buttons[one.name])
         self.all_action = commands["view.all"]
-        self.all_action.setEnabled(self._fixed is not None)
+        self.all_action.setEnabled(False)
         self.mesh_action = commands["mesh"]
         self.mesh_action.setChecked(self.wired)
         self.clear_action = commands["clear"]
@@ -611,6 +612,11 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 for key in loosened(one):
                     self._loose.setdefault(key, action)
                 continue
+            # A key that is a sign rather than a letter is typed with Shift on some
+            # keyboards, as `+` is, so it is matched on the key alone too.
+            for key, code in zip(controls.keys(one), loosened(one), strict=True):
+                if len(key) == 1 and not key.isalnum():
+                    self._loose.setdefault(code, action)
             self._offered[one.name] = action
             if one.within:
                 self._submenus[one.within].addAction(action)
@@ -629,6 +635,8 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             "camera.yz": self._facing("camera.yz"),
             "camera.spin": self.spin,
             "view.all": self.view_all,
+            "box.double": lambda: self.scale_box(2.0),
+            "box.halve": lambda: self.scale_box(0.5),
             "view.inspect": self.inspector,
             "grid.set": self.set_grid,
             "image.copy": self.copy_image,
@@ -717,6 +725,10 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             surface.color, surface.paper = existing.color, existing.paper
             surface.wire = existing.wire
             surface.ranges, surface.spelled = kept_ranges(existing, surface)
+            # Where View all found it stays where the box is fitted to, so that plotting
+            # it again leaves the box as it is.
+            if existing.implicit and surface.implicit:
+                surface.reach = existing.reach
             self._take_out(existing)
         else:
             index = self._counter % len(SOLID_PALETTE)
@@ -753,6 +765,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self._name_axes()
         self._show_parameters()
         self._sync_sliders()
+        self._enable()
         self._start(surface)
         if self.view.broken:
             self._quiet()
@@ -868,7 +881,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
 
     def _take(self, surface: Drawn, answer: Any, slid: bool) -> None:
         """Handle a sampled grid: reframe the box, unless only a slider moved, and
-        report problems.
+        report an error.
 
         A parametric surface or space curve also reports the parameter ranges it was
         sampled over, which is how typed bounds that came to no range revert.
@@ -877,7 +890,8 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             surface.trouble = str(answer)
             surface.bounds = None
             self.session.trouble(self.number, surface.label, str(answer))
-            self.say(f"{surface.label}: {answer}")
+            self._failed = (surface, f"{surface.label}: {answer}")
+            self.say(self._failed[1])
             self._show_parameters()
             return
         if surface.implicit:
@@ -904,28 +918,13 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             surface.bounds = None
             self._show_parameters()
         if slid:
-            if self._void[0] is surface and self._message == self._void[1]:
+            if self._failed[0] is surface and self._message == self._failed[1]:
                 self._quiet()
             self._draw(surface)
         else:
-            # Clear messages about the previous box before reporting on the new one.
+            # What was said before, such as an error, no longer holds.
             self._quiet()
             self._frame(surface)
-        if surface.implicit:
-            said = carving(
-                surface,
-                surface.faced,
-                touches(surface.values),
-                len(surface.xs),
-                resample.volume_count(surface, self.grid),
-            )
-        elif evaluate.finite_fraction(surface.values) == 0.0:
-            said = unreal(surface)
-        else:
-            said = ""
-        if said:
-            self._void = (surface, said)
-            self.say(said)
 
     def reevaluate(self) -> None:
         """Resample every plot, after a grid change."""
@@ -952,18 +951,16 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         framed = view.boxed(
             self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit
         )
-        said = ""
         if framed is not None:
             self.spans = framed.spans
             self.zrange = self.spans[2]
-            said = actions.clipping(framed, bool(shapes))
             for surface in self.plots:
                 if surface.implicit and surface.visible and surface.asked != self.spans:
                     self._start(surface)
         else:
             self.spans = None
         self._show_box()
-        self.all_action.setEnabled(self._fixed is not None)
+        self._enable()
         self._reshape()
         moved = self.box_now != self._standing
         self._standing = self.box_now
@@ -971,11 +968,6 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             if moved or sampled is None or surface is sampled:
                 self._draw(surface)
         self._anchor()
-        if said:
-            self.say(said)
-        elif self._framed and self._message == self._framed:
-            self._quiet()
-        self._framed = said
         # Last, since a sampling may answer before `_start` returns and frame the box
         # anew itself.
         floor = self._floor()
@@ -985,18 +977,20 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
 
     def _measured(
         self,
-    ) -> tuple[list[view.Span], list[tuple[view.Span, view.Span, view.Span]], bool]:
+    ) -> tuple[
+        list[view.Span], list[tuple[view.Span, view.Span, view.Span]], list[view.Reach]
+    ]:
         """What the shown plots give the box, as `view.boxed` takes it: the spans of
-        the surfaces' heights, those of the shapes' points, and whether an implicit
-        surface is shown."""
+        the surfaces' heights, those of the shapes' points, and the reach of each
+        implicit surface."""
         heights: list[view.Span] = []
         shapes: list[tuple[view.Span, view.Span, view.Span]] = []
-        implicit = False
+        implicit: list[view.Reach] = []
         for surface in self.plots:
             if not surface.visible:
                 continue
             if surface.implicit:
-                implicit = True
+                implicit.append(surface.reach)
             elif not surface.values.size:
                 continue
             elif surface.spatial:
@@ -1020,9 +1014,17 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         """The box `view.boxed` gives the plots as they stand, with an implicit
         surface in the window if `implicit`."""
         heights, shapes, shown = self._measured()
+        if implicit and not shown:
+            shown = [view.UNREACHED]
         return view.boxed(
-            self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit or shown
+            self.xdomain, self.ydomain, heights, shapes, self._fixed, shown
         )
+
+    def _enable(self) -> None:
+        """Enable View all, on the toolbar and the menu and by its key, while the
+        window has a plot to fit the box to."""
+        self.all_action.setEnabled(bool(self.plots))
+        self._offered["view.all"].setEnabled(bool(self.plots))
 
     @property
     def box_now(self) -> Box:
@@ -1085,7 +1087,6 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             surface.zs,
         )
         vertexes, faces, shading = drawn.vertexes, drawn.faces, drawn.shading
-        surface.faced = bool(faces.size)
         points, shades = drawn.points, drawn.shades
         if lined:
             tints = brightened(shades, colors, drawn.strands)
@@ -1327,15 +1328,12 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         if not any(edited):
             self._show_box()
             return
-        floor = self._floor()
         if edited[0]:
             self.xdomain = xrange
         if edited[1]:
             self.ydomain = yrange
         if (self._spatial() and any(edited)) or edited[2]:
             self._fixed = typed
-        if self._floor() != floor:
-            self.say(forms.evaluating(self.grid))
         self._frame()
 
     def aim(self, texts: Sequence[str], then: Callable[[], None]) -> None:
@@ -1377,9 +1375,62 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         then()
 
     def view_all(self) -> None:
-        """Return to an autoscaled box, undoing a typed one."""
+        """Fit the box to the plots, undoing a typed one.
+
+        Each implicit surface shown is searched for first (see `surface.reach`), from
+        the box the other plots give, and the box is fitted once all are found; an
+        implicit surface is not searched for otherwise, so a new one keeps the box.
+        """
         self._fixed = None
-        self._frame()
+        self._search += 1
+        self._seeking = [one for one in self.plots if one.implicit and one.visible]
+        if not self._seeking:
+            self._frame()
+            return
+        heights, shapes, implicit = self._measured()
+        start = view.boxed(
+            self.xdomain,
+            self.ydomain,
+            heights,
+            shapes,
+            implicit=[view.UNREACHED] * len(implicit),
+        )
+        assert start is not None
+        search = self._search
+        for surface in self._seeking:
+            self.session.sample(
+                (self.number, id(surface), "reach"),
+                resample.reach_job(surface, start.spans),
+                lambda answer, surface=surface: self._reached(search, surface, answer),
+            )
+
+    def _reached(self, search: int, surface: Drawn, answer: Any) -> None:
+        """Take where an implicit surface was found to be, and fit the box once the
+        last one searched for is found. One the search failed for has no reach, and
+        the window says why."""
+        if search != self._search or surface not in self._seeking:
+            return
+        self._seeking.remove(surface)
+        if isinstance(answer, Exception):
+            surface.reach = view.UNREACHED
+            self.say(f"{surface.label}: {answer}")
+        else:
+            surface.closure, surface.reach = answer
+        if not self._seeking:
+            self._frame()
+
+    def scale_box(self, factor: float) -> None:
+        """Double or halve the box on every axis about its center, as if typed into
+        the fields, so it holds through later plots and View all undoes it. A box the
+        numbers can't hold is refused (see `view.scaled`)."""
+        box = view.scaled(self.box_now.spans, factor)
+        if box is None:
+            self.say(actions.unscaled(factor))
+            return
+        x, y, z = box
+        self._spelled = ()
+        self._edit += 1
+        self.reframe(x, y, z, (True, True, True))
 
     # -- the grid ----------------------------------------------------------
 
@@ -1412,7 +1463,6 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.session.adjusted(grid=max(grid))
         self.grid = grid
         self.reevaluate()
-        self.say(forms.evaluating(grid))
 
     # -- the parameter ranges ----------------------------------------------
 
@@ -1499,7 +1549,6 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.view.setCameraPosition(
             elevation=camera.elevation, azimuth=camera.azimuth
         )
-        self.say(actions.FACING.format(plane=plane))
 
     def pose(self, camera: protocol.Camera | None, demonstrating: bool = False) -> None:
         """Look at the box's center from `camera`, which came with a plot.

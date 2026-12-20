@@ -33,10 +33,12 @@ const TICK = '✓';
 // letter either way. Anything longer is a name - `Home`, `F3`, `Delete` - and
 // is matched exactly. A modifier the key does not name must not be down, save
 // for Shift, which is how `+` reaches a keyboard that spells it as a shifted
-// `=`.
+// `=`. The `+` between a modifier and its key is found before the key's last
+// character, since the key may be `+` itself, as in `+` and `Ctrl++`.
 function matches(key, event) {
-  const parts = key.split('+');
-  const wanted = parts.pop();
+  const at = key.length > 1 ? key.lastIndexOf('+', key.length - 2) : -1;
+  const wanted = key.slice(at + 1);
+  const parts = at < 0 ? [] : key.slice(0, at).split('+');
   for (const [name, held] of Object.entries(HELD)) {
     const asked = parts.includes(name);
     if (asked !== Boolean(event[held]) && (asked || name !== 'Shift')) return false;

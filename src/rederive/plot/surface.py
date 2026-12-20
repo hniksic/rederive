@@ -14,12 +14,13 @@ the three ranges one length (see `view.boxed`), and they are drawn at one scale.
 box is sized by them and the domain, and surfaces beside them are cut at its walls. A
 shape given as numeric points is one too, and is always wholly inside. An
 implicit surface, an equation in three variables, is a shape too, but it is sampled
-over the box rather than sizing it, and cut out of that grid by marching cubes.
+over the box, and cut out of that grid by marching cubes; it sizes the box only once
+View all has searched for where it is (see `reach`).
 
 **The z range follows the data, within reason.** It autoscales to the finite values of
 all surfaces in the window, but if a spike would flatten everything else, it is clipped
-to the 1st-99th percentile and the window says so. Vertices outside the clip are
-dropped like non-real ones, so the spike isn't drawn flattened against the lid.
+to the 1st-99th percentile. Vertices outside the clip are dropped like non-real ones,
+so the spike isn't drawn flattened against the lid.
 
 **Holes are holes, and the mesh ends where the surface does.** `SQRT(1-x^2-y^2)` is a
 dome over the unit disc and nothing outside it. Faces are kept only where the surface
@@ -55,7 +56,7 @@ import numpy as np
 from rederive.plot import contour, evaluate
 from rederive.plot.appearance import LIGHT, UPRIGHT_SLACK
 from rederive.plot.protocol import PlotKind
-from rederive.plot.view import PERCENTILES, Span, Spans, pooled
+from rederive.plot.view import PERCENTILES, UNREACHED, Reach, Span, Spans, pooled
 
 __all__ = [
     "Box",
@@ -73,10 +74,10 @@ __all__ = [
     "path",
     "place",
     "rays",
+    "reach",
     "spanned",
     "floored",
     "ticks",
-    "touches",
     "triangles",
     "upright",
     "wire",
@@ -112,6 +113,10 @@ MARK = 0.17
 
 #: Target number of tick marks per axis.
 TICKS = 5
+
+#: The most times `reach` doubles the box on an axis while searching for where an
+#: implicit surface is. Six doublings look 64 times as far as the box it starts from.
+REACH_DOUBLINGS = 6
 
 
 @dataclass(frozen=True)
@@ -1423,10 +1428,125 @@ def triangles(values: np.ndarray) -> int:
     return int(_cubes()[1][signs[cut]].sum())
 
 
-def touches(values: np.ndarray) -> bool:
-    """Whether some sample of an implicit surface's grid is exactly zero: where the two
-    sides of its equation meet, whether or not they cross there."""
-    return bool((np.asarray(values) == 0.0).any())
+def reach(f: Any, start: Spans, count: int) -> Reach:
+    """Where the implicit surface `f = 0` lies: its span on each axis where one can be
+    found, for View all to fit the box to. `f` is evaluated `count` to a side on each
+    of a few boxes, the first of them `start`.
+
+    The surface is in the cubes of the grid with a corner where `f` is negative and
+    one where it isn't, which may reach the walls of the box; sides that meet without
+    crossing, as in `x^2 + y^2 + z^2 = 0`, make no surface. Where it reaches none of
+    the walls, its span is the bounding box of those cubes, and the search ends: a
+    sphere is found whole, however small or large next to `start`. Otherwise the box
+    is doubled about its center on each axis whose walls the surface reaches, or on
+    every axis where no surface was found, at most `REACH_DOUBLINGS` times. An axis
+    that isn't doubled keeps its samples, so the surface's span on it is measured as
+    finely from one box to the next.
+
+    If the surface still reaches a wall, an axis has a span only if the surface
+    reaches neither of its walls and its span grew by no more than a cube at the last
+    doubling. So a cylinder has one across its axis and none along it, and a plane,
+    cone or paraboloid has none on an axis it runs along; a paraboloid's span across
+    its axis grows as the box doubles along it, and reaches the walls in turn. Where no
+    surface was found at all, there is no span on any axis.
+
+    The spans found are refined by one more sampling (see `_refined`), since a coarse
+    grid misses what of the surface lies between its samples, such as the caps of a
+    sphere. In all, at most `REACH_DOUBLINGS + 2` grids are sampled. Nothing is decided
+    about the equation: a surface thinner than the grid can be missed.
+    """
+    box = [(float(low), float(high)) for low, high in start]
+    before: list[tuple[float, float]] | None = None
+    found: list[tuple[float, float]] | None = None
+    walled = [True, True, True]
+    for doubling in range(REACH_DOUBLINGS + 1):
+        if doubling:
+            before = found
+            box = [
+                (low - (high - low) / 2, high + (high - low) / 2) if wall else (low, high)
+                for (low, high), wall in zip(box, walled, strict=True)
+            ]
+        measured = _measured(f, box, count)
+        if measured is None:
+            found, walled = None, [True, True, True]
+            continue
+        found, walled = measured
+        if not any(walled):
+            return _refined(f, box, found, [True, True, True], count)
+    if found is None:
+        return UNREACHED
+    bounded = []
+    for axis, ((low, high), wall) in enumerate(zip(found, walled, strict=True)):
+        cube = (box[axis][1] - box[axis][0]) / (count - 1)
+        grew = before is None or (
+            low < before[axis][0] - cube or high > before[axis][1] + cube
+        )
+        bounded.append(not wall and not grew)
+    return _refined(f, box, found, bounded, count)
+
+
+def _measured(
+    f: Any, box: list[tuple[float, float]], count: int
+) -> tuple[list[tuple[float, float]], list[bool]] | None:
+    """The bounding box of the cubes the zero level of `f` crosses, sampled `count` to
+    a side over `box`, and on each axis whether they reach a wall; None if it crosses
+    none. Each grid has the time limit a sampling has (see `evaluate.budgeted`)."""
+    evaluate.budgeted(f)
+    *axes, values = evaluate.volume_eval(f, *box, count)
+    cut = _crossed(np.asarray(values, dtype=np.float64))
+    if not cut.any():
+        return None
+    found, walled = [], []
+    for axis, samples in enumerate(axes):
+        others = tuple(other for other in range(3) if other != axis)
+        cells = np.flatnonzero(cut.any(axis=others))
+        first, last = int(cells[0]), int(cells[-1])
+        found.append((float(samples[first]), float(samples[last + 1])))
+        walled.append(first == 0 or last == len(samples) - 2)
+    return found, walled
+
+
+def _refined(
+    f: Any,
+    box: list[tuple[float, float]],
+    found: list[tuple[float, float]],
+    bounded: list[bool],
+    count: int,
+) -> Reach:
+    """The spans `found` in `box` on the `bounded` axes, measured more finely.
+
+    What of a smooth surface lies between the samples reaches less than a cube beyond
+    the cubes it crosses. So the box is narrowed on those axes to their spans and a
+    cube more on each side, sampled again, which makes the cubes finer, and each span
+    is what is found there and a finer cube more, within the narrowed box.
+    """
+    if not any(bounded):
+        return UNREACHED
+    narrowed = []
+    for (low, high), (lowest, highest), fits in zip(box, found, bounded, strict=True):
+        cube = (high - low) / (count - 1)
+        narrowed.append((lowest - cube, highest + cube) if fits else (low, high))
+    measured = _measured(f, narrowed, count)
+    spans: list[Span | None] = []
+    for axis, ((low, high), fits) in enumerate(zip(narrowed, bounded, strict=True)):
+        if not fits:
+            spans.append(None)
+            continue
+        if measured is not None and not measured[1][axis]:
+            cube = (high - low) / (count - 1)
+            lowest, highest = measured[0][axis]
+            low, high = max(low, lowest - cube), min(high, highest + cube)
+        spans.append(Span(low, high, low, high))
+    return spans[0], spans[1], spans[2]
+
+
+def _crossed(field: np.ndarray) -> np.ndarray:
+    """Which cubes of the grid the zero level crosses: those real at all eight corners,
+    with a corner below zero and one that isn't."""
+    finite = np.isfinite(field)
+    with np.errstate(invalid="ignore"):
+        below = field < 0.0
+    return _all_corners(finite) & ~_all_corners(below) & ~_all_corners(~below)
 
 
 def carved(
