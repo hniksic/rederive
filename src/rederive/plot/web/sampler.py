@@ -140,12 +140,18 @@ def methods(post: Callable[[dict[str, Any]], None]) -> dict[str, Callable[..., A
 # -- typed bounds --------------------------------------------------------------
 
 
-def _numbers(request: Numbers) -> tuple[float, ...]:
+def _numbers(request: Numbers) -> tuple[Any, ...]:
     """Evaluate the bound expressions a form collected, such as `-π`.
 
     The text was parsed on the main thread, but evaluating it needs sympy. A tree with
     no finite value comes back as NaN rather than an error, and the form reports it.
+    If the request asks, each number comes as a pair with its exact value's text.
     """
+    if request.spelled:
+        return tuple(
+            evaluate.bound(node, request.context, (float("nan"), ""))
+            for node in request.nodes
+        )
     return tuple(
         evaluate.number(node, request.context, float("nan")) for node in request.nodes
     )
@@ -206,9 +212,10 @@ def _path(
 
     The parameter of each sample is also sent. A click on a self-crossing curve gives
     only a point in the plane, so the page snaps to the nearest sample and traces from
-    its parameter, as the desktop window does.
+    its parameter, as the desktop window does. The range sampled over comes with the
+    texts of its ends' exact values, which the page passes back for the fields.
     """
-    pair, inner, sampled, trange = answer
+    pair, inner, sampled, trange, spelled = answer
     _remember(held, plot, inner, pair)
     said = ""
     if sampled.gave_up is not None:
@@ -222,6 +229,7 @@ def _path(
         | {
             "ts": np.ascontiguousarray(sampled.ts, dtype=np.float32).ravel(),
             "trange": [float(trange[0]), float(trange[1])],
+            "spelled": [text for _, text in spelled],
             "words": said,
         }
     )
@@ -346,9 +354,12 @@ def _gridded(held: Closures, request: Grid) -> dict[str, Any]:
             _remember(held, surface, made)
             finest = resample.volume_count(surface, request.grid)
             return answer | _carved(surface, xs, ys, zs, values, box, finest)
-        made, xs, ys, values, boundary, ranges = work(_nothing)
+        made, xs, ys, values, boundary, ranges, spelled = work(_nothing)
         _remember(held, surface, made)
-        sampled = {"parameters": [float(value) for pair in ranges for value in pair]}
+        sampled = {
+            "parameters": [float(value) for pair in ranges for value in pair],
+            "spelled": [text for _, text in spelled],
+        }
         return answer | sampled | _built(surface, xs, ys, values, boundary, request)
     except Exception as error:  # reported as the surface's trouble
         return answer | {"trouble": _said(error)}
@@ -426,6 +437,7 @@ def _carved(
         "wanted": _flat(spans),
         "span": [],
         "parameters": [],
+        "spelled": [],
         "clipped": False,
         "empty": empty,
         "quiet": bool(said),

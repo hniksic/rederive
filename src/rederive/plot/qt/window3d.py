@@ -70,7 +70,9 @@ from rederive.plot.appearance import (
 from rederive.plot.model import (
     SOLID_PALETTE,
     SOLID_PAPER,
+    Spelled,
     Surface,
+    aligned,
     axis_names,
     carving,
     ends,
@@ -326,6 +328,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self._context = Context()
         #: Counter of box edits, so results of a superseded edit are discarded.
         self._edit = 0
+        #: The exact values the box fields were last typed as, an end of an axis at a
+        #: time (see `model.aligned`).
+        self._spelled: tuple[Spelled, ...] = ()
         self._counter = 0
         self._message = ""
         #: What the box last said about clipping or cutting surfaces, taken back when
@@ -721,7 +726,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             # replaces, so re-plotting doesn't change the picture's look.
             surface.color, surface.paper = existing.color, existing.paper
             surface.wire = existing.wire
-            surface.ranges = kept_ranges(existing, surface)
+            surface.ranges, surface.spelled = kept_ranges(existing, surface)
             self._take_out(existing)
         else:
             index = self._counter % len(SOLID_PALETTE)
@@ -902,9 +907,11 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 surface.values,
                 surface.boundary,
                 ranges,
+                spelled,
             ) = answer
         if surface.spatial:
-            surface.ranges, surface.bounds = ranges, None
+            surface.ranges, surface.spelled = ranges, spelled
+            surface.bounds = None
             self._show_parameters()
         if slid:
             if self._void[0] is surface and self._message == self._void[1]:
@@ -1247,12 +1254,14 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self._edit += 1
         edit = self._edit
         context = self._context
-        known = [end for span in self.box_now.spans for end in span]
+        known = aligned(
+            [end for span in self.box_now.spans for end in span], self._spelled
+        )
         edited = forms.edited(texts, self._shown())
 
         def work(_report: Callable[..., None]) -> Any:
             return tuple(
-                evaluate.number(node, context, default)
+                evaluate.bound(node, context, default)
                 for node, default in zip(bounds, known)
             )
 
@@ -1268,21 +1277,29 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         """Apply the evaluated bounds of the box, or restore the old ones if invalid.
 
         A bound that failed to evaluate comes back as its previous value, so only an
-        inverted range needs rejecting here.
+        inverted range needs rejecting here. Each comes with its exact value, which its
+        field shows for as long as the box keeps it.
         """
         if edit != self._edit or isinstance(answer, Exception):
             return
-        trouble = forms.bounded(answer)
+        values = [value for value, _ in answer]
+        trouble = forms.bounded(values)
         if trouble:
             self._show_box()
             self.say(trouble)
             return
-        x0, x1, y0, y1, z0, z1 = answer
+        self._spelled = tuple(answer)
+        x0, x1, y0, y1, z0, z1 = values
         self.reframe((x0, x1), (y0, y1), (z0, z1), edited)
 
     def _shown(self) -> list[str]:
         """The box as its fields show it: the low and high end of each axis in turn."""
-        return [end for span in self.box_now.spans for end in ends(*span)]
+        spans, exact = self.box_now.spans, self._spelled
+        return [
+            text
+            for at, span in enumerate(spans)
+            for text in ends(*span, exact[2 * at : 2 * at + 2])
+        ]
 
     def _show_box(self) -> None:
         """Show the window's current box in the fields, leaving alone one being typed
@@ -1440,10 +1457,11 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             self._parameter_names.items(), names
         ):
             label.setText(word.format(**{name: parameter}))
-        for (low, high), (first, second) in zip(
-            plot.limits, (("u0", "u1"), ("v0", "v1"))
+        for at, ((low, high), (first, second)) in enumerate(
+            zip(plot.limits, (("u0", "u1"), ("v0", "v1")))
         ):
-            for field_name, text in zip((first, second), ends(low, high)):
+            exact = plot.spelled[2 * at : 2 * at + 2]
+            for field_name, text in zip((first, second), ends(low, high, exact)):
                 self.parameter_fields[field_name].present(text)
 
     def _parameters_edited(self) -> None:

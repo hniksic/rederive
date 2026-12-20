@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from typing import NamedTuple
 
 from rederive.engine.context import Angle, Context
@@ -26,6 +27,7 @@ from rederive.syntax.names import GREEK_NAMES
 
 __all__ = [
     "ANGLE",
+    "EXACT_LENGTH",
     "FIELDS",
     "FUNCTIONS",
     "PALETTE",
@@ -34,9 +36,12 @@ __all__ = [
     "SOLIDS",
     "SOLID_PALETTE",
     "SOLID_PAPER",
+    "TURN_SPELLED",
     "Plot",
     "PolarCurve",
+    "Spelled",
     "Surface",
+    "aligned",
     "angular",
     "axis_names",
     "carving",
@@ -101,6 +106,17 @@ POINT_SIZE = 5.0
 #: change it.
 DEFAULT_TURN = math.pi
 DEFAULT_TURN_DEGREES = 180.0
+
+#: The longest exact value a range field shows instead of its decimal (see `entered`):
+#: room for `2π`, `-3π/2` or `1/360`.
+EXACT_LENGTH = 8
+
+#: An exact value a range end came to: the number, and the text a field writes it as,
+#: or "" for none (see `entered`).
+Spelled = tuple[float, str]
+
+#: The exact values of the ends of a turn, the default range of a parameter.
+TURN_SPELLED: tuple[Spelled, Spelled] = ((-DEFAULT_TURN, "-π"), (DEFAULT_TURN, "π"))
 
 #: Kinds parametrized by the abscissa: the trace marker follows x, and features are
 #: searched for on them.
@@ -250,7 +266,7 @@ def written(value: float) -> str:
     return f"{number:g}"
 
 
-def entered(value: float, span: float = 0.0) -> str:
+def entered(value: float, span: float = 0.0, exact: str = "") -> str:
     """Format a number for a field that takes expressions.
 
     Short, as `written` is, but with enough digits to tell apart the two ends of a
@@ -260,8 +276,21 @@ def entered(value: float, span: float = 0.0) -> str:
     Six significant digits otherwise. A number `written` would put in e-notation is
     written as the app writes a number in scientific notation, `2.5*10^-6`, since in
     Character mode `2.5e-06` would be `2.5*e - 6`.
+
+    `exact` is the text of the exact value the number came to, if it has one (see
+    `evaluate.bound`). The decimal is shown where it is that value itself, so a typed
+    `3/10` shows 0.3; else the exact text where it is at most `EXACT_LENGTH` long, so
+    `1/3` and `2π` show as they are; else the decimal.
     """
-    number = float(value)
+    decimal = _decimal(float(value), span)
+    rational = _rational(exact)
+    if not exact or (rational is not None and _rational(decimal) == rational):
+        return decimal
+    return exact if len(exact) <= EXACT_LENGTH else decimal
+
+
+def _decimal(number: float, span: float) -> str:
+    """`number` as `entered` writes it without an exact value."""
     if number == int(number) and abs(number) < 1e15:
         return str(int(number))
     digits = 6
@@ -279,10 +308,31 @@ def entered(value: float, span: float = 0.0) -> str:
     return f"{sign}{ten}" if mantissa == "1" else f"{sign}{mantissa}*{ten}"
 
 
-def ends(low: float, high: float) -> tuple[str, str]:
-    """The two ends of a range, formatted for fields with `entered`."""
+def _rational(text: str) -> Fraction | None:
+    """The value of a field's text that is a decimal or a fraction of integers, or
+    None for any other text."""
+    try:
+        return Fraction(text)
+    except ValueError:
+        return None
+
+
+def aligned(values: Sequence[float], exact: Sequence[Spelled]) -> tuple[Spelled, ...]:
+    """The range ends `values` with the texts of their exact values: an end's text is
+    that of the same place in `exact` if that came to the same number, else "". So a
+    text lapses once its end is moved some other way, as by a zoom."""
+    return tuple(
+        (value, exact[at][1] if at < len(exact) and exact[at][0] == value else "")
+        for at, value in enumerate(values)
+    )
+
+
+def ends(low: float, high: float, exact: Sequence[Spelled] = ()) -> tuple[str, str]:
+    """The two ends of a range, formatted for fields with `entered`, each with the
+    exact value in `exact` that it holds, if any (see `aligned`)."""
     span = abs(float(high) - float(low))
-    return entered(low, span), entered(high, span)
+    (_, first), (_, second) = aligned((low, high), exact)
+    return entered(low, span, first), entered(high, span, second)
 
 
 def pointed(x: float, y: float) -> str:
@@ -320,6 +370,9 @@ class Plot:
     #: one per parameter.
     trange: tuple[float, float] = (-DEFAULT_TURN, DEFAULT_TURN)
     bounds: tuple[Node, ...] | None = None
+    #: The exact values the ends of the parameter ranges came to, in order (see
+    #: `aligned`).
+    spelled: tuple[Spelled, ...] = TURN_SPELLED
     #: Data plot style, set from the request and sticky preferences when the plot is
     #: added, and changed from its right-click menu.
     connected: bool = False
@@ -496,6 +549,7 @@ class Surface(Plot):
     wire: bool = False
     hidden: bool = False
     ranges: tuple[tuple[float, float], ...] = ()
+    spelled: tuple[Spelled, ...] = TURN_SPELLED * 2
 
     @property
     def visible(self) -> bool:
@@ -574,12 +628,15 @@ def _cycled(palette: tuple[str, ...], color: str) -> tuple[str, ...]:
     return (color, *palette[start + 1 :], *palette[:start])
 
 
-def kept_ranges(existing: Surface, replacing: Surface) -> tuple[tuple[float, float], ...]:
-    """The parameter ranges a replotted surface starts with: those it replaces, if both
-    are parametric in as many parameters, so replotting doesn't undo typed ranges."""
+def kept_ranges(
+    existing: Surface, replacing: Surface
+) -> tuple[tuple[tuple[float, float], ...], tuple[Spelled, ...]]:
+    """The parameter ranges a replotted surface starts with, and their exact values:
+    those it replaces, if both are parametric in as many parameters, so replotting
+    doesn't undo typed ranges."""
     if existing.spatial and replacing.spatial and existing.kind is replacing.kind:
-        return existing.ranges
-    return replacing.ranges
+        return existing.ranges, existing.spelled
+    return replacing.ranges, replacing.spelled
 
 
 def unreal(surface: Surface) -> str:

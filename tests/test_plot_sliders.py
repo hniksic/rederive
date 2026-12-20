@@ -390,7 +390,7 @@ def test_a_curve_is_sampled_at_its_sliders_by_one_closure(monkeypatch):
 
 
 def test_every_kind_is_drawn_at_its_sliders():
-    _, _, sampled, _ = _sampled(
+    _, _, sampled, *_ = _sampled(
         _plot("[a*COS(t), b*SIN(t)]", PlotKind.PARAMETRIC, "t", "ab"), 3.0, 2.0
     )
     assert np.allclose((sampled.xs / 3) ** 2 + (sampled.ys / 2) ** 2, 1)
@@ -421,7 +421,7 @@ def test_every_kind_is_drawn_at_its_sliders():
 def test_a_polar_curve_is_drawn_at_its_sliders():
     plot = _plot("r = a*θ", PlotKind.IMPLICIT, "rθ", "a")
     plot.reread(True)
-    _, closure, sampled, _ = _sampled(plot, 2.0)
+    _, closure, sampled, *_ = _sampled(plot, 2.0)
     assert np.allclose(np.hypot(sampled.xs, sampled.ys), np.abs(2 * sampled.ts))
     assert closure(np.array([1.0]))[0] == 2.0
 

@@ -807,13 +807,13 @@ class Solid {
     this._relabel();
     this._paint();
     // What the surface's values measure, the box it was drawn in, the
-    // parameter ranges it was sampled over, and whether its own words must stand
-    // rather than the box's. The pane on the Python side is what pools the first
-    // into the second, since one box for the window is a rule about a picture and
-    // not about a surface.
+    // parameter ranges it was sampled over and the texts of their ends, and
+    // whether its own words must stand rather than the box's. The pane on the
+    // Python side is what pools the first into the second, since one box for the
+    // window is a rule about a picture and not about a surface.
     this.say.stood(
       message.plot, message.span, message.ranges, message.parameters,
-      message.quiet,
+      message.quiet, message.spelled || [],
     );
   }
 

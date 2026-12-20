@@ -43,7 +43,9 @@ from rederive.plot.model import (
     DEFAULT_TURN,
     DEFAULT_TURN_DEGREES,
     FIELDS,
+    TURN_SPELLED,
     Plot,
+    aligned,
 )
 from rederive.plot.protocol import PARAMETRIZED, SPATIAL, PlotKind
 
@@ -174,7 +176,7 @@ def grid_job(
         evaluate.budgeted(f)
         xs, ys, values = evaluate.grid_eval(f, xdomain, ydomain, nx, ny)
         boundary = evaluate.grid_boundary(f, xs, ys, values)
-        return f, xs, ys, values, boundary, ()
+        return f, xs, ys, values, boundary, (), ()
 
     return work
 
@@ -193,7 +195,7 @@ def _figure(plot: Any) -> Callable[..., Any]:
             f = evaluate.shapes(node, context, names, pointwise)
         f = evaluate.slid(f, held)
         found = f()
-        return f, found.grids, None, found.points, None, ()
+        return f, found.grids, None, found.points, None, (), ()
 
     return work
 
@@ -204,7 +206,8 @@ def _spatial(plot: Any, grid: tuple[int, int]) -> Callable[..., Any]:
     Each is sampled over its own parameter ranges, not the window's domain: a surface
     over the window's grid, a space curve adaptively (see `evaluate.sample_space`).
     Bounds typed in the parameter fields arrive as expressions and are evaluated here,
-    and a pair that is no range keeps the one before.
+    and a pair that is no range keeps the one before. The ranges come back with their
+    ends' exact values, for the fields to show (see `model.entered`).
     """
     from rederive.plot import evaluate
 
@@ -213,6 +216,7 @@ def _spatial(plot: Any, grid: tuple[int, int]) -> Callable[..., Any]:
     names, held = plot.arguments, plot.slider_values
     made = getattr(plot, "closure", None)
     known, pending = plot.limits, plot.bounds
+    spelled = aligned([end for span in known for end in span], plot.spelled)
     curve = plot.kind is PlotKind.SPACE_CURVE
     nu, nv = grid
     if pointwise:
@@ -224,19 +228,20 @@ def _spatial(plot: Any, grid: tuple[int, int]) -> Callable[..., Any]:
             f = evaluate.spatial(node, context, names, pointwise)
         f = evaluate.slid(f, held)
         evaluate.budgeted(f)
-        ranges = list(known)
+        ranges, exact = list(known), list(spelled)
         if pending is not None:
-            for at, (low, high) in enumerate(ranges):
-                lower = evaluate.number(pending[2 * at], context, low)
-                upper = evaluate.number(pending[2 * at + 1], context, high)
-                if upper > lower:
-                    ranges[at] = (lower, upper)
+            for at in range(len(ranges)):
+                lower = evaluate.bound(pending[2 * at], context, exact[2 * at])
+                upper = evaluate.bound(pending[2 * at + 1], context, exact[2 * at + 1])
+                if upper[0] > lower[0]:
+                    ranges[at] = (lower[0], upper[0])
+                    exact[2 * at : 2 * at + 2] = lower, upper
         if curve:
             ts, points = evaluate.sample_space(f, ranges[0])
-            return f, ts, None, points, None, tuple(ranges)
+            return f, ts, None, points, None, tuple(ranges), tuple(exact)
         us, vs, points = evaluate.grid_eval(f, ranges[0], ranges[1], nu, nv)
         boundary = evaluate.grid_boundary(f, us, vs, points)
-        return f, us, vs, points, boundary, tuple(ranges)
+        return f, us, vs, points, boundary, tuple(ranges), tuple(exact)
 
     return work
 
@@ -298,7 +303,9 @@ def _curve(
 
     The closures are built once and kept on the plot, so zooming resamples without
     calling sympy. The first sampling is over one full turn. Bounds typed in the range
-    fields arrive as expressions (e.g. `-π`) and are evaluated here once.
+    fields arrive as expressions (e.g. `-π`) and are evaluated here once. The range
+    comes back with its ends' exact values, for the fields to show (see
+    `model.entered`).
 
     The pair kept is the curve's coordinates, which the window's coordinates place in
     the plane (see `evaluate.placed`). A polar curve's are made of its expression's
@@ -308,6 +315,7 @@ def _curve(
 
     pointwise = getattr(plot, "pointwise", False)
     made, inner, known = plot.pair, plot.closure, plot.trange
+    spelled = aligned(known, plot.spelled)
     pending, polar = plot.bounds, plot.polar
     curve = plot.curve if plot.kind is PlotKind.POLAR else None
     node, context = plot.node, plot.context
@@ -315,9 +323,10 @@ def _curve(
     turn = DEFAULT_TURN_DEGREES if degrees else DEFAULT_TURN
 
     def work(report: Callable[..., None]) -> Any:
-        pair, closure, trange = made, inner, known
+        pair, closure, trange, exact = made, inner, known, spelled
         if pair is None:
             trange = (-turn, turn)
+            exact = aligned(trange, TURN_SPELLED)
         if curve is not None:
             if closure is None:
                 closure = evaluate.closure(curve.expression, context, names, pointwise)
@@ -331,15 +340,15 @@ def _curve(
             if one is not None:
                 evaluate.budgeted(one)
         if pending is not None:
-            low = evaluate.number(pending[0], context, trange[0])
-            high = evaluate.number(pending[1], context, trange[1])
-            if high > low:
-                trange = (low, high)
+            low = evaluate.bound(pending[0], context, exact[0])
+            high = evaluate.bound(pending[1], context, exact[1])
+            if high[0] > low[0]:
+                trange, exact = (low[0], high[0]), (low, high)
         horizontal, vertical = evaluate.placed(pair, polar, degrees)
         sampled = evaluate.sample_curve(
             horizontal, vertical, trange, xrange, yrange, size, report=report
         )
-        return pair, closure, sampled, trange
+        return pair, closure, sampled, trange, exact
 
     return work
 

@@ -37,7 +37,7 @@ from rederive.model.plotting import Unplottable, classify
 from rederive.model.session import Note, Session
 from rederive.plot import actions, controls, evaluate, resample
 from rederive.plot import protocol as plots
-from rederive.plot.model import Plot, Surface
+from rederive.plot.model import TURN_SPELLED, Plot, Surface, ends, entered
 from rederive.plot.protocol import PlotKind
 from rederive.plot.proxy import PlotError
 from rederive.syntax import ParseState, parse_expression, write_expression
@@ -916,6 +916,52 @@ def test_a_bound_written_as_an_expression_is_worth_a_number():
     assert evaluate.number(parsed("1/0"), Context(), 2.5) == 2.5
 
 
+@pytest.mark.parametrize(
+    ("typed", "shown"),
+    [
+        ("2π", "2π"),
+        ("π + π", "2π"),
+        ("4π/2", "2π"),
+        ("-π/2", "-π/2"),
+        ("0.5π", "π/2"),
+        ("1/3", "1/3"),
+        ("2#e", "2ê"),
+        ("SQRT(8)", "2√2"),
+        # A decimal that is the exact value is shown as it is.
+        ("0.3", "0.3"),
+        ("3/10", "0.3"),
+        ("0.1 + 0.2", "0.3"),
+        ("0.3 - 0.3", "0"),
+        ("7", "7"),
+        # An exact value too long for a field shows as a decimal, and so does one that
+        # isn't worked out, which the bound's value is not simplified for.
+        ("π/7 + 1/3", "0.782132"),
+        ("1/1234567", "8.10001*10^-7"),
+        ("INT(1/(1 + x^2), x, 0, inf)", "1.5708"),
+    ],
+)
+def test_a_bound_shows_its_exact_value_where_that_is_short(typed, shown):
+    value, exact = evaluate.bound(parsed(typed), Context(), (0.0, ""))
+    assert entered(value, 10.0, exact) == shown
+    # What is shown reads back as the value it shows.
+    if shown == exact:
+        assert evaluate.bound(parsed(shown), Context(), (0.0, "")) == (value, exact)
+
+
+def test_a_bound_that_is_no_number_has_no_exact_value():
+    assert evaluate.bound(parsed("1/0"), Context(), (2.5, "5/2")) == (2.5, "5/2")
+    assert evaluate.bound(parsed("x"), Context(), (1.0, "")) == (1.0, "")
+    assert evaluate.bound(None, Context(), (1.0, "1")) == (1.0, "1")
+
+
+def test_an_end_shows_its_exact_value_only_while_it_holds_its_number():
+    exact = ((0.0, "0"), (2 * np.pi, "2π"))
+    assert ends(0.0, 2 * np.pi, exact) == ("0", "2π")
+    assert ends(0.0, 6.0, exact) == ("0", "6")
+    assert ends(-np.pi, np.pi) == ("-3.14159", "3.14159")
+    assert ends(-np.pi, np.pi, TURN_SPELLED) == ("-π", "π")
+
+
 def test_features_finds_the_roots_and_extrema_of_a_sine():
     f = closure("SIN(x)")
     xs, ys = evaluate.sample_adaptive(f, VIEW, VIEW, CANVAS)
@@ -1333,7 +1379,7 @@ def test_a_surface_evaluated_point_by_point_is_sampled_on_a_coarser_grid():
         pointwise=True,
     )
     surface.closure = None
-    _, xs, ys, values, _, _ = resample.grid_job(surface, VIEW, VIEW, (64, 64))(None)
+    _, xs, ys, values, *_ = resample.grid_job(surface, VIEW, VIEW, (64, 64))(None)
     assert values.shape == (32, 32)
     assert np.isfinite(values).all()
 
@@ -2007,10 +2053,11 @@ def _shape(text, kind=PlotKind.PARAMETRIC_SURFACE, variables=("s", "t"), **keywo
 
 
 def test_a_parametric_surface_is_sampled_over_one_turn_of_each_parameter():
-    f, us, vs, points, boundary, ranges = resample.grid_job(
+    f, us, vs, points, boundary, ranges, spelled = resample.grid_job(
         _shape(SPHERE), VIEW, VIEW, (16, 12)
     )(None)
     assert ranges == ((-np.pi, np.pi), (-np.pi, np.pi))
+    assert spelled == TURN_SPELLED * 2
     assert (us[0], us[-1], len(us), len(vs)) == (-np.pi, np.pi, 16, 12)
     assert points.shape == (16, 12, 3)
     assert np.allclose(np.linalg.norm(points, axis=-1), 2.0)
@@ -2024,7 +2071,7 @@ def test_in_degree_mode_one_turn_is_three_hundred_and_sixty_degrees():
     shape = _shape(SPHERE, context=degrees)
     assert shape.limits == ((-180.0, 180.0), (-180.0, 180.0))
     curve = _shape(HELIX, PlotKind.SPACE_CURVE, ("s",), context=degrees)
-    *_, ranges = resample.grid_job(curve, VIEW, VIEW, (8, 8))(None)
+    *_, ranges, _ = resample.grid_job(curve, VIEW, VIEW, (8, 8))(None)
     assert ranges == ((-180.0, 180.0),)
 
 
@@ -2033,18 +2080,20 @@ def test_typed_parameter_bounds_are_expressions_and_a_backwards_pair_is_ignored(
         "[SIN(s)/COS(t), COS(s)/COS(t), SIN(t)]",
         bounds=tuple(parsed(text) for text in ("-π", "π", "-1.3", "1.3")),
     )
-    *_, ranges = resample.grid_job(shape, VIEW, VIEW, (8, 8))(None)
+    *_, ranges, spelled = resample.grid_job(shape, VIEW, VIEW, (8, 8))(None)
     assert np.allclose(ranges, ((-np.pi, np.pi), (-1.3, 1.3)))
-    shape.ranges, shape.bounds = ranges, tuple(
-        parsed(text) for text in ("0", "1", "2", "1")
-    )
-    *_, ranges = resample.grid_job(shape, VIEW, VIEW, (8, 8))(None)
+    assert [text for _, text in spelled] == ["-π", "π", "-13/10", "13/10"]
+    shape.ranges, shape.spelled = ranges, spelled
+    shape.bounds = tuple(parsed(text) for text in ("0", "1", "2", "1"))
+    *_, ranges, spelled = resample.grid_job(shape, VIEW, VIEW, (8, 8))(None)
     assert np.allclose(ranges, ((0.0, 1.0), (-1.3, 1.3)))
+    # The pair that is no range keeps its exact values with its numbers.
+    assert [text for _, text in spelled] == ["0", "1", "-13/10", "13/10"]
 
 
 def test_a_space_curve_is_sampled_over_its_parameter_and_not_the_domain():
     curve = _shape(HELIX, PlotKind.SPACE_CURVE, ("s",))
-    f, ts, nothing, points, boundary, ranges = resample.grid_job(
+    f, ts, nothing, points, boundary, ranges, _ = resample.grid_job(
         curve, (100.0, 200.0), VIEW, (8, 8)
     )(None)
     assert nothing is None and boundary is None
@@ -2065,7 +2114,7 @@ def test_a_parametric_surface_evaluated_point_by_point_uses_the_coarser_grid():
         options=plots.Options(variables=("s", "t")),
         pointwise=True,
     )
-    _, us, vs, points, _, _ = resample.grid_job(shape, VIEW, VIEW, (64, 64))(None)
+    _, us, vs, points, *_ = resample.grid_job(shape, VIEW, VIEW, (64, 64))(None)
     assert points.shape == (32, 32, 3)
     assert np.isfinite(points).all()
 
@@ -2468,10 +2517,10 @@ def test_a_point_far_from_the_others_is_not_taken_for_a_spike(solid):
 
 def test_the_points_of_a_numeric_shape_are_evaluated_once():
     shape = _shape(OPEN_BOX, PlotKind.POINTS, ())
-    made, grids, nothing, points, boundary, ranges = resample.grid_job(
+    made, grids, nothing, points, boundary, ranges, spelled = resample.grid_job(
         shape, VIEW, VIEW, (8, 8)
     )(None)
-    assert nothing is None and boundary is None and ranges == ()
+    assert nothing is None and boundary is None and ranges == spelled == ()
     assert grids.tolist() == [[5, 2, 0]] and points.shape == (10, 3)
     shape.closure = made
     assert resample.grid_job(shape, VIEW, VIEW, (64, 64))(None)[3] is points
@@ -3224,7 +3273,7 @@ def test_a_parametric_plot_draws_at_once_over_one_turn(flat):
     # The toolbar shows the range, labeled with the parameter.
     assert all(action.isVisible() for action in flat._range_actions)
     assert flat.range_name.text().strip() == "t:"
-    assert (flat.range_low.text(), flat.range_high.text()) == ("-3.14159", "3.14159")
+    assert (flat.range_low.text(), flat.range_high.text()) == ("-π", "π")
 
 
 def test_the_range_fields_read_expressions_and_resample_the_plot(flat):
@@ -3239,12 +3288,23 @@ def test_the_range_fields_read_expressions_and_resample_the_plot(flat):
     # Text that doesn't parse reverts to the displayed range.
     flat.range_high.setText("2*")
     flat._range_edited()
-    assert flat.range_high.text() == "6.28319"
+    assert flat.range_high.text() == "2π"
     assert plot.trange == pytest.approx((0.0, 2 * np.pi))
     # So does a bound that parses but isn't a number.
     flat.range_low.setText("1/0")
     flat._range_edited()
     assert plot.trange == pytest.approx((0.0, 2 * np.pi))
+
+
+def test_a_parametric_plot_in_degree_mode_draws_over_one_turn_of_degrees(flat):
+    from dataclasses import replace
+
+    from rederive.engine.context import Angle
+
+    plot = _plot("[SIN(t), COS(t)]", PlotKind.PARAMETRIC, ("t",))
+    plot = flat.add(replace(plot, context=Context(angle=Angle.DEGREE)))
+    assert plot.trange == (-180.0, 180.0)
+    assert (flat.range_low.text(), flat.range_high.text()) == ("-180", "180")
 
 
 def test_a_window_of_functions_offers_no_range_fields(flat):
@@ -3949,6 +4009,26 @@ def test_the_set_range_dialog_frames_the_view_on_what_is_typed(flat):
     assert flat.status.text().startswith("Showing -1 ≤ x ≤ 6.28319")
 
 
+def test_the_set_range_dialog_offers_typed_bounds_as_typed_until_the_view_moves(flat):
+    flat.add(_plot("SIN(x)", PlotKind.CURVE, ("x",)))
+    flat.set_range()
+    texts = ("-π/2", "π + π", "3/10", "1/3")
+    for name, text in zip(flat._bounds.ORDER, texts):
+        flat._bounds.fields[name].setText(text)
+    flat._bounds.accept()
+    flat.set_range()
+    assert flat._bounds.typed == ("-π/2", "2π", "0.3", "1/3")
+    # Applied unchanged, they frame the same view and are offered the same way.
+    flat._bounds.accept()
+    flat.set_range()
+    assert flat._bounds.typed == ("-π/2", "2π", "0.3", "1/3")
+    flat._bounds.accept()
+    # A zoom moves every edge, and the dialog offers numbers again.
+    flat.zoom(0.5)
+    flat.set_range()
+    assert not any(glyph in text for text in flat._bounds.typed for glyph in "π/")
+
+
 def test_a_zoomed_in_view_is_offered_as_bounds_that_read_back(flat):
     # In e-notation, `2.5e-07` would read as `2.5*e - 7` in Character mode, so tiny
     # bounds are written as the app writes such numbers, and applying them unchanged
@@ -4185,7 +4265,22 @@ def test_the_box_fields_read_expressions(deep):
     deep.fields["x1"].setText("π")
     deep._edited()
     assert deep.xdomain == pytest.approx((-np.pi, np.pi))
-    assert deep.fields["x0"].text() == "-3.14159"
+    assert deep.fields["x0"].text() == "-π"
+    # Fields left as they show their exact values are no edit, so applying them again
+    # leaves the box the surface's.
+    texts = [deep.fields[name].text() for name in deep.BOUNDS]
+    assert forms.edited(texts, deep._shown()) == (False, False, False)
+    deep._edited()
+    assert deep._fixed is None
+    # A typed z fixes the box, and shows as typed until View all fits it again.
+    deep.fields["z0"].setText("-2π")
+    deep.fields["z1"].setText("π + π")
+    deep._edited()
+    assert [deep.fields[name].text() for name in ("z0", "z1")] == ["-2π", "2π"]
+    assert deep.fields["x1"].text() == "π"
+    deep.view_all()
+    assert "π" not in deep.fields["z1"].text()
+    assert deep.fields["x1"].text() == "π"
     # A field that doesn't parse reverts, leaving the box unchanged.
     deep.fields["y0"].setText("*")
     deep._edited()
@@ -4316,10 +4411,10 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
         "t:",
     ]
     assert [deep.parameter_fields[name].text() for name in ("u0", "u1", "v0", "v1")] == [
-        "-3.14159",
-        "3.14159",
-        "-3.14159",
-        "3.14159",
+        "-π",
+        "π",
+        "-π",
+        "π",
     ]
     curve = _shape("[2*COS(w), 2*SIN(w), w/2]", PlotKind.SPACE_CURVE, ("w",), label="#2")
     deep.add(curve)
@@ -4391,14 +4486,14 @@ def test_typed_parameter_bounds_resample_the_shape_and_bad_ones_revert(deep):
     # Text that doesn't parse reverts, and says what the fields want.
     deep.parameter_fields["u0"].setText("*")
     deep._parameters_edited()
-    assert deep.parameter_fields["u0"].text() == "-3.14159"
+    assert deep.parameter_fields["u0"].text() == "-π"
     assert deep.status.text() == "The s and t bounds are expressions, like -π or 2π"
     # A range that runs backwards is no range, and the old one comes back.
     deep.parameter_fields["u0"].setText("2")
     deep.parameter_fields["u1"].setText("1")
     deep._parameters_edited()
     assert shape.ranges[0] == pytest.approx((-np.pi, np.pi))
-    assert deep.parameter_fields["u0"].text() == "-3.14159"
+    assert deep.parameter_fields["u0"].text() == "-π"
 
 
 def test_a_replotted_shape_keeps_the_ranges_typed_for_it(deep):

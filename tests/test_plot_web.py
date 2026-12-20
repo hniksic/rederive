@@ -1251,7 +1251,7 @@ async def test_a_typed_range_is_read_by_the_engine_so_minus_pi_is_an_answer(
     assert pane.values == ("-5", "5", "-4", "4")
     # Input is parsed here and evaluated by the worker, so the fields accept
     # expressions, as on the desktop.
-    engine.answers.append((-np.pi, np.pi, -1.0, 1.0))
+    engine.answers.append(_worth(["-π", "π", "-1", "1"]))
     pane.say["typed"]("range", ["-π", "π", "-1", "1"])
     await settle()
     _, method, request = engine.sent[-1]
@@ -1259,6 +1259,47 @@ async def test_a_typed_range_is_read_by_the_engine_so_minus_pi_is_an_answer(
     assert len(request.nodes) == 4
     assert pane.done[-1] == ("reframe", (-np.pi, np.pi, -1.0, 1.0), False)
     assert pane.message.startswith("Showing -3.14159 ≤ x ≤ 3.14159")
+
+
+async def test_set_range_offers_typed_bounds_as_typed_until_the_view_moves(
+    session, page, engine
+):
+    session.add(_landing("SIN(x)"))
+    pane = page.panes[1]
+    await drain(page, engine)
+    texts = ["-π/2", "π + π", "3/10", "1/3"]
+    engine.answers.append(_worth(texts))
+    pane.say["typed"]("range", texts)
+    await settle()
+    pane.say["command"]("range.set", None)
+    assert pane.values == ("-π/2", "2π", "0.3", "1/3")
+    # Applied unchanged, they frame the same view and are offered the same way.
+    engine.answers.append(_worth(list(pane.values)))
+    pane.say["typed"]("range", list(pane.values))
+    await settle()
+    pane.say["command"]("range.set", None)
+    assert pane.values == ("-π/2", "2π", "0.3", "1/3")
+    # A zoom on the page moves every edge, and the form offers numbers again.
+    (left, right), (low, high) = (-np.pi / 2, 2 * np.pi), (0.3, 1 / 3)
+    pane.shown = [left / 2, right / 2, low / 2, high / 2, *pane.shown[4:]]
+    pane.say["command"]("range.set", None)
+    assert not any(glyph in text for text in pane.values for glyph in "π/")
+
+
+async def test_a_parametric_plot_in_degree_mode_opens_on_one_turn_of_degrees(
+    session, page, engine
+):
+    degrees = Context(angle=Angle.DEGREE)
+    session.add(
+        _landing(
+            "[COS(t), SIN(t)]",
+            kind=PlotKind.PARAMETRIC,
+            variables=("t",),
+            context=degrees,
+        )
+    )
+    await drain(page, engine)
+    assert page.panes[1].parameters == (1, "t", "-180", "180")
 
 
 async def test_a_zoomed_in_view_is_offered_as_bounds_that_read_back(
@@ -1325,7 +1366,7 @@ async def test_a_range_that_is_not_one_says_in_what_way(
     await drain(page, engine)
     engine.sent.clear()
     if worth is not None:
-        engine.answers.append(worth)
+        engine.answers.append(_paired(worth))
     pane.say["typed"]("range", texts)
     await settle()
     assert pane.message == said
@@ -1427,7 +1468,8 @@ async def test_the_parameter_range_is_a_strip_the_engine_reads(session, page, en
     session.add(
         _landing("[COS(t), SIN(t)]", "#2", kind=PlotKind.PARAMETRIC, variables=("t",))
     )
-    assert pane.parameters == (2, "t", "-3.14159", "3.14159")
+    # One turn, written as the exact values it is.
+    assert pane.parameters == (2, "t", "-π", "π")
     await drain(page, engine)
     engine.sent.clear()
     # Typed bounds are expressions, and the plot is resampled over them.
@@ -1438,8 +1480,11 @@ async def test_the_parameter_range_is_a_strip_the_engine_reads(session, page, en
     # fields revert to the actual range.
     pane.say["ranged"](2, "(", "2π")
     assert pane.message == "The t bounds are expressions, like -π or 2π"
-    assert pane.parameters == (2, "t", "-3.14159", "3.14159")
-    # The fields show the range the sampling returned, formatted by Python.
+    assert pane.parameters == (2, "t", "-π", "π")
+    # The fields show the range the sampling returned, formatted by Python, with the
+    # exact values the worker found for its ends.
+    pane.say["spanned"](2, 0.0, 2 * np.pi, ["0", "2π"])
+    assert pane.parameters == (2, "t", "0", "2π")
     pane.say["spanned"](2, 0.0, 6.28318)
     assert pane.parameters == (2, "t", "0", "6.28318")
 
@@ -1527,6 +1572,8 @@ def test_a_parametric_pair_comes_back_as_a_path_and_its_range():
         _sample("[COS(t), SIN(t)]", kind=PlotKind.PARAMETRIC, variables=("t",))
     )
     assert answer["trange"] == pytest.approx([-np.pi, np.pi])
+    # With the texts of its ends' exact values, which the fields show.
+    assert answer["spelled"] == ["-π", "π"]
     radius = np.hypot(answer["xs"].astype(np.float64), answer["ys"].astype(np.float64))
     assert np.allclose(radius[np.isfinite(radius)], 1.0, atol=1e-5)
     # Each sample's parameter value is sent along, so a click on a self-crossing
@@ -2013,6 +2060,25 @@ async def test_the_show_submenu_ticks_what_the_page_says_and_runs_its_keys_comma
     assert mesh["checked"] is True and pane.buttons["mesh"] is True
 
 
+async def test_typed_box_fields_show_exact_values_until_the_box_is_fitted_again(
+    session, solids, engine
+):
+    session.add(_plotted("SIN(x y)"))
+    pane = solids.panes[1]
+    await drain(page_of(solids), engine)
+    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [*DOMAIN, -1.0, 1.0])
+    await _boxed(solids, engine, ["-π", "π", "-5", "5", "-2π", "π + π"])
+    assert pane.fields == ("-π", "π", "-5", "5", "-2π", "2π")
+    # Fields left as they show their exact values are no edit.
+    backend = session.backend.panes[1]
+    assert forms.edited(list(pane.fields), backend._shown()) == (False,) * 3
+    # View all fits z to the surface again, which drops its exact values; the floor
+    # keeps its own.
+    pane.say["command"]("view.all", None)
+    assert pane.fields[:2] == ("-π", "π")
+    assert "π" not in pane.fields[4] + pane.fields[5]
+
+
 async def test_view_all_is_pressable_while_a_typed_box_is_in_force(
     session, solids, engine
 ):
@@ -2044,7 +2110,7 @@ async def test_the_box_and_the_grid_are_typed_apart(session, solids, engine):
     session.add(_plotted("SIN(x y)"))
     await drain(page_of(solids), engine)
     engine.sent.clear()
-    engine.answers.append((-2.0, 2.0, -2.0, 2.0, -1.0, 1.0))
+    engine.answers.append(_paired((-2.0, 2.0, -2.0, 2.0, -1.0, 1.0)))
     solids.panes[1].say["framed"]("-2", "2", "-2", "2", "-1", "1")
     # Twice: the bounds are evaluated first, then the surface's request goes out, on
     # the grid as it was.
@@ -2070,13 +2136,13 @@ async def test_a_typed_domain_is_read_by_the_engine_so_minus_pi_is_an_answer(
     ]
     await drain(page_of(solids), engine)
     engine.sent.clear()
-    engine.answers.append((-np.pi, np.pi, -5.0, 5.0, -1.0, 1.0))
+    engine.answers.append(_worth(["-π", "π", "-5", "5", "-1", "1"]))
     pane.say["framed"]("-π", "π", "-5", "5", "-1", "1")
     await settle()
     await settle()
     assert engine.sent[0][1] == asking.NUMBERS
     assert engine.sent[-1][2].xdomain == pytest.approx((-np.pi, np.pi))
-    assert pane.fields[:2] == (written(-np.pi), written(np.pi))
+    assert pane.fields[:2] == ("-π", "π")
 
 
 @pytest.mark.parametrize(
@@ -2109,7 +2175,7 @@ async def test_a_box_that_is_not_one_says_in_what_way(
     engine.sent.clear()
     pane = solids.panes[1]
     if worth is not None:
-        engine.answers.append(worth)
+        engine.answers.append(_paired(worth))
     pane.say["framed"](*texts)
     await settle()
     assert pane.message == said
@@ -2249,7 +2315,7 @@ async def _aimed(solids, engine, texts, worth=None):
     await drain(page_of(solids), engine)
     pane = solids.panes[1]
     if worth is None:
-        worth = _worth(texts)
+        worth = _worth(texts, spelled=False)
     if worth is not None:
         engine.answers.append(worth)
     pane.say["typed"]("camera", texts, "apply")
@@ -2266,19 +2332,27 @@ async def _boxed(solids, engine, texts, worth=None):
     if worth is None:
         worth = _worth(texts)
     if worth is not None:
-        engine.answers.append(worth)
+        engine.answers.append(_paired(worth))
     pane.say["framed"](*texts)
     await settle()
     await settle()
 
 
-def _worth(texts):
-    """What the worker makes of typed fields, or None if they don't parse."""
+def _worth(texts, spelled=True):
+    """What the worker makes of typed fields, or None if they don't parse: their
+    numbers, with their exact values if `spelled`, as range fields ask."""
     nodes = forms.parsed(texts, ParseState())
     if nodes is None:
         return None
     table = sampler.methods(lambda _partial: None)
-    return table[asking.NUMBERS](asking.Numbers(pane=1, nodes=nodes, context=Context()))
+    request = asking.Numbers(pane=1, nodes=nodes, context=Context(), spelled=spelled)
+    return table[asking.NUMBERS](request)
+
+
+def _paired(worth):
+    """Numbers a test makes the worker answer for range fields, with no exact values,
+    as the fields ask for them; pairs are left as they are."""
+    return tuple(one if isinstance(one, tuple) else (one, "") for one in worth)
 
 
 async def test_the_camera_dialog_sets_the_camera_and_leaves_the_box(
@@ -2645,7 +2719,7 @@ def test_an_expression_evaluated_point_by_point_is_sampled_in_the_worker():
 
 SPHERE = "[2*COS(s)*SIN(t), 2*SIN(s)*SIN(t), 2*COS(t)]"
 HELIX = "[2*COS(s), 2*SIN(s), s/2]"
-TURN = ("-3.14159", "3.14159")
+TURN = ("-π", "π")
 
 
 def _shaped(text, label="#1", kind=PlotKind.PARAMETRIC_SURFACE, variables=("s", "t")):
@@ -2693,9 +2767,15 @@ async def test_typed_parameter_bounds_go_to_the_worker_as_trees(session, solids,
         "-1.3",
         "13/10",
     ]
-    # The page reports the ranges the worker used, which the fields then show.
+    # The page reports the ranges the worker used and their exact values, which the
+    # fields then show; a decimal that is its exact value as it is.
     pane.say["stood"](
-        1, [-2.0, 2.0, -2.0, 2.0] * 3, [-2.0, 2.0] * 3, [-np.pi, np.pi, -1.3, 1.3]
+        1,
+        [-2.0, 2.0, -2.0, 2.0] * 3,
+        [-2.0, 2.0] * 3,
+        [-np.pi, np.pi, -1.3, 1.3],
+        None,
+        ["-π", "π", "-13/10", "13/10"],
     )
     assert pane.parametric == (1, ("s", "t"), TURN + ("-1.3", "1.3"))
     # Text that doesn't parse is refused and the fields are filled again.
@@ -2902,6 +2982,7 @@ def test_a_parametric_surface_crosses_as_plot_surface_builds_it():
     assert lengths[0] == pytest.approx(lengths[1]) == pytest.approx(lengths[2])
     assert answer["ranges"] == pytest.approx([value for span in box for value in span])
     assert answer["parameters"] == pytest.approx([-np.pi, np.pi, -np.pi, np.pi])
+    assert answer["spelled"] == ["-π", "π", "-π", "π"]
 
 
 def test_a_space_curve_crosses_as_lines_alone():

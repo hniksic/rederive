@@ -62,7 +62,7 @@ import numpy as np
 
 from rederive.engine.context import Context
 from rederive.model.expr import Kind, Node
-from rederive.plot.model import SOLID_PALETTE
+from rederive.plot.model import SOLID_PALETTE, Spelled
 
 __all__ = [
     "CROSSING",
@@ -77,6 +77,7 @@ __all__ = [
     "Located",
     "Sampled",
     "Unplottable",
+    "bound",
     "budgeted",
     "closure",
     "difference",
@@ -697,6 +698,98 @@ def number(node: Node | None, context: Context, default: float) -> float:
     except Exception:
         return default
     return value if np.isfinite(value) else default
+
+
+def bound(node: Node | None, context: Context, default: Spelled) -> Spelled:
+    """The value of a bound typed as an expression, as `number` gives it, and the text
+    of the exact value it came to, for a range field to show (see `model.entered`); or
+    `default`.
+
+    The text is that of the engine's value, from which the number is computed, so it
+    is never read off the number. A value with a variable in it has none.
+    """
+    if node is None:
+        return default
+    try:
+        expression = _converted(node, context)
+        value = float(np.asarray(_lambdified(expression, ())()))
+    except Exception:
+        return default
+    if not np.isfinite(value):
+        return default
+    return value, _spelled(expression, context)
+
+
+#: The constants a field writes as the worksheet draws them, by their written names.
+GLYPHS = {"pi": "π", "#e": "ê"}
+
+
+def _spelled(expression: Any, context: Context) -> str:
+    """The exact value `expression` in the notation of a field, or "" if it has none.
+
+    That is the text the app writes it as, with `π` and `ê` as the worksheet draws
+    them, `√2` for the root of a number or a name, and a number's product with any of
+    those juxtaposed, so twice π is `2π` and the root of 8 is `2√2`. The text is
+    checked to read back as the written one does, and is that one if not.
+    """
+    import sympy as sp
+
+    from rederive.engine.from_sympy import written_tree
+    from rederive.syntax import ParseState, parse_expression
+    from rederive.syntax.writer import write_expression, written
+
+    if not isinstance(expression, sp.Expr) or expression.free_symbols:
+        return ""
+    try:
+        text, tree = written(written_tree(expression, context))
+    except Exception:
+        return ""
+    edits: dict[int, tuple[int, str]] = {}
+    glyphs: set[int] = set()
+
+    def walk(node: Node) -> None:
+        children = node.children
+        if node.kind is Kind.NAME and text[node.start : node.end] in GLYPHS:
+            edits[node.start] = (node.end, GLYPHS[text[node.start : node.end]])
+            glyphs.add(node.start)
+        elif _root_of_atom(node, text):
+            argument = children[1]
+            edits[node.start] = (argument.start, "√")
+            edits[argument.end] = (node.end, "")
+            glyphs.add(node.start)
+        for child in children:
+            walk(child)
+        if node.kind is Kind.PRODUCT:
+            for left, right in zip(children, children[1:]):
+                joined = text[left.end : right.start] == "*"
+                if left.kind is Kind.NUMBER and joined and right.start in glyphs:
+                    edits[left.end] = (right.start, "")
+
+    walk(tree)
+    parts, at = [], 0
+    for start in sorted(edits):
+        end, replacement = edits[start]
+        parts += [text[at:start], replacement]
+        at = end
+    shown = "".join([*parts, text[at:]])
+    try:
+        same = write_expression(parse_expression(shown, ParseState()).node) == text
+    except Exception:
+        same = False
+    return shown if same else text
+
+
+def _root_of_atom(node: Node, text: str) -> bool:
+    """Whether `node` is written as `SQRT(u)` with `u` a number or a name."""
+    if node.kind is not Kind.CALL or len(node.children) != 2:
+        return False
+    head, argument = node.children
+    return (
+        head.kind is Kind.NAME
+        and head.value == "SQRT"
+        and argument.kind in (Kind.NUMBER, Kind.NAME)
+        and text[node.start : node.end] == f"SQRT({text[argument.start:argument.end]})"
+    )
 
 
 def _converted(node: Node, context: Context) -> object:

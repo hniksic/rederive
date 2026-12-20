@@ -73,10 +73,12 @@ from rederive.plot.model import (
     PALETTE,
     PAPER_PALETTE,
     Plot,
+    Spelled,
     ends,
     pointed,
     reading,
     roughly,
+    turns,
 )
 from rederive.plot.protocol import PlotKind
 from rederive.plot.qt import theme
@@ -685,8 +687,10 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         #: The parse state and context for typed bounds: those of the last added plot.
         self._state = ParseState()
         self._context = Context()
-        #: The `Set range...` dialog, once opened.
+        #: The `Set range...` dialog, once opened, and the exact values its four
+        #: bounds were last typed as (see `model.aligned`).
         self._bounds: Bounds | None = None
+        self.spelled: tuple[Spelled, ...] = ()
         self._grid = True
         #: Whether the legend is shown. Kept separately from the widget, so a legend
         #: the user hid stays hidden when a plot is added.
@@ -1036,8 +1040,11 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         # Take the angle unit, parse state and context from the plot's worksheet.
         self.degrees = plot.context.angle is Angle.DEGREE
         self._state, self._context = plot.state, plot.context
-        # A plot is read in the window's coordinates, polar or Cartesian.
+        # A plot is read in the window's coordinates, polar or Cartesian, and drawn
+        # first over one turn in its worksheet's angle unit, as the range fields show
+        # before the sampling answers.
         plot.reread(self.polar)
+        plot.trange = turns(plot.context, 1)[0]
         plot.item = self._made(plot)
         plot.item.setCurveClickable(True, width=int(HIT_PX))
         # The curve gets the click before the view box, so clicking a curve traces
@@ -1260,7 +1267,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
 
     def _ridden(self, plot: Drawn, answer: Any) -> None:
         """Draw a parametric or polar curve, noting if refinement gave up."""
-        plot.pair, plot.closure, sampled, plot.trange = answer
+        plot.pair, plot.closure, sampled, plot.trange, plot.spelled = answer
         # The typed bounds are now evaluated into `trange`, which the fields show. A
         # bound that failed to evaluate thus reverts.
         plot.bounds = None
@@ -1389,7 +1396,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             piece for piece in forms.TRANGE.pieces if piece.name == "parameter"
         )
         self.range_name.setText(named.word.format(parameter=plot.parameter))
-        for name, text in zip(("low", "high"), ends(*plot.trange)):
+        for name, text in zip(("low", "high"), ends(*plot.trange, plot.spelled)):
             self.range_fields[name].present(text)
 
     def _range_edited(self) -> None:
@@ -1474,7 +1481,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
 
         def work(_report: Callable[..., None]) -> Any:
             return tuple(
-                evaluate.number(node, context, float("nan")) for node in nodes
+                evaluate.bound(node, context, (float("nan"), "")) for node in nodes
             )
 
         self.session.sample((self.number, "range"), work, self._framed)
@@ -1482,16 +1489,20 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
     def _framed(self, answer: Any) -> None:
         """Frame the view on the evaluated bounds, or report why they are invalid.
 
-        See `actions.Framing.typed` for the history and aspect lock handling.
+        See `actions.Framing.typed` for the history and aspect lock handling. Each
+        bound comes with its exact value, which the dialog shows for as long as the
+        view keeps the bound.
         """
         if isinstance(answer, Exception):
             self.say(forms.NOT_NUMBERS)
             return
-        trouble = forms.framed(answer)
+        values = [value for value, _ in answer]
+        trouble = forms.framed(values)
         if trouble:
             self.say(trouble)
             return
-        left, right, bottom, top = answer
+        self.spelled = tuple(answer)
+        left, right, bottom, top = values
         self._apply(self._framing.typed(self._where(), ((left, right), (bottom, top))))
         self.say(forms.showing(left, right, bottom, top))
 
@@ -2539,7 +2550,9 @@ class Bounds(Sheet):
     def refresh(self) -> None:
         """Fill the fields from the current view."""
         across, up = self._window.canvas.viewRange()
-        self.fill(dict(zip(self.ORDER, (*ends(*across), *ends(*up)), strict=True)))
+        exact = self._window.spelled
+        texts = (*ends(*across, exact[:2]), *ends(*up, exact[2:]))
+        self.fill(dict(zip(self.ORDER, texts, strict=True)))
 
     @property
     def typed(self) -> tuple[str, ...]:

@@ -906,7 +906,9 @@ class Pane {
         // The range came back with the arrays, so this side is the first to
         // know it; what the fields say about it is Python's to spell, as every
         // other number in a field of this pane is.
-        this.say.spanned(plot.serial, message.trange[0], message.trange[1]);
+        this.say.spanned(
+          plot.serial, message.trange[0], message.trange[1], message.spelled || [],
+        );
       }
     }
     if (!message.partial && plot.fresh) {

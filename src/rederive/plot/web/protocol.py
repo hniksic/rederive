@@ -108,11 +108,15 @@ class Numbers:
     The only request answered with numbers rather than a picture. `plot/forms.py`
     parses the text on the main thread, so the request carries trees. A tree with no
     finite value comes back as NaN, which the form reports.
+
+    With `spelled`, each number comes with the text of its exact value, as a pair, for
+    a range field to show (see `evaluate.bound`).
     """
 
     pane: int
     nodes: tuple[Node, ...]
     context: Context
+    spelled: bool = False
 
 
 @dataclass(frozen=True)

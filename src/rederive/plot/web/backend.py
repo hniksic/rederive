@@ -57,7 +57,9 @@ from rederive.plot.model import (
     PAPER_PALETTE,
     SOLID_PALETTE,
     SOLID_PAPER,
+    TURN_SPELLED,
     Plot,
+    Spelled,
     Surface,
     axis_names,
     ends,
@@ -311,6 +313,9 @@ class Pane(SlidingPane):
         #: Parse state and context for typed bounds, taken from the last plot added.
         self._state = ParseState()
         self._context = Context()
+        #: The exact values the four bounds of `Set range...` were last typed as (see
+        #: `model.aligned`).
+        self._spelled: tuple[Spelled, ...] = ()
         self._counter = 0
         self._serial = 0
         #: The plot under the last context menu, which per-plot entries act on. Kept
@@ -379,8 +384,11 @@ class Pane(SlidingPane):
         # from the latest plot's worksheet.
         self.degrees = plot.context.angle is Angle.DEGREE
         self._state, self._context = plot.state, plot.context
-        # A plot is read in the pane's coordinates, polar or Cartesian.
+        # A plot is read in the pane's coordinates, polar or Cartesian, and drawn
+        # first over one turn in its worksheet's angle unit, as the range fields show
+        # before the sampling answers.
         shown.reread(self.polar)
+        shown.trange = turns(shown.context, 1)[0]
         self.plots.append(shown)
         self.page.add(shown.serial, self._spec(shown))
         self.retitle()
@@ -569,6 +577,7 @@ class Pane(SlidingPane):
         for plot in self.plots:
             plot.reread(self.polar)
             plot.trange, plot.bounds = turns(plot.context, 1)[0], None
+            plot.spelled = TURN_SPELLED
             plot.sampled = None
             self.page.respec(plot.serial, self._spec(plot))
             self._start(plot)
@@ -640,7 +649,9 @@ class Pane(SlidingPane):
         if nodes is None:
             self.page.said(forms.EXPRESSIONS)
             return
-        request = asking.Numbers(pane=self.number, nodes=nodes, context=self._context)
+        request = asking.Numbers(
+            pane=self.number, nodes=nodes, context=self._context, spelled=True
+        )
         self.session.sample((self.number, RANGE), lambda _report: request, self._framed)
 
     def ranged(self, serial: Any, low: Any, high: Any) -> None:
@@ -663,8 +674,9 @@ class Pane(SlidingPane):
         plot.bounds = bounds
         self._start(plot)
 
-    def spanned(self, serial: Any, low: Any, high: Any) -> None:
-        """Record the parameter range a sampling actually used, as the page reports.
+    def spanned(self, serial: Any, low: Any, high: Any, spelled: Any = None) -> None:
+        """Record the parameter range a sampling actually used, as the page reports,
+        with the texts of its ends' exact values.
 
         The range arrived with the arrays at the page, which passes it on (as a 3D pane
         does with a surface's z range). The range fields then show the actual range,
@@ -674,6 +686,7 @@ class Pane(SlidingPane):
         if plot is None:
             return
         plot.trange = (float(low), float(high))
+        plot.spelled = _spelled(plot.trange, spelled)
         plot.bounds = None
         if plot is self._ranged_plot():
             self._parameter()
@@ -876,28 +889,33 @@ class Pane(SlidingPane):
         current view.
         """
         (left, right), (low, high) = self._where()
+        exact = self._spelled
         self.page.ask(
             _form(forms.RANGE, self.number),
-            _js([*ends(left, right), *ends(low, high)]),
+            _js([*ends(left, right, exact[:2]), *ends(low, high, exact[2:])]),
         )
 
     def _framed(self, answer: Any) -> None:
         """Frame the view on the evaluated bounds, or report why not.
 
         Each failure gets its own message, so a bad bound is never silently ignored. A
-        string answer is the worker's own error, which is reported as is.
+        string answer is the worker's own error, which is reported as is. Each bound
+        comes with its exact value, which the form shows for as long as the view keeps
+        the bound.
         """
         if isinstance(answer, str) and answer:
             self.page.said(answer)
             return
-        values = tuple(answer) if isinstance(answer, (tuple, list)) else ()
-        if len(values) != 4:
+        pairs = _pairs(answer)
+        if len(pairs) != 4:
             self.page.said(forms.NOT_NUMBERS)
             return
+        values = tuple(value for value, _ in pairs)
         trouble = forms.framed(values)
         if trouble:
             self.page.said(trouble)
             return
+        self._spelled = pairs
         left, right, bottom, top = values
         self._apply(self._framing.typed(self._where(), ((left, right), (bottom, top))))
         self.page.said(forms.showing(left, right, bottom, top))
@@ -936,7 +954,7 @@ class Pane(SlidingPane):
         self.page.parametrized(
             plot.serial,
             plot.parameter,
-            *ends(*plot.trange),
+            *ends(*plot.trange, plot.spelled),
         )
 
     def _ranged_plot(self) -> Shown | None:
@@ -1110,6 +1128,9 @@ class Solid(SlidingPane):
         #: Counter of box edits, so a superseded edit's result can't override a newer
         #: one.
         self._edit = 0
+        #: The exact values the box fields were last typed as, an end of an axis at a
+        #: time (see `model.aligned`).
+        self._spelled: tuple[Spelled, ...] = ()
         self._counter = 0
         self._serial = 0
         #: The surface under the last context menu, which per-surface entries act on.
@@ -1159,7 +1180,7 @@ class Solid(SlidingPane):
             # reshuffle the picture.
             standing.color, standing.paper = existing.color, existing.paper
             standing.wire = existing.wire
-            standing.ranges = kept_ranges(existing, standing)
+            standing.ranges, standing.spelled = kept_ranges(existing, standing)
             self._take_out(existing)
         else:
             index = self._counter % len(SOLID_PALETTE)
@@ -1334,7 +1355,9 @@ class Solid(SlidingPane):
         self._edit += 1
         edit = self._edit
         edited = forms.edited(texts, self._shown())
-        request = asking.Numbers(pane=self.number, nodes=bounds, context=self._context)
+        request = asking.Numbers(
+            pane=self.number, nodes=bounds, context=self._context, spelled=True
+        )
         self.session.sample(
             (self.number, BOX),
             lambda _report: request,
@@ -1345,7 +1368,9 @@ class Solid(SlidingPane):
         """Apply the evaluated bounds of the box, or restore the old ones.
 
         A bound that failed to evaluate comes back as NaN, which `plot/forms.py`
-        rejects. A string answer is the worker's own error and is reported as is.
+        rejects. A string answer is the worker's own error and is reported as is. Each
+        bound comes with its exact value, which its field shows for as long as the box
+        keeps it.
         """
         if edit != self._edit:
             return
@@ -1353,13 +1378,15 @@ class Solid(SlidingPane):
             self._show()
             self.page.said(answer)
             return
-        values = tuple(answer) if isinstance(answer, (tuple, list)) else ()
+        pairs = _pairs(answer)
+        values = tuple(value for value, _ in pairs)
         trouble = forms.bounded(values)
         if trouble:
             self._show()
             self.page.said(trouble)
             return
-        x0, x1, y0, y1, z0, z1 = (float(value) for value in values)
+        self._spelled = pairs
+        x0, x1, y0, y1, z0, z1 = values
         self.reframe((x0, x1), (y0, y1), (z0, z1), edited)
 
     def stood(
@@ -1369,12 +1396,14 @@ class Solid(SlidingPane):
         drawn: Any,
         parameters: Any = None,
         quiet: Any = None,
+        spelled: Any = None,
     ) -> None:
         """Record a drawn plot's value spans and the box it was built in.
 
         The page passes these on from the answer it drew, with the parameter ranges a
-        parametric surface or space curve was sampled over, which the parameter fields
-        then show; that is how typed bounds that came to no range revert, and whether
+        parametric surface or space curve was sampled over and the texts of their ends'
+        exact values, which the parameter fields then show; that is how typed bounds
+        that came to no range revert, and whether
         the answer's own words, such as that it has nothing to draw, must stand rather
         than the box's. The spans are pooled into the pane's box via `plot/view.py`,
         and any mesh built for a different box is rebuilt, unless only a slider moved. An
@@ -1394,6 +1423,7 @@ class Solid(SlidingPane):
         ranges = _ranges(parameters)
         if plot.spatial and ranges:
             plot.ranges, plot.bounds = ranges, None
+            plot.spelled = _spelled([end for span in ranges for end in span], spelled)
             self._parameters()
         self._rebox(quiet=not plot.spans if quiet is None else bool(quiet))
 
@@ -1898,7 +1928,12 @@ class Solid(SlidingPane):
 
     def _shown(self) -> list[str]:
         """The box as its fields show it: the low and high end of each axis in turn."""
-        return [end for span in self._current() for end in ends(*span)]
+        spans, exact = self._current(), self._spelled
+        return [
+            text
+            for at, span in enumerate(spans)
+            for text in ends(*span, exact[2 * at : 2 * at + 2])
+        ]
 
     def _show(self) -> None:
         """Fill the box fields with the pane's current box."""
@@ -1922,7 +1957,13 @@ class Solid(SlidingPane):
         self.page.parametrized(
             plot.serial,
             _js(list(plot.parameters)),
-            _js([text for pair in plot.limits for text in ends(*pair)]),
+            _js(
+                [
+                    text
+                    for at, pair in enumerate(plot.limits)
+                    for text in ends(*pair, plot.spelled[2 * at : 2 * at + 2])
+                ]
+            ),
         )
 
     def _ranged_plot(self) -> Standing | None:
@@ -2335,6 +2376,26 @@ def _spans(values: Any) -> tuple[view.Span, ...] | None:
     if len(numbers) not in (4, 12):
         return None
     return tuple(view.Span(*numbers[at : at + 4]) for at in range(0, len(numbers), 4))
+
+
+def _pairs(answer: Any) -> tuple[Spelled, ...]:
+    """The numbers of a `Numbers` answer asked for with their exact values, as pairs."""
+    if not isinstance(answer, (tuple, list)):
+        return ()
+    return tuple((float(pair[0]), str(pair[1])) for pair in answer)
+
+
+def _spelled(values: Sequence[float], texts: Any) -> tuple[Spelled, ...]:
+    """Range ends with the texts of their exact values the page passed back, "" for
+    an end with none."""
+    words: list[str] = []
+    if texts is not None and not isinstance(texts, (str, bytes)):
+        try:
+            words = [str(text) for text in texts]
+        except TypeError:  # JS null or undefined
+            words = []
+    words += [""] * (len(values) - len(words))
+    return tuple(zip(values, words[: len(values)], strict=True))
 
 
 def _ranges(values: Any) -> tuple[tuple[float, float], ...]:
