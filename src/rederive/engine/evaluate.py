@@ -60,7 +60,6 @@ import dataclasses
 import itertools
 import math
 import operator
-import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -177,6 +176,19 @@ from rederive.engine.to_sympy import (
     vector_from,
     with_worked_test,
     without_operators,
+)
+from rederive.engine.scopes import (
+    SYMBOL_TYPES,
+    antiderives,
+    binding_parts,
+    binds_values,
+    dummy_binding,
+    kept_apart,
+    performed,
+    renamed_apart,
+    replaced,
+    substituted_apart,
+    variable_places,
 )
 from rederive.engine.sets import SetOf, is_set
 from rederive.engine.vectors import mapped
@@ -353,7 +365,7 @@ class Environment:
     value of the variable (see `_Evaluator._quoted_argument`).
 
     `dummies` holds the names of `bound` whose name is immaterial to the value: the
-    variables of the binding calls that range over values (see `_dummy_binding`) and the
+    variables of the binding calls that range over values (see `dummy_binding`) and the
     parameters of the definition being shown. `foreign` holds those of the calls the
     running activation was called from, which the values of its parameters may mention,
     and which a binding call in its body doesn't capture (see `_Evaluator._apart`).
@@ -2160,6 +2172,8 @@ class _Evaluator(Converter):
         name = str(head.value)
         if name in BINDING_FUNCTIONS:
             return self._binding(name, arguments)
+        if name == "SUBS" and len(arguments) == 3 and not self.env.writing:
+            return self._substitution(arguments)
         if name == "IF" and 1 <= len(arguments) <= 4 and not self.env.writing:
             return self._conditional(node, arguments)
         if name in PROGRAM_FUNCTIONS and not (
@@ -2333,8 +2347,6 @@ class _Evaluator(Converter):
         values = [sympy_of(value) for value in taken]
         written = [_assigned_value(value) for value in values]
         values = [_assigned_value(_value_of(value)) for value in values]
-        if name == "SUBS" and not self.env.writing:
-            return self._substitution(values)
         derived = self._derived(name, values)
         if derived is not None:
             return derived
@@ -2951,23 +2963,40 @@ class _Evaluator(Converter):
             derived.append(sp.Integer(order))
         slope = self._worked(self.call("DIF", derived), derived)
         if opened:
-            return _over(slope, {variable: values[0]})
+            return _given(slope, {variable: values[0]})
         at = [slope, variable, values[0]]
         return self._worked(self.call("LIM", at), at)
 
-    def _substitution(self, values: list) -> sp.Basic:
+    def _substitution(self, arguments: list[Node]) -> sp.Basic:
         """`SUBS(u, [x, ...], [a, ...])`, performed where possible.
 
-        A `Subs` of an ordinary expression is performed: `SUBS(BB(u), [u], [r^2])`
-        is `BB(r^2)`. Only one containing a derivative is kept, since that derivative
-        is deliberately unevaluated: the slope of `F` at `y` would otherwise become
-        the slope of a constant once its variable is substituted.
+        The variables are bound in `u`, whatever values they have outside it. A `Subs` of
+        an ordinary expression is performed: `SUBS(BB(u), [u], [r^2])` is `BB(r^2)`. Only
+        one containing a derivative is kept, since that derivative is deliberately
+        unevaluated: the slope of `F` at `y` would otherwise become the slope of a
+        constant once its variable is substituted. If a point names one of its variables,
+        it is written so that none does, as its points go in one after another: `SUBS(u,
+        [a, t], [t, 2])` is `u` at `a = 2` and `t = 2`.
         """
-        held = self.call("SUBS", values)
-        if not isinstance(held, sp.Subs) or held.expr.has(sp.Derivative):
+        if self.env.foreign:
+            arguments = self._apart("SUBS", arguments)
+        body, index, points = arguments
+        names = frozenset(_variables_of(index) or ())
+        within = self.within(self._scope("SUBS", names, names, dummy=True))
+        held = self.call(
+            "SUBS",
+            [
+                _assigned_value(_value_of(evaluator.convert(argument)))
+                for evaluator, argument in ((within, body), (within, index), (self, points))
+            ],
+        )
+        if not isinstance(held, sp.Subs) or (
+            held.expr.has(sp.Derivative)
+            and held.point.free_symbols.isdisjoint(held.variables)
+        ):
             return held
         try:
-            return held.doit(deep=False)
+            return performed(held)
         except Exception:
             return held
 
@@ -3030,7 +3059,7 @@ class _Evaluator(Converter):
             grid = self._grid(body, written_index, rest)
             if grid is not None:
                 return grid
-        dummy = _dummy_binding(name, len(rest))
+        dummy = dummy_binding(name, len(rest))
         if dummy and self.env.foreign and _variables_of(written_index) is not None:
             arguments = self._apart(name, arguments)
             body, written_index, *rest = arguments
@@ -3052,7 +3081,7 @@ class _Evaluator(Converter):
             if self.binds_parameter(index, [converted, *limits]):
                 return self.opaque(name, [converted, index, *limits])
         if name in _MAPPING and not self.env.writing:
-            return _over(self._mapped(name, body, index, inner, limits), taken)
+            return _given(self._mapped(name, body, index, inner, limits), taken)
         return self._ranged(
             name,
             body,
@@ -3088,19 +3117,19 @@ class _Evaluator(Converter):
         if counted and name in _COUNTED and not self.env.writing:
             found = self._counted(name, body, index, inner, limits, uncounted)
             if found is not None:
-                return _over(found, taken)
+                return _given(found, taken)
         if name == "LIM" and not self.env.writing:
             value = self._substituted_limit(body, index, limits, inner)
             if value is not None:
-                return _over(value, taken)
+                return _given(value, taken)
         if converted is None and self._over_unknown_values(name, index, limits):
-            return _over(self._standing(name, body, index, inner, limits), taken)
+            return _given(self._standing(name, body, index, inner, limits), taken)
         if converted is None:
             converted = _value_of(evaluator.convert(body))
         values = [_assigned_value(converted), index, *limits]
         if name in _COMPUTING_BINDERS and not self.env.writing:
             values = [self._opened_calls(value) for value in values]
-        return _over(self._worked(self.call(name, values), values), taken)
+        return _given(self._worked(self.call(name, values), values), taken)
 
     def _scope(
         self,
@@ -3111,7 +3140,7 @@ class _Evaluator(Converter):
     ) -> Environment:
         """The environment of the body of a call of the binding function `name`, which
         binds `names` and shadows the parameters `shadowed` (see `_binding`); `dummy`
-        says it ranges them over values (see `_dummy_binding`)."""
+        says it ranges them over values (see `dummy_binding`)."""
         computing = self.env.computing - names
         if name in _COMPUTING_BINDERS:
             computing |= names
@@ -3319,7 +3348,10 @@ class _Evaluator(Converter):
             )
             if not substitutable(form, written):
                 return None
-            node = from_sympy(released(form), self.context).exact
+            form = kept_apart(released(form), written)
+            if form is None:
+                return None
+            node = from_sympy(form, self.context).exact
             names = frozenset(_symbol_names(form))
             plain = replace(
                 self.env, bindings={}, supplied={}, bound=self.env.bound | names
@@ -4076,7 +4108,7 @@ _SPECIAL_CALLS = (
     | PROGRAM_FUNCTIONS
     | _SOLVING
     | {"IF", "SORT", "TRUTH_TABLE", "APPROX", "NSOLVE", "NSOLUTIONS", "MOD", "MODS"}
-    | {"VARIABLES"}
+    | {"SUBS", "VARIABLES"}
 )
 
 #: A missing native value of a bound variable.
@@ -5472,7 +5504,7 @@ def _mapped_closure(node: Node) -> Native | None:
                 values = (native_of(each) for each in collection_of(written)[0])
             except Exception:
                 standing = evaluator._standing(name, body, index, inner, written)
-                return native_of(_over(standing, taken))
+                return native_of(_given(standing, taken))
         outside = evaluator.indices or {}
         undecided = []
         for value in values:
@@ -5492,7 +5524,7 @@ def _mapped_closure(node: Node) -> Native | None:
                 if written is None:
                     written = [_value_of(sympy_of(end)) for end in ends]
                 joined = evaluator._standing(name, body, index, inner, written)
-            return native_of(_over(joined, taken))
+            return native_of(_given(joined, taken))
         return not deciding
 
     return mapped
@@ -5558,7 +5590,7 @@ def _generated_closure(node: Node) -> Native | None:
                 counted=False,
             )
             return native_of(made)
-        return _over(Vector(*elements), taken)
+        return _given(Vector(*elements), taken)
 
     return generated
 
@@ -5655,7 +5687,7 @@ def _iterated_closure(node: Node) -> Native | None:
             made = Vector(*(sympy_of(each) for each in iterates))
         else:
             made = sympy_of(current)
-        return native_of(_over(made, taken))
+        return native_of(_given(made, taken))
 
     return iterating
 
@@ -5929,8 +5961,16 @@ def branched(found: Suspended) -> sp.Piecewise | None:
     `IF(x = 0, 0, F'(x))`. A test that assigns, isn't a condition, or can't be built
     into a `Piecewise` (see `settled_condition`) gives None, as does a branch that fails
     to evaluate.
+
+    The branches are evaluated with the values `found` is applied to, or where a variable
+    bound in a branch would capture one in a value, before the values are put in.
     """
     cls = type(found)
+    if found.args != cls.variables:
+        values = dict(zip(cls.variables, found.args, strict=True))
+        if kept_apart(cls.display, values) != cls.display:
+            cases = branched(cls(*cls.variables))
+            return None if cases is None else replaced(cases, values)
     test_node, *branches = cls.node.children[1:]
     if not 1 <= len(branches) <= 2:
         return None
@@ -6028,15 +6068,24 @@ def _over(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.Basic:
         binders = _standing_binders(value)
         if binders:
             return _over_binders(value, written, binders)
-        if all(type(key) in _SYMBOL_TYPES for key in written) and _replaceable(value):
+        if all(type(key) in SYMBOL_TYPES for key in written) and _replaceable(value):
             return settled(value.xreplace(dict(written)))
         return settled(value.subs(written, simultaneous=True))
     except Exception:
         return value
 
 
-#: The keys `_over` replaces by `xreplace`.
-_SYMBOL_TYPES = frozenset({sp.Symbol, sp.Dummy})
+def _given(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.Basic:
+    """`_over` of the computed value of a call, whose variables are given their values
+    once it is worked out: a variable bound in it captures none in a value. With `x :=
+    t`, `DIF(INT(F(x*t), t, 0, 1), x)` is an integral of `t_*F'(t*t_)` over `t_`."""
+    if not written:
+        return value
+    try:
+        apart = substituted_apart(value, written)
+    except Exception:
+        apart = None
+    return _over(value, written) if apart is None else settled(apart)
 
 
 def _over_binders(
@@ -6066,88 +6115,23 @@ def _over_binder(binder: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.B
     into the body mentions is renamed apart from it first, as the printer names a
     sympy dummy: `i` is `i_`, with as many `_` as it takes to name no other variable.
     """
-    scoped, variables = _binding_parts(binder)
-    args = list(binder.args)
-    bound = set(variables)
-    inner = {key: value for key, value in written.items() if key not in bound}
-    used = frozenset().union(*(_free_symbols(args[place]) for place in scoped))
-    brought = frozenset().union(
-        *(_mentioned_names(value) for key, value in inner.items() if key in used)
-    )
-    clashing = [variable for variable in variables if variable.name in brought]
-    if clashing:
-        taken = (
-            brought
-            | _mentioned_names(binder)
-            | frozenset(getattr(key, "name", "") for key in written)
-        )
-        renaming = {}
-        for variable in clashing:
-            fresh = variable.name + "_"
-            while fresh in taken:
-                fresh += "_"
-            taken |= {fresh}
-            renaming[variable.name] = fresh
-        for place in [*scoped, *_variable_places(binder)]:
-            args[place] = _renamed_symbols(args[place], renaming)
-    places = set(scoped) | set(_variable_places(binder))
+    binder = renamed_apart(binder, written)
+    scoped, variables = binding_parts(binder)
+    inner = {key: value for key, value in written.items() if key not in variables}
+    places = set(scoped) | set(variable_places(binder))
     return binder.func(
         *(
             _over(arg, inner) if place in scoped
             else arg if place in places
             else _over(arg, written)
-            for place, arg in enumerate(args)
+            for place, arg in enumerate(binder.args)
         )
-    )
-
-
-def _binding_parts(binder: sp.Basic) -> tuple[list[int], list[sp.Symbol]]:
-    """The places of the arguments of the standing binding call `binder` in which its
-    variables are bound, and its variables (see `_standing_binders`)."""
-    name = str(binder.func)
-    args = binder.args
-    if name == "SORT":
-        return [1], [args[2], args[3]]
-    index = args[1]
-    variables = list(index.args) if isinstance(index, Vector) else [index]
-    if name in BINDING_THROUGHOUT:
-        return [0, *range(2, len(args))], variables
-    return [0], variables
-
-
-def _variable_places(binder: sp.Basic) -> list[int]:
-    """The places of the variables among the arguments of the standing binding call
-    `binder`."""
-    return [2, 3] if str(binder.func) == "SORT" else [1]
-
-
-def _binds_values(part: sp.Basic) -> bool:
-    """Whether `part` is a standing call of a binding function that ranges its
-    variables over values (see `_dummy_binding`), or of `SORT` by a test: one whose
-    variables are its own, whatever their names."""
-    if not isinstance(part, AppliedUndef):
-        return False
-    name = str(part.func)
-    args = part.args
-    if name == "SORT":
-        variables = list(args[2:])
-        if len(args) != 4:
-            return False
-    else:
-        if name not in BINDING_FUNCTIONS or len(args) < 2:
-            return False
-        if not _dummy_binding(name, len(args) - 2):
-            return False
-        index = args[1]
-        variables = list(index.args) if isinstance(index, Vector) else [index]
-    return bool(variables) and all(
-        type(variable) in _SYMBOL_TYPES for variable in variables
     )
 
 
 def _standing_binders(value: sp.Basic) -> tuple[sp.Basic, ...]:
     """The outermost standing calls in `value` of the binding functions whose variables
-    are their own (see `_binds_values`). Remembered for the values seen last, as
+    are their own (see `binds_values`). Remembered for the values seen last, as
     `_free_symbols`."""
     found = _BINDERS.get(value)
     if found is None:
@@ -6155,7 +6139,7 @@ def _standing_binders(value: sp.Basic) -> tuple[sp.Basic, ...]:
         pending = [value]
         while pending:
             part = pending.pop()
-            if _binds_values(part):
+            if binds_values(part):
                 binders[part] = None
             elif isinstance(part, sp.Basic):
                 pending.extend(part.args)
@@ -6168,21 +6152,6 @@ def _standing_binders(value: sp.Basic) -> tuple[sp.Basic, ...]:
 
 _BINDERS: dict[sp.Basic, tuple[sp.Basic, ...]] = {}
 forgotten(_BINDERS.clear)
-
-
-def _renamed_symbols(value: sp.Basic, renaming: Mapping[str, str]) -> sp.Basic:
-    """`value` with each variable of `renaming` renamed, in the names of subscripted
-    variables too: `v SUB i` with `i` renamed `i_` is `v SUB i_`."""
-    replaced = {}
-    for symbol in _free_symbols(value):
-        name = getattr(symbol, "name", None)
-        if type(symbol) not in _SYMBOL_TYPES or name is None:
-            continue
-        parts = re.split(r"( SUB |\(|\))", name)
-        new = "".join(renaming.get(part, part) for part in parts)
-        if new != name:
-            replaced[symbol] = sp.Symbol(new, **symbol.assumptions0)
-    return value.xreplace(replaced) if replaced else value
 
 
 def _replaceable(value: sp.Basic) -> bool:
@@ -6655,7 +6624,8 @@ def limit_by_substitution(
     """
     written = {variable: point}
     expression = _factored_integrals(_renamed_integrals(expression, written), written)
-    if not substitutable(expression, written):
+    expression = kept_apart(expression, written)
+    if expression is None or not substitutable(expression, written):
         return None
     # A conditional's `?` case is a value it gives, not one the substitution makes.
     undefined = sp.Dummy("undefined")
@@ -6762,29 +6732,15 @@ def substitutable(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> bool
     A relation is substituted into on both sides, as Derive 3.14 does: `LIM(x + 1 =
     y, x, 2)` is `3 = y`.
 
-    An indefinite integral in a variable has no value at a point until it is worked
-    out: substituted into, it would integrate in the point (but see
-    `_renamed_integrals`). One in a substitution still waiting for the variable is
-    bound there, and the point goes into the substitution's own point. Nor is a
-    variable substituted inside an integral over `t` by a point mentioning `t`: in
-    `INT(y*F(t), t)` the `y` is a constant, which `y = G(t)` is not (but see
-    `_factored_integrals`).
+    An indefinite integral that can't take the point inside it is ruled out by
+    `scopes.kept_apart`, not here: one in the variable itself has no value at a point
+    until it is worked out (but see `_renamed_integrals`), and in `INT(y*F(t), t)` the `y`
+    is a constant, which `y = G(t)` is not (but see `_factored_integrals`).
     """
     variables = set(written)
     try:
         if any(point.has(*variables) for point in written.values()):
             return False
-        for integral in _unbound_integrals(value, variables):
-            if any(len(limit) == 1 and limit[0] in variables for limit in integral.limits):
-                return False
-            moving = {
-                limit[0]
-                for limit in integral.limits
-                if len(limit) == 1
-                and any(point.has(limit[0]) for point in written.values())
-            }
-            if moving and integral.function.has(*variables):
-                return False
         if any(point.has(sp.oo, -sp.oo, sp.zoo, sp.nan) for point in written.values()):
             return False
         points = list(written.values())
@@ -6831,18 +6787,6 @@ def _cancelling(value: sp.Basic) -> bool:
         return True
 
 
-def _unbound_integrals(value: sp.Basic, variables: set[sp.Basic]) -> list[sp.Basic]:
-    """The integrals in `value`, except those in the operand of a substitution still
-    waiting for one of `variables`, where that variable is bound."""
-    if isinstance(value, sp.Integral):
-        return [value, *_unbound_integrals(value.function, variables)]
-    if isinstance(value, MovingLimit) and value.args[1] in variables:
-        return _unbound_integrals(value.args[2], variables)
-    return [
-        found for argument in value.args for found in _unbound_integrals(argument, variables)
-    ]
-
-
 def _renamed_integrals(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.Basic:
     """`value` with each indefinite integral over a variable of `written` whose point is
     another variable, absent from `value`, taken over that variable instead.
@@ -6879,22 +6823,14 @@ def _renamed_integrals(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) ->
 def moving_integrals(
     value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]
 ) -> bool:
-    """Whether `value` has an indefinite integral over `t` whose integrand mentions a
-    variable of `written` with a point mentioning `t`, where substituting would change
-    what is integrated (see `substitutable`)."""
+    """Whether `value` has an indefinite integral over `t`, or another function of `t` that
+    can't be renamed apart (see `scopes`), that mentions a variable of `written` with a
+    point mentioning `t`, where substituting would change what is integrated (see
+    `substitutable`)."""
     try:
-        variables = set(written)
-        for integral in value.atoms(sp.Integral):
-            for limit in integral.limits:
-                if (
-                    len(limit) == 1
-                    and any(point.has(limit[0]) for point in written.values())
-                    and integral.function.has(*variables)
-                ):
-                    return True
+        return kept_apart(value, written) is None
     except Exception:
         return False
-    return False
 
 
 def _factored_integrals(
@@ -6942,7 +6878,9 @@ def _factored_integrals(
 def defined(value: sp.Basic) -> bool:
     """Whether `value`, found by substituting a point, is a value there: nothing in it
     undefined (as `0/0` and `1/0` are), and no deferred substitution into a derivative,
-    which stays a limit, as Derive writes a derivative it can't take at a point.
+    which stays a limit, as Derive writes a derivative it can't take at a point. One into
+    an indefinite integral or the like is a value: it was one before the point was put in
+    (see `scopes.kept_apart`).
 
     A signed infinity is a value: an integral may run to one, and a conditional may
     give one. So is the derivative of an undefined function at a point, `V'(a*b)`.
@@ -6950,7 +6888,9 @@ def defined(value: sp.Basic) -> bool:
     try:
         if value.has(sp.nan, sp.zoo, sp.AccumBounds):
             return False
-        return all(_primed_at(each) for each in value.atoms(sp.Subs))
+        return all(
+            _primed_at(each) or antiderives(each.expr) for each in value.atoms(sp.Subs)
+        )
     except Exception:
         return False
 
@@ -7587,7 +7527,7 @@ def _display(found: Suspended | Commanded) -> sp.Basic:
     cls = type(found)
     if found.args == cls.variables:
         return cls.display
-    return _over(cls.display, dict(zip(cls.variables, found.args, strict=True)))
+    return _given(cls.display, dict(zip(cls.variables, found.args, strict=True)))
 
 
 def _written(value: sp.Basic) -> sp.Basic:
@@ -7640,17 +7580,6 @@ def _variables_of(index: Node) -> tuple[str, ...] | None:
     if any(child.kind is not Kind.NAME for child in index.children):
         return None
     return tuple(str(child.value) for child in index.children)
-
-
-def _dummy_binding(name: str, rest: int) -> bool:
-    """Whether a call of the binding function `name`, with `rest` arguments after its
-    variable, ranges the variable over values, so that its name is immaterial to the
-    value: a sum, a generated vector, a definite integral, a limit, an iteration. A
-    derivative, an antiderivative and a Taylor polynomial are functions of their
-    variable instead."""
-    if name in ("DIF", "TAYLOR"):
-        return False
-    return name != "INT" or rest >= 2
 
 
 def holds_itself(name: str, body: Node | None) -> bool:

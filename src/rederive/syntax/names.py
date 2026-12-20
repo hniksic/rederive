@@ -57,8 +57,9 @@ EXTENDED_FUNCTIONS: frozenset[str] = frozenset(
 
 # Notation rederive adds for derivatives: `SUBS(u, [x], [a])` is `u`, evaluated, with `x`
 # set to `a`. It expresses the derivative of an undefined multi-argument function at a
-# point: `DIF(G(x^2, y), x)` is `2*x*SUBS(DIF(G(x_, y), x_), [x_], [x^2])`. Answers can
-# contain it, so the user can type it back.
+# point: `DIF(G(x^2, y), x)` is `2*x*SUBS(DIF(G(x_, y), x_), [x_], [x^2])`, and likewise an
+# antiderivative or antidifference with no closed form. Answers can contain it, so the
+# user can type it back.
 NOTATION_FUNCTIONS: frozenset[str] = frozenset("SUBS".split())
 
 # The functions Rederive evaluates.

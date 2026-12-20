@@ -11,7 +11,7 @@ mathematics; those needing an assignment, a declaration or a setting run in a se
 from __future__ import annotations
 
 import pytest
-from simplifying import simp
+from simplifying import declaring, simp
 
 from rederive.model.session import Session
 
@@ -416,6 +416,163 @@ SUBSTITUTED = [
 @pytest.mark.parametrize(("text", "expected"), SUBSTITUTED, ids=str)
 def test_substitution(text, expected):
     assert simp(text) == expected
+
+
+CAPTURE = [
+    # A bound variable is renamed apart from one of its name in the value.
+    ("SUBST(INT(F(a*t), t, 0, 1), a, t)", "INT(F(t*t_), t_, 0, 1)"),
+    ("SUBST(SUM(F(a*k), k, 1, n), a, k)", "SUM(F(k*k_), k_, 1, n)"),
+    ("SUBST(PRODUCT(F(a*k), k, 1, n), a, k)", "PRODUCT(F(k*k_), k_, 1, n)"),
+    ("SUBST(LIM(F(a*x), x, inf), a, x)", "LIM(F(x_*x), x_, inf)"),
+    ("SUBST(LAPLACE(F(a*t), t, s), a, t)", "LAPLACE(F(t*t_), t_, s)"),
+    ("SUBST(INVERSE_LAPLACE(F(a*s), s, t), a, s)", "INVERSE_LAPLACE(F(s*s_), s_, t)"),
+    (
+        "SUBST(ROOT_SUM(t^5 - t - 1, t, LN(x - a*t)), a, t)",
+        "ROOT_SUM(t_^5 - t_ - 1, t_, LN(x - t*t_))",
+    ),
+    ("SUBST(VECTOR(F(a, i), i, 1, m), a, i)", "VECTOR(F(i, i_), i_, 1, m)"),
+    ("SUBST(ITERATE(a + x^2, x, 0, m), a, x)", "ITERATE(x + x_^2, x_, 0, m)"),
+    ("SUBST(SELECT(k > a, k, v), a, k)", "SELECT(k_ > k, k_, v)"),
+    (
+        "SUBST(INT(F(a, x SUB 1), x SUB 1, 0, 1), a, x SUB 1)",
+        "INT(F(x SUB 1, x_ SUB 1), x_ SUB 1, 0, 1)",
+    ),
+    # The fresh name is no other name there.
+    ("SUBST(INT(F(a*t + t_), t, 0, 1), a, t)", "INT(F(t*t__ + t_), t__, 0, 1)"),
+    # It is left alone where the value mentions no variable of its name.
+    ("SUBST(INT(F(a*t), t, 0, 1), a, t_)", "INT(F(t*t_), t, 0, 1)"),
+    ("SUBST(INT(F(a*t), t, 0, 1), b, t)", "INT(F(a*t), t, 0, 1)"),
+    # The limits are outside the scope of the variable.
+    ("SUBST(INT(F(t), t, 1, t), t, 5)", "INT(F(t), t, 1, 5)"),
+    ("SUBST(SUM(F(k), k, a, n), a, k)", "SUM(F(k), k, k, n)"),
+    ("SUBST(INT(F(a*t), t, a, 1), a, t)", "INT(F(t*t_), t_, t, 1)"),
+    ("SUBST(LIM(F(a*x), x, inf), x, 3)", "LIM(F(a*x), x, inf)"),
+    ("SUBST(VECTOR(F(i), i, 1, m), i, 5)", "VECTOR(F(i), i, 1, m)"),
+    # Several variables go in at once, and into integrals within others.
+    ("SUBST(INT(F(a*t), t, 0, t), [a, t], [t, 2])", "INT(F(t*t_), t_, 0, 2)"),
+    ("SUBST(INT(F(a, b, t), t, 0, 1), [a, b], [t, a])", "INT(F(t, a, t_), t_, 0, 1)"),
+    (
+        "SUBST(INT(INT(F(a, t, u), t, 0, u), u, 0, 1), a, t*u)",
+        "INT(INT(F(t*u, t_, u_), t_, 0, u_), u_, 0, 1)",
+    ),
+    (
+        "SUBST(INT(INT(F(a, t, u), t, 0, u), u, 0, 1), a, u)",
+        "INT(INT(F(u, t, u_), t, 0, u_), u_, 0, 1)",
+    ),
+    # A subexpression of the bound variable is replaced in its scope.
+    ("SUBST(INT(F(t), t, 0, 1), F(t), t^2)", "1/3"),
+    # An antiderivative or antidifference is a function of its variable: at a value that
+    # would be captured, or is no variable, it is written with `SUBS`, whose variable is
+    # bound.
+    ("SUBST(INT(F(a, t), t), a, t)", "SUBS(INT(F(t, t_), t_), [t_], [t])"),
+    ("SUBST(INT(F(a, t), t), t, a)", "SUBS(INT(F(a, t), t), [t], [a])"),
+    ("SUBST(INT(F(a, t), t), t, x)", "INT(F(a, x), x)"),
+    ("SUBST(INT(F(a, t), t), [a, t], [t, a])", "INT(F(t, a), a)"),
+    ("SUBST(INT(F(a, t), t), [a, t], [t, 2])", "SUBS(INT(F(t, t_), t_), [t_], [2])"),
+    ("SUBST(INT(F(a, t), t), a, t, t, 2)", "SUBS(INT(F(2, t_), t_), [t_], [2])"),
+    ("SUBST(INT(F(F(a), t), t), F(a), t)", "SUBS(INT(F(t, t_), t_), [t_], [t])"),
+    (
+        "SUBST(INT(INT(F(a, t, u), t), u, 0, 1), a, t*u)",
+        "SUBS(INT(INT(F(t*u, t_, u_), t_), u_, 0, 1), [t_], [t])",
+    ),
+    ("SUBST(SUM(F(a, k), k), a, k)", "SUBS(SUM(F(k, k_), k_), [k_], [k])"),
+    ("SUBST(SUM(F(k), k), k, 3) + 1", "SUBS(SUM(F(k), k), [k], [3]) + 1"),
+    ("SUBST(SUM(F(k), k), k, m)", "SUM(F(m), m)"),
+    (
+        "SUBST(TAYLOR(ABS(a*x), x, 0, 1), a, x)",
+        "SUBS(TAYLOR(ABS(x_*x), x_, 0, 1), [x_], [x])",
+    ),
+    # So is a derivative, which at a point is written with a prime where it can be.
+    ("SUBST(DIF(F(x), x), x, 2)", "F'(2)"),
+    ("SUBST(DIF(F(x, y), x), x, y)", "SUBS(DIF(F(x, y), x), [x], [y])"),
+    ("SUBST(DIF(F(a, t), t), [a, t], [t, 2])", "SUBS(DIF(F(t, t_), t_), [t_], [2])"),
+    ("SUBST(DIF(DIF(F(x, y), x), y), [x, y], [y, x])", "DIF(DIF(F(y, x), x), y)"),
+    (
+        "SUBST(DIF(DIF(F(x, y), x), y), [x, y], [y, 2])",
+        "SUBS(DIF(DIF(F(x, y_), x), y_), [x, y_], [y, 2])",
+    ),
+    # A conditional that can't be decided keeps its branches' variables apart too.
+    (
+        "SUBST(IF(b > 0, INT(F(a*t), t, 0, 1), 2), a, t)",
+        "IF(b > 0, INT(F(t*t_), t_, 0, 1), 2)",
+    ),
+    (
+        "DIF(SUBST(IF(b > 0, INT(F(a*t), t, 0, 1), 2), a, t), t)",
+        "IF(b > 0, INT(t_*F'(t*t_), t_, 0, 1), 0)",
+    ),
+    # What is computed with such an answer takes the variable of `SUBS` as bound.
+    ("DIF(SUBST(SUM(F(k), k), k, 3), k)", "0"),
+    ("LIM(SUBST(SUM(F(k), k), k, 3), k, 4)", "SUBS(SUM(F(k), k), [k], [3])"),
+    ("SUM(SUBST(SUM(F(k), k), k, 3), k, 1, n)", "SUBS(SUM(F(k), k), [k], [3])*n"),
+    ("LIM(SUBS(INT(F(a, t), t), [a], [t]), a, 5)", "SUBS(INT(F(t, t_), t_), [t_], [t])"),
+    (
+        "DIF(SUBST(DIF(F(a, t), t), [a, t], [t, a + 1]), t)",
+        "SUBS(DIF(DIF(F(t, t_), t), t_), [t_], [a + 1])",
+    ),
+    (
+        "DIF(SUBST(DIF(F(a, t), t), [a, t], [t, a + 1]), a)",
+        "SUBS(DIF(F(t, t_), t_, 2), [t_], [a + 1])",
+    ),
+    (
+        "LIM(SUBST(DIF(F(a, t), t), [a, t], [t, 2]), t, 5)",
+        "SUBS(DIF(F(5, t_), t_), [t_], [2])",
+    ),
+    (
+        "DIF(SUBST(INT(F(u, x), u), u, 3), x)",
+        "SUBS(INT(DIF(F(u, x), x), u), [u], [3])",
+    ),
+    (
+        "SUBST_DIFF(INT(F(t), t), t, 0, 1)",
+        "SUBS(INT(F(t), t), [t], [1]) - SUBS(INT(F(t), t), [t], [0])",
+    ),
+    # The order of a derivative may be a variable.
+    ("SUBST(DIF(F(x), x, n) + a, a, 2)", "DIF(F(x), x, n) + 2"),
+    ("SUBST(DIF(F(x), x, n), n, 2)", "F''(x)"),
+    ("SUBST(DIF(F(x), x, n), x, 2)", "SUBS(DIF(F(x), x, n), [x], [2])"),
+    # `SUBS` puts its points in one after another, whatever is in it.
+    ("SUBS(DIF(F(a, t), t), [a, t], [t, 2])", "SUBS(DIF(F(2, t_), t_), [t_], [2])"),
+    (
+        "SUBST(SUBS(DIF(F(a, t), t), [a, t], [t, 2]), t, 7)",
+        "SUBS(DIF(F(2, t_), t_), [t_], [2])",
+    ),
+    ("SUBS(a*t^2, [a, t], [t, 2])", "8"),
+    (
+        "SUBS(a*t^2 + INT(F(a*t), t, 0, 1), [a, t], [t, 2])",
+        "INT(F(2*t_), t_, 0, 1) + 8",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), CAPTURE, ids=str)
+def test_a_substitution_captures_no_variable(text, expected):
+    """Each answer reads back (see `simp`) and simplifies to itself."""
+    state = declaring("F")
+    assert simp(text, state=state) == expected
+    assert simp(expected, state=state) == expected
+
+
+async def test_a_substitution_at_a_point_reads_back_where_its_names_have_values():
+    await run(
+        "> F(a, t) := a*t^2",
+        ("SUBST(DIF(F(a, t), t), [a, t], [t, 2])", "4*t"),
+        ("SUBS(DIF(F(t, t_), t_), [t_], [2])", "4*t"),
+        "> x := t",
+        ("SUBS(INT(GAMMA(x*t), t), [x], [u])", "INT((t*u - 1)!, t)"),
+        "> y := 5",
+        ("SUBS(y^2, [y], [3])", "9"),
+        ("INT(GAMMA(y*t), y)", "SUBS(INT((t*y - 1)!, y), [y], [5])"),
+    )
+
+
+async def test_an_integral_with_a_renamed_variable_is_saved_and_loaded(tmp_path):
+    session = Session(step_limit=-1)
+    answer = await session.simplify("SUBST(INT(GAMMA(a*t + 1), t, 0, 1), a, t)")
+    assert answer.text == "INT((t*t_)!, t_, 0, 1)"
+    file = tmp_path / "sheet.mth"
+    file.write_text(session.written())
+    other = Session(step_limit=-1)
+    other.load(file)
+    assert (await other.simplify("#1")).text == answer.text
 
 
 async def test_substitution_values_come_from_variables_and_bound_names_stay():

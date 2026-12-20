@@ -1047,6 +1047,32 @@ async def test_a_global_in_an_argument_is_the_bodys_variable_of_its_name():
     )
 
 
+async def test_a_result_given_a_variables_value_captures_nothing_in_it():
+    """`DIF` works with `x` a variable and gives it its value in the result, whose `t` is
+    the integral's own."""
+    await run(
+        "> x := t",
+        ("DIF(INT(GAMMA(x*t + 1), t, 0, 1), x)",
+         "INT(t_*(t*t_)!*DIGAMMA(t*t_ + 1), t_, 0, 1)"),
+    )
+
+
+async def test_a_prime_is_taken_where_the_point_names_a_variable_of_the_body():
+    await run(
+        "> F(t, a) :=",
+        "> K(t, a) := F(t, a)",
+        "> M(t) := F(t, c)",
+        ("K'(x, t)", "DIF(F(x, t), x)"),
+        ("K'(y, y)", "SUBS(DIF(F(t, y), t), [t], [y])"),
+        ("M'(c)", "SUBS(DIF(F(t, c), t), [t], [c])"),
+    )
+
+
+async def test_an_iterate_is_an_expression_in_the_variables_of_the_body():
+    """Picard's iteration integrates the last iterate over the `x` it is written in."""
+    await run(("ITERATE(1 + INT(u, x, 0, x), u, 1, 3)", "x^3/6 + x^2/2 + x + 1"))
+
+
 async def test_a_value_is_not_substituted_for_a_variable_a_standing_binding_binds():
     await run(
         "> i := 77",

@@ -4355,7 +4355,9 @@ def _limit(head: sp.Limit) -> sp.Basic:
     expression, variable, point, direction = head.args
     if _nowhere_defined(expression):
         return sp.nan
-    if not expression.has(variable):
+    if not expression.has(variable) or (
+        variable.is_Symbol and variable not in expression.free_symbols
+    ):
         # Also covers what is not a number, such as a truth value.
         return expression
     if point is sp.zoo:
@@ -4377,6 +4379,8 @@ def _limit(head: sp.Limit) -> sp.Basic:
         # integral, plainly wrong, is item I6 of
         # https://github.com/sympy/sympy/issues/31287.
         return head
+    if any(variable in found.free_symbols for found in expression.atoms(sp.Subs)):
+        return _limit_beside_substitutions(head)
     geometric = _geometric_terms_limit(expression, variable, point)
     if geometric is not None:
         return geometric
@@ -4431,6 +4435,29 @@ def _limit(head: sp.Limit) -> sp.Basic:
         # something only for `b > 0`: the limit stands where nothing decides it.
         return head
     return value
+
+
+# SymPy issue, still in 1.15.0rc3: limit drops a `Subs` and leaves what it substitutes
+# into: the limit of `Subs(Derivative(G(x), x), x, t**2)` as `t` goes to 0 is
+# `Derivative(G(x), x)`.
+def _limit_beside_substitutions(head: sp.Limit) -> sp.Basic:
+    """The limit of a product with factors holding a `Subs` in the limit's variable: the
+    value of those at the point times the limit of the others, if that is finite.
+    `LIM(G'(t^2)*SIN(t)/t, t, 0)` is `G'(0)`. Anything else stands."""
+    expression, variable, point, direction = head.args
+    held, others = [], []
+    for factor in sp.Mul.make_args(expression):
+        waits = any(variable in part.free_symbols for part in factor.atoms(sp.Subs))
+        (held if waits else others).append(factor)
+    if not others:
+        return head
+    value = limit_by_substitution(sp.Mul(*held), variable, point)
+    if value is None:
+        return head
+    rest = _limit(sp.Limit(sp.Mul(*others), variable, point, dir=str(direction)))
+    if rest.has(sp.Limit, sp.AccumBounds) or rest.is_finite is not True:
+        return head
+    return value * rest
 
 
 # SymPy limitation, still in 1.15.0rc3: for a real `a` of unknown sign, `limit(x**a, x,

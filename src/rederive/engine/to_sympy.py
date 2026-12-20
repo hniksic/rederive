@@ -84,6 +84,12 @@ from rederive.engine.printer import (
     tree,
 )
 from rederive.engine.reach import POWER_BITS, explodes
+from rederive.engine.scopes import (
+    binds_first,
+    function_of_second,
+    kept_apart,
+    replaced,
+)
 from rederive.engine.sets import (
     MOST_TERMS,
     ElidedSet,
@@ -1108,6 +1114,7 @@ class Declare(sp.Function):
 # -- a computation held back until a pipeline asks for it --------------------
 
 
+@function_of_second
 class Taylor(sp.Function):
     """`TAYLOR(u, x, a, n)`, unevaluated until `.doit()`.
 
@@ -1235,6 +1242,7 @@ def _at_the_point(
     return None if isinstance(limit, sp.Limit) else limit
 
 
+@binds_first
 class MovingLimit(sp.Function):
     """`LIM(u, x, a)` where `a` mentions `x`: a deferred substitution.
 
@@ -1306,9 +1314,10 @@ class MovingLimit(sp.Function):
     def _substituted(
         expression: sp.Basic, variable: sp.Basic, point: sp.Basic
     ) -> sp.Basic:
-        return expression.subs(variable, point)
+        return _apart_from(expression, variable, point).subs(variable, point)
 
 
+@binds_first
 class AnyMovingLimit(MovingLimit):
     """A `MovingLimit` under Branch Any, whose substitution takes each root of a power
     whatever the sign of its base (see `any_root`): `LIM(SQRT(y), y, y*x^2)` is
@@ -1318,6 +1327,7 @@ class AnyMovingLimit(MovingLimit):
     def _substituted(
         expression: sp.Basic, variable: sp.Basic, point: sp.Basic
     ) -> sp.Basic:
+        expression = _apart_from(expression, variable, point)
         # Without assumptions, so that sympy keeps the root of a power for `any_root`.
         symbols = (expression.free_symbols | point.free_symbols) - {variable}
         plain = {
@@ -1338,6 +1348,17 @@ class AnyMovingLimit(MovingLimit):
             lambda e: e.is_Pow and e.exp.is_Rational and not e.exp.is_Integer, rooted
         )
         return substituted.xreplace({dummy: symbol for symbol, dummy in plain.items()})
+
+
+def _apart_from(
+    expression: sp.Basic, variable: sp.Basic, point: sp.Basic
+) -> sp.Basic:
+    """`expression` with no variable to capture one in `point`, put in for `variable`;
+    raises where that can't be."""
+    kept = kept_apart(expression, {variable: point})
+    if kept is None:
+        raise ValueError("a function of its variable can't take the point")
+    return kept
 
 
 def _scaled_integral(
@@ -1372,6 +1393,7 @@ class Approx(sp.Function):
         return self.func(sp.diff(value, variable), digits)
 
 
+@function_of_second
 class Antidifference(sp.Function):
     """`SUM(u, n)` with no limits, unevaluated until `.doit()`.
 
@@ -1417,6 +1439,7 @@ class Antidifference(sp.Function):
             return self
 
 
+@function_of_second
 class Antiquotient(sp.Function):
     """`PRODUCT(u, n)` with no limits, unevaluated until `.doit()`.
 
@@ -5947,7 +5970,9 @@ def _substituted_exactly(conv: Converter, args: list) -> sp.Basic:
     of `v1, ...`, so `SUBST(u, v, 1)` sets every variable of the vector `v` to 1, as
     Groebner basis programs take a monomial's coefficient (a variable instead of the
     number may yet be a vector of values, so that call stands). A variable bound in
-    `u`, as a sum's index, is not replaced. Any other argument list leaves the call
+    `u`, as a sum's index, is not replaced, and is renamed where `w` mentions another of
+    its name. An indefinite integral or the like that can't take a value inside it is then
+    a `SUBS` (see `scopes`). Any other argument list leaves the call
     standing."""
     if len(args) < 3 or len(args) % 2 == 0:
         raise TypeError("not pairs")
@@ -5968,50 +5993,10 @@ def _substituted_exactly(conv: Converter, args: list) -> sp.Basic:
             mapping = dict(zip(target.args, replacement.args, strict=False))
         else:
             mapping = {target: replacement}
-        value = settled(replaced_exactly(value, mapping))
+        value = settled(replaced(value, mapping))
         if number + 2 < len(pairs):
             (value,) = conv.simplified_values([value])
     return value
-
-
-def replaced_exactly(value: sp.Basic, mapping: dict[sp.Basic, sp.Basic]) -> sp.Basic:
-    """`value` with each subexpression that is a key of `mapping` replaced by its value,
-    all at once; inside a sum, product, integral or limit, its bound variable is left
-    alone.
-
-    A relation is rebuilt unevaluated, as conversion builds one, so that simplifying
-    the result decides it as it decides the relation written out (see
-    `pipeline._relation`): sympy would decide `x = #i` false for a real `x`, where
-    `[x = #i]` stands, and fail on `x < #i`, where `[x < #i]` stands."""
-    if value in mapping:
-        return mapping[value]
-    if not value.args or isinstance(value, StringLiteral):
-        return value
-    if isinstance(value, sp.Derivative) and any(
-        variable in mapping for variable in value.variables
-    ):
-        return value.subs(mapping)
-    bound = getattr(value, "bound_symbols", ()) or ()
-    if isinstance(value, (Antidifference, Antiquotient, MovingLimit)):
-        bound = (value.args[1],)
-    inner = (
-        {key: new for key, new in mapping.items() if key not in bound}
-        if bound
-        else mapping
-    )
-    if not inner:
-        return value
-    if isinstance(value, (Vector, SetOf)):
-        return value.func(*(replaced_exactly(part, inner) for part in value.args))
-    parts = [replaced_exactly(part, inner) for part in value.args]
-    if all(new is old for new, old in zip(parts, value.args, strict=True)):
-        return value
-    try:
-        if isinstance(value, Relational):
-            return value.func(*parts, evaluate=False)
-        return value.func(*parts)
-    except Exception:
-        return value.xreplace(dict(zip(value.args, parts, strict=True)))
 
 
 _PREDICATE_HANDLERS: dict[str, Handler] = {
@@ -7536,7 +7521,7 @@ def settled_condition(condition: sp.Basic) -> sp.Basic | None:
 # the coefficient of the unknown side, which is zero where both sides are numbers, and
 # raises `TypeError`: `Piecewise((2, Lt(1, 0, evaluate=False)), (1, True))`. Such a
 # relation is what substituting a number into a conditional's test leaves, since
-# relations are built unevaluated (see `replaced_exactly`), so `SUBST` failed on a
+# relations are built unevaluated (see `scopes.replaced`), so `SUBST` failed on a
 # derivative of a function defined by cases. A relation of numbers is evaluated, as
 # 1.15 does, through the hooks below that decide every evaluated relation. `Piecewise`
 # and `meijerint` hold the rewriting under their own names.

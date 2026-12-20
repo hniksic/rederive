@@ -8,6 +8,7 @@ mathematics. Integrals are tested in `test_integrate.py`.
 from __future__ import annotations
 
 import pytest
+import sympy as sp
 from simplifying import COMPLEX_X, declared, declaring, parse, simp
 
 from rederive.engine.computing import Context, Definition, simplify
@@ -1539,6 +1540,66 @@ def test_a_point_in_an_integrals_variable_goes_in_only_as_a_constant():
     assert simp("LIM(INT(y^2 + F(x), x), y, x)", state=state) == "INT(F(x), x) + x^3"
     assert simp("LIM(INT(#e^(y*x^3), x), y, x^2)") == (
         "LIM(INT(#e^(x^3*y), x), y, x^2)"
+    )
+
+
+LIMITS_OF_SUBSTITUTIONS = [
+    # The point goes into that of a substitution waiting around an antiderivative.
+    ("LIM(SUBST(INT(F(a, t), t), a, t), t, 5)", "SUBS(INT(F(5, t_), t_), [t_], [5])"),
+    ("LIM(SUBST(INT(F(a, t), t), a, t), t, x)", "SUBS(INT(F(x, t_), t_), [t_], [x])"),
+    ("LIM(SUBS(INT(F(u), u), [u], [t^2]), t, 5)", "SUBS(INT(F(u), u), [u], [25])"),
+    ("LIM(SUBS(INT(F(t), t), [t], [3]) + t, t, 4)", "SUBS(INT(F(t), t), [t], [3]) + 4"),
+    # So it does beside a factor with a limit of its own, which must be finite.
+    ("LIM(F'(t^2)*SIN(t)/t, t, 0)", "F'(0)"),
+    (
+        "LIM(SUBS(INT(F(u), u), [u], [t^2])/t, t, 0)",
+        "LIM(SUBS(INT(F(u), u), [u], [t^2])/t, t, 0)",
+    ),
+    # An antiderivative of its own variable has no value at a point.
+    ("LIM(INT(F(u), u), u, 3)", "LIM(INT(F(u), u), u, 3)"),
+    ("LIM(INT(DIF(F(a, t), a), t), a, t)", "LIM(INT(DIF(F(a, t), a), t), a, t)"),
+    # Another variable only renames it, and a multiple of itself rescales it.
+    ("LIM(SUM(F(k), k), k, m)", "SUM(F(m), m)"),
+    ("LIM(INT(F(t), t), t, 2*t)", "2*INT(F(2*t), t)"),
+    # A derivative of symbolic order is no obstacle.
+    ("LIM(DIF(F(x), x, n) + a, a, x)", "DIF(F(x), x, n) + x"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LIMITS_OF_SUBSTITUTIONS, ids=str)
+def test_a_limit_of_a_substitution_goes_into_its_point(text, expected):
+    state = declaring("F")
+    assert simp(text, state=state) == expected
+    assert simp(expected, state=state) == expected
+
+
+def test_sympys_substitution_tells_a_dummy_from_a_variable_of_its_name():
+    a, t = sp.symbols("a t", real=True)
+    function, dummy = sp.Function("F"), sp.Dummy("t", real=True)
+    integral = sp.Integral(function(a * dummy, t), (dummy, 0, 1))
+    assert integral.subs(a, t) == sp.Integral(function(t * dummy, t), (dummy, 0, 1))
+
+
+def test_a_point_is_not_captured_by_a_bound_variable():
+    state = declaring("F")
+    assert simp("LIM(INT(F(a*t), t, 0, 1), a, t)", state=state) == (
+        "INT(F(t*t_), t_, 0, 1)"
+    )
+    assert simp("LIM(INT(F(y*t), t, 0, 1), y, y*t)", state=state) == (
+        "INT(F(t*t_*y), t_, 0, 1)"
+    )
+    # An indefinite sum is a function of its variable, as an integral is.
+    assert simp("LIM(SUM(F(a, k), k), a, k)", state=state) == "LIM(SUM(F(a, k), k), a, k)"
+    # A derivative at the point of another variable it mentions is a limit that is taken.
+    assert simp("LIM(DIF(F(x, y), x), x, y)", state=state) == (
+        "SUBS(DIF(F(x, y), x), [x], [y])"
+    )
+    assert simp("LIM(DIF(F(a, t), t), a, t)", state=state) == (
+        "SUBS(DIF(F(t, t_), t_), [t_], [t])"
+    )
+    # Each term of a sum takes a value of its index.
+    assert simp("SUM(INT(F(j, k), k, 1, m), j, k, k + 1)", state=state) == (
+        "INT(F(k, k_), k_, 1, m) + INT(F(k + 1, k_), k_, 1, m)"
     )
 
 
