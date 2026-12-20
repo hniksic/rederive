@@ -5,7 +5,8 @@ Rederive has no files to load; instead every session starts with those functions
 force. Where SymPy has the same function, Rederive computes it (`COMPUTED`, by a
 converter in `engine.to_sympy`), giving what the utility file's definition gives for the
 arguments Derive documents and leaving any other call standing. The others are
-definitions made in Derive's own language (`texts`).
+definitions made in Derive's own language (`texts`). INVERSE_LAPLACE, the inverse of
+LAPLACE, is the one function here that Derive's auto-loaded files don't have.
 
 Derive 6.10's files also define names its auto-load table doesn't list, which a session
 therefore doesn't know until their file is loaded: the compatibility aliases DIF_NUM,
@@ -88,6 +89,7 @@ _COMPUTED: dict[str, str] = {
     "ExponentialIntegrals": "EN",
     "FresnelIntegrals": "FRESNEL_SIN FRESNEL_COS",
     "HypergeometricFunctions": "KUMMER GAUSS",
+    "IntegrationApplications": "LAPLACE INVERSE_LAPLACE",
     "OrthogonalPolynomials": """
         CHEBYCHEV_T CHEBYCHEV_U LEGENDRE_P ASSOCIATED_LEGENDRE_P HERMITE_H HERMITE_HE
         LAGUERRE_L GENERALIZED_LAGUERRE JACOBI_P

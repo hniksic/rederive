@@ -58,13 +58,13 @@ def math_file(path, *lines):
 # -- the texts ----------------------------------------------------------------------
 
 
-def test_the_library_has_359_definitions_two_of_them_variables_and_53_computed():
-    assert len(library.DEFINED) == 359
+def test_the_library_has_358_definitions_two_of_them_variables_and_55_computed():
+    assert len(library.DEFINED) == 358
     assert library.VARIABLES == {"default1", "random_sign"}
-    assert len(library.COMPUTED) == 53
+    assert len(library.COMPUTED) == 55
     assert not library.DEFINED & library.COMPUTED
     assert library.COMPUTED <= library.FUNCTIONS
-    assert len(library.GROUPS) == 412
+    assert len(library.GROUPS) == 413
     assert len(set(library.GROUPS.values())) == 23
 
 
@@ -503,6 +503,56 @@ async def test_a_definition_of_a_special_function_s_name_replaces_it():
         "GAUSS(x)",
         "DIF(BESSEL_Y(0, x), x)",
     ) == ["x", "x^2", "-BESSEL_Y(1, x)"]
+
+
+async def test_a_standing_transform_binds_its_variable():
+    assert await answers(
+        "> F(t) :=",
+        "LAPLACE(F(t), t, s)",
+        "DIF(LAPLACE(F(t), t, s), s)",
+        "DIF(LAPLACE(F(t), t, s), t)",
+        "DIF(LAPLACE(F(a*t), t, s), a)",
+        "SUBST(LAPLACE(F(t), t, s), t, 3)",
+        "SUBST(LAPLACE(F(t), t, s), s, 3)",
+        "VARIABLES(LAPLACE(F(a*t), t, s))",
+        "DIF(INVERSE_LAPLACE(F(s), s, t), s)",
+    ) == [
+        "LAPLACE(F(t), t, s)",
+        "-LAPLACE(t*F(t), t, s)",
+        "0",
+        "LAPLACE(t*F'(a*t), t, s)",
+        "LAPLACE(F(t), t, s)",
+        "LAPLACE(F(t), t, 3)",
+        "[a, s]",
+        "0",
+    ]
+
+
+async def test_standing_transforms_are_read_back_from_a_saved_worksheet(tmp_path):
+    texts = ["LAPLACE(#e^(t^2), t, s)", "INVERSE_LAPLACE(s/(s + 1), s, t)"]
+    for name in ("s.mth", "s.dfw"):
+        session = Session()
+        for text in texts:
+            session.author(text)
+            await session.simplify(text)
+        session.save(tmp_path / name)
+        session = Session()
+        assert not session.load(tmp_path / name)
+        assert [entry.text for entry in session.entries] == [
+            text for text in texts for _ in range(2)
+        ]
+
+
+async def test_a_definition_of_a_transform_s_name_replaces_it(session, tmp_path):
+    file = math_file(
+        tmp_path / "int_apps.mth",
+        "LAPLACE(y,t,s):=INT(#e^(-s*t)*y,t,0,inf)",
+        "INVERSE_LAPLACE(y,s):=y*s",
+    )
+    assert not session.load_utility(file)
+    assert await simplified(session, "INVERSE_LAPLACE(x, 2)") == "2*x"
+    # The integral alone, as the file defines it.
+    assert await simplified(session, "LAPLACE(t, t, s)") == "IF(s > 0, 1/s^2, inf)"
 
 
 def test_a_redefinition_is_an_entry_and_is_saved(session, tmp_path):
@@ -1800,7 +1850,7 @@ LIBRARY_CASES = [
     (
         "LAPLACE",
         "> s :epsilon Real (5, inf)",
-        ("LAPLACE(t^2*EXP(5*t), t, s)", "-2/(5 - s)^3"),
+        ("LAPLACE(t^2*EXP(5*t), t, s)", "2/(s - 5)^3"),
     ),
     (
         "LAPLACE",
@@ -1810,6 +1860,176 @@ LIBRARY_CASES = [
         ("LAPLACE(t^2, t, s)", "2/s^3"),
         ("INT(#e^(-s*t)*t^2, t, 0, inf)", "IF(s > 0, 2/s^3, inf)"),
         ("LAPLACE(SIN(t), t, 2)", "1/5"),
+        # At a number, the integral: here it diverges, as `s` isn't above 3.
+        ("LAPLACE(#e^(3*t), t, 2)", "inf"),
+        ("LAPLACE(10^t, t, 1)", "inf"),
+        ("LAPLACE(#e^(a*t), t, 2)", "IF(a < 2, 1/(2 - a), inf)"),
+        ("APPROX(LAPLACE(#e^(-t^3), t, 2))", "0.3975054945"),
+        ("APPROX(LAPLACE(LN(t + 1), t, 2))", "0.1806643084"),
+        # The formula for `s > 2` has a value at 1, where the integral diverges.
+        ("LAPLACE(#e^(2*t)*SI(t), t, 1)", "INT(#e^t*SI(t), t, 0, inf)"),
+        ("LAPLACE(SIN(t), t, 2 + #i)", "1/8 - #i/8"),
+        # The variables of the function and the transform are apart.
+        ("LAPLACE(SIN(t), t, t)", "1/(t^2 + 1)"),
+        ("LAPLACE(s*t, t, s)", "1/s"),
+    ),
+    (
+        "LAPLACE",
+        "> s :epsilon Real (0, 1)",
+        ("LAPLACE(#e^(3*t), t, s)", "inf"),
+        ("LAPLACE(#e^(3*t), t, s + 3)", "1/s"),
+        # The formula for `s > 2` is finite below 2, where the integral diverges.
+        ("LAPLACE(#e^(2*t)*CI(t), t, s)", "INT(#e^(t*(2 - s))*CI(t), t, 0, inf)"),
+        ("LAPLACE(SIN(a*t), t, s)", "a/(a^2 + s^2)"),
+        ("LAPLACE(BESSEL_J(0, t), t, s)", "1/SQRT(s^2 + 1)"),
+    ),
+    (
+        "LAPLACE",
+        ("LAPLACE(t*#e^(-a*t), t, s)", "1/(a + s)^2"),
+        ("LAPLACE(#e^(a*t)*SIN(b*t), t, s)", "b/(a^2 - 2*a*s + b^2 + s^2)"),
+        ("LAPLACE(SINH(a*t), t, s)", "a/(s^2 - a^2)"),
+        ("LAPLACE(SIN(t)*COSH(t), t, s)", "(s^2 + 2)/(s^4 + 4)"),
+        ("LAPLACE(2^t, t, s)", "1/(s - LN(2))"),
+        ("LAPLACE(STEP(t - 2), t, s)", "#e^(-2*s)/s"),
+        ("LAPLACE(STEP(t - 2)*SIN(t), t, s)", "#e^(-2*s)*(SIN(2)*s + COS(2))/(s^2 + 1)"),
+        ("LAPLACE(STEP(2 - t), t, s)", "(1 - #e^(-2*s))/s"),
+        ("LAPLACE(STEP(t + 1)*t, t, s)", "1/s^2"),
+        # The place of the step may be of either sign.
+        (
+            "LAPLACE(STEP(t - a), t, s)",
+            "#e^(-a*s)*(SIGN(a) + 1)/(2*s) + (1 - SIGN(a))/(2*s)",
+        ),
+        ("LAPLACE([t, 1; SIN(t), 0], t, s)", "[[1/s^2, 1/s], [1/(s^2 + 1), 0]]"),
+    ),
+    (
+        "LAPLACE",
+        ("LAPLACE(1/SQRT(t), t, s)", "SQRT(pi)/SQRT(s)"),
+        ("LAPLACE(LN(t), t, s)", "-(LN(s) + euler_gamma)/s"),
+        ("LAPLACE(SIN(a*t)/t, t, s)", "ATAN(a/s)"),
+        ("LAPLACE(ERF(t), t, s)", "#e^(s^2/4)*(1 - ERF(s/2))/s"),
+        ("LAPLACE(BESSEL_J(0, a*t), t, s)", "1/SQRT(a^2 + s^2)"),
+        ("LAPLACE(BESSEL_I(0, t), t, s)", "1/SQRT(s^2 - 1)"),
+        (
+            "LAPLACE(COS(t)/SQRT(t), t, s)",
+            "SQRT(pi)*COS(ATAN(1/s)/2)/(s^2 + 1)^(1/4)",
+        ),
+        ("LAPLACE(#e^(-t)*BESSEL_I(0, t), t, s)", "1/SQRT(s^2 + 2*s)"),
+        ("LAPLACE(#e^t*BESSEL_I(0, t), t, s)", "1/SQRT(s^2 - 2*s)"),
+        (
+            "LAPLACE(#e^(-t)*SIN(t^2), t, s)",
+            "-4*(1/4)!*(3/4)!*(2*FRESNEL_COS(SQRT(2)*(s + 1)/(2*SQRT(pi)))*COS(s^2/4 + "
+            "s/2 + 1/4) + 2*FRESNEL_SIN(SQRT(2)*(s + 1)/(2*SQRT(pi)))*SIN(s^2/4 + s/2 + "
+            "1/4) - SQRT(2)*SIN(s^2/4 + s/2 + pi/4 + 1/4))/(3*SQRT(pi))",
+        ),
+        (
+            "LAPLACE(COSH(t)*ERF(SQRT(t)), t, s)",
+            "1/(2*(s + 1)*SQRT(s + 2)) + 1/(2*SQRT(s)*(s - 1))",
+        ),
+        ("LAPLACE(1 + t^n, t, s)", "IF(n > -1, s^(-n)*n!/s + 1/s, inf)"),
+    ),
+    (
+        "LAPLACE",
+        # Sympy's tables give wrong transforms of these: `-#e^(-s)*EI(-s)` for the first.
+        ("LAPLACE(1/(t + 1), t, s)", "-#e^s*EI(-s)"),
+        ("LAPLACE(LN(2*t + 3), t, s)", "(LN(3) - #e^(3*s/2)*EI(-3*s/2))/s"),
+        ("LAPLACE(BESSEL_Y(0, -2*t), t, s)", "LAPLACE(BESSEL_Y(0, -2*t), t, s)"),
+        # And these without the condition on the parameter.
+        ("LAPLACE(t^n, t, s)", "IF(n > -1, s^(-n)*n!/s, inf)"),
+        (
+            "LAPLACE(#e^(-a*t^2), t, s)",
+            "IF(a > 0, SQRT(pi)*#e^(s^2/(4*a))*(1 - ERF(s/(2*SQRT(a))))/(2*SQRT(a)), "
+            "LAPLACE(#e^(-a*t^2), t, s))",
+        ),
+    ),
+    (
+        "LAPLACE",
+        # No transform: the first integral diverges for every `s`.
+        ("LAPLACE(1/t, t, s)", "inf"),
+        ("LAPLACE(#e^(t^2), t, s)", "LAPLACE(#e^(t^2), t, s)"),
+        ("LAPLACE(TAN(t), t, s)", "LAPLACE(TAN(t), t, s)"),
+        ("LAPLACE(t, 3, s)", "LAPLACE(t, 3, s)"),
+        # Exponents that are `t` times a function of it.
+        ("LAPLACE(t^t, t, s)", "LAPLACE(t^t, t, s)"),
+        ("LAPLACE(#e^(-t*ATAN(t)), t, s)", "LAPLACE(#e^(-t*ATAN(t)), t, s)"),
+        # It divides by 0 for `t < 1`.
+        ("LAPLACE(t/STEP(t - 1), t, s)", "LAPLACE(2*t/(SIGN(t - 1) + 1), t, s)"),
+        # The terms of `1 - STEP(t - 1)` diverge, but not the integral.
+        (
+            "LAPLACE(STEP(1 - t)/(t - 2)^2, t, s)",
+            "LAPLACE((SIGN(1 - t) + 1)/(2*(t - 2)^2), t, s)",
+        ),
+    ),
+    (
+        "INVERSE_LAPLACE",
+        ("INVERSE_LAPLACE(1/s, s, t)", "1"),
+        ("INVERSE_LAPLACE(1/(s^2 + a^2), s, t)", "SIN(a*t)/a"),
+        ("INVERSE_LAPLACE(1/(s^2 + a), s, t)", "SIN(SQRT(a)*t)/SQRT(a)"),
+        (
+            "INVERSE_LAPLACE(1/((s + a)*(s + b)), s, t)",
+            "#e^(-b*t)/(a - b) - #e^(-a*t)/(a - b)",
+        ),
+        (
+            "INVERSE_LAPLACE((s + 3)/(s^2 + 2*s + 5), s, t)",
+            "#e^(-t)*(COS(2*t) + SIN(2*t))",
+        ),
+        (
+            "INVERSE_LAPLACE(32*(3*s^2 - 18*s + 11)/(s^2 - 6*s + 25)^3, s, t)",
+            "4*t^2*#e^(3*t)*SIN(4*t)",
+        ),
+        (
+            "INVERSE_LAPLACE(1/(s^4 + 1), s, t)",
+            "#e^(-SQRT(2)*t/2)*SIN(SQRT(2)*t/2 + pi/4)/2 - "
+            "#e^(SQRT(2)*t/2)*COS(SQRT(2)*t/2 + pi/4)/2",
+        ),
+        ("INVERSE_LAPLACE(1/s^2, s, 3)", "3"),
+        ("INVERSE_LAPLACE([1/s, 1/s^2], s, t)", "[1, t]"),
+        ("INVERSE_LAPLACE(LAPLACE(ERF(t), t, s), s, t)", "ERF(t)"),
+    ),
+    (
+        "INVERSE_LAPLACE",
+        ("INVERSE_LAPLACE(#e^(-2*s)/s, s, t)", "SIGN(t - 2)/2 + 1/2"),
+        (
+            "INVERSE_LAPLACE(2*#e^(-2*s)*(2*s^2 + 2*s + 1)/s^3, s, t)",
+            "t^2*SIGN(t - 2)/2 + t^2/2",
+        ),
+        ("INVERSE_LAPLACE(#e^(-pi*s)/(s^2 + 1), s, t)", "-(SIGN(t - pi) + 1)*SIN(t)/2"),
+        # For a negative `a` no function has this transform.
+        ("INVERSE_LAPLACE(#e^(-a*s)/s, s, t)", "INVERSE_LAPLACE(#e^(-a*s)/s, s, t)"),
+        "> a :epsilon Real (0, inf)",
+        ("INVERSE_LAPLACE(#e^(-a*s)/s, s, t)", "SIGN(t - a)/2 + 1/2"),
+    ),
+    (
+        "INVERSE_LAPLACE",
+        ("INVERSE_LAPLACE(1/SQRT(s), s, t)", "1/(SQRT(pi)*SQRT(t))"),
+        ("INVERSE_LAPLACE(1/(SQRT(s)*(s - 1)), s, t)", "#e^t*ERF(SQRT(t))"),
+        ("INVERSE_LAPLACE(LN(s)/s, s, t)", "-LN(t) - euler_gamma"),
+        ("INVERSE_LAPLACE(1/SQRT(s^2 + a^2), s, t)", "BESSEL_J(0, a*t)"),
+        ("INVERSE_LAPLACE(#e^(-SQRT(s))/s, s, t)", "1 - ERF(1/(2*SQRT(t)))"),
+        (
+            "INVERSE_LAPLACE(1/s^n, s, t)",
+            "IF(n > 0, t^(n - 1)/(n - 1)!, INVERSE_LAPLACE(s^(-n), s, t))",
+        ),
+    ),
+    (
+        "INVERSE_LAPLACE",
+        # Impulses, which are no functions; sympy drops the one in `s/SQRT(s^2 + 1)`.
+        ("INVERSE_LAPLACE(1, s, t)", "INVERSE_LAPLACE(1, s, t)"),
+        ("INVERSE_LAPLACE(s/(s + 1), s, t)", "INVERSE_LAPLACE(s/(s + 1), s, t)"),
+        (
+            "INVERSE_LAPLACE(s/SQRT(s^2 + 1), s, t)",
+            "INVERSE_LAPLACE(s/SQRT(s^2 + 1), s, t)",
+        ),
+        # Sympy's answers to these are wrong.
+        ("INVERSE_LAPLACE(SQRT(s), s, t)", "INVERSE_LAPLACE(SQRT(s), s, t)"),
+        (
+            "INVERSE_LAPLACE(1/(SQRT(s) + 2)^2, s, t)",
+            "INVERSE_LAPLACE(1/(SQRT(s) + 2)^2, s, t)",
+        ),
+        ("INVERSE_LAPLACE(GAMMA(s), s, t)", "INVERSE_LAPLACE((s - 1)!, s, t)"),
+        (
+            "INVERSE_LAPLACE(1/(s^5 + s + 1), s, t)",
+            "INVERSE_LAPLACE(1/(s^5 + s + 1), s, t)",
+        ),
     ),
     (
         "FOURIER",

@@ -325,7 +325,7 @@ TANGENT(x^2, x, 1)        2x - 1
 | Linear algebra | `ADJOINT(M)`, `NULL_SPACE(M)`, `EXACT_EIGENVECTOR(M, λ)`, `JACOBIAN(u, α)` |
 | Curves | `TANGENT(y, x, x0)`, `PERPENDICULAR(y, x, x0)`, `CURVATURE(y, x)`, `IMP_DIF(u, x, y)` |
 | Integration | `ARC_LENGTH(y, x, x1, x2)`, `VOLUME_OF_REVOLUTION(y, x, x1, x2)`, `INT_PARTS(u, v, x)` |
-| Transforms | `LAPLACE(y, t, s)`, `FOURIER(y, t, t1, t2, n)`, `PADE(y, x, x0, n, d)` |
+| Transforms | `LAPLACE(y, t, s)`, `INVERSE_LAPLACE(y, s, t)`, `FOURIER(y, t, t1, t2, n)`, `PADE(y, x, x0, n, d)` |
 | Data | `POLY_INTERPOLATE(A, x)`, `DIF_DATA(A)`, `INT_DATA(A)` |
 | Differential equations | `DSOLVE1(p, q, x, y, x0, y0)`, `DSOLVE2(p, q, r, x, c1, c2)`, `RK(r, v, v0, h, n)` |
 | Recurrences | `LIN1_DIFFERENCE(p, q, x, x0, y0)`, `LIN2_CCF(p, q, r, x, c1, c2)` |

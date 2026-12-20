@@ -535,7 +535,6 @@ TEXTS: dict[str, tuple[str, ...]] = {
         "POLAR_DIF(r, θ, default1):=PARA_DIF([r*COS(θ), r*SIN(θ)], θ, default1)",
     ),
     "IntegrationApplications": (
-        "LAPLACE(y, t, s):=INT(#e^(- s*t)*y, t, 0, inf)",
         (
             "FOURIER(y, t, t1, t2, n):=1/(t2 - t1)*INT(y, t, t1, t2) + 2/(t2 - "
             "t1)*SUM(COS(2*pi*m_*t/(t2 - t1))*INT(y*COS(2*pi*m_*t/(t2 - t1)), t, t1, "

@@ -148,6 +148,13 @@ def never_negative(expression: sp.Basic) -> bool:
     return reach is not None and _holds(Q.nonnegative, reach)
 
 
+def bounded_above(expression: sp.Basic, context: Context) -> bool:
+    """Whether the declared intervals keep `expression` below some number."""
+    box = _attempt(lambda: _box(expression, context)) or _UNDECLARED
+    reach = box.range_of(expression)
+    return reach is not None and reach.high.is_finite is True
+
+
 def _connected(test: sp.Basic, context: Context) -> bool | None:
     """Decide a conjunction, disjunction or negation from its operands."""
     if isinstance(test, sp.Not):

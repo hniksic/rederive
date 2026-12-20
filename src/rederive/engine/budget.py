@@ -60,6 +60,8 @@ __all__ = [
     "NORMAL_FORM",
     "RESPELLED",
     "REWRITING",
+    "TABLED",
+    "TRANSFORMED",
     "TRIGONOMETRIC",
     "OutOfWork",
     "budgeted",
@@ -102,6 +104,14 @@ NORMAL_FORM = 10_000_000
 #: suite; none in the worksheets.
 RESPELLED = 1_000_000
 
+
+#: A Laplace transform, or an inverse one, by sympy's tables of rules, and the proof of
+#: one from the integral that defines it, which finds it where the tables don't. In a
+#: sweep of 250 transforms the most the tables need is 1.4 million units, for
+#: `LAPLACE(ATAN(t), t, s)`, and the most a proof needs is 1.5 million, for
+#: `INVERSE_LAPLACE(1/(SQRT(s)*(s + 1)), s, t)`.
+TABLED = 2_000_000
+TRANSFORMED = 5_000_000
 
 #: A square-free factorization of a radicand over the field its numeric roots span,
 #: done to take powers out of a root. The most one needs is 15,000 units, in the suite.

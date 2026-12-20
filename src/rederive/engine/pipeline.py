@@ -92,6 +92,7 @@ from rederive.engine.intervals import (
     never_negative,
     settled,
 )
+from rederive.engine.laplace import inverse_transform, transform
 from rederive.engine.logarithms import (
     numbers_joined,
     root_of_rational,
@@ -146,6 +147,7 @@ from rederive.engine.to_sympy import (
     residues_as_floors,
     unwritten,
 )
+from rederive.engine.transforms import InverseLaplace, Laplace
 from rederive.engine.vocabulary import INVERSE_HYPERBOLIC, in_vocabulary
 from rederive.model.expr import Kind, Node
 from rederive.syntax import DeriveSyntaxError, parse_expression, write_expression
@@ -2806,6 +2808,10 @@ def _worked_out(head: sp.Basic, context: Context) -> sp.Basic:
         return _limit(head) if geometric is None else geometric
     if isinstance(head, Antidifference):
         return _antidifference(head, context)
+    if isinstance(head, Laplace):
+        return transform(head, lambda inner: _worked_out(inner, context), context)
+    if isinstance(head, InverseLaplace):
+        return inverse_transform(head, lambda inner: _worked_out(inner, context))
     if isinstance(head, sp.Derivative):
         cases = _by_cases(head.expr, set(head.variables))
         if cases is not None:

@@ -101,6 +101,7 @@ from rederive.engine.sets import (
     size,
 )
 from rederive.engine.special import Gauss, Kummer, bessel
+from rederive.engine.transforms import InverseLaplace, Laplace
 from rederive.engine.vectors import (
     Vector,
     column,
@@ -1477,6 +1478,8 @@ CALCULUS_HEADS = (
     MovingLimit,
     AnyMovingLimit,
     Taylor,
+    Laplace,
+    InverseLaplace,
     Approx,
 )
 
@@ -10461,6 +10464,27 @@ def _rotation(about: Callable[[sp.Basic], sp.MatrixBase]) -> Handler:
     return handler
 
 
+def _laplace_transform(head: type[sp.Function]) -> Handler:
+    """`LAPLACE(y, t, s)` and `INVERSE_LAPLACE(y, s, t)`, unevaluated (see `laplace`).
+    Vectors, matrices and sets are transformed element by element, and an equation on
+    both sides, as `INT` does it."""
+
+    def handler(conv: Converter, args: list) -> sp.Basic:
+        function, variable, point = args
+        if type(variable) is not sp.Symbol:
+            raise TypeError("not a variable")
+        if isinstance(function, Vector):
+            return mapped(function, lambda each: handler(conv, [each, variable, point]))
+        if isinstance(function, SetOf):
+            return SetOf(*(handler(conv, [e, variable, point]) for e in function.args))
+        if isinstance(function, sp.Equality):
+            sides = (handler(conv, [side, variable, point]) for side in function.args)
+            return sp.Eq(*sides, evaluate=False)
+        return head(_point(function), variable, _point(point))
+
+    return handler
+
+
 #: The converters of the utility library's functions that sympy computes.
 _COMPUTED: dict[str, Handler] = {
     "NTH_PRIME": _of_positive(sp.prime),
@@ -10502,6 +10526,8 @@ _COMPUTED: dict[str, Handler] = {
     "BESSEL_I": _bessel(sp.besseli),
     "BESSEL_K": _bessel(sp.besselk),
     "KUMMER": _special(Kummer, 3),
+    "LAPLACE": _laplace_transform(Laplace),
+    "INVERSE_LAPLACE": _laplace_transform(InverseLaplace),
     "GAUSS": _special(Gauss, 4),
     "ELLIPTIC_F": _elliptic_f_at_one,
     "ELLIPTIC_E": _elliptic_e_at_one,

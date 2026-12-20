@@ -95,7 +95,6 @@ from rederive.engine.context import (
     Precision,
     SettingValue,
     StepLimitExceeded,
-    library_definition,
 )
 from rederive.engine.fresh import forgotten
 from rederive.engine.from_sympy import (
@@ -2282,7 +2281,7 @@ class _Evaluator(Converter):
             return set()
         if kind in (Kind.CALL, Kind.APPLY):
             head, *children = children
-            if kind is Kind.CALL:
+            if kind is Kind.CALL and not self._taken_from_library(str(head.value)):
                 inner = _bound_by(str(head.value), children)
                 if inner:
                     body, _, *rest = children
@@ -2348,10 +2347,7 @@ class _Evaluator(Converter):
                 for index, argument in enumerate(arguments)
                 if self._left_out(argument)
             )
-            value = self._entered(name, definition, values, taken, left_out, arguments)
-            if name == "LAPLACE" and definition is library_definition(name):
-                return _transform_where_it_converges(sympy_of(value), values)
-            return value
+            return self._entered(name, definition, values, taken, left_out, arguments)
         if (
             self.context.store.held
             and not self.env.writing
@@ -6388,45 +6384,6 @@ def _total(
     return divided(sp.Integer(1), total) if backwards else total
 
 
-def _transform_where_it_converges(value: sp.Basic, arguments: list[sp.Basic]) -> sp.Basic:
-    """The library's `LAPLACE(y, t, s)`, whose body is the integral of `#e^(-s*t)*y`
-    over `t` from 0 to `inf`, as the function of `s` it defines.
-
-    The Laplace transform is defined on the half-plane of `s` where its integral
-    converges, so where the integral converges beyond a bound on `s`, the transform is
-    its value there: `LAPLACE(SIN(t), t, s)` is `1/(s^2 + 1)`, which the integral is
-    for `s > 0`, rather than the conditional the integral alone gives for an `s` of any
-    sign. A condition of another shape, or none, leaves the integral's value as it is.
-
-    Derive 6.10 gives `INT(#e^(-s*t)*SIN(t), t, 0, inf)` for `LAPLACE(SIN(t), t, s)`: its
-    utility only writes out the integral. Rederive gives `1/(s^2 + 1)`, the transform as
-    it is used, valid where it converges. This departure is the maintainer's decision,
-    made after reviewing Derive's answer; don't change it to follow Derive without asking.
-    """
-    if len(arguments) != 3 or type(arguments[2]) is not sp.Symbol:
-        return value
-    if not isinstance(value, sp.Piecewise) or len(value.args) != 2:
-        return value
-    (transform, condition), (_, otherwise) = value.args
-    if otherwise is not sp.true or not _beyond_a_bound(condition, arguments[2]):
-        return value
-    return transform
-
-
-def _beyond_a_bound(condition: sp.Basic, variable: sp.Symbol) -> bool:
-    """Whether `condition` says that `variable`, or its real part, exceeds a real bound
-    free of it: a half-line, or a half-plane of the complex numbers."""
-    if isinstance(condition, (sp.StrictGreaterThan, sp.GreaterThan)):
-        above, bound = condition.args
-    elif isinstance(condition, (sp.StrictLessThan, sp.LessThan)):
-        bound, above = condition.args
-    else:
-        return False
-    if above != variable and above != sp.re(variable):
-        return False
-    return not bound.has(variable) and bound.is_extended_real is True
-
-
 def _draws(node: Node) -> bool:
     """Whether `node` calls `RANDOM`, so that a sum of it must draw for each term: as
     one expression over a symbolic index it would draw once."""
@@ -7286,11 +7243,12 @@ def _mentioned_in(node: Node) -> tuple[frozenset[str], frozenset[str]] | None:
 def _bound_by(name: str, arguments: list[Node]) -> frozenset[str]:
     """The variables the call of `name` on `arguments` binds in its first argument: those
     of a binding built-in whose value doesn't depend on them, such as the index of
-    `SUM(k, k, 1, n)` and the variable of a definite integral or a limit. The
+    `SUM(k, k, 1, n)` and the variable of a definite integral, a limit or a transform. The
     variable of `DIF`, `TAYLOR` and an indefinite `INT`, `SUM` or `PRODUCT` is not
     bound, their value being a function of it: `VARIABLES(DIF(x*y, y))` is `[x, y]`,
     as in Derive 6.10."""
-    if name not in BINDING_FUNCTIONS or len(arguments) < 2:
+    transform = name in ("LAPLACE", "INVERSE_LAPLACE")
+    if not (transform or name in BINDING_FUNCTIONS) or len(arguments) < 2:
         return frozenset()
     if name in ("DIF", "TAYLOR") or (
         name in ("INT", "SUM", "PRODUCT") and len(arguments) < (4 if name == "INT" else 3)

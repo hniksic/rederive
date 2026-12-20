@@ -125,6 +125,7 @@ _ORDERINGS = ("<", "<=", ">", ">=")
 _FUNCTION_NAMES = {
     "Antidifference": "SUM",
     "Antiquotient": "PRODUCT",
+    "InverseLaplace": "INVERSE_LAPLACE",
     "MovingLimit": "LIM",
     "AnyMovingLimit": "LIM",
     "Substitution": "SUBS",

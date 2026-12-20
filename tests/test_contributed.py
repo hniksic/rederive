@@ -492,6 +492,15 @@ async def test_inverse_laplace_transforms(tmp_path):
     ]
 
 
+async def test_the_library_s_transforms_stand_beside_the_package_s(tmp_path):
+    session = loaded(tmp_path, "LaplaceTransforms", LAPLACE)
+    assert await answers(
+        session,
+        "InvLaplace(1/(s^2 + 3*s + 2), s, t)",
+        "INVERSE_LAPLACE(1/(s^2 + 3*s + 2), s, t)",
+    ) == ["#e^(-t) - #e^(-2*t)", "#e^(-t) - #e^(-2*t)"]
+
+
 async def test_an_inverse_transform_stores_what_simplifying_again_leaves(
     tmp_path, monkeypatch
 ):
