@@ -5982,7 +5982,9 @@ class RederiveApp(App[None]):
             self.mode, self.message = on_line
             line = self.query_one(PromptLine)
             line.disabled = False
-            line.focus()
+            # Focused at once: `focus()` would move the focus later, after a command
+            # that ends its prompt has cleared it, leaving the keys on a hidden line.
+            self.set_focus(line)
             self.refresh_screen()
             if yes and confirmed is not None:
                 confirmed()
