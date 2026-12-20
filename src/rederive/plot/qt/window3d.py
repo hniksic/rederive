@@ -481,7 +481,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         return action
 
     def _field(self, one: forms.Field) -> QtWidgets.QLineEdit:
-        """A toolbar field that only takes focus when clicked.
+        """A toolbar field that only takes focus when clicked, or by Tab from another.
 
         The window's keys control the camera (e.g. `1` faces the xy plane), and a
         field focused on open would swallow them. Finishing an edit returns focus to
@@ -1223,10 +1223,11 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             self.reevaluate()
 
     def _show_domain(self) -> None:
-        """Show the window's current domain and grid in the fields."""
+        """Show the window's current domain and grid in the fields, leaving alone one
+        being typed into."""
         texts = (*ends(*self.xdomain), *ends(*self.ydomain), *map(entered, self.grid))
         for name, text in zip(("x0", "x1", "y0", "y1", "nx", "ny"), texts, strict=True):
-            self.fields[name].setText(text)
+            self.fields[name].present(text)
 
     def reframe(
         self,
@@ -1365,9 +1366,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             plot.limits, (("u0", "u1"), ("v0", "v1"))
         ):
             for field_name, text in zip((first, second), ends(low, high)):
-                edit = self.parameter_fields[field_name]
-                if not edit.hasFocus():
-                    edit.setText(text)
+                self.parameter_fields[field_name].present(text)
 
     def _parameters_edited(self) -> None:
         """Resample the selected plot over the parameter ranges typed in the fields.

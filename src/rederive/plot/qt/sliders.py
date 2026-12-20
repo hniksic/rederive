@@ -51,7 +51,8 @@ class _Row:
         self._sent: dict[str, str] = {}
         for field in FIELDS:
             edit = theme.field(FIELD_WIDTH)
-            # As the window's other fields, it takes the keys only when clicked.
+            # As the window's other fields, it takes the keys only when clicked, or by
+            # Tab from another.
             edit.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
             edit.editingFinished.connect(partial(self._edited, owner, name, field))
             # The number takes the place of what was typed, and the keys are the
@@ -79,11 +80,10 @@ class _Row:
             owner.type_slider(name, field, text)
 
     def show(self, slider: Slider, selected: bool) -> None:
-        """Show the slider as it is, leaving alone a field being edited."""
+        """Show the slider as it is, leaving alone a field being typed into."""
         self.shown, self._sent = dict(zip(FIELDS, slider.texts(), strict=True)), {}
         for field, text in self.shown.items():
-            if not self.fields[field].hasFocus():
-                self.fields[field].setText(text)
+            self.fields[field].present(text)
         held = self.track.blockSignals(True)
         self.track.setRange(0, slider.steps)
         self.track.setValue(slider.position)

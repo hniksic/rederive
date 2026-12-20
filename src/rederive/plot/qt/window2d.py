@@ -836,7 +836,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         return tuple(raised)
 
     def _range_field(self, one: forms.Field) -> QtWidgets.QLineEdit:
-        """A range bound field that only takes focus when clicked.
+        """A range bound field that only takes focus when clicked, or by Tab from another.
 
         Otherwise it could take focus on open and swallow the window's pan, zoom and
         trace keys, as with the 3D window's domain fields.
@@ -1373,7 +1373,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
     def _show_trange(self) -> None:
         """Show the selected plot's range in the fields, or hide them if none.
 
-        A field being edited is left alone, so a resample doesn't overwrite typing.
+        A field being typed into is left alone, so a resample doesn't overwrite typing.
         """
         plot = self._ranged_plot()
         for action in self._range_actions:
@@ -1385,9 +1385,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         )
         self.range_name.setText(named.word.format(parameter=plot.parameter))
         for name, text in zip(("low", "high"), ends(*plot.trange)):
-            edit = self.range_fields[name]
-            if not edit.hasFocus():
-                edit.setText(text)
+            self.range_fields[name].present(text)
 
     def _range_edited(self) -> None:
         """Resample the selected plot over the range typed in the fields.

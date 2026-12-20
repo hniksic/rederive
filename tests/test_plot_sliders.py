@@ -26,7 +26,7 @@ from rederive.plot import protocol as plots
 from rederive.plot.model import Plot
 from rederive.plot.protocol import PlotKind, WindowKind
 from rederive.plot.session import PlotSession, curves
-from rederive.plot.sliders import Slider, Sliders
+from rederive.plot.sliders import FIELDS, Slider, Sliders
 from rederive.plot.web import protocol as asking
 from rederive.plot.web import sampler
 from rederive.plot.web.backend import WebBackend, WorkerExecutor
@@ -570,6 +570,115 @@ def test_a_typed_slider_takes_expressions(flat):
     # A field left as it was changes nothing, not even by what it doesn't show.
     fields["value"].editingFinished.emit()
     assert slider.value == math.pi / 2
+
+
+def _shown(window, qt, plot):  # noqa: F811
+    """Add a plot and show the window, as its fields have focus only there."""
+    window.add(plot)
+    window.show()
+    window.activateWindow()
+    qt.processEvents()
+
+
+def _press(window, *keys):
+    """Press keys where the focus is. A longer name is a key, other text is typed."""
+    from pyqtgraph.Qt import QtCore, QtTest
+
+    for key in keys:
+        named = getattr(QtCore.Qt.Key, f"Key_{key}") if len(key) > 1 else key
+        QtTest.QTest.keyClick(window.focusWidget(), named)
+
+
+def _surface_fields(deep):
+    rows = deep.panel.rows
+    return [
+        *(deep.fields[name] for name in ("x0", "x1", "y0", "y1", "nx", "ny")),
+        *(rows[name].fields[field] for name in "ab" for field in FIELDS),
+    ]
+
+
+def test_tab_goes_through_the_fields_and_around(deep, qt):  # noqa: F811
+    _shown(deep, qt, _plot("a*x^2 + b*y^2", PlotKind.SURFACE, "xy", "ab"))
+    fields = _surface_fields(deep)
+    # The keys are the window's until a field is clicked.
+    assert not any(field.hasFocus() for field in fields)
+    fields[0].setFocus()
+    for field in (*fields[1:], fields[0]):
+        _press(deep, "Tab")
+        assert field.hasFocus() and field.selectedText() == field.text()
+    for field in reversed(fields):
+        _press(deep, "Backtab")
+        assert field.hasFocus()
+
+
+def test_tab_applies_the_field_it_leaves(deep, qt):  # noqa: F811
+    _shown(deep, qt, _plot("a*x^2 + b*y^2", PlotKind.SURFACE, "xy", "ab"))
+    deep.fields["x0"].setFocus()
+    deep.fields["x0"].selectAll()
+    _press(deep, "-", "2", "Tab")
+    assert deep.xdomain == (-2, 5)
+    _press(deep, "3", "Tab")
+    assert deep.xdomain == (-2, 3)
+    # A value that widens the range does so in the field Tab goes to, which, left
+    # alone, doesn't take it back.
+    fields = deep.panel.rows["a"].fields
+    fields["value"].setFocus()
+    fields["value"].selectAll()
+    _press(deep, "-", "9", "Tab")
+    assert fields["low"].selectedText() == "-9"
+    _press(deep, "Tab")
+    assert (deep.sliders["a"].value, deep.sliders["a"].low) == (-9, -9)
+
+
+def test_tab_leaves_the_fields_it_passes_as_they_are(deep, qt):  # noqa: F811
+    _shown(deep, qt, _plot("a*x", PlotKind.SURFACE, "xy", "a"))
+    deep.fields["x0"].setText("-2π")
+    deep._edited()
+    domain = deep.xdomain
+    assert domain[0] == -2 * math.pi
+    deep.fields["x0"].setFocus()
+    _press(deep, "Tab", "Tab")
+    assert deep.xdomain == domain
+
+
+def test_an_answer_leaves_what_is_typed_meanwhile(qt):  # noqa: F811
+    window3d = pytest.importorskip("rederive.plot.qt.window3d")
+    window = window3d.Window3D(1, QueuedSession(), grid=16)
+    _shown(window, qt, _plot("x*y", PlotKind.SURFACE, "xy"))
+    window.session.run()
+    window.fields["x0"].setFocus()
+    window.fields["x0"].selectAll()
+    _press(window, "-", "2", "Tab", "1")
+    window.session.run()
+    assert window.xdomain == (-2, 5)
+    assert window.fields["x1"].text() == "1"
+    _press(window, "2", "Return")
+    window.session.run()
+    assert window.xdomain == (-2, 12)
+    window.close()
+
+
+def test_tab_goes_between_the_range_and_the_sliders(flat, qt):  # noqa: F811
+    _shown(flat, qt, _plot("[a*COS(t), SIN(t)]", PlotKind.PARAMETRIC, "t", "a"))
+    fields = flat.panel.rows["a"].fields
+    flat.range_low.setFocus()
+    flat.range_low.selectAll()
+    _press(flat, "0", "Tab")
+    assert flat.plots[0].trange == pytest.approx((0, math.pi), abs=1e-4)
+    _press(flat, "Tab")
+    assert fields["value"].hasFocus()
+    _press(flat, "Backtab")
+    assert flat.range_high.hasFocus()
+
+
+def test_tab_scrolls_to_the_slider_it_goes_to(flat, qt):  # noqa: F811
+    names = "abcdfghk"
+    _shown(flat, qt, _plot(" + ".join(names) + " + x", PlotKind.CURVE, "x", names))
+    rows = flat.panel.rows
+    rows["a"].fields["value"].setFocus()
+    _press(flat, "Backtab")
+    assert rows["k"].fields["high"].hasFocus()
+    assert not rows["k"].fields["high"].visibleRegion().isEmpty()
 
 
 def test_an_integer_slider_takes_a_wide_range(flat):

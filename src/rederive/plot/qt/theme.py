@@ -264,6 +264,10 @@ def field(width: int) -> Any:
     `.14159`, which reads as a different number. Instead, the text is elided at the end,
     and the full text returns when the field gets focus, so the value itself is always
     what is edited.
+
+    Among fields that take focus only when clicked, as those of a plot window do, Tab and
+    Shift-Tab move to the next and the previous one, around the ends. Leaving a field
+    that way finishes its edit, as Enter does.
     """
     from pyqtgraph.Qt import QtCore, QtWidgets
 
@@ -278,24 +282,77 @@ def field(width: int) -> Any:
                 #: The full text, and whether the shown text is elided.
                 self._full = ""
                 self._short = False
+                #: The text as the window set it, as it was when the field got focus, or
+                #: as Enter handed it over. Any other text is being typed.
+                self._settled = ""
 
             def setText(self, text: str) -> None:
-                self._full = text
+                self._full = self._settled = text
                 self._short = False
                 super().setText(text)
                 self._fit()
+
+            def present(self, text: str) -> None:
+                """Show the window's current value, unless another is being typed.
+
+                A field that has focus but wasn't typed into shows it too, or leaving
+                the field would look like an edit back to the old value.
+                """
+                if not self.hasFocus():
+                    self.setText(text)
+                elif self.text() == self._settled and text != self._settled:
+                    selected = self.hasSelectedText()
+                    self.setText(text)
+                    if selected:
+                        self.selectAll()
 
             def text(self) -> str:
                 return self._full if self._short else super().text()
 
             def focusInEvent(self, event: Any) -> None:
                 self._whole()
+                self._settled = super().text()
                 super().focusInEvent(event)
+
+            def focusNextPrevChild(self, onward: bool) -> bool:
+                # Qt skips fields that take focus only when clicked, which keeps it from
+                # focusing one when the window opens, so find the next one here.
+                clicked = QtCore.Qt.FocusPolicy.ClickFocus
+                if self.focusPolicy() != clicked:
+                    return bool(super().focusNextPrevChild(onward))
+                window = self.window()
+                # The children are in the order they were laid out, which is the order
+                # they are read in. Those of an open dialog are in another window.
+                fields = [
+                    one
+                    for one in window.findChildren(Fitted)
+                    if one.window() is window
+                    and one.focusPolicy() == clicked
+                    and one.isVisible()
+                    and one.isEnabled()
+                ]
+                if self not in fields:
+                    return False
+                step = 1 if onward else -1
+                following = fields[(fields.index(self) + step) % len(fields)]
+                following.setFocus(
+                    QtCore.Qt.FocusReason.TabFocusReason
+                    if onward
+                    else QtCore.Qt.FocusReason.BacktabFocusReason
+                )
+                above = following.parentWidget()
+                while above is not None:
+                    if isinstance(above, QtWidgets.QScrollArea):
+                        above.ensureWidgetVisible(following, 0, 0)
+                    above = above.parentWidget()
+                return True
 
             def keyPressEvent(self, event: Any) -> None:
                 # Never type into elided text. Focus normally restores the full
                 # text, but a key can arrive without focus.
                 self._whole()
+                if event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+                    self._settled = super().text()
                 super().keyPressEvent(event)
 
             def focusOutEvent(self, event: Any) -> None:
@@ -304,7 +361,12 @@ def field(width: int) -> Any:
                 # read the full text, not the elision.
                 self._full = super().text()
                 self._short = False
+                # Leaving a field that wasn't typed into is no edit: its text is rounded,
+                # so taking it for one would change the value.
+                untouched = self._full == self._settled
+                held = self.blockSignals(self.signalsBlocked() or untouched)
                 super().focusOutEvent(event)
+                self.blockSignals(held)
                 self._fit()
 
             def resizeEvent(self, event: Any) -> None:
