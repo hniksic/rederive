@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -70,9 +71,33 @@ SPIN = 0.12
 #: not an app command, so nothing in the terminal shows it being used, and a picture
 #: changing for no visible reason looks like a bug. So a pointer is drawn: it reaches the
 #: control, the control highlights and the curve is redrawn, and the pointer leaves.
+#: A slider is dragged the same way, and `AWAY` lets go of it too.
 REACH = "reach"
 POLAR = "polar"
 AWAY = "away"
+
+#: Frame duration while a slider is dragged, and at the end of the drag, where the
+#: pointer rests on the handle before it leaves. A surface is dragged in fewer, longer
+#: frames than a curve, as each of them costs what a spin frame does.
+SLIDE = 0.1
+SLOW_SLIDE = 0.16
+REST = 0.9
+
+
+@dataclass(frozen=True)
+class Grab:
+    """The pointer reaching the handle of the slider `name` in the last window."""
+
+    name: str
+
+
+@dataclass(frozen=True)
+class Drag:
+    """The pointer dragging the handle it reached `part` of the way to `value`."""
+
+    value: float
+    part: float
+
 
 #: Pointer outline, with its tip at the origin, and its size in chrome units. It is
 #: white with a dark outline, so it shows on light and dark toolbars.
@@ -98,6 +123,11 @@ QUIET = 0.4
 TURN = 0.15
 
 
+#: What the second pass replays: a plot request, a window to open, a step of the
+#: pointer, or a camera rotation in degrees.
+type Action = plots.Add | plots.Open | Grab | Drag | float | str
+
+
 class Recorder(readme_demo.Recorder):
     """A recorder that also tracks which plot picture goes with each frame.
 
@@ -107,9 +137,9 @@ class Recorder(readme_demo.Recorder):
 
     def __init__(self, pilot: Any) -> None:
         super().__init__(pilot)
-        #: Actions for the second pass: plot requests, polar toggle steps, or camera
-        #: rotations in degrees.
-        self.actions: list[plots.Add | float | str] = []
+        #: Actions for the second pass: plot requests, windows to open, steps of the
+        #: pointer, or camera rotations in degrees.
+        self.actions: list[Action] = []
         #: Plot picture index for each frame; zero is the empty plot window.
         self.pictures: list[int] = []
 
@@ -117,8 +147,8 @@ class Recorder(readme_demo.Recorder):
         super().snap(hold)
         self.pictures.append(len(self.actions))
 
-    def asked(self, request: plots.Add) -> plots.Placed:
-        """Record a plot request in place of the host.
+    def asked(self, request: plots.Add | plots.Open) -> plots.Placed:
+        """Record a plot request, or one for a new window, in place of the host.
 
         Every plot in this script is a new expression, so the answer always says it
         replaced nothing.
@@ -126,10 +156,14 @@ class Recorder(readme_demo.Recorder):
         self.actions.append(request)
         return plots.Placed(window=len(self.actions), replaced=False)
 
-    async def plot(self, new: bool = False, hold: float = RESULT) -> None:
-        """Plot the highlighted expression in a new window or the last one."""
+    async def plot(self, new: str = "", hold: float = RESULT) -> None:
+        """Plot the highlighted expression in the last window, or in a `new` one,
+        opened with Plot 2D or Plot 3D for `"2"` or `"3"`."""
+        if new:
+            await self.key("p", KEY)
+            await self.key(new, KEY)
         await self.key("p", KEY)
-        await self.key("n" if new else "p", hold)
+        await self.key("p", hold)
 
     def polar(self, hold: float = RESULT) -> None:
         """Record the pointer pressing the last window's polar toggle.
@@ -140,6 +174,27 @@ class Recorder(readme_demo.Recorder):
         for action, held in ((REACH, 0.9), (POLAR, 1.6), (AWAY, hold)):
             self.actions.append(action)
             self.snap(held)
+
+    def slide(
+        self,
+        name: str,
+        value: float,
+        frames: int,
+        each: float = SLIDE,
+        hold: float = RESULT,
+    ) -> None:
+        """Record the pointer dragging the slider `name` of the last window to `value`.
+
+        The pointer reaches the handle, drags it there in `frames` steps, each with the
+        plot as it is drawn at that value, rests, and leaves.
+        """
+        self.actions.append(Grab(name))
+        self.snap(REST)
+        for index in range(1, frames + 1):
+            self.actions.append(Drag(value, index / frames))
+            self.snap(each if index < frames else REST)
+        self.actions.append(AWAY)
+        self.snap(hold)
 
     def spin(self, frames: int, last: float = RESULT) -> None:
         """Rotate the camera around the last surface, one step per frame.
@@ -166,6 +221,9 @@ class Standin(PlotProxy):
     async def add(self, request: plots.Add) -> plots.Placed:
         return self._recorder.asked(request)
 
+    async def open(self, kind: plots.WindowKind) -> plots.Placed:
+        return self._recorder.asked(plots.Open(kind))
+
     def prefer(self, preferences: plots.Prefer) -> None:
         pass
 
@@ -179,10 +237,11 @@ class Standin(PlotProxy):
 async def play(rec: Recorder) -> None:
     """The session the animation shows.
 
-    Seven expressions of different kinds: a function, an equation, a parametric pair,
-    a curve switched to polar, two surfaces, and a parametric surface. Each gets its
-    own window, showing that Rederive plots each according to what it is. Two are
-    familiar pictures, so the others stand out.
+    Six expressions of different kinds: a function, an equation, a parametric pair, a
+    curve switched to polar, a surface, and a parametric surface. Each gets its own
+    window, showing that Rederive plots each according to what it is. The equation and
+    the surface have more variables than their windows have axes: the others get
+    sliders, and dragging those is what changes the picture.
     """
     # The empty worksheet, and the plot window waiting under it.
     rec.snap(READ)
@@ -191,35 +250,36 @@ async def play(rec: Recorder) -> None:
     await rec.author("x sin(2/x)")
     await rec.plot()
 
-    # An equation is drawn where it holds.
-    await rec.author("x^2 + y^2 = 4")
-    await rec.plot(new=True)
+    # An equation is drawn where it holds, here an elliptic curve. Its coefficients get
+    # sliders: the first splits an oval off the curve, and the second joins the two
+    # again, through the curve that crosses itself.
+    await rec.author("y^2 = x^3 + ax + b")
+    await rec.plot(new="2", hold=READ)
+    rec.slide("a", -3, 20, hold=0.6)
+    rec.slide("b", 3, 20)
 
     # A pair of expressions in one parameter is a path, here an unexpected heart.
     await rec.author("[sin(2t) + sin t, -cos(2t) - cos t]")
-    await rec.plot(new=True)
+    await rec.plot(new="2")
 
     # A dull curve, until read as r = f(θ) it becomes an eight-petal rose.
     await rec.author("2sin(4x)")
-    await rec.plot(new=True)
+    await rec.plot(new="2")
     rec.polar(3.4)
 
-    # Two variables make a surface, which opens a 3D window.
-    await rec.author("y(3x^2 - y^2)")
-    await rec.plot()
-    rec.spin(8)
-
-    # A sombrero, the classic surface.
-    await rec.author("cos((x^2 + y^2)/4)/(3 + x^2 + y^2)")
-    await rec.plot(new=True)
-    rec.spin(8)
+    # Two variables make a surface, in a 3D window, and the third gets a slider. It
+    # starts as a saddle, flattens along y into a trough, and closes into a bowl. The
+    # box stays as the saddle made it, so its top cuts the bowl off at a round rim.
+    await rec.author("x^2 - ay^2")
+    await rec.plot(new="3", hold=READ)
+    rec.slide("a", -1, 10, each=SLOW_SLIDE)
 
     # Three expressions in two parameters are the points of a surface in space. A
     # seashell closes the show, turning while the loop pauses: a tube winding three
     # times around the axis as it grows. Written as a scalar times a vector, it fits
     # the terminal's width.
     await rec.author("(3/2)^s [(1 + cos t) cos(3s), (1 + cos t) sin(3s), sin t - 3]")
-    await rec.plot(new=True)
+    await rec.plot(new="3")
     rec.spin(16, last=FINALE)
 
 
@@ -242,7 +302,7 @@ async def record() -> Recorder:
 
 
 def photograph(
-    actions: list[plots.Add | float | str], directory: Path
+    actions: list[Action], directory: Path
 ) -> list[tuple[Path, str, tuple[float, float] | None]]:
     """Second pass: replay the plot requests and capture the program's plot windows.
 
@@ -253,7 +313,7 @@ def photograph(
     the first plot then goes into that window.
     """
     import pyqtgraph as pg
-    from pyqtgraph.Qt import QtCore, QtWidgets
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
     from rederive.plot.qt import theme
     from rederive.plot.qt.backend import QtBackend, ThreadExecutor
@@ -336,16 +396,81 @@ def photograph(
         ratio = window.devicePixelRatioF()
         return (middle.x() * ratio, middle.y() * ratio)
 
+    def handle(track: Any) -> Any:
+        """The middle of a slider's handle, in the track's own coordinates."""
+        option = QtWidgets.QStyleOptionSlider()
+        track.initStyleOption(option)
+        return QtCore.QPointF(
+            track.style()
+            .subControlRect(
+                QtWidgets.QStyle.ComplexControl.CC_Slider,
+                option,
+                QtWidgets.QStyle.SubControl.SC_SliderHandle,
+                track,
+            )
+            .center()
+        )
+
+    def hold(window: Any, track: Any, kind: Any) -> tuple[float, float] | None:
+        """Tell a slider the pointer came to its handle, moved with it or left, and
+        return the pointer spot.
+
+        The style sheet's `:hover` colors the handle only while the track is under the
+        mouse and its handle is what the pointer is over, which the track learns from
+        hover events.
+        """
+        left = kind == QtCore.QEvent.Type.HoverLeave
+        track.setAttribute(QtCore.Qt.WidgetAttribute.WA_UnderMouse, not left)
+        at = QtCore.QPointF(-1, -1) if left else handle(track)
+        application.sendEvent(
+            track, QtGui.QHoverEvent(kind, at, track.mapToGlobal(at), at)
+        )
+        if left:
+            return None
+        spot = track.mapTo(window, at)
+        ratio = window.devicePixelRatioF()
+        return (spot.x() * ratio, spot.y() * ratio)
+
+    def fitted(window: Any) -> None:
+        """Keep a window at the size of the others. One whose plot got sliders has made
+        room for them, and a frame of the animation has one size."""
+        if (window.width(), window.height()) != WINDOW:
+            window.resize(*WINDOW)
+            settle()
+
     window = host._open(plots.WindowKind.TWO_D)
     window.show()
     settle()
     shoot(window)
+    #: The slider the pointer holds: its name, and its value when it was reached.
+    held: tuple[str, float] | None = None
     for action in actions:
-        if isinstance(action, plots.Add):
-            placed = host.add(action)
+        if isinstance(action, plots.Add | plots.Open):
+            if isinstance(action, plots.Add):
+                placed = host.add(action)
+            else:
+                placed = host.open(action.kind)
             if not isinstance(placed, plots.Placed):
-                raise SystemExit(f"{action.label} was refused: {placed}")
+                raise SystemExit(f"{action} was refused: {placed}")
             window = host.windows[placed.window]
+            settle()
+            fitted(window)
+        elif isinstance(action, Grab):
+            held = (action.name, window.sliders[action.name].value)
+            track = window.panel.rows[action.name].track
+            pointer = hold(window, track, QtCore.QEvent.Type.HoverEnter)
+            quiet(TURN)
+        elif isinstance(action, Drag):
+            assert held is not None
+            name, start = held
+            slider = window.sliders[name]
+            track = window.panel.rows[name].track
+            value = start + (action.value - start) * action.part
+            # Moving the track is what a drag does: the window hears of the new step.
+            track.setValue(
+                round((value - slider.low) / (slider.high - slider.low) * slider.steps)
+            )
+            pointer = hold(window, track, QtCore.QEvent.Type.HoverMove)
             settle()
         elif action == REACH:
             pointer = hover(window, True)
@@ -354,7 +479,12 @@ def photograph(
             window.polar_toggle.trigger()
             settle()
         elif action == AWAY:
-            pointer = hover(window, False)
+            if held is None:
+                pointer = hover(window, False)
+            else:
+                track = window.panel.rows[held[0]].track
+                pointer = hold(window, track, QtCore.QEvent.Type.HoverLeave)
+                held = None
             quiet(TURN)
         else:
             window.view.orbit(action, 0.0)
