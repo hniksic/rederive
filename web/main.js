@@ -121,6 +121,11 @@ const SLOP = 10;
 const NOTCH_ROWS = 2;
 const NOTCH_SHARE = 3;
 
+// How long a finger rests in one place before it is a long press, in
+// milliseconds: about what a phone's own long press takes.
+const HOLD = 500;
+const HELD = 'held';
+
 // What the page says while it is loading, and where it says it: in the
 // terminal itself, since that is the one thing on the page and the program
 // takes it over with the alternate screen the moment it starts.
@@ -346,20 +351,25 @@ function terminal() {
   return term;
 }
 
-// A tap is a click and a swipe is the wheel, which is the whole of what a touch
-// screen needs from this program: the menus are words on a band, pointing at
-// one is how the mouse works them on a desktop, and the wheel is how a pane, a
-// list and a page of help are scrolled.
+// A tap is a click, a swipe is the wheel and a long press is a right-click, which
+// is the whole of what a touch screen needs from this program: the menus are words
+// on a band, pointing at one is how the mouse works them on a desktop, the wheel is
+// how a pane, a list and a page of help are scrolled, and a right-click opens the
+// menu on an expression.
 //
-// xterm.js does not turn touches into mouse reports - its only touch handling
-// scrolls its own viewport, which has no scrollback here - so the reports are
-// written by hand and fed back in as
-// if the terminal had sent them. SGR, because that is the encoding the driver
-// turned on, and it is the only one that says which button was released.
+// The reports are written by hand and fed back in as if the terminal had sent them.
+// SGR, because that is the encoding the driver turned on, and it is the only one
+// that says which button was released. xterm.js has touch handling of its own, which
+// turns a swipe into the wheel but not a tap into a click. It listens on the document,
+// so a touch is stopped short of there, or each swipe would scroll twice.
 //
 // A swipe goes the way the page under it would go: a finger moving up brings in
 // what is below. It is held to the axis it set off along, and it is heard where
 // it started, which is the pane it was meant for.
+//
+// A long press is heard while the finger is still down, as a phone's own is, so
+// that the menu coming up says when to let go. The rest of that touch does nothing:
+// the menu opens under the finger, and letting go is not choosing from it.
 //
 // The touch is cancelled rather than let through: a tap the browser is allowed
 // to finish produces a second, synthetic mouse press a moment later, and the
@@ -372,7 +382,9 @@ function terminal() {
 function tapping(term, element) {
   let at = null;
   let from = null;
+  // The axis of a swipe, or HELD once the touch has been a long press.
   let axis = null;
+  let holding = null;
   const within = (value, most) => Math.min(most, Math.max(1, Math.ceil(value)));
   const measured = () =>
     (element.querySelector('.xterm-screen') || element).getBoundingClientRect();
@@ -383,25 +395,43 @@ function tapping(term, element) {
       row: within((touch.clientY - box.top) / (box.height / term.rows), term.rows),
     };
   };
+  // Press and release in one go. A finger has no button to hold down, and a press
+  // with no release would leave the program dragging.
+  const click = (button) => {
+    term.input(`\x1b[<${button};${at.column};${at.row}M`, false);
+    term.input(`\x1b[<${button};${at.column};${at.row}m`, false);
+  };
+  const dropped = () => {
+    clearTimeout(holding);
+    at = null;
+  };
+  const held = () => {
+    axis = HELD;
+    click(2);
+  };
+  for (const name of ['touchstart', 'touchmove', 'touchend']) {
+    element.addEventListener(name, (event) => event.stopPropagation());
+  }
   element.addEventListener('touchstart', (event) => {
-    if (event.touches.length !== 1) {
-      at = null;
-      return;
-    }
+    dropped();
+    if (event.touches.length !== 1) return;
     const touch = event.touches[0];
     at = cell(touch);
     from = { x: touch.clientX, y: touch.clientY };
     axis = null;
+    holding = setTimeout(held, HOLD);
     event.preventDefault();
   }, { passive: false });
   element.addEventListener('touchmove', (event) => {
     if (at === null) return;
     event.preventDefault();
+    if (axis === HELD) return;
     const touch = event.touches[0];
     const dx = from.x - touch.clientX;
     const dy = from.y - touch.clientY;
     if (axis === null) {
       if (Math.hypot(dx, dy) < SLOP) return;
+      clearTimeout(holding);
       axis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
     }
     const box = measured();
@@ -426,14 +456,11 @@ function tapping(term, element) {
         if (document.activeElement === term.textarea) term.blur();
         term.focus();
       }
-      // Press and release in one go. A finger has no button to hold down, and
-      // a press with no release would leave the program dragging.
-      term.input(`\x1b[<0;${at.column};${at.row}M`, false);
-      term.input(`\x1b[<0;${at.column};${at.row}m`, false);
+      click(0);
     }
-    at = null;
+    dropped();
   }, { passive: false });
-  element.addEventListener('touchcancel', () => { at = null; });
+  element.addEventListener('touchcancel', dropped);
 }
 
 // The browser's Back, as the program's Esc. A phone has a Back key and no Esc,

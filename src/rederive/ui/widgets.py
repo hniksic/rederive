@@ -693,7 +693,7 @@ class WorkArea(VerticalScroll):
             return
         entry = entries[selected]
         top, _, height, _ = rect if rect is not None else (0, 0, heights[selected], 0)
-        at = (entry, starts[selected], rect, self.size)
+        at = (entry, starts[selected], rect, self._tall)
         last = self._revealed
         if last is not None and last[0] is entry and last[1:] == at[1:]:
             return
@@ -727,9 +727,18 @@ class WorkArea(VerticalScroll):
         out of view. So this waits until the virtual height includes the region, or the
         rows painted, and is retried when that height changes.
 
+        Likewise a pane about to shrink, as when a menu taller than the line it replaces
+        comes back, still has its old height, and what is in view at that height may not
+        be once it has shrunk. So this also waits until the pane is no taller than it was
+        painted for, and is retried when its size changes. The height to ask for is the
+        container's, which is what limits the scroll: Textual updates it last, after
+        announcing the new virtual height.
+
         The scroll is forced because, when this content is the first to overflow, the
         scrollbar doesn't exist yet and Textual won't scroll a pane without one.
         """
+        if self.container_size.height > self._tall:
+            return
         if self._placing is not None:
             if self._rows > self.virtual_size.height:
                 return
@@ -743,6 +752,9 @@ class WorkArea(VerticalScroll):
         self.scroll_to_region(region, animate=False, force=True, immediate=True)
 
     def watch_virtual_size(self) -> None:
+        self._reveal()
+
+    def on_resize(self) -> None:
         self._reveal()
 
     def read(self, skipping: bool = False) -> None:

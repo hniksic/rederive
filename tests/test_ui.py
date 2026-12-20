@@ -2948,6 +2948,20 @@ async def test_solutions_that_first_overflow_the_pane_are_scrolled_to(app):
         assert pane.scroll_offset.y == pane.max_scroll_y
 
 
+async def test_a_new_entry_is_in_view_once_a_menu_taller_than_the_line_is_back(app):
+    # On a narrow screen the command menu wraps to more rows than the Author line takes,
+    # so the pane shrinks as the entry is made.
+    async with app.run_test(size=(41, 25)) as pilot:
+        pane = app.work_area
+        for number in range(1, 16):
+            await pilot.press("a", "x", "+", *str(number), "enter")
+            await laid_out(pilot, app, "#menu")
+            await revealed(pilot)
+            assert len(app.session.entries) == number
+            # Each entry is a row, with a blank one between.
+            assert pane.scroll_offset.y + pane.size.height >= 2 * number - 1
+
+
 #: A column of 30 numbers, which renders 59 rows tall: far taller than a 24-row
 #: terminal's 19-row pane, so one Ctrl-Up or Ctrl-Down scrolls 6 rows.
 TALL = "[" + ",".join(f"[{number}]" for number in range(100, 130)) + "]"
