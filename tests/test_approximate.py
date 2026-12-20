@@ -1057,6 +1057,109 @@ def test_a_numeric_integral_is_approximated_by_quadrature(text, expected):
     assert simp(text, APPROXIMATE) == expected
 
 
+@pytest.mark.parametrize(
+    "integral",
+    [
+        # Divergent at the infinite end, by orders of magnitude and by a logarithm.
+        "INT(#e^(t*(t - 1)), t, 0, inf)",
+        "INT(#e^t/(t + 1), t, 0, inf)",
+        "INT(1/(LN(t + 2) + t), t, 0, inf)",
+        # Divergent at a pole at an end, and at one inside.
+        "INT(1/(SIN(t) + t), t, 0, 1)",
+        "INT(1/(COS(t) - t), t, 0, 1)",
+        # Convergent, about `1.7*10^-6`, with a peak so narrow that every sample misses it
+        # and is below the exponentials computed.
+        "INT(#e^(-10^12*(t - 0.3)^2)*COS(SIN(t)), t, 0, 1)",
+        # Divergent on both sides, which cancel: toward both ends, and at two poles.
+        "INT(t/(LN(t^2 + 2) + t^2 + 1), t, -inf, inf)",
+        "INT((t + 1)/(LN(t^2 + 2) + t^2 + 1), t, -inf, inf)",
+        "INT(SIN(t)/(COS(t) - t^2), t, -2, 2)",
+        # The same at two poles far out, about -20.1 and 20.1.
+        "INT(t/((-LN(t^2 + 2) + t^2 - 400)*(t^2 + 1)), t, -inf, inf)",
+        # The sums and products diverge with the integrals of their terms.
+        "SUM(1/(LN(k) + k), k, 1, inf)",
+        "SUM(COS(k), k, 1, inf)",
+        # The first term is below the precision, and the largest isn't.
+        "SUM(#e^(-(k - 1000)^2), k, 1, inf)",
+    ],
+)
+def test_a_value_without_digits_is_not_shown(integral):
+    assert simp(f"APPROX({integral})") == integral
+
+
+def test_an_integral_is_found_at_one_digit():
+    """The terms of the integrand cancel far out, which few digits can't tell."""
+    assert simp("APPROX(INT(SQRT(t^4 + LN(t)) - t^2, t, 1, inf), 1)") == "0.5"
+
+
+@pytest.mark.parametrize("digits", [1, 3, 6])
+def test_a_divergent_integral_is_not_shown_at_few_digits(digits):
+    """Both ends diverge by a logarithm, with opposite signs."""
+    integral = "INT(ZETA(2 - t) - ZETA(t + 2), t, -1, 1)"
+    assert simp(f"APPROX({integral}, {digits})") == integral
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Really 0: odd over a symmetric range, and by cancellation to the last digit.
+        ("INT(SIN(t^3)*#e^(-t^2), t, -inf, inf)", "0"),
+        ("INT(COS(t)*#e^SIN(t)*SIN(SIN(t)^3), t, 0, 2*pi)", "0"),
+        ("APPROX(INT(COS(t)*#e^SIN(t)*SIN(SIN(t)^3), t, 0, 2*pi), 6)", "0"),
+        # The same, with halves that converge by oscillation, and by a logarithm.
+        ("INT(SIN(t)/LN(t^2 + 2), t, -inf, inf)", "0"),
+        ("INT(t/(t^2*LN(t^2 + 2)^2 + 1), t, -inf, inf)", "0"),
+        # Nearly 0: `2*pi*10^-30`, on top of what cancels.
+        (
+            "INT(10^-30 + COS(t)*#e^SIN(t)*SIN(SIN(t)^3), t, 0, 2*pi)",
+            "6.283185307*10^-30",
+        ),
+        # A value far from 1 is found to its own digits.
+        ("INT(10^-30*SIN(SIN(t)), t, 0, 1)", "4.306061031*10^-31"),
+        ("INT(#e^(-t)/(1 + LN(t + 2)), t, 700, 800)", "1.304991723*10^-305"),
+        ("INT(#e^(1000*SIN(t)), t, 0, 1)", "5.156168122*10^362"),
+        # Terms that cancel, far out and next to 0.
+        ("INT(SQRT(t^4 + LN(t)) - t^2, t, 1, inf)", "0.4980547592"),
+        ("INT((#e^t - 1 - t)/t^2*COS(SIN(t)), t, 0, 1)", "0.5143112343"),
+        # A fast oscillation and a sharp peak need more samples, and a slowly decreasing
+        # integrand more precision.
+        ("INT(SIN(1000*t)*#e^SIN(t), t, 0, 1)", "-0.0003035592665"),
+        ("INT(COS(SIN(t))/(10^-6 + (t - 1/3)^2), t, 0, 1)", "2970.133969"),
+        ("INT(1/(t^(11/10) + LN(t + 2)), t, 0, inf)", "9.957768556"),
+        (
+            "APPROX(INT(1/(t^2 + LN(t + 2)), t, 0, inf), 50)",
+            "1.6424323321858506105107239173917404344125785340616",
+        ),
+    ],
+)
+def test_a_hard_integral_is_found_to_every_digit_shown(text, expected):
+    assert simp(text if text.startswith("APPROX") else f"APPROX({text})") == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # 2.3842310290313717..., the `q`-Pochhammer symbol `(-1; 1/2)_inf/2`.
+        ("PRODUCT(1 + 1/2^k, k, 1, inf)", "2.384231029"),
+        ("PRODUCT(1 + 1/k!, k, 1, inf)", "3.682154136"),
+        ("PRODUCT(1 + #e^(-k^2), k, 1, inf)", "1.393105085"),
+        ("SUM(1/(k^2 + LN(k)), k, 1, inf)", "1.584620708"),
+        ("SUM(1/(k^2 + LN(k)), k, 1, inf) - 1.584620708", "4.055428998*10^-10"),
+        # The terms are differences that cancel far out: the second sum is Euler's
+        # constant.
+        ("SUM(1 - COS(1/k), k, 1, inf)", "0.7787585795"),
+        ("SUM(1/k - LN(1 + 1/k), k, 1, inf)", "0.5772156649"),
+        ("PRODUCT(COS(1/k), k, 1, inf)", "0.3885361533"),
+        # The terms are integrals themselves.
+        ("SUM(INT(SIN(t^k), t, 0, 1)/2^k, k, 1, inf)", "0.3570287397"),
+        # The first factor is negative, so its logarithm isn't real.
+        ("PRODUCT(1 - 2/(k^2 + LN(k)), k, 1, inf)", "-0.2631461577"),
+    ],
+)
+def test_an_infinite_series_is_found_to_every_digit_shown(text, expected):
+    assert simp(f"APPROX({text})") == expected
+
+
 def test_an_exact_closed_form_is_rounded_once():
     """A partial sum of the cosine series at 20 adds terms near 10^7 to about 0.4:
     rounded term by term, the digits that cancel are lost."""

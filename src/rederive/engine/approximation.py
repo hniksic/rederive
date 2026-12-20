@@ -71,6 +71,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from decimal import Decimal
 from fractions import Fraction
+from itertools import pairwise
 from typing import ParamSpec, TypeVar
 
 import mpmath
@@ -879,9 +880,16 @@ def _evaluated(part: sp.Basic, digits: int) -> tuple[sp.Basic, sp.Basic] | None:
     is re-evaluated with enough extra digits for that part to be correct as well.
     """
     part = _with_integrals_by_quadrature(part, digits)
-    if _oscillating_without_end(part):
+    integrals = _atoms(part, sp.Integral)
+    if any(map(_numeric_integral, integrals)) or any(
+        map(_oscillating_without_end, integrals)
+    ):
+        return None
+    if _unsummed(part, digits):
         return None
     value = _evalf(part, digits)
+    if part.has(sp.Sum, sp.Product) and _without_digits(value, digits):
+        return None
     parts = _parts(value)
     if parts is None:
         return None
@@ -907,27 +915,6 @@ def _evaluated(part: sp.Basic, digits: int) -> tuple[sp.Basic, sp.Basic] | None:
             if composed:
                 parts = _settled_parts(part, digits + extra, parts)
     return parts
-
-
-# SymPy limitation, in 1.14 (1.15.0rc3 not checked): evalf integrates over an infinite
-# range by tanh-sinh quadrature at a rising precision, up to `maxn` digits, and on an
-# oscillating integrand that never settles: `N(Integral(sin(x)*log(x), (x, 1, oo)), 15,
-# maxn=1000)` runs for many minutes. Its quadrature for oscillation must be asked for
-# (`quad="osc"`), and it estimates no error.
-def _oscillating_without_end(part: sp.Basic) -> bool:
-    """Whether `part` holds an integral over an infinite range of an integrand with a
-    trigonometric function of the variable. Such an integral is left whole where
-    `_with_integrals_by_quadrature` doesn't find its value, since sympy won't either."""
-    for integral in _atoms(part, sp.Integral):
-        for limit in integral.limits:
-            if len(limit) != 3 or not (limit[1].is_infinite or limit[2].is_infinite):
-                continue
-            if any(
-                call.has(limit[0])
-                for call in integral.function.atoms(TrigonometricFunction)
-            ):
-                return True
-    return False
 
 
 def _unresolved_imaginary(value: sp.Basic) -> bool:
@@ -1033,56 +1020,111 @@ def _agree(
     return all(abs(a - b) <= tolerance for a, b in zip(one, other))
 
 
+# SymPy issue, still in 1.15.0rc3: evalf sums a series that isn't hypergeometric by the
+# Euler-Maclaurin formula, with the integral in it from evalf, which gives a divergent one
+# a value (see `_with_integrals_by_quadrature`): `N(Sum(1/(k + log(k)), (k, 1, oo)))` is
+# `0.e+2`. It also ends a series at a term below the precision, ignoring the error that is
+# given with the sum: `N(Sum(exp(-(k - 1000)**2), (k, 1, oo)))` is 0.
+def _unsummed(part: sp.Basic, digits: int) -> bool:
+    """Whether `part` has a numeric infinite series that sympy sums with the integral of
+    its terms, and quadrature doesn't find that integral to `digits`, or one that sympy
+    takes to be 0 for its first term. An infinite product is the exponential of the series
+    of its logarithms."""
+    for found in _atoms(part, sp.Sum) | _atoms(part, sp.Product):
+        if not (
+            found.is_number
+            and len(found.limits) == 1
+            and len(found.limits[0]) == 3
+            and found.limits[0][1].is_Integer
+            and found.limits[0][2] is sp.S.Infinity
+        ):
+            continue
+        terms = found.function
+        if isinstance(found, sp.Product):
+            terms = sp.log(terms)
+        index, low, high = found.limits[0]
+        bits = mpmath.libmp.dps_to_prec(digits)
+        try:
+            if sp.hypersimp(terms.subs(index, index + low), index) is not None:
+                continue
+            # As sympy first tries it.
+            value, error = sp.Sum(terms, (index, low, high)).euler_maclaurin(
+                m=2 * bits, n=2 * bits, eps=sp.Float(2) ** -bits, eval_integral=False
+            )
+        except Exception:
+            continue
+        if not value and error:
+            # A first term below the precision ends the sum.
+            return True
+        if _with_integrals_by_quadrature(value, digits).has(sp.Integral):
+            return True
+    return False
+
+
+def _without_digits(value: sp.Basic, digits: int) -> bool:
+    """Whether sympy found `value` to fewer digits than are shown, and can't tell it from
+    0 to `digits` either."""
+    try:
+        parts = value.as_real_imag()
+    except Exception:
+        return False
+    if not all(isinstance(part, sp.Float | sp.Rational) for part in parts):
+        return False
+    size = max(abs(part) for part in parts)
+    error = max(
+        abs(part) / 2**part._prec if isinstance(part, sp.Float) else sp.Integer(0)
+        for part in parts
+    )
+    return bool(
+        error > sp.Rational(1, 10**digits) and error > size / 10 ** (digits - GUARD)
+    )
+
+
 #: Below this, an exponent is taken to give 0 when integrating over an infinite range.
 #: Far smaller than any digit an answer shows, and still cheap to compute: `#e^-x` for
 #: `x` of `10^434` takes milliseconds, while `10^43429` takes minutes.
 _VANISHING = -(10**6)
 
 
-# SymPy limitation, still in 1.15.0rc3: `N(Integral(log(t)/(1 - t), (t, 1, -1)))` is `oo`,
-# though the integral is finite, about `2.467 - 2.178*I`: the quadrature samples the
-# midpoint 0, where the integrand is infinite, and the evalf documentation says to split
-# an integral at such a point.
+# SymPy issue, still in 1.15.0rc3: evalf of an integral isn't reliable, and isn't used.
+# `N(Integral(log(t)/(1 - t), (t, 1, -1)))` is `oo`, though the integral is finite, about
+# `2.467 - 2.178*I`: the quadrature samples the midpoint 0, where the integrand is
+# infinite, and the evalf documentation says to split an integral at such a point. The
+# quadrature's absolute error is taken for a relative one, so that the peak in
+# `N(Integral(exp(-10**6*(t - 1/3)**2), (t, 0, 1)))` is missed and the value is about
+# `1.7*10^-210`, all digits claimed. And where no precision up to `maxn` is enough, as for
+# a divergent integral, the last value is returned, with a precision of one bit, the same
+# as for a value of zero.
 def _with_integrals_by_quadrature(part: sp.Basic, digits: int) -> sp.Basic:
-    """`part` with each numeric definite integral replaced by its value by quadrature.
-
-    Sympy's own evaluation goes wrong through a singularity: ZETA.MTH's `DILOG(-1)`,
-    `INT(LN(t)/(1 - t), t, 1, -1)`, passes the branch point of the logarithm at 0, and
-    sympy answers `inf`, though the integral is finite. Here the range is cut where the
-    integrand may be singular (see `_breaks`), and the quadrature is done once at
-    working precision. An integral whose error estimate is not within the digits asked
-    for is left to sympy.
-
-    Quadrature over an infinite range samples the integrand far out, and for
-    BESSEL.MTH's `INT(#e^(-z*COSH(t))*COSH(n*t), t, 0, inf)` that means `#e^-x` for `x`
-    so large that computing it (to a precision that grows with `x`) never ends, though
-    the value is far below any digit shown. So an exponential gives 0 past
-    `_VANISHING`.
-    """
-
-    def numeric(found: sp.Basic) -> bool:
-        if not isinstance(found, sp.Integral) or len(found.limits) != 1:
-            return False
-        return len(found.limits[0]) == 3 and found.is_number
-
+    """`part` with each numeric definite integral replaced by its value by quadrature,
+    or left as it is where quadrature doesn't find it to `digits`."""
     try:
         if not part.has(sp.Integral):
             return part
         return part.replace(
-            numeric, lambda found: _quadrature(found, digits), simultaneous=False
+            _numeric_integral,
+            lambda found: _quadrature(found, digits, persistent=True),
+            simultaneous=False,
         )
     except Exception:
         return part
 
 
+def _numeric_integral(found: sp.Basic) -> bool:
+    """Whether `found` is a definite integral, over one variable, that is a number."""
+    if not isinstance(found, sp.Integral) or len(found.limits) != 1:
+        return False
+    return len(found.limits[0]) == 3 and found.is_number
+
+
 def by_quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
     """The value of a numeric definite integral by quadrature, as a decimal of `digits`
-    digits, or the integral itself if the error estimate is not within them (see
-    `_with_integrals_by_quadrature`)."""
-    return _quadrature(integral, digits)
+    digits, or the integral itself if the error estimate is not within them. It is tried
+    at one precision only, so a hard integral is returned as it is."""
+    return _quadrature(integral, digits, persistent=False)
 
 
-def _quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
+def _quadrature(integral: sp.Integral, digits: int, persistent: bool) -> sp.Basic:
     """The value of a numeric definite integral by quadrature, as a decimal of `digits`
     digits, or the integral itself if it can't be found to them.
 
@@ -1095,14 +1137,14 @@ def _quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
     does. Left in the decimal, the noise would be a number of `digits` digits like any
     other, and evaluating it at more digits could not tell it apart.
     """
-    value = _quadrature_value(integral, digits)
+    value = _quadrature_value(integral, digits, persistent)
     if value is None:
         return integral
     real, imaginary = mpmath.re(value), mpmath.im(value)
     size, smaller = max(abs(real), abs(imaginary)), min(abs(real), abs(imaginary))
     if smaller and smaller < size * mpmath.mpf(10) ** -digits:
         real, imaginary = _quadrature_resolved(
-            integral, digits, (real, imaginary), size, smaller
+            integral, digits, (real, imaginary), size, smaller, persistent
         )
     number = sp.Float(real, digits)
     return number + sp.Float(imaginary, digits) * sp.I if imaginary else number
@@ -1114,12 +1156,13 @@ def _quadrature_resolved(
     parts: tuple[mpmath.mpf, mpmath.mpf],
     size: mpmath.mpf,
     smaller: mpmath.mpf,
+    persistent: bool,
 ) -> tuple[mpmath.mpf, mpmath.mpf]:
     """The parts of an integral's value one of which is below the precision of the
     other, the way `_resolved` finds them for a value sympy evaluates."""
     extra = int(mpmath.ceil(mpmath.log10(size / smaller))) + digits
     if extra <= digits + _TINY_REACH:
-        value = _quadrature_value(integral, digits + extra)
+        value = _quadrature_value(integral, digits + extra, persistent)
         if value is not None:
             again = (mpmath.re(value), mpmath.im(value))
             small = 0 if abs(parts[0]) < abs(parts[1]) else 1
@@ -1131,44 +1174,383 @@ def _quadrature_resolved(
     return tuple(part if abs(part) == size else zero for part in parts)
 
 
-# mpmath limitation, still in 1.3.0: quadrature's error estimate is at most 1, however
-# far apart its successive approximations are, so `quad(sin, [0, inf])` is about
-# `-6.6*10^23` with an error of 1, as good as 24 digits. An estimate of 1 says nothing,
-# and the value is then taken only if Gauss-Legendre quadrature agrees with it.
+def _oscillating_without_end(integral: sp.Integral) -> bool:
+    """Whether the range is infinite and the integrand has a trigonometric function of the
+    variable. Tanh-sinh quadrature that doesn't settle on such an integral at working
+    precision doesn't at a higher one either: only integration by periods may find it."""
+    return any(
+        (limit[1].is_infinite or limit[2].is_infinite)
+        and any(
+            call.has(limit[0])
+            for call in integral.function.atoms(TrigonometricFunction)
+        )
+        for limit in integral.limits
+        if len(limit) == 3
+    )
+
+
+#: The factor by which the precision may grow past the one first tried, in search of an
+#: integral's digits: 16 takes the 20 digits tried for a ten-digit answer to 320.
+_REFINEMENT = 16
+
+#: The precision by which quadrature has sampled an integrand closely enough for the
+#: digits it gained to say how many more precision can give.
+_JUDGED = 80
+
+#: The precision to which an integral whose value keeps vanishing is followed before it is
+#: taken to be zero. A value other than 0 that is smaller still, against the terms that
+#: cancel in it, is lost: `INT(COS(200*t)*#e^COS(t), t, 0, 2*pi)` is `4.96*10^(-435)`, but
+#: following it to `MAX_DIGITS` takes 40 s where the value is 0.
+_VANISHED = 300
+
+#: The degree of tanh-sinh quadrature for a sharp peak or a fast oscillation: each degree
+#: doubles the samples, and mpmath goes to 6 at 20 digits and to 12 at 1000.
+_FINE_DEGREE = 13
+
+
 def _quadrature_value(
-    integral: sp.Integral, digits: int
+    integral: sp.Integral, digits: int, persistent: bool
 ) -> mpmath.mpf | mpmath.mpc | None:
     """The value of a numeric definite integral by quadrature, correct to `digits`
-    digits of its magnitude, or None if it can't be found to them."""
+    digits of its magnitude, or None if it can't be found to them (see `_Quadrature`).
 
-    def end(value: sp.Basic) -> mpmath.mpf:
-        if value.is_infinite:
-            return mpmath.inf if value.is_extended_positive else -mpmath.inf
-        return mpmath.mpf(str(value.evalf(digits + 2 * GUARD)))
+    Over the whole line mpmath integrates `f(-t) + f(t)`, which gives a divergent
+    integral its principal value. So the value is taken only if each half is found too,
+    or is proved to converge toward its end and has no pole on the way. A pole shows in
+    cuts of the half that disagree, while the far end of a slow tail is left out alike by
+    each. Where the half oscillates, no cut settles, and poles are looked for only up to
+    `_BEYOND`.
+    """
+    from rederive.engine.integration.definite import convergent_toward
 
-    def exp(x):
-        return mpmath.mpf(0) if mpmath.re(x) < _VANISHING else mpmath.exp(x)
+    variable, *ends = integral.limits[0]
+    enough = min(digits, 2 * GUARD)
 
-    variable, low, high = integral.limits[0]
+    def found(half: sp.Integral) -> bool:
+        return _quadrature_value(half, enough, persistent) is not None
+
+    def converges(end: sp.Basic) -> bool:
+        half = sp.Integral(integral.function, (variable, 0, end))
+        if found(half):
+            return True
+        if not convergent_toward(integral.function, variable, end):
+            return False
+        if _oscillating_without_end(half):
+            return found(half.func(half.function, (variable, 0, sp.sign(end) * _BEYOND)))
+        return _Quadrature(half, enough).settled()
+
     try:
-        integrand = sp.lambdify(
-            variable, integral.function, modules=[{"exp": exp}, "mpmath"]
-        )
-        with mpmath.workdps(digits + GUARD):
-            ends = [end(low), end(high)]
-            inner = _breaks(integral.function, variable, *ends)
-            if ends[0] > ends[1]:
-                inner.reverse()
-            points = [ends[0], *inner, ends[1]]
-            value, error = mpmath.quad(integrand, points, error=True)
-            if error >= 1 and _within(value, error, digits):
-                again = mpmath.quad(integrand, points, method="gauss-legendre")
-                error = max(error, abs(again - value))
-            if not _within(value, error, digits):
-                value = _by_periods(integral, integrand, ends, inner, digits)
+        value = _Quadrature(integral, digits).value(persistent)
+        if value is None or not all(end.is_infinite for end in ends):
             return value
+        return value if all(map(converges, ends)) else None
     except Exception:
         return None
+
+
+#: How far from 0 an integrand that oscillates without end is checked for poles.
+_BEYOND = 10
+
+#: How closely, against the size of the parts, cuts of a range must agree on the value.
+#: Where both ends diverge by a logarithm with opposite signs, they differ by a few
+#: thousandths.
+_AGREEING = mpmath.mpf(10) ** -5
+
+
+#: A value by quadrature, and the estimate of its error.
+type _Estimate = tuple[mpmath.mpf | mpmath.mpc, mpmath.mpf]
+
+
+class _Quadrature:
+    """The search for the value of a numeric definite integral to `digits` digits of its
+    magnitude, by tanh-sinh quadrature.
+
+    The range is cut where the integrand may be singular (see `_breaks`). The integrand
+    is compiled for mpmath, and sampled by sympy's evaluation where that isn't enough:
+    far out, `1 - COS(1/t)` computed at a fixed precision is the noise of terms that
+    cancel, while sympy raises the precision until a sample has its digits.
+
+    Quadrature over an infinite range samples the integrand far out, and for
+    BESSEL.MTH's `INT(#e^(-z*COSH(t))*COSH(n*t), t, 0, inf)` that means `#e^-x` for `x`
+    so large that computing it (to a precision that grows with `x`) never ends, though
+    the value is far below any digit shown. So an exponential gives 0 past
+    `_VANISHING`.
+    """
+
+    def __init__(self, integral: sp.Integral, digits: int) -> None:
+        self._integral = integral
+        self._variable, self._low, self._high = integral.limits[0]
+        self._digits = digits
+        # Fewer digits leave the error estimate, and cuts of the range, too rough to tell
+        # a divergent integral.
+        self._working = max(digits, 3 * GUARD) + GUARD
+        self._compiled = sp.lambdify(
+            self._variable, integral.function, modules=[{"exp": self._exp}, "mpmath"]
+        )
+        self._integrand = self._compiled
+        #: Whether an exponential sampled was below `_VANISHING`, and whether any sample
+        #: wasn't 0.
+        self._vanished = self._seen = False
+
+    def value(self, persistent: bool) -> mpmath.mpf | mpmath.mpc | None:
+        """The value, or None if it isn't found to the digits. One not found at working
+        precision is integrated by periods, if it oscillates over an infinite range, and
+        otherwise refined, if `persistent`."""
+        try:
+            found = self._first()
+        except Exception:
+            # A function mpmath doesn't have.
+            self._integrand = self._by_sympy
+            found = self._first()
+        if self._accepts(*found):
+            return self._confirmed(found[0], self._working, persistent=persistent)
+        if persistent and self._integrand is self._compiled:
+            self._integrand = self._by_sympy
+            try:
+                other = self._first()
+            except Exception:
+                other = found
+            if self._accepts(*other):
+                return self._confirmed(other[0], self._working)
+            if other[1] < found[1] / 10:
+                found = other
+            else:
+                self._integrand = self._compiled
+        if _oscillating_without_end(self._integral):
+            with mpmath.workdps(self._working):
+                low, *inner, high = self._points()
+                return _by_periods(
+                    self._integral, self._integrand, [low, high], inner, self._digits
+                )
+        return self._refined(found[0]) if persistent else None
+
+    def _exp(self, x: mpmath.mpf | mpmath.mpc) -> mpmath.mpf | mpmath.mpc:
+        if mpmath.re(x) < _VANISHING:
+            self._vanished = True
+            return mpmath.mpf(0)
+        return mpmath.exp(x)
+
+    def _by_sympy(self, x: mpmath.mpf) -> mpmath.mpf | mpmath.mpc:
+        """The integrand at a point by sympy's evaluation, unless computing it there
+        could never end (see `_exp`)."""
+        before, self._vanished = self._vanished, False
+        try:
+            value = self._compiled(x)
+        except Exception:
+            value = mpmath.nan
+        if self._vanished:
+            return value
+        self._vanished = before
+        value = self._integral.function.evalf(
+            mpmath.mp.dps,
+            subs={self._variable: sp.Float(x, precision=mpmath.mp.prec)},
+            maxn=MAX_DIGITS,
+        )
+        return value._to_mpmath(mpmath.mp.prec)
+
+    def _sample(self, x: mpmath.mpf) -> mpmath.mpf | mpmath.mpc:
+        value = self._integrand(x)
+        self._seen = self._seen or value != 0
+        return value
+
+    def _points(self) -> list[mpmath.mpf]:
+        """The ends of the range, and the points between them where it is cut."""
+
+        def end(value: sp.Basic) -> mpmath.mpf:
+            if value.is_infinite:
+                return mpmath.inf if value.is_extended_positive else -mpmath.inf
+            return mpmath.mpf(str(value.evalf(mpmath.mp.dps + GUARD)))
+
+        ends = [end(self._low), end(self._high)]
+        inner = _breaks(self._integral.function, self._variable, *ends)
+        if ends[0] > ends[1]:
+            inner.reverse()
+        return [ends[0], *inner, ends[1]]
+
+    def _estimate(
+        self, dps: int, scale: mpmath.mpf, degree: int | None = None
+    ) -> _Estimate:
+        """The value at a precision, with the estimate of its error, where it is about
+        `scale`."""
+        self._vanished = self._seen = False
+        with mpmath.workdps(dps):
+            value, error = _scaled_quadrature(
+                self._sample, self._points(), scale, degree
+            )
+        if self._vanished and not self._seen:
+            # Only exponentials below `_VANISHING` were sampled, which may be all that was
+            # seen of a narrow peak.
+            value = mpmath.nan
+        return value, error
+
+    def _first(self) -> _Estimate:
+        found = self._estimate(self._working, mpmath.mpf(1))
+        if 0 < abs(found[0]) < 0.1:
+            found = self._estimate(self._working, abs(found[0]))
+        return found
+
+    def _accepts(self, value: mpmath.mpf | mpmath.mpc, error: mpmath.mpf) -> bool:
+        return _within(value, error, self._digits)
+
+    def _confirmed(
+        self,
+        value: mpmath.mpf | mpmath.mpc,
+        dps: int,
+        degree: int | None = None,
+        persistent: bool = True,
+    ) -> mpmath.mpf | mpmath.mpc | None:
+        """`value`, if the range cut off its middle gives it too, at a precision that
+        finds the digits `_AGREEING` takes, and None otherwise. The whole line is cut
+        where the value is used (see `_quadrature_value`).
+
+        The samples lie symmetrically about the middle of the range, where the two sides
+        of a divergent integral may cancel: `INT(SIN(t)/(COS(t) - t^2), t, -2, 2)`, with a
+        pole on either side, would be 0. The noise of terms that cancel can tell the cut
+        apart too, so if `persistent`, the value is tried again with samples by sympy."""
+        if self._low.is_infinite and self._high.is_infinite:
+            return value
+        with mpmath.workdps(dps):
+            again, size = self._cut(mpmath.mpf(2) / 5, abs(value), degree)
+            if abs(again - value) <= size * _AGREEING:
+                return value
+        if persistent and self._integrand is self._compiled:
+            self._integrand = self._by_sympy
+            value, error = self._estimate(dps, size, degree)
+            if self._accepts(value, error):
+                return self._confirmed(value, dps, degree)
+        return None
+
+    def settled(self) -> bool:
+        """Whether two cuts of the range give the same value, right or not."""
+        with mpmath.workdps(self._working):
+            one, size = self._cut(mpmath.mpf(2) / 5)
+            other, _ = self._cut(mpmath.mpf(3) / 10)
+            return bool(abs(one - other) <= size * _AGREEING)
+
+    def _cut(
+        self, where: mpmath.mpf, scale: mpmath.mpf | int = 0, degree: int | None = None
+    ) -> tuple[mpmath.mpf | mpmath.mpc, mpmath.mpf]:
+        """The value with the range cut at `where` of the way between its ends, and the
+        sum of the sizes of the parts. The value is about `scale`, if it isn't 0."""
+        options = {} if degree is None else {"maxdegree": degree}
+        scale = scale or mpmath.mpf(1)
+        parts = [
+            mpmath.quad(lambda x: self._sample(x) / scale, part, **options)
+            for low, high in pairwise(self._points())
+            for part in pairwise([low, _between(low, high, where), high])
+        ]
+        return mpmath.fsum(parts) * scale, mpmath.fsum(map(abs, parts)) * scale
+
+    def _refined(
+        self, last: mpmath.mpf | mpmath.mpc
+    ) -> mpmath.mpf | mpmath.mpc | None:
+        """The value of an integral that working precision doesn't give to the digits, or
+        None if it can't be found to them. `last` is what working precision gave.
+
+        An integrand that decreases slowly toward an infinite end, or grows toward a
+        singular one, needs more precision: the samples stop where the variable can't be
+        told from the end, and the rest of the range is left out, which the estimated
+        error doesn't show. So the precision is doubled, which doubles the correct digits
+        of such an integral, and the change from the last value, squared, is an estimate
+        of the error too. Where the digits gained so far, growing at that rate, would
+        still be too few at the highest precision, as for a divergent integral, or where
+        the samples don't settle at all, the precision is raised no further.
+
+        A value that each doubling takes down by the digits gained is noise around 0, and
+        at `_VANISHED` digits is taken as 0.
+
+        A narrow peak, or a fast oscillation, needs more samples instead. They are taken
+        last, at working precision and again at twice that.
+        """
+        highest = min(_REFINEMENT * self._working, MAX_DIGITS)
+        enough = mpmath.mpf(10) ** -self._digits
+
+        def size(value: mpmath.mpf | mpmath.mpc) -> mpmath.mpf:
+            return abs(value) if value and mpmath.isfinite(value) else mpmath.mpf(1)
+
+        def change(value: mpmath.mpf | mpmath.mpc, last: mpmath.mpf | mpmath.mpc):
+            """The change from the last value, relative to the value."""
+            if not (value and mpmath.isfinite(value) and mpmath.isfinite(last)):
+                return mpmath.inf
+            return abs(value - last) / abs(value)
+
+        scale = size(last)
+        vanishing = False
+        dps = self._working
+        while dps < highest:
+            before, dps = dps, min(2 * dps, highest)
+            value, error = self._estimate(dps, scale)
+            moved = change(value, last)
+            if abs(value) <= abs(last) * _noise(dps):
+                if vanishing and dps >= min(_VANISHED, highest):
+                    return self._confirmed(mpmath.mpf(0), self._working)
+                vanishing = True
+                scale, last = mpmath.mpf(1), value
+                continue
+            if self._accepts(value, error) and moved**2 <= enough:
+                # Half the digits are enough to confirm the value, if they are enough for
+                # `_AGREEING`.
+                return self._confirmed(value, before if self._digits > 14 else dps)
+            if dps >= _JUDGED and not vanishing:
+                unsettled = not error < abs(value) / 10
+                if unsettled or moved ** (2 * highest / dps) > enough:
+                    break
+            vanishing = False
+            scale, last = size(value), value
+        value, error = self._estimate(self._working, size(last), _FINE_DEGREE)
+        if not self._accepts(value, error):
+            return None
+        again, error = self._estimate(
+            2 * self._working, size(value), _FINE_DEGREE + 1
+        )
+        if self._accepts(again, error) and change(again, value) ** 2 <= enough:
+            return self._confirmed(again, self._working, _FINE_DEGREE)
+        return None
+
+
+def _between(low: mpmath.mpf, high: mpmath.mpf, where: mpmath.mpf) -> mpmath.mpf:
+    """The point at `where`, from 0 to 1, of the way between the ends of a range, as
+    quadrature samples it: half of the way to an infinite end is 1 from the other."""
+    if mpmath.isinf(high):
+        return low + mpmath.sign(high) * where / (1 - where)
+    if mpmath.isinf(low):
+        return high + mpmath.sign(low) * (1 - where) / where
+    return low + (high - low) * where
+
+
+# mpmath limitation, still in 1.3.0: quadrature estimates an absolute error, between the
+# working precision and 1, and stops at the former, whatever the size of the values: the
+# samples of an integrand with a value of `10^-30` agree at 20 digits after the first
+# few, and `quad(sin, [0, inf])` is about `-6.6*10^23` with an error of 1, as good as 24
+# digits.
+def _scaled_quadrature(
+    integrand: Callable, points: list[mpmath.mpf], scale: mpmath.mpf, degree: int | None
+) -> _Estimate:
+    """The integral of the integrand and the estimate of its error, computed for the
+    integrand divided by `scale`, the size expected of the value, so that the estimate is
+    relative to it. A much larger value is computed again divided by its own size. A much
+    smaller one may be the noise of terms that cancel, whose estimate means nothing."""
+    options = {} if degree is None else {"maxdegree": degree}
+
+    def scaled(divisor: mpmath.mpf) -> _Estimate:
+        value, error = mpmath.quad(
+            lambda x: integrand(x) / divisor, points, error=True, **options
+        )
+        # An estimate of 1 only says that the values are far apart.
+        return value * divisor, error * divisor if error < 1 else mpmath.inf
+
+    value, error = scaled(scale)
+    if mpmath.isfinite(value) and abs(value) > 10 * scale and error == mpmath.inf:
+        value, error = scaled(abs(value))
+    elif value and abs(value) <= scale * _noise(mpmath.mp.dps):
+        error = mpmath.inf
+    return value, error
+
+
+def _noise(dps: int) -> mpmath.mpf:
+    """How far below the size of its terms, at a precision, a value may be noise: by half
+    the digits, which are those gained where the precision is doubled."""
+    return mpmath.mpf(10) ** (GUARD - dps // 2)
 
 
 def _within(value: mpmath.mpf, error: mpmath.mpf, digits: int) -> bool:

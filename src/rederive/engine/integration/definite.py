@@ -1778,7 +1778,8 @@ def convergent_toward(integrand: sp.Basic, variable: sp.Basic, end: sp.Basic) ->
     `end`.
 
     It does absolutely where `end_verdict` bounds the integrand's magnitude by a power
-    of the variable below -1. Otherwise, by Dirichlet's test, it does where the
+    of the variable below -1, or where `1/(x*LN(x)^(3/2))` bounds it, as it does
+    `x/(x^2*LN(x)^2 + 1)`. Otherwise, by Dirichlet's test, it does where the
     integrand is `g` times a sine or cosine of an argument linear in the variable with
     a real slope, and `g` is real (no logarithm or fractional power of a negative
     number) and tends to 0 monotonically: `INT(SIN(x)/LN(x), x, #e, inf)`. `g` must be
@@ -1788,6 +1789,14 @@ def convergent_toward(integrand: sp.Basic, variable: sp.Basic, end: sp.Basic) ->
     """
     side = -1 if end is sp.oo else 1
     if end_verdict(integrand, variable, end, side) is CONVERGENT:
+        return True
+    distance = -side * variable
+    bound = distance * sp.log(distance) ** sp.Rational(3, 2)
+    approached = within(
+        budget.CONVERGING,
+        lambda: attempt(integrand, lambda f: sp.limit(f * bound, variable, end)),
+    )
+    if approached is not None and approached.is_finite:
         return True
     oscillating = [
         call for call in integrand.atoms(sp.sin, sp.cos) if call.has(variable)
