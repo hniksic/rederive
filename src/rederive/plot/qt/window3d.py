@@ -384,8 +384,8 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         The first toolbar has the box fields, and fills the window's width: fields
         pushed into its overflow menu would be out of sight. So the second has the
         parameter ranges of a parametric surface or space curve, shown while there is
-        one, and the buttons at its right end. Everything else is the camera,
-        controlled with the mouse.
+        one, and the buttons at its right end, the last of which drops the window's
+        menu, where everything else is. The camera is controlled with the mouse.
         """
         holder = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(holder)
@@ -424,7 +424,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             elif piece.entry:
                 bar.addWidget(self._field(forms.BOX.field(piece.entry)))
             else:
-                bar.addWidget(QtWidgets.QLabel(piece.word))
+                bar.addWidget(theme.word(piece.word))
         self._show_box()
         return bar
 
@@ -434,7 +434,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
 
         The fields' layout and labels come from `plot.forms`. Their actions are kept in
         two groups, one per parameter, since a space curve has only the first. The
-        buttons are the controls `plot.controls` gives a button, in its order.
+        buttons are the controls `plot.controls` gives a button, in its order. The
+        `view all` button is enabled while a typed box is in force, and the menu
+        button drops the menu a right click raises, under itself.
         """
         bar = QtWidgets.QToolBar()
         bar.setMovable(False)
@@ -458,7 +460,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 self.parameter_fields[one.name] = edit
                 action = bar.addWidget(edit)
             else:
-                label = QtWidgets.QLabel(piece.word)
+                label = theme.word(piece.word)
                 if piece.name:
                     self._parameter_names[piece.name] = (label, piece.word)
                 action = bar.addWidget(label)
@@ -471,19 +473,47 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred
         )
         bar.addWidget(spacer)
-        # The `mesh` button is what toggles; its key triggers the button.
+        # The `mesh` button is what toggles; its key and its menu entry trigger the
+        # button.
         handlers = {**self._handlers(), "mesh": self._mesh_mode}
         buttons = {}
         for one in controls.SOLID:
-            if one.bar:
-                buttons[one.name] = buttoned(self, one, handlers[one.name])
-                bar.addAction(buttons[one.name])
+            if not one.bar and not one.icon:
+                continue
+            if one.kind is controls.Kind.MENU:
+                self.menu_button = self._dropping(one)
+                bar.addWidget(self.menu_button)
+                continue
+            buttons[one.name] = buttoned(self, one, handlers[one.name])
+            bar.addAction(buttons[one.name])
+        self.all_action = buttons["view.all"]
+        self.all_action.setEnabled(self._fixed is not None)
         self.mesh_action = buttons["mesh"]
         self.mesh_action.setChecked(self.wired)
-        self.inspect = buttons["view.inspect"]
         self.clear_action = buttons["clear"]
         theme.dangerous(bar, self.clear_action)
         return bar
+
+    def _dropping(self, one: controls.Control) -> QtWidgets.QToolButton:
+        """The menu button, which drops the window's menu under itself.
+
+        It is a button of its own rather than one made for an action, whose tooltip
+        would be the action's text: a button drawn as the sign of a menu needs no
+        tooltip to say what it is.
+        """
+        if one.icon:
+            button = theme.pictured(one.icon)
+            button.setAccessibleName(one.label)
+        else:
+            button = QtWidgets.QToolButton()
+            button.setText(one.bar)
+        if one.hint:
+            button.setToolTip(one.hint)
+        button.setMenu(self.menu)
+        button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        # The menu is the button's whole meaning, so it needs no arrow to say so.
+        button.setObjectName(theme.DROPPING)
+        return button
 
     def _field(self, one: forms.Field) -> QtWidgets.QLineEdit:
         """A toolbar field that only takes focus when clicked, or by Tab from another.
@@ -533,10 +563,13 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             self.view.addItem(item)
 
     def _make_menu(self) -> None:
-        """Build the window's context menu and its key bindings.
+        """Build the window's menu and its key bindings.
 
-        The GL view has no menu of its own, so this is the whole right-click menu. It is
-        mostly about the camera; toolbar controls aren't repeated in it.
+        The GL view has no menu of its own, so this is the whole menu, raised by a right
+        click or dropped by the menu button. It lists every control of the window that
+        has an entry, toolbar buttons and keys included, so it is where all of them can
+        be found; the toggles of what is shown around the surfaces are in its `Show`
+        submenu.
 
         The surfaces are listed under `Remove` when the menu opens, since they change.
         In an empty window the submenu is shown disabled rather than omitted.
@@ -545,8 +578,10 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         #: and actions for keys without menu entries, by key alone.
         self._keyed: dict[tuple[int, int], Any] = {}
         self._loose: dict[int, Any] = {}
-        #: The menu's actions, by control name.
+        #: The menu's actions, by control name, those in its submenus included.
         self._offered: dict[str, Any] = {}
+        #: The submenus that hold other controls, by control name.
+        self._submenus: dict[str, Any] = {}
         #: The actions that move sliders.
         self._sliding: list[Any] = []
         self.menu = QtWidgets.QMenu(self)
@@ -556,7 +591,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
     def _make_controls(self) -> None:
         """Create an action for each control, and add menu entries in table order.
 
-        Labels, keys, order and grouping all come from `plot.controls`.
+        Labels, keys, order, grouping and submenus all come from `plot.controls`.
         """
         handlers = self._handlers()
         group: int | None = None
@@ -566,6 +601,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             if one.kind is controls.Kind.LIST:
                 self._remove_menu = QtWidgets.QMenu(controls.plain(one), self)
                 action = self._remove_menu.menuAction()
+            elif one.kind is controls.Kind.SUBMENU:
+                self._submenus[one.name] = QtWidgets.QMenu(controls.plain(one), self)
+                action = self._submenus[one.name].menuAction()
             else:
                 # The sliders' keys mean something else with Shift, so they are matched
                 # with their modifiers, as the menu's are.
@@ -578,11 +616,14 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 for key in loosened(one):
                     self._loose.setdefault(key, action)
                 continue
+            self._offered[one.name] = action
+            if one.within:
+                self._submenus[one.within].addAction(action)
+                continue
             if group is not None and one.group != group:
                 self.menu.addSeparator()
             group = one.group
             self.menu.addAction(action)
-            self._offered[one.name] = action
 
     def _handlers(self) -> dict[str, Callable[..., None]]:
         """The handler of each of this window's controls, by control name."""
@@ -622,8 +663,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         """Update the menu from the window's state as it opens.
 
         The entries come from `plot.controls` applied to a snapshot of the window, so
-        ticks reflect the actual state (e.g. whether the rotation timer runs), even if
-        it was changed by a key. The `Remove` submenu is refilled too.
+        ticks reflect the actual state (e.g. whether the rotation timer runs or the box
+        is shown), even if it was changed by a key or a button. The `Remove` submenu is
+        refilled too.
         """
         shown = rendered(self._offered, controls.menu(self.snapshot()))
         self._relist(shown["surface.remove"])
@@ -924,6 +966,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         else:
             self.spans = None
         self._show_box()
+        self.all_action.setEnabled(self._fixed is not None)
         self._reshape()
         moved = self.box_now != self._standing
         self._standing = self.box_now
@@ -1484,7 +1527,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.say(actions.ROTATING.format(key=key))
 
     def inspector(self) -> None:
-        """Open the `camera...` dialog, which edits the camera numerically."""
+        """Open the `Camera...` dialog, which edits the camera numerically."""
         if self._inspector is None:
             self._inspector = CameraDialog(self)
         self._inspector.refresh()
@@ -1660,11 +1703,10 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
     def keyPressEvent(self, ev: Any) -> None:
         """Handle the window's keys.
 
-        Keys shown in the menu are dispatched through the menu's own table, so they
-        can't fire twice. Keys of controls without menu entries (the box, axes, label
-        and legend toggles, and `mesh`) use a second table, matched on the key alone.
-        The arrows, which orbit the camera, and Esc, which closes the window, are
-        handled directly.
+        Keys shown in the menu and the sliders' keys are dispatched through one table,
+        matched with their modifiers, so they can't fire twice; the sliders' keys are
+        also matched on the key alone, through a second. The arrows, which orbit the
+        camera, and Esc, which closes the window, are handled directly.
 
         During a demonstration step, other keys are forwarded to the program, since
         the desktop may have given this window focus: Space and Enter advance the

@@ -25,9 +25,9 @@ samplings for frames nobody will see.
 
 Controls cross rarely. `plot/controls.py` defines each window kind's commands, labels,
 keys and order. The page is given the controls this backend supports when a pane is
-created, and the current menu on each right click, and it answers with a control's
-name. The view stays on the page, where drags can reach it directly, and the labels
-stay in Python.
+created, and the current menu on each right click or press of the menu button, and it
+answers with a control's name. The view stays on the page, where drags can reach it
+directly, and the labels stay in Python.
 
 Input forms work the same way, defined in `plot/forms.py`: view bounds, a curve's
 parameter range, a 3D pane's box and grid, the parameter ranges of a parametric surface or
@@ -1143,6 +1143,7 @@ class Solid(SlidingPane):
         self._show()
         self._axes()
         self.page.lit("mesh", self.wired)
+        self.page.enable("view.all", False)
         # Initial camera from `plot/actions.py`, so it matches the desktop.
         self._look(actions.CAMERA)
 
@@ -1807,7 +1808,8 @@ class Solid(SlidingPane):
     def _rebox(self, quiet: bool = False) -> None:
         """Recompute the shared box and show it, and rebuild meshes built for a
         different one, evaluating implicit surfaces anew over it and surfaces over a
-        floor that moved (see `_floor`).
+        floor that moved (see `_floor`). The `view all` button is enabled while a typed
+        box is in force.
 
         The floor doesn't depend on the surfaces' heights, so evaluating them anew
         moves it no further, and the box settles after one round.
@@ -1818,6 +1820,7 @@ class Solid(SlidingPane):
         replacing the words of an answer that must stand, such as one with no real
         value, as the desktop says those after it.
         """
+        self.page.enable("view.all", self._fixed is not None)
         heights, shapes, implicit = self._measured()
         found = view.boxed(
             self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit
@@ -2151,7 +2154,8 @@ def _controls(table: tuple[controls.Control, ...], served: dict[str, Any]) -> An
     """Describe the pane's controls for the page, sent once when the pane is made.
 
     Keys, toolbar labels and hints don't change; only the menu varies with state.
-    Controls without a handler in `served` are omitted.
+    Controls without a handler in `served` are omitted, except the menu control, whose
+    button the page answers itself, by asking for the menu.
     """
     return _js(
         [
@@ -2160,14 +2164,21 @@ def _controls(table: tuple[controls.Control, ...], served: dict[str, Any]) -> An
                 "keys": list(controls.keys(one, page=True)),
                 "bar": one.bar,
                 "hint": one.hint,
+                # The drawing a button shows instead of words, and the name a screen
+                # reader gives such a button.
+                "icon": one.icon,
+                "label": one.label,
                 "toggle": one.kind is controls.Kind.TOGGLE,
+                # Whether the button drops the pane's menu rather than running a
+                # command.
+                "opens": one.kind is controls.Kind.MENU,
                 # A browser event that triggers this control instead of a key, if any.
                 # Key handling leaves such keystrokes alone, since cancelling them
                 # would cancel the browser's own action.
                 "event": one.event,
             }
             for one in table
-            if one.name in served
+            if one.name in served or one.kind is controls.Kind.MENU
         ]
     )
 
@@ -2235,35 +2246,24 @@ def _entries(entries: tuple[controls.Entry, ...]) -> Any:
     """Describe a menu for the page, fully resolved.
 
     Labels, platform keys, checkmarks, enabled state and separators are all included,
-    so the page needs nothing else to draw it.
+    for the lines of a submenu as for the menu's own, so the page needs nothing else to
+    draw it.
     """
-    return _js(
-        [
-            {
-                "name": entry.name,
-                "label": entry.label,
-                "keys": list(entry.keys),
-                "checked": entry.checked,
-                "enabled": entry.enabled,
-                "separated": entry.separated,
-                "value": entry.value,
-                "items": [
-                    {
-                        "name": item.name,
-                        "label": item.label,
-                        "keys": [],
-                        "checked": False,
-                        "enabled": True,
-                        "separated": False,
-                        "value": item.value,
-                        "items": [],
-                    }
-                    for item in entry.items
-                ],
-            }
-            for entry in entries
-        ]
-    )
+    return _js([_entry(entry) for entry in entries])
+
+
+def _entry(entry: controls.Entry) -> dict[str, Any]:
+    """Describe one line of a menu, and the lines of its submenu, for `_entries`."""
+    return {
+        "name": entry.name,
+        "label": entry.label,
+        "keys": list(entry.keys),
+        "checked": entry.checked,
+        "enabled": entry.enabled,
+        "separated": entry.separated,
+        "value": entry.value,
+        "items": [_entry(item) for item in entry.items],
+    }
 
 
 def _field(state: Any, name: str) -> Any:

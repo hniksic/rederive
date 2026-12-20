@@ -3637,7 +3637,8 @@ def test_a_menu_is_described_off_a_snapshot_and_needs_no_window():
         ("Clear", "Del"),
         ("Close", "Q"),
     ]
-    # The 3D menu is about the camera; state shown on the toolbar is not repeated.
+    # The 3D menu lists every control with an entry, the toolbar's included, so it is
+    # where all of them can be found. What is shown around the surfaces is a submenu.
     assert offered(controls.Solid()) == [
         ("Home view", "Home"),
         ("Face the xy plane", "1"),
@@ -3647,6 +3648,8 @@ def test_a_menu_is_described_off_a_snapshot_and_needs_no_window():
         ("View all", "A"),
         ("Camera...", ""),
         ("Grid...", ""),
+        ("Mesh", "M"),
+        ("Show", ""),
         ("Copy image", "Ctrl+C"),
         ("Export...", "Ctrl+S"),
         ("Remove", ""),
@@ -3683,7 +3686,27 @@ def test_the_ticks_of_a_menu_are_the_windows_and_not_the_menus():
     assert ticked(controls.Flat()) == ["Grid", "Legend"]
     assert ticked(controls.Flat(tracing=True, grid=False)) == ["Trace", "Legend"]
     assert ticked(controls.Solid()) == []
-    assert ticked(controls.Solid(spinning=True)) == ["Rotate"]
+    assert ticked(controls.Solid(spinning=True, wired=True)) == ["Rotate", "Mesh"]
+
+
+def test_the_show_submenu_holds_the_toggles_of_what_is_around_the_surfaces():
+    def show(state, offers=None):
+        entries = controls.menu(state, offers=offers)
+        return next((entry for entry in entries if entry.name == "show"), None)
+
+    # The four toggles, with their keys, ticked as the window stands.
+    entry = show(controls.Solid(axes=False, legend=False))
+    assert [(item.label, item.keys[0], item.checked) for item in entry.items] == [
+        ("Box", "B", True),
+        ("Axes", "O", False),
+        ("Axis names", "X", True),
+        ("Legend", "L", False),
+    ]
+    # A backend that offers only some of them gets those, and one that offers none of
+    # them gets no submenu, since it is not a command itself.
+    some = show(controls.Solid(), offers={"box", "legend"})
+    assert [item.name for item in some.items] == ["box", "legend"]
+    assert show(controls.Solid(), offers={"camera.home"}) is None
 
 
 def test_the_remove_submenu_lists_what_a_3d_window_holds():
@@ -4289,8 +4312,8 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
     sphere = deep.add(_shape(SPHERE))
     assert shown() == (True, True)
     assert [deep._parameter_names[name][0].text() for name in ("first", "second")] == [
-        "s: ",
-        "t: ",
+        "s:",
+        "t:",
     ]
     assert [deep.parameter_fields[name].text() for name in ("u0", "u1", "v0", "v1")] == [
         "-3.14159",
@@ -4301,7 +4324,7 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
     curve = _shape("[2*COS(w), 2*SIN(w), w/2]", PlotKind.SPACE_CURVE, ("w",), label="#2")
     deep.add(curve)
     assert shown() == (True, False)
-    assert deep._parameter_names["first"][0].text() == "w: "
+    assert deep._parameter_names["first"][0].text() == "w:"
     # The plot whose legend row was right-clicked is the one the fields are about.
     deep._pointed = sphere
     deep._show_parameters()
@@ -4314,7 +4337,8 @@ def test_the_box_has_a_row_of_its_own_over_the_parameters_and_buttons(qt, deep):
     # The box and the buttons don't fit in one row of a window of the size it opens
     # at, and anything that didn't would go into the overflow menu, out of sight. So
     # the box has the first row, and the parameters and the buttons the second, the
-    # buttons in the order of the controls table, with Clear last.
+    # buttons in the order of the controls table: view all, mesh, clear, which is
+    # the one that destroys something, and the menu, which leads to the rest.
     from pyqtgraph.Qt import QtWidgets
 
     deep.show()
@@ -4324,19 +4348,35 @@ def test_the_box_has_a_row_of_its_own_over_the_parameters_and_buttons(qt, deep):
     assert first is not second and not second.isHidden()
     fields = set(deep.parameter_fields.values())
     assert fields <= {second.widgetForAction(one) for one in second.actions()}
-    buttons = [one for one in second.actions() if one.text()]
-    assert buttons == [deep.mesh_action, deep.inspect, deep.clear_action]
+    buttons = [
+        second.widgetForAction(one)
+        for one in second.actions()
+        if isinstance(second.widgetForAction(one), QtWidgets.QToolButton)
+    ]
+    assert [button.text() for button in buttons] == ["view all", "mesh", "clear", ""]
+    assert [button.defaultAction() for button in buttons[:3]] == [
+        deep.all_action,
+        deep.mesh_action,
+        deep.clear_action,
+    ]
+    assert buttons[3] is deep.menu_button
     assert not any(field.isVisible() for field in fields)
+
+    def hidden():
+        # Nothing is pushed out of sight in a window of the size it opens at.
+        qt.processEvents()
+        return [
+            bar.findChild(QtWidgets.QToolButton, "qt_toolbar_ext_button")
+            for bar in (first, second)
+        ]
+
+    assert not any(more is not None and more.isVisible() for more in hidden())
     deep.add(_shape(SPHERE))
-    qt.processEvents()
+    assert not any(more is not None and more.isVisible() for more in hidden())
     assert all(field.isVisible() for field in fields)
     deep.remove(deep.plots[0])
-    qt.processEvents()
+    assert not any(more is not None and more.isVisible() for more in hidden())
     assert not any(field.isVisible() for field in fields)
-    # Nothing is pushed out of sight in a window of the size it opens at.
-    for bar in (first, second):
-        more = bar.findChild(QtWidgets.QToolButton, "qt_toolbar_ext_button")
-        assert more is None or not more.isVisible()
 
 
 def test_typed_parameter_bounds_resample_the_shape_and_bad_ones_revert(deep):
@@ -5096,11 +5136,11 @@ def _right_click(view, start, end):
             view.mouseReleaseEvent(ev)
 
 
-def test_the_3d_menu_is_the_cameras_list_with_its_keys(deep):
+def test_the_3d_menu_lists_every_control_with_its_keys(deep):
     from pyqtgraph.Qt import QtCore, QtGui
 
-    # The 3D menu is about the camera; toolbar state such as the `mesh` box is not
-    # repeated.
+    # The 3D menu lists the toolbar's controls too, and the toggles of what is shown
+    # around the surfaces in a submenu, so every control can be found there.
     assert _entries(deep.menu) == [
         ("Home view", "Home"),
         ("Face the xy plane", "1"),
@@ -5110,13 +5150,20 @@ def test_the_3d_menu_is_the_cameras_list_with_its_keys(deep):
         ("View all", "A"),
         ("Camera...", ""),
         ("Grid...", ""),
+        ("Mesh", "M"),
+        ("Show", ""),
         ("Copy image", "Ctrl+C"),
         ("Export...", "Ctrl+S"),
         ("Remove", ""),
         ("Clear", "Del"),
         ("Close", "Q"),
     ]
-    assert "mesh" not in {text for text, _ in _entries(deep.menu)}
+    assert _entries(_entry(deep.menu, "Show").menu()) == [
+        ("Box", "B"),
+        ("Axes", "O"),
+        ("Axis names", "X"),
+        ("Legend", "L"),
+    ]
     # Keys dispatch through the same table, so a key does what its entry says.
     deep.keyPressEvent(
         QtGui.QKeyEvent(
@@ -5165,6 +5212,158 @@ def test_the_rotate_entry_is_read_off_the_timer_that_turns_the_picture(deep):
     deep.menu.aboutToShow.emit()
     assert not rotate.isChecked()
     assert not deep._spin.isActive()
+
+
+def test_the_menu_button_drops_the_menu_a_right_click_raises(deep):
+    from pyqtgraph.Qt import QtWidgets
+
+    # One menu, under the button or at the click, and the button runs no command.
+    assert deep.menu_button.menu() is deep.menu
+    instantly = QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+    assert deep.menu_button.popupMode() == instantly
+    assert "Menu" not in {text for text, _ in _entries(deep.menu)}
+
+
+def test_the_menu_button_is_drawn_as_three_lines_and_has_no_tooltip(qt, deep):
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    from rederive.plot.qt import theme
+
+    deep.show()
+    qt.processEvents()
+    button = deep.menu_button
+    assert button.text() == "" and button.accessibleName() == "Menu"
+    # As tall as the buttons of words beside it, and as wide.
+    clear = deep.lower_bar.widgetForAction(deep.clear_action)
+    assert button.height() == clear.height() == button.width()
+    # The lines are painted in the color of the other buttons' words.
+    picture = button.grab().toImage()
+    colors = {
+        QtGui.QColor(picture.pixel(x, y)).name()
+        for x in range(picture.width())
+        for y in range(picture.height())
+    }
+    assert theme.TEXT in colors
+    # A tooltip event shows nothing, the window's or the toolbar's included.
+    QtWidgets.QToolTip.hideText()
+    middle = button.rect().center()
+    QtWidgets.QApplication.sendEvent(
+        button,
+        QtGui.QHelpEvent(QtCore.QEvent.Type.ToolTip, middle, button.mapToGlobal(middle)),
+    )
+    qt.processEvents()
+    assert not QtWidgets.QToolTip.isVisible() and QtWidgets.QToolTip.text() == ""
+
+
+def test_the_toolbar_buttons_tooltips_name_their_keys(deep):
+    bar = deep.lower_bar
+    assert [
+        bar.widgetForAction(action).toolTip()
+        for action in (deep.all_action, deep.mesh_action, deep.clear_action)
+    ] == [
+        "Re-fit the ranges to the plots (A)",
+        "Show surfaces as wireframe, without shading (M)",
+        "Remove all plots (Del)",
+    ]
+    assert controls.control("clear", controls.FLAT).hint == "Remove all plots (Del)"
+
+
+def test_the_show_entries_and_their_keys_are_one_toggle_each(deep):
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    def press(key):
+        deep.keyPressEvent(
+            QtGui.QKeyEvent(
+                QtCore.QEvent.Type.KeyPress, key, QtCore.Qt.KeyboardModifier.NoModifier
+            )
+        )
+
+    def ticks():
+        deep.menu.aboutToShow.emit()
+        return [action.isChecked() for action in _entry(deep.menu, "Show").menu().actions()]
+
+    deep.add(_surface("x*y"))
+    show = _entry(deep.menu, "Show").menu()
+    keys = QtCore.Qt.Key
+    assert ticks() == [True, True, True, True]
+    # Each entry does what its key does, and its tick follows however it changed.
+    _entry(show, "Box").trigger()
+    assert not deep.box.visible() and not deep.snapshot().boxed
+    assert ticks() == [False, True, True, True]
+    press(keys.Key_B)
+    assert deep.box.visible() and ticks() == [True, True, True, True]
+    _entry(show, "Axes").trigger()
+    assert not deep.rays.visible() and ticks() == [True, False, True, True]
+    press(keys.Key_O)
+    assert deep.rays.visible() and ticks() == [True, True, True, True]
+    press(keys.Key_X)
+    assert not deep.snapshot().named and ticks() == [True, True, False, True]
+    _entry(show, "Axis names").trigger()
+    assert deep.snapshot().named and ticks() == [True, True, True, True]
+    _entry(show, "Legend").trigger()
+    assert not deep.legend.isVisibleTo(deep) and ticks() == [True, True, True, False]
+    press(keys.Key_L)
+    assert deep.legend.isVisibleTo(deep) and ticks() == [True, True, True, True]
+
+
+def test_the_mesh_entry_the_mesh_button_and_m_are_one_toggle(deep):
+    surface = deep.add(_surface("x*y"))
+    mesh = _entry(deep.menu, "Mesh")
+
+    def ticked():
+        deep.menu.aboutToShow.emit()
+        return mesh.isChecked()
+
+    assert not ticked() and not deep.mesh_action.isChecked()
+    mesh.trigger()
+    assert surface.wire and deep.mesh_action.isChecked() and ticked()
+    deep.mesh_action.trigger()
+    assert not surface.wire and not deep.mesh_action.isChecked() and not ticked()
+    _pressed_m(deep)
+    assert surface.wire and deep.mesh_action.isChecked() and ticked()
+    mesh.trigger()
+    assert not surface.wire and not deep.mesh_action.isChecked() and not ticked()
+    assert deep.session.adjustments == {"wire": False}
+
+
+def test_view_all_is_pressable_while_a_typed_box_is_in_force(deep):
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    def press_a():
+        deep.keyPressEvent(
+            QtGui.QKeyEvent(
+                QtCore.QEvent.Type.KeyPress,
+                QtCore.Qt.Key.Key_A,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+            )
+        )
+
+    deep.add(_surface("x^2 + y^2"))
+    assert not deep.all_action.isEnabled()
+    # A typed floor alone leaves the box the plots', so there is nothing to give back.
+    _typed_box(deep, x1="4")
+    assert deep._fixed is None and not deep.all_action.isEnabled()
+    plots_own = deep.box_now.z
+    # A typed z is in force until the button, the key or an emptied field ends it.
+    _typed_box(deep, z0="0", z1="10")
+    assert deep.all_action.isEnabled()
+    deep.all_action.trigger()
+    assert deep._fixed is None and not deep.all_action.isEnabled()
+    assert deep.box_now.z == plots_own
+    _typed_box(deep, z0="0", z1="10")
+    assert deep.all_action.isEnabled()
+    press_a()
+    assert deep._fixed is None and not deep.all_action.isEnabled()
+    _typed_box(deep, z0="0", z1="10")
+    _typed_box(deep, z1="")
+    assert deep._fixed is None and not deep.all_action.isEnabled()
+    # With a shape in the window, any typed range fixes the box as typed.
+    deep.add(_shape(SPHERE, label="#2"))
+    assert not deep.all_action.isEnabled()
+    _typed_box(deep, x0="-6")
+    assert deep._fixed is not None and deep.all_action.isEnabled()
+    deep.all_action.trigger()
+    assert not deep.all_action.isEnabled()
 
 
 def _typed_box(window, **texts):

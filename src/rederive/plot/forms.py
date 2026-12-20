@@ -180,9 +180,11 @@ class Strip:
 
 # -- the forms of a plot window ------------------------------------------------
 
-#: The widths of a 3D window's box fields and grid fields: a bound such as `0.0629882`
-#: or `-2.5*10^-6` against a count of at most three digits.
-BOUND_WIDTH = 64
+#: The widths of a 3D window's box fields, parameter fields and grid fields: a bound
+#: such as `0.0125976` or `-2.5*10^-6`, a parameter's such as `-3.14159`, and a count
+#: of at most three digits. Both toolbar rows fit a window of the size it opens at.
+BOUND_WIDTH = 90
+PARAMETER_WIDTH = 76
 COUNT_WIDTH = 40
 
 
@@ -300,18 +302,18 @@ TRANGE = Strip(
 PARAMETERS = Strip(
     name="parameters",
     fields=(
-        Field("u0", width=64),
-        Field("u1", width=64),
-        Field("v0", width=64),
-        Field("v1", width=64),
+        Field("u0", width=PARAMETER_WIDTH),
+        Field("u1", width=PARAMETER_WIDTH),
+        Field("v0", width=PARAMETER_WIDTH),
+        Field("v1", width=PARAMETER_WIDTH),
     ),
     pieces=(
-        Piece(word="{first}: ", name="first"),
+        Piece(word="{first}:", name="first"),
         Piece(entry="u0"),
         Piece(word=" … "),
         Piece(entry="u1"),
         Piece(divider=True),
-        Piece(word="{second}: ", name="second"),
+        Piece(word="{second}:", name="second"),
         Piece(entry="v0"),
         Piece(word=" … "),
         Piece(entry="v1"),

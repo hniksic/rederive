@@ -290,7 +290,7 @@ class Solid {
 
   _build() {
     const pane = document.createElement('div');
-    pane.className = 'plot-pane';
+    pane.className = 'plot-pane plot-solid';
     pane.tabIndex = 0;
     place.pane(pane, PANE_WIDTH, PANE_HEIGHT);
     pane.innerHTML =
@@ -371,8 +371,8 @@ class Solid {
   }
 
   // The box, the ranges of a parametric surface's parameters, and the buttons
-  // the description gives a word to. Everything else about a 3D pane is the
-  // camera, and the camera is the mouse.
+  // the description gives a word to, the last of which drops the pane's menu,
+  // where everything else is. The camera is the mouse.
   //
   // The strip is `plot/forms.py`'s, down to the word standing in front of each
   // field and the hairline between one answer and the next: the box in x, y and
@@ -392,15 +392,23 @@ class Solid {
     this.ranges = sheets.strip(this.tools, this.rangeDescription, () => this._reranged());
     this.ranges.show(false);
     // The keyboard is taken back from the button before the command runs rather
-    // than after it, so that `camera...` keeps the focus it gives to the first
-    // field of the dialog it raises.
+    // than after it, so that a command that raises a dialog keeps the focus it
+    // gives to the dialog's first field.
     const buttons = document.createElement('span');
     buttons.className = 'plot-run';
     this.tools.appendChild(buttons);
-    this.buttons = controls.bar(buttons, this.commands, (name) => {
-      this.element.focus();
-      this.say.command(name, null);
-    });
+    this.buttons = controls.bar(
+      buttons,
+      this.commands,
+      (name) => {
+        this.element.focus();
+        this.say.command(name, null);
+      },
+      (button) => {
+        this.element.focus();
+        this._unfold(button);
+      },
+    );
   }
 
   // Dragging by the title bar, which is what a pane has instead of a window
@@ -613,6 +621,12 @@ class Solid {
     controls.lit(this.buttons, name, on);
   }
 
+  // One button of the tool row, pressable or grayed out. Whether there is a box
+  // typed for `view all` to give back is Python's to say, as the box is.
+  enable(name, on) {
+    controls.enable(this.buttons, name, on);
+  }
+
   remove(serial) {
     const plot = this.plots.get(serial);
     if (plot === undefined) return;
@@ -739,11 +753,9 @@ class Solid {
       (said, role) => this.say.typed(this.viewForm.name, said, role),
       () => {
         this.sheet = null;
-        this.lit('view.inspect', false);
         this.element.focus();
       },
     );
-    this.lit('view.inspect', true);
   }
 
   // Every field filled again after an answer, wherever the camera dialog is
@@ -1439,10 +1451,16 @@ class Solid {
 
   // -- the menus -----------------------------------------------------------
 
-  // The canvas menu, which is where to look from and what the pane holds. Every
+  // The canvas menu, which is every control the pane has an entry for. Every
   // word of it is Python's answer to the snapshot below.
   _menu(event) {
     this._offer(event, this.say.menu(this._state(null)));
+  }
+
+  // The same menu, dropped by the tool row's `menu` button under itself.
+  _unfold(button) {
+    controls.unfold(this.canvas, button, () => this.say.menu(this._state(null)),
+      (name, value) => this.say.command(name, value));
   }
 
   // The menu one legend row offers, which is about that surface alone.

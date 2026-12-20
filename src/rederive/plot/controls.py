@@ -56,13 +56,17 @@ class Kind(StrEnum):
 
     A toggle shows a tick, or states its state in words using `flipped`. A choice is a
     submenu of fixed alternatives; a list is a submenu of the window's current items,
-    taken from the snapshot.
+    taken from the snapshot; a submenu holds other controls of the table, those that
+    name it as their `within`. A menu control is the window's menu itself, a toolbar
+    button that drops the menu a right click raises, and is never an entry of it.
     """
 
     ACTION = "action"
     TOGGLE = "toggle"
     CHOICE = "choice"
     LIST = "list"
+    SUBMENU = "submenu"
+    MENU = "menu"
 
 
 @dataclass(frozen=True)
@@ -70,12 +74,15 @@ class Control:
     """A plot window command, described without its implementation.
 
     `name` is what backends dispatch on. `label` is the menu text, `bar` the toolbar
-    button text if there is one, and `hint` the button's tooltip. `{plot}` in a label
-    is replaced with the name of the plot that was clicked.
+    button text if there is one, and `hint` the button's tooltip. A button with an
+    `icon` shows a drawing instead of words, and its `label` is the name a screen reader
+    gives it. `{plot}` in a label is replaced with the name of the plot that was
+    clicked.
 
     `group` is the menu group; a separator is drawn where it changes. `menu` says
-    whether the control is on the context menu; toolbar toggles and key-only commands
-    are defined here too, so their keys are spelled in one place.
+    whether the control is on the context menu, and `within` names the submenu it is
+    listed in, if any; toolbar toggles and key-only commands are defined here too, so
+    their keys are spelled in one place.
     """
 
     name: str
@@ -87,8 +94,14 @@ class Control:
     web: tuple[str, ...] = ()
     group: int = 0
     menu: bool = True
+    #: The name of the submenu this control is listed in, a control of kind `SUBMENU`
+    #: of the same table, or empty for the menu itself.
+    within: str = ""
     bar: str = ""
     hint: str = ""
+    #: The drawing a toolbar button shows instead of words, by name. The only one is
+    #: `lines`, three horizontal lines, the usual sign of a menu.
+    icon: str = ""
     #: The label of a toggle while it is on, for toggles that show their state in words
     #: rather than with a tick.
     flipped: str = ""
@@ -123,7 +136,8 @@ class Entry:
     enabled: bool = True
     #: Whether a separator precedes this entry, starting a new menu group.
     separated: bool = False
-    #: The lines of a submenu, for a choice or a list.
+    #: The lines of a submenu: a choice's alternatives, a list's items, or the entries of
+    #: the controls a submenu holds.
     items: tuple[Entry, ...] = ()
     #: The value of a submenu item: a point size, or the index of a plot.
     value: float | int | str | None = None
@@ -307,7 +321,7 @@ FLAT: tuple[Control, ...] = (
         web=("Delete",),
         group=2,
         bar="clear",
-        hint="Remove every plot from this window (Del)",
+        hint="Remove all plots (Del)",
     ),
     # Ctrl+W belongs to the browser, so the page uses only Q.
     Control(
@@ -385,22 +399,13 @@ FLAT: tuple[Control, ...] = (
 )
 
 
-#: The 3D window's controls. The menu is mostly about the camera; toggles shown on the
-#: toolbar aren't repeated in it. The toolbar's buttons stand in the order of the table:
-#: `mesh`, `camera...`, and last `clear`, which is the one that destroys something.
+#: The 3D window's controls. The menu lists every one of them that has an entry: the
+#: camera first, then the box and the grid, how surfaces are drawn and what is shown
+#: around them, the picture, and the plots. The toolbar's buttons are the commands used
+#: in every session, and they stand in the order of the table: `view all`, `mesh`,
+#: `clear`, which is the one that destroys something, and the menu, drawn as three
+#: lines, which leads to the rest.
 SOLID: tuple[Control, ...] = (
-    # M rather than W, since Ctrl-W closes the window and a frequent toggle shouldn't be
-    # one slipped modifier away from that.
-    Control(
-        name="mesh",
-        kind=Kind.TOGGLE,
-        label="Mesh",
-        keys=("M",),
-        web=("m",),
-        menu=False,
-        bar="mesh",
-        hint="Draw every surface as the wire grid of its samples alone (M)",
-    ),
     Control(
         name="camera.home",
         label="Home view",
@@ -446,14 +451,14 @@ SOLID: tuple[Control, ...] = (
         keys=("A",),
         web=("a",),
         group=1,
+        bar="view all",
+        hint="Re-fit the ranges to the plots (A)",
     ),
     Control(
         name="view.inspect",
         label="Camera...",
         web=("v",),
         group=1,
-        bar="camera...",
-        hint="The camera's position as numbers",
     ),
     Control(
         name="grid.set",
@@ -461,42 +466,22 @@ SOLID: tuple[Control, ...] = (
         web=("g",),
         group=1,
     ),
+    # M rather than W, since Ctrl-W closes the window and a frequent toggle shouldn't be
+    # one slipped modifier away from that.
     Control(
-        name="image.copy",
-        label="Copy image",
-        keys=("Ctrl+C",),
-        web=("Ctrl+C",),
-        event="copy",
-        group=1,
-    ),
-    Control(
-        name="image.export",
-        label="Export...",
-        paged="Export",
-        keys=("Ctrl+S",),
-        web=("Ctrl+S",),
-        group=1,
-    ),
-    Control(
-        name="surface.remove",
-        label="Remove",
-        kind=Kind.LIST,
+        name="mesh",
+        kind=Kind.TOGGLE,
+        label="Mesh",
+        keys=("M",),
+        web=("m",),
         group=2,
+        bar="mesh",
+        hint="Show surfaces as wireframe, without shading (M)",
     ),
     Control(
-        name="clear",
-        label="Clear",
-        keys=("Del",),
-        web=("Delete",),
-        group=2,
-        bar="clear",
-        hint="Remove every surface from this window (Del)",
-    ),
-    Control(
-        name="close",
-        label="Close",
-        keys=("Q", "Ctrl+W"),
-        web=("q",),
+        name="show",
+        label="Show",
+        kind=Kind.SUBMENU,
         group=2,
     ),
     Control(
@@ -505,7 +490,7 @@ SOLID: tuple[Control, ...] = (
         label="Box",
         keys=("B",),
         web=("b",),
-        menu=False,
+        within="show",
     ),
     # O rather than A, which is View all in both kinds of window.
     Control(
@@ -514,7 +499,7 @@ SOLID: tuple[Control, ...] = (
         label="Axes",
         keys=("O",),
         web=("o",),
-        menu=False,
+        within="show",
     ),
     Control(
         name="names",
@@ -522,7 +507,7 @@ SOLID: tuple[Control, ...] = (
         label="Axis names",
         keys=("X",),
         web=("x",),
-        menu=False,
+        within="show",
     ),
     Control(
         name="legend",
@@ -530,7 +515,52 @@ SOLID: tuple[Control, ...] = (
         label="Legend",
         keys=("L",),
         web=("l",),
+        within="show",
+    ),
+    Control(
+        name="image.copy",
+        label="Copy image",
+        keys=("Ctrl+C",),
+        web=("Ctrl+C",),
+        event="copy",
+        group=3,
+    ),
+    Control(
+        name="image.export",
+        label="Export...",
+        paged="Export",
+        keys=("Ctrl+S",),
+        web=("Ctrl+S",),
+        group=3,
+    ),
+    Control(
+        name="surface.remove",
+        label="Remove",
+        kind=Kind.LIST,
+        group=4,
+    ),
+    Control(
+        name="clear",
+        label="Clear",
+        keys=("Del",),
+        web=("Delete",),
+        group=4,
+        bar="clear",
+        hint="Remove all plots (Del)",
+    ),
+    Control(
+        name="close",
+        label="Close",
+        keys=("Q", "Ctrl+W"),
+        web=("q",),
+        group=4,
+    ),
+    Control(
+        name="menu",
+        kind=Kind.MENU,
+        label="Menu",
         menu=False,
+        icon="lines",
     ),
     # Per-surface entries of a legend row's menu: wireframe toggle (overriding the
     # `mesh` box), the variables it is drawn over, and removal.
@@ -580,7 +610,7 @@ def keys(one: Control, page: bool = False) -> tuple[str, ...]:
 
 
 def listed(controls: tuple[Control, ...]) -> tuple[Control, ...]:
-    """The controls on the context menu, in menu order."""
+    """The controls on the context menu or one of its submenus, in menu order."""
     return tuple(one for one in controls if one.menu)
 
 
@@ -611,16 +641,30 @@ def menu(
 
     `offers`, if given, is the set of controls the backend implements; others are left
     out. This is done here rather than in the renderer so that separators are placed
-    correctly, and a group whose entries are all gone loses its separator.
+    correctly, and a group whose entries are all gone loses its separator. A submenu is
+    not a command, so it is never offered itself: it is there while one of the controls
+    it holds is.
     """
     resolve = _flat if isinstance(state, Flat) else _solid
     controls = FLAT if isinstance(state, Flat) else SOLID
+
+    def found(one: Control) -> Entry | None:
+        if offers is not None and one.name not in offers:
+            return None
+        return resolve(one, state, page)
+
     entries: list[Entry] = []
     group: int | None = None
     for one in listed(controls):
-        if offers is not None and one.name not in offers:
+        if one.within:
             continue
-        entry = resolve(one, state, page)
+        if one.kind is Kind.SUBMENU:
+            held = [found(other) for other in controls if other.within == one.name]
+            items = tuple(entry for entry in held if entry is not None)
+            entry = resolve(one, state, page) if items else None
+            entry = None if entry is None else replace(entry, items=items)
+        else:
+            entry = found(one)
         if entry is None:
             continue
         entries.append(replace(entry, separated=group is not None and one.group != group))

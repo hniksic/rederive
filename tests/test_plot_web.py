@@ -499,6 +499,13 @@ SOLID_CONTROLS = (
     ("view.all", "View all", "A", "a", True),
     ("view.inspect", "Camera...", "", "v", True),
     ("grid.set", "Grid...", "", "g", True),
+    ("mesh", "Mesh", "M", "m", True),
+    # A submenu is not a command: it is there while the controls it holds are.
+    ("show", "Show", "", "", False),
+    ("box", "Box", "B", "b", True),
+    ("axes", "Axes", "O", "o", True),
+    ("names", "Axis names", "X", "x", True),
+    ("legend", "Legend", "L", "l", True),
     ("image.copy", "Copy image", "Ctrl+C", "Ctrl+C", True),
     ("image.export", "Export...", "Ctrl+S", "Ctrl+S", True),
     ("surface.remove", "Remove", "", "", True),
@@ -745,7 +752,7 @@ async def test_view_all_says_which_of_the_two_things_happened(session, page):
     assert pane.message == "Nothing to frame yet"
 
 
-async def test_a_solid_pane_offers_the_camera_and_what_it_holds(session, solids):
+async def test_a_solid_pane_offers_every_control_and_what_it_holds(session, solids):
     session.add(_plotted("SIN(x y)"))
     session.add(_plotted("x^2 - y^2", "#2"))
     pane = solids.panes[1]
@@ -759,16 +766,21 @@ async def test_a_solid_pane_offers_the_camera_and_what_it_holds(session, solids)
         "View all",
         "Camera...",
         "Grid...",
+        "Mesh",
+        "Show",
         "Copy image",
         "Export",
         "Remove",
         "Clear",
         "Close",
     ]
-    # Nothing from the desktop's menu is missing.
-    assert [entry["name"] for entry in entries] == [
-        row[0] for row in SOLID_CONTROLS if row[4]
-    ]
+    # Nothing from the desktop's menu is missing, its submenu included.
+    named = []
+    for entry in entries:
+        named.append(entry["name"])
+        if entry["name"] == "show":
+            named += [item["name"] for item in entry["items"]]
+    assert named == [row[0] for row in SOLID_CONTROLS]
     # The submenu lists the pane's surfaces in order, and an item's value is its
     # position in that list.
     listing = _listing(entries)
@@ -1952,10 +1964,80 @@ async def test_a_pane_of_curves_takes_a_grid_for_the_surfaces_to_come(
     assert asked[-1].grid == (16, 16)
 
 
-async def test_a_panes_buttons_stand_as_the_desktops_with_clear_last(session, solids):
+async def test_a_panes_buttons_stand_as_the_desktops_with_the_menu_last(session, solids):
     session.add(_plotted("SIN(x y)"))
-    buttons = [one["name"] for one in solids.panes[1].commands if one["bar"]]
-    assert buttons == ["mesh", "view.inspect", "clear"]
+    buttons = [one for one in solids.panes[1].commands if one["bar"] or one["icon"]]
+    assert [one["name"] for one in buttons] == ["view.all", "mesh", "clear", "menu"]
+    # The menu button runs no command and answers to no key: the page drops the menu
+    # under it, the same the canvas raises on a right click.
+    assert [one["opens"] for one in buttons] == [False, False, False, True]
+    assert buttons[3]["keys"] == []
+    # It is drawn as three lines, with no words and no tooltip, and named for a screen
+    # reader.
+    assert [(one["bar"], one["icon"]) for one in buttons][3] == ("", "lines")
+    assert buttons[3]["label"] == "Menu"
+    assert [one["hint"] for one in buttons] == [
+        "Re-fit the ranges to the plots (A)",
+        "Show surfaces as wireframe, without shading (M)",
+        "Remove all plots (Del)",
+        "",
+    ]
+
+
+async def test_the_show_submenu_ticks_what_the_page_says_and_runs_its_keys_commands(
+    session, solids
+):
+    session.add(_plotted("SIN(x y)"))
+    pane = solids.panes[1]
+
+    def show(**state):
+        entries = pane.say["menu"](_deep(**state))
+        return next(entry for entry in entries if entry["name"] == "show")
+
+    entry = show(boxed=False, legend=False)
+    assert [(item["label"], item["keys"], item["checked"]) for item in entry["items"]] == [
+        ("Box", ["b"], False),
+        ("Axes", ["o"], True),
+        ("Axis names", ["x"], True),
+        ("Legend", ["l"], False),
+    ]
+    # Each item is the command its key runs.
+    for item in entry["items"]:
+        pane.say["command"](item["name"], item["value"])
+    assert pane.done[-4:] == ["box", "axes", "names", "legend"]
+    # Mesh is an entry as well, ticked as the button is lit, and the same command.
+    mesh = next(entry for entry in pane.say["menu"](_deep()) if entry["name"] == "mesh")
+    assert mesh["checked"] is False and pane.buttons["mesh"] is False
+    pane.say["command"]("mesh", None)
+    mesh = next(entry for entry in pane.say["menu"](_deep()) if entry["name"] == "mesh")
+    assert mesh["checked"] is True and pane.buttons["mesh"] is True
+
+
+async def test_view_all_is_pressable_while_a_typed_box_is_in_force(
+    session, solids, engine
+):
+    session.add(_plotted("SIN(x y)"))
+    pane = solids.panes[1]
+    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [*DOMAIN, -1.0, 1.0])
+    assert pane.enabled["view.all"] is False
+    # A typed floor alone leaves the box the plots'.
+    await _boxed(solids, engine, ["-5", "4", "-5", "5", "-1", "1"])
+    assert pane.enabled["view.all"] is False
+    # A typed z is in force until the button, the key or an emptied field ends it.
+    await _boxed(solids, engine, ["-5", "4", "-5", "5", "-4", "4"])
+    assert pane.enabled["view.all"] is True
+    pane.say["command"]("view.all", None)
+    assert pane.enabled["view.all"] is False
+    await _boxed(solids, engine, ["-5", "4", "-5", "5", "-4", "4"])
+    assert pane.enabled["view.all"] is True
+    await _boxed(solids, engine, ["-5", "4", "-5", "5", "-4", ""])
+    assert pane.enabled["view.all"] is False
+    # With a shape in the pane, any typed range fixes the box as typed.
+    session.add(_shaped(SPHERE, "#2"))
+    await drain(page_of(solids), engine)
+    assert pane.enabled["view.all"] is False
+    await _boxed(solids, engine, ["-6", "4", "-5", "5", "-1", "1"])
+    assert pane.enabled["view.all"] is True
 
 
 async def test_the_box_and_the_grid_are_typed_apart(session, solids, engine):

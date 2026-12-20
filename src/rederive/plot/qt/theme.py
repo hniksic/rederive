@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["dangerous", "dress", "divider", "field", "monospace"]
+__all__ = ["dangerous", "dress", "divider", "field", "monospace", "pictured", "word"]
 
 #: The toolbar background and its bottom border.
 CHROME = "#131318"
@@ -66,9 +66,11 @@ CARD_PAPER = "rgba(255, 255, 255, 0.90)"
 CARD_PAPER_EDGE = "rgba(0, 0, 0, 0.12)"
 CARD_PAPER_ROW_OVER = (0, 0, 0, 18)
 
-#: Object names the style sheet selects on: destructive controls (`clear`), a dialog's
-#: primary button (`Apply`), and dividers between groups of toolbar controls.
+#: Object names the style sheet selects on: destructive controls (`clear`), a toolbar
+#: button that drops a menu (`menu`), a dialog's primary button (`Apply`), and dividers
+#: between groups of toolbar controls.
 DANGER = "danger"
+DROPPING = "dropping"
 PRIMARY = "primary"
 DIVIDER = "divider"
 
@@ -110,6 +112,8 @@ QToolButton:checked:hover {{
     background: {ACCENT_FILL_OVER};
     border-color: {ACCENT_EDGE_OVER};
 }}
+QToolButton:disabled {{ color: {DIM}; border-color: {CHROME_EDGE}; }}
+QToolButton#{DROPPING}::menu-indicator {{ image: none; width: 0px; }}
 QToolButton#{DANGER}:hover {{
     color: {DANGER_TEXT};
     background: {DANGER_FILL};
@@ -250,6 +254,19 @@ def divider(vertical: bool = True) -> Any:
     else:
         line.setFixedHeight(1)
     return line
+
+
+def word(text: str) -> Any:
+    """A label for a toolbar row of fields, as wide as its text and padding.
+
+    Qt indents a label it counts as framed by half an `x` on each side, and a label the
+    style sheet pads counts as framed, which a row of fields has no room for.
+    """
+    from pyqtgraph.Qt import QtWidgets
+
+    label = QtWidgets.QLabel(text)
+    label.setIndent(0)
+    return label
 
 
 #: The field class, created on the first call to `field`, since defining it at module
@@ -407,6 +424,110 @@ def field(width: int) -> Any:
     edit.setFixedWidth(width)
     edit.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
     return edit
+
+
+#: The class of a toolbar button that shows a drawing, created on the first call to
+#: `pictured`, since defining it at module scope would import Qt.
+_PICTURED: Any = None
+
+
+def pictured(icon: str) -> Any:
+    """A toolbar button that shows the drawing named `icon` instead of words.
+
+    The only drawing is `lines`, three horizontal lines, the usual sign of a menu. It is
+    painted rather than taken from a font, which might lack the character or draw it at
+    another size and weight, and painted on whole device pixels, so that it stays sharp
+    at any scale. Its color is the one the style sheet gives the words of the other
+    buttons in the same state: brighter under the pointer, dim while disabled.
+
+    The button is as tall as a button of words in the same font, and as wide as it is
+    tall.
+    """
+    from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+    global _PICTURED
+    if _PICTURED is None:
+
+        class Pictured(QtWidgets.QToolButton):
+            """A tool button that paints a drawing over its frame."""
+
+            def __init__(self, icon: str) -> None:
+                super().__init__()
+                self._drawn = _DRAWINGS[icon]
+
+            def sizeHint(self) -> Any:
+                option = QtWidgets.QStyleOptionToolButton()
+                self.initStyleOption(option)
+                # A button of words fits a line of text, which is this tall.
+                side = self.fontMetrics().height()
+                size = self.style().sizeFromContents(
+                    QtWidgets.QStyle.ContentsType.CT_ToolButton,
+                    option,
+                    QtCore.QSize(side, side),
+                    self,
+                )
+                return QtCore.QSize(size.height(), size.height())
+
+            def minimumSizeHint(self) -> Any:
+                return self.sizeHint()
+
+            def paintEvent(self, event: Any) -> None:
+                super().paintEvent(event)
+                option = QtWidgets.QStyleOptionToolButton()
+                self.initStyleOption(option)
+                state = QtWidgets.QStyle.StateFlag
+                if not option.state & state.State_Enabled:
+                    color = DIM
+                elif option.state & state.State_On:
+                    color = ACCENT_TEXT
+                elif option.state & state.State_MouseOver:
+                    color = TEXT_OVER
+                else:
+                    color = TEXT
+                painter = QtGui.QPainter(self)
+                self._drawn(
+                    painter,
+                    self.rect(),
+                    self.devicePixelRatioF(),
+                    QtGui.QColor(color),
+                    QtGui.QFontMetricsF(self.font()),
+                )
+                painter.end()
+
+        _PICTURED = Pictured
+
+    return _PICTURED(icon)
+
+
+def _lines(painter: Any, rect: Any, ratio: float, color: Any, metrics: Any) -> None:
+    """Draw three horizontal lines in the middle of `rect`, on whole device pixels.
+
+    They are as heavy as the font's underline, which is about as heavy as its strokes,
+    and stand as tall as its capitals, a little wider than tall. `ratio` is the device
+    pixel ratio.
+    """
+    from pyqtgraph.Qt import QtCore
+
+    stroke = max(1, round(metrics.lineWidth() * ratio))
+    span = round(metrics.capHeight() * ratio)
+    gap = max(stroke, (span - 3 * stroke) // 2)
+    tall = 3 * stroke + 2 * gap
+    across = round(rect.width() * ratio)
+    down = round(rect.height() * ratio)
+    wide = round(metrics.capHeight() * 1.4 * ratio)
+    # The same number of pixels on the left and the right.
+    wide += (across - wide) % 2
+    left = (across - wide) // 2
+    top = (down - tall) // 2
+    for line in range(3):
+        y = top + line * (stroke + gap)
+        painter.fillRect(
+            QtCore.QRectF(left / ratio, y / ratio, wide / ratio, stroke / ratio), color
+        )
+
+
+#: The drawings a toolbar button can show, by the name `plot.controls` gives them.
+_DRAWINGS = {"lines": _lines}
 
 
 def dangerous(bar: Any, action: Any) -> None:

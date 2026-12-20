@@ -207,7 +207,7 @@ The mouse and keys move only the camera.
 | Home or 0 | back to the starting view |
 | 1, 2, 3 | look straight at the xy, xz or yz plane |
 | R | spin slowly; R again stops |
-| A | give the box back to the plots, as View all |
+| A | re-fit the ranges to the plots, as View all |
 | M | draw the surfaces as wire mesh alone, or shaded with the mesh on them |
 | B | show or hide the box around the surfaces |
 | O | show or hide the axis lines |
@@ -215,15 +215,17 @@ The mouse and keys move only the camera.
 | L | show or hide the legend |
 | Del | remove every surface |
 | Ctrl-C, Ctrl-S, Q, Esc | as in a 2D window; the picture is saved as PNG |
+| right click | the window's menu, also under the three-line button on its toolbar |
 
 The fields at the top show the box the plots stand in, as its low and high end on x, y and
 z. Typing into them, expressions like -π as anywhere, changes the box: surfaces are
 computed over its x and y, and a z typed cuts them there and stays through later plots.
-View all, or emptying one of the fields, gives the box back to the plots. Grid... on the
-menu sets how many points a surface is computed on along x and along y, from 2 to 256;
-changing it computes every surface again. The camera... button shows where the camera
-stands, as azimuth, elevation and distance you can edit. A surface running off to infinity
-has its spike cut short, so that the rest of the shape stays visible.
+The view all button, enabled while a box you typed is in force, or emptying one of the
+fields, re-fits the ranges to the plots. Grid... on the menu sets how many points a
+surface is computed on along x and along y, from 2 to 256; changing it computes every
+surface again. Camera... on the menu shows where the camera stands, as azimuth, elevation
+and distance you can edit. A surface running off to infinity has its spike cut short, so
+that the rest of the shape stays visible.
 
 A parametric surface or space curve is computed over its own parameters rather than the
 box: each runs from -π to π (in degrees, -180 to 180) until you type other bounds, as

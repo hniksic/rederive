@@ -213,8 +213,9 @@ class FakeSolid:
         self.camera = None
         self.unposed = None
         self.spinning = ""
-        #: Which toolbar buttons are lit, keyed by control.
+        #: Which toolbar buttons are lit, and which can be pressed, keyed by control.
         self.buttons = {}
+        self.enabled = {}
         #: Every drawing call made by a command, in order.
         self.done = []
         #: The contents of the six box fields.
@@ -274,6 +275,9 @@ class FakeSolid:
 
     def lit(self, name, on):
         self.buttons[name] = bool(on)
+
+    def enable(self, name, on):
+        self.enabled[name] = bool(on)
 
     def add(self, serial, spec):
         self.plots[serial] = spec

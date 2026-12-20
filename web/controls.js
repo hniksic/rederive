@@ -79,27 +79,61 @@ export function evented(commands, name) {
 // stands, which is worth more than an entry that has to be opened to be read,
 // and `lit` below is how the state gets onto it.
 //
+// A button the description says opens something is the pane's menu, and runs
+// no command: `open` is handed the button, to drop the menu under it.
+//
+// A button with an icon shows that drawing rather than words, and is named by
+// its label for a screen reader. A button with no hint has no tooltip.
+//
 // What comes back is the buttons by the name of the control each is, since the
 // pane is the side that hears a toggle change and has to light it.
-export function bar(where, commands, run) {
+export function bar(where, commands, run, open = null) {
   const buttons = new Map();
   for (const one of commands) {
-    if (!one.bar) continue;
+    if (!one.bar && !one.icon) continue;
     const button = document.createElement('button');
     button.className = 'plot-toggle';
-    button.textContent = one.bar;
-    button.title = one.hint;
-    button.addEventListener('click', () => run(one.name));
+    if (one.icon) {
+      button.classList.add('plot-icon');
+      button.innerHTML = DRAWINGS[one.icon];
+      button.setAttribute('aria-label', one.label);
+    } else {
+      button.textContent = one.bar;
+    }
+    if (one.hint) button.title = one.hint;
+    button.addEventListener('click', () => {
+      if (one.opens) open(button);
+      else run(one.name);
+    });
     where.appendChild(button);
     buttons.set(one.name, button);
   }
   return buttons;
 }
 
+// The drawings a button can show, by the name `plot/controls.py` gives them, in
+// the color of the button's words. `lines` is three horizontal lines, the usual
+// sign of a menu, as tall as a capital and a little wider, with edges kept on
+// whole pixels so they stay sharp.
+const DRAWINGS = {
+  lines:
+    '<svg viewBox="0 0 14 10" width="14" height="10" aria-hidden="true"' +
+    ' shape-rendering="crispEdges" fill="currentColor">' +
+    '<rect y="0" width="14" height="1.25"/><rect y="4.4" width="14" height="1.25"/>' +
+    '<rect y="8.75" width="14" height="1.25"/></svg>',
+};
+
 // One button of the tool row, on or off, by the name of the control it draws.
 export function lit(buttons, name, on) {
   const button = buttons.get(name);
   if (button !== undefined) button.classList.toggle('on', Boolean(on));
+}
+
+// One button of the tool row, there to be pressed or grayed out, by the name of
+// the control it draws.
+export function enable(buttons, name, on) {
+  const button = buttons.get(name);
+  if (button !== undefined) button.disabled = !on;
 }
 
 // The menu a right click raises, where the click was and inside the element it
@@ -110,35 +144,94 @@ export function lit(buttons, name, on) {
 // the groups - and a click hands the name of the control back. The pane never
 // sees the words again.
 export function menu(where, event, entries, run) {
+  return raised(where, entries, run, null, () => ({
+    left: event.clientX,
+    top: event.clientY,
+  }));
+}
+
+// Every menu a tool row button has dropped and that is still up, by button, as
+// the way to take it away again.
+const dropped = new WeakMap();
+
+// The same menu, dropped by a button of the tool row rather than raised by a
+// right click: under the button, with its right edge at the button's, since the
+// button stands at the end of the row. A second press on the button takes it
+// away rather than raising it anew, as a menu under a button does anywhere, so
+// the press on it is not one that takes the menu away by itself. `entries` is
+// asked for only when the menu is raised.
+export function unfold(where, button, entries, run) {
+  const up = dropped.get(button);
+  if (up !== undefined) {
+    up();
+    return null;
+  }
+  const at = button.getBoundingClientRect();
+  return raised(
+    where,
+    entries(),
+    run,
+    button,
+    (wide) => ({ left: at.right - wide, top: at.bottom }),
+  );
+}
+
+// A menu put up inside `where`, at the point `at` gives for how wide it came
+// out, in the page's coordinates. A press anywhere but on `button` takes it
+// away, and so does choosing one of its entries.
+function raised(where, entries, run, button, at) {
   const box = where.getBoundingClientRect();
   const element = document.createElement('div');
   element.className = 'plot-menu';
-  const away = () => {
+  const away = (press) => {
+    if (press !== undefined && button !== null && button.contains(press.target)) {
+      return;
+    }
     element.remove();
     window.removeEventListener('pointerdown', away, true);
+    if (button !== null) dropped.delete(button);
   };
-  for (const entry of entries) element.appendChild(line(entry, run, away));
+  for (const entry of entries) element.appendChild(line(entry, run, () => away()));
   // In the capture phase, so that a click anywhere else takes the menu away
   // before whatever was under it hears the press.
   window.addEventListener('pointerdown', away, true);
   where.appendChild(element);
-  place(element, box, event);
+  place(element, box, at(element.offsetWidth));
+  if (button !== null) dropped.set(button, () => away());
   return element;
 }
 
-// Where a menu stands: at the pointer, and back inside the picture wherever
-// that would put an entry outside it. The element it is put in has its
-// overflow clipped - a pane is a window and a picture does not spill out of one
-// - so a menu hanging over the edge is a menu whose last entries cannot be
-// read or reached. Measured after it is in the DOM, since how tall it is is
-// how many entries the description gave it.
-function place(element, box, event) {
+// Where a menu stands: at the point asked for, and back inside the picture
+// wherever that would put an entry outside it. The element it is put in has
+// its overflow clipped - a pane is a window and a picture does not spill out of
+// one - so a menu hanging over the edge is a menu whose last entries cannot be
+// read or reached. Measured after it is in the DOM, since how tall it is is how
+// many entries the description gave it.
+//
+// For the same reason its submenus open to the left where there is no room for
+// them on the right, as a menu dropped from the end of the tool row often has
+// none.
+function place(element, box, point) {
   const wide = element.offsetWidth;
   const tall = element.offsetHeight;
-  const left = event.clientX - box.left;
-  const top = event.clientY - box.top;
-  element.style.left = `${Math.max(0, Math.min(left, box.width - wide))}px`;
-  element.style.top = `${Math.max(0, Math.min(top, box.height - tall))}px`;
+  const left = Math.max(0, Math.min(point.left - box.left, box.width - wide));
+  const top = Math.max(0, Math.min(point.top - box.top, box.height - tall));
+  element.style.left = `${left}px`;
+  element.style.top = `${top}px`;
+  const deepest = Math.max(0, ...[...element.querySelectorAll('.plot-deeper')].map(
+    (deeper) => measured(deeper),
+  ));
+  const cramped = left + wide + deepest > box.width && left >= deepest;
+  element.classList.toggle('leftward', cramped);
+}
+
+// How wide a submenu comes out, which it has no width to say while it is
+// hidden, as it is until the pointer is over its entry.
+function measured(deeper) {
+  deeper.style.display = 'block';
+  const wide = deeper.offsetWidth;
+  deeper.style.display = '';
+  return wide;
 }
 
 // One line of a menu, and the submenu under it where it has one.

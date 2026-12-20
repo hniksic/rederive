@@ -188,8 +188,13 @@ def rendered(
 
     The entries decide labels, ticks, enabled state and presence. Actions without an
     entry (e.g. plot entries when no plot was clicked) are hidden rather than disabled.
+    The entries of a submenu that holds other controls are applied to those controls'
+    actions, which `offered` includes.
     """
     shown = {entry.name: entry for entry in entries}
+    for entry in entries:
+        if entry.kind is controls.Kind.SUBMENU:
+            shown.update((item.name, item) for item in entry.items)
     for name, action in offered.items():
         entry = shown.get(name)
         action.setVisible(entry is not None)

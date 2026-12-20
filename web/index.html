@@ -333,6 +333,11 @@
     font: inherit;
   }
   .plot-field:focus { outline: none; border-color: rgba(101, 178, 241, 0.55); }
+  /* A 3D pane's box and parameter fields are as wide as `plot/forms.py` says with
+     their padding and border, as on the desktop. That holds the same numbers in
+     the page's smaller font, and leaves room for the box on one line and the
+     parameters beside the buttons on the next. */
+  .plot-solid .plot-tools .plot-field { box-sizing: border-box; }
   .plot-toggle {
     margin-left: 4px;
     padding: 2px 9px;
@@ -344,6 +349,23 @@
     font: inherit;
   }
   .plot-toggle:hover { color: #dde3ec; border-color: #3a3a46; }
+  /* A button showing a drawing rather than words: as tall as the others, a line
+     of text and their padding and border, as wide as it is tall, and with the
+     drawing in its middle. */
+  .plot-toggle.plot-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: calc(1lh + 6px);
+    height: calc(1lh + 6px);
+    padding: 0;
+  }
+  .plot-toggle.plot-icon svg { display: block; }
+  /* A button with nothing to do, such as view all while the box is the plots'
+     own. */
+  .plot-toggle:disabled,
+  .plot-toggle:disabled:hover { color: #5c606b; border-color: #23232b; cursor: default; }
   .plot-toggle.on { color: #cfe6fb; border-color: rgba(101, 178, 241, 0.55); }
   .plot-toggle.primary { color: #cfe6fb; border-color: rgba(101, 178, 241, 0.55); }
   /* Where one answer of a strip of fields ends and the next begins. The box in
@@ -525,6 +547,9 @@
      pointer, which needs no state and so cannot be left open. */
   .plot-deeper { display: none; left: 100%; top: -5px; }
   .plot-item:hover > .plot-deeper { display: block; }
+  /* A menu with no room on its right, as one dropped from the end of the tool
+     row has none, opens its submenus on its left. */
+  .plot-menu.leftward .plot-deeper { left: auto; right: 100%; }
   /* uPlot draws the axes and their numbers and nothing else; the strokes are
      drawn on its canvas by `plot2d.js`, so its own series never show. */
   .uplot, .u-wrap { background: #0c0c10; }
