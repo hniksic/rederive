@@ -379,11 +379,16 @@ class Solid {
   // z is three answers rather than six numbers in a row, and the desktop's
   // toolbar is laid out from the same description.
   //
-  // The buttons stand together in a run of their own, as the fields of one
-  // answer do, so that a row too narrow for everything wraps before them rather
-  // than leaving one alone on a line.
+  // The box has the first row to itself, and the parameters and the buttons
+  // share the second, with the buttons at its right end, as on the desktop. The
+  // buttons stand together in a run of their own, as the fields of one answer do,
+  // so that a row too narrow for everything wraps before them rather than
+  // leaving one alone on a line.
   _toolbar() {
     this.strip = sheets.strip(this.tools, this.description, () => this._framed());
+    const split = document.createElement('span');
+    split.className = 'plot-break';
+    this.tools.appendChild(split);
     this.fields = this.description.fields.map((one) => one.name);
     // What each field was last filled with and last handed over as, so that
     // filling them again leaves alone one that is being typed into.
@@ -395,7 +400,7 @@ class Solid {
     // than after it, so that a command that raises a dialog keeps the focus it
     // gives to the dialog's first field.
     const buttons = document.createElement('span');
-    buttons.className = 'plot-run';
+    buttons.className = 'plot-run plot-end';
     this.tools.appendChild(buttons);
     this.buttons = controls.bar(
       buttons,
@@ -689,7 +694,7 @@ class Solid {
   // Which plot the parameter fields are about, the names of its parameters and
   // their bounds as Python spells them, two to a parameter; no plot at all hides
   // the fields. A space curve has one parameter, and the second group of fields,
-  // with the hairline after it, stands down for it.
+  // with the hairline in front of it, stands down for it.
   parametrized(serial, names, bounds) {
     this.parametric = serial === null || serial === undefined ? null : serial;
     this.ranges.show(this.parametric !== null);
@@ -1744,14 +1749,14 @@ function rest(count) {
 }
 
 // Show or hide the group of a strip one field is in: the run of words and fields
-// it stands in, and the hairline closing the group.
+// it stands in, and the hairline in front of it.
 function grouped(field, on) {
   if (field === undefined) return;
   const run = field.parentElement;
   run.style.display = on ? '' : 'none';
-  const after = run.nextElementSibling;
-  if (after && after.classList.contains('plot-divider')) {
-    after.style.display = on ? '' : 'none';
+  const before = run.previousElementSibling;
+  if (before && before.classList.contains('plot-divider')) {
+    before.style.display = on ? '' : 'none';
   }
 }
 

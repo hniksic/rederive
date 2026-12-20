@@ -113,14 +113,16 @@ export function bar(where, commands, run, open = null) {
 
 // The drawings a button can show, by the name `plot/controls.py` gives them, in
 // the color of the button's words. `lines` is three horizontal lines, the usual
-// sign of a menu, as tall as a capital and a little wider, with edges kept on
-// whole pixels so they stay sharp.
+// sign of a menu, as tall as a capital of the pane's 12px font and a little
+// wider, and as heavy as its strokes, as the desktop draws it. The lines are a
+// whole pixel thick and a whole number of pixels apart, so all three land on the
+// pixel grid alike and come out equally sharp and heavy at any whole scale.
 const DRAWINGS = {
   lines:
-    '<svg viewBox="0 0 14 10" width="14" height="10" aria-hidden="true"' +
+    '<svg viewBox="0 0 12 9" width="12" height="9" aria-hidden="true"' +
     ' shape-rendering="crispEdges" fill="currentColor">' +
-    '<rect y="0" width="14" height="1.25"/><rect y="4.4" width="14" height="1.25"/>' +
-    '<rect y="8.75" width="14" height="1.25"/></svg>',
+    '<rect y="0" width="12" height="1"/><rect y="4" width="12" height="1"/>' +
+    '<rect y="8" width="12" height="1"/></svg>',
 };
 
 // One button of the tool row, on or off, by the name of the control it draws.

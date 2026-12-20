@@ -277,7 +277,6 @@ BOX = Strip(
         Piece(entry="z0"),
         Piece(word=" … "),
         Piece(entry="z1"),
-        Piece(divider=True),
     ),
 )
 
@@ -317,7 +316,6 @@ PARAMETERS = Strip(
         Piece(entry="v0"),
         Piece(word=" … "),
         Piece(entry="v1"),
-        Piece(divider=True),
     ),
 )
 

@@ -322,6 +322,10 @@
      the fields it names stand together in a run, and so do a 3D pane's
      buttons. */
   .plot-run { display: flex; align-items: center; gap: 5px; }
+  /* A 3D pane's box fills its first row, and its buttons stand at the right end of
+     the second, as on the desktop. */
+  .plot-break { flex-basis: 100%; height: 0; }
+  .plot-end { margin-left: auto; }
   .plot-label { color: #8d93a0; }
   .plot-field {
     width: 52px;

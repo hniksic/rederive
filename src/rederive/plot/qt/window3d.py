@@ -418,11 +418,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         bar = theme.row()
         layout = bar.layout()
         self.fields: dict[str, QtWidgets.QLineEdit] = {}
-        pieces = forms.BOX.pieces
-        for piece in pieces:
-            if piece.divider and piece is pieces[-1]:
-                # The row ends here, so the closing hairline would separate nothing.
-                break
+        for piece in forms.BOX.pieces:
             if piece.divider:
                 layout.addWidget(theme.divider())
             elif piece.entry:
@@ -439,7 +435,8 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         right end.
 
         The fields' layout and labels come from `plot.forms`. Their widgets are kept in
-        two groups, one per parameter, since a space curve has only the first. The
+        two groups, one per parameter, since a space curve has only the first; the
+        hairline between the two belongs to the second, so it goes when that does. The
         buttons are the controls `plot.controls` gives a button, in its order, and
         `buttons` has them by control name. The `view all` button is enabled while a
         typed box is in force, and the menu button drops the menu a right click raises,
@@ -451,12 +448,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self._parameter_names: dict[str, tuple[QtWidgets.QLabel, str]] = {}
         self._parameter_groups: tuple[list[Any], list[Any]] = ([], [])
         group = 0
-        pieces = forms.PARAMETERS.pieces
-        for piece in pieces:
-            if piece.divider and piece is pieces[-1]:
-                # The row ends here, so the closing hairline would separate nothing.
-                continue
+        for piece in forms.PARAMETERS.pieces:
             if piece.divider:
+                group = 1
                 widget = theme.divider()
             elif piece.entry:
                 one = forms.PARAMETERS.field(piece.entry)
@@ -471,8 +465,6 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             widget.setVisible(False)
             layout.addWidget(widget)
             self._parameter_groups[group].append(widget)
-            if piece.divider:
-                group = 1
         layout.addStretch(1)
         # The `mesh` button is what toggles; its key and its menu entry trigger the
         # button.
