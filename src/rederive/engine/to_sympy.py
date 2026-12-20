@@ -109,6 +109,7 @@ from rederive.engine.sets import (
 from rederive.engine.special import Gauss, Kummer, bessel
 from rederive.engine.transforms import InverseLaplace, Laplace
 from rederive.engine.vectors import (
+    Undifferentiated,
     Vector,
     column,
     from_matrix,
@@ -266,6 +267,10 @@ class PlusMinus(sp.Function):
         if exponent.is_odd:
             return PlusMinus(self.args[0] ** exponent)
         return None
+
+    def _eval_derivative(self, symbol: sp.Basic) -> sp.Basic:
+        # The unknown sign is a constant factor.
+        return PlusMinus(sp.diff(self.args[0], symbol))
 
 
 def ambiguous_products(expression: sp.Basic) -> sp.Basic:
@@ -478,6 +483,18 @@ class Dot(sp.Function):
 
     nargs = 2
 
+    def _eval_derivative(self, symbol: sp.Basic) -> sp.Basic:
+        """`u' . v + u . v'`, without the term of an operand whose derivative is the
+        number 0."""
+        left, right = self.args
+        slopes = sp.diff(left, symbol), sp.diff(right, symbol)
+        terms = []
+        if slopes[0] != 0:
+            terms.append(dotted(slopes[0], right))
+        if slopes[1] != 0:
+            terms.append(dotted(left, slopes[1]))
+        return added(terms)
+
 
 class PendingDot(Dot):
     """`u . v`, or `u*v`, which is the same between vectors, where an operand may yet
@@ -501,14 +518,25 @@ class Added(sp.Function):
     are combined into one leading term.
     """
 
+    def _eval_derivative(self, symbol: sp.Basic) -> sp.Basic:
+        return added(
+            [
+                # A vector free of the variable still has its shape.
+                term._eval_derivative(symbol)
+                if isinstance(term, Vector)
+                else sp.diff(term, symbol)
+                for term in self.args
+            ]
+        )
 
-class Quotient(sp.Function):
+
+class Quotient(Undifferentiated):
     """`u/v` where `v` is a vector or non-square matrix, which has no inverse."""
 
     nargs = 2
 
 
-class Subscript(sp.Function):
+class Subscript(Undifferentiated):
     """`u SUB v` where `u` isn't a vector and the two aren't both names.
 
     The common `x SUB 1` becomes a symbol instead, so it can be differentiated with
@@ -561,10 +589,9 @@ class Transposed(sp.Function):
     def _eval_is_zero(self) -> bool | None:
         return self._variable_fact("zero")
 
-    def fdiff(self, argindex: int = 1) -> sp.Expr:
-        if _transposed_variable(self):
-            return sp.S.One
-        return super().fdiff(argindex)
+    def _eval_derivative(self, symbol: sp.Basic) -> sp.Basic:
+        slope = sp.diff(self.args[0], symbol)
+        return slope if _transposed_variable(self) else Transposed(slope)
 
 
 def _transposed_variable(value: sp.Basic) -> bool:
@@ -637,11 +664,15 @@ class Power(sp.Function):
         return None
 
     def _eval_derivative(self, symbol: sp.Symbol) -> sp.Expr | None:
-        # The derivative of a power of or to a vector that stands stands too: the chain
-        # rule would take the vector for a scalar.
-        if any(isinstance(arg, Vector) for arg in self.args):
+        # The derivative of a power of or to a vector or set that stands stands too: the
+        # chain rule would take it for a number.
+        base, exponent = self.args
+        if exponent.has(symbol) or any(
+            isinstance(each, Vector) or is_set(each) for each in self.args
+        ):
             return None
-        return super()._eval_derivative(symbol)
+        # The power stays too big to build at a point where its base is a number.
+        return exponent * self.func(base, exponent - 1) * sp.diff(base, symbol)
 
     def _eval_evalf(self, prec: int) -> sp.Float | None:
         base, exponent = self.args
@@ -690,7 +721,7 @@ class Factorial(sp.Function):
             return sp.Float(mpmath.factorial(int(number)), precision=prec)
 
 
-class Truth(sp.Function):
+class Truth(Undifferentiated):
     """A logical value or relation used in arithmetic, such as `false` in `x*PRIME(4)`.
 
     Sympy arithmetic accepts only expressions; a boolean operand is either refused or
@@ -711,7 +742,7 @@ class LogicalSymbol(sp.Symbol):
     is_number = False
 
 
-class InfixBase(sp.Function):
+class InfixBase(Undifferentiated):
     """A word operator of Derive 6 that stands, such as `[1, 2] DOTPRODUCT [1, 2, 3]`.
 
     Each operator is a subclass; the first two arguments are the operands.
@@ -931,7 +962,7 @@ def unwritten(expression: sp.Basic) -> sp.Basic:
     return expression
 
 
-class Logical(sp.Function):
+class Logical(Undifferentiated):
     """A boolean operator sympy declines, such as `3 AND p`.
 
     The first argument names the operator; the rest are its operands. The name is among
@@ -1115,8 +1146,9 @@ class Declare(sp.Function):
 
 
 @function_of_second
-class Taylor(sp.Function):
-    """`TAYLOR(u, x, a, n)`, unevaluated until `.doit()`.
+class Taylor(Undifferentiated):
+    """`TAYLOR(u, x, a, n)`, unevaluated until `.doit()`. One that stands may not exist,
+    so its derivative stands too.
 
     Sympy has no head for an uncomputed series, so this provides one. It behaves like
     the other calculus heads and prints back as written if it doesn't evaluate.
@@ -1283,6 +1315,19 @@ class MovingLimit(sp.Function):
             return self.func(expression, variable, point._subs(old, new))
         return None
 
+    def _eval_derivative(self, symbol: sp.Basic) -> sp.Basic:
+        """The derivative of `F(s, a(s))` for the operand `F(s, x)`: its derivative by the
+        parameter, at the point, and the chain rule's `a'(s)` times its derivative by the
+        variable, at the point. The variable itself is bound in the operand."""
+        expression, variable, point = self.args
+        result = sp.S.Zero
+        slope = sp.diff(point, symbol)
+        if slope != 0:
+            result = slope * self.func(sp.diff(expression, variable), variable, point)
+        if symbol != variable and symbol in expression.free_symbols:
+            result += self.func(sp.diff(expression, symbol), variable, point)
+        return result
+
     def doit(self, deep: bool = False, **hints) -> sp.Basic:
         """The substitution, or this head if it fails."""
         expression, variable, point = self.args
@@ -1412,6 +1457,16 @@ class Antidifference(sp.Function):
             return sp.Subs(self, old, new)
         return None
 
+    def _eval_derivative(self, symbol: sp.Basic) -> sp.Basic | None:
+        """The antidifference of the derivative, since the derivative by a parameter of
+        `F(n + 1) - F(n) = f(n)` says the same of the derivatives. The one by the index
+        itself stands: the definition doesn't say what it is."""
+        expression, index = self.args
+        if not index.is_Symbol or symbol == index:
+            return None
+        slope = sp.diff(expression, symbol)
+        return sp.S.Zero if slope == 0 else self.func(slope, index)
+
     def doit(self, deep: bool = False, **hints) -> sp.Basic:
         """The antidifference, or this head if there is none.
 
@@ -1456,6 +1511,25 @@ class Antiquotient(sp.Function):
         if old == self.args[1] and not isinstance(new, sp.Symbol):
             return sp.Subs(self, old, new)
         return None
+
+    def _eval_derivative(self, symbol: sp.Basic) -> sp.Basic | None:
+        """The antiquotient times the sum of `f'/f`, its logarithmic derivative.
+
+        The sum is the definite one over the factors `doit` multiplies, those from 1 to
+        `n - 1`. An indefinite sum would be that up to a term free of `n` only:
+        `PRODUCT(x*n, n)` is `x^(n - 1)*(n - 1)!`, whose logarithmic derivative is
+        `(n - 1)/x`, and `SUM(1/x, n)` is `n/x`. The derivative by the index itself
+        stands, as for `Antidifference`.
+        """
+        expression, index = self.args
+        if not index.is_Symbol or symbol == index:
+            return None
+        slope = sp.diff(expression, symbol)
+        if slope == 0:
+            return sp.S.Zero
+        running = sp.Dummy(index.name, **index.assumptions0)
+        ratio = _indexed(slope / expression, index).subs(index, running)
+        return self * sp.Sum(ratio, (running, 1, index - 1))
 
     def doit(self, deep: bool = False, **hints) -> sp.Basic:
         """The antiquotient, or this head if there is none.

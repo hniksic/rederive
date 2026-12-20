@@ -44,7 +44,7 @@ from fractions import Fraction
 
 import sympy as sp
 
-from rederive.engine.vectors import Vector
+from rederive.engine.vectors import Undifferentiated, Vector
 
 __all__ = [
     "ElidedSet",
@@ -182,7 +182,7 @@ class SetSymbol(sp.Symbol):
     is_number = False
 
 
-class SetComplement(sp.Function):
+class SetComplement(Undifferentiated):
     """``s` ``, the complement of a set: `(s UNION t)` `` is ``s` INTERSECTION t` `` for
     sets `s` and `t`, and for variables, which an operand of a set operation is (see
     `Converter._set_operation`)."""
@@ -205,7 +205,7 @@ class SetComplement(sp.Function):
         return None
 
 
-class _Associative(sp.Function):
+class _Associative(Undifferentiated):
     """A union or intersection of any number of operands, flattened."""
 
     is_number = False
@@ -284,7 +284,7 @@ def _complementary(operands: list[sp.Basic]) -> bool:
     return any(SetComplement(operand) in operands for operand in operands)
 
 
-class SetDifference(sp.Function):
+class SetDifference(Undifferentiated):
     """`s \\ t`, the elements of `s` not in `t`."""
 
     nargs = 2
@@ -366,7 +366,7 @@ def power_set(collection: sp.Basic, count: sp.Basic | None = None) -> sp.Basic |
     )
 
 
-class _Elided(sp.Function):
+class _Elided(Undifferentiated):
     """`[a, ..., c]` or `[a, b, ..., c]` whose terms can't be counted yet.
 
     The arguments are the terms written, two or three. The step is `b - a`, or 1 when

@@ -47,6 +47,7 @@ from collections.abc import Callable
 import sympy as sp
 
 __all__ = [
+    "Undifferentiated",
     "Vector",
     "column",
     "from_matrix",
@@ -56,6 +57,14 @@ __all__ = [
     "matrix_of",
     "transposed",
 ]
+
+
+class Undifferentiated(sp.Function):
+    """A head whose derivative stands. Sympy's chain rule takes a head for a function of
+    numbers, which one that acts on vectors, sets or truth values isn't."""
+
+    def _eval_derivative(self, symbol: sp.Basic) -> sp.Basic | None:
+        return None
 
 
 class Vector(sp.Function):
@@ -101,7 +110,15 @@ class Vector(sp.Function):
         return vector
 
     def _eval_derivative(self, symbol: sp.Symbol) -> sp.Basic:
-        return Vector(*(sp.diff(element, symbol) for element in self.args))
+        return Vector(
+            *(
+                # A row free of the variable has a row of zeros for its derivative.
+                element._eval_derivative(symbol)
+                if isinstance(element, Vector)
+                else sp.diff(element, symbol)
+                for element in self.args
+            )
+        )
 
     # -- the list functions' vectors, which share their elements ---------------
     #

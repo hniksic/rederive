@@ -902,6 +902,156 @@ def test_a_function_of_several_arguments_keeps_the_derivative_it_is_written_as()
     assert simp("G'(x, x)", state=state) == "SUBS(DIF(G(x_, x), x_), [x_], [x])"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("DIF(SUM(F(k, x), k), x)", "SUM(DIF(F(k, x), x), k)"),
+        ("DIF(SUM(F(k, x), k), x, 2)", "SUM(DIF(F(k, x), x, 2), k)"),
+        ("DIF(SUM(F(k), k), x)", "0"),
+        # The sum of the derivative may have a closed form where the sum has none.
+        ("DIF(SUM(x^k/k, k), x)", "x^(k - 1)/(x - 1)"),
+        (
+            "DIF(SUM(SIN(k*x)/k, k), x)",
+            "IF(SIN(x/2) = 0, k, SIN(x*(k - 1/2))/(2*SIN(x/2)))",
+        ),
+        (
+            "DIF(SUM(GAMMA(k*x + 1/3), k), x)",
+            "SUM(k*(k*x - 2/3)!*DIGAMMA(k*x + 1/3), k)",
+        ),
+        ("IMP_DIF(SUM(x^k/k, k) + y^2, x, y)", "-x^(k - 1)/(2*y*(x - 1))"),
+        (
+            "LIM(DIF(SUM(F(k, x), k), x), x, 2)",
+            "SUM(SUBS(DIF(F(k, x), x), [x], [2]), k)",
+        ),
+        # A product's is the product times its logarithmic derivative.
+        (
+            "DIF(PRODUCT(F(k, x), k), x)",
+            "SUM(DIF(F(k_, x), x)/F(k_, x), k_, 1, k - 1)*PRODUCT(F(k, x), k)",
+        ),
+        # By the index the derivative stands, and the others are taken first.
+        ("DIF(SUM(F(k), k), k)", "DIF(SUM(F(k), k), k)"),
+        ("DIF(SUM(1/k^2, k), k, 2)", "DIF(SUM(1/k^2, k), k, 2)"),
+        ("DIF(PRODUCT(k^2 + 1, k), k)", "DIF(PRODUCT(k^2 + 1, k), k)"),
+        ("DIF(DIF(SUM(F(k, x), k), x), k)", "DIF(SUM(DIF(F(k, x), x), k), k)"),
+        ("DIF(DIF(SUM(F(k, x), k), k), x)", "DIF(SUM(DIF(F(k, x), x), k), k)"),
+        ("DIF(DIF(SUM(x^k/k, k), k), x)", "x^(k - 1)*LN(x)/(x - 1)"),
+    ],
+    ids=str,
+)
+def test_an_indefinite_sum_or_product_is_differentiated_term_by_term(text, expected):
+    state = declaring("F")
+    assert simp(text, state=state) == expected
+    assert simp(expected, state=state) == expected
+
+
+@pytest.mark.parametrize("term", ["x*k", "x^k", "#e^(x*k^2)*k", "x^2/(k + 1)"])
+def test_the_derivative_of_an_unknown_indefinite_product_is_that_of_its_closed_form(term):
+    """The product's derivative holds for the antiquotient the closed forms are, the
+    product of the factors from 1, when its factor becomes known: that of `PRODUCT(x*k,
+    k)` is `(k - 1)/x` times it, not `k/x` times it."""
+    unknown = simp("DIF(PRODUCT(F(k, x), k), x)", state=declaring("F"))
+    context = Context(functions={"F": Definition(("k", "x"), parse(term))})
+    assert simp(f"{unknown} - DIF(PRODUCT({term}, k), x)", context) == "0"
+
+
+def test_a_function_defined_by_an_indefinite_sum_has_a_derivative():
+    state = declaring("F", "S")
+    body = parse("SUM(F(k, x), k)", state)
+    context = Context(functions={"S": Definition(("x",), body)})
+    assert simp("S'(x)", context, state) == "SUM(DIF(F(k, x), x), k)"
+    assert simp("S''(x)", context, state) == "SUM(DIF(F(k, x), x, 2), k)"
+    assert simp("S'(2)", context, state) == "SUM(SUBS(DIF(F(k, x), x), [x], [2]), k)"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A variable the call binds isn't one to differentiate by outside it.
+        ("DIF(VECTOR(F(k, x), k, 1, n), x)", "VECTOR(DIF(F(k, x), x), k, 1, n)"),
+        ("DIF(VECTOR(F(k, x), k, 1, n), k)", "0"),
+        ("DIF(VECTOR(F(k), k, 1, n), n)", "DIF(VECTOR(F(k), k, 1, n), n)"),
+        ("DIF(SUM(F(k*x), k, 1, n, s), x)", "SUM(k*F'(k*x), k, 1, n, s)"),
+        ("DIF(ITERATE(F(k, x), k, 1, n), x)", "DIF(ITERATE(F(k, x), k, 1, n), x)"),
+        ("DIF(VECTOR(VECTOR(F(j, k), j, 1, m), k, 1, n), j)", "0"),
+        ("DIF(ELEMENT(VECTOR(F(k, x), k, 1, n), 2), k)", "0"),
+        # A Taylor polynomial of unknown degree may not exist, as this one doesn't.
+        (
+            "DIF(TAYLOR(x^2 + SQRT(k), k, 0, n), x)",
+            "DIF(TAYLOR(x^2 + SQRT(k), k, 0, n), x)",
+        ),
+        ("DIF(LIM(INT(F(k, x), k), k, k^2), k)", "2*k*F(k^2, x)"),
+        (
+            "DIF(LIM(INT(F(k, x), k), k, k^2), x)",
+            "LIM(INT(DIF(F(k, x), x), k), k, k^2)",
+        ),
+        # Nor is a vector or a set a number.
+        ("DIF(F([x, 1]), x)", "DIF(F([x, 1]), x)"),
+        ("DIF([x, x^2, 3] SUB k, x)", "[1, 2*x, 0] SUB k"),
+        ("DIF([x, 1] . [x, 2, 3], x)", "[1, 0] . [x, 2, 3] + [x, 1] . [1, 0, 0]"),
+        ("DIF([x, 1] + [x^2, 2, 3], x)", "[1, 0] + [2*x, 0, 0]"),
+        ("DIF({x, x^2} UNION s, x)", "DIF({x, x^2} UNION s, x)"),
+        ("DIF({x, 2}^n, x)", "DIF({2, x}^n, x)"),
+        ("DIF(SIN(VECTOR(x^k, k, 1, n)), x)", "DIF(SIN(VECTOR(x^k, k, 1, n)), x)"),
+        ("DIF(VECTOR(x^k, k, 1, n)^3, x)", "DIF(VECTOR(x^k, k, 1, n)^3, x)"),
+        ("DIF(1/VECTOR(x^k, k, 1, n), x)", "DIF(1/VECTOR(x^k, k, 1, n), x)"),
+        # Each branch of a conditional is a vector to do arithmetic with.
+        ("DIF(IF(a > 0, [x, 1], [1, x^2])^2, x)", "IF(a > 0, 2*x, 4*x^3)"),
+        (
+            "DIF(IF(a > 0, [x, 1], [1, x^2])^3, x)",
+            "IF(a > 0, [3*x^2 + 1, 2*x], [4*x^3, 6*x^5 + 2*x])",
+        ),
+        (
+            "DIF(SIN(IF(a > 0, [x, 1], [1, x^2])), x)",
+            "DIF(SIN(IF(a > 0, [x, 1], [1, x^2])), x)",
+        ),
+        # An element of a vector of numbers is a number, as one of a matrix is with two
+        # indices; a row isn't.
+        (
+            "DIF(LN(ELEMENT([x, x^2; 1, x], k, j)), x)",
+            "ELEMENT([[1, 2*x], [0, 1]], k, j)/ELEMENT([[x, x^2], [1, x]], k, j)",
+        ),
+        (
+            "DIF(ELEMENT([x, x^2; 1, x], k)^2, x)",
+            "DIF([[x, x^2], [1, x]] SUB k^2, x)",
+        ),
+        ("DIF(SIN(x*ELEMENT(v, 2)), x)", "ELEMENT(v, 2)*COS(x*ELEMENT(v, 2))"),
+        # A step next to a standing call is still constant between its jumps.
+        ("DIF(x*SIGN(x) + ELEMENT(v, k), x)", "SIGN(x)"),
+        ("DIF(x*SIGN(x)*ELEMENT(v, 2), x)", "ELEMENT(v, 2)*SIGN(x)"),
+        # The variable with a derivative is taken first.
+        (
+            "DIF(DIF(VECTOR(F(k, x), k, 1, n), n), x)",
+            "DIF(VECTOR(DIF(F(k, x), x), k, 1, n), n)",
+        ),
+        (
+            "DIF(DIF(SUM(F(k, x), k, 1, n), n), x)",
+            "DIF(SUM(DIF(F(k, x), x), k, 1, n), n)",
+        ),
+        (
+            "DIF([x, 1; 0, x]^n . [1, 2; 3, 4], x)",
+            "DIF([[x, 1], [0, x]]^n, x) . [[1, 2], [3, 4]]",
+        ),
+        ("DIF((a + x) SUB k, x)", "DIF((x + a) SUB k, x)"),
+        # An unknown sign is a constant factor.
+        ("DIF(±(a*x^2), x)", "±2*a*x"),
+        # A power too big to build is a power.
+        ("DIF((2*x)^10^20, x)", f"{2 * 10**20}*(2*x)^{10**20 - 1}"),
+    ],
+    ids=str,
+)
+def test_a_standing_call_is_differentiated_by_its_meaning_or_not_at_all(text, expected):
+    state = declaring("F")
+    assert simp(text, state=state) == expected
+    assert simp(expected, state=state) == expected
+
+
+def test_a_taylor_polynomial_of_a_power_too_big_to_build_is_not_built():
+    power, less = 10**20, 10**20 - 1
+    assert simp("TAYLOR((2*x)^10^20, x, 1, 1)") == (
+        f"{2 * power}*2^{less}*x + 2^{power} - {2 * power}*2^{less}"
+    )
+
+
 def test_a_prime_differentiates_a_function_that_has_a_body():
     """`F(r) := r^2` makes `F'` the doubling function, at any point.
 

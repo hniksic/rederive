@@ -42,7 +42,7 @@ from math import gcd, lcm, prod
 from typing import NamedTuple
 
 import sympy as sp
-from sympy.core.function import AppliedUndef
+from sympy.core.function import AppliedUndef, Application
 from sympy.core.mul import _keep_coeff
 from sympy.core.relational import Relational
 from sympy.functions.elementary.hyperbolic import HyperbolicFunction
@@ -106,6 +106,7 @@ from rederive.engine.reach import expands_within_reach
 from rederive.engine import budget
 from rederive.engine.budget import within
 from rederive.engine.rewriting import Rewrite, attempt, forced, larger_than, pays
+from rederive.engine.scopes import binding_parts, binds_values
 from rederive.engine.sets import SetOf, equal_sets, is_elided, is_set
 from rederive.engine.signs import folded_signs, odd_functions_of_signs, polar_logarithms
 from rederive.engine.solution_forms import nsolve_head, solutions_head, solve_head
@@ -114,6 +115,7 @@ from rederive.engine.to_sympy import (
     CALCULUS_HEADS,
     DEGREE,
     Antidifference,
+    Added,
     Approx,
     Assign,
     Converter,
@@ -142,16 +144,21 @@ from rederive.engine.to_sympy import (
     floors_as_residues,
     hurwitz_zeta,
     is_simple,
+    Dot,
+    Power,
+    Quotient,
     simple_constants,
     replaced_in,
     residues_as_floors,
     unwritten,
 )
+from rederive.engine.to_sympy import settled as vectors_settled
 from rederive.engine.transforms import InverseLaplace, Laplace
+from rederive.engine.vectors import Undifferentiated
 from rederive.engine.vocabulary import INVERSE_HYPERBOLIC, in_vocabulary
 from rederive.model.expr import Kind, Node
 from rederive.syntax import DeriveSyntaxError, parse_expression, write_expression
-from rederive.syntax.names import SETTING_VALUES, is_arbitrary_integer
+from rederive.syntax.names import BINDING_FUNCTIONS, SETTING_VALUES, is_arbitrary_integer
 from rederive.syntax.state import ParseState
 
 __all__ = ["approx", "approximated", "simplified", "simplify"]
@@ -2813,66 +2820,157 @@ def _worked_out(head: sp.Basic, context: Context) -> sp.Basic:
     if isinstance(head, InverseLaplace):
         return inverse_transform(head, lambda inner: _worked_out(inner, context))
     if isinstance(head, sp.Derivative):
-        cases = _by_cases(head.expr, set(head.variables))
-        if cases is not None:
-            head = head.func(cases, *head.variable_count, evaluate=False)
-        rounded = _rounding_differentiated(head)
-        if rounded is not None:
-            return rounded
-        polynomial = _polynomial_derivative(head)
-        if polynomial is not None:
-            return polynomial
+        return _made_plain(_differentiated(head))
     try:
         value = head.doit(deep=False)
     except Exception:
         return _undecided(head)
+    return head if value is None else value
+
+
+def _differentiated(head: sp.Derivative) -> sp.Basic:
+    """A derivative, worked out with the parts that aren't functions of numbers `_Opaque`
+    and left so."""
+    cases = _by_cases(head.expr, set(head.variables))
+    expression = forced(head.expr if cases is None else cases, _made_opaque)
+    if expression != head.expr:
+        head = head.func(expression, *head.variable_count, evaluate=False)
+    polynomial = _polynomial_derivative(head)
+    if polynomial is not None:
+        return polynomial
+    value = attempt(head, lambda h: h.doit(deep=False))
     if value is None:
         return head
-    if isinstance(head, sp.Derivative):
-        # Over one denominator, since a derivative may be differentiated again, or
-        # have a point substituted into it, before it is simplified: sympy's raw
-        # derivative is a sum of fractions that the product rule multiplies out with
-        # every order. FUN.MTH's F21 nests three derivatives of up to fifth order,
-        # which left raw grow to hundreds of thousands of characters.
-        return over_one_denominator(_flat_between_jumps(value))
-    return value
+    if isinstance(value, sp.Derivative) and value.expr == head.expr:
+        reordered = _by_a_later_variable_first(value)
+        if reordered is not None:
+            return _differentiated(reordered)
+    # Over one denominator, since a derivative may be differentiated again, or have a
+    # point substituted into it, before it is simplified: sympy's raw derivative is a sum
+    # of fractions that the product rule multiplies out with every order. FUN.MTH's F21
+    # nests three derivatives of up to fifth order, which left raw grow to hundreds of
+    # thousands of characters.
+    return over_one_denominator(_flat_between_jumps(value))
 
 
-class _Rounded(sp.Function):
-    """A standing `APPROX` call while its derivative is taken (see
-    `_rounding_differentiated`)."""
+class _Opaque(sp.Function):
+    """A part that sympy's chain rule doesn't apply to, while a derivative is taken (see
+    `_without_chain_rule`). Its derivative is worked out by `_part_derivative`, or
+    stands."""
 
-    def _eval_derivative(self, variable: sp.Basic) -> sp.Basic:
-        value, *digits = self.args
-        return self.func(sp.diff(value, variable), *digits)
+    nargs = 1
+
+    def _eval_derivative(self, variable: sp.Basic) -> sp.Basic | None:
+        slope = _part_derivative(self.args[0], variable)
+        return None if slope is None else _made_opaque(slope)
 
 
-def _rounding_differentiated(head: sp.Derivative) -> sp.Basic | None:
-    """The derivative of an expression holding a standing `APPROX` call, as one in a
-    definition's body that acts on a parameter, or None if it holds none. Rounding is
-    no function of the variable: the derivative of a rounded value is the derivative
-    rounded, so `DIF(APPROX(b*LN(x)), x)` is `APPROX(b/x)`."""
-
-    def standing(found: sp.Basic) -> bool:
-        return isinstance(found, AppliedUndef) and found.func.__name__ == "APPROX"
-
-    if not head.expr.has(AppliedUndef) or not head.expr.has(sp.Function("APPROX")):
-        return None
-    rounded = attempt(
-        head.expr, lambda e: e.replace(standing, lambda f: _Rounded(*f.args))
+def _made_opaque(expression: sp.Basic) -> sp.Basic:
+    """`expression` with each outermost part that is `_without_chain_rule` `_Opaque`."""
+    if not expression.has(AppliedUndef, Vector, SetOf, Undifferentiated):
+        return expression
+    plain = _made_plain(expression)
+    parts = plain.atoms(Application, sp.Pow)
+    return plain.xreplace(
+        {part: _Opaque(part) for part in parts if _without_chain_rule(part)}
     )
-    if rounded is None or rounded == head.expr:
-        return None
-    value = attempt(rounded, lambda e: sp.diff(e, *head.variable_count))
-    if value is None:
-        return None
-    return value.replace(lambda found: isinstance(found, _Rounded), _rounding_of)
 
 
-def _rounding_of(rounded: _Rounded) -> sp.Basic:
-    """The standing `APPROX` call of a `_Rounded`, with the factors that hold no number
-    to round (integer powers of variables) taken out: `APPROX(u/x)` is `APPROX(u)/x`."""
-    value, *digits = rounded.args
+def _made_plain(expression: sp.Basic) -> sp.Basic:
+    """`expression` with each `_Opaque` part as it is, and the plain factors of a rounded
+    value taken out (see `_rounding_of`)."""
+
+    def plain(found: _Opaque) -> sp.Basic:
+        part = found.args[0]
+        return _rounding_of(part) if _named(part, "APPROX") else part
+
+    return expression.replace(lambda found: isinstance(found, _Opaque), plain)
+
+
+def _named(call: sp.Basic, *names: str) -> bool:
+    """Whether `call` is a standing call of one of the functions `names`."""
+    return isinstance(call, AppliedUndef) and call.func.__name__ in names
+
+
+def _without_chain_rule(part: sp.Basic) -> bool:
+    """Whether `part` is a call or power that isn't a function of numbers, though sympy's
+    chain rule would take it for one: a standing call that binds a variable, as
+    `VECTOR(u, k, 1, n)` with an unknown `n` does, that picks an element, or that rounds,
+    as `APPROX` in a definition's body; or a function or a power of a vector or set, as
+    `F([x, 1])` or `SIN(VECTOR(u, k, 1, n))`."""
+    if isinstance(part, Suspended):
+        return False
+    if _named(part, "APPROX", "ELEMENT", *BINDING_FUNCTIONS) or binds_values(part):
+        return True
+    return _of_numbers(part) and any(map(_compound, part.args))
+
+
+def _of_numbers(part: sp.Basic) -> bool:
+    """Whether `part` is a power or a call of a function of sympy's or of an unknown one,
+    which are differentiated by the chain rule."""
+    return isinstance(part, (AppliedUndef, sp.Pow, Power)) or (
+        isinstance(part, Application) and type(part).__module__.startswith("sympy.")
+    )
+
+
+def _compound(value: sp.Basic, indices: int = 0) -> bool:
+    """Whether `value`, or what it gives with that many `indices` taken, is or may be a
+    vector or set, as far as it shows: an unknown function is taken to be a number."""
+    if _named(value, "ELEMENT"):
+        # An index that is a vector picks several elements.
+        taken = [index for index in value.args[1:] if not _compound(index)]
+        return _compound(value.args[0], indices + len(taken))
+    if _named(value, "TABLE"):
+        return indices < 2 or _compound(value.args[0], indices - 2)
+    if (
+        isinstance(value, Vector)
+        or is_set(value)
+        or is_elided(value)
+        or _named(value, "ITERATES", "MAP_LIST", "SELECT", "VECTOR")
+    ):
+        return not indices or any(_compound(each, indices - 1) for each in value.args)
+    if isinstance(value, CALCULUS_HEADS) or _named(value, "APPROX", *BINDING_FUNCTIONS):
+        return _compound(value.args[0], indices)
+    if isinstance(value, AppliedUndef):
+        return False
+    if isinstance(value, sp.Piecewise):
+        return any(_compound(branch, indices) for branch, _ in value.args)
+    return (
+        isinstance(value, (sp.Add, sp.Mul, Dot, Added, Quotient)) or _of_numbers(value)
+    ) and any(_compound(each, indices) for each in value.args)
+
+
+def _part_derivative(part: sp.Basic, variable: sp.Basic) -> sp.Basic | None:
+    """The derivative of a part that is `_without_chain_rule`, or None for it to stand.
+
+    The derivative of a rounded value is the derivative rounded: `DIF(APPROX(b*LN(x)), x)`
+    is `APPROX(b/x)`. A vector or sum over a range is differentiated term by term, where
+    the range doesn't depend on the variable, and an element of a vector is differentiated
+    in the vector. A call is constant in a variable it binds.
+    """
+    first, *rest = part.args
+    if (
+        binds_values(part)
+        and variable in binding_parts(part)[1]
+        and not any(variable in argument.free_symbols for argument in rest[1:])
+    ):
+        return sp.S.Zero
+    if any(variable in argument.free_symbols for argument in rest):
+        return None
+    if (
+        _named(part, "APPROX")
+        or (_named(part, "VECTOR", "SUM") and binds_values(part))
+        or (_named(part, "ELEMENT") and _compound(first))
+    ):
+        slope = _made_plain(sp.diff(_made_opaque(first), variable))
+        return slope if slope == 0 else part.func(slope, *rest)
+    return None
+
+
+def _rounding_of(call: sp.Basic) -> sp.Basic:
+    """The standing `APPROX` call, with the factors that hold no number to round (integer
+    powers of variables) taken out: `APPROX(u/x)` is `APPROX(u)/x`."""
+    value, *digits = call.args
     plain = [
         factor
         for factor in sp.Mul.make_args(value)
@@ -2880,7 +2978,21 @@ def _rounding_of(rounded: _Rounded) -> sp.Basic:
         or (factor.is_Pow and factor.base.is_Symbol and factor.exp.is_Integer)
     ]
     rest = sp.Mul(*(f for f in sp.Mul.make_args(value) if f not in plain))
-    return sp.Mul(*plain) * sp.Function("APPROX")(rest, *digits)
+    return sp.Mul(*plain) * call.func(rest, *digits)
+
+
+def _by_a_later_variable_first(standing: sp.Derivative) -> sp.Derivative | None:
+    """A mixed derivative that stands, with a variable after the first taken first, or
+    None. Sympy leaves the later variables be once one has no derivative that can be
+    written, as the index of an indefinite sum hasn't: `DIF(DIF(SUM(F(k, x), k), k), x)`
+    is `DIF(SUM(DIF(F(k, x), x), k), k)`."""
+    counts = standing.variable_count
+    for place in range(1, len(counts)):
+        taken = attempt(standing.expr, lambda e: sp.diff(e, counts[place]))
+        if taken is not None and not isinstance(taken, sp.Derivative):
+            rest = [*counts[:place], *counts[place + 1 :]]
+            return sp.Derivative(taken, *rest, evaluate=False)
+    return None
 
 
 # SymPy limitation, still in 1.15.0rc3: diff takes a product to a high order by the
@@ -2929,7 +3041,9 @@ def _by_cases(expression: sp.Basic, variables: set) -> sp.Basic | None:
             break
         expression = expression.xreplace(cases)
         changed = True
-    return expression if changed else None
+    # The arithmetic of the branches that are vectors is still to do: sympy has moved the
+    # square of `IF(a > 0, [x, 1], [1, x])` into them.
+    return vectors_settled(expression) if changed else None
 
 
 #: How deep `_by_cases` writes out conditionals in the branches of conditionals.
