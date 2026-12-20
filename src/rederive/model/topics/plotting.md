@@ -201,8 +201,8 @@ The mouse and keys move only the camera.
 
 | Key | Action |
 |---|---|
-| drag | turn the picture; Shift-drag slides it |
-| wheel | nearer and further |
+| drag | turn the picture; Shift-drag or right drag slides it |
+| wheel or pinch | nearer and further |
 | arrows | turn a step at a time |
 | Home or 0 | back to the starting view |
 | 1, 2, 3 | look straight at the xy, xz or yz plane |

@@ -1075,6 +1075,39 @@ def test_the_wheel_zooms_by_how_far_it_was_turned_rather_than_once_per_event():
     assert 0.8 < factor / 1.02**15 < 1.25
 
 
+def test_a_trackpad_pinch_zooms_both_axes_where_ctrl_wheel_zooms_one():
+    """A pinch arrives as a wheel event with `ctrlKey` and no Ctrl key down.
+
+    Ctrl+wheel holds the height, so a pinch taken for one would stretch the picture
+    sideways. The Ctrl key is followed on the document instead, and a pinch zooms
+    both axes by exp(deltaY / 100), the inverse of Chromium's deltaY = -100 ln(scale),
+    so that the picture stays under the fingers.
+    """
+    source = (PAGE / "plot2d.js").read_text(encoding="utf-8")
+    listener = _handler(source, "over.addEventListener('wheel'")
+    assert "event.ctrlKey && !controlDown" in listener
+    assert "pinching ? pinched(event) : wheeled(event)" in listener
+    assert "!event.ctrlKey || pinching" in listener
+    wired = source[source.index("export function wire(") :]
+    wired = wired[: wired.index("\n}\n")]
+    assert "controlDown = event.ctrlKey" in wired
+    assert "'keydown'" in wired and "'keyup'" in wired and "'blur'" in wired
+    pinched = source[source.index("function pinched(event)") :]
+    pinched = pinched[: pinched.index("\n}\n")]
+    assert "Math.exp(" in pinched and "event.deltaY" in pinched
+    assert int(re.search(r"const PINCH_PX = (\d+);", source).group(1)) == 100
+
+
+def test_the_3d_pane_turns_on_the_left_button_and_pans_on_the_other_two():
+    """The mouse works as in the desktop's 3D window, where `View` pans in the view
+    plane on the right and middle buttons; OrbitControls' own middle drag dollies."""
+    source = (PAGE / "plot3d.js").read_text(encoding="utf-8")
+    buttons = re.search(r"this\.controls\.mouseButtons = \{([^}]*)\}", source)
+    assert buttons is not None
+    mapped = dict(re.findall(r"(\w+): THREE\.MOUSE\.(\w+)", buttons.group(1)))
+    assert mapped == {"LEFT": "ROTATE", "MIDDLE": "PAN", "RIGHT": "PAN"}
+
+
 def test_a_fresh_pane_opens_no_flatter_than_a_fresh_window():
     """A fresh pane's aspect ratio is at least as tall as a fresh window's.
 

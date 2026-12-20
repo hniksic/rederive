@@ -5950,10 +5950,118 @@ def test_a_right_click_that_stays_put_is_what_asks_for_the_3d_menu(deep):
     deep.view.asked.connect(lambda point: asked.append(point))
     _right_click(deep.view, (10.0, 10.0), (11.0, 10.0))
     assert len(asked) == 1
-    # A right drag is not a click and keeps its stock meaning, which in the GL view
-    # (left orbits, middle pans) is nothing.
+    # A right drag is not a click: it pans.
     _right_click(deep.view, (10.0, 10.0), (60.0, 40.0))
     assert len(asked) == 1
+
+
+def _drag(view, button, modifiers=None, start=(100.0, 100.0), end=(130.0, 160.0)):
+    """Drag in the view with `button` held, and return how far the center moved."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    held = QtCore.Qt.KeyboardModifier.NoModifier if modifiers is None else modifiers
+    was = QtGui.QVector3D(view.opts["center"])
+    for kind, at, pressed in (
+        (QtCore.QEvent.Type.MouseButtonPress, start, button),
+        (QtCore.QEvent.Type.MouseMove, end, button),
+        (QtCore.QEvent.Type.MouseButtonRelease, end, QtCore.Qt.MouseButton.NoButton),
+    ):
+        ev = QtGui.QMouseEvent(
+            kind, QtCore.QPointF(*at), QtCore.QPointF(*at), button, pressed, held
+        )
+        handler = {
+            QtCore.QEvent.Type.MouseButtonPress: view.mousePressEvent,
+            QtCore.QEvent.Type.MouseMove: view.mouseMoveEvent,
+            QtCore.QEvent.Type.MouseButtonRelease: view.mouseReleaseEvent,
+        }[kind]
+        handler(ev)
+    moved = view.opts["center"] - was
+    return (moved.x(), moved.y(), moved.z())
+
+
+def test_every_button_but_the_left_alone_pans_the_3d_view_in_the_screen_plane(deep):
+    from pyqtgraph.Qt import QtCore
+
+    button = QtCore.Qt.MouseButton
+    modifier = QtCore.Qt.KeyboardModifier
+    deep.view.resize(400, 300)
+    deep.view.setCameraPosition(azimuth=30, elevation=20)
+    angles = (deep.view.opts["azimuth"], deep.view.opts["elevation"])
+    shifted = _drag(deep.view, button.LeftButton, modifier.ShiftModifier)
+    # Panning in the screen plane, a drag down the screen moves the center along z
+    # too, where a pan across the floor would leave its height alone.
+    assert shifted[2] != pytest.approx(0)
+    for pressed, held in (
+        (button.LeftButton, modifier.ControlModifier),
+        (button.RightButton, None),
+        (button.MiddleButton, None),
+        (button.MiddleButton, modifier.ControlModifier),
+    ):
+        assert _drag(deep.view, pressed, held) == pytest.approx(shifted)
+    # None of them turned the camera; the left button alone does.
+    assert (deep.view.opts["azimuth"], deep.view.opts["elevation"]) == angles
+    assert _drag(deep.view, button.LeftButton) == pytest.approx((0, 0, 0))
+    assert (deep.view.opts["azimuth"], deep.view.opts["elevation"]) != angles
+
+
+def _wheel(view, x, y, modifiers=None):
+    """Turn the wheel over the view by the angle (`x`, `y`), in eighths of a degree."""
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    at = QtCore.QPointF(50.0, 50.0)
+    view.wheelEvent(
+        QtGui.QWheelEvent(
+            at,
+            at,
+            QtCore.QPoint(0, 0),
+            QtCore.QPoint(x, y),
+            QtCore.Qt.MouseButton.NoButton,
+            QtCore.Qt.KeyboardModifier.NoModifier if modifiers is None else modifiers,
+            QtCore.Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+    )
+
+
+def test_the_3d_wheel_moves_the_camera_on_its_vertical_turn_even_with_ctrl(deep):
+    from pyqtgraph.Qt import QtCore
+
+    moved = []
+    deep.view.moved.connect(lambda: moved.append(True))
+    distance, fov = deep.view.opts["distance"], deep.view.opts["fov"]
+    # A two-finger scroll a little off vertical zooms by its vertical part alone.
+    _wheel(deep.view, 10, 120)
+    assert deep.view.opts["distance"] == pytest.approx(distance * 0.999**120)
+    # Ctrl, which a pinch may arrive with, zooms the same and leaves the lens alone.
+    _wheel(deep.view, 0, -120, QtCore.Qt.KeyboardModifier.ControlModifier)
+    assert deep.view.opts["distance"] == pytest.approx(distance)
+    assert deep.view.opts["fov"] == fov
+    assert len(moved) == 2
+
+
+def test_a_trackpad_pinch_moves_the_3d_camera_nearer_and_further(deep):
+    from pyqtgraph.Qt import QtCore, QtGui
+
+    def pinch(value):
+        at = QtCore.QPointF(50.0, 50.0)
+        deep.view.event(
+            QtGui.QNativeGestureEvent(
+                QtCore.Qt.NativeGestureType.ZoomNativeGesture,
+                QtGui.QPointingDevice.primaryPointingDevice(),
+                2,
+                at,
+                at,
+                at,
+                value,
+                QtCore.QPointF(0.0, 0.0),
+            )
+        )
+
+    distance = deep.view.opts["distance"]
+    pinch(0.1)
+    assert deep.view.opts["distance"] < distance
+    pinch(-0.1)
+    assert deep.view.opts["distance"] == pytest.approx(distance)
 
 
 # -- the active window ----------------------------------------------------------

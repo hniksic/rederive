@@ -516,6 +516,15 @@ class Solid {
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = false;
+    // The mouse works as in the desktop's window: left drag orbits, Shift- or
+    // Ctrl-left, right and middle drag pan in the view plane, and the wheel and a
+    // pinch move nearer and further. The stock middle drag dollies, which the
+    // wheel under the same finger already does.
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.PAN,
+      RIGHT: THREE.MOUSE.PAN,
+    };
     this.controls.addEventListener('change', () => {
       this._anchor();
       this._followed();

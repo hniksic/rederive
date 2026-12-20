@@ -104,6 +104,13 @@ const WHEEL_LINE_PX = 40;
 const WHEEL_PAGE_PX = 800;
 const WHEEL_MAX_DETENTS = 3;
 
+// A trackpad pinch reaches a page as a wheel event with `ctrlKey` set though no
+// key is down. Chromium makes a pinch that scales by s into deltaY = -100 ln s,
+// so exp(deltaY / 100) is the zoom that keeps the picture under the fingers.
+// No one event zooms further than the most one wheel event can.
+const PINCH_PX = 100;
+const PINCH_MAX_PX = PINCH_PX * Math.log(WHEEL_FACTOR ** WHEEL_MAX_DETENTS);
+
 // How the plot list is written into an exported picture: the size of the words
 // and how far in from the corner they stand, in logical pixels. The card itself
 // is a floating element and no part of the canvas, so an export that did not
@@ -158,6 +165,9 @@ const DOUBLE_PX = 6;
 let root = null;
 let landed = () => {};
 let terminal = null;
+// Whether the Ctrl key is really down, which a wheel event's `ctrlKey` cannot
+// say: it is also set on a trackpad pinch.
+let controlDown = false;
 
 // Every open pane by its number, which is the number the plot session names it
 // by at both ends. Exported because `main.js` hangs this module off
@@ -209,6 +219,15 @@ export function wire(term) {
   document.addEventListener('copy', (event) => {
     const pane = holding();
     if (pane !== null) pane._copied(event);
+  });
+  const control = (event) => {
+    controlDown = event.ctrlKey;
+  };
+  const options = { capture: true, passive: true };
+  document.addEventListener('keydown', control, options);
+  document.addEventListener('keyup', control, options);
+  window.addEventListener('blur', () => {
+    controlDown = false;
   });
 }
 
@@ -1386,14 +1405,16 @@ class Pane {
       this._remember();
       // Shift holds the width and Ctrl the height, which is how one axis is
       // stretched against the other, and is what the desktop's wheel takes them
-      // to mean as well.
+      // to mean as well. A pinch, which comes with `ctrlKey` and no Ctrl key,
+      // zooms both.
+      const pinching = event.ctrlKey && !controlDown;
       this._zoom(
-        wheeled(event),
+        pinching ? pinched(event) : wheeled(event),
         event.offsetX,
         event.offsetY,
         over,
         !event.shiftKey,
-        !event.ctrlKey,
+        !event.ctrlKey || pinching,
       );
     }, { passive: false });
   }
@@ -1988,6 +2009,10 @@ function wheeled(event) {
   const perUnit = [1, WHEEL_LINE_PX, WHEEL_PAGE_PX][event.deltaMode] || 1;
   const detents = (event.deltaY * perUnit) / WHEEL_DETENT_PX;
   return WHEEL_FACTOR ** clamp(detents, -WHEEL_MAX_DETENTS, WHEEL_MAX_DETENTS);
+}
+
+function pinched(event) {
+  return Math.exp(clamp(event.deltaY, -PINCH_MAX_PX, PINCH_MAX_PX) / PINCH_PX);
 }
 
 function clamp(value, low, high) {

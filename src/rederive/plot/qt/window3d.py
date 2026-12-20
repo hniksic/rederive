@@ -192,12 +192,14 @@ class Drawn(Surface):
 class View(gl.GLViewWidget):
     """The GL view, extended with a camera signal, a right-click menu and a GL guard.
 
-    `moved` is emitted after every camera move, so tick labels can re-anchor. All stock
-    gestures go through `orbit`, `pan`, `setCameraPosition` or the wheel, so overriding
-    these four covers every move.
+    `moved` is emitted after every camera move, so tick labels can re-anchor. All
+    gestures go through `orbit`, `pan`, `setCameraPosition` or `_zoom`, so overriding
+    these covers every move.
 
-    The stock view doesn't use the right button, so a right click (released within the
-    same slop as in the 2D canvas) opens the window's menu.
+    The mouse works as in the browser's 3D pane: left drag orbits, Shift- or Ctrl-left,
+    right and middle drag pan in the view plane, and the wheel and a trackpad pinch move
+    the camera nearer and further. A right click (released within the same slop as in
+    the 2D canvas) opens the window's menu.
 
     A failure in `initializeGL` (no usable OpenGL) would raise inside the Qt event loop
     and kill the process with all plot windows. It is recorded in `broken` instead and
@@ -241,9 +243,33 @@ class View(gl.GLViewWidget):
         super().setCameraPosition(*arguments, **keywords)
         self.moved.emit()
 
-    def wheelEvent(self, ev: Any) -> None:
-        super().wheelEvent(ev)
+    def _zoom(self, factor: float) -> None:
+        """Multiply the camera's distance from the center by `factor`."""
+        self.opts["distance"] *= factor
+        self.update()
         self.moved.emit()
+
+    def wheelEvent(self, ev: Any) -> None:
+        """Move nearer or further, at the stock rate, on the vertical turn alone.
+
+        The stock view zooms by the horizontal turn whenever there is one, which makes a
+        slightly diagonal two-finger scroll zoom by its sideways part, and with Ctrl it
+        changes the field of view, though a trackpad pinch can arrive as Ctrl+wheel.
+        """
+        self._zoom(0.999 ** ev.angleDelta().y())
+
+    def event(self, ev: Any) -> bool:
+        """Zoom on a trackpad pinch, which Qt delivers as a native gesture."""
+        if (
+            ev.type() == QtCore.QEvent.Type.NativeGesture
+            and ev.gestureType() == QtCore.Qt.NativeGestureType.ZoomNativeGesture
+        ):
+            # The value is the change of scale since the last event (fingers spread by
+            # 5% give 0.05), small enough that exp(-value) is close to 1 / (1 + value)
+            # without dividing by zero on a wild one.
+            self._zoom(float(np.exp(-ev.value())))
+            return True
+        return super().event(ev)
 
     def mousePressEvent(self, ev: Any) -> None:
         """Stock behavior, plus recording a right press that may open the menu."""
@@ -254,8 +280,7 @@ class View(gl.GLViewWidget):
     def mouseReleaseEvent(self, ev: Any) -> None:
         """Open the menu if the right button is released where it was pressed.
 
-        A right drag does nothing, as in the stock view, which moves the camera with
-        the other two buttons.
+        A right drag pans instead, see `mouseMoveEvent`.
         """
         super().mouseReleaseEvent(ev)
         if ev.button() != QtCore.Qt.MouseButton.RightButton or self._pressed is None:
@@ -266,15 +291,19 @@ class View(gl.GLViewWidget):
             self.asked.emit(ev.globalPosition().toPoint())
 
     def mouseMoveEvent(self, ev: Any) -> None:
-        """Stock behavior, plus Shift-drag to pan.
+        """Orbit with the left button, and pan in the view plane otherwise.
 
-        The stock view pans with Ctrl-drag and the middle button; Shift-drag is added
-        for consistency with the 2D window.
+        The stock view orbits on a left drag and pans in the view plane on Ctrl-left;
+        Shift-left, right and middle drags are added to pan the same way. The stock
+        middle drag pans across the horizontal plane instead, which at low elevation
+        moves the scene into the screen, where it looks as if nothing moved.
         """
-        modifiers = ev.modifiers()
-        shift = modifiers & QtCore.Qt.KeyboardModifier.ShiftModifier
-        control = modifiers & QtCore.Qt.KeyboardModifier.ControlModifier
-        if shift and not control and ev.buttons() == QtCore.Qt.MouseButton.LeftButton:
+        buttons = ev.buttons()
+        button = QtCore.Qt.MouseButton
+        shift = ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier
+        if buttons in (button.RightButton, button.MiddleButton) or (
+            shift and buttons == button.LeftButton
+        ):
             here = ev.position()
             moved = here - getattr(self, "mousePos", here)
             self.mousePos = here
