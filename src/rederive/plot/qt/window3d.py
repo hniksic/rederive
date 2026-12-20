@@ -1438,15 +1438,17 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         """
         plot = self._ranged()
         names = plot.parameters if plot is not None else ()
+        # The names go in before the fields show: the window widens to fit the row as
+        # it is when they show, and the labels' templates are wider than the names.
+        for (name, (label, word)), parameter in zip(
+            self._parameter_names.items(), names
+        ):
+            label.setText(word.format(**{name: parameter}))
         for group, widgets in enumerate(self._parameter_groups):
             for widget in widgets:
                 widget.setVisible(len(names) > group)
         if plot is None:
             return
-        for (name, (label, word)), parameter in zip(
-            self._parameter_names.items(), names
-        ):
-            label.setText(word.format(**{name: parameter}))
         for at, ((low, high), (first, second)) in enumerate(
             zip(plot.limits, (("u0", "u1"), ("v0", "v1")))
         ):
