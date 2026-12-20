@@ -1323,8 +1323,13 @@ class Pane {
         event.preventDefault();
         return;
       }
-      if (event.button === 0) {
-        panning = { x: event.offsetX, y: event.offsetY, view: { ...this.shown } };
+      // The middle button pans as the left does, as in the desktop's window and
+      // in both kinds of 3D view, but only a left press makes a click.
+      if (event.button === 0 || event.button === 1) {
+        panning = {
+          x: event.offsetX, y: event.offsetY, view: { ...this.shown },
+          button: event.button,
+        };
         this._remember();
       } else if (event.button === 2) {
         banding = { x: event.offsetX, y: event.offsetY, moved: 0 };
@@ -1379,7 +1384,7 @@ class Pane {
       if (banded === null) {
         // A left press let go where it was pressed is a click and not a pan of
         // no distance, and a click on the picture is a gesture of its own.
-        if (panned !== null && event.type === 'pointerup') {
+        if (panned !== null && panned.button === 0 && event.type === 'pointerup') {
           const moved = Math.abs(event.offsetX - panned.x) +
             Math.abs(event.offsetY - panned.y);
           if (moved <= look.slop) this._clicked(event);

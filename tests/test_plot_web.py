@@ -1098,6 +1098,22 @@ def test_a_trackpad_pinch_zooms_both_axes_where_ctrl_wheel_zooms_one():
     assert int(re.search(r"const PINCH_PX = (\d+);", source).group(1)) == 100
 
 
+def test_the_middle_button_pans_the_2d_pane_and_clicks_nothing():
+    """A middle drag pans as a left one does, as in the desktop's 2D window, where
+    pyqtgraph pans on both, and in the 3D views. A middle click does nothing there, so
+    only a left press let go in place is a click on the picture here."""
+    source = (PAGE / "plot2d.js").read_text(encoding="utf-8")
+    pressed = source[source.index("over.addEventListener('pointerdown'") :]
+    pressed = pressed[: pressed.index("\n    });\n")]
+    panned = pressed.index("if (event.button === 0 || event.button === 1) {")
+    assert pressed.index("panning = {", panned) < pressed.index("event.button === 2")
+    assert "button: event.button" in pressed
+    release = source[source.index("const release = (event) => {") :]
+    release = release[: release.index("\n    };\n")]
+    assert "panned.button === 0" in release
+    assert release.index("panned.button === 0") < release.index("this._clicked(event)")
+
+
 def test_the_3d_pane_turns_on_the_left_button_and_pans_on_the_other_two():
     """The mouse works as in the desktop's 3D window, where `View` pans in the view
     plane on the right and middle buttons; OrbitControls' own middle drag dollies."""
