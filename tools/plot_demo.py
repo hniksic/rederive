@@ -57,8 +57,8 @@ ROWS = 13
 #: and stay readable at half size in the README, and tall enough for a 3D window's
 #: starting view to show the whole box with its numbers: the size of that view follows
 #: the window's width, so a window much wider than it is tall cuts off the top and
-#: bottom of the box. The seashell's window, with a second row of fields, needs most.
-WINDOW = (900, 780)
+#: bottom of the box. The saddle's window, with a slider under the plot, needs most.
+WINDOW = (900, 820)
 
 #: Camera rotation per spin frame, in degrees, and the frame duration. Rotation shows
 #: the surface is 3D, but each such frame is stored nearly whole and costs as much as a
