@@ -8,17 +8,18 @@
 // for putting new numbers into buffers that are already on the card.
 //
 // That is also why turning a surface costs nothing. The mesh is built once per
-// domain and grid; every orbit, every wheel click and every preset is a camera
+// box and grid; every orbit, every wheel click and every preset is a camera
 // move over vertices that have not changed, and nothing the mouse can do starts
-// an evaluation. The fields in the tool row are the only things that do - the
-// domain, the grid and the ranges of a parametric surface's parameters - because
-// they change what was computed rather than where it is looked at from.
+// an evaluation. Typed numbers are the only things that do - the box and the
+// ranges of a parametric surface's parameters in the tool row, and the grid in
+// its dialog - because they change what was computed rather than where it is
+// looked at from.
 //
 // Nothing here renders an expression and nothing here evaluates one. A
 // surface's name is the line Python wrote with the syntax writer, and the
 // numbers behind the picture - the ends of the box on each axis, the z it was
 // clipped to, every number along its edges - arrive spelled by the same
-// function the desktop's inspector spells them with. What this file writes for
+// function the desktop's toolbar spells them with. What this file writes for
 // itself is where the camera is, which is a fact about the page and not a value
 // of anything.
 //
@@ -35,10 +36,10 @@
 // desktop's window renders, and where the camera goes for each of them is
 // `plot/actions.py`'s; a pane is handed the ones this backend serves when it is
 // made and the menu as it should currently read when a right click asks for
-// one, and it answers with the name of a control. The domain it is evaluated
-// over and the box and camera of its inspector are `plot/forms.py`'s in the
-// same way, drawn by `forms.js`, and what is typed into either goes back as
-// text - so `-π` is an answer in a page as it is on a desktop.
+// one, and it answers with the name of a control. The box and the fields of its
+// camera and grid dialogs are `plot/forms.py`'s in the same way, drawn by
+// `forms.js`, and what is typed into any of them goes back as text - so `-π` is
+// an answer in a page as it is on a desktop.
 //
 // And what the picture is drawn *at* is `plot/appearance.py`'s: the ground, the
 // box, its axis rays and the marks along its edges, the shove that makes the wire
@@ -238,8 +239,8 @@ class Solid {
     // What this pane offers, as `plot/controls.py` describes it: the keys, the
     // buttons and the words are read off this and are spelled nowhere here.
     this.commands = commands;
-    // The domain and the grid as a strip of fields, and the box and the camera
-    // as a form: both are `plot/forms.py`'s, and neither is laid out here.
+    // The box as a strip of fields, and the camera as a form: both are
+    // `plot/forms.py`'s, and neither is laid out here.
     this.description = strip;
     this.viewForm = form;
     // The parameter ranges of a parametric surface or a space curve, also a strip
@@ -269,8 +270,8 @@ class Solid {
     // What the three axes are called. Python says, taking them from the first
     // surface's own expression.
     this.axes = [...AXES];
-    // The inspector now up over the pane, so that a second `View...` closes it
-    // rather than standing a second one on top of it.
+    // The camera dialog now up over the pane, so that a second `Camera...` closes
+    // it rather than standing a second one on top of it.
     this.sheet = null;
     this.message = '';
     this.spinning = null;
@@ -369,23 +370,34 @@ class Solid {
     });
   }
 
-  // The domain, the grid, the ranges of a parametric surface's parameters, and
-  // the buttons the description gives a word to. Everything else about a 3D pane
-  // is the camera, and the camera is the mouse.
+  // The box, the ranges of a parametric surface's parameters, and the buttons
+  // the description gives a word to. Everything else about a 3D pane is the
+  // camera, and the camera is the mouse.
   //
   // The strip is `plot/forms.py`'s, down to the word standing in front of each
-  // field and the hairline between one answer and the next: a domain in x, a
-  // domain in y and a grid are three answers rather than six numbers in a row,
-  // and the desktop's toolbar is laid out from the same description.
+  // field and the hairline between one answer and the next: the box in x, y and
+  // z is three answers rather than six numbers in a row, and the desktop's
+  // toolbar is laid out from the same description.
+  //
+  // The buttons stand together in a run of their own, as the fields of one
+  // answer do, so that a row too narrow for everything wraps before them rather
+  // than leaving one alone on a line.
   _toolbar() {
     this.strip = sheets.strip(this.tools, this.description, () => this._framed());
     this.fields = this.description.fields.map((one) => one.name);
+    // What each field was last filled with and last handed over as, so that
+    // filling them again leaves alone one that is being typed into.
+    this.written = new Map();
+    this.sent = new Map();
     this.ranges = sheets.strip(this.tools, this.rangeDescription, () => this._reranged());
     this.ranges.show(false);
     // The keyboard is taken back from the button before the command runs rather
-    // than after it, so that `view...` keeps the focus it gives to the first
-    // field of the inspector it raises.
-    this.buttons = controls.bar(this.tools, this.commands, (name) => {
+    // than after it, so that `camera...` keeps the focus it gives to the first
+    // field of the dialog it raises.
+    const buttons = document.createElement('span');
+    buttons.className = 'plot-run';
+    this.tools.appendChild(buttons);
+    this.buttons = controls.bar(buttons, this.commands, (name) => {
       this.element.focus();
       this.say.command(name, null);
     });
@@ -487,7 +499,7 @@ class Solid {
       Math.max(this.canvas.clientHeight, 120),
     );
     // z is up here, as it is in the arrays Python placed: the floor of the box
-    // is the domain and the height is the value. three.js opens on y up, and a
+    // is the floor of the plot and the height is the value. three.js opens on y up, and a
     // camera left that way would orbit around the wrong axis.
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -612,7 +624,7 @@ class Solid {
   }
 
   // An evaluation has been asked for. What is worth remembering is which one,
-  // so that an answer about a domain that has moved on can be dropped.
+  // so that an answer about a box that has moved on can be dropped.
   starting(serial, generation) {
     const plot = this.plots.get(serial);
     if (plot !== undefined) plot.generation = generation;
@@ -642,13 +654,21 @@ class Solid {
     this.element.classList.toggle('current', Boolean(current));
   }
 
-  // The six numbers of the domain and the grid, as Python spells them and in the
-  // order the description stands its fields in. It owns the domain and the grid; these
-  // fields show what it has and hand back what was typed.
-  domain(...values) {
+  // The six numbers of the box, as Python spells them and in the order the
+  // description stands its fields in. It owns the box; these fields show what it
+  // has and hand back what was typed. A field with the
+  // keyboard that holds something neither shown nor handed over yet is being
+  // typed into, and is left to the typing.
+  bounds(...values) {
     this.fields.forEach((name, at) => {
       const edit = this.strip.fields.get(name);
-      if (edit !== undefined) edit.value = values[at];
+      if (edit === undefined) return;
+      const typing = edit.matches(':focus')
+        && edit.value.trim() !== this.written.get(name)
+        && edit.value.trim() !== this.sent.get(name);
+      if (typing) return;
+      edit.value = values[at];
+      this.written.set(name, String(values[at]));
     });
   }
 
@@ -671,16 +691,6 @@ class Solid {
     });
   }
 
-  // Which groups of the domain strip - x, y and the grid - can change the
-  // picture, as Python decides from the plot list; the others stand down, since a
-  // field that can change nothing is no control.
-  offered(across, along, grid) {
-    const fields = this.strip.fields;
-    grouped(fields.get('x0'), across);
-    grouped(fields.get('y0'), along);
-    grouped(fields.get('nx'), grid);
-  }
-
   // What the three axes are called, which is the first surface's own reading of
   // its expression. Python takes them off the plot list; nothing here invents a
   // letter, and an empty pane is told the three every reader supplies anyway.
@@ -697,7 +707,8 @@ class Solid {
   }
 
   // One form, put up over the pane and filled with the values it opens on, as a flat
-  // pane puts one up. An inspector that is open gives way to it.
+  // pane puts one up: the grid, or the variables a plot is drawn over. A camera
+  // dialog that is open gives way to it.
   ask(form, values) {
     if (this.sheet !== null) this.sheet.close();
     this.sheet = sheets.ask(
@@ -712,11 +723,10 @@ class Solid {
     );
   }
 
-  // The inspector, opened over the pane or taken away again. The six box
-  // numbers arrive spelled by Python, which owns the domain and the z; the
-  // three camera numbers are the page's, being where a reader is standing
-  // rather than a value of anything. Whoever owns the number writes it.
-  inspect(box) {
+  // The camera dialog, opened over the pane or taken away again. Its three
+  // numbers are the page's, being where a reader is standing rather than a
+  // value of anything, so the page writes them.
+  inspect() {
     if (this.sheet !== null) {
       this.sheet.close();
       return;
@@ -725,7 +735,7 @@ class Solid {
     this.sheet = sheets.ask(
       this.element,
       this.viewForm,
-      [...box, rounded(at.azimuth), rounded(at.elevation), rounded(at.distance)],
+      [rounded(at.azimuth), rounded(at.elevation), rounded(at.distance)],
       (said, role) => this.say.typed(this.viewForm.name, said, role),
       () => {
         this.sheet = null;
@@ -736,18 +746,11 @@ class Solid {
     this.lit('view.inspect', true);
   }
 
-  // Every field filled again after an answer, wherever the inspector is still
-  // up: the box as Python spelled it, and the camera where it now stands, so
-  // that a refused answer leaves no typing behind. Between answers the camera
-  // half follows the mouse, in `_followed` below, which is what the form's own
-  // subtitle promises.
-  showing(box) {
-    if (this.sheet === null) return;
-    const written = {};
-    this.viewForm.fields.forEach((one, at) => {
-      if (at < box.length) written[one.name] = box[at];
-    });
-    this.sheet.fill(written);
+  // Every field filled again after an answer, wherever the camera dialog is
+  // still up, with the camera where it now stands, so that a refused answer
+  // leaves no typing behind. Between answers the fields follow the mouse, in
+  // `_followed` below, which is what the form's own subtitle promises.
+  showing() {
     this._followed();
   }
 
@@ -1183,18 +1186,23 @@ class Solid {
     );
   }
 
+  // A box field was left or Enter was pressed in one: hand all six over as
+  // they were typed. What they read as is Python's, and an empty one
+  // gives the box back to the plots.
   _framed() {
     this.say.framed(
       ...this.fields.map((name) => {
         const edit = this.strip.fields.get(name);
-        return edit === undefined ? '' : edit.value.trim();
+        const said = edit === undefined ? '' : edit.value.trim();
+        this.sent.set(name, said);
+        return said;
       }),
     );
   }
 
-  // The camera half of the inspector, kept up to date while it is open, which
-  // is what the form's own subtitle promises: it is a readout as well as a
-  // field. The three numbers are the page's own, so the page spells them.
+  // The camera dialog, kept up to date while it is open, which is what the
+  // form's own subtitle promises: it is a readout as well as a field. The three
+  // numbers are the page's own, so the page spells them.
   _followed() {
     if (this.sheet === null) return;
     const at = this.where();
@@ -1585,7 +1593,7 @@ class Standing {
 
   // The geometry Python built, put where the card can see it.
   //
-  // A domain moved with the grid left alone gives a mesh of exactly the shape
+  // A floor moved with the grid left alone gives a mesh of exactly the shape
   // the last one had - the same vertices in the same order, standing in
   // different places - so the buffers are written through and the index, which
   // says which of them make triangles, is left alone. That is the difference
@@ -1729,7 +1737,7 @@ function grouped(field, on) {
   }
 }
 
-// A camera angle as the inspector shows one. The numbers of the box are spelled
+// A camera angle as the camera dialog shows one. The numbers of the box are spelled
 // in Python, where they mean something; these are the page's own.
 function rounded(value) {
   return Number(value.toFixed(2));

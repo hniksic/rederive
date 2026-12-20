@@ -37,7 +37,7 @@ const STANDARD = [
 // closed, so that the pane can stop holding a dialog that is no longer there.
 //
 // A form that describes its own answers stays up until one of them says Close,
-// which is what the desktop's inspector is - a sheet standing beside the
+// which is what the desktop's camera dialog is - a sheet standing beside the
 // picture while the picture is worked on. A form that takes the standard pair
 // closes on either of them, which is what a dialog is. Neither rule is written
 // here twice: it is whether the description named any buttons.

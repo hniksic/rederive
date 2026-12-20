@@ -333,7 +333,7 @@ PLOT_POINT_MAXIMUM = 20
 
 # Sticky plot preferences: a new surface's grid and a new data plot's points start
 # out as the last ones were left. They have no dialog (they're set from the 3D
-# window's grid fields and a data plot's context menu, reported back by the plot
+# window's grid dialog and a data plot's context menu, reported back by the plot
 # host), but are settings so that the state file preserves them. They are never
 # recorded, since toggling a plot window must not write to the worksheet.
 #

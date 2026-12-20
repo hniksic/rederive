@@ -1,8 +1,8 @@
 """Plot dialogs described as fields, along with their validation messages.
 
-`Set range...`, the 3D domain and grid, the parameter range of parametric and polar
-plots, the parameter ranges of parametric surfaces and space curves, and the 3D
-inspector are all sets of named text fields that are read, validated and applied. Only
+`Set range...`, the 3D box, the parameter range of parametric and polar plots, the
+parameter ranges of parametric surfaces and space curves, and the 3D camera and grid
+dialogs are all sets of named text fields that are read, validated and applied. Only
 their rendering differs (a dialog on the desktop, an overlay in the page), so the
 fields, labels, layout and error messages are defined here and each backend renders
 them.
@@ -19,22 +19,23 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from rederive.model.expr import Kind, Node
 from rederive.plot.model import roughly
-from rederive.plot.protocol import SPATIAL, PlotKind
-from rederive.plot.view import MAX_GRID
+from rederive.plot.view import MAX_GRID, MIN_GRID
 from rederive.syntax import DeriveSyntaxError, ParseState, parse_expression
 
 __all__ = [
     "BACKWARDS",
-    "DOMAIN",
-    "DOMAIN_BACKWARDS",
-    "DOMAIN_EXPRESSIONS",
+    "BOX",
+    "BOX_EXPRESSIONS",
+    "CAMERA",
+    "CAMERA_EXPRESSIONS",
     "EXPRESSIONS",
+    "GRID",
     "GRID_NUMBERS",
     "NOT_NUMBERS",
     "PARAMETERS",
@@ -45,8 +46,6 @@ __all__ = [
     "UNDRAWABLE",
     "VARIABLES",
     "VARIABLE_NAMES",
-    "VIEW",
-    "VIEW_EXPRESSIONS",
     "Button",
     "Field",
     "Form",
@@ -55,10 +54,11 @@ __all__ = [
     "Role",
     "Row",
     "Strip",
+    "aimed",
     "alike",
+    "bounded",
     "counts",
-    "domained",
-    "domaining",
+    "edited",
     "evaluating",
     "framed",
     "named",
@@ -66,7 +66,6 @@ __all__ = [
     "parsed",
     "showing",
     "varying",
-    "viewed",
 ]
 
 
@@ -152,7 +151,7 @@ class Piece:
     """One element of a toolbar strip: a word, a field, or a divider.
 
     `entry` names one of the strip's fields and `word` is literal text. A divider
-    separates groups of fields, such as the x domain, the y domain and the grid. A word
+    separates groups of fields, such as the x, y and z ranges of a box. A word
     containing `{parameter}` is rewritten when the strip switches to another plot, and
     `name` lets the window find it.
     """
@@ -179,7 +178,12 @@ class Strip:
         raise KeyError(name)
 
 
-# -- the four forms of a plot window -------------------------------------------
+# -- the forms of a plot window ------------------------------------------------
+
+#: The widths of a 3D window's box fields and grid fields: a bound such as `0.0629882`
+#: or `-2.5*10^-6` against a count of at most three digits.
+BOUND_WIDTH = 64
+COUNT_WIDTH = 40
 
 
 #: The four edges of a 2D view. The horizontal pair is laid out above the vertical one.
@@ -202,41 +206,36 @@ RANGE = Form(
     ),
 )
 
-#: The 3D inspector: the box as its low and high ends on each axis (one row per axis),
-#: and the camera position.
-VIEW = Form(
-    name="view",
-    heading="View of plot {number}",
-    title="View - plot {number}",
+#: The 3D camera dialog: where the camera stands, in degrees around and above the box's
+#: center, and its distance from it.
+CAMERA = Form(
+    name="camera",
+    heading="Camera of plot {number}",
+    title="Camera - plot {number}",
     subtitle="follows the camera while open",
-    fields=tuple(
-        Field(name)
-        for name in (
-            *("x0", "x1", "y0", "y1", "z0", "z1"),
-            *("azimuth", "elevation", "distance"),
-        )
-    ),
+    fields=tuple(Field(name) for name in ("azimuth", "elevation", "distance")),
     groups=(
         Group(
-            title="Box",
-            heads=("low", "high"),
-            rows=(
-                Row("x", ("x0", "x1")),
-                Row("y", ("y0", "y1")),
-                Row("z", ("z0", "z1")),
-            ),
-        ),
-        Group(
-            title="Camera",
+            title="",
             heads=("azimuth", "elevation", "distance"),
             rows=(Row("", ("azimuth", "elevation", "distance")),),
         ),
     ),
     buttons=(
         Button("Apply", Role.APPLY, primary=True),
-        Button("View all", Role.RESET),
         Button("Close", Role.CLOSE),
     ),
+)
+
+#: The sampling grid of a 3D window: how many points a surface is computed on along
+#: each of its two directions. A parametric surface takes them for its two parameters.
+GRID = Form(
+    name="grid",
+    heading="Grid of plot {number}",
+    title="Grid - plot {number}",
+    subtitle=f"points computed each way, {MIN_GRID} to {MAX_GRID}",
+    fields=(Field("nx", width=COUNT_WIDTH), Field("ny", width=COUNT_WIDTH)),
+    groups=(Group(title="", heads=("x", "y"), rows=(Row("", ("nx", "ny")),)),),
 )
 
 #: The variables a plot is drawn over, typed as names; its others are sliders. The
@@ -250,17 +249,16 @@ VARIABLES = Form(
     groups=(Group(title="", rows=(Row("", ("over",)),)),),
 )
 
-#: The domain a 3D window evaluates over and its sampling grid. Unlike the inspector,
-#: changing these requires re-evaluation.
-DOMAIN = Strip(
-    name="domain",
+#: The box of a 3D window, as the low and high end of each axis.
+BOX = Strip(
+    name="box",
     fields=(
-        Field("x0", width=52),
-        Field("x1", width=52),
-        Field("y0", width=52),
-        Field("y1", width=52),
-        Field("nx", width=52),
-        Field("ny", width=52),
+        Field("x0", width=BOUND_WIDTH),
+        Field("x1", width=BOUND_WIDTH),
+        Field("y0", width=BOUND_WIDTH),
+        Field("y1", width=BOUND_WIDTH),
+        Field("z0", width=BOUND_WIDTH),
+        Field("z1", width=BOUND_WIDTH),
     ),
     pieces=(
         Piece(word="x:"),
@@ -273,10 +271,10 @@ DOMAIN = Strip(
         Piece(word=" … "),
         Piece(entry="y1"),
         Piece(divider=True),
-        Piece(word="grid:"),
-        Piece(entry="nx"),
-        Piece(word=" x "),
-        Piece(entry="ny"),
+        Piece(word="z:"),
+        Piece(entry="z0"),
+        Piece(word=" … "),
+        Piece(entry="z1"),
         Piece(divider=True),
     ),
 )
@@ -294,25 +292,6 @@ TRANGE = Strip(
         Piece(entry="high"),
     ),
 )
-
-
-def domaining(kinds: Iterable[PlotKind]) -> tuple[bool, bool, bool]:
-    """Which of the `DOMAIN` strip's three groups (x, y and the grid) are shown in a 3D
-    window holding plots of these kinds.
-
-    A field shows only while it can change the picture. The domain is what surfaces
-    are evaluated over, and the floor of the box an implicit surface is evaluated over,
-    so a window of parametric surfaces and space curves, which have their own parameter
-    ranges, and of shapes given as numbers hides it. The grid also sets how finely a
-    parametric or implicit surface is sampled, but a space curve is sampled adaptively
-    and a numeric shape not at all, so a window of those alone hides it too. An empty
-    window shows everything, ready for the next plot.
-    """
-    held = set(kinds)
-    if not held:
-        return True, True, True
-    floor = bool(held - SPATIAL)
-    return floor, floor, bool(held - {PlotKind.SPACE_CURVE, PlotKind.POINTS})
 
 
 #: The parameter ranges of the selected parametric surface or space curve in a 3D
@@ -348,11 +327,10 @@ PARAMETER_EXPRESSIONS = "The {parameter} bounds are expressions, like -π or 2π
 NOT_NUMBERS = "The bounds have to be worth numbers, like -π or 2π"
 BACKWARDS = "A range runs from a lower bound to a higher one"
 SHOWING = "Showing {left} ≤ x ≤ {right}   {bottom} ≤ y ≤ {top}"
-DOMAIN_EXPRESSIONS = "The domain bounds are expressions, like -π or 2π"
-DOMAIN_BACKWARDS = "The domain runs from a lower bound to a higher one"
+BOX_EXPRESSIONS = "The bounds of the box are expressions, like -π or 2π"
 GRID_NUMBERS = "The grid is a pair of numbers"
-EVALUATING = "Evaluating over the new domain at {nx} by {ny}"
-VIEW_EXPRESSIONS = "The view is described in expressions, like -π or 2π"
+EVALUATING = "Evaluating on a grid of {nx} by {ny}"
+CAMERA_EXPRESSIONS = "The camera is described in expressions, like -π or 2π"
 SLIDER_EXPRESSIONS = "The {name} slider takes expressions, like -π or π/2"
 VARIABLE_NAMES = "The variables are names, like x or s, t"
 STRANGE = "{label} has no variable {name}"
@@ -393,12 +371,13 @@ def named_variables(text: str, state: ParseState) -> tuple[str, ...] | None:
 
 
 def counts(texts: Sequence[str], most: int = MAX_GRID) -> tuple[int, int] | None:
-    """Read a grid as a pair of counts clamped to [2, `most`], or None if invalid."""
+    """Read a grid as a pair of counts clamped to [`MIN_GRID`, `most`], or None if
+    invalid."""
     try:
         read = [int(float(text.strip())) for text in texts]
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
-    return (min(max(read[0], 2), most), min(max(read[1], 2), most))
+    return (min(max(read[0], MIN_GRID), most), min(max(read[1], MIN_GRID), most))
 
 
 def framed(values: Sequence[float]) -> str:
@@ -411,17 +390,18 @@ def framed(values: Sequence[float]) -> str:
     return ""
 
 
-def domained(values: Sequence[float]) -> str:
-    """The error message for an invalid domain, or "" if it is valid.
+def bounded(values: Sequence[float]) -> str:
+    """The error message for the six bounds typed into a 3D window's `BOX` strip, the
+    low and high end of each axis in turn, or "" if they are valid.
 
     On the desktop a bound that doesn't evaluate reverts to its previous value, so
-    only an inverted domain can occur. The page sends such a bound as NaN, which is
+    only an inverted range can occur. The page sends such a bound as NaN, which is
     rejected here.
     """
-    x0, x1, y0, y1 = values
-    if not all(math.isfinite(value) for value in values):
+    if len(values) != 6 or not all(math.isfinite(value) for value in values):
         return NOT_NUMBERS
-    return DOMAIN_BACKWARDS if x1 <= x0 or y1 <= y0 else ""
+    pairs = zip(values[::2], values[1::2], strict=True)
+    return BACKWARDS if any(high <= low for low, high in pairs) else ""
 
 
 def showing(left: float, right: float, bottom: float, top: float) -> str:
@@ -442,22 +422,29 @@ def named(parameters: Sequence[str]) -> str:
 
 
 def evaluating(grid: tuple[int, int]) -> str:
-    """The message shown when a 3D window re-evaluates over a typed domain."""
+    """The message shown when a 3D window re-evaluates on a new floor or grid."""
     return EVALUATING.format(nx=grid[0], ny=grid[1])
 
 
-def viewed(values: Sequence[float]) -> str:
-    """The error message for the nine values typed in the 3D inspector, or "" if they
-    are valid.
-
-    The first six are the low and high end of each axis of the box in turn, the rest
-    the camera. A value that didn't evaluate arrives as NaN.
-    """
-    if len(values) != 9 or not all(math.isfinite(value) for value in values):
+def aimed(values: Sequence[float]) -> str:
+    """The error message for the three values typed into the `CAMERA` dialog, or "" if
+    they are valid. A value that didn't evaluate arrives as NaN."""
+    if len(values) != 3 or not all(math.isfinite(value) for value in values):
         return NOT_NUMBERS
-    box = values[:6]
-    pairs = zip(box[::2], box[1::2], strict=True)
-    return BACKWARDS if any(high <= low for low, high in pairs) else ""
+    return ""
+
+
+def edited(texts: Sequence[str], shown: Sequence[str]) -> tuple[bool, bool, bool]:
+    """Which axes of a 3D window's box were typed into: the six texts of its `BOX`
+    fields against the six they showed, two to an axis.
+
+    The texts are compared rather than their numbers, since a field shown as
+    `0.0629882` and typed as `0` is an edit, however small beside the range.
+    """
+    x, y, z = (
+        tuple(texts[at : at + 2]) != tuple(shown[at : at + 2]) for at in (0, 2, 4)
+    )
+    return x, y, z
 
 
 def alike(one: Sequence[float], other: Sequence[float]) -> bool:

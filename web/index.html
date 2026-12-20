@@ -305,9 +305,8 @@
      ratio), so without this the canvas would show at its buffer size. */
   .plot-card { display: block; width: 100% !important; height: 100% !important; }
   /* The second row of a pane: the buttons `plot/controls.py` gives a word to,
-     and in a 3D pane the domain and the grid in front of them. A toggle stands
-     here rather than on a menu when its state is worth reading without opening
-     anything. */
+     and in a 3D pane the box in front of them. A toggle stands here rather than
+     on a menu when its state is worth reading without opening anything. */
   .plot-tools {
     display: flex;
     flex-wrap: wrap;
@@ -320,7 +319,8 @@
   }
   /* A pane narrower than its controls - on a phone, every pane - wraps the row
      rather than cutting it off, and it wraps between whole answers: a word and
-     the fields it names stand together in a run. */
+     the fields it names stand together in a run, and so do a 3D pane's
+     buttons. */
   .plot-run { display: flex; align-items: center; gap: 5px; }
   .plot-label { color: #8d93a0; }
   .plot-field {
@@ -346,8 +346,8 @@
   .plot-toggle:hover { color: #dde3ec; border-color: #3a3a46; }
   .plot-toggle.on { color: #cfe6fb; border-color: rgba(101, 178, 241, 0.55); }
   .plot-toggle.primary { color: #cfe6fb; border-color: rgba(101, 178, 241, 0.55); }
-  /* Where one answer of a strip of fields ends and the next begins. A domain in
-     x, a domain in y and a grid are three answers, not six numbers in a row. */
+  /* Where one answer of a strip of fields ends and the next begins. The box in
+     x, y and z is three answers, not six numbers in a row. */
   .plot-divider {
     width: 1px;
     align-self: stretch;

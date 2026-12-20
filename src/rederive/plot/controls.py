@@ -386,8 +386,21 @@ FLAT: tuple[Control, ...] = (
 
 
 #: The 3D window's controls. The menu is mostly about the camera; toggles shown on the
-#: toolbar aren't repeated in it.
+#: toolbar aren't repeated in it. The toolbar's buttons stand in the order of the table:
+#: `mesh`, `camera...`, and last `clear`, which is the one that destroys something.
 SOLID: tuple[Control, ...] = (
+    # M rather than W, since Ctrl-W closes the window and a frequent toggle shouldn't be
+    # one slipped modifier away from that.
+    Control(
+        name="mesh",
+        kind=Kind.TOGGLE,
+        label="Mesh",
+        keys=("M",),
+        web=("m",),
+        menu=False,
+        bar="mesh",
+        hint="Draw every surface as the wire grid of its samples alone (M)",
+    ),
     Control(
         name="camera.home",
         label="Home view",
@@ -428,12 +441,25 @@ SOLID: tuple[Control, ...] = (
         group=0,
     ),
     Control(
+        name="view.all",
+        label="View all",
+        keys=("A",),
+        web=("a",),
+        group=1,
+    ),
+    Control(
         name="view.inspect",
-        label="View...",
+        label="Camera...",
         web=("v",),
         group=1,
-        bar="view...",
-        hint="The box and the camera as numbers",
+        bar="camera...",
+        hint="The camera's position as numbers",
+    ),
+    Control(
+        name="grid.set",
+        label="Grid...",
+        web=("g",),
+        group=1,
     ),
     Control(
         name="image.copy",
@@ -473,18 +499,6 @@ SOLID: tuple[Control, ...] = (
         web=("q",),
         group=2,
     ),
-    # M rather than W, since Ctrl-W closes the window and a frequent toggle shouldn't be
-    # one slipped modifier away from that.
-    Control(
-        name="mesh",
-        kind=Kind.TOGGLE,
-        label="Mesh",
-        keys=("M",),
-        web=("m",),
-        menu=False,
-        bar="mesh",
-        hint="Draw every surface as the wire grid of its samples alone (M)",
-    ),
     Control(
         name="box",
         kind=Kind.TOGGLE,
@@ -493,7 +507,7 @@ SOLID: tuple[Control, ...] = (
         web=("b",),
         menu=False,
     ),
-    # O rather than A, which is View all in a 2D window and in the 3D window's inspector.
+    # O rather than A, which is View all in both kinds of window.
     Control(
         name="axes",
         kind=Kind.TOGGLE,

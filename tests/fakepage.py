@@ -189,7 +189,7 @@ class FakeSolid:
         self.number = number
         #: The commands the pane may offer, as described by `plot/controls.py`.
         self.commands = commands
-        #: The domain strip, the parameter strip and the inspector, as
+        #: The box strip, the parameter strip and the camera dialog, as
         #: `plot/forms.py` describes them.
         self.strip = strip
         self.ranges = ranges
@@ -200,8 +200,6 @@ class FakeSolid:
         #: The sliders under the picture, and what a picture says of them.
         self.rows = []
         self.lines = []
-        #: Which groups of the domain strip are shown: x, y and the grid.
-        self.offered_groups = None
         self.say = handlers
         self.plots = {}
         self.order = []
@@ -219,12 +217,13 @@ class FakeSolid:
         self.buttons = {}
         #: Every drawing call made by a command, in order.
         self.done = []
-        #: The contents of the six toolbar fields.
+        #: The contents of the six box fields.
         self.fields = ()
-        #: The three axis names, and the box the inspector was last opened with or
-        #: filled with.
+        #: The three axis names, and how many times the camera dialog was opened and
+        #: refilled.
         self.axes = ()
-        self.inspected = None
+        self.inspected = 0
+        self.refilled = 0
         #: Every `starting` the backend announced, as (surface, generation).
         self.started = []
 
@@ -245,12 +244,12 @@ class FakeSolid:
         self.spinning = rotating
         self.done.append("spin")
 
-    def inspect(self, box):
-        self.inspected = tuple(box)
+    def inspect(self):
+        self.inspected += 1
         self.done.append("inspect")
 
-    def showing(self, box):
-        self.inspected = tuple(box)
+    def showing(self):
+        self.refilled += 1
 
     def named(self, across, along, up):
         self.axes = (across, along, up)
@@ -301,11 +300,8 @@ class FakeSolid:
         self.title = title
         self.current = current
 
-    def domain(self, *fields):
+    def bounds(self, *fields):
         self.fields = fields
-
-    def offered(self, across, along, grid):
-        self.offered_groups = (bool(across), bool(along), bool(grid))
 
     def parametrized(self, serial, names, bounds):
         self.parametric = (

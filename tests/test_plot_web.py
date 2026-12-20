@@ -496,7 +496,9 @@ SOLID_CONTROLS = (
     ("camera.xz", "Face the xz plane", "2", "2", True),
     ("camera.yz", "Face the yz plane", "3", "3", True),
     ("camera.spin", "Rotate", "R", "r", True),
-    ("view.inspect", "View...", "", "v", True),
+    ("view.all", "View all", "A", "a", True),
+    ("view.inspect", "Camera...", "", "v", True),
+    ("grid.set", "Grid...", "", "g", True),
     ("image.copy", "Copy image", "Ctrl+C", "Ctrl+C", True),
     ("image.export", "Export...", "Ctrl+S", "Ctrl+S", True),
     ("surface.remove", "Remove", "", "", True),
@@ -754,7 +756,9 @@ async def test_a_solid_pane_offers_the_camera_and_what_it_holds(session, solids)
         "Face the xz plane",
         "Face the yz plane",
         "Rotate",
-        "View...",
+        "View all",
+        "Camera...",
+        "Grid...",
         "Copy image",
         "Export",
         "Remove",
@@ -1030,10 +1034,10 @@ def test_a_tool_button_takes_the_keyboard_back_before_its_command_runs(module):
     """A tool button returns focus to the pane before running its command.
 
     A pressed button keeps focus, so the pane takes it back. Doing so after the
-    command runs would steal focus from, e.g., the inspector `view...` opens.
+    command runs would steal focus from, e.g., the dialog `camera...` opens.
     """
     source = (PAGE / module).read_text(encoding="utf-8")
-    run = _handler(source, "controls.bar(this.tools")
+    run = _handler(source, "controls.bar(")
     assert run.index("this.element.focus()") < run.index("this.say.command(")
 
 
@@ -1872,25 +1876,102 @@ async def test_the_grid_a_pane_opens_on_is_the_sticky_one(session, engine):
     assert engine.sent[0][2].grid == (24, 24)
 
 
-async def test_a_typed_grid_evaluates_again_and_the_next_pane_opens_on_it(
+async def test_the_grid_dialog_opens_on_the_panes_grid_and_sets_it(
     session, solids, engine
 ):
     heard = []
     session.events = heard.append
+    session.add(_plotted("x^2 + y^2"))
+    pane = solids.panes[1]
+    await drain(page_of(solids), engine)
+    engine.sent.clear()
+    pane.say["command"]("grid.set", None)
+    assert pane.form_asked["name"] == "grid"
+    assert pane.form_asked["title"] == "Grid - plot 1"
+    assert pane.form_asked["subtitle"] == "points computed each way, 2 to 256"
+    assert [one["name"] for one in pane.form_asked["fields"]] == ["nx", "ny"]
+    assert pane.form_asked["groups"][0]["heads"] == ["x", "y"]
+    # A form naming no buttons gets the standard OK and Cancel, as `Set range...`.
+    assert pane.form_asked["buttons"] == []
+    assert pane.values == ("64", "64")
+    # OK evaluates every plot anew on the grid typed, says so, and hands the finer
+    # count to the next pane.
+    pane.say["typed"]("grid", ["128", "32"], "apply")
+    await settle()
+    assert heard[-1] == plots.Preferred(plots.Prefer(grid=128))
+    asked = [one[2] for one in engine.sent if one[1] == asking.GRID]
+    assert [one.grid for one in asked] == [(128, 32)]
+    assert pane.message == "Evaluating on a grid of 128 by 32"
+    pane.say["command"]("grid.set", None)
+    assert pane.values == ("128", "32")
+    # The same numbers again change nothing, and Cancel sends nothing at all.
+    await drain(page_of(solids), engine)
+    engine.sent.clear()
+    heard.clear()
+    pane.say["typed"]("grid", ["128", "32.0"], "apply")
+    await settle()
+    assert not engine.sent and not heard
+
+
+async def test_a_grid_is_clamped_and_one_that_is_no_number_is_refused(
+    session, solids, engine
+):
+    session.add(_plotted("x^2 + y^2"))
+    pane = solids.panes[1]
+    await drain(page_of(solids), engine)
+    engine.sent.clear()
+    pane.say["typed"]("grid", ["x", "64"], "apply")
+    await settle()
+    assert pane.message == "The grid is a pair of numbers"
+    assert not engine.sent
+    assert session.backend.panes[1].grid == (64, 64)
+    pane.say["typed"]("grid", ["1e999", "64"], "apply")
+    assert pane.message == "The grid is a pair of numbers"
+    pane.say["typed"]("grid", ["1", "1000"], "apply")
+    await settle()
+    assert session.backend.panes[1].grid == (2, 256)
+    assert [one[2].grid for one in engine.sent if one[1] == asking.GRID] == [(2, 256)]
+
+
+async def test_a_pane_of_curves_takes_a_grid_for_the_surfaces_to_come(
+    session, solids, engine
+):
+    heard = []
+    session.events = heard.append
+    session.add(_shaped(HELIX, "#1", PlotKind.SPACE_CURVE, ("s",)))
+    pane = solids.panes[1]
+    pane.say["command"]("grid.set", None)
+    assert pane.values == ("64", "64")
+    pane.say["typed"]("grid", ["16", "16"], "apply")
+    assert heard[-1] == plots.Preferred(plots.Prefer(grid=16))
+    await drain(page_of(solids), engine)
+    engine.sent.clear()
+    session.add(_shaped(SPHERE, "#2"))
+    await settle()
+    asked = [one[2] for one in engine.sent if one[1] == asking.GRID]
+    assert asked[-1].grid == (16, 16)
+
+
+async def test_a_panes_buttons_stand_as_the_desktops_with_clear_last(session, solids):
+    session.add(_plotted("SIN(x y)"))
+    buttons = [one["name"] for one in solids.panes[1].commands if one["bar"]]
+    assert buttons == ["mesh", "view.inspect", "clear"]
+
+
+async def test_the_box_and_the_grid_are_typed_apart(session, solids, engine):
     session.add(_plotted("SIN(x y)"))
     await drain(page_of(solids), engine)
     engine.sent.clear()
-    engine.answers.append((-2.0, 2.0, -2.0, 2.0))
-    solids.panes[1].say["framed"]("-2", "2", "-2", "2", "32", "32")
-    # Twice: the bounds are evaluated first, then the grid request goes out.
+    engine.answers.append((-2.0, 2.0, -2.0, 2.0, -1.0, 1.0))
+    solids.panes[1].say["framed"]("-2", "2", "-2", "2", "-1", "1")
+    # Twice: the bounds are evaluated first, then the surface's request goes out, on
+    # the grid as it was.
     await settle()
     await settle()
-    assert heard[-1] == plots.Preferred(plots.Prefer(grid=32))
     request = engine.sent[-1][2]
     assert request.xdomain == (-2.0, 2.0)
-    assert request.grid == (32, 32)
-    assert solids.panes[1].message == "Evaluating over the new domain at 32 by 32"
-    # `Describe` reports the domain, which frames a 3D window.
+    assert request.grid == (64, 64)
+    # `Describe` reports the box's x and y, which frame a 3D window.
     assert session.describe().windows[0].xrange == (-2.0, 2.0)
 
 
@@ -1901,19 +1982,14 @@ async def test_a_typed_domain_is_read_by_the_engine_so_minus_pi_is_an_answer(
     pane = solids.panes[1]
     # The strip comes from `plot/forms.py`, and its bounds are expressions,
     # evaluated by the worker as in a 2D pane.
-    assert pane.strip["name"] == "domain"
+    assert pane.strip["name"] == "box"
     assert [one["name"] for one in pane.strip["fields"]] == [
-        "x0",
-        "x1",
-        "y0",
-        "y1",
-        "nx",
-        "ny",
+        *("x0", "x1", "y0", "y1", "z0", "z1")
     ]
     await drain(page_of(solids), engine)
     engine.sent.clear()
-    engine.answers.append((-np.pi, np.pi, -5.0, 5.0))
-    pane.say["framed"]("-π", "π", "-5", "5", "64", "64")
+    engine.answers.append((-np.pi, np.pi, -5.0, 5.0, -1.0, 1.0))
+    pane.say["framed"]("-π", "π", "-5", "5", "-1", "1")
     await settle()
     await settle()
     assert engine.sent[0][1] == asking.NUMBERS
@@ -1925,29 +2001,27 @@ async def test_a_typed_domain_is_read_by_the_engine_so_minus_pi_is_an_answer(
     ("texts", "worth", "said"),
     [
         (
-            ("(", "5", "-5", "5", "64", "64"),
+            ("(", "5", "-5", "5", "-1", "1"),
             None,
-            "The domain bounds are expressions, like -π or 2π",
-        ),
-        (("-5", "5", "-5", "5", "x", "64"), None, "The grid is a pair of numbers"),
-        (
-            ("5", "-5", "-5", "5", "64", "64"),
-            (5.0, -5.0, -5.0, 5.0),
-            "The domain runs from a lower bound to a higher one",
+            "The bounds of the box are expressions, like -π or 2π",
         ),
         (
-            ("1/0", "5", "-5", "5", "64", "64"),
-            (float("nan"), 5.0, -5.0, 5.0),
+            ("-5", "5", "-5", "5", "1", "-1"),
+            (-5.0, 5.0, -5.0, 5.0, 1.0, -1.0),
+            "A range runs from a lower bound to a higher one",
+        ),
+        (
+            ("1/0", "5", "-5", "5", "-1", "1"),
+            (float("nan"), 5.0, -5.0, 5.0, -1.0, 1.0),
             "The bounds have to be worth numbers, like -π or 2π",
         ),
     ],
 )
-async def test_a_domain_that_is_not_one_says_in_what_way(
+async def test_a_box_that_is_not_one_says_in_what_way(
     session, solids, engine, texts, worth, said
 ):
-    # Every invalid domain gets a message and the fields revert. Unparsable text and
-    # a non-numeric grid never reach the worker; non-numeric and backwards bounds
-    # each have their own message.
+    # Every invalid box gets a message and the fields revert. Unparsable text never
+    # reaches the worker; non-numeric and backwards bounds each have their own message.
     session.add(_plotted("SIN(x y)"))
     await drain(page_of(solids), engine)
     engine.sent.clear()
@@ -1957,8 +2031,9 @@ async def test_a_domain_that_is_not_one_says_in_what_way(
     pane.say["framed"](*texts)
     await settle()
     assert pane.message == said
-    assert pane.fields == ("-5", "5", "-5", "5", "64", "64")
+    assert pane.fields == ("-5", "5", "-5", "5", "-1", "1")
     assert not any(one[1] == asking.GRID for one in engine.sent)
+    assert session.backend.panes[1]._fixed is None
 
 
 async def test_the_mesh_box_flips_every_surface_and_is_sticky(session, solids):
@@ -2062,35 +2137,29 @@ async def answered(solids, engine):
     await settle()
 
 
-async def test_the_inspector_is_the_form_the_desktops_dialog_is(session, solids):
+async def test_the_camera_dialog_is_the_form_the_desktops_dialog_is(session, solids):
     session.add(_plotted("SIN(x y)"))
     pane = solids.panes[1]
-    # The same nine fields, three groups, and three buttons as the desktop's
-    # dialog; this is the only form with its own buttons.
-    assert pane.form["name"] == "view"
+    # The same three fields and two buttons as the desktop's dialog; this is the only
+    # form with its own buttons.
+    assert pane.form["name"] == "camera"
     assert [one["name"] for one in pane.form["fields"]] == [
-        *("x0", "x1", "y0", "y1", "z0", "z1"),
-        *("azimuth", "elevation", "distance"),
+        "azimuth",
+        "elevation",
+        "distance",
     ]
     assert [group["heads"] for group in pane.form["groups"]] == [
-        ["low", "high"],
         ["azimuth", "elevation", "distance"],
     ]
-    assert [row["label"] for row in pane.form["groups"][0]["rows"]] == ["x", "y", "z"]
-    assert [one["label"] for one in pane.form["buttons"]] == [
-        "Apply",
-        "View all",
-        "Close",
-    ]
-    # It opens on the current box, formatted by Python; the page fills in the
-    # camera.
+    assert [one["label"] for one in pane.form["buttons"]] == ["Apply", "Close"]
+    # The page fills in the camera, which is its own.
     pane.say["command"]("view.inspect", None)
-    assert pane.inspected == ("-5", "5", "-5", "5", "-1", "1")
+    assert pane.inspected == 1
 
 
-async def _viewed(solids, engine, texts, worth=None):
-    """Apply the nine fields of pane 1's inspector, with the worker answering `worth`
-    for them, once what is in flight has landed.
+async def _aimed(solids, engine, texts, worth=None):
+    """Apply the three fields of pane 1's camera dialog, with the worker answering
+    `worth` for them, once what is in flight has landed.
 
     `worth` is what the fields evaluate to; by default, what the worker would make of
     them, or nothing if they don't parse.
@@ -2101,8 +2170,22 @@ async def _viewed(solids, engine, texts, worth=None):
         worth = _worth(texts)
     if worth is not None:
         engine.answers.append(worth)
-    pane.say["typed"]("view", texts, "apply")
+    pane.say["typed"]("camera", texts, "apply")
     # One turn for the worker's answer, and one for the requests it leads to.
+    await settle()
+    await settle()
+
+
+async def _boxed(solids, engine, texts, worth=None):
+    """Type the six fields of pane 1's box strip, with the worker answering `worth`,
+    once what is in flight has landed."""
+    await drain(page_of(solids), engine)
+    pane = solids.panes[1]
+    if worth is None:
+        worth = _worth(texts)
+    if worth is not None:
+        engine.answers.append(worth)
+    pane.say["framed"](*texts)
     await settle()
     await settle()
 
@@ -2116,89 +2199,130 @@ def _worth(texts):
     return table[asking.NUMBERS](asking.Numbers(pane=1, nodes=nodes, context=Context()))
 
 
-async def test_the_inspector_sets_the_box_and_the_camera(session, solids, engine):
+async def test_the_camera_dialog_sets_the_camera_and_leaves_the_box(
+    session, solids, engine
+):
     session.add(_plotted("SIN(x y)"))
     pane = solids.panes[1]
     await drain(page_of(solids), engine)
     engine.sent.clear()
-    # The ends of each axis, and a camera, as expressions the worker evaluates: the
-    # domain moves, the surface is re-evaluated, and the camera moves.
-    texts = ["-π", "π", "-5", "5", "-1", "1", "45", "20", "SQRT(900)"]
-    await _viewed(
-        solids, engine, texts, (-np.pi, np.pi, -5.0, 5.0, -1.0, 1.0, 45.0, 20.0, 30.0)
-    )
+    # A camera, as expressions the worker evaluates; nothing is evaluated anew and the
+    # box is left autoscaled.
+    await _aimed(solids, engine, ["45", "20", "SQRT(900)"], (45.0, 20.0, 30.0))
     asked = [one for one in engine.sent if one[1] == asking.NUMBERS]
-    assert len(asked) == 1 and len(asked[0][2].nodes) == 9
-    assert pane.fields == ("-3.14159", "3.14159", "-5", "5", "64", "64")
-    assert engine.sent[-1][2].xdomain == (-np.pi, np.pi)
-    assert pane.inspected[:2] == ("-3.14159", "3.14159")
+    assert len(asked) == 1 and len(asked[0][2].nodes) == 3
+    assert not [one for one in engine.sent if one[1] != asking.NUMBERS]
     assert pane.camera == (20.0, 45.0, 30.0)
+    assert session.backend.panes[1]._fixed is None
+    assert pane.refilled == 1
     # A field that doesn't parse is refused without reaching the worker.
     await drain(page_of(solids), engine)
     engine.sent.clear()
-    await _viewed(solids, engine, ["("] * 9)
-    assert pane.message == "The view is described in expressions, like -π or 2π"
+    await _aimed(solids, engine, ["("] * 3)
+    assert pane.message == "The camera is described in expressions, like -π or 2π"
     assert not engine.sent
-    # So is one that isn't worth a finite number, in the box or the camera.
+    assert pane.refilled == 2
+    # So is one that isn't worth a finite number.
     pane.message = ""
-    texts = ["-1", "3", "-5", "5", "-1", "1", "45", "20", "1/0"]
-    nan = float("nan")
-    worth = (-1.0, 3.0, -5.0, 5.0, -1.0, 1.0, 45.0, 20.0, nan)
-    await _viewed(solids, engine, texts, worth)
+    await _aimed(solids, engine, ["45", "20", "1/0"], (45.0, 20.0, float("nan")))
     assert pane.message == "The bounds have to be worth numbers, like -π or 2π"
     assert pane.camera == (20.0, 45.0, 30.0)
-    assert pane.fields[:2] == ("-3.14159", "3.14159")
-    # So is an axis whose high end is not above its low one, and the fields go back.
-    await _viewed(solids, engine, ["3", "-1", "-5", "5", "-1", "1", "45", "20", "30"])
-    assert pane.message == "A range runs from a lower bound to a higher one"
-    assert pane.inspected[:2] == ("-3.14159", "3.14159")
-    assert pane.fields[:2] == ("-3.14159", "3.14159")
     # The camera stays a little way off the center, however near it is typed.
-    await _viewed(solids, engine, ["-1", "3", "-5", "5", "-1", "1", "45", "20", "-2"])
+    await _aimed(solids, engine, ["45", "20", "-2"])
     assert pane.camera == (20.0, 45.0, 0.1)
 
 
-async def test_a_tiny_box_reads_back_so_the_camera_alone_can_be_typed(
-    session, solids, engine
-):
-    # The box of a surface a few millionths high is written as `2.5*10^-6`, not in
-    # e-notation, which the fields would read as a product with #e; so typing only an
-    # azimuth applies it and leaves the box alone.
-    session.add(_plotted("x*y/10^7"))
-    pane = solids.panes[1]
-    pane.say["stood"](1, [-2.5e-6, 2.5e-6, -2.5e-6, 2.5e-6], [*DOMAIN, -2.5e-6, 2.5e-6])
-    await drain(page_of(solids), engine)
-    pane.say["command"]("view.inspect", None)
-    assert pane.inspected == ("-5", "5", "-5", "5", "-2.5*10^-6", "2.5*10^-6")
-    engine.sent.clear()
-    await _viewed(solids, engine, [*pane.inspected, "10", "30", "20"])
-    assert pane.message == ""
-    assert pane.camera == (30.0, 10.0, 20.0)
-    assert session.backend.panes[1]._fixed is None
-    assert not [one for one in engine.sent if one[1] != asking.NUMBERS]
-
-
-def test_the_inspector_refills_every_field_after_an_answer():
+def test_the_camera_dialog_refills_every_field_after_an_answer():
     # As on the desktop, an answer refused or applied leaves no typing behind: the
-    # page refills the box Python sends and the camera it holds itself.
+    # page refills the camera it holds itself.
     body = _method(_drawing("plot3d.js", "Solid"), "showing")
     assert "this._followed()" in body
 
 
+async def test_the_box_fields_set_the_box_and_an_emptied_one_gives_it_back(
+    session, solids, engine
+):
+    session.add(_plotted("x^2 + y^2"))
+    pane = solids.panes[1]
+    pane.say["stood"](1, [0.0, 50.0, 0.0, 45.0], [*DOMAIN, 0.0, 50.0])
+    await drain(page_of(solids), engine)
+    assert pane.fields == ("-5", "5", "-5", "5", "0", "50")
+    engine.sent.clear()
+    # A higher end of y evaluates the surface anew over the floor typed, and z
+    # follows the heights it brings.
+    await _boxed(solids, engine, ["-5", "5", "-5", "50", "0", "50"])
+    surfaces = [one[2] for one in engine.sent if one[1] == asking.GRID]
+    assert [one.ydomain for one in surfaces] == [(-5.0, 50.0)]
+    assert session.backend.panes[1]._fixed is None
+    pane.say["stood"](1, [0.0, 2525.0, 0.0, 2400.0], [-5.0, 5.0, -5.0, 50.0, 0.0, 2525.0])
+    assert pane.fields[2:6] == ("-5", "50", "0", "2525")
+    # A typed z cuts the surface there, and is not autoscaled away by the next plot.
+    await drain(page_of(solids), engine)
+    engine.sent.clear()
+    await _boxed(solids, engine, ["-5", "5", "-5", "5", "0", "10"])
+    surfaces = [one[2] for one in engine.sent if one[1] == asking.GRID]
+    assert surfaces[-1].box == ((-5.0, 5.0), (-5.0, 5.0), (0.0, 10.0))
+    pane.say["stood"](1, [0.0, 50.0, 0.0, 45.0], [*DOMAIN, 0.0, 10.0])
+    session.add(_plotted("x y", "#2"))
+    await settle()
+    pane.say["stood"](2, [-25.0, 25.0, -20.0, 20.0], [*DOMAIN, 0.0, 10.0])
+    assert pane.fields[4:6] == ("0", "10")
+    # An emptied field gives the box back to the plots, and so does View all.
+    await drain(page_of(solids), engine)
+    await _boxed(solids, engine, ["-5", "5", "-5", "5", "0", ""])
+    assert session.backend.panes[1]._fixed is None
+    assert pane.fields[4:6] == ("-25", "50")
+    await _boxed(solids, engine, ["-5", "5", "-5", "5", "-1", "1"])
+    assert pane.fields[4:6] == ("-1", "1")
+    pane.say["command"]("view.all", None)
+    assert session.backend.panes[1]._fixed is None
+    assert pane.fields[4:6] == ("-25", "50")
+
+
+async def test_a_field_typed_is_an_edit_however_near_what_it_showed(
+    session, solids, engine
+):
+    session.add(_plotted("x^2 + y^2"))
+    pane = solids.panes[1]
+    pane.say["stood"](1, [0.0126, 50.0, 0.0126, 45.0], [*DOMAIN, 0.0126, 50.0])
+    await drain(page_of(solids), engine)
+    assert pane.fields[4:6] == ("0.0126", "50")
+    await _boxed(solids, engine, ["-5", "5", "-5", "5", "0", "50"])
+    assert session.backend.panes[1]._fixed is not None
+    assert pane.fields[4:6] == ("0", "50")
+
+
+async def test_a_tiny_box_reads_back_so_another_field_alone_can_be_typed(
+    session, solids, engine
+):
+    # The box of a surface a few millionths high is written as `2.5*10^-6`, not in
+    # e-notation, which the fields would read as a product with #e; so typing only x
+    # applies it and leaves z autoscaled.
+    session.add(_plotted("x*y/10^7"))
+    pane = solids.panes[1]
+    pane.say["stood"](1, [-2.5e-6, 2.5e-6, -2.5e-6, 2.5e-6], [*DOMAIN, -2.5e-6, 2.5e-6])
+    await drain(page_of(solids), engine)
+    assert pane.fields[4:6] == ("-2.5*10^-6", "2.5*10^-6")
+    engine.sent.clear()
+    await _boxed(solids, engine, ["-5", "4", *pane.fields[2:]])
+    assert pane.message == forms.evaluating((64, 64))
+    assert session.backend.panes[1]._fixed is None
+    assert session.backend.panes[1].xdomain == (-5.0, 4.0)
+
+
 async def test_a_narrow_box_far_from_zero_keeps_two_ends(session, solids, engine):
     # Six digits would write both ends of z as `10^6`, an empty range; each end gets
-    # the digits the span needs, so typing only an azimuth applies it.
+    # the digits the span needs, so typing only x applies it.
     session.add(_plotted("10^6 + x*y/10^3"))
     pane = solids.panes[1]
     heights = [999999.975, 1000000.025]
     pane.say["stood"](1, [*heights, *heights], [*DOMAIN, *heights])
     await drain(page_of(solids), engine)
-    pane.say["command"]("view.inspect", None)
-    assert pane.inspected[4:] == ("999999.975", "1000000.025")
-    await _viewed(solids, engine, [*pane.inspected, "10", "30", "20"])
-    assert pane.message == ""
-    assert pane.camera == (30.0, 10.0, 20.0)
+    assert pane.fields[4:6] == ("999999.975", "1000000.025")
+    await _boxed(solids, engine, ["-5", "4", *pane.fields[2:]])
+    assert pane.message != forms.BACKWARDS
     assert session.backend.panes[1]._fixed is None
+    assert session.backend.panes[1].xdomain == (-5.0, 4.0)
 
 
 async def test_a_typed_z_outranks_the_data_until_view_all_gives_it_back(
@@ -2211,18 +2335,18 @@ async def test_a_typed_z_outranks_the_data_until_view_all_gives_it_back(
     engine.sent.clear()
     # A typed z range of -4 to 4 is used for the mesh and not autoscaled away by
     # the next measurement.
-    await _viewed(solids, engine, ["-5", "5", "-5", "5", "-4", "4", "0", "0", "20"])
+    await _boxed(solids, engine, ["-5", "5", "-5", "5", "-4", "4"])
     surfaces = [one for one in engine.sent if one[1] != asking.NUMBERS]
     assert surfaces[0][2].box == ((-5.0, 5.0), (-5.0, 5.0), (-4.0, 4.0))
-    assert pane.inspected == ("-5", "5", "-5", "5", "-4", "4")
+    assert pane.fields[4:6] == ("-4", "4")
     pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0], [*DOMAIN, -4.0, 4.0])
     await drain(page_of(solids), engine)
     engine.sent.clear()
     # `View all` returns control to the data, and the surface is re-requested.
-    pane.say["typed"]("view", [""] * 9, "reset")
+    pane.say["command"]("view.all", None)
     await settle()
     assert engine.sent[0][2].box is None
-    assert pane.inspected == ("-5", "5", "-5", "5", "-1", "1")
+    assert pane.fields[4:6] == ("-1", "1")
 
 
 async def test_a_surface_that_would_not_evaluate_reports_itself(
@@ -2556,27 +2680,101 @@ async def test_a_surface_beside_a_shape_is_cut_at_its_box_and_says_so(
     assert pane.message == "#3: no real values over this domain"
 
 
-async def test_a_box_wider_than_the_domain_leaves_it_alone_unless_edited(
+async def test_a_box_wider_than_the_floor_moves_it_only_where_edited(
     session, solids, engine
 ):
-    # A sphere of radius 7 makes the box wider than the domain the paraboloid stands
-    # over. Typing only z keeps the domain, so the paraboloid isn't re-evaluated over
-    # the box's x and y; typing x moves it.
+    # A sphere of radius 7 makes the box wider than the typed floor, and the
+    # paraboloid is evaluated over the box's. Typing only z keeps the typed floor and
+    # fixes the box as shown; typing x moves the floor there, and evaluates anew.
     session.add(_shaped("[7*COS(s)*SIN(t), 7*SIN(s)*SIN(t), 7*COS(t)]"))
     session.add(_plotted("x^2 + 2*y^2 - 3", "#2"))
     pane = solids.panes[1]
+    solid = session.backend.panes[1]
     await settle()
     pane.say["stood"](1, [-7.0, 7.0, -7.0, 7.0] * 3, [-7.0, 7.0] * 3, [0, 1, 0, 1])
-    pane.say["stood"](2, [-3.0, 72.0, -3.0, 70.0], [*DOMAIN, -3.0, 72.0])
-    await answered(solids, engine)
-    pane.say["command"]("view.inspect", None)
-    assert pane.inspected == ("-7", "7", "-7", "7", "-7", "7")
-    camera = ["-60", "30", "30"]
-    await _viewed(solids, engine, ["-7", "7", "-7", "7", "-7", "20", *camera])
-    assert pane.fields[:4] == ("-5", "5", "-5", "5")
-    assert pane.inspected == ("-7", "7", "-7", "7", "-7", "20")
-    await _viewed(solids, engine, ["-6", "7", "-7", "7", "-7", "20", *camera])
-    assert pane.fields[:4] == ("-6", "7", "-5", "5")
+    await drain(page_of(solids), engine)
+    asked = [one[2] for one in engine.sent if one[2].plot == 2]
+    assert (asked[-1].xdomain, asked[-1].ydomain) == ((-7.0, 7.0), (-7.0, 7.0))
+    pane.say["stood"](2, [-3.0, 144.0, -3.0, 140.0], [-7.0, 7.0] * 3)
+    await drain(page_of(solids), engine)
+    assert pane.fields[:6] == ("-7", "7", "-7", "7", "-7", "7")
+    engine.sent.clear()
+    await _boxed(solids, engine, ["-7", "7", "-7", "7", "-7", "20"])
+    assert (solid.xdomain, solid.ydomain) == ((-5.0, 5.0), (-5.0, 5.0))
+    assert pane.fields[:6] == ("-7", "7", "-7", "7", "-7", "20")
+    assert not [one for one in engine.sent if one[1] == asking.GRID and one[2].plot == 2]
+    await _boxed(solids, engine, ["-6", "7", "-7", "7", "-7", "20"])
+    assert solid.xdomain == (-6.0, 7.0)
+    assert pane.fields[:6] == ("-6", "7", "-7", "7", "-7", "20")
+    await drain(page_of(solids), engine)
+    asked = [one[2] for one in engine.sent if one[1] == asking.GRID and one[2].plot == 2]
+    assert asked[-1].xdomain == (-6.0, 7.0)
+
+
+async def test_a_surface_beside_a_wider_shape_covers_the_whole_floor(
+    session, solids, engine
+):
+    # A sphere of radius 10 beside a paraboloid: the paraboloid is evaluated anew over
+    # the floor of the box the sphere widens, once, and cut at the box.
+    session.add(_plotted("x^2 + y^2"))
+    session.add(_shaped("[10*COS(s)*SIN(t), 10*SIN(s)*SIN(t), 10*COS(t)]", "#2"))
+    pane = solids.panes[1]
+    await settle()
+    pane.say["stood"](1, [0.0, 50.0, 0.0, 45.0], [*DOMAIN, 0.0, 50.0])
+    await drain(page_of(solids), engine)
+    at = len(engine.sent)
+    pane.say["stood"](2, [-10.0, 10.0, -10.0, 10.0] * 3, [-10.0, 10.0] * 3, [0, 1, 0, 1])
+    await drain(page_of(solids), engine)
+    asked = [one[2] for one in engine.sent[at:] if one[2].plot == 1]
+    assert [(one.xdomain, one.ydomain) for one in asked] == [((-10.0, 10.0),) * 2]
+    assert asked[0].box == ((-10.0, 10.0),) * 3
+    at = len(engine.sent)
+    pane.say["stood"](1, [0.0, 200.0, 0.0, 180.0], [-10.0, 10.0] * 3)
+    await drain(page_of(solids), engine)
+    assert engine.sent[at:] == []
+    assert pane.message == "Surfaces are cut at the box"
+    assert pane.fields[:6] == ("-10", "10", "-10", "10", "-10", "10")
+
+
+async def test_a_sliver_of_a_surface_widens_the_box_and_evaluates_nothing_more(
+    session, solids, engine
+):
+    # A small sphere with a paraboloid that would leave nothing but a sliver of itself
+    # in the box of the sphere and the floor: the box fits the paraboloid's heights
+    # too, and is then wider than the floor it was evaluated over, which is left so.
+    session.add(_shaped("[COS(s)*SIN(t), SIN(s)*SIN(t), COS(t)]"))
+    session.add(_plotted("x^2 + y^2 + 100", "#2"))
+    pane = solids.panes[1]
+    solid = session.backend.panes[1]
+    await settle()
+    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0] * 3, [-1.0, 1.0] * 3, [0, 1, 0, 1])
+    await drain(page_of(solids), engine)
+    pane.say["stood"](2, [100.0, 150.0, 100.0, 145.0], [*DOMAIN, -5.0, 5.0])
+    await drain(page_of(solids), engine)
+    box = solid.box
+    assert box[0][1] - box[0][0] > 100
+    asked = [one[2] for one in engine.sent if one[2].plot == 2]
+    assert {(one.xdomain, one.ydomain) for one in asked} == {(VIEW, VIEW)}
+    # Drawn in that box, both are asked for nothing more.
+    at = len(engine.sent)
+    drawn = [end for span in box for end in span]
+    pane.say["stood"](1, [-1.0, 1.0, -1.0, 1.0] * 3, drawn, [0, 1, 0, 1])
+    pane.say["stood"](2, [100.0, 150.0, 100.0, 145.0], drawn)
+    await drain(page_of(solids), engine)
+    assert engine.sent[at:] == []
+    assert solid.box == box
+
+
+async def test_a_shape_alone_is_framed_by_the_box_fields(session, solids, engine):
+    session.add(_shaped("[5*COS(s)*SIN(t), 5*SIN(s)*SIN(t), 5*COS(t)]"))
+    pane = solids.panes[1]
+    await settle()
+    pane.say["stood"](1, [-5.0, 5.0, -5.0, 5.0] * 3, [-5.0, 5.0] * 3, [0, 1, 0, 1])
+    await drain(page_of(solids), engine)
+    assert pane.fields[:6] == ("-5", "5") * 3
+    await _boxed(solids, engine, ["-6", "6", "-6", "6", "-6", "6"])
+    assert session.backend.panes[1].box == ((-6.0, 6.0),) * 3
+    assert pane.fields[:6] == ("-6", "6") * 3
 
 
 def _shape_grid(text, kind=PlotKind.PARAMETRIC_SURFACE, variables=("s", "t"), **more):
@@ -2683,7 +2881,6 @@ def test_a_numeric_shape_with_no_real_points_says_so():
 async def test_a_numeric_shape_has_no_fields_in_a_pane(session, solids):
     session.add(_shaped(NUMERIC, "#1", PlotKind.POINTS, ()))
     pane = solids.panes[1]
-    assert pane.offered_groups == (False, False, False)
     assert pane.parametric is None
     session.add(_shaped(SPHERE, "#2"))
     session.add(_shaped(NUMERIC, "#3", PlotKind.POINTS, ()))
@@ -2808,6 +3005,25 @@ async def test_an_implicit_surface_is_asked_for_over_the_box_wherever_it_goes(
     assert session.backend.panes[1].box == ((-7.0, 7.0),) * 3
 
 
+async def test_a_plane_through_an_implicit_sphere_stands_on_the_box_typed(
+    session, solids, engine
+):
+    session.add(_implicit("x^2 + y^2 + z^2 = 25"))
+    session.add(_plotted("y + 1", "#2"))
+    pane = solids.panes[1]
+    await drain(page_of(solids), engine)
+    asked = [one[2] for one in engine.sent if one[1] == asking.GRID]
+    assert asked[0].box == CUBE
+    assert (asked[-1].xdomain, asked[-1].ydomain) == (VIEW, VIEW)
+    engine.sent.clear()
+    await _boxed(solids, engine, ["-3", "3", "-3", "3", "-3", "3"])
+    await drain(page_of(solids), engine)
+    asked = {one[2].plot: one[2] for one in engine.sent if one[1] == asking.GRID}
+    assert asked[1].box == ((-3.0, 3.0),) * 3
+    assert (asked[2].xdomain, asked[2].ydomain) == ((-3.0, 3.0),) * 2
+    assert pane.fields[:6] == ("-3", "3") * 3
+
+
 async def test_an_implicit_surface_with_no_solutions_keeps_its_words(session, solids):
     session.add(_plotted("x^2 + 2*y^2 - 3"))
     session.add(_implicit("x^2 + y^2 + z^2 = 400", "#2"))
@@ -2830,23 +3046,6 @@ async def test_a_legend_row_picks_the_shape_its_fields_are_about(session, solids
     assert _labels(pane.say["card"](_deep(pointed=2))) == [f"Remove #2  {HELIX}"]
     pane.say["card"](_deep(pointed=1))
     assert pane.parametric == (1, ("s", "t"), TURN + TURN)
-
-
-async def test_a_pane_shows_the_domain_fields_only_while_they_matter(session, solids):
-    session.add(_shaped(HELIX, "#1", PlotKind.SPACE_CURVE, ("s",)))
-    pane = solids.panes[1]
-    assert pane.offered_groups == (False, False, False)
-    session.add(_shaped(SPHERE, "#2"))
-    assert pane.offered_groups == (False, False, True)
-    session.add(_plotted("x^2 - y^2", "#3"))
-    assert pane.offered_groups == (True, True, True)
-    pane.say["command"]("clear", None)
-    assert pane.offered_groups == (True, True, True)
-
-
-async def test_a_fresh_pane_offers_its_whole_domain_strip(session, solids):
-    session.add(_plotted("SIN(x y)"))
-    assert solids.panes[1].offered_groups == (True, True, True)
 
 
 def test_the_page_puts_the_z_axis_on_the_edge_python_would():

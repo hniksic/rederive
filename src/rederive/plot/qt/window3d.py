@@ -1,10 +1,10 @@
 """The 3D plot window: several surfaces in one box, with cheap camera movement.
 
 Surfaces are understood by rotating them, so the window makes that free. The mesh is
-built once per domain and grid; orbiting, zooming and presets only move the camera, and
-nothing the mouse does triggers evaluation. Only the toolbar's fields do (the domain,
-the grid, and the parameter ranges of a parametric surface or space curve), since they
-change what is computed.
+built once per box and grid; orbiting, zooming and presets only move the camera, and
+nothing the mouse does triggers evaluation. Only typed numbers do (the box and the
+parameter ranges of a parametric surface or space curve in the toolbar, and the grid in
+its dialog), since they change what is computed.
 
 **The geometry comes from `plot.surface`.** The box, triangles, wireframe and shading
 are computed there as toolkit-independent arrays; this module feeds them to a
@@ -152,7 +152,8 @@ class Drawn(Surface):
     parameter's samples and `values` its points; for a numeric shape `xs` holds its grids
     and `values` their points (see `evaluate.Figure`). An implicit surface has samples on
     three axes, the third in `zs`, and is sampled anew whenever the box changes, since
-    the box is what it is sampled over.
+    the box is what it is sampled over. A surface is sampled anew whenever the floor
+    `Window3D._floor` gives changes, since that is what it is sampled over.
     """
 
     item: Any = None
@@ -177,6 +178,8 @@ class Drawn(Surface):
     volume: view.Spans | None = None
     asked: view.Spans | None = None
     faced: bool = False
+    #: The floor a surface's last sampling was asked over, its x and y ranges.
+    ground: view.Ranges | None = None
 
     @classmethod
     def of(cls, surface: Surface) -> Drawn:
@@ -293,6 +296,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.plots: list[Drawn] = []
         self.polar = False
         self.current = False
+        #: The floor as last typed into the x and y fields, which the box falls back
+        #: to: what surfaces stand on alone, and what a box fitted to shapes holds
+        #: beside them (see `view.floored`).
         self.xdomain = DEFAULT_DOMAIN
         self.ydomain = DEFAULT_DOMAIN
         # Start with the sticky grid preference, clamped like a typed one.
@@ -301,10 +307,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         #: Whether new surfaces are drawn as wireframes: initially the sticky
         #: preference, then this window's `mesh` box.
         self.wired = bool(wire)
-        #: The current z range, the whole box (whose x and y are the domain unless a
-        #: parametric surface or space curve is in the window, see `view.boxed`), and
-        #: the box typed in the inspector, if any. A typed box is not autoscaled away
-        #: when a surface is added.
+        #: The current z range, the whole box (whose x and y are the typed floor unless
+        #: a shape is in the window, see `view.boxed`), and the box typed into the
+        #: toolbar, if any. A typed box is not autoscaled away when a plot is added.
         self.zrange = DEFAULT_ZRANGE
         self.spans: view.Spans | None = None
         #: The box the meshes were last built for.
@@ -315,11 +320,11 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         #: The upright edge carrying the z axis, kept from one camera move to the next
         #: (see `surface.upright`).
         self._upright: tuple[float, float] | None = None
-        #: The parse state and context for bounds typed in the domain fields: those
-        #: of the last added surface.
+        #: The parse state and context for bounds typed in the box fields: those of
+        #: the last added surface.
         self._state = ParseState()
         self._context = Context()
-        #: Counter of domain edits, so results of a superseded edit are discarded.
+        #: Counter of box edits, so results of a superseded edit are discarded.
         self._edit = 0
         self._counter = 0
         self._message = ""
@@ -338,7 +343,8 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         #: The first surface the legend names, where it has no room for all of them.
         self._first = 0
         self._papered = False
-        self._inspector: Inspector | None = None
+        self._inspector: CameraDialog | None = None
+        self._gridder: GridDialog | None = None
         #: The surface whose legend row was right-clicked, for that row's menu.
         self._pointed: Drawn | None = None
         #: Whether a demonstration step is showing in this window. While it is, the
@@ -373,20 +379,20 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.resize(760, 620)
 
     def _laid_out(self) -> QtWidgets.QWidget:
-        """The view between the toolbar and the status line.
+        """The view under two toolbars and over the status line.
 
-        The toolbar has the domain and grid fields, the `mesh` toggle, the inspector
-        button and Clear. The parameter ranges of a parametric surface or space curve
-        have a row of their own under it, shown while there is one: the toolbar alone
-        fills the window's width, and fields pushed into its overflow menu would be
-        out of sight. Everything else is the camera, controlled with the mouse.
+        The first toolbar has the box fields, and fills the window's width: fields
+        pushed into its overflow menu would be out of sight. So the second has the
+        parameter ranges of a parametric surface or space curve, shown while there is
+        one, and the buttons at its right end. Everything else is the camera,
+        controlled with the mouse.
         """
         holder = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(holder)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self._toolbar())
-        layout.addWidget(self._parameter_bar())
+        layout.addWidget(self._lower_bar())
         layout.addWidget(self.view, 1)
         layout.addWidget(self._make_sliders())
         self.status = QtWidgets.QLabel("")
@@ -404,46 +410,35 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         return holder
 
     def _toolbar(self) -> QtWidgets.QWidget:
-        """The toolbar: domain and grid fields, parameter ranges, and the buttons.
-
-        The domain fields are in three groups separated by dividers: x domain, y domain
-        and grid, each shown only while it can change the picture (see
-        `forms.domaining`).
-        """
+        """The first toolbar: the box's x, y and z fields, separated by dividers."""
         bar = QtWidgets.QToolBar()
         bar.setMovable(False)
         self.fields: dict[str, QtWidgets.QLineEdit] = {}
-        self._domain_groups: tuple[list[Any], list[Any], list[Any]] = ([], [], [])
-        group = 0
-        for piece in forms.DOMAIN.pieces:
+        pieces = forms.BOX.pieces
+        for piece in pieces:
+            if piece.divider and piece is pieces[-1]:
+                # The row ends here, so the closing hairline would separate nothing.
+                break
             if piece.divider:
-                action = bar.addWidget(theme.divider())
+                bar.addWidget(theme.divider())
             elif piece.entry:
-                action = bar.addWidget(self._field(forms.DOMAIN.field(piece.entry)))
+                bar.addWidget(self._field(forms.BOX.field(piece.entry)))
             else:
-                action = bar.addWidget(QtWidgets.QLabel(piece.word))
-            self._domain_groups[group].append(action)
-            if piece.divider:
-                group += 1
-        self._show_domain()
-        handlers = self._handlers()
-        self.mesh_action = self._button(bar, "mesh", self._mesh_mode)
-        self.mesh_action.setChecked(self.wired)
-        self.inspect = self._button(bar, "view.inspect", handlers["view.inspect"])
-        self.clear_action = self._button(bar, "clear", handlers["clear"])
-        theme.dangerous(bar, self.clear_action)
+                bar.addWidget(QtWidgets.QLabel(piece.word))
+        self._show_box()
         return bar
 
-    def _parameter_bar(self) -> QtWidgets.QWidget:
-        """The row of parameter range fields, hidden until a parametric surface or
-        space curve is in the window.
+    def _lower_bar(self) -> QtWidgets.QWidget:
+        """The second toolbar: the parameter range fields, hidden until a parametric
+        surface or space curve is in the window, and the buttons at the right end.
 
-        Their layout and labels come from `plot.forms`. The actions are kept in two
-        groups, one per parameter, since a space curve has only the first.
+        The fields' layout and labels come from `plot.forms`. Their actions are kept in
+        two groups, one per parameter, since a space curve has only the first. The
+        buttons are the controls `plot.controls` gives a button, in its order.
         """
         bar = QtWidgets.QToolBar()
         bar.setMovable(False)
-        self.parameter_bar = bar
+        self.lower_bar = bar
         self.parameter_fields: dict[str, QtWidgets.QLineEdit] = {}
         self._parameter_names: dict[str, tuple[QtWidgets.QLabel, str]] = {}
         self._parameter_groups: tuple[list[Any], list[Any]] = ([], [])
@@ -471,14 +466,24 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             self._parameter_groups[group].append(action)
             if piece.divider:
                 group = 1
-        bar.setVisible(False)
+        spacer = QtWidgets.QWidget()
+        spacer.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred
+        )
+        bar.addWidget(spacer)
+        # The `mesh` button is what toggles; its key triggers the button.
+        handlers = {**self._handlers(), "mesh": self._mesh_mode}
+        buttons = {}
+        for one in controls.SOLID:
+            if one.bar:
+                buttons[one.name] = buttoned(self, one, handlers[one.name])
+                bar.addAction(buttons[one.name])
+        self.mesh_action = buttons["mesh"]
+        self.mesh_action.setChecked(self.wired)
+        self.inspect = buttons["view.inspect"]
+        self.clear_action = buttons["clear"]
+        theme.dangerous(bar, self.clear_action)
         return bar
-
-    def _button(self, bar: Any, name: str, handler: Callable[..., None]) -> Any:
-        """Add a toolbar button for one of this window's controls."""
-        action = buttoned(self, controls.control(name, controls.SOLID), handler)
-        bar.addAction(action)
-        return action
 
     def _field(self, one: forms.Field) -> QtWidgets.QLineEdit:
         """A toolbar field that only takes focus when clicked, or by Tab from another.
@@ -587,7 +592,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             "camera.xz": self._facing("camera.xz"),
             "camera.yz": self._facing("camera.yz"),
             "camera.spin": self.spin,
+            "view.all": self.view_all,
             "view.inspect": self.inspector,
+            "grid.set": self.set_grid,
             "image.copy": self.copy_image,
             "image.export": self.export,
             "clear": self.clear,
@@ -708,7 +715,6 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.retitle()
         self._name_axes()
         self._show_parameters()
-        self._offer_domain()
         self._sync_sliders()
         self._start(surface)
         if self.view.broken:
@@ -744,7 +750,6 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.retitle()
         self._name_axes()
         self._show_parameters()
-        self._offer_domain()
         self._frame()
 
     def clear(self) -> None:
@@ -781,11 +786,12 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
     # -- evaluation --------------------------------------------------------
 
     def _start(self, surface: Drawn, slid: bool = False) -> None:
-        """Request sampling of this surface over the domain and grid, or for an
-        implicit surface, over the box as it stands.
+        """Request sampling of this surface over the grid: a surface over the floor
+        `_floor` gives, an implicit surface over the box as it stands.
 
-        After a slider moved (`slid`), the box stays as it is, so that what changes in
-        the picture is the surface; one that was never drawn still gets its box.
+        After a slider moved (`slid`), the box stays as it is, and so does the floor a
+        surface was sampled over, so that what changes in the picture is the surface;
+        one that was never drawn still gets its box.
 
         This is the only place evaluation starts; camera moves never get here.
         """
@@ -801,10 +807,15 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 assert framed is not None
                 box = framed.spans
             surface.asked = box
+        floor = self._floor()
+        if not surface.shape:
+            if slid and surface.ground is not None:
+                floor = surface.ground
+            surface.ground = floor
         self.sliders.asked(surface)
         self.session.sample(
             resample.keyed(self.number, surface),
-            resample.grid_job(surface, self.xdomain, self.ydomain, self.grid, box),
+            resample.grid_job(surface, *floor, self.grid, box),
             lambda answer: self._sampled(surface, generation, answer, slid),
         )
 
@@ -858,7 +869,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 self._quiet()
             self._draw(surface)
         else:
-            # Clear messages about the previous domain before reporting on the new one.
+            # Clear messages about the previous box before reporting on the new one.
             self._quiet()
             self._frame(surface)
         if surface.implicit:
@@ -878,7 +889,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             self.say(said)
 
     def reevaluate(self) -> None:
-        """Resample every surface, after a domain or grid change."""
+        """Resample every plot, after a grid change."""
         for surface in self.plots:
             self._start(surface)
 
@@ -890,8 +901,10 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         All surfaces share one box so they can be compared on the same vertical scale,
         and parametric surfaces and space curves on the same scale along every axis
         (see `view.boxed`). So adding a surface rebuilds the other meshes, without
-        re-evaluation, except for implicit surfaces, which are sampled over the box
-        and so are sampled anew when it moves.
+        re-evaluation, except for what is sampled over the box: an implicit surface,
+        sampled anew when the box moves, and a surface, sampled anew when the floor
+        moves (see `_floor`). The floor doesn't depend on the surfaces' heights, so
+        sampling them anew moves it no further, and the box settles after one round.
 
         After one surface was `sampled`, the others are rebuilt only if the box moved,
         since a vector of hundreds of curves is as many samplings.
@@ -910,6 +923,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                     self._start(surface)
         else:
             self.spans = None
+        self._show_box()
         self._reshape()
         moved = self.box_now != self._standing
         self._standing = self.box_now
@@ -922,6 +936,12 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         elif self._framed and self._message == self._framed:
             self._quiet()
         self._framed = said
+        # Last, since a sampling may answer before `_start` returns and frame the box
+        # anew itself.
+        floor = self._floor()
+        for surface in self.plots:
+            if surface.visible and not surface.shape and surface.ground != floor:
+                self._start(surface)
 
     def _measured(
         self,
@@ -950,6 +970,12 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                     heights.append(span)
         return heights, shapes, implicit
 
+    def _floor(self) -> view.Ranges:
+        """The floor surfaces are sampled over, as `view.floored` gives it for the
+        plots as they stand."""
+        _, shapes, implicit = self._measured()
+        return view.floored(self.xdomain, self.ydomain, shapes, self._fixed, implicit)
+
     def _boxed_now(self, implicit: bool = False) -> view.Boxed | None:
         """The box `view.boxed` gives the plots as they stand, with an implicit
         surface in the window if `implicit`."""
@@ -960,10 +986,10 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
 
     @property
     def box_now(self) -> Box:
-        """The current x, y and z ranges as a `Box`.
+        """The current x, y and z ranges as a `Box`, which the toolbar shows.
 
-        Until something is sampled, and in a window of surfaces, x and y are the
-        domain.
+        Until something is sampled, and in a window of surfaces, x and y are the typed
+        floor.
         """
         if self.spans is not None and self._spatial():
             return Box(*self.spans)
@@ -1152,35 +1178,34 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         """Tick values of an axis, capped at the size of the label pool."""
         return ticks(span[0], span[1], count)[:MAX_TICKS]
 
-    # -- the domain and the grid -------------------------------------------
+    # -- the box -----------------------------------------------------------
+
+    #: The box fields: the low and high end of each axis in turn.
+    BOUNDS = ("x0", "x1", "y0", "y1", "z0", "z1")
 
     def _edited(self) -> None:
-        """Apply an edited toolbar field, or restore the old text if invalid.
+        """Apply the edited box fields, or restore the old text if invalid.
 
-        The domain fields accept expressions such as `-π` and `2π`, parsed with the last
-        surface's parse state and evaluated on the sampling thread; the domain changes
-        when the numbers come back. The grid is a pair of integers. Invalid input is
-        reverted.
+        The fields accept expressions such as `-π` and `2π`, parsed with the last
+        surface's parse state and evaluated on the sampling thread; the box changes
+        when the numbers come back. Emptying one gives the box back to the plots, as
+        View all does. Invalid input is reverted.
         """
-        grid = forms.counts(
-            (self.fields["nx"].text(), self.fields["ny"].text())
-        )
-        if grid is None:
-            self._show_domain()
-            self.say(forms.GRID_NUMBERS)
+        texts = [self.fields[name].text().strip() for name in self.BOUNDS]
+        if not all(texts):
+            self._edit += 1
+            self.view_all()
             return
-        bounds = forms.parsed(
-            [self.fields[name].text() for name in ("x0", "x1", "y0", "y1")],
-            self._state,
-        )
+        bounds = forms.parsed(texts, self._state)
         if bounds is None:
-            self._show_domain()
-            self.say(forms.DOMAIN_EXPRESSIONS)
+            self._show_box()
+            self.say(forms.BOX_EXPRESSIONS)
             return
         self._edit += 1
         edit = self._edit
         context = self._context
-        known = (*self.xdomain, *self.ydomain)
+        known = [end for span in self.box_now.spans for end in span]
+        edited = forms.edited(texts, self._shown())
 
         def work(_report: Callable[..., None]) -> Any:
             return tuple(
@@ -1189,96 +1214,91 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             )
 
         self.session.sample(
-            (self.number, "domain"),
+            (self.number, "box"),
             work,
-            lambda answer: self._reframe_typed(edit, grid, answer),
+            lambda answer: self._reframe_typed(edit, edited, answer),
         )
 
     def _reframe_typed(
-        self, edit: int, grid: tuple[int, int], answer: Any
+        self, edit: int, edited: tuple[bool, bool, bool], answer: Any
     ) -> None:
-        """Apply the evaluated domain bounds, or restore the old ones if invalid.
+        """Apply the evaluated bounds of the box, or restore the old ones if invalid.
 
         A bound that failed to evaluate comes back as its previous value, so only an
-        inverted domain needs rejecting here.
+        inverted range needs rejecting here.
         """
         if edit != self._edit or isinstance(answer, Exception):
             return
-        trouble = forms.domained(answer)
+        trouble = forms.bounded(answer)
         if trouble:
-            self._show_domain()
+            self._show_box()
             self.say(trouble)
             return
-        x0, x1, y0, y1 = answer
-        if grid != self.grid:
-            # A typed grid is sticky, for the next 3D window. The preference is one
-            # count for both axes, so a rectangular grid passes on its finer one. The
-            # domain is a framing, like a 2D view, and isn't sticky.
-            self.session.adjusted(grid=max(grid))
-        changed = ((x0, x1), (y0, y1), grid) != (self.xdomain, self.ydomain, self.grid)
-        self.xdomain, self.ydomain, self.grid = (x0, x1), (y0, y1), grid
-        self._show_domain()
-        if changed:
-            self.say(forms.evaluating(grid))
-            self.reevaluate()
+        x0, x1, y0, y1, z0, z1 = answer
+        self.reframe((x0, x1), (y0, y1), (z0, z1), edited)
 
-    def _show_domain(self) -> None:
-        """Show the window's current domain and grid in the fields, leaving alone one
-        being typed into."""
-        texts = (*ends(*self.xdomain), *ends(*self.ydomain), *map(entered, self.grid))
-        for name, text in zip(("x0", "x1", "y0", "y1", "nx", "ny"), texts, strict=True):
+    def _shown(self) -> list[str]:
+        """The box as its fields show it: the low and high end of each axis in turn."""
+        return [end for span in self.box_now.spans for end in ends(*span)]
+
+    def _show_box(self) -> None:
+        """Show the window's current box in the fields, leaving alone one being typed
+        into."""
+        for name, text in zip(self.BOUNDS, self._shown(), strict=True):
             self.fields[name].present(text)
 
     def reframe(
         self,
-        xdomain: tuple[float, float],
-        ydomain: tuple[float, float],
+        xrange: tuple[float, float],
+        yrange: tuple[float, float],
         zrange: tuple[float, float],
+        edited: Sequence[bool] | None = None,
     ) -> None:
-        """Apply a box typed in the inspector.
+        """Apply a box typed into the toolbar.
+
+        `edited` says which axes were typed into, as `forms.edited` does; without it,
+        an axis is edited if it differs from the box shown, up to the rounding of the
+        fields.
 
         A typed box overrides autoscaling from then on: a user who asked for -1 to 1
-        wants the surface cut off at 1, even after the next plot. In a window of
-        surfaces that is the z range, since x and y are the domain, which moves to the
-        typed ones; with a parametric surface or space curve in the window, it is the
-        whole box as typed, and the domain moves with an edited x or y. Unedited fields
-        change nothing, so applying a camera change doesn't freeze the autoscaled box.
+        wants the surface cut off at 1, even after the next plot. An edited x or y is
+        also the typed floor (see `view.floored`) from then on. In a window of
+        surfaces only an edited z fixes the box, since x and y are the floor; with a
+        shape in the window, any edit fixes the whole box as typed. Unedited fields
+        change nothing, so the autoscaled box isn't frozen by typing elsewhere.
+
+        Surfaces are sampled anew over a floor that moved, and implicit surfaces over a
+        box that moved, as `_frame` says.
         """
-        typed = (xdomain, ydomain, zrange)
-        edited = self._edited_box(typed)
-        if not edited:
+        typed = (xrange, yrange, zrange)
+        if edited is None:
+            shown = self.box_now.spans
+            edited = [not forms.alike(one, was) for one, was in zip(typed, shown)]
+        if not any(edited):
+            self._show_box()
             return
-        # An axis left as the box showed it leaves the domain alone: with a shape wider
-        # than the domain, the box is wider than the floor.
-        shown = self.box_now.spans
-        floor = tuple(
-            domain if forms.alike(one, was) else one
-            for one, was, domain in zip(
-                (xdomain, ydomain), shown[:2], (self.xdomain, self.ydomain)
-            )
-        )
-        moved = floor != (self.xdomain, self.ydomain)
-        self.xdomain, self.ydomain = floor
-        self._show_domain()
-        if zrange[1] > zrange[0] and (
-            self._spatial() or not forms.alike(zrange, self.zrange)
-        ):
+        floor = self._floor()
+        if edited[0]:
+            self.xdomain = xrange
+        if edited[1]:
+            self.ydomain = yrange
+        if (self._spatial() and any(edited)) or edited[2]:
             self._fixed = typed
-        if moved:
-            self.reevaluate()
+        if self._floor() != floor:
+            self.say(forms.evaluating(self.grid))
         self._frame()
 
-    def viewed(self, texts: Sequence[str], then: Callable[[], None]) -> None:
-        """Apply the nine fields of the inspector: the box's low and high end on each
-        axis, then the camera's azimuth, elevation and distance.
+    def aim(self, texts: Sequence[str], then: Callable[[], None]) -> None:
+        """Apply the three fields of the camera dialog: azimuth, elevation and
+        distance.
 
-        Like the domain fields, they are expressions such as `-π`, parsed with the last
+        Like the box fields, they are expressions such as `-π`, parsed with the last
         surface's parse state and evaluated on the sampling thread. `then` is called
-        when the answer has been applied or refused, to refill the inspector.
+        when the answer has been applied or refused, to refill the dialog.
         """
         nodes = forms.parsed(texts, self._state)
         if nodes is None:
-            self.say(forms.VIEW_EXPRESSIONS)
+            self.say(forms.CAMERA_EXPRESSIONS)
             then()
             return
         context = self._context
@@ -1289,36 +1309,60 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             )
 
         self.session.sample(
-            (self.number, "view"), work, lambda answer: self._viewed(answer, then)
+            (self.number, "camera"), work, lambda answer: self._aimed(answer, then)
         )
 
-    def _viewed(self, answer: Any, then: Callable[[], None]) -> None:
-        """Apply the evaluated inspector fields, or report why they are invalid."""
+    def _aimed(self, answer: Any, then: Callable[[], None]) -> None:
+        """Apply the evaluated camera fields, or report why they are invalid."""
         trouble = (
-            forms.NOT_NUMBERS if isinstance(answer, Exception) else forms.viewed(answer)
+            forms.NOT_NUMBERS if isinstance(answer, Exception) else forms.aimed(answer)
         )
         if trouble:
             self.say(trouble)
         else:
-            x0, x1, y0, y1, z0, z1, azimuth, elevation, distance = answer
-            self.reframe((x0, x1), (y0, y1), (z0, z1))
+            azimuth, elevation, distance = answer
             self.view.setCameraPosition(
                 distance=max(distance, 0.1), elevation=elevation, azimuth=azimuth
             )
         then()
 
-    def _edited_box(self, typed: view.Spans) -> bool:
-        """Whether a box typed in the inspector differs from the current one, up to
-        the rounding of the fields."""
-        return not all(
-            forms.alike(one, other)
-            for one, other in zip(typed, self.box_now.spans, strict=True)
-        )
-
     def view_all(self) -> None:
         """Return to an autoscaled box, undoing a typed one."""
         self._fixed = None
         self._frame()
+
+    # -- the grid ----------------------------------------------------------
+
+    def set_grid(self) -> None:
+        """The menu's `Grid...`: type how many points a surface is computed on.
+
+        The window-modal dialog passes its answer to `regrid`. Like `Set range...` in a
+        2D window, it is created once and refilled from the window on every open.
+        """
+        if self._gridder is None:
+            self._gridder = GridDialog(self)
+            self._gridder.accepted.connect(lambda: self.regrid(self._gridder.typed))
+        self._gridder.refresh()
+        self._gridder.open()
+
+    def regrid(self, texts: Sequence[str]) -> None:
+        """Apply the two counts typed into the `Grid...` dialog, clamped as
+        `forms.counts` says, or refuse them if they aren't numbers.
+
+        A changed grid is sticky, for the next 3D window: the preference is one count
+        for both axes, so a rectangular grid passes on its finer one. Every plot is
+        sampled anew on it. An unchanged grid changes nothing.
+        """
+        grid = forms.counts(texts)
+        if grid is None:
+            self.say(forms.GRID_NUMBERS)
+            return
+        if grid == self.grid:
+            return
+        self.session.adjusted(grid=max(grid))
+        self.grid = grid
+        self.reevaluate()
+        self.say(forms.evaluating(grid))
 
     # -- the parameter ranges ----------------------------------------------
 
@@ -1336,23 +1380,14 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 return surface
         return None
 
-    def _offer_domain(self) -> None:
-        """Show the groups of domain fields that can change the picture, as
-        `forms.domaining` says, and hide the rest."""
-        shown = forms.domaining(surface.kind for surface in self.plots)
-        for on, group in zip(shown, self._domain_groups, strict=True):
-            for action in group:
-                action.setVisible(on)
-
     def _show_parameters(self) -> None:
-        """Show the selected plot's parameter ranges, or hide their row if none.
+        """Show the selected plot's parameter ranges, or hide their fields if none.
 
         A space curve has one parameter, so only the first group shows. A field being
         edited is left alone, so a resample doesn't overwrite typing.
         """
         plot = self._ranged()
         names = plot.parameters if plot is not None else ()
-        self.parameter_bar.setVisible(plot is not None)
         for group, actions_ in enumerate(self._parameter_groups):
             for action in actions_:
                 action.setVisible(len(names) > group)
@@ -1449,9 +1484,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.say(actions.ROTATING.format(key=key))
 
     def inspector(self) -> None:
-        """Open the `view...` dialog, which edits the box and camera numerically."""
+        """Open the `camera...` dialog, which edits the camera numerically."""
         if self._inspector is None:
-            self._inspector = Inspector(self)
+            self._inspector = CameraDialog(self)
         self._inspector.refresh()
         self._inspector.show()
         self._inspector.raise_()
@@ -1670,7 +1705,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.say(NO_OPENGL.format(reason=self.view.broken) if self.view.broken else "")
 
     def describe(self) -> protocol.WindowInfo:
-        """This window as `Describe` reports it, with the domain as the ranges."""
+        """This window as `Describe` reports it, with the box's x and y as the ranges."""
         return protocol.WindowInfo(
             number=self.number,
             kind=self.kind,
@@ -1686,8 +1721,8 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 )
                 for surface in self.plots
             ),
-            xrange=(float(self.xdomain[0]), float(self.xdomain[1])),
-            yrange=(float(self.ydomain[0]), float(self.ydomain[1])),
+            xrange=(float(self.box_now.x[0]), float(self.box_now.x[1])),
+            yrange=(float(self.box_now.y[0]), float(self.box_now.y[1])),
         )
 
     def present(
@@ -1780,64 +1815,75 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
     def closeEvent(self, ev: Any) -> None:
         """Stop rotation, close the dialogs, and report the close to the session."""
         self._spin.stop()
-        for dialog in (self._inspector, self.chooser):
+        for dialog in (self._inspector, self._gridder, self.chooser):
             if dialog is not None:
                 dialog.close()
         self.session.closed(self.number)
         super().closeEvent(ev)
 
 
-class Inspector(Sheet):
-    """A dialog for editing the box and camera numerically.
+class CameraDialog(Sheet):
+    """A dialog for placing the camera numerically.
 
-    Everything here is also reachable with the mouse and toolbar; the dialog adds
-    precision, e.g. a z range of exactly -1 to 1, or an azimuth of exactly 45 degrees.
+    Everything here is also reachable with the mouse; the dialog adds precision, e.g. an
+    azimuth of exactly 45 degrees. The box is typed into the toolbar.
 
-    The fields and layout come from `plot.forms`' `VIEW`, and take expressions such as
-    `-π`, as the domain fields do. The camera fields follow the camera while the dialog
-    is open, as its subtitle says.
+    The fields and layout come from `plot.forms`' `CAMERA`, and take expressions such
+    as `π/4`, as the box fields do. They follow the camera while the dialog is open, as
+    its subtitle says.
     """
 
-    #: The field names: the box's two ends on each axis in turn, and the camera.
-    BOX = ("x0", "x1", "y0", "y1", "z0", "z1")
+    #: The field names.
     CAMERA = ("azimuth", "elevation", "distance")
 
     def __init__(self, window: Window3D) -> None:
-        super().__init__(window, forms.VIEW)
+        super().__init__(window, forms.CAMERA)
         window.view.moved.connect(self._camera_moved)
 
     def refresh(self) -> None:
-        """Fill the fields from the window's current state."""
-        box = self._window.box_now
-        camera = self._window.view.cameraParams()
-        texts = dict(zip(self.BOX, (end for span in box.spans for end in ends(*span))))
-        for name in self.CAMERA:
-            texts[name] = entered(float(camera.get(name, 0.0)))
-        for name, text in texts.items():
-            self.fields[name].setText(text)
-
-    def _camera_moved(self) -> None:
-        """Update the camera fields when the camera moves, while the dialog is shown."""
-        if not self.isVisible():
-            return
+        """Fill the fields from where the camera stands."""
         camera = self._window.view.cameraParams()
         for name in self.CAMERA:
             self.fields[name].setText(entered(float(camera.get(name, 0.0))))
 
+    def _camera_moved(self) -> None:
+        """Update the fields when the camera moves, while the dialog is shown."""
+        if self.isVisible():
+            self.refresh()
+
     def answered(self, role: forms.Role) -> None:
-        """Handle a button: fit the box to the plots, close, or apply the typed
-        values."""
+        """Handle a button: close, or apply the typed values."""
         if role is forms.Role.CLOSE:
             self.close()
-        elif role is forms.Role.RESET:
-            self._window.view_all()
-            self.refresh()
         else:
-            self._take()
+            self._window.aim(self.said(self.CAMERA), self.refresh)
 
-    def _take(self) -> None:
-        """Apply the typed box and camera, and refill the fields with the result."""
-        self._window.viewed(self.said((*self.BOX, *self.CAMERA)), self.refresh)
+
+class GridDialog(Sheet):
+    """The `Grid...` dialog, for typing how many points a surface is computed on, along
+    each of its two directions.
+
+    The fields start with the window's grid, so changing one count leaves the other as
+    it is. The window reads and validates them; the dialog just collects two strings.
+    """
+
+    #: The two counts, in the order the window reads them.
+    ORDER = ("nx", "ny")
+
+    def __init__(self, window: Window3D) -> None:
+        super().__init__(window, forms.GRID)
+
+    def refresh(self) -> None:
+        """Fill the fields from the window's grid, the first focused and selected."""
+        self.fill(dict(zip(self.ORDER, map(entered, self._window.grid), strict=True)))
+        first = self.fields[self.ORDER[0]]
+        first.setFocus()
+        first.selectAll()
+
+    @property
+    def typed(self) -> tuple[str, ...]:
+        """The texts of the two fields, in `ORDER`."""
+        return self.said(self.ORDER)
 
 
 class _on_paper:

@@ -207,6 +207,7 @@ The mouse and keys move only the camera.
 | Home or 0 | back to the starting view |
 | 1, 2, 3 | look straight at the xy, xz or yz plane |
 | R | spin slowly; R again stops |
+| A | give the box back to the plots, as View all |
 | M | draw the surfaces as wire mesh alone, or shaded with the mesh on them |
 | B | show or hide the box around the surfaces |
 | O | show or hide the axis lines |
@@ -215,38 +216,42 @@ The mouse and keys move only the camera.
 | Del | remove every surface |
 | Ctrl-C, Ctrl-S, Q, Esc | as in a 2D window; the picture is saved as PNG |
 
-The surfaces are computed over the domain given in the fields at the top, on a grid of the
-given fineness; changing either recomputes them. The view... button shows the box, as its
-low and high end on each axis, and the camera as numbers you can edit, typing expressions
-like -π as in the fields at the top; View all there gives the box back to the plots. A
-surface running off to infinity has its spike cut short, so that the rest of the shape
-stays visible.
+The fields at the top show the box the plots stand in, as its low and high end on x, y and
+z. Typing into them, expressions like -π as anywhere, changes the box: surfaces are
+computed over its x and y, and a z typed cuts them there and stays through later plots.
+View all, or emptying one of the fields, gives the box back to the plots. Grid... on the
+menu sets how many points a surface is computed on along x and along y, from 2 to 256;
+changing it computes every surface again. The camera... button shows where the camera
+stands, as azimuth, elevation and distance you can edit. A surface running off to infinity
+has its spike cut short, so that the rest of the shape stays visible.
 
 A parametric surface or space curve is computed over its own parameters rather than the
-domain: each runs from -π to π (in degrees, -180 to 180) until you type other bounds, as
+box: each runs from -π to π (in degrees, -180 to 180) until you type other bounds, as
 expressions, into the fields for them at the top. They show the plot last added, or the
 one whose legend entry was last right-clicked. The legend names twelve plots at a time;
-click its last row for the next ones. A parametric surface uses the grid's
-fineness. With one in the window, the box has the same scale on all three axes, so a
-sphere is round, and fits the parametric surfaces, space curves and domain. So it does
-with a shape given as numeric points, which has no range to type and is always whole. Other
-surfaces are cut where they leave it, unless no more than the highest or lowest
-hundredth of the values of one of them would be inside: then the box fits the surfaces
-too. To see more of a surface that is cut, type a larger box into the view... dialog.
-Where a parametric surface has no real value it has a hole, and a space curve a gap.
+click its last row for the next ones. A parametric surface uses the grid's fineness. With
+one in the window, the box has the same scale on all three axes, so a sphere is round, and
+fits the parametric surfaces and space curves, and the x and y typed last (from -5 to 5 to
+start with) if surfaces stand in it. So it does with a shape given as numeric points,
+which has no range to type and is always whole. Other surfaces are computed over the box's
+x and y, and cut where they leave it, unless no more than the highest or lowest hundredth
+of the values of one of them would be inside: then the box fits the surfaces too, and is
+wider than what they were computed over. To see more of a surface that is cut, type a
+larger box at the top. Where a parametric surface has no real value it has a hole, and a
+space curve a gap.
 
-An equation in three variables is computed over the box itself, with as many points
-along each axis as the larger of the two grid numbers, at most 128, and it never changes
-the box. A surface that would take too many triangles that finely, such as
-`SIN(x*y*z) = 0`, is computed more coarsely, and the window says how. Like a parametric
-surface, it gives the box the same scale on all three axes. Alone in the window, the box
-stands on the domain, from -5 to 5 on every axis to start with; a parametric surface or
-space curve beside it widens the box to hold them, and a box typed into the view... dialog
-is computed over in turn. Where the points computed show the two sides neither equal nor
-crossing anywhere in the box, the window says it found no solution; where they are equal
-at some points but never cross, as in `(x + y + z)^2 = 0`, it says that instead, since
-there is then no surface between the points to draw. Where the sides have no real value
-there is no surface, and it ends up to a step of the grid short of that.
+An equation in three variables is computed over the box itself, with as many points along
+each axis as the larger of the two grid numbers, at most 128, and it never changes the
+box. A surface that would take too many triangles that finely, such as `SIN(x*y*z) = 0`,
+is computed more coarsely, and the window says how. Like a parametric surface, it gives
+the box the same scale on all three axes. Alone in the window, the box stands on the x and
+y typed last, from -5 to 5 on every axis to start with; a parametric surface or space
+curve beside it widens the box to hold them, and a box typed at the top is computed over
+in turn. Where the points computed show the two sides neither equal nor crossing anywhere
+in the box, the window says it found no solution; where they are equal at some points but
+never cross, as in `(x + y + z)^2 = 0`, it says that instead, since there is then no
+surface between the points to draw. Where the sides have no real value there is no
+surface, and it ends up to a step of the grid short of that.
 
 The grid and the wire or shaded drawing chosen here, and the joining and size of points
 chosen in a 2D window, become the defaults for new plots.

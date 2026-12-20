@@ -2623,7 +2623,7 @@ def test_an_implicit_surface_is_sampled_over_the_box_at_most_so_finely():
     # Without a box, the box of a window holding it alone, a cube on the domain.
     *_, values, sampled = resample.grid_job(surface, VIEW, (0.0, 4.0), (8, 8))(None)
     assert sampled == ((-5.0, 5.0), (-3.0, 7.0), (-5.0, 5.0))
-    # The grid fields allow 256, far too many in three dimensions.
+    # A grid may be 256, far too many in three dimensions.
     *_, values, _ = resample.grid_job(surface, VIEW, VIEW, (256, 256), box)(None)
     assert values.shape == (resample.VOLUME_GRID,) * 3
 
@@ -3644,7 +3644,9 @@ def test_a_menu_is_described_off_a_snapshot_and_needs_no_window():
         ("Face the xz plane", "2"),
         ("Face the yz plane", "3"),
         ("Rotate", "R"),
-        ("View...", ""),
+        ("View all", "A"),
+        ("Camera...", ""),
+        ("Grid...", ""),
         ("Copy image", "Ctrl+C"),
         ("Export...", "Ctrl+S"),
         ("Remove", ""),
@@ -4142,7 +4144,9 @@ def test_a_solid_window_has_no_plane_to_frame(deep, qt):
     assert deep.view.cameraParams() == camera
 
 
-def test_the_domain_fields_read_expressions(deep):
+def test_the_box_fields_read_expressions(deep):
+    from rederive.plot import forms
+
     surface = Surface(
         worksheet=1,
         label="#1",
@@ -4159,32 +4163,100 @@ def test_the_domain_fields_read_expressions(deep):
     deep._edited()
     assert deep.xdomain == pytest.approx((-np.pi, np.pi))
     assert deep.fields["x0"].text() == "-3.14159"
-    # A field that doesn't parse reverts, leaving the domain unchanged.
+    # A field that doesn't parse reverts, leaving the box unchanged.
     deep.fields["y0"].setText("*")
     deep._edited()
+    assert deep.status.text() == forms.BOX_EXPRESSIONS
     assert deep.ydomain == (-5.0, 5.0)
     assert deep.fields["y0"].text() == "-5"
-    # An inverted domain is refused and reverted too.
-    deep.fields["y0"].setText("10")
+    # An inverted range is refused and reverted too.
+    deep.fields["z0"].setText("10")
+    deep.fields["z1"].setText("1")
     deep._edited()
-    assert deep.ydomain == (-5.0, 5.0)
-    assert deep.fields["y0"].text() == "-5"
+    assert deep.status.text() == forms.BACKWARDS
+    assert deep._fixed is None
+    assert deep.fields["z0"].text() == "-15.708"
 
 
-def test_an_edited_grid_hands_the_new_count_back_to_the_host(deep):
-    deep.fields["nx"].setText("32")
-    deep.fields["ny"].setText("32")
-    deep._edited()
-    assert deep.grid == (32, 32)
-    assert deep.session.adjustments == {"grid": 32}
-    # The sticky value is a single count, so a rectangular grid sends its finer axis.
-    # The domain fields are framing and send nothing.
-    deep.fields["ny"].setText("48")
-    deep._edited()
-    assert deep.session.adjustments == {"grid": 48}
+def test_the_grid_dialog_opens_on_the_windows_grid_and_sets_it(deep, qt):
+    surface = deep.add(_surface("x^2 + y^2"))
+    assert "nx" not in deep.fields and "ny" not in deep.fields
+    deep._offered["grid.set"].trigger()
+    sheet = deep._gridder
+    assert sheet.isVisible() and sheet.isModal()
+    assert sheet.windowTitle() == "Grid of plot 1"
+    assert sheet.typed == ("64", "64")
+    assert sheet.focusWidget() is sheet.fields["nx"]
+    assert sheet.fields["nx"].selectedText() == "64"
+    # OK samples the surface anew on the grid typed, says so, and hands the finer count
+    # back as the sticky one; the box fields are framing and send nothing.
+    sheet.fields["nx"].setText("128")
+    sheet.fields["ny"].setText("32")
+    sheet.accept()
+    assert deep.grid == (128, 32)
+    assert surface.values.shape == (128, 32)
+    assert deep.status.text() == "Evaluating on a grid of 128 by 32"
+    assert deep.session.adjustments == {"grid": 128}
     deep.fields["x0"].setText("-2")
     deep._edited()
-    assert deep.session.adjustments == {"grid": 48}
+    assert deep.session.adjustments == {"grid": 128}
+    # Opened again, it shows the grid, the first count ready to be typed over.
+    sheet.fields["ny"].setFocus()
+    deep.set_grid()
+    assert sheet.typed == ("128", "32")
+    assert sheet.focusWidget() is sheet.fields["nx"]
+    assert sheet.fields["nx"].selectedText() == "128"
+    # The same numbers again, or Cancel, sample nothing.
+    generation = surface.generation
+    sheet.fields["ny"].setText("32.0")
+    sheet.accept()
+    deep.set_grid()
+    sheet.fields["nx"].setText("16")
+    sheet.reject()
+    assert surface.generation == generation
+    assert deep.grid == (128, 32)
+
+
+def test_a_grid_is_clamped_and_one_that_is_no_number_is_refused(deep):
+    from rederive.plot import forms
+
+    surface = deep.add(_surface("x*y"))
+    generation = surface.generation
+    for texts in (("x", "64"), ("1e999", "64"), ("", "")):
+        deep.regrid(texts)
+        assert deep.status.text() == forms.GRID_NUMBERS
+    assert deep.grid == (64, 64) and surface.generation == generation
+    deep.regrid(("1", "1000"))
+    assert deep.grid == (2, 256)
+    assert surface.values.shape == (2, 256)
+
+
+def test_the_grid_set_in_a_window_of_curves_is_the_next_surfaces(deep):
+    deep.add(_shape(HELIX, PlotKind.SPACE_CURVE, ("s",)))
+    deep.set_grid()
+    assert deep._gridder.typed == ("64", "64")
+    deep._gridder.fields["nx"].setText("16")
+    deep._gridder.fields["ny"].setText("24")
+    deep._gridder.accept()
+    sphere = deep.add(_shape(SPHERE, label="#2"))
+    assert sphere.values.shape[:2] == (16, 24)
+
+
+def test_the_camera_and_grid_dialogs_are_used_one_after_the_other(deep):
+    from rederive.plot import forms
+
+    deep.add(_surface("x*y"))
+    deep.inspector()
+    deep._inspector.fields["azimuth"].setText("30")
+    deep._inspector.answered(forms.Role.APPLY)
+    assert deep.view.cameraParams()["azimuth"] == pytest.approx(30.0)
+    deep.set_grid()
+    deep._gridder.fields["nx"].setText("20")
+    deep._gridder.accept()
+    assert deep.grid == (20, 64)
+    assert deep.view.cameraParams()["azimuth"] == pytest.approx(30.0)
+    deep.inspector()
+    assert deep._inspector.fields["azimuth"].text() == "30"
 
 
 def test_a_shape_stands_in_a_box_of_one_scale_with_axes_named_x_y_z(deep):
@@ -4238,55 +4310,33 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
     assert shown() == (True, False)
 
 
-def test_the_domain_fields_show_only_while_they_can_change_the_picture(deep):
-    def shown():
-        return tuple(
-            all(action.isVisible() for action in group)
-            for group in deep._domain_groups
-        )
+def test_the_box_has_a_row_of_its_own_over_the_parameters_and_buttons(qt, deep):
+    # The box and the buttons don't fit in one row of a window of the size it opens
+    # at, and anything that didn't would go into the overflow menu, out of sight. So
+    # the box has the first row, and the parameters and the buttons the second, the
+    # buttons in the order of the controls table, with Clear last.
+    from pyqtgraph.Qt import QtWidgets
 
-    assert shown() == (True, True, True)
-    curve = deep.add(_shape(HELIX, PlotKind.SPACE_CURVE, ("s",)))
-    # A space curve has its own parameter, sampled adaptively: no field of the domain
-    # strip can change it.
-    assert shown() == (False, False, False)
-    sphere = deep.add(_shape(SPHERE, label="#2"))
-    # A parametric surface is sampled on the grid, but not over the domain.
-    assert shown() == (False, False, True)
-    surface = deep.add(_surface("x*y", label="#3"))
-    assert shown() == (True, True, True)
-    deep.remove(surface)
-    deep.remove(sphere)
-    assert shown() == (False, False, False)
-    deep.remove(curve)
-    assert shown() == (True, True, True)
-
-
-def test_the_rule_for_the_domain_fields_is_one_for_both_backends():
-    from rederive.plot import forms
-
-    assert forms.domaining([]) == (True, True, True)
-    assert forms.domaining([PlotKind.SPACE_CURVE]) == (False, False, False)
-    assert forms.domaining([PlotKind.POINTS]) == (False, False, False)
-    assert forms.domaining([PlotKind.PARAMETRIC_SURFACE]) == (False, False, True)
-    assert forms.domaining([PlotKind.SURFACE, PlotKind.SPACE_CURVE]) == (
-        True,
-        True,
-        True,
-    )
-
-
-def test_the_parameter_fields_have_a_row_of_their_own_under_the_toolbar(deep):
-    # The toolbar's row is full with the domain, the grid and the buttons, and fields
-    # added to it would go into its overflow menu, out of sight.
-    toolbar = deep.mesh_action.associatedObjects()[0]
+    deep.show()
+    qt.processEvents()
+    first = deep.fields["x0"].parentWidget()
+    second = deep.mesh_action.associatedObjects()[0]
+    assert first is not second and not second.isHidden()
     fields = set(deep.parameter_fields.values())
-    assert not fields & {toolbar.widgetForAction(one) for one in toolbar.actions()}
-    assert deep.parameter_bar.isHidden()
+    assert fields <= {second.widgetForAction(one) for one in second.actions()}
+    buttons = [one for one in second.actions() if one.text()]
+    assert buttons == [deep.mesh_action, deep.inspect, deep.clear_action]
+    assert not any(field.isVisible() for field in fields)
     deep.add(_shape(SPHERE))
-    assert not deep.parameter_bar.isHidden()
+    qt.processEvents()
+    assert all(field.isVisible() for field in fields)
     deep.remove(deep.plots[0])
-    assert deep.parameter_bar.isHidden()
+    qt.processEvents()
+    assert not any(field.isVisible() for field in fields)
+    # Nothing is pushed out of sight in a window of the size it opens at.
+    for bar in (first, second):
+        more = bar.findChild(QtWidgets.QToolButton, "qt_toolbar_ext_button")
+        assert more is None or not more.isVisible()
 
 
 def test_typed_parameter_bounds_resample_the_shape_and_bad_ones_revert(deep):
@@ -4357,9 +4407,8 @@ def test_a_numeric_shape_is_one_plot_in_several_colors(deep, solid):
     assert np.allclose(tints, solid.brightened(drawn.shading, shape.colors, drawn.parts))
     hues = tints[:, :3] / tints[:, :3].max(axis=1, keepdims=True)
     assert len(np.unique(np.round(hues, 3), axis=0)) == 3
-    # It has no parameters, domain or grid to type.
-    assert deep.parameter_bar.isHidden()
-    assert not any(one.isVisible() for group in deep._domain_groups for one in group)
+    # It has no parameters to type.
+    assert not any(one.isVisible() for one in deep.parameter_fields.values())
     # As a wire, its faces are the occluder and its lines have the colors.
     deep.toggle_wire(shape)
     assert not shape.item.opts["meshdata"].hasVertexColor()
@@ -4555,9 +4604,7 @@ def test_an_implicit_surface_with_no_solution_in_the_box_says_so(deep):
     # On an odd grid the plane (x + y + z)^2 = 0 falls on samples that are solutions,
     # but the sides never cross, which is not the same as no solution.
     deep.clear()
-    deep.fields["nx"].setText("33")
-    deep.fields["ny"].setText("33")
-    deep._edited()
+    deep.regrid(("33", "33"))
     touching = deep.add(_implicit("(x + y + z)^2 = 0"))
     assert not touching.item.visible()
     assert deep.status.text() == (
@@ -5060,7 +5107,9 @@ def test_the_3d_menu_is_the_cameras_list_with_its_keys(deep):
         ("Face the xz plane", "2"),
         ("Face the yz plane", "3"),
         ("Rotate", "R"),
-        ("View...", ""),
+        ("View all", "A"),
+        ("Camera...", ""),
+        ("Grid...", ""),
         ("Copy image", "Ctrl+C"),
         ("Export...", "Ctrl+S"),
         ("Remove", ""),
@@ -5118,67 +5167,108 @@ def test_the_rotate_entry_is_read_off_the_timer_that_turns_the_picture(deep):
     assert not deep._spin.isActive()
 
 
-def test_the_inspector_is_the_view_as_the_nine_numbers_it_is(deep):
+def _typed_box(window, **texts):
+    """Type into some of a 3D window's box fields and finish the edit."""
+    for name, text in texts.items():
+        window.fields[name].setText(text)
+    window._edited()
+
+
+def _shown_box(window):
+    """The box as the toolbar shows it, as numbers."""
+    return [float(window.fields[name].text()) for name in window.BOUNDS]
+
+
+def test_the_camera_dialog_is_the_three_numbers_of_the_camera(deep):
     from rederive.plot import forms
 
-    # A form of named fields for the box's two ends on each axis and the camera
-    # position. It opens with the current values, so changing one leaves the others.
+    # A form of named fields for the camera position. It opens with the current
+    # values, so changing one leaves the others.
     deep.add(_surface("x*y"))
     deep.inspector()
     sheet = deep._inspector
-    assert sheet.said(("x0", "x1")) == ("-5", "5")
+    assert set(sheet.fields) == {"azimuth", "elevation", "distance"}
+    assert [button.role for button in forms.CAMERA.buttons] == [
+        forms.Role.APPLY,
+        forms.Role.CLOSE,
+    ]
     assert sheet.fields["azimuth"].text() == str(int(actions.CAMERA.azimuth))
-    # Applying sets the box, and a typed z range overrides autoscaling. The fields are
-    # expressions, as the domain's are.
-    for name, text in (("z0", "-π"), ("z1", "π"), ("distance", "SQRT(900)")):
-        sheet.fields[name].setText(text)
+    box = deep.box_now.spans
+    # Applying moves the camera, and the fields are expressions, as the box's are. The
+    # box is left as it was, and autoscaled.
+    sheet.fields["distance"].setText("SQRT(900)")
     sheet.answered(forms.Role.APPLY)
-    assert deep.zrange == pytest.approx((-np.pi, np.pi))
-    assert sheet.said(("z0", "z1")) == ("-3.14159", "3.14159")
     assert deep.view.cameraParams()["distance"] == pytest.approx(30.0)
-    # `View all` returns z to autoscaling, and the fields update.
-    sheet.answered(forms.Role.RESET)
-    assert deep.zrange != pytest.approx((-np.pi, np.pi))
-    assert sheet.fields["z1"].text() != "3.14159"
+    assert deep.box_now.spans == box
+    assert deep._fixed is None
     # A field that doesn't parse is refused with a message and the form reverts.
-    sheet.fields["x0"].setText("(")
+    sheet.fields["azimuth"].setText("(")
     sheet.answered(forms.Role.APPLY)
-    assert deep.status.text() == forms.VIEW_EXPRESSIONS
-    assert sheet.fields["x0"].text() == "-5"
-    # So is one that isn't worth a finite number, in the box or the camera.
-    for name in ("x1", "distance"):
-        sheet.fields[name].setText("1/0")
-        sheet.answered(forms.Role.APPLY)
-        assert deep.status.text() == forms.NOT_NUMBERS
+    assert deep.status.text() == forms.CAMERA_EXPRESSIONS
+    assert sheet.fields["azimuth"].text() == str(int(actions.CAMERA.azimuth))
+    # So is one that isn't worth a finite number.
+    sheet.fields["distance"].setText("1/0")
+    sheet.answered(forms.Role.APPLY)
+    assert deep.status.text() == forms.NOT_NUMBERS
     assert deep.view.cameraParams()["distance"] == pytest.approx(30.0)
-    # So is an axis whose high end is not above its low one.
-    sheet.fields["y1"].setText("-5")
-    sheet.answered(forms.Role.APPLY)
-    assert deep.status.text() == forms.BACKWARDS
-    assert sheet.fields["y1"].text() == "5"
-    assert deep.ydomain == (-5.0, 5.0)
     # The camera stays a little way off the center, however near it is typed.
     sheet.fields["distance"].setText("-2")
     sheet.answered(forms.Role.APPLY)
     assert deep.view.cameraParams()["distance"] == pytest.approx(0.1)
 
 
-def test_a_tiny_box_reads_back_so_the_camera_alone_can_be_typed(deep):
+def test_the_box_fields_set_the_box_and_an_emptied_one_gives_it_back(deep):
     from rederive.plot import forms
 
-    # The box of a surface a few millionths high is written as `2.5*10^-6`, not in
-    # e-notation, which the fields would read as a product with #e; so typing only an
-    # azimuth applies it and leaves the box alone.
-    deep.add(_surface("x*y/10^7"))
-    deep.inspector()
-    sheet = deep._inspector
-    assert "*10^-6" in sheet.said(("z1",))[0]
-    box = deep.box_now.spans
-    sheet.fields["azimuth"].setText("10")
-    sheet.answered(forms.Role.APPLY)
+    # The fields show the box: the floor x^2 + y^2 is sampled over and its height.
+    paraboloid = deep.add(_surface("x^2 + y^2"))
+    assert _shown_box(deep) == pytest.approx([-5, 5, -5, 5, 0, 50], abs=0.02)
+    # A higher end of y samples it anew over the floor typed, and z follows.
+    _typed_box(deep, y1="50")
+    assert deep.ydomain == (-5.0, 50.0)
+    assert paraboloid.ys[-1] == pytest.approx(50.0)
+    assert _shown_box(deep)[3:] == pytest.approx([50, 0, 2525], abs=0.1)
+    assert deep._fixed is None
+    # A typed z range cuts the surface there, and stays through the next plot.
+    _typed_box(deep, y1="5", z0="0", z1="10")
+    assert deep.box_now.z == (0.0, 10.0)
+    assert _top(deep, paraboloid) == pytest.approx(10.0)
+    deep.add(_surface("x*y", label="#2"))
+    assert deep.box_now.z == (0.0, 10.0)
+    assert deep.fields["z1"].text() == "10"
+    # An emptied field gives the box back to the plots.
+    _typed_box(deep, z1="")
+    assert deep._fixed is None
+    assert deep.box_now.z == pytest.approx((-25.0, 50.0), abs=0.01)
+    assert deep.fields["z1"].text() == "50"
+    # So does View all, from the menu or its key.
+    _typed_box(deep, z0="-1", z1="1")
+    assert deep.box_now.z == (-1.0, 1.0)
+    deep._offered["view.all"].trigger()
+    assert deep.box_now.z == pytest.approx((-25.0, 50.0), abs=0.01)
+    assert deep.fields["z0"].text() == "-25"
     assert deep.status.text() != forms.NOT_NUMBERS
-    assert deep.view.cameraParams()["azimuth"] == pytest.approx(10.0)
-    assert deep.box_now.spans == box
+
+
+def test_a_field_typed_is_an_edit_however_near_what_it_showed(deep):
+    # The paraboloid's lowest sample is a few hundredths above zero, a sliver of its
+    # height, but typing zero there still fixes z.
+    deep.add(_surface("x^2 + y^2"))
+    assert deep.fields["z0"].text() != "0"
+    _typed_box(deep, z0="0")
+    assert deep.box_now.z == (0.0, 50.0)
+    assert deep._fixed is not None
+
+
+def test_a_tiny_box_reads_back_so_another_field_alone_can_be_typed(deep):
+    # The box of a surface a few millionths high is written as `2.5*10^-6`, not in
+    # e-notation, which the fields would read as a product with #e; so typing only x
+    # applies it and leaves z alone.
+    deep.add(_surface("x*y/10^7"))
+    assert "*10^-6" in deep.fields["z1"].text()
+    _typed_box(deep, x1="4")
+    assert deep.xdomain == (-5.0, 4.0)
+    assert deep.box_now.x == (-5.0, 4.0)
     assert deep._fixed is None
 
 
@@ -5186,17 +5276,15 @@ def test_a_narrow_box_far_from_zero_keeps_two_ends(deep):
     from rederive.plot import forms
 
     # Six digits would write both ends of z as `10^6`, an empty range; each end gets
-    # the digits the span needs, so typing only an azimuth applies it.
+    # the digits the span needs, so typing only x applies it.
     deep.add(_surface("10^6 + x*y/10^3"))
-    deep.inspector()
-    sheet = deep._inspector
-    assert sheet.said(("z0", "z1")) == ("999999.975", "1000000.025")
-    box = deep.box_now.spans
-    sheet.fields["azimuth"].setText("10")
-    sheet.answered(forms.Role.APPLY)
+    assert (deep.fields["z0"].text(), deep.fields["z1"].text()) == (
+        "999999.975",
+        "1000000.025",
+    )
+    _typed_box(deep, x1="4")
     assert deep.status.text() != forms.BACKWARDS
-    assert deep.view.cameraParams()["azimuth"] == pytest.approx(10.0)
-    assert deep.box_now.spans == box
+    assert deep.xdomain == (-5.0, 4.0)
     assert deep._fixed is None
 
 
@@ -5210,54 +5298,122 @@ def _top(window, surface):
 
 
 def test_a_box_typed_larger_shows_more_of_a_surface_cut_at_it(deep):
-    from rederive.plot import forms
-
-    # Beside a sphere, a paraboloid is cut at the box the sphere and the domain set;
-    # typing a taller one in the inspector shows more of it, and `View all` gives the
-    # box back to the plots.
+    # Beside a sphere, a paraboloid is cut at the box the sphere and the floor set;
+    # typing a taller one shows more of it, and an emptied field gives the box back to
+    # the plots.
     deep.add(_shape(SPHERE))
     paraboloid = deep.add(_surface("x^2 + 2*y^2 - 3", label="#2"))
     assert _top(deep, paraboloid) == pytest.approx(5.0, abs=0.01)
-    deep.inspector()
-    sheet = deep._inspector
-    assert sheet.said(("x0", "x1")) == ("-5", "5")
-    assert float(sheet.said(("z1",))[0]) == pytest.approx(5.0, abs=0.01)
-    sheet.fields["z0"].setText("-5")
-    sheet.fields["z1"].setText("20")
-    sheet.answered(forms.Role.APPLY)
+    assert _shown_box(deep) == pytest.approx([-5, 5] * 3, abs=0.01)
+    _typed_box(deep, z0="-5", z1="20")
     assert deep.box_now.spans == ((-5.0, 5.0), (-5.0, 5.0), (-5.0, 20.0))
-    assert sheet.said(("z0", "z1")) == ("-5", "20")
+    assert (deep.fields["z0"].text(), deep.fields["z1"].text()) == ("-5", "20")
     assert _top(deep, paraboloid) == pytest.approx(20.0)
-    sheet.answered(forms.Role.RESET)
+    _typed_box(deep, x0="")
     assert [end for span in deep.box_now.spans for end in span] == pytest.approx(
         [-5.0, 5.0] * 3, abs=0.01
     )
     assert _top(deep, paraboloid) == pytest.approx(5.0, abs=0.01)
 
 
-def test_a_box_wider_than_the_domain_leaves_it_alone_unless_edited(deep):
-    from rederive.plot import forms
+def test_a_surface_beside_a_wider_shape_covers_the_whole_floor(deep):
+    # A sphere of radius 10 makes the box wider than the typed floor, and the
+    # paraboloid beside it is sampled over the box's floor and cut at the box.
+    paraboloid = deep.add(_surface("x^2 + y^2"))
+    deep.add(_shape("[10*COS(s)*SIN(t), 10*SIN(s)*SIN(t), 10*COS(t)]", label="#2"))
+    box = deep.box_now
+    for span in box.spans:
+        assert span == pytest.approx((-10.0, 10.0), abs=0.05)
+    assert paraboloid.ground == (box.x, box.y)
+    assert (paraboloid.xs[0], paraboloid.xs[-1]) == pytest.approx(box.x)
+    assert (paraboloid.ys[0], paraboloid.ys[-1]) == pytest.approx(box.y)
+    assert deep.status.text() == "Surfaces are cut at the box"
+    # The typed floor stays what it was, and the box falls back to it without the
+    # sphere.
+    assert (deep.xdomain, deep.ydomain) == ((-5.0, 5.0), (-5.0, 5.0))
+    deep.remove(deep.plots[1])
+    assert paraboloid.ground == ((-5.0, 5.0), (-5.0, 5.0))
+    assert deep.box_now.spans[:2] == ((-5.0, 5.0), (-5.0, 5.0))
+    assert deep.box_now.z == pytest.approx((0.0, 50.0), abs=0.02)
 
-    # A sphere of radius 7 makes the box wider than the domain the paraboloid stands
-    # over. Typing only z keeps the domain, so the paraboloid isn't re-evaluated over
-    # the box's x and y; typing x moves it.
+
+def test_a_plane_beside_a_wide_curve_spans_the_whole_floor(deep):
+    deep.add(_shape("[8*COS(s), 8*SIN(s), s/4]", PlotKind.SPACE_CURVE, ("s",)))
+    plane = deep.add(_surface("5 - y", label="#2"))
+    box = deep.box_now
+    assert box.x[1] - box.x[0] > 15
+    assert (plane.xs[0], plane.xs[-1]) == pytest.approx(box.x)
+    assert (plane.ys[0], plane.ys[-1]) == pytest.approx(box.y)
+
+
+def test_a_sliver_of_a_surface_widens_the_box_without_sampling_without_end(
+    deep, monkeypatch
+):
+    # A small sphere with a paraboloid that would leave nothing but a sliver of itself
+    # in the box of the sphere and the floor: the box fits the paraboloid's heights
+    # too, and is then wider than the floor the paraboloid was sampled over, which is
+    # left so. Sampled over the wider floor, it would rise higher and widen the box
+    # again.
+    started = []
+    start = deep._start
+    monkeypatch.setattr(
+        deep,
+        "_start",
+        lambda one, slid=False: (started.append(one.label), start(one, slid)),
+    )
+    deep.add(_shape("[COS(s)*SIN(t), SIN(s)*SIN(t), COS(t)]"))
+    paraboloid = deep.add(_surface("x^2 + y^2 + 100", label="#2"))
+    assert started == ["#1", "#2"]
+    box = deep.box_now
+    assert box.x[1] - box.x[0] > 40
+    assert paraboloid.ground == ((-5.0, 5.0), (-5.0, 5.0))
+    # Framing again changes nothing and samples nothing.
+    deep._frame()
+    assert started == ["#1", "#2"]
+    assert deep.box_now == box
+
+
+def test_a_box_wider_than_the_floor_moves_it_only_where_edited(deep):
+    # A sphere of radius 7 makes the box wider than the typed floor, and the
+    # paraboloid stands on the box's. Typing only z keeps the typed floor, and fixes
+    # the box as shown; typing x moves the floor there, and samples it anew.
     deep.add(_shape("[7*COS(s)*SIN(t), 7*SIN(s)*SIN(t), 7*COS(t)]"))
-    deep.add(_surface("x^2 + 2*y^2 - 3", label="#2"))
-    deep.inspector()
-    sheet = deep._inspector
-    shown = sheet.said(("x0", "x1", "y0", "y1"))
-    assert [float(one) for one in shown] == pytest.approx([-7, 7, -7, 7], abs=0.01)
-    sheet.fields["z1"].setText("20")
-    sheet.answered(forms.Role.APPLY)
+    paraboloid = deep.add(_surface("x^2 + 2*y^2 - 3", label="#2"))
+    shown = _shown_box(deep)
+    assert shown[:4] == pytest.approx([-7, 7, -7, 7], abs=0.01)
+    assert paraboloid.xs[0] == pytest.approx(shown[0])
+    _typed_box(deep, z1="20")
     assert (deep.xdomain, deep.ydomain) == ((-5.0, 5.0), (-5.0, 5.0))
     assert deep.box_now.z[1] == 20.0
-    sheet.fields["x0"].setText("-6")
-    sheet.answered(forms.Role.APPLY)
-    assert deep.xdomain == (-6.0, float(shown[1]))
+    assert paraboloid.xs[0] == pytest.approx(shown[0])
+    _typed_box(deep, x0="-6")
+    assert deep.xdomain == (-6.0, shown[1])
     assert deep.ydomain == (-5.0, 5.0)
+    assert deep.box_now.x == (-6.0, shown[1])
+    assert paraboloid.xs[0] == -6.0
 
 
-def test_the_inspector_follows_the_camera_while_it_is_open(deep):
+def test_a_plane_through_an_implicit_sphere_stands_on_the_box_typed(deep):
+    sphere = deep.add(_implicit("x^2 + y^2 + z^2 = 25"))
+    plane = deep.add(_surface("y + 1", label="#2"))
+    assert deep.box_now.spans == sphere.volume == (VIEW, VIEW, VIEW)
+    assert plane.ground == (VIEW, VIEW)
+    _typed_box(deep, x0="-3", x1="3", y0="-3", y1="3", z0="-3", z1="3")
+    assert deep.box_now.spans == sphere.volume == ((-3.0, 3.0),) * 3
+    assert plane.ground == ((-3.0, 3.0),) * 2
+    assert (plane.ys[0], plane.ys[-1]) == (-3.0, 3.0)
+    assert sphere.item.visible() and plane.item.visible()
+
+
+def test_a_shape_alone_is_framed_by_the_box_fields(deep):
+    deep.add(_shape("[5*COS(s)*SIN(t), 5*SIN(s)*SIN(t), 5*COS(t)]"))
+    assert _shown_box(deep) == pytest.approx([-5, 5] * 3, abs=0.01)
+    _typed_box(deep, x0="-6", x1="6", y0="-6", y1="6", z0="-6", z1="6")
+    assert deep.box_now.spans == ((-6.0, 6.0),) * 3
+    assert _shown_box(deep) == [-6, 6] * 3
+
+
+def test_the_camera_dialog_follows_the_camera_while_it_is_open(deep):
     deep.inspector()
     sheet = deep._inspector
     was = sheet.fields["azimuth"].text()

@@ -592,7 +592,7 @@ def _press(window, *keys):
 def _surface_fields(deep):
     rows = deep.panel.rows
     return [
-        *(deep.fields[name] for name in ("x0", "x1", "y0", "y1", "nx", "ny")),
+        *(deep.fields[name] for name in deep.BOUNDS),
         *(rows[name].fields[field] for name in "ab" for field in FIELDS),
     ]
 

@@ -9,8 +9,8 @@ holds an array.
 
 2D and 3D panes are separate classes, as they are separate JS files. A 2D pane is
 mostly about the view: framing, gestures and the trace marker. A 3D pane has none of
-that; it manages the domain, the sampling grid and the box the surfaces sit in, and
-rotating is just a camera move over vertices already on the page.
+that; it manages the box the plots sit in and the sampling grid, and rotating is just a
+camera move over vertices already on the page.
 
 Panes are created and driven by calling into the page, and the page calls back
 through proxied functions with strings and numbers, never arrays. A sampling request
@@ -30,12 +30,11 @@ name. The view stays on the page, where drags can reach it directly, and the lab
 stay in Python.
 
 Input forms work the same way, defined in `plot/forms.py`: view bounds, a curve's
-parameter range, a surface's domain, the parameter ranges of a parametric surface or
-space curve, and the 3D inspector's box and camera are fields,
-labels and error messages that the page renders as an overlay and tool row, like the
-desktop's dialogs and toolbars. Typed text comes back as text, is parsed here, and is
-evaluated by the worker, so `-π` works as a bound while the main thread stays free of
-math.
+parameter range, a 3D pane's box and grid, the parameter ranges of a parametric surface or
+space curve, and the 3D camera are fields, labels and error messages that the page renders
+as an overlay and tool row, like the desktop's dialogs and toolbars. Typed text comes back
+as text, is parsed here, and is evaluated by the worker, so `-π` works as a bound while
+the main thread stays free of math.
 
 The one number a 3D pane computes itself is its box, using `plot/view.py`'s rule for
 combining each surface's spans (four numbers for a surface's z, twelve for the x, y and
@@ -46,7 +45,7 @@ surfaces at the same height and draw shapes at the same scale.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from rederive.engine.context import Angle, Context
@@ -80,12 +79,11 @@ __all__ = ["Pane", "Shown", "Solid", "Standing", "WebBackend", "WorkerExecutor"]
 #: marker costs one reading rather than one per pixel.
 TRACE = "trace"
 FEATURES = "features"
-#: Keys of the jobs that evaluate typed bounds for a 2D view, a 3D domain and a 3D
-#: inspector, so a form applied twice before the first answer arrives costs one
-#: evaluation.
+#: Keys of the jobs that evaluate typed bounds for a 2D view, a 3D box and a 3D camera,
+#: so a form applied twice before the first answer arrives costs one evaluation.
 RANGE = "range"
-DOMAIN = "domain"
-VIEW = "view"
+BOX = "box"
+CAMERA = "camera"
 
 #: Messages for copying and exporting. These are the only commands each backend
 #: implements entirely on its own, so their messages live here rather than in the
@@ -137,9 +135,11 @@ class Standing(Surface):
     #: last built in. `plot/view.py` pools the spans of all plots into the latter.
     spans: tuple[view.Span, ...] | None = None
     standing: view.Spans | None = None
-    #: The box an implicit surface's last evaluation was asked for, which is the box
-    #: it is sampled over, so that one already on its way isn't asked for again.
+    #: The box this plot's last evaluation was asked for (for an implicit surface, the
+    #: box it is sampled over), so that one already on its way isn't asked for again;
+    #: and likewise the floor a surface's was asked over.
     asked: view.Spans | None = None
+    ground: view.Ranges | None = None
     #: Whether its last evaluation was asked for because a slider moved, which leaves
     #: the pane's box as it is.
     slid: bool = False
@@ -622,7 +622,7 @@ class Pane(SlidingPane):
         """Handle an applied form.
 
         `role` is the form button pressed. A 2D pane's forms have one button, but `role`
-        is checked anyway so the interface matches the 3D inspector's.
+        is checked anyway so the interface matches the 3D camera dialog's.
 
         The form is that of `Variables...`, or the four view bounds, which are
         expressions like `-π`, not just floats. `plot/forms.py` parses them with the
@@ -1058,9 +1058,9 @@ class Solid(SlidingPane):
     """One 3D plot window, drawn by the page and tracked here.
 
     Like `Pane` but simpler: there's no view to move, trace marker or framing. It owns
-    the domain, the grid resolution, the wireframe setting and the shared box. Only
-    the domain, the grid and the parameter ranges of a parametric surface or space
-    curve trigger evaluation, as on the desktop, so rotating costs nothing.
+    the shared box, the grid resolution and the wireframe setting. Only the box, the
+    grid and the parameter ranges of a parametric surface or space curve trigger
+    evaluation, as on the desktop, so rotating costs nothing.
 
     All surfaces in a pane share one box so they can be compared honestly.
     `plot/view.py` pools each surface's spans into the box, and a surface whose mesh
@@ -1083,6 +1083,9 @@ class Solid(SlidingPane):
         #: Whether a demonstration step is showing here, which decides whether the pane
         #: closes when the demonstration ends.
         self.demonstrating = False
+        #: The floor as last typed into the x and y fields, which the box falls back
+        #: to: what surfaces stand on alone, and what a box fitted to shapes holds
+        #: beside them (see `view.floored`).
         self.xdomain = view.DEFAULT_DOMAIN
         self.ydomain = view.DEFAULT_DOMAIN
         # Start with the session's sticky grid (the last surface's), clamped like a
@@ -1092,10 +1095,9 @@ class Solid(SlidingPane):
         #: Whether surfaces are drawn as wireframe: initially the sticky setting, then
         #: this pane's toggle.
         self.wired = bool(wire)
-        #: The box's z range, the whole box (whose x and y are the domain unless a
-        #: parametric surface or space curve is in the pane, see `view.boxed`), and the
-        #: box typed into the inspector, if any. A typed box isn't autoscaled away by
-        #: the next surface.
+        #: The box's z range, the whole box (whose x and y are the typed floor unless a
+        #: shape is in the pane, see `view.boxed`), and the box typed into the tool
+        #: row, if any. A typed box isn't autoscaled away by the next plot.
         self.zrange = view.DEFAULT_ZRANGE
         self.box: view.Spans | None = None
         self._fixed: view.Spans | None = None
@@ -1105,7 +1107,7 @@ class Solid(SlidingPane):
         #: Parse state and context for typed bounds, taken from the last surface added.
         self._state = ParseState()
         self._context = Context()
-        #: Counter of domain edits, so a superseded edit's result can't override a newer
+        #: Counter of box edits, so a superseded edit's result can't override a newer
         #: one.
         self._edit = 0
         self._counter = 0
@@ -1116,9 +1118,9 @@ class Solid(SlidingPane):
         self.page = backend.solids.open(
             number,
             _controls(controls.SOLID, self.commands()),
-            _strip(forms.DOMAIN),
+            _strip(forms.BOX),
             _strip(forms.PARAMETERS),
-            _form(forms.VIEW, number),
+            _form(forms.CAMERA, number),
             backend.handed(
                 {
                     "closed": self.dismissed,
@@ -1139,7 +1141,6 @@ class Solid(SlidingPane):
             ),
         )
         self._show()
-        self._offered()
         self._axes()
         self.page.lit("mesh", self.wired)
         # Initial camera from `plot/actions.py`, so it matches the desktop.
@@ -1167,14 +1168,13 @@ class Solid(SlidingPane):
         standing.options = placed(standing, axis_names(self.plots))
         self._serial += 1
         standing.serial = self._serial
-        # Typed domains are read with the grammar and context of the last surface added.
+        # Typed bounds are read with the grammar and context of the last surface added.
         self._state, self._context = plot.state, plot.context
         self.plots.append(standing)
         self.page.add(standing.serial, self._spec(standing))
         self.retitle()
         self._axes()
         self._parameters()
-        self._offered()
         self._sync_sliders()
         self._start(standing)
         return standing
@@ -1195,7 +1195,6 @@ class Solid(SlidingPane):
         self.retitle()
         self._axes()
         self._parameters()
-        self._offered()
         self._rebox()
 
     def clear(self) -> None:
@@ -1263,7 +1262,8 @@ class Solid(SlidingPane):
         self.page.retitle(self.title, self.current)
 
     def describe(self) -> protocol.WindowInfo:
-        """Describe this pane for `Describe`, reporting the domain as its ranges."""
+        """Describe this pane for `Describe`, reporting the box's x and y as its
+        ranges."""
         return protocol.WindowInfo(
             number=self.number,
             kind=self.kind,
@@ -1279,8 +1279,8 @@ class Solid(SlidingPane):
                 )
                 for plot in self.plots
             ),
-            xrange=(float(self.xdomain[0]), float(self.xdomain[1])),
-            yrange=(float(self.ydomain[0]), float(self.ydomain[1])),
+            xrange=(float(self._current()[0][0]), float(self._current()[0][1])),
+            yrange=(float(self._current()[1][0]), float(self._current()[1][1])),
         )
 
     def close(self) -> None:
@@ -1311,36 +1311,37 @@ class Solid(SlidingPane):
         self.session.closed(self.number)
 
     def framed(self, *typed: Any) -> None:
-        """Handle a domain and grid typed into the tool row.
+        """Handle the box typed into the tool row.
 
-        This and the parameter ranges (see `ranged`) are the only typing in a 3D pane
-        that changes what is computed. Domain fields are expressions such as `-π` or
-        `2π`, parsed with the last surface's grammar and evaluated by the worker; the
-        domain changes when the numbers come back. The grid is a pair of counts.
-        Unreadable fields are reset to their current values.
+        This, the parameter ranges (see `ranged`) and the grid dialog (see `typed`) are
+        the only typing in a 3D pane that changes what is computed. The box fields are
+        expressions such as `-π` or `2π`, parsed with the last surface's grammar and
+        evaluated by the worker; the box changes when the numbers come back. Emptying
+        one gives the box back to the plots, as View all does. Unreadable fields are
+        reset to their current values.
         """
-        texts = [str(one) for one in typed]
-        grid = forms.counts(texts[4:6])
-        if grid is None:
-            self._show()
-            self.page.said(forms.GRID_NUMBERS)
+        texts = [str(one).strip() for one in typed]
+        if len(texts) == 6 and not all(texts):
+            self._edit += 1
+            self.view_all()
             return
-        bounds = forms.parsed(texts[:4], self._state)
+        bounds = forms.parsed(texts, self._state) if len(texts) == 6 else None
         if bounds is None:
             self._show()
-            self.page.said(forms.DOMAIN_EXPRESSIONS)
+            self.page.said(forms.BOX_EXPRESSIONS)
             return
         self._edit += 1
         edit = self._edit
+        edited = forms.edited(texts, self._shown())
         request = asking.Numbers(pane=self.number, nodes=bounds, context=self._context)
         self.session.sample(
-            (self.number, DOMAIN),
+            (self.number, BOX),
             lambda _report: request,
-            lambda answer: self._domained(edit, grid, answer),
+            lambda answer: self._boxed(edit, edited, answer),
         )
 
-    def _domained(self, edit: int, grid: tuple[int, int], answer: Any) -> None:
-        """Apply the evaluated domain bounds, or restore the old ones.
+    def _boxed(self, edit: int, edited: tuple[bool, bool, bool], answer: Any) -> None:
+        """Apply the evaluated bounds of the box, or restore the old ones.
 
         A bound that failed to evaluate comes back as NaN, which `plot/forms.py`
         rejects. A string answer is the worker's own error and is reported as is.
@@ -1352,27 +1353,13 @@ class Solid(SlidingPane):
             self.page.said(answer)
             return
         values = tuple(answer) if isinstance(answer, (tuple, list)) else ()
-        if len(values) != 4:
-            self._show()
-            self.page.said(forms.DOMAIN_EXPRESSIONS)
-            return
-        trouble = forms.domained(values)
+        trouble = forms.bounded(values)
         if trouble:
             self._show()
             self.page.said(trouble)
             return
-        x0, x1, y0, y1 = (float(value) for value in values)
-        if grid != self.grid:
-            # A typed grid carries over to the next pane. The sticky value is one count,
-            # so a rectangular grid passes on its finer axis. The domain is a framing,
-            # like a 2D view, and doesn't carry over.
-            self.session.adjusted(grid=max(grid))
-        changed = ((x0, x1), (y0, y1), grid) != (self.xdomain, self.ydomain, self.grid)
-        self.xdomain, self.ydomain, self.grid = (x0, x1), (y0, y1), grid
-        self._show()
-        if changed:
-            self.page.said(forms.evaluating(grid))
-            self.reevaluate()
+        x0, x1, y0, y1, z0, z1 = (float(value) for value in values)
+        self.reframe((x0, x1), (y0, y1), (z0, z1), edited)
 
     def stood(
         self,
@@ -1413,7 +1400,7 @@ class Solid(SlidingPane):
         """Resample a parametric surface or space curve over the ranges typed into its
         parameter fields, two bounds per parameter.
 
-        Parsed like the domain. Unparsable text is reported and the fields revert to
+        Parsed like the box. Unparsable text is reported and the fields revert to
         the plot's current ranges; bounds that parse but make no range revert when the
         sampling answers.
         """
@@ -1475,7 +1462,9 @@ class Solid(SlidingPane):
             "camera.xz": lambda _value: self._face("camera.xz"),
             "camera.yz": lambda _value: self._face("camera.yz"),
             "camera.spin": lambda _value: self.page.spin(self._rotating()),
+            "view.all": lambda _value: self.view_all(),
             "view.inspect": lambda _value: self._inspect(),
+            "grid.set": lambda _value: self._ask_grid(),
             "image.copy": lambda _value: self.page.copy(),
             "image.export": lambda _value: self.page.export(),
             "surface.remove": lambda value: self._remove_at(value),
@@ -1577,51 +1566,39 @@ class Solid(SlidingPane):
         plot.wire = not plot.wire
         self.page.respec(plot.serial, self._spec(plot))
 
-    # -- inspector ---------------------------------------------------------
+    # -- the box and the camera ----------------------------------------------
 
     def _inspect(self) -> None:
-        """Open the `View...` inspector for the box and camera.
-
-        The box is owned here, so its values are formatted here; the camera is owned by
-        the page, which fills in those fields itself.
-        """
-        self.page.inspect(_js(self._reading()))
-
-    def _reading(self) -> list[str]:
-        """Return the box as the inspector shows it: the low and high end of each axis
-        in turn, formatted for the fields."""
-        return [end for span in self._current() for end in ends(*span)]
+        """Open the `camera...` dialog, or close it if it is open. The camera is the
+        page's, which fills in the fields itself."""
+        self.page.inspect()
 
     def typed(self, name: Any, values: Any, role: Any = None) -> None:
-        """Handle an inspector button, or the variables typed for a plot.
+        """Handle the camera dialog's Apply, the grid dialog's OK, or the variables
+        typed for a plot.
 
-        `View all` returns the box to the plots, undoing a typed one. `Apply` takes
-        the nine fields, the box's ends and the camera, as expressions such as `-π`:
-        parsed here with the last surface's grammar and evaluated by the worker, as
-        the domain fields are. Either way the box fields are refilled to match the
-        result.
+        The camera's three fields, azimuth, elevation and distance, are expressions
+        such as `π/4`: parsed here with the last surface's grammar and evaluated by
+        the worker, as the box fields are. Either way the fields are refilled to match
+        the result.
         """
         if str(name) == forms.VARIABLES.name and _applying(role):
             self._take_variables(values)
-        if str(name) != forms.VIEW.name:
-            return
-        if str(role or "") == forms.Role.RESET:
-            self.view_all()
-            self._showing()
-            return
-        if not _applying(role):
+        if str(name) == forms.GRID.name and _applying(role):
+            self.regrid([str(one) for one in values])
+        if str(name) != forms.CAMERA.name or not _applying(role):
             return
         texts = [str(one) for one in values]
-        nodes = forms.parsed(texts, self._state) if len(texts) == 9 else None
+        nodes = forms.parsed(texts, self._state) if len(texts) == 3 else None
         if nodes is None:
-            self.page.said(forms.VIEW_EXPRESSIONS)
-            self._showing()
+            self.page.said(forms.CAMERA_EXPRESSIONS)
+            self.page.showing()
             return
         request = asking.Numbers(pane=self.number, nodes=nodes, context=self._context)
-        self.session.sample((self.number, VIEW), lambda _report: request, self._viewed)
+        self.session.sample((self.number, CAMERA), lambda _report: request, self._aimed)
 
-    def _viewed(self, answer: Any) -> None:
-        """Apply the evaluated inspector fields, or report why not.
+    def _aimed(self, answer: Any) -> None:
+        """Apply the evaluated camera fields, or report why not.
 
         A field that failed to evaluate comes back as NaN, which `plot/forms.py`
         rejects. A string answer is the worker's own error and is reported as is.
@@ -1630,104 +1607,124 @@ class Solid(SlidingPane):
         if isinstance(answer, str) and answer:
             trouble = answer
         else:
-            trouble = forms.viewed(values)
+            trouble = forms.aimed(values)
         if trouble:
             self.page.said(trouble)
-            self._showing()
-            return
-        x0, x1, y0, y1, z0, z1, azimuth, elevation, distance = (
-            float(value) for value in values
-        )
-        self.reframe((x0, x1), (y0, y1), (z0, z1))
-        self.page.look(elevation, azimuth, max(distance, 0.1))
-        self._showing()
+        else:
+            azimuth, elevation, distance = (float(value) for value in values)
+            self.page.look(elevation, azimuth, max(distance, 0.1))
+        self.page.showing()
 
     def reframe(
         self,
-        xdomain: tuple[float, float],
-        ydomain: tuple[float, float],
+        xrange: tuple[float, float],
+        yrange: tuple[float, float],
         zrange: tuple[float, float],
+        edited: Sequence[bool] | None = None,
     ) -> None:
-        """Apply a box typed into the inspector.
+        """Apply a box typed into the tool row.
+
+        `edited` says which axes were typed into, as `forms.edited` does; without it,
+        an axis is edited if it differs from the box shown, up to the rounding of the
+        fields.
 
         A typed box overrides autoscaling from then on, so later plots don't reframe
-        it. In a pane of surfaces that is the z range, since x and y are the domain,
-        which moves to the typed ones; with a parametric surface or space curve in the
-        pane, it is the whole box as typed, and the domain moves with an edited x or y.
-        Unedited fields change nothing, so applying a camera change doesn't freeze the
-        autoscaled box.
+        it. An edited x or y is also the typed floor (see `view.floored`) from then
+        on. In a pane of surfaces only an edited z fixes the box, since x and y are the
+        floor; with a shape in the pane, any edit fixes the whole box as typed.
+        Unedited fields change nothing, so the autoscaled box isn't frozen by typing
+        elsewhere.
+
+        Surfaces are evaluated anew over a floor that moved, and implicit surfaces over
+        a box that moved, as `_rebox` says.
         """
-        typed = (xdomain, ydomain, zrange)
-        if all(
-            forms.alike(one, other)
-            for one, other in zip(typed, self._current(), strict=True)
-        ):
+        typed = (xrange, yrange, zrange)
+        if edited is None:
+            shown = self._current()
+            edited = [not forms.alike(one, was) for one, was in zip(typed, shown)]
+        if not any(edited):
+            self._show()
             return
-        # An axis left as the box showed it leaves the domain alone: with a shape wider
-        # than the domain, the box is wider than the floor.
-        shown = self._current()
-        floor = tuple(
-            domain if forms.alike(one, was) else one
-            for one, was, domain in zip(
-                (xdomain, ydomain), shown[:2], (self.xdomain, self.ydomain)
-            )
-        )
-        moved = floor != (self.xdomain, self.ydomain)
-        self.xdomain, self.ydomain = floor
-        self._show()
-        if zrange[1] > zrange[0] and (
-            self._spatial() or not forms.alike(zrange, self.zrange)
-        ):
+        floor = self._floor()
+        if edited[0]:
+            self.xdomain = xrange
+        if edited[1]:
+            self.ydomain = yrange
+        if (self._spatial() and any(edited)) or edited[2]:
             self._fixed = typed
-            self.zrange = zrange
-            if self._spatial():
-                self.box = typed
-        if moved:
-            self.reevaluate()
-        else:
-            self._rebox()
+        if self._floor() != floor:
+            self.page.said(forms.evaluating(self.grid))
+        self._rebox()
 
     def view_all(self) -> None:
         """Return the box to autoscaling, undoing a typed one."""
         self._fixed = None
         self._rebox()
 
-    def _showing(self) -> None:
-        """Refill the inspector's box fields, if it is open."""
-        self.page.showing(_js(self._reading()))
+    # -- the grid ----------------------------------------------------------
+
+    def _ask_grid(self) -> None:
+        """Open the `Grid...` form, filled with the pane's grid, as the desktop
+        dialog is."""
+        counts = _js([entered(count) for count in self.grid])
+        self.page.ask(_form(forms.GRID, self.number), counts)
+
+    def regrid(self, texts: Sequence[str]) -> None:
+        """Apply the two counts typed into the `Grid...` form, clamped as
+        `forms.counts` says, or refuse them if they aren't numbers.
+
+        A changed grid carries over to the next pane: the sticky value is one count, so
+        a rectangular grid passes on its finer axis. Every plot is evaluated anew on
+        it. An unchanged grid changes nothing.
+        """
+        grid = forms.counts(texts) if len(texts) == 2 else None
+        if grid is None:
+            self.page.said(forms.GRID_NUMBERS)
+            return
+        if grid == self.grid:
+            return
+        self.session.adjusted(grid=max(grid))
+        self.grid = grid
+        self.page.said(forms.evaluating(grid))
+        self.reevaluate()
 
     # -- evaluation --------------------------------------------------------
 
     def reevaluate(self) -> None:
-        """Re-evaluate every surface, after a domain or grid change."""
+        """Re-evaluate every plot, after a grid change."""
         for plot in self.plots:
             self._start(plot)
 
     def _start(self, plot: Standing, slid: bool = False) -> None:
-        """Request this surface's geometry over the domain and grid, or for an implicit
-        surface, over the box as it stands.
+        """Request this plot's geometry over the grid: a surface's over the floor
+        `_floor` gives, an implicit surface's over the box as it stands.
 
-        After a slider moved (`slid`), the box stays as it is, so that what changes in
-        the picture is the surface; one that was never drawn still gets its box.
+        After a slider moved (`slid`), the box stays as it is, and so does the floor a
+        surface was evaluated over, so that what changes in the picture is the surface;
+        one that was never drawn still gets its box.
 
         This is the only thing that starts an evaluation; camera moves never do.
         """
         plot.generation += 1
         plot.slid = slid and plot.standing is not None
+        floor = self._floor()
+        if not plot.shape:
+            if plot.slid and plot.ground is not None:
+                floor = plot.ground
+            plot.ground = floor
         request = asking.Grid(
             pane=self.number,
             plot=plot.serial,
             generation=plot.generation,
             model=_solid(plot),
-            xdomain=self.xdomain,
-            ydomain=self.ydomain,
+            xdomain=floor[0],
+            ydomain=floor[1],
             grid=self.grid,
             box=self._current() if plot.slid else self._box(plot),
         )
         generation = plot.generation
         self.sliders.asked(plot)
-        if plot.implicit:
-            plot.asked = request.box
+        plot.asked = request.box
         self.page.starting(plot.serial, plot.generation)
         self.session.sample(
             (self.number, plot.serial),
@@ -1741,7 +1738,7 @@ class Solid(SlidingPane):
         A surface alone in the pane determines the box. One added beside others is
         drawn in their box and may change it once evaluated. A typed box overrides
         both. An implicit surface is sampled over the box the others give, or the
-        domain does.
+        typed floor does.
         """
         if plot.implicit:
             found = self._found(implicit=True)
@@ -1759,7 +1756,8 @@ class Solid(SlidingPane):
         return self._current() if others else None
 
     def _current(self) -> view.Spans:
-        """The pane's box as it stands: x and y are the domain in a pane of surfaces."""
+        """The pane's box as it stands, which the tool row shows: x and y are the
+        typed floor in a pane of surfaces."""
         if self.box is not None and self._spatial():
             return self.box
         return (self.xdomain, self.ydomain, self.zrange)
@@ -1792,6 +1790,12 @@ class Solid(SlidingPane):
                 heights.extend(plot.spans)
         return heights, shapes, implicit
 
+    def _floor(self) -> view.Ranges:
+        """The floor surfaces are evaluated over, as `view.floored` gives it for the
+        plots as they stand."""
+        _, shapes, implicit = self._measured()
+        return view.floored(self.xdomain, self.ydomain, shapes, self._fixed, implicit)
+
     def _found(self, implicit: bool = False) -> view.Boxed | None:
         """The box `view.boxed` gives the plots as they stand, with an implicit
         surface in the pane if `implicit`."""
@@ -1801,8 +1805,12 @@ class Solid(SlidingPane):
         )
 
     def _rebox(self, quiet: bool = False) -> None:
-        """Recompute the shared box and rebuild meshes built for a different one,
-        sampling implicit surfaces anew over it.
+        """Recompute the shared box and show it, and rebuild meshes built for a
+        different one, evaluating implicit surfaces anew over it and surfaces over a
+        floor that moved (see `_floor`).
+
+        The floor doesn't depend on the surfaces' heights, so evaluating them anew
+        moves it no further, and the box settles after one round.
 
         Spans are pooled with `plot/view.py`, as on the desktop, and what the box says
         about clipping and cutting is said each time, since the page shows each answer's
@@ -1814,13 +1822,19 @@ class Solid(SlidingPane):
         found = view.boxed(
             self.xdomain, self.ydomain, heights, shapes, self._fixed, implicit
         )
+        floor = self._floor()
         if found is None:
+            for plot in self.plots:
+                if plot.visible and not plot.shape and plot.ground != floor:
+                    self._start(plot)
             if self._framed:
                 self.page.unsaid(self._framed)
             self._framed = ""
+            self._show()
             return
         box = found.spans
         self.box, self.zrange = box, box[2]
+        self._show()
         for plot in self.plots:
             if not plot.visible:
                 continue
@@ -1828,7 +1842,9 @@ class Solid(SlidingPane):
                 # Sampled over the box, which a sampling on its way may already be.
                 if plot.asked != box:
                     self._start(plot)
-            elif plot.standing not in (None, box):
+            elif not plot.shape and plot.ground != floor:
+                self._start(plot)
+            elif plot.standing not in (None, box) and plot.asked != box:
                 self._start(plot)
         said = actions.clipping(found, bool(shapes))
         if said and not quiet:
@@ -1877,23 +1893,17 @@ class Solid(SlidingPane):
             }
         )
 
+    def _shown(self) -> list[str]:
+        """The box as its fields show it: the low and high end of each axis in turn."""
+        return [end for span in self._current() for end in ends(*span)]
+
     def _show(self) -> None:
-        """Fill the domain and grid fields with the pane's current values."""
-        self.page.domain(
-            *ends(*self.xdomain),
-            *ends(*self.ydomain),
-            entered(self.grid[0]),
-            entered(self.grid[1]),
-        )
+        """Fill the box fields with the pane's current box."""
+        self.page.bounds(*self._shown())
 
     def _axes(self) -> None:
         """Name the three axes after the first surface, as `model.axis_names` says."""
         self.page.named(*axis_names(self.plots))
-
-    def _offered(self) -> None:
-        """Tell the page which groups of domain fields can change the picture (x, y
-        and the grid), as `forms.domaining` says, so it shows only those."""
-        self.page.offered(*forms.domaining(plot.kind for plot in self.plots))
 
     def _parameters(self) -> None:
         """Tell the page which plot the parameter fields describe, if any.
@@ -2293,7 +2303,7 @@ def _nothing() -> Any:
 
 def _grid(count: Any) -> int:
     """Clamp one grid axis count to what a pane will sample and draw."""
-    return int(min(max(int(count), 2), view.MAX_GRID))
+    return int(min(max(int(count), view.MIN_GRID), view.MAX_GRID))
 
 
 def _numbers(values: Any) -> list[float]:

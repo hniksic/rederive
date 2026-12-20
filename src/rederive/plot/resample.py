@@ -66,8 +66,8 @@ MAX_GRID = 512
 POINTWISE_FIELD = 64
 POINTWISE_SURFACE = 32
 
-#: The most samples per axis of an implicit surface, which is sampled over a volume: the
-#: grid fields allow 256, which is 16.7 million points in three dimensions. Evaluated
+#: The most samples per axis of an implicit surface, which is sampled over a volume: a
+#: grid may be 256, which is 16.7 million points in three dimensions. Evaluated
 #: point by point, a 16 by 16 by 16 volume is 4096 points, as many as a field.
 VOLUME_GRID = 128
 POINTWISE_VOLUME = 16
@@ -136,8 +136,8 @@ def grid_job(
     points of a numeric shape, which are evaluated once.
 
     This is the only evaluation in a 3D window. Camera moves never re-evaluate; only
-    typing a new domain, grid or parameter range does, and for an implicit surface,
-    anything that moves the box.
+    typing a new box, grid or parameter range does, and for a surface, anything that
+    moves the floor of the box, for an implicit surface anything that moves the box.
 
     The answer is the closure, the samples of the two horizontal axes or the
     parameters, the values (heights, or points with a last axis of three), the refined

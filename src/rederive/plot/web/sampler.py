@@ -475,7 +475,7 @@ def _box(box: geometry.Box) -> dict[str, Any]:
     """Describe the box the vertices are placed in.
 
     World units are for drawing (the fixed cube the three ranges are stretched onto);
-    data units are for display, as in the desktop's inspector and axis labels.
+    data units are for display, as in the desktop's box fields and axis labels.
 
     Display values and tick labels are formatted here with the same function the
     desktop uses, so both show numbers identically. Each tick carries its world

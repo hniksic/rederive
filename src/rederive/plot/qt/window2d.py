@@ -1445,7 +1445,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         """The menu's `Set range...`: type the view's four bounds.
 
         The window-modal dialog passes its answer to `_take_range`. Like the 3D
-        inspector, it is created once and refilled from the view on every open.
+        camera dialog, it is created once and refilled from the view on every open.
         """
         if self._bounds is None:
             self._bounds = Bounds(self)
@@ -2517,7 +2517,7 @@ TRACEABLE = frozenset(
 class Bounds(Sheet):
     """The `Set range...` dialog, for typing the view's four edges.
 
-    Like the 3D inspector, it adds precision to what the mouse can do.
+    Like the 3D camera dialog, it adds precision to what the mouse can do.
 
     The fields start with the current view, so changing one edge leaves the others
     as they are. They accept expressions such as `-π` and `2π`, which the window

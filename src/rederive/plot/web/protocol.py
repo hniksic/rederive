@@ -119,8 +119,8 @@ class Numbers:
 class Grid:
     """Build the geometry of one surface over one domain.
 
-    The only 3D request. Rotating the camera needs no evaluation; only typing a new
-    domain does. The answer is `plot/surface.py`'s geometry (vertices, triangles,
+    The only 3D request. Rotating the camera needs no evaluation; only a new floor,
+    box or grid does. The answer is `plot/surface.py`'s geometry (vertices, triangles,
     wireframe and per-vertex colors), the same as pyqtgraph gets on the desktop. A
     parametric surface or a space curve is asked for the same way, and sampled over
     the parameter ranges its model carries rather than over the domain.

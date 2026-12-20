@@ -7,9 +7,9 @@ canvas shape, the rectangle that fits a set of samples, whether anything is in v
 where axis lines go when the origin is off screen, polar coordinates, and the view
 history. Windows decide what to do with the results (aspect lock, padding, drawing).
 
-A 3D window is framed by its domain, since the mouse only rotates it. This module has
-its default domain, sampling grid, and the box several surfaces share. They are here so
-that both backends open on the same picture.
+A 3D window is framed by its box, since the mouse only rotates it. This module has its
+default floor, sampling grid, the box several plots share and the floor its surfaces are
+sampled over. They are here so that both backends open on the same picture.
 
 Numpy is imported only inside the functions that take sample arrays, so the rest can be
 used from the browser's main thread without loading numpy.
@@ -30,6 +30,7 @@ __all__ = [
     "DEFAULT_GRID",
     "DEFAULT_ZRANGE",
     "MAX_GRID",
+    "MIN_GRID",
     "PERCENTILES",
     "Boxed",
     "History",
@@ -37,6 +38,7 @@ __all__ = [
     "axis_at",
     "boxed",
     "fitting",
+    "floored",
     "framing",
     "home_range",
     "polar",
@@ -48,9 +50,11 @@ DEFAULT_HALF_WIDTH = 5.0
 
 #: The domain of a new 3D window and its samples per axis. 64 is dense enough that
 #: `SIN(x*y)` over the default domain doesn't alias; the cap stops a typed grid from
-#: asking for a quarter of a million vertices.
+#: asking for a quarter of a million vertices, and two samples are the fewest that span
+#: a range.
 DEFAULT_DOMAIN = (-5.0, 5.0)
 DEFAULT_GRID = 64
+MIN_GRID = 2
 MAX_GRID = 256
 
 #: The z range of an empty 3D window.
@@ -122,6 +126,33 @@ class Boxed(NamedTuple):
     cut: bool = False
 
 
+def floored(
+    xdomain: tuple[float, float],
+    ydomain: tuple[float, float],
+    shapes: Sequence[tuple[Span, Span, Span]],
+    fixed: Spans | None = None,
+    implicit: bool = False,
+) -> Ranges:
+    """The floor the surfaces of a 3D window are sampled over: its x and y ranges.
+
+    `xdomain` and `ydomain` are the floor as last typed, or the default one, and the
+    other arguments are `boxed`'s. In a window of surfaces alone the floor is that, and
+    the box stands on it. With a shape or an implicit surface in the window, the box is
+    one scale on all three axes, and the surfaces span its floor: a typed box's, or
+    that of the cube `boxed` fits to the shapes and the typed floor.
+
+    The floor doesn't depend on the surfaces' heights, though the box can. So the
+    surfaces sampled over it don't move it, and sampling them anew when it moves
+    settles after one round. Uses no numpy, so the browser's main thread can call it.
+    """
+    if not shapes and not implicit:
+        return xdomain, ydomain
+    if fixed is not None:
+        return fixed[0], fixed[1]
+    x, y, _ = _cubed(_columns(xdomain, ydomain, shapes, True)).spans
+    return x, y
+
+
 def boxed(
     xdomain: tuple[float, float],
     ydomain: tuple[float, float],
@@ -132,33 +163,38 @@ def boxed(
 ) -> Boxed | None:
     """The box of a 3D window.
 
-    `heights` are the z spans of its surfaces, which stand over the domain, and
-    `shapes` the x, y and z spans of its parametric surfaces and space curves.
-    `fixed` is a box typed in the inspector.
+    `xdomain` and `ydomain` are the floor as last typed, or the default one. `heights`
+    are the z spans of its surfaces, which stand over the floor `floored` gives, and
+    `shapes` the x, y and z spans of its parametric surfaces, space curves and numeric
+    shapes. `fixed` is a box typed into the window.
 
-    Surfaces alone stand in a box whose floor is the domain, with the z range pooled
+    Surfaces alone stand in a box whose floor is the typed one, with the z range pooled
     over them, as `pooled` says: each axis is stretched onto the cube independently.
 
     A parametric surface or a space curve is a shape in space, which only looks like
     itself at the same scale on all three axes: a sphere has to be round and a torus
-    flat. So a window holding one fits the box to the shapes and the domain (the floor
-    of its surfaces), each axis pooled like z, and then gives every axis the length of
-    the longest, around its own middle. Surfaces in such a window are drawn at that
-    scale too, which keeps the picture one picture, and are cut where they leave the
-    box: a paraboloid beside a sphere would otherwise make the box as tall as the
-    paraboloid, and the sphere a dot in it. If the middle range of some surface would
-    be outside, leaving at most a sliver or a spike of it in the box, the box fits the
-    surfaces' heights too, as it fits the shapes.
+    flat. So a window holding one fits the box to the shapes and the typed floor (if
+    surfaces stand on it), each axis pooled like z, and then gives every axis the
+    length of the longest, around its own middle. Surfaces in such a window are drawn
+    at that scale too, over the whole floor of that box, which keeps the picture one
+    picture, and are cut where they leave the box: a paraboloid beside a sphere would
+    otherwise make the box as tall as the paraboloid, and the sphere a dot in it.
+
+    If the middle range of some surface would be outside, leaving at most a sliver or a
+    spike of it in the box, the box fits the surfaces' heights too, as it fits the
+    shapes. That box can be wider than the floor the surfaces were sampled over, and
+    they are left so: sampled over the wider floor, a surface that grows faster than
+    the box, as a paraboloid does, would widen it again without end.
 
     `implicit` says that an implicit surface is in the window. It is sampled over the
     box rather than sizing it, but it is a shape too, drawn at one scale on all three
-    axes, and it stands in the box over the domain. Where nothing else gives the box a
-    height, its middle is at zero: a window of implicit surfaces alone is a cube on the
-    domain, from -5 to 5 on every axis to start with.
+    axes, and it stands in the box over the typed floor. Where nothing else gives the
+    box a height, its middle is at zero: a window of implicit surfaces alone is a cube
+    on the floor, from -5 to 5 on every axis to start with.
 
     A typed box is the box as typed when shapes or implicit surfaces are in the window.
-    Otherwise only its z is used, since the floor of a window of surfaces is the domain,
-    which typing the box moved there.
+    Otherwise only its z is used, since the floor of a window of surfaces is the typed
+    floor, which typing the box moved there.
 
     Returns None if nothing has a finite value. Uses no numpy, so the browser's main
     thread can call it.
@@ -173,11 +209,8 @@ def boxed(
             return None
         zrange, clipped = found
         return Boxed((xdomain, ydomain, zrange), clipped)
-    columns: list[list[Span]] = [[shape[axis] for shape in shapes] for axis in range(3)]
-    if heights or implicit:
-        columns[0].append(Span(*xdomain, *xdomain))
-        columns[1].append(Span(*ydomain, *ydomain))
-    box = _cubed([*columns[:2], columns[2] or [Span(*DEFAULT_ZRANGE, *DEFAULT_ZRANGE)]])
+    columns = _columns(xdomain, ydomain, shapes, bool(heights) or implicit)
+    box = _cubed(columns)
     low, high = box.spans[2]
     if all(span.inner_low <= high and span.inner_high >= low for span in heights):
         cut = any(span.low < low or span.high > high for span in heights)
@@ -186,12 +219,28 @@ def boxed(
     return _cubed(columns)
 
 
+def _columns(
+    xdomain: tuple[float, float],
+    ydomain: tuple[float, float],
+    shapes: Sequence[tuple[Span, Span, Span]],
+    floor: bool,
+) -> list[list[Span]]:
+    """The spans to pool on each axis for a box fitted to the shapes, and to the typed
+    floor if `floor`."""
+    columns: list[list[Span]] = [[shape[axis] for shape in shapes] for axis in range(3)]
+    if floor:
+        columns[0].append(Span(*xdomain, *xdomain))
+        columns[1].append(Span(*ydomain, *ydomain))
+    return columns
+
+
 def _cubed(columns: list[list[Span]]) -> Boxed:
-    """The box holding the spans pooled on each axis, with one length on all three."""
+    """The box holding the spans pooled on each axis, with one length on all three. An
+    axis with nothing on it, which only z can be, has the z range of an empty window."""
     spans = []
     clipped = False
     for column in columns:
-        found = pooled(column)
+        found = pooled(column or [Span(*DEFAULT_ZRANGE, *DEFAULT_ZRANGE)])
         assert found is not None
         spans.append(found[0])
         clipped |= found[1]

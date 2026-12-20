@@ -202,8 +202,8 @@ class Member:
 
 @dataclass(frozen=True)
 class Camera:
-    """A 3D camera position: elevation, azimuth and distance, as a 3D window's inspector
-    shows them.
+    """A 3D camera position: elevation, azimuth and distance, as a 3D window's camera
+    dialog shows them.
 
     The angles are in degrees: the elevation above the floor, and the azimuth around
     the vertical axis from the x axis, so that azimuth 0 looks from the positive x side.
