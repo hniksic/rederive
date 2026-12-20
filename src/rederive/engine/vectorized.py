@@ -12,7 +12,9 @@ evaluate its arguments raises, which sends the caller to a slower exact evaluati
 Before it is compiled, an expression is rewritten to keep the digits that subtracting
 1 loses near 0 (`_rewritten`): `EXP(x) - 1` is computed as `expm1(x)`, `LN(1 + x)` as
 `log1p(x)`, `COS(x) - 1` as `cosm1(x)` and `x^y - 1` as `powm1(x, y)`, so a plot of
-`EXP(x) - 1` zoomed in on 0 is a line and not rounding noise.
+`EXP(x) - 1` zoomed in on 0 is a line and not rounding noise. A logarithm or an inverse
+function of a constant is evaluated beforehand, since a double can't hold the argument of
+`LN(1 + 10^(-25))`.
 
 Numpy is imported here, so the app process must not import this module (see
 `tests/test_packages.py`); the worker imports it only once it plots or scans.
@@ -26,6 +28,8 @@ from typing import Any
 
 import numpy as np
 import sympy as sp
+
+from rederive.engine.elementary import SENSITIVE
 
 __all__ = ["CORRECTED", "MODULES", "lambdified"]
 
@@ -294,9 +298,22 @@ def _printer() -> Any:
     )
 
 
+#: The digits of a constant in the compiled code, enough to give the nearest double.
+_DOUBLE_DIGITS = 17
+
+
+def _constant(part: sp.Basic) -> sp.Basic:
+    """The number `part` in floating point, or itself where its digits aren't found."""
+    value = part.evalf(_DOUBLE_DIGITS)
+    parts = value.as_real_imag()
+    found = all(each.is_Number and each._prec != 1 for each in parts)
+    return value if found else part
+
+
 def _rewritten(expression: Any) -> Any:
     """`expression` with `f(u) - 1` written as the function that computes it without
-    cancellation, and `LN(1 + u)` as `log1p(u)` (see the module).
+    cancellation, `LN(1 + u)` as `log1p(u)`, and a logarithm or an inverse function of a
+    constant as its value (see the module).
 
     The sums are regrouped by the rules of sympy's `codegen.rewriting`, applied to each
     sum alone: calling them as optimizations would also try every sum factored, at the
@@ -310,7 +327,14 @@ def _rewritten(expression: Any) -> Any:
     if not isinstance(expression, sp.Basic):
         return expression
     try:
-        rewritten = expression
+        rewritten = expression.replace(
+            lambda part: (
+                isinstance(part, SENSITIVE)
+                and part.is_number
+                and not part.has(sp.Integral, sp.Sum, sp.Product)
+            ),
+            _constant,
+        )
         for rule in (expm1_opt, cosm1_opt, powm1_opt):
             rewritten = rewritten.replace(lambda part: part.is_Add, rule.replace_in_Add)
         return rewritten.replace(

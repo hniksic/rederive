@@ -78,6 +78,7 @@ import sympy as sp
 from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
+from rederive.engine import elementary  # noqa: F401 (replaces evaluations of sympy)
 from rederive.engine.context import Context, Precision
 from rederive.engine.notation import exponent
 from rederive.engine.vectors import Vector

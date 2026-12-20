@@ -496,6 +496,25 @@ EXACT_DIGITS = [
     # whose first convergent within tolerance, 1/(10^15 + 1), shows it truncated. From
     # more digits it would be 1/(10^15 - 9999), shown as `1.000000000*10^-15`.
     ("LN(1 + 10^(-15))", "9.999999999*10^-16"),
+    # So next to 1 at any distance, whether the digits of the argument cancel or not, and
+    # next to the rest of the unit circle, where the real part is as small.
+    ("LN(1 + 10^(-25))", "1.000000000*10^-25"),
+    ("LN(1 - 10^(-1000))", "-1.000000000*10^-1000"),
+    ("10^25*LN(1 + 10^(-25))", "1"),
+    ("LN(1 + 10^(-25)) + LN(1 + 10^(-26))", "1.100000000*10^-25"),
+    ("y + LN(2)*LN(1 + 10^(-25))", "y + 6.931471805*10^-26"),
+    ("LOG(1 + 10^(-25), 1 + 10^(-27))", "100"),
+    ("LN(1 + SQRT(2)*10^(-300))", "1.414213562*10^-300"),
+    ("LN(SIN(1)^2 + COS(1)^2 + 10^(-30))", "1.000000000*10^-30"),
+    ("LN(SQRT(2) + SQRT(3) - SQRT(5 + 2*SQRT(6)) + 1)", "0"),
+    ("LN(-1 - 10^(-25))", "1.000000000*10^-25 + 3.141592653*#i"),
+    ("LN(#i*(1 + 10^(-25)))", "1.000000000*10^-25 + 1.570796326*#i"),
+    # The inverse functions are written by such logarithms, or lose digits likewise.
+    ("ASINH(10^(-25))", "1.000000000*10^-25"),
+    ("ACOTH(10^25)", "1.000000000*10^-25"),
+    ("ACOSH(1 + 10^(-25))", "4.472135955*10^-13"),
+    ("ACOS(1 - 10^(-25))", "4.472135955*10^-13"),
+    ("ATANH(1 - 10^(-25))", "29.12888725"),
     # Both powers would overflow before they are divided.
     ("2^(10^20)/2^(10^20)", "1"),
     # Powers too big to compute exactly, of a base working precision would round to 1:
@@ -516,6 +535,88 @@ EXACT_DIGITS = [
 @pytest.mark.parametrize("context", [APPROXIMATE, MIXED], ids=["approximate", "mixed"])
 def test_an_approximation_shows_only_digits_of_the_value(text, expected, context):
     assert simp(text, context) == expected
+
+
+@pytest.mark.parametrize("digits", [2, 15, 60])
+@pytest.mark.parametrize("power", [5, 16, 17, 60, 300, 1000])
+def test_a_function_is_right_next_to_the_point_where_it_loses_digits(digits, power):
+    """Sympy's own evaluation, which signs and comparisons go through as well as
+    approximation, is right to the digits asked for, 2 for a sign, at any distance."""
+    tiny = sp.Rational(1, 10**power)
+    unit = sp.Rational(3, 5) + sp.Rational(4, 5) * sp.I
+    values = {
+        sp.log(1 + tiny): tiny - tiny**2 / 2,
+        sp.log(1 - tiny): -tiny - tiny**2 / 2,
+        sp.log(-1 - tiny): tiny - tiny**2 / 2 + sp.pi * sp.I,
+        sp.log(1 + sp.sqrt(2) * tiny): sp.sqrt(2) * tiny - tiny**2,
+        sp.acosh(1 + tiny): sp.sqrt(2 * tiny) * (1 - tiny / 12),
+        sp.acos(1 - tiny): sp.sqrt(2 * tiny) * (1 + tiny / 12),
+    }
+    if power <= 60:
+        # `|z|^2` is `1 + 6*t/5 + t^2` at `z = (3 + 4*#i)/5 + t`.
+        values[sp.re(sp.log(unit + tiny, evaluate=False))] = (
+            3 * tiny / 5 + 7 * tiny**2 / 50
+        )
+    for value, series in values.items():
+        error = abs(value.evalf(digits) - series.evalf(digits))
+        assert error <= abs(series) * (10 * tiny**2 + sp.Rational(10, 10**digits)), value
+    # Beside a variable sympy evaluates the function another way.
+    y = sp.Symbol("y")
+    beside = (y + sp.log(1 + tiny)).evalf(digits).subs(y, 0)
+    assert abs(beside - tiny) <= tiny * (tiny + sp.Rational(10, 10**digits))
+
+
+def test_a_logarithm_not_told_from_zero_has_no_digits():
+    """A logarithm of a number that may be 1 is not found to be 0, nor to have a sign,
+    by evaluating it, and a product of it doesn't claim digits."""
+    one = sp.sqrt(2) + sp.sqrt(3) - sp.sqrt(5 + 2 * sp.sqrt(6)) + 1
+    beyond = sp.log(sp.sin(1) ** 2 + sp.cos(1) ** 2 + sp.Rational(1, 10**200))
+    for value in (sp.log(one), sp.pi * sp.log(one), beyond):
+        assert value.evalf(2)._prec == 1
+        assert value.evalf(15)._prec == 1
+    assert beyond.evalf(5, maxn=300)._prec > 1
+
+
+def test_a_function_of_a_number_not_told_from_a_pole_is_not_found():
+    """The value is infinite if the argument is the pole, and any number if it isn't."""
+    hidden = sp.sqrt(2) + sp.sqrt(3) - sp.sqrt(5 + 2 * sp.sqrt(6))
+    logarithms = sp.log(2) + sp.log(3) - sp.log(6)
+    for zero in (hidden, logarithms):
+        for value in (sp.atanh(1 + zero), sp.acoth(1 + zero), sp.log(zero)):
+            for digits in range(1, 40):
+                assert not value.evalf(digits).has(sp.Float), (value, digits)
+
+
+def test_a_function_of_a_number_not_told_from_zero_claims_the_digits_it_has():
+    zero = sp.sin(1) * sp.cos(2) + sp.cos(1) * sp.sin(2) - sp.sin(3)
+    for function in (sp.asin, sp.atan, sp.atanh, sp.asinh):
+        assert function(zero).evalf(15)._prec == 1
+    # At 0 and 1 these have a value of their own, which a small error hardly changes.
+    half_pi = sp.pi.evalf(15) / 2
+    y = sp.Symbol("y")
+    assert sp.acos(zero).evalf(15) == half_pi
+    assert abs((y + sp.asin(1 + zero)).evalf(15).subs(y, 0) - half_pi) < 1e-14
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        lambda a: sp.log(1 + a),
+        lambda a: sp.log(1 + sp.erf(a)),
+        lambda a: sp.atanh(a),
+        lambda a: sp.acosh(1 + a),
+    ],
+    ids=["log", "erf", "atanh", "acosh"],
+)
+@pytest.mark.parametrize("start", [sp.Rational(1, 30), sp.Rational(1, 10**30)], ids=str)
+def test_nested_functions_are_not_evaluated_anew_for_each_one_outside(step, start):
+    """Evaluated twice by each function around it, the innermost of these would be
+    evaluated `2^25` times, for hours."""
+    value = start
+    for _ in range(25):
+        value = step(value)
+    evaluated = value.evalf(15)
+    assert evaluated._prec > 1 and evaluated > 0
 
 
 #: A real integrand that rounding takes below a branch cut, as `SIN(t)^(2/3)` near `t =

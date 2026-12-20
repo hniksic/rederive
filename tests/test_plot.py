@@ -534,6 +534,19 @@ def test_a_log_gamma_is_not_real_where_the_gamma_function_is_negative():
     assert abs(values[1] - 0.57236494) < 1e-6
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("10^25*x*LN(1 + 10^(-25))", 3.0),
+        ("10^25*LN(1 + x*10^(-25))", 3.0),
+        ("10^13*x*ACOSH(1 + 10^(-25))", 3 * 4.472135955),
+        ("IF(LN(1 + 10^(-25)) > 0, x, -x)", 3.0),
+    ],
+)
+def test_a_logarithm_no_double_tells_from_zero_plots(text, expected):
+    assert abs(closure(text)(np.array([3.0]))[0] - expected) < 1e-8
+
+
 def test_a_fresnel_integral_is_right_at_four():
     # Scipy's complex Fresnel integrals are wrong at modulus 4, and plotted variables
     # are complex.

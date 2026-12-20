@@ -203,6 +203,28 @@ def test_an_ordering_of_multiples_of_one_expression_is_a_comparison_with_zero():
     )
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("LN(1 + 10^(-25)) > 0", "true"),
+        ("LN(1 - 10^(-25)) < 0", "true"),
+        ("LN(1 + 10^(-1000)) > 0", "true"),
+        ("LN(1 - 10^(-1000)) >= 0", "false"),
+        ("LN(1 + 10^(-25)) < 10^(-25)", "true"),
+        ("ACOSH(1 + 10^(-25)) > 0", "true"),
+        ("IF(LN(1 + 10^(-25)) > 0, 1, 2)", "1"),
+        # The value is 0.
+        ("LN(SQRT(2) + SQRT(3) - SQRT(5 + 2*SQRT(6)) + 1) > 0", "false"),
+        ("IF(ACOS(SQRT(2) + SQRT(3) - SQRT(5 + 2*SQRT(6)) + 1) > 0, 1, 2)", "2"),
+        ("IF(ASEC(SQRT(2) + SQRT(3) - SQRT(5 + 2*SQRT(6)) + 1) > 0, 1, 2)", "2"),
+        ("SIGN(ASIN(SIN(1)*COS(2) + COS(1)*SIN(2) - SIN(3)))", "0"),
+        ("IF(ASIN(4*ATAN(1/5) - ATAN(1/239) - pi/4) > 0, 1, 2)", "2"),
+    ],
+)
+def test_a_logarithm_next_to_zero_is_compared_by_its_sign(text, expected):
+    assert simp(text) == expected
+
+
 def test_an_equation_of_two_vectors_is_the_conjunction_of_their_elements():
     """Same-length vectors are equal when each pair of elements is, so the equation is
     the conjunction of the element equations, each judged separately, and a matrix is
