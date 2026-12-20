@@ -288,7 +288,13 @@ def _named_in(directory: Path, names: Sequence[str]) -> Path | None:
 
 def same_file(one: Path, other: Path) -> bool:
     """Whether two paths name the same file."""
-    return os.path.abspath(one) == os.path.abspath(other)
+    return absolute(one) == absolute(other)
+
+
+def absolute(path: Path) -> Path:
+    """`path` made absolute, links not resolved, as `same_file` compares paths; a set
+    of these holds each file once."""
+    return Path(os.path.abspath(path))
 
 
 def path_of(name: str, suffix: str = SUFFIX) -> Path:

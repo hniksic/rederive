@@ -121,6 +121,12 @@ Screen {
     color: $rd-work-foreground;
 }
 
+/* Disabled while a question is asked about the name on it, which it still
+   shows as it was rather than faded. */
+#prompt-input:disabled {
+    opacity: 100%;
+}
+
 #prompt-input > .input--cursor {
     background: $rd-selection-background;
     color: $rd-work-background;

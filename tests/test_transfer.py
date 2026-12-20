@@ -37,7 +37,7 @@ from rederive.model.session import Session
 from rederive.platform.desktop import DesktopStorage
 from rederive.syntax import LANGUAGES, write_expression
 from rederive.ui import menu as menus
-from rederive.ui.app import RederiveApp
+from rederive.ui.app import ENTER_FILE, REPLACE_PROMPT, RederiveApp
 from rederive.ui.menu import mnemonic
 
 
@@ -1742,12 +1742,15 @@ async def test_a_command_completes_to_the_files_it_reads(app, tmp_path):
 
 
 async def test_a_name_being_saved_completes_too(app, file):
-    """Completion works when saving, to overwrite an existing file."""
+    """Completion works when saving, to overwrite an existing file, once the question
+    whether to replace it is answered."""
     file.write_text("a\n")
     async with app.run_test() as pilot:
         await pilot.press("a", *"z", "enter")
         await pilot.press("t", "s", "d")
         await pilot.press(*"wo", "tab", "enter")
+        assert message(app) == REPLACE_PROMPT
+        await pilot.press("y")
         assert file.read_text() == "z\n"
 
 
@@ -1945,6 +1948,299 @@ async def test_loading_a_state_leaves_the_history_alone(app):
         await pilot.press("t", "l", "s", "enter")
         assert entries(app) == ["x"]
         assert message(app) == "Enter option"
+
+
+# -- replacing a file ----------------------------------------------------------
+
+
+def test_a_session_owns_the_files_it_writes(session, tmp_path):
+    session.author("x")
+    session.save(tmp_path / "work.mth")
+    session.save_source(tmp_path / "work.py", LANGUAGES[0])
+    session.save_markdown(tmp_path / "work.md")
+    for name in ("work.mth", "work.py", "work.md"):
+        assert session.owns(tmp_path / name)
+    assert not session.owns(tmp_path / "other.mth")
+
+
+def test_a_file_is_owned_by_where_it_is_and_not_how_it_was_named(session, tmp_path):
+    """The current directory is the temporary one, so the names are the same file."""
+    session.author("x")
+    session.save(Path("work.mth"))
+    assert session.owns(tmp_path / "work.mth")
+    assert session.owns(Path("sub/../work.mth"))
+
+
+def test_a_math_file_loaded_is_the_sessions_own(session, file):
+    file.write_text("x\n")
+    session.load(file)
+    assert session.owns(file)
+
+
+def test_a_math_file_merged_is_not(session, file):
+    """The worksheet didn't come from it, so replacing it is worth a question."""
+    file.write_text("x\n")
+    session.merge(file)
+    assert session.file == file
+    assert not session.owns(file)
+
+
+def test_a_data_or_utility_file_is_not_the_sessions_own(session, tmp_path):
+    (tmp_path / "numbers.dat").write_text("1 2\n")
+    (tmp_path / "lib.mth").write_text("f(x) := x\n")
+    session.load_data(tmp_path / "numbers.dat")
+    session.load_utility(tmp_path / "lib.mth")
+    assert session.file == tmp_path / "numbers.dat"
+    assert not session.owns(tmp_path / "numbers.dat")
+    assert not session.owns(tmp_path / "lib.mth")
+
+
+def test_a_derive_for_windows_worksheet_is_not_and_nor_is_the_name_it_offers(
+    session, tmp_path
+):
+    """The worksheet is saved as a math file of its name, which was never read."""
+    Sheet().expression("x").write(tmp_path / "work.dfw")
+    session.load(tmp_path / "work.dfw")
+    assert session.file == tmp_path / "work.mth"
+    assert not session.owns(tmp_path / "work.mth")
+    assert not session.owns(tmp_path / "work.dfw")
+
+
+def test_the_new_half_of_a_split_window_owns_what_the_old_one_did(session, file):
+    session.author("x")
+    session.save(file)
+    other = session.copy()
+    assert other.owns(file)
+    other.save(file.with_name("other.mth"))
+    assert not session.owns(file.with_name("other.mth"))
+
+
+#: Each command that writes a file: the keys that reach its prompt, the name typed,
+#: and the file written.
+WRITERS = [
+    pytest.param(("t", "s", "d"), "work", "work.mth", id="derive"),
+    pytest.param(("t", "s", "p"), "work", "work.py", id="source"),
+    pytest.param(("t", "s", "m"), "work", "work.md", id="markdown"),
+    pytest.param(("t", "p", "f"), "work", "work.pdf", id="print"),
+    pytest.param(("t", "s", "s"), "state", "state.ini", id="state"),
+]
+
+
+async def asked_to_replace(pilot, app, keys, name):
+    """Author an expression and save it under `name` with `keys`, to the question."""
+    await pilot.press("a", "x", "enter")
+    await pilot.press(*keys, *name, "enter")
+    assert message(app) == REPLACE_PROMPT
+
+
+@pytest.mark.parametrize("keys, name, written", WRITERS)
+async def test_a_file_already_there_is_replaced_only_after_a_question(
+    app, tmp_path, keys, name, written
+):
+    """The line stays up with the name on it while the question is asked, and Y
+    writes the file and ends the command as a save does."""
+    path = tmp_path / written
+    path.write_text("old\n")
+    async with app.run_test() as pilot:
+        await asked_to_replace(pilot, app, keys, name)
+        assert prompt(app)[1] == name
+        assert app.query_one("#prompt-band").display
+        assert not app.query_one("#menu").display
+        assert path.read_text() == "old\n"
+        await pilot.press("y")
+        assert path.read_bytes() != b"old\n"
+        assert not app.query_one("#prompt-band").display
+        assert band(app)[0].startswith(" COMMAND:")
+
+
+@pytest.mark.parametrize("keys, name, written", WRITERS)
+@pytest.mark.parametrize("answer", ["n", "escape"])
+async def test_any_other_answer_keeps_the_file_and_returns_to_the_name(
+    app, tmp_path, keys, name, written, answer
+):
+    """The name is up to be corrected, the line taking the keys as before."""
+    path = tmp_path / written
+    path.write_text("old\n")
+    async with app.run_test() as pilot:
+        await asked_to_replace(pilot, app, keys, name)
+        await pilot.press(answer)
+        assert path.read_text() == "old\n"
+        assert prompt(app)[1] == name
+        assert message(app) == ENTER_FILE
+        await pilot.press("2", "enter")
+        assert prompt(app)[1] == ""
+        assert band(app)[0].startswith(" COMMAND:")
+        stem, suffix = written.split(".")
+        assert (tmp_path / f"{stem}2.{suffix}").exists()
+
+
+async def test_esc_after_the_question_abandons_the_command_as_usual(app, file):
+    file.write_text("old\n")
+    async with app.run_test() as pilot:
+        await asked_to_replace(pilot, app, ("t", "s", "d"), "work")
+        await pilot.press("escape", "escape")
+        assert not app.query_one("#prompt-band").display
+        assert band(app)[0].startswith(" TRANSFER SAVE:")
+        assert file.read_text() == "old\n"
+
+
+async def test_the_line_comes_back_with_its_cursor_and_selection(app, file):
+    file.write_text("old\n")
+    async with app.run_test() as pilot:
+        await asked_to_replace(pilot, app, ("t", "s", "d"), "work")
+        await pilot.press("n")
+        await pilot.press("shift+left", "shift+left", "q")
+        assert prompt(app)[1] == "woq"
+        await pilot.press("enter")
+        assert (Path("woq.mth")).exists()
+
+
+@pytest.mark.parametrize("key", ["x", "2", "tab", "f1", "ctrl+v", "enter", "left"])
+async def test_a_key_answers_the_question_without_reaching_the_line(app, file, key):
+    """Neither a character nor a key bound on the line acts on it while the question
+    is up: the key is the answer, and the name comes back as it was."""
+    file.write_text("old\n")
+    app._clipboard = "pasted"
+    async with app.run_test() as pilot:
+        await asked_to_replace(pilot, app, ("t", "s", "d"), "work")
+        await pilot.press(key)
+        assert prompt(app)[1] == "work"
+        assert message(app) == ENTER_FILE
+        assert completions(app) is None
+        assert file.read_text() == "old\n"
+        await pilot.press("s")
+        assert prompt(app)[1] == "works"
+
+
+async def test_a_click_on_the_line_does_not_take_the_keys_from_the_question(app, file):
+    file.write_text("old\n")
+    async with app.run_test() as pilot:
+        await asked_to_replace(pilot, app, ("t", "s", "d"), "work")
+        await pilot.click(app.query_one("#prompt-input"), offset=(1, 0))
+        assert message(app) == REPLACE_PROMPT
+        await pilot.press("y")
+        assert file.read_text() == "x\n"
+
+
+async def test_a_file_that_will_not_be_written_after_y_leaves_the_name_up(
+    app, file, monkeypatch
+):
+    file.write_text("old\n")
+
+    def refused(self, path, text):
+        raise PermissionError(path)
+
+    async with app.run_test() as pilot:
+        await asked_to_replace(pilot, app, ("t", "s", "d"), "work")
+        with monkeypatch.context() as refusing:
+            refusing.setattr(DesktopStorage, "write", refused)
+            await pilot.press("y")
+        assert message(app) == "Cannot write file"
+        assert prompt(app)[1] == "work"
+        await pilot.press("2", "enter")
+        assert Path("work2.mth").read_text() == "x\n"
+        assert file.read_text() == "old\n"
+
+
+async def test_a_new_file_is_written_without_a_question(app, file):
+    async with app.run_test() as pilot:
+        await pilot.press("a", "x", "enter")
+        await pilot.press("t", "s", "d", *"work", "enter")
+        assert file.read_text() == "x\n"
+        assert band(app)[0].startswith(" COMMAND:")
+
+
+async def test_a_directory_is_not_asked_about_and_will_not_be_written(app, tmp_path):
+    (tmp_path / "work.mth").mkdir()
+    async with app.run_test() as pilot:
+        await pilot.press("a", "x", "enter")
+        await pilot.press("t", "s", "d", *"work", "enter")
+        assert message(app) == "Cannot write file"
+
+
+async def test_saving_again_is_still_one_keystroke(app, file):
+    """What the session wrote, it replaces without asking, also after a question."""
+    file.write_text("old\n")
+    async with app.run_test() as pilot:
+        await asked_to_replace(pilot, app, ("t", "s", "d"), "work")
+        await pilot.press("y")
+        await pilot.press("a", "y", "enter")
+        await pilot.press("t", "s", "d", "enter")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert file.read_text() == "x\n\ny\n"
+
+
+async def test_the_math_file_loaded_is_saved_again_without_a_question(app, file):
+    file.write_text("x\n")
+    async with app.run_test() as pilot:
+        await pilot.press("t", "l", "d", *"work", "enter")
+        await pilot.press("a", "y", "enter")
+        await pilot.press("t", "s", "d")
+        assert prompt(app)[1] == "work.mth"
+        await pilot.press("enter")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert file.read_text() == "x\n\ny\n"
+
+
+async def test_the_math_file_a_dfw_worksheet_offers_is_asked_about(app, tmp_path):
+    """Loading `work.dfw` offers `work.mth`, which the session never read."""
+    Sheet().expression("y").write(tmp_path / "work.dfw")
+    (tmp_path / "work.mth").write_text("old\n")
+    async with app.run_test() as pilot:
+        await pilot.press("t", "l", "d", *"work.dfw", "enter")
+        await pilot.press("t", "s", "d")
+        assert prompt(app)[1] == "work.mth"
+        await pilot.press("enter")
+        assert message(app) == REPLACE_PROMPT
+        await pilot.press("n")
+        assert (tmp_path / "work.mth").read_text() == "old\n"
+        # The offered name is still selected, so typing replaces it.
+        await pilot.press(*"new")
+        assert prompt(app)[1] == "new"
+
+
+async def test_a_data_file_loaded_is_asked_about_before_a_worksheet_goes_over_it(
+    app, tmp_path
+):
+    (tmp_path / "numbers.dat").write_text("1 2\n")
+    async with app.run_test() as pilot:
+        await pilot.press("t", "l", "t", *"numbers", "enter")
+        await pilot.press("t", "s", "d")
+        assert prompt(app)[1] == "numbers.dat"
+        await pilot.press("enter")
+        assert message(app) == REPLACE_PROMPT
+        await pilot.press("n")
+        assert (tmp_path / "numbers.dat").read_text() == "1 2\n"
+
+
+async def test_a_state_file_read_or_written_is_saved_again_without_a_question(
+    app, tmp_path
+):
+    """The default name isn't one until it is: a `rederive.ini` already there is
+    asked about until the State commands have read it."""
+    (tmp_path / "rederive.ini").write_text(";nothing\n")
+    async with app.run_test() as pilot:
+        await pilot.press("t", "s", "s", "enter")
+        assert message(app) == REPLACE_PROMPT
+        await pilot.press("escape", "escape", "escape", "escape")
+        assert band(app)[0].startswith(" COMMAND:")
+        await pilot.press("t", "l", "s", "enter")
+        await pilot.press("t", "s", "s", "enter")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert "Notation" in (tmp_path / "rederive.ini").read_text()
+
+
+async def test_leaving_for_the_menu_puts_the_question_and_the_line_away(app, file):
+    """As the page's File menu does, from whatever is on screen."""
+    file.write_text("old\n")
+    async with app.run_test() as pilot:
+        await asked_to_replace(pilot, app, ("t", "s", "d"), "work")
+        app.at_menu(lambda: None)
+        await pilot.pause()
+        assert band(app)[0].startswith(" COMMAND:")
+        assert app.confirm is None
+        await pilot.press("t", "s", "d", *"new", "enter")
+        assert Path("new.mth").read_text() == "x\n"
 
 
 # -- clearing through the app ------------------------------------------------

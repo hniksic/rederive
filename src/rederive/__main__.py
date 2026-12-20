@@ -111,14 +111,18 @@ def read(session: Session, files: Sequence[tuple[str, Path]]) -> tuple[Path | No
 
     Returns the demonstration to run once the screen is up, and a message to show.
 
-    Math files are merged rather than loaded: into an empty worksheet the two are the
-    same, and merging lets each subsequent file add to the worksheet instead of
-    replacing it.
+    A math file is loaded into an empty worksheet, which makes it the session's own,
+    saved again without a question, as one read by Transfer Load is. Into a worksheet
+    that has expressions, it is merged, so that each subsequent file adds to the
+    worksheet instead of replacing it.
     """
     from rederive.model.session import LoadReport
 
+    def math(path: Path) -> LoadReport:
+        return session.merge(path) if session.entries else session.load(path)
+
     readers: dict[str, Callable[[Path], LoadReport]] = {
-        "math": session.merge,
+        "math": math,
         "utility": session.load_utility,
     }
     demo: Path | None = None

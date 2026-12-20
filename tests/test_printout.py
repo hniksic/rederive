@@ -23,7 +23,7 @@ from rederive.platform import printer
 from rederive.model.prose import Paragraph, Prose, Run, Style
 from rederive.model.session import Session
 from rederive.syntax import ParseState, parse_expression
-from rederive.ui.app import RederiveApp
+from rederive.ui.app import ENTER_FILE, REPLACE_PROMPT, RederiveApp
 
 DEFAULTS = DisplayOptions()
 
@@ -395,6 +395,43 @@ async def test_printing_writes_the_document_beside_the_worksheet(tmp_path):
         assert (tmp_path / "work.pdf").read_bytes().startswith(b"%PDF")
         assert (tmp_path / "work.mth").read_text().startswith("x^2")
         assert band(app)[0].startswith(" COMMAND:")
+
+
+def test_a_document_printed_is_the_sessions_own(tmp_path):
+    session = Session()
+    session.author("x")
+    session.print_document(tmp_path / "work.pdf")
+    assert session.owns(tmp_path / "work.pdf")
+
+
+async def test_printing_over_a_document_already_there_asks_first(tmp_path):
+    """The name offered is derived from the worksheet's, and was never written by this
+    session, so a document of that name is someone else's until it is."""
+    (tmp_path / "work.pdf").write_bytes(b"old")
+    app = RederiveApp()
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"x^2", "enter")
+        await pilot.press("t", "s", "d", *"work", "enter")
+        await pilot.press("t", "p", "f", "enter")
+        assert message(app) == REPLACE_PROMPT
+        assert prompt(app) == ("TRANSFER PRINT FILE file:", "work.pdf")
+        await pilot.press("n")
+        assert (tmp_path / "work.pdf").read_bytes() == b"old"
+        assert message(app) == ENTER_FILE
+        await pilot.press("enter", "y")
+        assert (tmp_path / "work.pdf").read_bytes().startswith(b"%PDF")
+        assert band(app)[0].startswith(" COMMAND:")
+
+
+async def test_printing_again_to_the_same_document_asks_nothing(tmp_path):
+    app = RederiveApp()
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"x", "enter")
+        await pilot.press("t", "p", "f", *"work", "enter")
+        await pilot.press("a", *"y", "enter")
+        await pilot.press("t", "p", "f", *"work", "enter")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert rows((tmp_path / "work.pdf").read_bytes()) == ["#1:  x", "#2:  y"]
 
 
 async def test_printing_the_selection_prints_what_is_highlighted(tmp_path):

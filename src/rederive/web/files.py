@@ -286,8 +286,9 @@ class Files:
     def shared(self) -> str:
         """Load the worksheet from the address and return a message about it.
 
-        The text is stored as a file before being merged, so it behaves like any other
-        worksheet: it has a name, the status line shows it, and Transfer Save works.
+        The text is stored as a file before being loaded, so it behaves like any other
+        worksheet: it has a name, the status line shows it, and Transfer Save writes it
+        back without asking, as the session's own.
         """
         fragment = _fragment()
         if fragment is None:
@@ -298,7 +299,7 @@ class Files:
         path = Path(SHARED)
         self._storage.keep(path, text)
         try:
-            report = self._session.merge(path)
+            report = self._session.load(path)
         except OSError:
             return UNREADABLE_LINK
         count = sum(isinstance(entry, Entry) for entry in self._session.entries)
@@ -317,6 +318,9 @@ class Files:
         from pyodide.ffi import create_proxy, to_js
 
         self._app = app
+        # The page reads the settings from this file and writes them back unasked, so
+        # it is the program's own, which Transfer Save State replaces without asking.
+        app.state_files.add(worksheet.absolute(Path(STATE)))
         table = {
             "arrived": self.arrived,
             "picked": self.picked,

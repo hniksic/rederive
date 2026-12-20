@@ -28,6 +28,7 @@ from rederive.ui.app import (
     ENTER_OPTION,
     MODE_COMPUTE,
     MODE_MENU,
+    REPLACE_PROMPT,
     RederiveApp,
 )
 from rederive.web import files as gestures
@@ -253,6 +254,8 @@ def test_a_link_is_a_file_in_the_store_like_any_other(page, storage):
     Files(page, arrived, returning).shared()
     assert returning.exists(Path(gestures.SHARED))
     assert arrived.file == Path(gestures.SHARED)
+    # Loaded as the worksheet, so saved back to it without a question.
+    assert arrived.owns(Path(gestures.SHARED))
 
 
 def test_a_worksheet_too_long_for_a_link_is_refused_in_words(page, storage):
@@ -978,6 +981,32 @@ async def test_save_asks_for_the_name_and_downloads(page, storage):
         await pilot.press(*"mine", "enter")
         assert page.downloads == [("mine.mth", "x^2\n")]
         assert band(app)[0].startswith(" COMMAND:")
+
+
+async def test_save_state_replaces_the_pages_own_settings_without_asking(page, storage):
+    """The page keeps the settings in that file unasked, so it is the program's own."""
+    storage.keep(Path(gestures.STATE), ";stored\n")
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        await pilot.press("t", "s", "s")
+        assert prompt(app)[1] == gestures.STATE
+        await pilot.press("enter")
+        assert band(app)[0].startswith(" COMMAND:")
+        assert [name for name, _ in page.downloads] == [gestures.STATE]
+
+
+async def test_save_asks_before_replacing_a_file_in_the_store(page, storage):
+    storage.keep(Path("mine.mth"), "y\n")
+    app = _app(page, storage)
+    async with app.run_test() as pilot:
+        app.session.author("x^2")
+        page.handlers["save"]()
+        await pilot.pause()
+        await pilot.press(*"mine", "enter")
+        assert message(app) == REPLACE_PROMPT
+        assert page.downloads == []
+        await pilot.press("y")
+        assert page.downloads == [("mine.mth", "x^2\n")]
 
 
 async def test_save_with_nothing_to_save_says_so_on_the_page(page, storage, monkeypatch):

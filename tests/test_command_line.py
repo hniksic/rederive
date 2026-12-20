@@ -98,6 +98,14 @@ def test_a_second_math_file_adds_to_the_first(session, files):
     assert [entry.text for entry in session.entries] == ["x + 1", "2*x", "y"]
 
 
+def test_the_first_math_file_is_the_sessions_own_and_a_second_is_not(session, files):
+    """The first is loaded into the empty worksheet, as Transfer Load would, so a save
+    replaces it without asking; a second is merged into what is already there."""
+    read(session, named(["work", "more"]))
+    assert session.owns(files / "work.mth")
+    assert not session.owns(files / "more.mth")
+
+
 def test_a_utility_file_is_read_without_being_shown(session, files):
     read(session, named(["-u", "lib"]))
     assert session.entries == []

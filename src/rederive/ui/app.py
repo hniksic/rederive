@@ -105,9 +105,12 @@ handler.
 
 Two things use the band for something other than a menu. Yes/no questions (Quit, and
 the Clear commands that discard expressions) leave the menu up without a highlight,
-with `confirm` holding the action for Y. A demo takes over the band, showing the comment
-for each step, and any key runs the next step, or shows the next page of a step's text
-where that is longer than the pane; End runs the rest without waiting.
+with `confirm` holding the action for Y. A question about the name entered on a line
+(whether a save replaces a file that isn't the session's own) leaves the line up
+instead, as it was, and any answer but Y returns to it. A demo takes over the band,
+showing the comment for each step, and any key runs the next step, or shows the next
+page of a step's text where that is longer than the pane; End runs the rest without
+waiting.
 
 Multi-question commands keep their partial answers in a state object, since each prompt
 is gone when the next appears, and since the questions asked depend on the answers, the
@@ -435,6 +438,8 @@ ENTER_TO_DERIVE = "Enter expression"
 #: Asked by Quit and the two Clear commands that discard expressions.
 ABANDON_PROMPT = "Abandon expressions (Y/N)?"
 DEFAULTS_PROMPT = "Restore factory defaults (Y/N)?"
+#: Asked by a command that writes a file, before replacing one not its own.
+REPLACE_PROMPT = "Replace existing file (Y/N)?"
 AUTHOR_PROMPT = " AUTHOR expression: "
 EDIT_PROMPT = " EDIT expression: "
 AUTHOR_TEXT_PROMPT = " AUTHOR text: "
@@ -1429,6 +1434,9 @@ class RederiveApp(App[None]):
         self.confirm: Callable[[], None] | None = None
         #: Whether that question was asked over a dialog, which the answer must close.
         self.confirmed_over = False
+        #: The mode and message of the line that question was asked over, if it was,
+        #: which the answer returns to.
+        self.confirmed_on: tuple[str, str] | None = None
         #: The dialog `_ask` last showed, so a command can redisplay it with its answer.
         self.asked: Dialog | None = None
         #: The history when Ctrl-Enter was pressed, or None. Entries the command adds
@@ -1487,6 +1495,12 @@ class RederiveApp(App[None]):
         self.resumed = MODE_MENU
         #: The state file last read or written, offered by both state commands.
         self.state_file = STATE_FILE
+        #: The state files that are this run's own, which Save State replaces without
+        #: asking: those the State commands read or wrote, and the one a browser tab
+        #: keeps the settings in (see `rederive.web.files`). Settings are shared by the
+        #: windows, so these belong to the app rather than to a session. The name
+        #: `state_file` starts as isn't one until something reads or writes it.
+        self.state_files: set[Path] = set()
         #: Each amount menu's cursor, kept across invocations since Derive opens it on
         #: the last choice.
         self.amounts = {
@@ -1761,7 +1775,9 @@ class RederiveApp(App[None]):
         self.place_windows()
         editor = self.editor
         self.query_one("#menu").display = (
-            editor is None and self.mode not in PROMPT_MODES
+            editor is None
+            and self.mode not in PROMPT_MODES
+            and self.confirmed_on is None
         )
         self.query_one("#fields").display = editor is not None
         if editor is not None:
@@ -2048,6 +2064,7 @@ class RederiveApp(App[None]):
         self.mode = MODE_MENU
         self.confirm = None
         self.confirmed_over = False
+        self.confirmed_on = None
         self.choosing = None
         self.closed_window = False
         self.popup = None
@@ -4789,35 +4806,60 @@ class RederiveApp(App[None]):
         line.cursor_position = len(name)
 
     def _save(self, name: str) -> None:
-        self._written(lambda: self.session.save(worksheet.path_of(name), *self.block))
+        path = worksheet.path_of(name)
+        self._writing(path, lambda: self.session.save(path, *self.block))
 
     def _save_source(self, language: Language, name: str) -> None:
         path = worksheet.path_of(name, language.suffix)
-        self._written(lambda: self.session.save_source(path, language, *self.block))
+        self._writing(path, lambda: self.session.save_source(path, language, *self.block))
 
     def _save_markdown(self, name: str) -> None:
         path = worksheet.path_of(name, markdown.SUFFIX)
-        self._written(lambda: self.session.save_markdown(path, *self.block))
+        self._writing(path, lambda: self.session.save_markdown(path, *self.block))
 
     def _print(self, name: str) -> None:
         path = worksheet.path_of(name, printout.SUFFIX)
         chosen = self._printed()
-        self._written(lambda: self.session.print_document(path, chosen))
+        self._writing(path, lambda: self.session.print_document(path, chosen))
 
     def _save_state(self, name: str) -> None:
         path = worksheet.path_of(name, state.SUFFIX)
-        if self._written(lambda: self.session.save_state(path)):
-            self.state_file = str(path)
+        owned = worksheet.absolute(path) in self.state_files
+        self._writing(path, partial(self._write_state, path), owned)
 
-    def _written(self, write: Callable[[], object]) -> bool:
+    def _write_state(self, path: Path) -> None:
+        """Write the state file, which the State commands offer from then on, and which
+        is this run's own."""
+        self.session.save_state(path)
+        self.state_file = str(path)
+        self.state_files.add(worksheet.absolute(path))
+
+    def _writing(
+        self, path: Path, write: Callable[[], object], owned: bool | None = None
+    ) -> None:
+        """Run a save to `path`, first asking whether to replace a file already there
+        unless it is `owned`, which by default means the session's own (see
+        `Session.owns`).
+
+        Any answer but Y returns to the name, to be corrected. A directory is not asked
+        about, since writing it fails anyway.
+        """
+        if owned is None:
+            owned = self.session.owns(path)
+        storage = platform.current().storage()
+        if owned or not storage.exists(path) or storage.is_directory(path):
+            self._written(write)
+            return
+        self._confirm_on_line(partial(self._written, write), REPLACE_PROMPT, ENTER_FILE)
+
+    def _written(self, write: Callable[[], object]) -> None:
         """Run a save, leaving the name up for correction if writing fails."""
         try:
             write()
         except OSError:
             self._refuse_file(CANNOT_WRITE)
-            return False
+            return
         self._end_prompt(self.session.take_notice() or ENTER_OPTION)
-        return True
 
     def _load(self, name: str) -> None:
         self._read(name, self.session.load)
@@ -4833,7 +4875,9 @@ class RederiveApp(App[None]):
 
     def _load_state(self, name: str) -> None:
         if self._read(name, self.session.load_state, state.SUFFIX, UNSET):
-            self.state_file = str(worksheet.path_of(name, state.SUFFIX))
+            path = worksheet.path_of(name, state.SUFFIX)
+            self.state_file = str(path)
+            self.state_files.add(worksheet.absolute(path))
 
     def _read(
         self,
@@ -5910,9 +5954,39 @@ class RederiveApp(App[None]):
         self.confirmed_over = True
         self._ask_confirm(confirmed)
 
+    def _confirm_on_line(
+        self, confirmed: Callable[[], None], question: str, message: str
+    ) -> None:
+        """Ask a yes/no question about what was entered on the line, with the line still
+        up as it was; `message` is what the message line says when it is back.
+
+        The line is disabled while the question is up, so that neither a key nor a click
+        reaches it: typing answers the question, and a click doesn't take the keys or
+        move the cursor. The cursor and selection stay as they were for the answer to
+        return to.
+        """
+        self.confirmed_on = (self.mode, message)
+        self._close_list()
+        self.set_focus(None)
+        self.query_one(PromptLine).disabled = True
+        self._ask_confirm(confirmed, question)
+
     def _answer_confirm(self, yes: bool) -> None:
-        """Y runs the command; anything else returns to the menu it came from."""
+        """Y runs the command; anything else returns to the menu it came from, or to the
+        line the question was asked over, which stays up to be corrected."""
         confirmed, self.confirm = self.confirm, None
+        on_line, self.confirmed_on = self.confirmed_on, None
+        if on_line is not None:
+            # Back on the line first, so that the command finds its prompt up as it
+            # left it, and can leave it up.
+            self.mode, self.message = on_line
+            line = self.query_one(PromptLine)
+            line.disabled = False
+            line.focus()
+            self.refresh_screen()
+            if yes and confirmed is not None:
+                confirmed()
+            return
         self.mode = MODE_MENU
         if self.confirmed_over:
             self.confirmed_over = False
@@ -6186,6 +6260,7 @@ class RederiveApp(App[None]):
         """Hide the prompt band and show the menu band."""
         self._close_list()
         self.query_one(PromptLine).value = ""
+        self.query_one(PromptLine).disabled = False
         self.query_one(AuthorText).value = ""
         self.query_one("#prompt-band").display = False
         self.query_one("#menu").display = True

@@ -645,6 +645,11 @@ class Session:
         self._preferred_owner: Entry | None = None
         #: The file this session was last saved to or read from, if any.
         self.file: Path | None = None
+        #: The files that are this session's own, which a save replaces without asking:
+        #: those it wrote, and the math files it loaded. Not every `file` is: a file
+        #: merged, a data file, or the math file named after a Derive for Windows
+        #: worksheet was never the worksheet's. See `owns`.
+        self.owned: set[Path] = set()
         #: The file the history was last loaded or merged from, if any. A worksheet
         #: read from a binary file has no `file`, as it is saved elsewhere, but a `LOAD`
         #: in it still looks beside it.
@@ -709,6 +714,7 @@ class Session:
         other.anchor = self.anchor
         other.extra = self.extra
         other.file = self.file
+        other.owned = set(self.owned)
         other.source = self.source
         other.removed = list(self.removed)
         other.renumbered = self.renumbered
@@ -736,8 +742,8 @@ class Session:
     def snapshot(self) -> Snapshot:
         """The state an undo would return to, as of now (see `rederive.model.undo`).
 
-        `file` and `source` are left out, as are the messages waiting to be taken and
-        the memory of the operand last selected.
+        `file`, `source` and `owned` are left out, as are the messages waiting to be
+        taken and the memory of the operand last selected.
         """
         return Snapshot(
             entries=tuple(self.entries),
@@ -2832,6 +2838,7 @@ class Session:
         records = self._records(first, last)
         platform.current().storage().write(path, self._file_text(records))
         self.file = path
+        self.owned.add(worksheet.absolute(path))
         block = list(self._block(first, last))
         notices = []
         hidden = sum(record.annotation == worksheet.HIDDEN for record in records)
@@ -3066,6 +3073,7 @@ class Session:
         )
         platform.current().storage().write(path, text)
         self.file = path
+        self.owned.add(worksheet.absolute(path))
         return len(entries)
 
     def save_markdown(
@@ -3094,6 +3102,7 @@ class Session:
         )
         platform.current().storage().write(path, text)
         self.file = path
+        self.owned.add(worksheet.absolute(path))
         return len(entries)
 
     def print_document(self, path: Path, chosen: Sequence[int] | None = None) -> int:
@@ -3106,6 +3115,7 @@ class Session:
         """
         document = printout.document(self.printout_pages(chosen), path.stem)
         platform.current().storage().export(path, document, printout.MEDIA_TYPE)
+        self.owned.add(worksheet.absolute(path))
         return len(self.entries) if chosen is None else len(chosen)
 
     def print_pages(
@@ -3195,13 +3205,29 @@ class Session:
         The file is read before the history is cleared, so a bad path loses nothing.
 
         A Derive for Windows worksheet loads too; see `_read_worksheet`.
+
+        A math file loaded is the session's own (see `owns`), saved again without a
+        question, but not a Derive for Windows worksheet, which is saved elsewhere.
         """
         contents = worksheet.read(path)
         self.entries = []
         self.selected = None
         self.route = ()
         self._next_number = 1
-        return self._read(path, contents)
+        report = self._read(path, contents)
+        if not isinstance(contents, dfw.Worksheet):
+            self.owned.add(worksheet.absolute(path))
+        return report
+
+    def owns(self, path: Path) -> bool:
+        """Whether `path` is a file this session wrote or loaded as its worksheet,
+        which a save may replace without asking.
+
+        A file merged is not: the worksheet didn't come from it, and replacing a
+        fragment with the whole worksheet is worth a question. Nor is a data or utility
+        file, or a demonstration.
+        """
+        return worksheet.absolute(path) in self.owned
 
     def merge(self, path: Path) -> LoadReport:
         """Append the expressions in `path` to the history.
