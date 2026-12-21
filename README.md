@@ -1,13 +1,10 @@
 # Rederive - a friendly mathematical assistant
 
-Rederive is a from-scratch reimplementation of Derive, the classic DOS computer algebra
-system. Written on top of [SymPy](https://www.sympy.org/en/index.html), it simplifies,
-solves, expands and plots a wide range of mathematical expressions and equations, both
-symbolically and numerically, through an interactive menu-driven interface. What sets it
-apart from SymPy in a Jupyter notebook is how it treats the user: Rederive reads `ax+b` or
-`sin^2x` the way a mathematician would, and displays every result nicely typeset right in
-the terminal. The UI, inspired by Derive, is tiny and opinionated, but discoverable and
-user-friendly.
+Rederive is a TUI computer algebra system, a reboot of the classic [Derive for the IBM
+PC](https://en.wikipedia.org/wiki/Derive_(computer_algebra_system)). It solves and plots
+symbolic expressions, using [SymPy](https://www.sympy.org/en/index.html) as the underlying
+math engine. It's designed for ease of use and accepts the usual mathematical notation,
+such as `ax+b` or `sin^2x`.
 
 <h3 align="center"><a href="https://hniksic.github.io/rederive/">Try it live in your browser</a></h3>
 <p align="center"><sub>(Takes a moment to load on the first visit.)</sub></p>
@@ -31,10 +28,11 @@ Python offers built-in infinite-precision arithmetic, a rich scientific ecosyste
 [SymPy](https://www.sympy.org/en/index.html) for symbolic math. Rederive uses these to
 implement a user-friendly CAS heavily inspired by Derive.
 
-Much like the DOS Derive, Rederive runs in a text-mode terminal. It follows the look&feel
-of the original, but adopts many 21st century idioms. For example, the display assumes a
-modern Unicode terminal, mouse buttons and scroll wheel work, plots use OpenGL, and
-editing supports the system clipboard and undo/redo.
+Rederive's UI is modeled on the DOS versions of Derive. It runs in a text-mode terminal
+and follows the look&feel of the original, but adopts many 21st century idioms. For
+example, the display makes use of Unicode, the mouse buttons and scroll wheel work, plots
+use OpenGL, and editing supports the system clipboard and undo/redo. The language and
+built-in functions are compatible with Derive 6 wherever possible.
 
 ## Installing
 
