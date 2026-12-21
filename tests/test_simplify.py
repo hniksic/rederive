@@ -2408,9 +2408,9 @@ RECTANGULAR_PRODUCTS = [
 
 #: A power that is not plainly written still has real radicals for its parts, and they
 #: are used where one part cancels: in a term added to its conjugate or taken from it,
-#: and in a product. The first two are Derive 6's answers. The last four stand: the
-#: parts don't cancel, the result would be a difference of nested roots, a seventh of a
-#: turn has no radicals, and the base is not a number.
+#: and in a product. The first two are Derive 6's answers. Where the parts don't cancel,
+#: a square root is in rectangular form anyway (see `RECTANGULAR_ROOTS`), and the terms
+#: are collected; a seventh of a turn has no radicals and stands.
 CANCELLED_PARTS = [
     ("SQRT(1 + #i) + SQRT(1 - #i)", "SQRT(2*SQRT(2) + 2)"),
     ("SQRT(1 + #i) - SQRT(1 - #i)", "#i*SQRT(2*SQRT(2) - 2)"),
@@ -2432,16 +2432,95 @@ CANCELLED_PARTS = [
     ("(-1)^(1/5) + (-1)^(-1/5)", "SQRT(5)/2 + 1/2"),
     ("SQRT(1 + 2*#i)*SQRT(1 - 2*#i)", "SQRT(5)"),
     ("(1 + 2*#i)^(3/2)*(1 - 2*#i)^(3/2)", "5*SQRT(5)"),
-    ("SQRT(1 + #i) + 2*SQRT(1 - #i)", "SQRT(1 + #i) + 2*SQRT(1 - #i)"),
-    ("(1 + 2*#i)^(3/2) + (1 - 2*#i)^(3/2)", "(1 + 2*#i)^(3/2) + (1 - 2*#i)^(3/2)"),
+    (
+        "SQRT(1 + #i) + 2*SQRT(1 - #i)",
+        "3*SQRT(2*SQRT(2) + 2)/2 - #i*SQRT(2*SQRT(2) - 2)/2",
+    ),
+    (
+        "(1 + 2*#i)^(3/2) + (1 - 2*#i)^(3/2)",
+        "SQRT(2*SQRT(5) + 2) - 2*SQRT(2*SQRT(5) - 2)",
+    ),
     ("(-1)^(1/7) + (-1)^(-1/7)", "(-1)^(1/7) - (-1)^(6/7)"),
-    ("SQRT(x + #i) + SQRT(x - #i)", "SQRT(x - #i) + SQRT(x + #i)"),
+    ("SQRT(x + #i) + SQRT(x - #i)", "SQRT(2*SQRT(x^2 + 1) + 2*x)"),
 ]
 
 
 @pytest.mark.parametrize(("text", "expected"), CANCELLED_PARTS, ids=str)
 def test_complex_powers_are_real_radicals_where_a_part_cancels(text, expected):
     assert simp(text) == expected
+
+
+#: A square root of `a + b*#i` is `SQRT((r + a)/2) + #i*SIGN(b)*SQRT((r - a)/2)`, with
+#: `r = SQRT(a^2 + b^2)`. Derive 6 simplifies `SQRT(1 + 2*#i)` to `SQRT(2*SQRT(5) +
+#: 2)/2 + #i*SQRT(2*SQRT(5) - 2)/2`, and so with parts that are roots of rationals, and
+#: other half-integer powers. Beside another complex power that stays, a root stays
+#: too: the product is polar form anyway.
+#:
+#: Derive 6 simplifies `SQRT(a + b*#i)` to `SQRT(2)*SQRT(SQRT(a^2 + b^2) + a)/2 +
+#: SQRT(2)*#i*SQRT(SQRT(a^2 + b^2) - a)*SIGN(b)/2` for any `a` and `b`. That is wrong at
+#: `b = 0` for a negative `a`, where `SIGN(b)` is 0: `SQRT(-4)` is `2*#i`, and the
+#: formula gives 0. So here the form is taken only where it holds for every value: `b`
+#: proved nonzero, with its sign where that is known, or `a` proved nonnegative. A `b`
+#: proved nonnegative also takes the form with no `SIGN`: where it is 0 the form gives
+#: `#i*SQRT(-a)` for a negative `a`, which is right; a `b` proved nonpositive doesn't,
+#: as `-#i*SQRT(-a)` would be wrong there. A part that isn't plainly real, as `LN(x)`
+#: isn't, leaves the root as it is.
+RECTANGULAR_ROOTS = [
+    ("SQRT(1 + 2*#i)", "SQRT(2*SQRT(5) + 2)/2 + #i*SQRT(2*SQRT(5) - 2)/2", None),
+    ("SQRT(3 + 4*#i)", "2 + #i", None),
+    ("SQRT(1 - SQRT(2)*#i)", "SQRT(2*SQRT(3) + 2)/2 - #i*SQRT(2*SQRT(3) - 2)/2", None),
+    (
+        "SQRT(SQRT(2) + #i)",
+        "SQRT(2*SQRT(3) + 2*SQRT(2))/2 + #i*SQRT(2*SQRT(3) - 2*SQRT(2))/2",
+        None,
+    ),
+    (
+        "(1 + 2*#i)^(3/2)",
+        "SQRT(2*SQRT(5) + 2)/2 - SQRT(2*SQRT(5) - 2) + #i*SQRT(2*SQRT(5) - 2)/2"
+        " + #i*SQRT(2*SQRT(5) + 2)",
+        None,
+    ),
+    ("1/SQRT(1 + 2*#i)", "SQRT(10*SQRT(5) + 10)/10 - #i*SQRT(10*SQRT(5) - 10)/10", None),
+    ("(-1)^(1/8)*(-1)^(1/5)*SQRT(1 + #i)", "(-1)^(13/40)*SQRT(1 + #i)", None),
+    ("SQRT(a + b*#i)", "SQRT(a + #i*b)", None),
+    (
+        "SQRT(x + #i)",
+        "SQRT(2)*SQRT(SQRT(x^2 + 1) + x)/2 + SQRT(2)*#i*SQRT(SQRT(x^2 + 1) - x)/2",
+        None,
+    ),
+    (
+        "SQRT(x - 2*#i)",
+        "SQRT(2)*SQRT(SQRT(x^2 + 4) + x)/2 - SQRT(2)*#i*SQRT(SQRT(x^2 + 4) - x)/2",
+        None,
+    ),
+    (
+        "SQRT(x^2 + #i*y)",
+        "SQRT(2)*SQRT(SQRT(x^4 + y^2) + x^2)/2"
+        " + SQRT(2)*#i*SQRT(SQRT(x^4 + y^2) - x^2)*SIGN(y)/2",
+        None,
+    ),
+    (
+        "SQRT(x + #i*y)",
+        "SQRT(2)*SQRT(SQRT(x^2 + y^2) + x)/2 + SQRT(2)*#i*SQRT(SQRT(x^2 + y^2) - x)/2",
+        declared("y :epsilon Real (0, inf)"),
+    ),
+    ("SQRT(-x^2 + #i*y)", "SQRT(-x^2 + #i*y)", None),
+    (
+        "SQRT(a + #i*ABS(b))",
+        "SQRT(2)*SQRT(SQRT(a^2 + b^2) + a)/2 + SQRT(2)*#i*SQRT(SQRT(a^2 + b^2) - a)/2",
+        None,
+    ),
+    ("SQRT(x - #i*y^2)", "SQRT(x - #i*y^2)", None),
+    ("SQRT(LN(x) + #i)", "SQRT(LN(x) + #i)", None),
+    ("SQRT(x + #i)", "SQRT(x + #i)", COMPLEX_X),
+]
+
+
+@pytest.mark.parametrize(("text", "expected", "context"), RECTANGULAR_ROOTS, ids=str)
+def test_a_square_root_of_a_complex_sum_is_written_in_rectangular_form(
+    text, expected, context
+):
+    assert simp(text, context) == expected
 
 
 #: A square root of a negative number is the imaginary unit times the root of its

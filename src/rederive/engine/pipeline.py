@@ -9409,10 +9409,15 @@ def _rectangular(expression: sp.Basic) -> sp.Basic:
     `-2 + 2*#i` and the principal `(-8)^(1/3)` is `1 + SQRT(3)*#i`. Sympy reaches
     neither on its own.
 
-    Only powers with numeric base and exponent qualify, since `(-x)^(1/3)` depends on
-    `x`. And only when both parts come out plainly written: the seventh root of -1
-    would be `COS(pi/7) + #i*SIN(pi/7)`, polar form in disguise, and the fifth root
-    needs nested radicals, so both are left alone.
+    A numeric power qualifies when both parts come out plainly written: the seventh
+    root of -1 would be `COS(pi/7) + #i*SIN(pi/7)`, polar form in disguise, and the
+    fifth root needs nested radicals, so both are left alone. A half-integer power of
+    `a + b*#i` with parts made of rationals and their roots is the exception: its parts
+    are square roots of sums of square roots (see `_root_parts`), which is how Derive 6
+    writes them, `SQRT(1 + 2*#i)` being `SQRT(2*SQRT(5) + 2)/2 + #i*SQRT(2*SQRT(5) -
+    2)/2`. Only numeric powers qualify here, since `(-x)^(1/3)` depends on `x`; a square
+    root with a variable in it is taken apart where that holds for every value of the
+    variables, by `_symbolic_roots_in_rectangular`.
 
     Powers multiplied together are taken as one number first (see
     `_product_in_rectangular`), since their product can be plainly written where none
@@ -9424,16 +9429,37 @@ def _rectangular(expression: sp.Basic) -> sp.Basic:
     expression = expression.replace(
         lambda e: e.is_Add or e.is_Mul, _one_part_cancelled, simultaneous=False
     )
-    return expression.replace(_is_complex_power, _in_rectangular, simultaneous=False)
+    held = _beside_complex_powers(expression)
+    return expression.replace(
+        lambda e: _is_complex_power(e) or (_is_off_the_line(e) and e.exp.q == 2),
+        lambda e: _in_rectangular(e, nested=e not in held),
+        simultaneous=False,
+    )
+
+
+def _beside_complex_powers(expression: sp.Basic) -> set[sp.Basic]:
+    """The non-real numeric powers that are factors of a product with another one,
+    which `_product_in_rectangular` has left: `(-1)^(13/40)*SQRT(1 + #i)` is no
+    clearer with the root's parts written out, the product being polar form anyway."""
+    held: set[sp.Basic] = set()
+    for product in expression.atoms(sp.Mul):
+        powers = [
+            factor
+            for factor in product.args
+            if _is_complex_power(factor) or _is_turn(factor) or _is_off_the_line(factor)
+        ]
+        if len(powers) > 1:
+            held.update(powers)
+    return held
 
 
 def _one_part_cancelled(expression: sp.Basic) -> sp.Basic:
     """Write a product of non-real numeric powers, or two terms of a sum with such
     powers, over real radicals where the real or the imaginary part cancels.
 
-    A power that is not plainly written in rectangular form stands, but its parts are
-    still real radicals, and what is left when one of them cancels is no longer polar
-    form in disguise: a term added to its conjugate is twice its real part, so
+    A power whose rectangular form is not plainly written may still have real radicals
+    for its parts, and what is left when one of them cancels is no longer polar form in
+    disguise: a term added to its conjugate is twice its real part, so
     `SQRT(1 + #i) + SQRT(1 - #i)` is `SQRT(2*SQRT(2) + 2)`, and a term less its
     conjugate is twice its imaginary part, `#i*SQRT(2*SQRT(2) - 2)`. Likewise
     `SQRT(1 + 2*#i)*SQRT(1 - 2*#i)` is `SQRT(5)`. The cancellation is the exact one of
@@ -9547,8 +9573,9 @@ def _times(
 
 
 def _root_parts(power: sp.Pow) -> tuple[sp.Basic, sp.Basic] | None:
-    """The parts of `(a + b*#i)^(k/2)` for rational `a` and `b`, `b` other than 0, and
-    odd `k`, or None for another power.
+    """The parts of `(a + b*#i)^(k/2)` for odd `k` and real `a` and `b` made of
+    rationals and their roots, `b` of a sign that is proved, or None for another
+    power.
 
     The principal `SQRT(a + b*#i)` has the real part `SQRT((m + a)/2)` and the imaginary
     part `SIGN(b)*SQRT((m - a)/2)`, where `m` is the modulus `SQRT(a^2 + b^2)`. For a
@@ -9566,13 +9593,22 @@ def _root_parts(power: sp.Pow) -> tuple[sp.Basic, sp.Basic] | None:
         square = sp.Abs(power.base) ** (-power.exp.p)
         return sp.expand(real / square), sp.expand(-imaginary / square)
     real, imaginary = power.base.as_real_imag()
-    if not (real.is_Rational and imaginary.is_Rational and imaginary):
+    if not (_algebraic_part(real) and _algebraic_part(imaginary)):
         return None
-    modulus = sp.sqrt(real**2 + imaginary**2)
-    sign = 1 if imaginary > 0 else -1
+    sign = _known_sign(imaginary) or proved_sign(imaginary)
+    if not sign:
+        return None
+    modulus = sp.sqrt(sp.expand(real**2 + imaginary**2))
     root = (sp.sqrt((modulus + real) / 2), sign * sp.sqrt((modulus - real) / 2))
     whole = sp.expand((real + sp.I * imaginary) ** ((power.exp.p - 1) // 2))
     return _times(whole.as_real_imag(), root)
+
+
+def _algebraic_part(part: sp.Basic) -> bool:
+    """Whether `part` is a real number made of rationals and their real roots."""
+    return bool(part.is_number) and all(
+        atom.is_Rational for atom in part.atoms(sp.Atom)
+    ) and not part.has(sp.I, sp.Function)
 
 
 def _roots_folded(value: sp.Basic) -> sp.Basic:
@@ -9694,11 +9730,96 @@ def _is_complex_power(expression: sp.Basic) -> bool:
     )
 
 
-def _in_rectangular(expression: sp.Basic) -> sp.Basic:
+def _in_rectangular(expression: sp.Basic, nested: bool = True) -> sp.Basic:
+    """A numeric power in rectangular form where its parts are plainly written, or, if
+    `nested`, a half-integer power of `a + b*#i` in its parts as `_root_parts` gives
+    them."""
     parts = sp.expand_complex(expression)
-    if parts == expression or not _plainly_written(parts):
+    if parts != expression and _plainly_written(parts):
+        return parts
+    if not nested or expression.exp.q != 2:
         return expression
-    return parts
+    found = _root_parts(expression)
+    if found is None:
+        return expression
+    real, imaginary = found
+    # Term by term, so that the parts of conjugates added together cancel.
+    return _roots_folded(real) + sp.Add(
+        *(sp.I * term for term in sp.Add.make_args(_roots_folded(imaginary)))
+    )
+
+
+def _symbolic_roots_in_rectangular(expression: sp.Basic) -> sp.Basic:
+    """Each square root of a complex sum with a variable in it in rectangular form where
+    that holds for every value of the variables (see `_symbolic_root_in_rectangular`).
+
+    Unlike a number's, it is an identity rather than a spelling, so that the normal
+    form takes the factor `SQRT(2)` into the root or leaves it out as it does elsewhere:
+    `SQRT(x + #i) + SQRT(x - #i)` is `SQRT(2*SQRT(x^2 + 1) + 2*x)`.
+    """
+    return expression.replace(
+        _is_symbolic_complex_root, _symbolic_root_in_rectangular, simultaneous=False
+    )
+
+
+def _is_symbolic_complex_root(expression: sp.Basic) -> bool:
+    return (
+        isinstance(expression, sp.Pow)
+        and expression.exp is sp.S.Half
+        and expression.base.is_Add
+        and not expression.base.is_number
+        and expression.base.has(sp.I)
+    )
+
+
+def _symbolic_root_in_rectangular(power: sp.Pow) -> sp.Basic:
+    """`SQRT(a + b*#i)` for real `a` and `b` with a variable in them, in rectangular
+    form where that holds for every value of the variables, else as it is.
+
+    The principal root is `SQRT(2)*SQRT(r + a)/2 + SQRT(2)*#i*SQRT(r - a)*SIGN(b)/2`,
+    with `r = SQRT(a^2 + b^2)`, wherever `b` is not 0, and also where `b` is 0 and `a`
+    is not negative. Derive 6 writes it so for any `a` and `b`, but with `SIGN(0) = 0`
+    it is wrong at `b = 0` for a negative `a`: `SQRT(-4)` is `2*#i`, and the formula
+    gives 0. So it is applied where `b` is proved nonzero, with its sign where that is
+    known, or where `a` is proved nonnegative. A `b` proved nonnegative takes the sign
+    1 also where it may be 0: there the form is `#i*SQRT(-a)` for a negative `a`, and
+    `SQRT(a)` for another, both right. A `b` proved nonpositive doesn't: -1 would give
+    `-#i*SQRT(-a)`. The parts must be real as written, each term of the sum real or
+    `#i` times a real, so that taking them apart introduces no `RE` or `IM`.
+    """
+    parts = _plain_parts(power.base)
+    if parts is None:
+        return power
+    real, imaginary = parts
+    if imaginary.is_extended_nonnegative:
+        sign = sp.S.One
+    elif imaginary.is_extended_negative:
+        sign = sp.S.NegativeOne
+    elif imaginary.is_zero is False or real.is_extended_nonnegative:
+        sign = sp.sign(imaginary)
+    else:
+        return power
+    modulus = sp.sqrt(sp.expand(real**2 + imaginary**2))
+    half = sp.sqrt(2) / 2
+    return half * sp.sqrt(modulus + real) + sp.I * sign * half * sp.sqrt(modulus - real)
+
+
+def _plain_parts(total: sp.Add) -> tuple[sp.Basic, sp.Basic] | None:
+    """The real and imaginary parts of a sum whose every term is real or `#i` times a
+    real, both present, or None."""
+    real: list[sp.Basic] = []
+    imaginary: list[sp.Basic] = []
+    for term in total.args:
+        coefficient = term.as_coefficient(sp.I)
+        if coefficient is not None and coefficient.is_extended_real is True:
+            imaginary.append(coefficient)
+        elif term.is_extended_real is True:
+            real.append(term)
+        else:
+            return None
+    if not (real and imaginary):
+        return None
+    return sp.Add(*real), sp.Add(*imaginary)
 
 
 def _plainly_written(value: sp.Basic) -> bool:
@@ -10567,6 +10688,9 @@ _IDENTITIES = (
           "PHASE(#i*x) is pi*SIGN(x)/2 for a real x"),
     _Rule("negative radicands", _negative_radicands, forced,
           "SQRT(z) is #i*SQRT(-z) for a negative z"),
+    _Rule("rectangular roots", _symbolic_roots_in_rectangular, forced,
+          "SQRT(x + #i) is SQRT(2)*SQRT(SQRT(x^2 + 1) + x)/2 + "
+          "SQRT(2)*#i*SQRT(SQRT(x^2 + 1) - x)/2 for a real x"),
     _Rule("signs", folded_signs, forced,
           "ABS(u)*SIGN(u) is u and u/ABS(u) is SIGN(u), for a real u"),
     _Rule("signs of reciprocals", _signs_of_reciprocals, forced,
