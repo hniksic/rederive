@@ -6,7 +6,7 @@ properly, or skip the binaries and run Rederive from source.
 
 The binaries want a system from the last few years: Ubuntu 22.04, Debian 12 or RHEL 9
 and newer on Linux, macOS 13 and newer, Windows 10 and newer. They are a bit over a
-hundred megabytes to download. From source, Rederive asks for Python 3.11 and nothing
+hundred megabytes to download. From source, Rederive asks for Python 3.14 and nothing
 else.
 
 ## Trying it out
