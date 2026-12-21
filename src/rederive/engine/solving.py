@@ -2581,7 +2581,7 @@ def _values(
             return sp.S.EmptySet if not polynomial.is_zero else sp.S.Complexes
         found = (
             _binomial_roots(polynomial)
-            or _cardano_factored(polynomial)
+            or _factored_by_formulas(polynomial)
             or sp.roots(polynomial, trig=True)
         )
         if not found or sum(found.values()) != polynomial.degree():
@@ -3136,16 +3136,20 @@ def _binomial_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
     return {modulus * root: 1 for root in unity}
 
 
-def _cardano_factored(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
-    """The roots of a rational polynomial with a cubic factor handled by `_cardano_roots`,
-    each factor solved separately, or None. Since `roots` also factors over the
-    rationals, this loses nothing.
+def _factored_by_formulas(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
+    """The roots of a polynomial with real coefficients that has a factor written by
+    formula, each factor solved separately, or None. The formulas are Cardano's for a
+    cubic with one real root (see `_cardano_roots`) and the square roots of conjugate
+    pairs for a polynomial in the square of the variable (see `_even_roots`). Since
+    `roots` also factors, this loses nothing.
     """
     try:
-        if polynomial.degree() < 3 or polynomial.domain not in (sp.ZZ, sp.QQ):
+        if polynomial.degree() < 3 or not _real_coefficients(polynomial):
             return None
         _, factors = polynomial.factor_list()
-        written = [_cardano_roots(factor) for factor, _ in factors]
+        written = [
+            _cardano_roots(factor) or _even_roots(factor) for factor, _ in factors
+        ]
         if not any(written):
             return None
         found: dict[sp.Basic, int] = {}
@@ -3157,26 +3161,112 @@ def _cardano_factored(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
         return None
 
 
-def _cardano_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
-    """The roots of an irreducible rational cubic with one real root, in Cardano's
-    radicals as the original writes them, or None.
+def _real_coefficients(polynomial: sp.Poly) -> bool:
+    """Whether the coefficients of `polynomial` are rational, or polynomials with
+    rational coefficients in real parameters."""
+    domain = polynomial.domain
+    if domain in (sp.ZZ, sp.QQ):
+        return True
+    return (
+        domain.is_PolynomialRing
+        and domain.domain in (sp.ZZ, sp.QQ)
+        and all(symbol.is_extended_real is True for symbol in domain.symbols)
+    )
 
-    For the depressed cubic `t^3 + p*t + q`, the real root is `u + v`, the real cube
-    roots of `-q/2 +- SQRT(D)` with `D = q^2/4 + p^3/27` positive, and the complex pair
-    is `-(u + v)/2 +- SQRT(3)*#i*(u - v)/2`. `roots` would write `v` as `-p/(3*u)`.
-    `_real_cube_root` keeps negative radicands from being taken on the complex
-    principal branch.
+
+@dataclass(frozen=True)
+class _Cardano:
+    """Cardano's radicals for a cubic with real coefficients and one real root.
+
+    The roots are `shift + U + V` and `shift - (U + V)/2 +- SQRT(3)*#i*(U - V)/2`,
+    with `U` and `V` the real cube roots that the formula adds, each `scale` times a
+    sign times a real cube root of a positive radicand: `U = scale*first` and `V =
+    scale*second`. `depressed` is the `p` of the depressed cubic `t^3 + p*t + q`, and
+    `U*V = -p/3`.
     """
-    if polynomial.degree() != 3 or polynomial.domain not in (sp.ZZ, sp.QQ):
+
+    shift: sp.Basic
+    scale: sp.Basic
+    first: sp.Basic
+    second: sp.Basic
+    depressed: sp.Basic
+
+    @property
+    def real(self) -> sp.Basic:
+        return self.shift + self.scale * (self.first + self.second)
+
+    def pair(self) -> _Pair:
+        """The two complex roots as a conjugate pair. The square of their modulus is
+        `(shift - (U + V)/2)^2 + 3*(U - V)^2/4`, which is `shift^2 - shift*(U + V) +
+        U^2 + V^2 - U*V`, and `U*V` is `-p/3`."""
+        first, second, shift = self.first, self.second, self.shift
+        scaled = shift / self.scale
+        square = sp.expand(
+            first**2
+            + second**2
+            + (self.depressed / 3 + shift**2) / self.scale**2
+            - scaled * (first + second)
+        )
+        return _Pair(
+            self.scale,
+            sp.expand(scaled - (first + second) / 2),
+            sp.sqrt(3) * (first - second) / 2,
+            _root_of_sum(square),
+        )
+
+
+def _cardano(polynomial: sp.Poly) -> _Cardano | None:
+    """Cardano's radicals for an irreducible cubic with a numeric leading coefficient
+    and real coefficients, rational or polynomials in real parameters, where it has
+    one real root, or None. A parameter's values must all agree: the discriminant
+    `D = q^2/4 + p^3/27` of the depressed cubic `t^3 + p*t + q` is proved positive,
+    and the sign of each radicand `-q/2 +- SQRT(D)` is proved.
+
+    With parameters, the radicands are written as Derive 6 writes them: for `x^3 + x =
+    a`, `D` is `(27*a^2 + 4)/108`, and the radicands are `SQRT(3)/18` times
+    `SQRT(27*a^2 + 4) +- 3*SQRT(3)*a`, the first positive for every `a` and the second
+    negative, so that the real root is `2^(2/3)*SQRT(3)*(v - u)/6` with `u` and `v` the
+    cube roots of `SQRT(27*a^2 + 4) -+ 3*SQRT(3)*a`. Where `p` is positive, as here,
+    so is `D`, and `SQRT(D)` outweighs `q/2`.
+    """
+    if polynomial.degree() != 3 or not _real_coefficients(polynomial):
+        return None
+    leading = polynomial.LC()
+    if not (leading.is_number and leading.is_nonzero):
         return None
     if not polynomial.is_irreducible:
         return None
-    leading, b, c, d = (sp.Rational(k) for k in polynomial.all_coeffs())
-    b, c, d = b / leading, c / leading, d / leading
+    _, b, c, d = (sp.sympify(k) / leading for k in polynomial.all_coeffs())
     shift = -b / 3
-    p = c - b**2 / 3
-    q = 2 * b**3 / 27 - b * c / 3 + d
-    discriminant = q**2 / 4 + p**3 / 27
+    p = sp.expand(c - b**2 / 3)
+    q = sp.expand(2 * b**3 / 27 - b * c / 3 + d)
+    discriminant = sp.expand(q**2 / 4 + p**3 / 27)
+    if discriminant.is_number:
+        return _rational_cardano(shift, p, q, discriminant)
+    if not (p.is_positive or discriminant.is_positive):
+        return None
+    # `D` is `content*primitive`, and the radicands are `-q/2 +- SQRT(content)*SQRT(
+    # primitive)`, which is `SQRT(content)` times `SQRT(primitive) -+ offset`.
+    content, primitive = discriminant.as_content_primitive()
+    root = sp.sqrt(content)
+    offset = sp.expand(q / (2 * root))
+    scale, upper = sp.expand(sp.sqrt(primitive) - offset).as_content_primitive()
+    lower = sp.expand((-sp.sqrt(primitive) - offset) / scale)
+    roots = []
+    for radicand in (upper, lower):
+        sign = 1 if radicand.is_positive else -1 if radicand.is_negative else None
+        if sign is None:
+            return None
+        roots.append(sign * sp.Pow(sp.expand(sign * radicand), sp.Rational(1, 3)))
+    return _Cardano(shift, (root * scale) ** sp.Rational(1, 3), *roots, p)
+
+
+def _rational_cardano(
+    shift: sp.Basic, p: sp.Basic, q: sp.Basic, discriminant: sp.Basic
+) -> _Cardano | None:
+    """Cardano's radicals for a rational depressed cubic `t^3 + p*t + q` with a
+    positive discriminant `D`, or None. Each cube root of `-q/2 +- SQRT(D)` is written
+    by `_real_cube_root`, with its own rational factor."""
     if not discriminant.is_positive:
         return None
     surd = sp.sqrt(discriminant)
@@ -3184,10 +3274,26 @@ def _cardano_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
     v = _real_cube_root(-q / 2 - surd)
     if u is None or v is None:
         return None
-    mean = shift - (u + v) / 2
+    return _Cardano(shift, sp.S.One, u, v, p)
+
+
+def _cardano_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
+    """The roots of an irreducible cubic with one real root, in Cardano's radicals as
+    the original writes them, or None (see `_cardano`).
+
+    For the depressed cubic `t^3 + p*t + q`, the real root is `u + v`, the real cube
+    roots of `-q/2 +- SQRT(D)` with `D = q^2/4 + p^3/27` positive, and the complex pair
+    is `-(u + v)/2 +- SQRT(3)*#i*(u - v)/2`. `roots` would write `v` as `-p/(3*u)`,
+    and take a negative radicand's cube root on the complex principal branch.
+    """
+    found = _cardano(polynomial)
+    if found is None:
+        return None
+    u, v = found.scale * found.first, found.scale * found.second
+    mean = found.shift - (u + v) / 2
     # Pull the coefficients of `u - v` out of the imaginary part, as simplification
     # would: `SQRT(3)*#i*(U - V)/4` rather than `SQRT(3)*#i*(U/2 - V/2)/2`.
-    terms = sp.Add.make_args(u - v)
+    terms = sp.Add.make_args(sp.expand(u - v))
     coefficients = [term.as_coeff_Mul()[0] for term in terms]
     numerator = math.gcd(0, *(k.p for k in coefficients))
     content = sp.Rational(numerator, sp.ilcm(1, *(k.q for k in coefficients)))
@@ -3197,7 +3303,188 @@ def _cardano_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
         spread = content / 2 * sp.sqrt(3) * sp.I * difference
     else:
         spread = sp.I * taken
-    return {shift + u + v: 1, mean + spread: 1, mean - spread: 1}
+    return {found.real: 1, mean + spread: 1, mean - spread: 1}
+
+
+@dataclass(frozen=True)
+class _Pair:
+    """A conjugate pair of roots `alpha +- #i*beta`, with `alpha` and `beta` real for
+    every value of the parameters, and the modulus `SQRT(alpha^2 + beta^2)`, each
+    written as a positive number `scale` times the field's value: `alpha = scale*real`
+    and so on. The scale is what a radicand has in common, kept outside the roots."""
+
+    scale: sp.Basic
+    real: sp.Basic
+    imaginary: sp.Basic
+    modulus: sp.Basic
+
+    def roots(self) -> list[sp.Basic]:
+        alpha, beta = self.scale * self.real, self.scale * self.imaginary
+        return [alpha + sp.I * beta, alpha - sp.I * beta]
+
+    def square_roots(self) -> list[_Pair]:
+        """The square roots of the pair, as two pairs `+-A +- #i*B`.
+
+        For real `alpha` and `beta` and the modulus `r`, `SQRT((r + alpha)/2)` and
+        `SQRT((r - alpha)/2)` are real, as `r` is at least `ABS(alpha)`. Then `(A +
+        #i*B)^2` is `A^2 - B^2 + 2*#i*A*B`, which is `alpha + #i*ABS(beta)`, so the
+        four values `+-A +- #i*B` are the square roots of `alpha + #i*beta` and of
+        `alpha - #i*beta`, whatever the sign of `beta`. Their own modulus is
+        `SQRT(r)`.
+        """
+        scale = sp.sqrt(self.scale)
+        across = _root_of_sum((self.modulus + self.real) / 2)
+        up = _root_of_sum((self.modulus - self.real) / 2)
+        modulus = _root_of_sum(self.modulus)
+        return [
+            _Pair(scale, across, up, modulus),
+            _Pair(scale, -across, up, modulus),
+        ]
+
+
+def _signed_root(value: sp.Basic) -> sp.Basic:
+    """The principal square root of `value` as `_root_of_sum` writes it, or `#i` times
+    that of `-value` where `value` is proved negative."""
+    if value.is_negative:
+        return sp.I * _root_of_sum(-value)
+    return _root_of_sum(value)
+
+
+def _root_of_sum(value: sp.Basic) -> sp.Basic:
+    """The square root of `value` with its rational content taken out: `SQRT(SQRT(c)/12
+    + u/24)` is `SQRT(6)*SQRT(2*SQRT(c) + u)/12`. In a root of a number the square-free
+    part of the content stays in, as Simplify and Derive 6 write it: `SQRT(SQRT(3)/2 -
+    1/2)` is `SQRT(2*SQRT(3) - 2)/2`."""
+    value = sp.expand(value)
+    if not value.is_Add:
+        return sp.sqrt(value)
+    content, primitive = value.primitive()
+    if not primitive.is_number:
+        return sp.sqrt(content) * sp.sqrt(primitive)
+    whole = content.p * content.q
+    square = 1
+    for prime, power in sp.factorint(whole).items():
+        square *= prime ** (power // 2)
+    inside = sp.expand(whole // square**2 * primitive)
+    return sp.Rational(square, content.q) * sp.sqrt(inside)
+
+
+def _even_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
+    """The roots of a polynomial in the square of its variable whose inner polynomial
+    has a conjugate pair of roots with known real and imaginary parts, as the square
+    roots of the inner roots, or None.
+
+    A pair `alpha +- #i*beta` has the four square roots `+-A +- #i*B` (see
+    `_Pair.square_roots`), each part a real radical, where the principal square roots
+    of the pair would be roots of complex numbers. Any other inner root `y` gives
+    `+-SQRT(y)`. `x^6 + x^2 = a` is a cubic in `x^2` with one real root `y` and a
+    pair, which Derive 6 writes in this way, but for a `SIGN` of the imaginary part
+    of the pair, which the four together don't need.
+    """
+    split = _split_even(polynomial)
+    if split is None:
+        return None
+    singles, pairs = split
+    found: dict[sp.Basic, int] = {}
+    for scale, value, count in singles:
+        found[scale * value] = found.get(scale * value, 0) + count
+    for pair, count in pairs:
+        for value in pair.roots():
+            found[value] = found.get(value, 0) + count
+    return found
+
+
+#: Roots of a polynomial taken apart: single roots, each a positive number times a
+#: value, and conjugate pairs, each with its multiplicity.
+_Split = tuple[list[tuple[sp.Basic, sp.Basic, int]], list[tuple["_Pair", int]]]
+
+
+def _split_even(polynomial: sp.Poly) -> _Split | None:
+    """The roots of a polynomial in the square of its variable, as single roots and
+    conjugate pairs with their multiplicities, or None unless there is a pair. A
+    single root `y` of the inner polynomial gives `+-SQRT(y)`, written `+-#i*SQRT(-y)`
+    where `y` is proved negative."""
+    if polynomial.degree() < 4 or any(k % 2 for (k,), _ in polynomial.terms()):
+        return None
+    inner = sp.Poly.from_dict(
+        {(k // 2,): c for (k,), c in polynomial.terms()},
+        polynomial.gen,
+        domain=polynomial.domain,
+    )
+    split = _roots_split(inner)
+    if split is None:
+        return None
+    singles, pairs = split
+    rooted = [
+        (sp.sqrt(scale), sign * _signed_root(value), count)
+        for scale, value, count in singles
+        for sign in (1, -1)
+    ]
+    halves = [(half, count) for pair, count in pairs for half in pair.square_roots()]
+    return rooted, halves
+
+
+def _roots_split(polynomial: sp.Poly) -> _Split | None:
+    """The roots of a polynomial with real coefficients, as single roots and conjugate
+    pairs with known real and imaginary parts, factor by factor, or None unless there
+    is a pair. A cubic factor gets them from `_cardano`, a quadratic one where its
+    discriminant is proved negative, and a polynomial in the square of the variable
+    from its own inner polynomial. Other factors of degree at most 3 give single roots
+    from `roots`, a rational cubic having three real ones where `_cardano` doesn't
+    write it; a cubic with parameters that `_cardano` doesn't write, or a factor of
+    higher degree, gives None.
+    """
+    singles: list[tuple[sp.Basic, sp.Basic, int]] = []
+    pairs: list[tuple[_Pair, int]] = []
+    _, factors = polynomial.factor_list()
+    for factor, multiplicity in factors:
+        degree = factor.degree()
+        found = _cardano(factor) if degree == 3 else None
+        if found is not None:
+            scaled = sp.expand(found.shift / found.scale + found.first + found.second)
+            singles.append((found.scale, scaled, multiplicity))
+            pairs.append((found.pair(), multiplicity))
+            continue
+        quadratic = _quadratic_pair(factor) if degree == 2 else None
+        if quadratic is not None:
+            pairs.append((quadratic, multiplicity))
+            continue
+        even = _split_even(factor)
+        if even is not None:
+            singles.extend(
+                (scale, value, count * multiplicity) for scale, value, count in even[0]
+            )
+            pairs.extend((pair, count * multiplicity) for pair, count in even[1])
+            continue
+        if degree > 3 or (degree == 3 and factor.domain not in (sp.ZZ, sp.QQ)):
+            return None
+        roots = sp.roots(factor, trig=True)
+        if sum(roots.values()) != degree:
+            return None
+        singles.extend(
+            (sp.S.One, root, count * multiplicity) for root, count in roots.items()
+        )
+    if not pairs:
+        return None
+    return singles, pairs
+
+
+def _quadratic_pair(polynomial: sp.Poly) -> _Pair | None:
+    """The roots of `a*y^2 + b*y + c` as a conjugate pair where the discriminant is
+    proved negative, or None. The real part is `-b/(2*a)` and the modulus `SQRT(c/a)`,
+    the roots being conjugates whose product is `c/a`."""
+    a, b, c = polynomial.all_coeffs()
+    if not a.is_number:
+        return None
+    discriminant = sp.expand(b**2 - 4 * a * c)
+    if discriminant.is_negative is not True:
+        return None
+    return _Pair(
+        sp.S.One,
+        sp.expand(-b / (2 * a)),
+        _root_of_sum(-discriminant / (4 * a**2)),
+        _root_of_sum(c / a),
+    )
 
 
 def _taken_into_cube_roots(

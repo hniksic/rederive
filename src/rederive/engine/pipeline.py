@@ -435,9 +435,10 @@ def simplified(
 
 
 def _imaginary_units_out(value: sp.Basic) -> sp.Basic:
-    """`value` with the imaginary unit taken out of each square root of a number proved
-    negative, as Derive 6 writes it: `SQRT(1 - SQRT(5))` is `#i*SQRT(SQRT(5) - 1)`, as
-    `SQRT(-3)` is `SQRT(3)*#i`, so that an answer shows its real and imaginary parts.
+    """`value` with the imaginary unit taken out of each square root of a number or sum
+    proved negative, as Derive 6 writes it: `SQRT(1 - SQRT(5))` is `#i*SQRT(SQRT(5) -
+    1)`, as `SQRT(-3)` is `SQRT(3)*#i`, so that an answer shows its real and imaginary
+    parts. So is `SQRT(a - SQRT(a^2 + 1))` `#i*SQRT(SQRT(a^2 + 1) - a)` for real `a`.
 
     Sympy splits a root of a negative rational on construction. A root of another
     number stays whole, and the rewrites that collect powers where that is shorter join
@@ -455,16 +456,14 @@ def _imaginary_units_out(value: sp.Basic) -> sp.Basic:
 
 
 def _root_of_negative(part: sp.Basic) -> bool:
-    """Whether `part` is a power of a number proved negative to an exponent with
-    denominator 2, other than of a rational, which sympy splits itself."""
-    return (
-        part.is_Pow
-        and part.exp.is_Rational
-        and part.exp.q == 2
-        and part.base.is_number
-        and not part.base.is_Rational
-        and proved_sign(part.base) == -1
-    )
+    """Whether `part` is a power of a number or a sum proved negative to an exponent
+    with denominator 2, other than of a rational, which sympy splits itself."""
+    if not (part.is_Pow and part.exp.is_Rational and part.exp.q == 2):
+        return False
+    base = part.base
+    if base.is_number:
+        return not base.is_Rational and proved_sign(base) == -1
+    return base.is_Add and base.is_extended_negative is True
 
 
 def _in_rectangular_form(

@@ -2455,6 +2455,8 @@ IMAGINARY_ROOTS = [
     ("SQRT(-2 - SQRT(2))", "#i*SQRT(SQRT(2) + 2)"),
     ("#i*SQRT(2 + SQRT(2))", "#i*SQRT(SQRT(2) + 2)"),
     ("[x = SQRT(1 - SQRT(5))]", "[x = #i*SQRT(SQRT(5) - 1)]"),
+    # A sum with a variable, proved negative for every value of it.
+    ("SQRT(a - SQRT(a^2 + 1))", "#i*SQRT(SQRT(a^2 + 1) - a)"),
 ]
 
 

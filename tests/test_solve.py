@@ -572,6 +572,128 @@ def test_a_cubic_factor_is_written_as_the_cubic_is():
     ]
 
 
+def _solves(text, answers, samples=({},), fixed=True):
+    """Each answer satisfies the equation, at each sample of the parameters, and, if
+    `fixed`, is a fixed point of Simplify; the answers are as many as the degree.
+
+    A complex answer with a parameter is not always one: solving leaves `x^2 + x + a^2
+    + 1 = 0` with `x = -(1 - #i*SQRT(4*a^2 + 3))/2`, which Simplify writes as its real
+    part plus its imaginary part."""
+    equation = to_sympy(parse(text), EXACT)
+    residual = equation.lhs - equation.rhs
+    x = next(symbol for symbol in residual.free_symbols if symbol.name == "x")
+    assert len(answers) == sp.degree(residual, x)
+    for answer in answers:
+        root = to_sympy(answer.node, EXACT).rhs
+        for sample in samples:
+            named = {
+                symbol: value
+                for symbol in residual.free_symbols
+                for name, value in sample.items()
+                if symbol.name == name
+            }
+            value = complex(residual.subs(x, root).subs(named).evalf(30))
+            assert abs(value) < 1e-20
+        if fixed:
+            assert simplify(answer.node, EXACT).text == answer.text
+
+
+#: Samples of a parameter on both sides of 0, for checking a symbolic root.
+_SAMPLES = ({"a": sp.Rational(7, 10)}, {"a": sp.Rational(-13, 10)}, {"a": 3})
+
+
+def test_a_cubic_with_a_parameter_is_written_in_two_real_cube_roots_where_signs_allow():
+    """`x^3 + p*x + q` with `p` positive has the discriminant `q^2/4 + p^3/27` positive
+    and `SQRT(D)` larger than `ABS(q)/2` for every value of a parameter in `q`, so both
+    radicands `SQRT(D) +- q/2` are positive and the real root is the difference of
+    their real cube roots. The radicands are written as Derive 6 writes them for `x^6
+    + x^2 = a` (see below), and the complex pair from the same two roots.
+
+    `x^3 + a*x + 1` has a discriminant of either sign, and is left in sympy's form,
+    with the second cube root written through the first."""
+    answers = solve(parse("x^3 + x = a"), EXACT, ())
+    assert [answer.text for answer in answers] == [
+        "x = SQRT(3)*2^(2/3)*((SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)"
+        " - (SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3))/6",
+        "x = 2^(2/3)*((-SQRT(3) + 3*#i)*(SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)"
+        " + (SQRT(3) + 3*#i)*(SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3))/12",
+        "x = -2^(2/3)*((SQRT(3) + 3*#i)*(SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)"
+        " - (SQRT(3) - 3*#i)*(SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3))/12",
+    ]
+    _solves("x^3 + x = a", answers, _SAMPLES, fixed=False)
+    for text in ("x^3 + x^2 + x = a", "x^3 + 3*x = 2*a + 1", "x^3 - x + a^2 + 1 = 0"):
+        answers = solve(parse(text), EXACT, ())
+        assert "#i" not in answers[0].text
+        _solves(text, answers, _SAMPLES, fixed=False)
+    a, x = sp.symbols("a x", real=True)
+    assert solving._cardano(sp.Poly(x**3 + a * x + 1, x)) is None
+
+
+def test_a_polynomial_in_the_square_takes_square_roots_of_a_conjugate_pair_apart():
+    """Derive 6 solves `x^6 + x^2 = a` as a cubic in `x^2`: with `u` and `v` the cube
+    roots of `SQRT(27*a^2 + 4) -+ 3*SQRT(3)*a`, the real root of the cubic is
+    `2^(2/3)*SQRT(3)*(v - u)/6`, its square roots the first two solutions, and the
+    complex pair `alpha +- #i*beta` has the square roots `+-A +- #i*B`, with `A` and
+    `B` the square roots of `(r +- alpha)/2` and `r` the modulus of the pair:
+    `SQRT(u^2 + v^2 + 2^(2/3))` up to the factor outside the cube roots, since `u*v` is
+    `2^(2/3)`. Derive 6 writes the imaginary part times `SIGN(u + v)`, the sign of
+    `beta`, which the four solutions together don't need: `+-A +- #i*B` are the square
+    roots of both members of the pair, whatever the sign of `beta`. The normal form
+    of an answer with a variable takes the common factor out of its two parts.
+    """
+    u = "(SQRT(27*a^2 + 4) - 3*SQRT(3)*a)"
+    v = "(SQRT(27*a^2 + 4) + 3*SQRT(3)*a)"
+    r = f"SQRT({u}^(2/3) + {v}^(2/3) + 2^(2/3))"
+    across = f"SQRT(2*{r} + {u}^(1/3) - {v}^(1/3))"
+    up = f"SQRT(2*{r} - {u}^(1/3) + {v}^(1/3))"
+    answers = solve(parse("x^6 + x^2 = a"), EXACT, ())
+    assert [answer.text for answer in answers] == [
+        f"x = -3^(3/4)*2^(5/6)*SQRT({v}^(1/3) - {u}^(1/3))/6",
+        f"x = 3^(3/4)*2^(5/6)*SQRT({v}^(1/3) - {u}^(1/3))/6",
+        f"x = -3^(3/4)*2^(5/6)*({across} + #i*{up})/12",
+        f"x = 3^(3/4)*2^(5/6)*({across} - #i*{up})/12",
+        f"x = -3^(3/4)*2^(5/6)*({across} - #i*{up})/12",
+        f"x = 3^(3/4)*2^(5/6)*({across} + #i*{up})/12",
+    ]
+    _solves("x^6 + x^2 = a", answers, _SAMPLES)
+
+
+def test_a_rational_polynomial_in_the_square_has_a_pair_s_roots_in_radicals():
+    """The same with numbers: the square roots of the complex pair of `y^3 + y - 1`
+    are radicals, where `roots` would take them in polar form, as a fourth root times
+    sines and cosines of half an arctangent. A negative real root of the cubic has
+    imaginary square roots, and a quadratic with complex roots has their square roots
+    as the cubic's pair has."""
+    u, v = "(12*SQRT(93) - 108)", "(12*SQRT(93) + 108)"
+    r = f"SQRT({v}^(2/3) + {u}^(2/3) + 12)"
+    across = f"SQRT(12*{r} + 6*{u}^(1/3) - 6*{v}^(1/3))"
+    up = f"SQRT(12*{r} + 6*{v}^(1/3) - 6*{u}^(1/3))"
+    answers = solve(parse("x^6 + x^2 = 1"), EXACT, ())
+    assert [answer.text for answer in answers] == [
+        f"x = -SQRT(6*{v}^(1/3) - 6*{u}^(1/3))/6",
+        f"x = SQRT(6*{v}^(1/3) - 6*{u}^(1/3))/6",
+        f"x = -{across}/12 + #i*{up}/12",
+        f"x = -{across}/12 - #i*{up}/12",
+        f"x = {across}/12 + #i*{up}/12",
+        f"x = {across}/12 - #i*{up}/12",
+    ]
+    _solves("x^6 + x^2 = 1", answers)
+    answers = solve(parse("x^6 + x^2 + 1 = 0"), EXACT, ())
+    assert answers[2].text == f"x = #i*SQRT(6*{v}^(1/3) - 6*{u}^(1/3))/6"
+    _solves("x^6 + x^2 + 1 = 0", answers)
+    assert sol("x^4 + 2*x^2 + 3 = 0") == [
+        "x = -SQRT(2*SQRT(3) - 2)/2 + #i*SQRT(2*SQRT(3) + 2)/2",
+        "x = -SQRT(2*SQRT(3) - 2)/2 - #i*SQRT(2*SQRT(3) + 2)/2",
+        "x = SQRT(2*SQRT(3) - 2)/2 + #i*SQRT(2*SQRT(3) + 2)/2",
+        "x = SQRT(2*SQRT(3) - 2)/2 - #i*SQRT(2*SQRT(3) + 2)/2",
+    ]
+    _solves("x^12 + x^4 = 1", solve(parse("x^12 + x^4 = 1"), EXACT, ()))
+    for text in ("x^4 + x^2 + a^2 + 1 = 0", "x^6 + x^4 + x^2 = a"):
+        answers = solve(parse(text), EXACT, ())
+        assert not any("ATAN" in answer.text for answer in answers)
+        _solves(text, answers, _SAMPLES, fixed=False)
+
+
 def test_a_polynomial_is_solved_factor_by_factor_where_one_factor_is_not():
     """A factor whose roots have no radicals stays as its equation beside the roots of
     the others, rather than the whole equation coming back unsolved."""
