@@ -789,11 +789,13 @@ GENERIC_ECHELON = [
     # show: dividing by it would give a form that holds nowhere.
     (
         "ROW_REDUCE([[ATAN(SINH(x)) - ASIN(TANH(x)), 1], [0, 0]])",
-        "ROW_REDUCE([[ATAN(SINH(x)) - ASIN(TANH(x)), 1], [0, 0]])",
+        "ROW_REDUCE([[ATAN(#e^x/2 - #e^(-x)/2) - ASIN((#e^(2*x) - 1)/(#e^(2*x) + 1)), 1],"
+        " [0, 0]])",
     ),
     (
         "NULL_SPACE([[ATAN(SINH(x)) - ASIN(TANH(x)), 1], [0, 0]])",
-        "NULL_SPACE([[ATAN(SINH(x)) - ASIN(TANH(x)), 1], [0, 0]])",
+        "NULL_SPACE([[ATAN(#e^x/2 - #e^(-x)/2) - ASIN((#e^(2*x) - 1)/(#e^(2*x) + 1)), 1],"
+        " [0, 0]])",
     ),
     (
         "FACTORS([[SIN(x), 1], [1, 1]], Turing)",
@@ -1691,7 +1693,7 @@ ITERATION = [
     # SIN(2*x)*y' + 8*y = 0`.
     (
         "ITERATE(LN(1 - COS(x)) - LN(COS(x) + 1), x, x, -1)",
-        "ACOS((#e^(-x/2) - #e^(x/2))/(#e^(x/2) + #e^(-x/2)))",
+        "ACOS((1 - #e^x)/(#e^x + 1))",
     ),
     # A count that isn't an integer is truncated toward zero, as in Derive (D).
     # ORTH_POL.MTH counts `n/2` steps, which for an odd order is a half.

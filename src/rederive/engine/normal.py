@@ -33,6 +33,17 @@ variables first. `LN(x)*(y + 1)^2 + LN(x)*z` is collected on `LN(x)` into `(y^2 
 The walk is a single bottom-up pass. Every argument is normalized before its parent,
 and writing a node only builds sums from already written parts, so the result is a
 fixed point without repeating the walk.
+
+A kernel's arguments are finished before the sum around it is written, and the kernel is
+then sealed (see `sealing`): the algebra of the sum sees one opaque generator and does
+not rewrite inside it. So `a + SIN((a^2 + 1)*(t^2 - 4))` keeps the sine's argument as it
+is alone, where multiplying out the sum about `a` would multiply out the argument too.
+A sealed kernel still depends on the variables in it, which rank it and decide which
+sums hold it. Roots of sums, exponentials and absolute values are read, being powers to
+sympy, which it multiplies as such: the normal form relates a root to its radicand, as in
+`x^2/(1 - x^2)^(3/2) + 1/SQRT(1 - x^2)`, which is `1/(1 - x^2)^(3/2)`, and sympy joins a
+root with a power of its radicand, squares `#e^x` into `#e^(2*x)` and `ABS(b)` into
+`b^2`, which no placeholder can do.
 """
 
 from __future__ import annotations
@@ -44,22 +55,29 @@ import sympy as sp
 from sympy.core.mul import _keep_coeff
 from sympy.core.intfunc import integer_log
 
-from rederive.engine import budget
+from rederive.engine import budget, sealing
 from rederive.engine.budget import within
 from rederive.engine.expanding import _BOUND
 from rederive.engine.ordering import ORDER_LIST
 from rederive.engine.reach import expands_within_reach, explodes
+from rederive.engine.sealing import Sealed, kernel_of, variables
 from rederive.engine.vectors import Vector, mapped
 
 __all__ = ["normal_form", "over_one_denominator"]
 
 
 def normal_form(
-    expression: sp.Basic, order: Sequence[str] = ORDER_LIST, over_numbers: bool = True
+    expression: sp.Basic,
+    order: Sequence[str] = ORDER_LIST,
+    over_numbers: bool = True,
+    finish: Callable[[sp.Basic], sp.Basic] | None = None,
 ) -> sp.Basic:
     """`expression` with every sum and quotient in it written in Derive's normal form.
 
     `order` is the session's variable order list, which decides each sum's generator.
+
+    `finish` finishes the argument of a kernel before the kernel is sealed; without it,
+    the argument is written in normal form.
 
     `over_numbers` says whether a sum is put over a *numeric* denominator shared by
     several terms. Derive keeps a quotient produced by a computation, as when solving
@@ -69,15 +87,18 @@ def normal_form(
     variable are combined either way.
 
     Never raises; a failed rewrite is skipped. One that does more work than
-    `budget.NORMALIZING` is skipped too, and the whole is left as it was if it does
-    more than `budget.NORMAL_FORM`: on a large expression, a cancellation over many
-    variables or an expansion may not end.
+    `budget.NORMALIZING` is skipped too, and the sums and quotients around the sealed
+    kernels are left as they were if writing them does more than `budget.NORMAL_FORM`:
+    on a large expression, a cancellation over many variables or an expansion may not
+    end. Finishing a kernel's arguments is not counted in that budget, being work of
+    its own.
     """
-    found = within(
-        budget.NORMAL_FORM,
-        lambda: _Writer(tuple(order), over_numbers).written(expression),
-    )
-    return expression if found is None else found
+    return _Writer(tuple(order), over_numbers, finish).finished(expression)
+
+
+#: The kinds of kernel the normal form seals: all but roots, exponentials and absolute
+#: values (see the module docstring).
+_SEALED = sealing.KINDS - {sealing.ROOT, sealing.EXPONENTIAL, sealing.SIGN}
 
 
 def over_one_denominator(expression: sp.Basic) -> sp.Basic:
@@ -119,10 +140,25 @@ class _Writer:
     parts are not the ones it has, with evaluation, which decides `0 > 4`.
     """
 
-    def __init__(self, order: tuple[str, ...], over_numbers: bool) -> None:
+    def __init__(
+        self,
+        order: tuple[str, ...],
+        over_numbers: bool,
+        finish: Callable[[sp.Basic], sp.Basic] | None = None,
+    ) -> None:
         self.order = order
         self.over_numbers = over_numbers
+        self.finish = self.finished if finish is None else finish
         self.memo: dict[sp.Basic, sp.Basic | None] = {}
+
+    def finished(self, expression: sp.Basic) -> sp.Basic:
+        """`expression` written with its kernels sealed, each kernel's arguments
+        finished first by `finish`."""
+        hidden, seal = sealing.sealed(expression, _SEALED, self.finish)
+        written = within(budget.NORMAL_FORM, lambda: self.written(hidden))
+        back = seal.restored(hidden if written is None else written, "the normal form")
+        # The very object asked about, where nothing changed (see the class docstring).
+        return expression if back == expression else back
 
     def written(self, expression: sp.Basic) -> sp.Basic:
         try:
@@ -298,8 +334,6 @@ class _Writer:
         holding = [term for term in total.args if _holds(term, generator)]
         free = [term for term in total.args if not _holds(term, generator)]
         holder = _Holder()
-        # Replace a compound generator by a symbol during the algebra so nothing
-        # reaches inside it; multiplying out would e.g. split an integral in two.
         symbol = holder.standing_for(generator)
         frozen = sp.Add(*(_frozen(term, generator, symbol, holder) for term in holding))
 
@@ -431,10 +465,11 @@ class _Writer:
         """
         best = None
         for kernel in _kernels(total):
-            names = [s.name for s in kernel.free_symbols if type(s) is sp.Symbol]
+            names = [s.name for s in variables(kernel) if type(s) is sp.Symbol]
             if not names:
                 continue
-            key = (min(map(self._rank, names)), not kernel.is_Symbol, str(kernel))
+            inner = kernel_of(kernel)
+            key = (min(map(self._rank, names)), not inner.is_Symbol, str(inner))
             if best is None or key < best[0]:
                 best = (key, kernel)
         return None if best is None else best[1]
@@ -465,21 +500,23 @@ def _rational_in(
     frozen = _roots_of_quotients_hidden(frozen, hidden)
     shown = {symbol: root for root, symbol in hidden.items()}
     numerator, denominator = sp.fraction(sp.together(frozen))
-    numerator = _expanded(numerator, generator)
+    numerator = _expanded(numerator)
     cancelled = _cancelled([numerator], list(sp.Mul.make_args(denominator)))
     if cancelled is not None:
-        numerator = _expanded(sp.Mul(*cancelled[0]), generator)
+        numerator = _expanded(sp.Mul(*cancelled[0]))
         denominator = sp.Mul(*cancelled[1])
-    if denominator.has(generator):
+    if _frozen_holds(denominator, generator):
+        if any(_sealed_holding(part, generator) for part in (numerator, denominator)):
+            raise sp.PolynomialError("a kernel holds the generator")
         quotient, remainder = sp.div(numerator, denominator, generator)
     else:
         # A denominator free of the generator is a coefficient and divides each term:
         # `(x + y*z)/y` is `x/y + z`, a polynomial in `x`.
-        quotient, remainder = _expanded(numerator / denominator, generator), sp.S.Zero
+        quotient, remainder = _expanded(numerator / denominator), sp.S.Zero
     terms, constant = _collected(quotient.xreplace(shown), generator, thaw)
     if remainder != 0:
         rest, rest_constant = _collected(
-            _expanded(remainder, generator).xreplace(shown), generator, thaw
+            _expanded(remainder).xreplace(shown), generator, thaw
         )
         # Cancel again unfrozen, since the frozen gcd saw only the generator.
         tops = [sp.Add(*rest, thaw(rest_constant))]
@@ -508,12 +545,12 @@ def _collected(
     groups: dict[sp.Basic, list[sp.Basic]] = {}
     constant = []
     for term in sp.Add.make_args(polynomial):
-        if not term.has(generator):
+        if not _frozen_holds(term, generator):
             constant.append(term)
             continue
         holding, rest = [], []
         for factor in sp.Mul.make_args(term):
-            (holding if factor.has(generator) else rest).append(factor)
+            (holding if _frozen_holds(factor, generator) else rest).append(factor)
         groups.setdefault(sp.Mul(*holding), []).append(sp.Mul(*rest))
     terms = [
         thaw(sp.Mul(sp.Add(*coefficients), key)) for key, coefficients in groups.items()
@@ -1129,10 +1166,12 @@ class _Holder:
         return placeholder
 
     def standing_for(self, generator: sp.Basic) -> sp.Symbol:
-        """The symbol to do the algebra in: the generator itself, or a stand-in."""
+        """The symbol to do the algebra in: the generator itself where it is a variable
+        or a sealed kernel, or else a placeholder sealing it, a power to a symbolic
+        exponent, so that nothing reaches inside it."""
         if isinstance(generator, sp.Symbol):
             return generator
-        symbol = sp.Dummy()
+        symbol = Sealed(generator)
         self.held[symbol] = generator
         return symbol
 
@@ -1153,6 +1192,9 @@ def _frozen(
         return symbol
     if not _holds(expression, generator) or isinstance(expression, _BOUND):
         return holder.hold(expression)
+    if isinstance(expression, Sealed):
+        # A kernel holding the generator, as `LN(x)` holds `x`: no coefficient.
+        return expression
 
     def frozen(part: sp.Basic) -> sp.Basic:
         return _frozen(part, generator, symbol, holder)
@@ -1194,9 +1236,31 @@ def _thaws_back(frozen: sp.Basic, holder: _Holder, terms: list[sp.Basic]) -> boo
 
 
 def _holds(expression: sp.Basic, generator: sp.Basic) -> bool:
-    if isinstance(generator, sp.Symbol):
-        return generator in expression.free_symbols
-    return expression.has(generator)
+    """Whether `expression` depends on `generator`, through the kernels sealed in it
+    too: `LN(x)` holds `x`."""
+    if isinstance(generator, sp.Symbol) and not isinstance(generator, Sealed):
+        return generator in variables(expression)
+    if expression.has(generator):
+        return True
+    inner = kernel_of(generator)
+    return any(
+        isinstance(symbol, Sealed) and symbol.kernel.has(inner)
+        for symbol in expression.free_symbols
+    )
+
+
+def _sealed_holding(expression: sp.Basic, generator: sp.Symbol) -> bool:
+    """Whether a frozen `expression` has a sealed kernel holding the generator, other
+    than the generator itself: `_frozen` holds every other as a coefficient."""
+    return any(
+        isinstance(symbol, Sealed) and symbol != generator
+        for symbol in expression.free_symbols
+    )
+
+
+def _frozen_holds(expression: sp.Basic, generator: sp.Symbol) -> bool:
+    """Whether a frozen `expression` holds the generator, itself or in a kernel."""
+    return expression.has(generator) or _sealed_holding(expression, generator)
 
 
 def _kernels(expression: sp.Basic) -> set[sp.Basic]:
@@ -1204,12 +1268,14 @@ def _kernels(expression: sp.Basic) -> set[sp.Basic]:
 
     Powers with rational exponents are looked through, so `(x + 1)^(3/2)` and `SQRT(x
     + 1)` both have kernel `x` and can share a denominator. A power with a non-numeric
-    exponent, like `(1 + i)^n`, is a kernel itself.
+    exponent, like `(1 + i)^n`, is a kernel itself, as is a sealed one.
     """
     if isinstance(expression, (sp.Add, sp.Mul)):
         return {kernel for argument in expression.args for kernel in _kernels(argument)}
     if isinstance(expression, sp.Pow) and expression.exp.is_Rational:
         return _kernels(expression.base)
+    if isinstance(expression, Sealed):
+        return {expression}
     if not expression.free_symbols or isinstance(expression, sp.Dummy):
         return set()
     return {expression}
@@ -1226,10 +1292,11 @@ def _unified_kernels(total: sp.Add) -> sp.Basic:
     """
     groups: dict[tuple, list[sp.Basic]] = {}
     for kernel in _calls(total):
-        if not all(expands_within_reach(a) for a in kernel.args):
+        inner = kernel_of(kernel)
+        if not all(expands_within_reach(a) for a in inner.args):
             continue
         try:
-            key = (kernel.func, tuple(_expanded(a) for a in kernel.args))
+            key = (inner.func, tuple(_expanded(a) for a in inner.args))
         except Exception:
             continue
         group = groups.setdefault(key, [])
@@ -1239,7 +1306,10 @@ def _unified_kernels(total: sp.Add) -> sp.Basic:
     for group in groups.values():
         if len(group) < 2:
             continue
-        chosen = min(group, key=lambda k: (sp.count_ops(k), sp.default_sort_key(k)))
+        chosen = min(
+            group,
+            key=lambda k: (sp.count_ops(kernel_of(k)), sp.default_sort_key(kernel_of(k))),
+        )
         replacements.update({k: chosen for k in group if k != chosen})
     if not replacements:
         return total
@@ -1247,11 +1317,15 @@ def _unified_kernels(total: sp.Add) -> sp.Basic:
 
 
 def _calls(expression: sp.Basic) -> list[sp.Basic]:
-    """The function calls and symbolic powers in `expression` containing a variable.
+    """The function calls and symbolic powers in `expression` containing a variable,
+    sealed or not.
 
     Like the walk, this doesn't look inside heads that bind a variable.
     """
     found = []
+    if isinstance(expression, Sealed):
+        held = sealing.kind(expression.kernel) in (sealing.ANSWER, sealing.CALCULUS)
+        return found if held else [expression]
     if isinstance(expression, _BOUND) or expression.is_Atom:
         return found
     if isinstance(expression, (sp.Function, sp.exp)) or (
@@ -1326,62 +1400,11 @@ def _without(term: sp.Basic, common: dict[sp.Basic, sp.Basic]) -> sp.Basic:
 # -- sizes ---------------------------------------------------------------------
 
 
-def _expanded(expression: sp.Basic, generator: sp.Basic | None = None) -> sp.Basic:
-    """Multiplied out, without splitting powers.
-
-    Derive keeps `x^(a + b)` and `(x*y)^n` as they are. A logarithm sheds a positive
-    factor only where a variable multiplies it: `x*LN(2*x)` is `x*LN(x) + x*LN(2)`, whose
-    second term collects with others in `x`, while `LN(2*x) + x` stays. Given the
-    generator of a sum, only a factor holding it counts as a variable, the others
-    being coefficients: `x + LN(2*x)/a` keeps its logarithm whole, as `(a*x + LN(2*x))/a`
-    does.
-
-    Given a generator, the argument of a logarithm is not multiplied out: the
-    logarithm rules write it (see `pipeline._logarithm_sums`), and the sum around it
-    must not write it otherwise, or `LN(t*(b^2 + 1))` beside `b` would be
-    `LN(b^2*t + t)`, from which the rules take a different factor out.
-    """
-    if generator is None:
-        expanded = sp.expand(expression, power_exp=False, power_base=False, log=False)
-        return sp.Add(
-            *(
-                term
-                if _lone_logarithm(term, generator)
-                else sp.expand(term, power_exp=False, power_base=False)
-                for term in sp.Add.make_args(expanded)
-            )
-        )
-
-    def multiplied(part: sp.Basic) -> sp.Basic:
-        """`part` multiplied out with each logarithm an opaque factor."""
-        hidden = {log: sp.Dummy() for log in sp.ordered(part.atoms(sp.log))}
-        found = sp.expand(
-            part.xreplace(hidden), power_exp=False, power_base=False, log=False
-        )
-        return found.xreplace({dummy: log for log, dummy in hidden.items()})
-
-    terms = []
-    for term in sp.Add.make_args(multiplied(expression)):
-        if not _lone_logarithm(term, generator):
-            term = multiplied(
-                term.replace(
-                    lambda e: isinstance(e, sp.log),
-                    lambda e: sp.expand_log(e, deep=False),
-                )
-            )
-        terms.append(term)
-    return sp.Add(*terms)
-
-
-def _lone_logarithm(term: sp.Basic, generator: sp.Basic | None = None) -> bool:
-    """Whether `term` is a constant multiple of one logarithm of a variable argument,
-    or, given a generator, a multiple of one logarithm by a coefficient free of it."""
-    variable = [
-        factor
-        for factor in sp.Mul.make_args(term)
-        if (factor.free_symbols if generator is None else factor.has(generator))
-    ]
-    return len(variable) == 1 and isinstance(variable[0], sp.log)
+def _expanded(expression: sp.Basic) -> sp.Basic:
+    """Multiplied out, without splitting powers or logarithms: Derive keeps `x^(a + b)`
+    and `(x*y)^n` as they are, and a logarithm, of a number too, is written by the
+    logarithm rules (see `logarithms`)."""
+    return sp.expand(expression, power_exp=False, power_base=False, log=False)
 
 
 def _roots_of_quotients_hidden(

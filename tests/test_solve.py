@@ -381,7 +381,7 @@ EXPONENTIALS = [
     ),
     (
         "#e^(2*x) - 2*#e^x - 8 = 0",
-        ["x = LN(4) + 2*#i*pi*@n1", "x = LN(2) + 2*#i*pi*@n1 + #i*pi"],
+        ["x = 2*LN(2) + 2*#i*pi*@n1", "x = LN(2) + 2*#i*pi*@n1 + #i*pi"],
     ),
     ("(1/2)^x = 4", ["x = -2 + 2*#i*pi*@n1/LN(2)"]),
 ]
@@ -441,8 +441,8 @@ def test_an_equation_between_two_arcs_is_solved_through_their_tangents(
 def test_a_solution_is_written_in_its_plainer_spelling():
     """No negated quotient over a negative denominator, and no factored radicand when the
     expanded one is shorter."""
-    assert sol("2^x = 3^(x - 1)") == ["x = LN(3)/(LN(3) - LN(2))"]
-    assert sol("5^x = 2^(x + 1)") == ["x = LN(2)/(LN(5) - LN(2))"]
+    assert sol("2^x = 3^(x - 1)") == ["x = LN(3)/LN(3/2)"]
+    assert sol("5^x = 2^(x + 1)") == ["x = LN(2)/LN(5/2)"]
     assert sol("x^2 + y^2 = r^2", ("y",)) == [
         "y = -SQRT(r^2 - x^2)",
         "y = SQRT(r^2 - x^2)",
@@ -3550,7 +3550,7 @@ REAL_WHERE = [
     ),
     ("SOLVE(TAN(x) = a, x, Real)", "x = ATAN(a) + pi*@n1"),
     ("SOLVE(TAN(x) = SQRT(a), x, Real)", "x = IF(a >= 0, ATAN(SQRT(a)) + pi*@n1)"),
-    ("SOLVE(TANH(x) = a, x, Real)", "x = IF(-1 < a < 1, LN(-2/(a - 1) - 1)/2)"),
+    ("SOLVE(TANH(x) = a, x, Real)", "x = IF(-1 < a < 1, LN(-(a + 1)/(a - 1))/2)"),
     # A step `2*#i*pi/k` is nonzero wherever it is defined, so only the member at 0
     # may be real.
     ("SOLVE(#e^(k*x) = a, x, Real)", "x = IF(a > 0, LN(a)/k)"),

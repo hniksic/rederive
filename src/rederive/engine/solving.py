@@ -62,11 +62,11 @@ from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.logic.boolalg import Boolean, BooleanAtom
 from sympy.simplify.fu import TR2
 
-from rederive.engine import budget
+from rederive.engine import budget, positivity
 from rederive.engine.approximation import GUARD, simplest_rational
 from rederive.engine.context import Branch, Context, DomainKind, Precision
 from rederive.engine.enclosure import bounds, proved_ceiling, proved_floor, proved_sign
-from rederive.engine.logarithms import logarithms_joined
+from rederive.engine.logarithms import logarithms_written
 from rederive.engine.matrix_factoring import Samples, somewhere_nonzero, vanishes
 from rederive.engine.normal import normal_form
 from rederive.engine.ordering import main_order
@@ -802,14 +802,14 @@ class _Undecided(Exception):
 
 def _order(low: sp.Basic, high: sp.Basic) -> int:
     """The sign of `high - low`, ends of intervals that may be infinite, where it is
-    proved (see `_exact_sign`); `_Undecided` where it isn't."""
+    proved (see `positivity`); `_Undecided` where it isn't."""
     if low == high:
         return 0
     if low is sp.S.NegativeInfinity or high is sp.S.Infinity:
         return 1
     if low is sp.S.Infinity or high is sp.S.NegativeInfinity:
         return -1
-    sign = _exact_sign(high - low)
+    sign = positivity.sign(high - low)
     if sign is None:
         raise _Undecided
     return sign
@@ -5983,7 +5983,7 @@ def _sine_and_cosine(
         return (sp.tan, sine.args[0], -b / a)
     if not all(part.is_number and part.is_extended_real for part in (a, b)):
         return None
-    across, up = _exact_sign(a), _exact_sign(b)
+    across, up = positivity.sign(a), positivity.sign(b)
     if not across or not up:
         return None
     phase = sp.atan(b / a)
@@ -6077,7 +6077,7 @@ def _members_within(
         return None
     step_real, step_imaginary = _coordinates(step)
     start_real, start_imaginary = _coordinates(start)
-    turning = None if step_imaginary is None else _exact_sign(step_imaginary)
+    turning = None if step_imaginary is None else positivity.sign(step_imaginary)
     if turning is None:
         return None
     if turning:
@@ -6093,14 +6093,14 @@ def _members_within(
     if real:
         start_real = start
     else:
-        offset = None if start_imaginary is None else _exact_sign(start_imaginary)
+        offset = None if start_imaginary is None else positivity.sign(start_imaginary)
         if offset is None:
             return None
         if offset:
             return []
     if start_real is None:
         return None
-    direction = None if step_real is None else _exact_sign(step_real)
+    direction = None if step_real is None else positivity.sign(step_real)
     low, high = bounds
     if not direction or not (low.is_finite and high.is_finite):
         return None
@@ -6120,14 +6120,6 @@ def _coordinates(value: sp.Basic) -> tuple[sp.Basic | None, sp.Basic | None]:
     left as `re` or `im` of something."""
     parts = value.as_real_imag()
     return tuple(None if part.has(sp.re, sp.im) else part for part in parts)
-
-
-def _exact_sign(value: sp.Basic) -> int | None:
-    """0 for a number that is zero as written, else its sign where an enclosure proves
-    it, else None."""
-    if value == 0:
-        return 0
-    return proved_sign(value)
 
 
 def _distance(value: sp.Basic) -> tuple[int, float, int]:
@@ -6302,7 +6294,7 @@ def _periods_within(
     except Exception:
         return None
     low, high = bounds
-    if _exact_sign(period) != 1 or not (low.is_finite and high.is_finite):
+    if positivity.sign(period) != 1 or not (low.is_finite and high.is_finite):
         return None
     first, last = proved_floor(low / period), proved_floor(high / period)
     if not (isinstance(first, sp.Integer) and isinstance(last, sp.Integer)):
@@ -6337,7 +6329,7 @@ def _period(relation: Relational, variable: sp.Symbol) -> sp.Basic | None:
         period = sp.periodicity(relation.lhs - relation.rhs, variable)
     except Exception:
         return None
-    if period is None or _exact_sign(period) != 1:
+    if period is None or positivity.sign(period) != 1:
         return None
     return period
 
@@ -7941,7 +7933,7 @@ def _angle_sign(value: sp.Basic) -> int | None:
         return None
     if value.has(sp.I):
         return None
-    sign = _exact_sign(value)
+    sign = positivity.sign(value)
     if sign is not None:
         return sign
     try:
@@ -9095,18 +9087,14 @@ def _side(polynomial: sp.Poly, interval: _Isolated, bound: sp.Basic) -> int | No
 def _number_sign(value: sp.Basic) -> int | None:
     """The sign of a real number, or None if it can't be decided.
 
-    Zero is decided exactly: by SymPy's arithmetic, or for an algebraic number by its
-    minimal polynomial. A nonzero number's sign is that of its evaluation, which
-    SymPy gives only once its error bound excludes 0.
+    The sign is proved (see `positivity`), and zero is also decided by expanding the
+    number, or for an algebraic number by its minimal polynomial.
     """
     value = sp.sympify(value)
-    if value.is_Rational:
-        return int(sp.sign(value))
+    found = positivity.sign(value)
+    if found is not None:
+        return found
     try:
-        if value.is_extended_positive:
-            return 1
-        if value.is_extended_negative:
-            return -1
         if sp.expand(value) == 0:
             return 0
         if value.is_algebraic and sp.minimal_polynomial(value).is_Symbol:
@@ -11001,11 +10989,12 @@ def _decided_relations(
 def _equated(variable: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic:
     """`x = value`, with the value in normal form like every answer, and, as Simplify
     writes them, an arctangent that is a rational multiple of pi written as one and
-    logarithms of rationals joined: a root of `SIN(2*x) = COS(3*x)` is `pi/10`, not the
-    arctangent of a nest of radicals, and `LN(72/53)/10` isn't split into the
-    logarithms of primes. A family of solutions is its offset so written, plus its
-    multiples of the step, each in normal form: `pi/4 + pi*@n1`, not `pi*(@n1 + 1/4)`,
-    and `1 + #i*pi/LN(2) + 2*#i*pi*@n1/LN(2)`, not one quotient."""
+    sums of logarithms in their normal form (see `logarithms_written`): a root of
+    `SIN(2*x) = COS(3*x)` is `pi/10`, not the arctangent of a nest of radicals, and
+    `LN(72/53)/10` isn't split into the logarithms of primes. A family of solutions is
+    its offset so written, plus its multiples of the step, each in normal form: `pi/4 +
+    pi*@n1`, not `pi*(@n1 + 1/4)`, and `1 + #i*pi/LN(2) + 2*#i*pi*@n1/LN(2)`, not one
+    quotient."""
     return _relation(sp.Eq, variable, _value_written(value, context))
 
 
@@ -11061,12 +11050,7 @@ def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
         return sp.Add(*terms)
     if value.has(sp.atan):
         value = value.replace(sp.atan, arctangent)
-    if value.has(sp.log):
-        # Multiplied out, so that `-(3*LN(2) + 5*LN(3))/3` is `-LN(1944)/3`.
-        spread = sp.expand_mul(value)
-        joined = logarithms_joined(spread)
-        if joined != spread:
-            value = joined
+    value = logarithms_written(value, context)
     return normal_form(value, context.order)
 
 
@@ -11520,7 +11504,7 @@ def _by_size(
         if exact is not None:
             if exact.is_Number:
                 return bool(exact > 0) - bool(exact < 0)
-            sign = _exact_sign(exact)
+            sign = positivity.sign(exact)
             if sign is not None:
                 return sign
         if finer is not None:

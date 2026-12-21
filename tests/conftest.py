@@ -34,9 +34,13 @@ def pytest_configure(config):
     hashed strings since it started and keeps its own seed.
 
     CUPS is pointed at a server that doesn't exist, so that nothing a test does, in its
-    own process or one it starts, can reach a real printer."""
+    own process or one it starts, can reach a real printer.
+
+    Every seal checks that its kernels go back as they were (see
+    `rederive.engine.sealing`), and `kernels_go_back` fails a test where one doesn't."""
     os.environ["PYTHONHASHSEED"] = "0"
     os.environ["CUPS_SERVER"] = "/nonexistent/cups.sock"
+    os.environ["REDERIVE_CHECK_SEALS"] = "1"
 
 
 #: Module holding the engine's record of answers author notation could not express. Named
@@ -77,6 +81,26 @@ def answers_stay_readable():
     seen = len(record)
     yield
     assert record[seen:] == [], "an answer the notation cannot say"
+
+
+#: Module holding the record of steps whose result changed as the kernels a seal hid
+#: from them were put back, named for the reason `_FROM_SYMPY` is.
+_SEALING = "rederive.engine.sealing"
+
+
+@pytest.fixture(autouse=True)
+def kernels_go_back():
+    """Fail any test in which a step's result changed as the kernels sealed for it were
+    put back: sympy evaluated, knowing them, what the step left (see
+    `rederive.engine.sealing`). The record names the step and the kind of kernel, which
+    the step should read."""
+    module = sys.modules.get(_SEALING)
+    if module is None:
+        yield
+        return
+    seen = len(module.BROKEN)
+    yield
+    assert module.BROKEN[seen:] == [], "a kernel that didn't go back as it was"
 
 
 #: The seconds a test may run. The engine has no time limit of its own: what the user

@@ -36,7 +36,7 @@ from sympy.core.sorting import ordered
 from sympy.integrals.rationaltools import log_to_atan, ratint_logpart, ratint_ratpart
 from sympy.polys.polyroots import roots
 
-from rederive.engine.enclosure import proved_sign
+from rederive.engine import positivity
 
 __all__ = ["formal_root", "over_a_parametric_quadratic", "rational_antiderivative"]
 
@@ -374,7 +374,7 @@ def _of_a_factor(
     a, b, c = factor.all_coeffs()
     m, n = numerator.all_coeffs() if numerator.degree() == 1 else (0, numerator.LC())
     d = sp.expand(4 * a * c - b**2)
-    if by_roots and _proved_negative(d):
+    if by_roots and positivity.negative(d):
         return _logarithmic(numerator, factor, x)
     result = sp.factor(m / (2 * a)) * sp.log(factor.as_expr())
     if formal and b == 0:
@@ -385,16 +385,6 @@ def _of_a_factor(
     root = formal_root(d) if formal else sp.sqrt(d)
     result += sp.factor((2 * a * n - b * m) / a) * sp.atan((2 * a * x + b) / root) / root
     return result
-
-
-def _proved_negative(value: sp.Basic) -> bool:
-    """Whether `value` is negative for every value of its parameters: a number by an
-    enclosure that holds it below zero (see `enclosure.proved_sign`), an expression
-    with parameters by what is known of them, as `-4*a` for a positive `a` and
-    `-4*a^2 - 4` for a real one."""
-    if value.is_number:
-        return proved_sign(value) == -1
-    return value.is_negative is True
 
 
 def formal_root(value: sp.Basic) -> sp.Basic:

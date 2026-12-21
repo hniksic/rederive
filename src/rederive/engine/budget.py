@@ -53,11 +53,9 @@ from collections.abc import Callable
 from typing import Any, TypeVar
 
 __all__ = [
-    "COMPARED",
     "CONVERGING",
     "DECIDING",
     "EXTENDED",
-    "JOINED",
     "NORMALIZING",
     "NORMAL_FORM",
     "PAIRED",
@@ -70,6 +68,7 @@ __all__ = [
     "OutOfWork",
     "budgeted",
     "counted",
+    "uncounted",
     "within",
 ]
 
@@ -133,22 +132,11 @@ EXTENDED = 1_000_000
 #: which needs at most 21,000 units in the suite.
 DECIDING = 1_000_000
 
-#: A comparison of a square root with the rest of a sum, made to prove the sum's sign
-#: (see `to_sympy._radical_sign`). The most one needs is 7,600 units, in the suite, and
-#: 1,900 where it decides the sign.
-COMPARED = 100_000
-
 #: The product of the arguments of two logarithms multiplied out, to see whether they
 #: are conjugates whose logarithms can be taken together (see
-#: `pipeline._Logarithms.conjugates_paired`). The most one needs is 160 units, in the suite,
-#: where the conjugates have two or three terms; this leaves room for larger ones.
+#: `logarithms._Logarithms.conjugates_paired`). The most one needs is 160 units, in the
+#: suite, where the conjugates have two or three terms; this leaves room for larger ones.
 PAIRED = 50_000
-
-#: The check that a joined logarithm splits back into what was joined: its argument
-#: written in normal form and through the kernel rewrites, then split again (see
-#: `pipeline._JoinCheck`). A check that runs out keeps the logarithms apart, which is
-#: always sound; the arguments it is meant for are small.
-JOINED = 1_000_000
 
 
 class OutOfWork(BaseException):
@@ -227,6 +215,21 @@ def counted(compute: Callable[[], _T]) -> tuple[_T, int]:
         del meter.ends[level:]
         meter.end = meter.ends[-1] if meter.ends else 0
     return value, meter.count - before
+
+
+def uncounted(compute: Callable[[], _T]) -> _T:
+    """`compute()` with none of its work counted toward the budgets that run, as if it
+    were not done: for a check the test suite makes and a session does not, so that a
+    budget cuts off the same steps in both."""
+    meter = getattr(_threads, "meter", None)
+    if meter is None or not meter.ends:
+        return compute()
+    saved = (meter.count, meter.ends, meter.end, meter.calls)
+    meter.ends, meter.end = [], 0
+    try:
+        return compute()
+    finally:
+        meter.count, meter.ends, meter.end, meter.calls = saved
 
 
 def budgeted() -> bool:

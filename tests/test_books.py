@@ -484,7 +484,7 @@ CALCULUS_CONCEPTS = [
         "L 92 = (98.6-64)*#e^(-k*3)+64 | k",
         # The book's answer is the member at `@n1 = 0`; Derive 6.10 lists those a turn
         # of `2*pi*#i` in the exponent either side as well.
-        ["k = -LN(140/173)/3 + 2*#i*pi*@n1/3"],
+        ["k = LN(173/140)/3 + 2*#i*pi*@n1/3"],
     ),
     (
         "lab 7.6",

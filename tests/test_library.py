@@ -1925,7 +1925,7 @@ LIBRARY_CASES = [
             "LAPLACE(COSH(t)*ERF(SQRT(t)), t, s)",
             "1/(2*(s + 1)*SQRT(s + 2)) + 1/(2*SQRT(s)*(s - 1))",
         ),
-        ("LAPLACE(1 + t^n, t, s)", "IF(n > -1, s^(-n)*n!/s + 1/s, inf)"),
+        ("LAPLACE(1 + t^n, t, s)", "IF(n > -1, s^(-n - 1)*n! + 1/s, inf)"),
     ),
     (
         "LAPLACE",
@@ -1934,7 +1934,7 @@ LIBRARY_CASES = [
         ("LAPLACE(LN(2*t + 3), t, s)", "(LN(3) - #e^(3*s/2)*EI(-3*s/2))/s"),
         ("LAPLACE(BESSEL_Y(0, -2*t), t, s)", "LAPLACE(BESSEL_Y(0, -2*t), t, s)"),
         # And these without the condition on the parameter.
-        ("LAPLACE(t^n, t, s)", "IF(n > -1, s^(-n)*n!/s, inf)"),
+        ("LAPLACE(t^n, t, s)", "IF(n > -1, s^(-n - 1)*n!, inf)"),
         (
             "LAPLACE(#e^(-a*t^2), t, s)",
             "IF(a > 0, SQRT(pi)*#e^(s^2/(4*a))*(1 - ERF(s/(2*SQRT(a))))/(2*SQRT(a)), "
@@ -2844,8 +2844,7 @@ LIBRARY_CASES = [
         "BESSEL_Y_SERIES",
         (
             "BESSEL_Y_SERIES(0, z, 1)",
-            "-(z^2*LN(z) - 4*LN(z/2) - (LN(2) - euler_gamma + 1)*z^2 - "
-            "4*euler_gamma)/(2*pi)",
+            "-(z^2*LN(z/2) - 4*LN(z/2) - (1 - euler_gamma)*z^2 - 4*euler_gamma)/(2*pi)",
         ),
         ("BESSEL_Y_SERIES(0, z, 0)", "2*(LN(z/2) + euler_gamma)/pi"),
     ),

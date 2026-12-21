@@ -156,7 +156,7 @@ def test_a_rational_function_of_a_sine_and_cosine_by_the_tables_substitution(
         ),
         (
             "INT(x/((x^2 + 2)*SQRT(x^2 - 1)), x)",
-            "SQRT(3)*ATAN(SQRT(3)*SQRT(x^2 - 1)/3)/3",
+            "SQRT(3)*ATAN(SQRT(3*x^2 - 3)/3)/3",
         ),
     ],
 )
@@ -1041,13 +1041,13 @@ def test_an_antiderivative_is_written_in_radicals_where_the_roots_are_known():
         " + SQRT(3)*2^(2/3)*x + 2*2^(1/3))/192"
     )
     assert simp("INT(1/(x^5 + 16), x)") == (
-        "-SQRT(5 - SQRT(5))*2^(3/10)*ATAN(-2^(7/10)*x/SQRT(5 - SQRT(5))"
-        " + SQRT(10)/(2*SQRT(5 - SQRT(5))) + SQRT(2)/(2*SQRT(5 - SQRT(5))))/80"
-        " + SQRT(SQRT(5) + 5)*2^(3/10)*ATAN(2^(7/10)*x/SQRT(SQRT(5) + 5)"
-        " + SQRT(10)/(2*SQRT(SQRT(5) + 5)) - SQRT(2)/(2*SQRT(SQRT(5) + 5)))/80"
-        " + (SQRT(5)*2^(4/5) - 2^(4/5))*LN(x^2 + (SQRT(5)*2^(4/5) - 2^(4/5))*x/2"
-        " + 2*2^(3/5))/320 - (SQRT(5)*2^(4/5) + 2^(4/5))*LN(x^2 - (SQRT(5)*2^(4/5)"
-        " + 2^(4/5))*x/2 + 2*2^(3/5))/320 + 2^(4/5)*LN(x + 2^(4/5))/80"
+        "SQRT(5 - SQRT(5))*2^(3/10)*ATAN(SQRT(5 - SQRT(5))*((5*2^(7/10)"
+        " + 400000^(1/10))*x - 5*SQRT(2) - 3*SQRT(10))/20)/80 + SQRT(SQRT(5)"
+        " + 5)*2^(3/10)*ATAN(SQRT(SQRT(5) + 5)*((5*2^(7/10) - 400000^(1/10))*x"
+        " + 3*SQRT(10) - 5*SQRT(2))/20)/80 + (SQRT(5)*2^(4/5) - 2^(4/5))*LN(x^2"
+        " + (SQRT(5)*2^(4/5) - 2^(4/5))*x/2 + 2*2^(3/5))/320 - (SQRT(5)*2^(4/5)"
+        " + 2^(4/5))*LN(x^2 - (SQRT(5)*2^(4/5) + 2^(4/5))*x/2 + 2*2^(3/5))/320"
+        " + 2^(4/5)*LN(x + 2^(4/5))/80"
     )
     assert simp("INT(1/(x^7 + 1), x)") == (
         "2*COS(pi/14)*ATAN(x/COS(pi/14) - TAN(pi/14))/7 "
@@ -1695,7 +1695,7 @@ def test_an_answer_written_over_the_error_functions_differentiates_back():
         ("INT(LN(a*x^2), x)", "x*LN(a*x^2) - 2*x"),
         ("INT(LN(x/a), x)", "x*LN(x/a) - x"),
         ("INT(x*LN(a*x), x)", "x^2*LN(a*x)/2 - x^2/4"),
-        ("INT(LN(2*x), x)", "x*LN(x) + (LN(2) - 1)*x"),
+        ("INT(LN(2*x), x)", "x*LN(2*x) - x"),
         # A standalone logarithm term still drops its constant factor.
         ("INT(1/(2*x + 2), x)", "LN(x + 1)/2"),
     ],
@@ -1881,7 +1881,7 @@ def test_a_parametric_integral_is_worked_out_on_each_side_of_a_sign(text, expect
     [
         # INT_APPS.MTH's `LAPLACE(t^n, t, s)`: sympy's answer is unconditional, though
         # the integral diverges at 0 for `n <= -1`.
-        ("INT(t^n*#e^(-s*t), t, 0, inf)", "IF(n > -1, s^(-n)*n!/s, inf)"),
+        ("INT(t^n*#e^(-s*t), t, 0, inf)", "IF(n > -1, s^(-n - 1)*n!, inf)"),
         ("INT(t^(p - 1)*#e^(-s*t), t, 0, inf)", "s^(-p)*(p - 1)!"),
         # Nor where the exponent is known to stay above -1.
         ("INT(t^(m + 1), t, 0, x)", "x^(m + 2)/(m + 2)"),

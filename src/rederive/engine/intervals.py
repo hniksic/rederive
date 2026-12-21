@@ -28,12 +28,13 @@ Sympy's reasoning is tried first, which handles roughly linear bounds, then inte
 arithmetic, which handles powers, absolute values and monotone functions: `x^2 - 1`
 and `LN(x)` are both negative over `(0, 1)`. Interval arithmetic treats each
 occurrence of a variable independently, so `x - x^2` over `(0, 1)` is put in `(-1,
-1)` with unknown sign. Last, a polynomial is checked for keeping its sign over the
-whole real line: `x^2 + x + 1` has no real root. An undecided question leaves the
-expression alone.
+1)` with unknown sign. Last, the sign is asked that holds over every value the symbols'
+own assumptions allow (see `positivity`), which proves among others that a polynomial
+keeps its sign over the whole real line: `x^2 + x + 1` has no real root. An undecided
+question leaves the expression alone.
 
-Without any declared interval only the last two apply, over the ranges the symbols'
-own assumptions give: `ABS(COS(x) + 1)` is `COS(x) + 1` for any real `x`.
+Without any declared interval only that last question is asked: `ABS(COS(x) + 1)` is
+`COS(x) + 1` for any real `x`.
 
 Ranges also settle a `FLOOR` constant over them, an `ASIN(SIN(t))` whose angle stays on
 one branch, and the cases of a conditional.
@@ -51,12 +52,14 @@ from sympy.assumptions.assume import Predicate
 from sympy.core.relational import Relational
 
 from rederive.engine.context import Context, DomainKind
+from rederive.engine.positivity import signs
+from rederive.engine.ranges import Range, range_of, true
 from rederive.engine.to_sympy import to_sympy
 from rederive.model.expr import Node
 
 Answer = TypeVar("Answer")
 
-__all__ = ["covering", "decided", "never_negative", "settled"]
+__all__ = ["covering", "decided", "settled"]
 
 #: Heads settled by knowing the sign of an argument.
 _SIGNED = (sp.Abs, sp.sign, sp.Max, sp.Min)
@@ -96,7 +99,7 @@ def decided(test: sp.Basic, context: Context) -> bool | None:
         return None
     box = _box(test, context)
     if box is None:
-        return _by_range(test)
+        return _by_sign(test)
     difference = _attempt(lambda: test.lhs - test.rhs)
     if difference is None:
         return None
@@ -106,10 +109,10 @@ def decided(test: sp.Basic, context: Context) -> bool | None:
     return None
 
 
-def _by_range(test: Relational) -> bool | None:
-    """An ordering settled by the range of the difference of its sides over every real
-    value of its variables, as interval arithmetic bounds it: `4 - 3*COS(t)^2 > 0`
-    holds, the difference lying in [1, 4]. None where the range doesn't settle it."""
+def _by_sign(test: Relational) -> bool | None:
+    """An ordering settled by the sign of the difference of its sides over every real
+    value of its variables (see `positivity`): `4 - 3*COS(t)^2 > 0` holds, the
+    difference lying in [1, 4]. None where no sign is proved."""
     readings = _READINGS.get(type(test))
     if readings is None or isinstance(test, (sp.Equality, sp.Unequality)):
         return None
@@ -118,34 +121,10 @@ def _by_range(test: Relational) -> bool | None:
     difference = _attempt(lambda: test.lhs - test.rhs)
     if difference is None or not isinstance(difference, sp.Expr):
         return None
-    reach = _attempt(lambda: _range(difference, {}))
-    if reach is None:
-        return None
     for holds, predicate in readings:
-        if _holds(predicate, reach):
+        if _UNDECLARED.asks(predicate, difference):
             return holds
     return None
-
-
-def always_positive(expression: sp.Basic) -> bool:
-    """Whether `expression` is provably real and above zero, whatever its variables, by
-    the symbols' assumptions or interval arithmetic (see `never_negative`)."""
-    if expression.is_positive:
-        return True
-    reach = _attempt(lambda: _range(expression, {}))
-    return reach is not None and _holds(Q.positive, reach)
-
-
-def never_negative(expression: sp.Basic) -> bool:
-    """Whether `expression` is provably real and not below zero, whatever its variables.
-
-    Goes by the symbols' own assumptions, with interval arithmetic for what sympy
-    doesn't see: `1 + COS(x)`, `ABS(x)` and `x^2` all qualify for real `x`.
-    """
-    if expression.is_nonnegative:
-        return True
-    reach = _attempt(lambda: _range(expression, {}))
-    return reach is not None and _holds(Q.nonnegative, reach)
 
 
 def bounded_above(expression: sp.Basic, context: Context) -> bool:
@@ -224,14 +203,15 @@ class _Box:
     standing_in: dict[sp.Symbol, sp.Symbol]
 
     #: Each bounded variable's interval, including the real stand-ins.
-    ranges: dict[sp.Symbol, _Range]
+    ranges: dict[sp.Symbol, Range]
 
     def asks(self, predicate: Predicate, expression: sp.Basic) -> bool:
         """Whether `predicate` holds of `expression` everywhere in the box.
 
-        Sympy is asked first, then the interval arithmetic of `_range`, which sees
+        Sympy is asked first, then the interval arithmetic of `ranges`, which sees
         through absolute values and monotone functions that sympy doesn't:
-        `ABS(x) < 1` over `(-1, 1)`, and `LN(x) < 0` over `(0, 1)`.
+        `ABS(x) < 1` over `(-1, 1)`, and `LN(x) < 0` over `(0, 1)`. Last, what holds for
+        every value the variables may take (see `positivity`).
         """
         relaxed = expression.xreplace(self.standing_in)
         # Without facts `ask` knows only the symbols' assumptions, which sympy has
@@ -244,15 +224,16 @@ class _Box:
         # its inequalities are linear arithmetic. The first is
         # https://github.com/sympy/sympy/issues/29186, closed without a fix, an undecided
         # answer being no defect.
-        reach = _attempt(lambda: _range(relaxed, self.ranges))
-        if reach is not None and _holds(predicate, reach):
-            return True
-        return _attempt(lambda: _polynomial_holds(predicate, relaxed)) is True
+        if self.ranges:
+            reach = _attempt(lambda: range_of(relaxed, self.ranges))
+            if reach is not None and _holds(predicate, reach):
+                return True
+        return _attempt(lambda: signs(relaxed) <= _ALLOWED[predicate]) is True
 
-    def range_of(self, expression: sp.Basic) -> _Range | None:
+    def range_of(self, expression: sp.Basic) -> Range | None:
         """The values `expression` takes over the box, or None if unknown."""
         relaxed = expression.xreplace(self.standing_in)
-        return _attempt(lambda: _range(relaxed, self.ranges))
+        return _attempt(lambda: range_of(relaxed, self.ranges))
 
     def sign_of(self, expression: sp.Basic) -> int | None:
         """1 if the expression can't be negative, -1 if it can't be positive, else
@@ -270,7 +251,7 @@ def _box(expression: sp.Basic, context: Context) -> _Box | None:
     """
     facts: list[sp.Basic] = []
     standing_in: dict[sp.Symbol, sp.Symbol] = {}
-    ranges: dict[sp.Symbol, _Range] = {}
+    ranges: dict[sp.Symbol, Range] = {}
     worth_asking = False
     for symbol in expression.free_symbols:
         if not isinstance(symbol, sp.Symbol):
@@ -329,406 +310,34 @@ def _bound(node: Node | None) -> sp.Basic | None:
     return value if getattr(value, "is_number", False) else None
 
 
-# -- the values an expression takes -------------------------------------------
+#: The signs, of -1, 0 and 1, that each predicate allows.
+_ALLOWED: dict[Predicate, frozenset[int]] = {
+    Q.positive: frozenset({1}),
+    Q.negative: frozenset({-1}),
+    Q.nonnegative: frozenset({0, 1}),
+    Q.nonpositive: frozenset({-1, 0}),
+    Q.nonzero: frozenset({-1, 1}),
+    Q.zero: frozenset({0}),
+}
 
 
-@dataclass(frozen=True)
-class _Range:
-    """An interval of the extended reals, each end open or closed.
-
-    An infinite end is always open. An end is closed only if the value is known to be
-    reached. Wrongly marking a reached end open could decide `ABS(x) < 1` over `[-1,
-    1]`, while wrongly marking one closed merely leaves a strict question undecided.
-    """
-
-    low: sp.Basic
-    high: sp.Basic
-    low_open: bool = True
-    high_open: bool = True
-
-
-_WHOLE_LINE = _Range(sp.S.NegativeInfinity, sp.S.Infinity)
+def _holds(predicate: Predicate, reach: Range) -> bool:
+    """Whether `predicate` holds for every value in `reach`."""
+    return reach.signs <= _ALLOWED[predicate]
 
 
 def _declared(
     low: sp.Basic | None, closed_low: bool, high: sp.Basic | None, closed_high: bool
-) -> _Range:
+) -> Range:
     """The range of a variable given its declared bounds."""
     low = sp.S.NegativeInfinity if low is None else low
     high = sp.S.Infinity if high is None else high
-    return _Range(
+    return Range(
         low,
         high,
         not (closed_low and low.is_finite),
         not (closed_high and high.is_finite),
     )
-
-
-def _holds(predicate: Predicate, reach: _Range) -> bool:
-    """Whether `predicate` holds for every value in `reach`."""
-    above_zero = _true(reach.low > 0) or (reach.low_open and _true(reach.low >= 0))
-    below_zero = _true(reach.high < 0) or (reach.high_open and _true(reach.high <= 0))
-    if predicate is Q.positive:
-        return above_zero
-    if predicate is Q.negative:
-        return below_zero
-    if predicate is Q.nonnegative:
-        return _true(reach.low >= 0)
-    if predicate is Q.nonpositive:
-        return _true(reach.high <= 0)
-    if predicate is Q.nonzero:
-        return above_zero or below_zero
-    if predicate is Q.zero:
-        return reach.low == 0 and reach.high == 0
-    return False
-
-
-def _true(relation: sp.Basic) -> bool:
-    return relation is sp.true
-
-
-def _range(expression: sp.Basic, ranges: dict[sp.Symbol, _Range]) -> _Range | None:
-    """The values `expression` takes where its variables take theirs, or None.
-
-    Interval arithmetic over sums, products, powers and monotone functions. The result
-    may be wider than the true range (`x - x` over `(0, 1)` gives `(-1, 1)`) but never
-    narrower, so sign conclusions hold. Unsupported expressions and variables not
-    known real have no range.
-    """
-    if expression.is_number:
-        if expression in (sp.oo, -sp.oo):
-            return _Range(expression, expression)
-        if expression.is_extended_real is not True or expression.is_finite is not True:
-            return None
-        return _Range(expression, expression, False, False)
-    if isinstance(expression, sp.Symbol):
-        return ranges.get(expression) or _assumed(expression)
-    if isinstance(expression, sp.Add):
-        return _fold(expression.args, ranges, _sum)
-    if isinstance(expression, sp.Mul):
-        return _fold(expression.args, ranges, _product)
-    if isinstance(expression, sp.Pow):
-        return _power(expression, ranges)
-    if isinstance(expression, (sp.sin, sp.cos)):
-        inner = _range(expression.args[0], ranges)
-        if inner is None:
-            return None
-        return _wave(inner, isinstance(expression, sp.cos))
-    if isinstance(expression, sp.cosh):
-        # Even, and increasing in the size of its argument.
-        inner = _range(expression.args[0], ranges)
-        size = None if inner is None else _magnitude(inner)
-        return None if size is None else _image(size, sp.cosh, increasing=True)
-    rule = _MONOTONE.get(type(expression))
-    if rule is None or len(expression.args) != 1:
-        return None
-    inner = _range(expression.args[0], ranges)
-    return None if inner is None else rule(inner)
-
-
-#: The most turning points of a sine counted over a range; past two, it covers [-1, 1].
-_TURNS = 2
-
-
-def _wave(reach: _Range, cosine: bool) -> _Range:
-    """The values of the sine, or cosine, over a range of angles.
-
-    The extremes are at the ends or at the turning points `pi/2 + k*pi` strictly
-    between them, where the sine is `(-1)^k`. So `SIN(t)` over `(0, pi)` is in `(0, 1]`.
-    The cosine is the sine a quarter turn on. An unbounded range, or one whose turning
-    points can't be located, gives `[-1, 1]`.
-    """
-    whole = _Range(sp.S.NegativeOne, sp.S.One, False, False)
-    shift = sp.pi / 2 if cosine else sp.S.Zero
-    low, high = reach.low + shift, reach.high + shift
-    if not (low.is_finite and high.is_finite):
-        return whole
-    first = sp.ceiling((low - sp.pi / 2) / sp.pi)
-    last = sp.floor((high - sp.pi / 2) / sp.pi)
-    if not (first.is_Integer and last.is_Integer):
-        return whole
-    if last - first >= _TURNS:
-        return whole
-    candidates = [(sp.sin(low), not reach.low_open), (sp.sin(high), not reach.high_open)]
-    for turn in range(int(first), int(last) + 1):
-        point = sp.pi / 2 + turn * sp.pi
-        if _true(point > low) and _true(point < high):
-            candidates.append((sp.S.NegativeOne**turn, True))
-        elif point != low and point != high:
-            return whole
-    return _hull(candidates) or whole
-
-
-def _assumed(symbol: sp.Symbol) -> _Range | None:
-    """The range implied by an undeclared symbol's assumptions."""
-    if symbol.is_extended_real is not True:
-        return None
-    if symbol.is_positive:
-        return _Range(sp.S.Zero, sp.S.Infinity)
-    if symbol.is_nonnegative:
-        return _Range(sp.S.Zero, sp.S.Infinity, False)
-    if symbol.is_negative:
-        return _Range(sp.S.NegativeInfinity, sp.S.Zero)
-    if symbol.is_nonpositive:
-        return _Range(sp.S.NegativeInfinity, sp.S.Zero, True, False)
-    return _WHOLE_LINE
-
-
-def _fold(
-    args: tuple[sp.Basic, ...],
-    ranges: dict[sp.Symbol, _Range],
-    combine: Callable[[_Range, _Range], _Range | None],
-) -> _Range | None:
-    total: _Range | None = None
-    for arg in args:
-        reach = _range(arg, ranges)
-        if reach is None:
-            return None
-        total = reach if total is None else combine(total, reach)
-        if total is None:
-            return None
-    return total
-
-
-def _sum(a: _Range, b: _Range) -> _Range | None:
-    low, high = a.low + b.low, a.high + b.high
-    if low is sp.nan or high is sp.nan:
-        return None
-    return _Range(low, high, a.low_open or b.low_open, a.high_open or b.high_open)
-
-
-def _product(a: _Range, b: _Range) -> _Range | None:
-    """The hull of the endpoint products. An end is reached if both factors' ends are,
-    or one is a reached zero. Infinity times zero is taken as zero, the needed limit."""
-    candidates = []
-    for x, x_open in ((a.low, a.low_open), (a.high, a.high_open)):
-        for y, y_open in ((b.low, b.low_open), (b.high, b.high_open)):
-            value = sp.S.Zero if x.is_zero or y.is_zero else x * y
-            if value is sp.nan:
-                return None
-            reached = (not x_open and not y_open) or (
-                (x.is_zero and not x_open) or (y.is_zero and not y_open)
-            )
-            candidates.append((value, reached and value.is_finite))
-    return _hull(candidates)
-
-
-def _hull(candidates: list[tuple[sp.Basic, bool]]) -> _Range | None:
-    """The interval from the least to the greatest value, each end closed if some
-    candidate at it is reached."""
-    values = [value for value, _ in candidates]
-    low = _extreme(values, least=True)
-    high = _extreme(values, least=False)
-    if low is None or high is None:
-        return None
-    return _Range(
-        low,
-        high,
-        not any(reached for value, reached in candidates if value == low),
-        not any(reached for value, reached in candidates if value == high),
-    )
-
-
-def _extreme(values: list[sp.Basic], least: bool) -> sp.Basic | None:
-    best = values[0]
-    for value in values[1:]:
-        smaller = value < best
-        if smaller not in (sp.true, sp.false):
-            return None
-        if (smaller is sp.true) == least and value != best:
-            best = value
-    return best
-
-
-def _power(expression: sp.Pow, ranges: dict[sp.Symbol, _Range]) -> _Range | None:
-    base, exponent = expression.args
-    if exponent.is_number:
-        reach = _range(base, ranges)
-        if reach is None:
-            return None
-        return _to_power(reach, exponent)
-    # A positive base to a variable power: rewrite as an exponential.
-    if base.is_number and base.is_positive:
-        return _range(sp.exp(exponent * sp.log(base), evaluate=False), ranges)
-    return None
-
-
-def _to_power(reach: _Range, exponent: sp.Basic) -> _Range | None:
-    if exponent.is_zero:
-        return _Range(sp.S.One, sp.S.One, False, False)
-    if exponent.is_Integer and exponent.is_positive:
-        return _monotone_power(reach, exponent)
-    if exponent.is_Integer and exponent.is_negative:
-        raised = _monotone_power(reach, -exponent)
-        return None if raised is None else _reciprocal(raised)
-    if exponent.is_extended_real and _true(reach.low >= 0):
-        # Fractional powers only of a nonnegative base: increasing for a positive
-        # exponent, decreasing for a negative one.
-        if exponent.is_positive:
-            return _image(reach, lambda v: v**exponent, increasing=True)
-        if _true(reach.low > 0) or reach.low_open:
-            return _image(reach, lambda v: _inverse(v**-exponent), increasing=False)
-    return None
-
-
-def _monotone_power(reach: _Range, n: sp.Integer) -> _Range | None:
-    def raised(v: sp.Basic) -> sp.Basic:
-        return v**n
-
-    if n.is_odd or _true(reach.low >= 0):
-        return _image(reach, raised, increasing=True)
-    if _true(reach.high <= 0):
-        return _image(reach, raised, increasing=False)
-    low, high = raised(reach.low), raised(reach.high)
-    return _hull(
-        [(sp.S.Zero, True), (low, not reach.low_open), (high, not reach.high_open)]
-    )
-
-
-def _reciprocal(reach: _Range) -> _Range | None:
-    """`1/u` over a range on one side of zero; an open zero end goes to infinity."""
-    if _true(reach.low > 0) or (reach.low_open and _true(reach.low >= 0)):
-        return _image(reach, _inverse, increasing=False)
-    if _true(reach.high < 0) or (reach.high_open and _true(reach.high <= 0)):
-        return _image(reach, lambda v: -_inverse(-v), increasing=False)
-    return None
-
-
-def _inverse(value: sp.Basic) -> sp.Basic:
-    """`1/v` for nonnegative `v`, with zero approached from above."""
-    if value.is_zero:
-        return sp.S.Infinity
-    return sp.S.Zero if value.is_infinite else 1 / value
-
-
-def _image(
-    reach: _Range, function: Callable[[sp.Basic], sp.Basic], increasing: bool
-) -> _Range | None:
-    """The image of the range under a function monotone over it, mapping ends to ends.
-    Infinite image ends are open."""
-    low, high = function(reach.low), function(reach.high)
-    if not (low.is_extended_real and high.is_extended_real):
-        return None
-    low_open = reach.low_open or not low.is_finite
-    high_open = reach.high_open or not high.is_finite
-    if increasing:
-        return _Range(low, high, low_open, high_open)
-    return _Range(high, low, high_open, low_open)
-
-
-def _over(lowest: sp.Basic, function: Callable[[sp.Basic], sp.Basic]):
-    """A `_MONOTONE` rule for an increasing function defined from `lowest` up."""
-
-    def rule(reach: _Range) -> _Range | None:
-        if not _true(reach.low >= lowest):
-            return None
-        return _image(reach, function, increasing=True)
-
-    return rule
-
-
-def _within(low: sp.Basic, high: sp.Basic, function, increasing: bool):
-    """A `_MONOTONE` rule for a monotone function defined between `low` and `high`."""
-
-    def rule(reach: _Range) -> _Range | None:
-        if not (_true(reach.low >= low) and _true(reach.high <= high)):
-            return None
-        return _image(reach, function, increasing)
-
-    return rule
-
-
-def _everywhere(function: Callable[[sp.Basic], sp.Basic]):
-    """A `_MONOTONE` rule for an increasing function defined everywhere."""
-    return lambda reach: _image(reach, function, increasing=True)
-
-
-def _magnitude(reach: _Range) -> _Range | None:
-    if _true(reach.low >= 0):
-        return reach
-    if _true(reach.high <= 0):
-        return _Range(-reach.high, -reach.low, reach.high_open, reach.low_open)
-    return _hull(
-        [
-            (sp.S.Zero, True),
-            (-reach.low, not reach.low_open),
-            (reach.high, not reach.high_open),
-        ]
-    )
-
-
-#: Functions whose range is computed from their argument's range, with their rules.
-_MONOTONE: dict[type, Callable[[_Range], _Range | None]] = {
-    sp.Abs: _magnitude,
-    sp.exp: _everywhere(sp.exp),
-    sp.log: _over(sp.S.Zero, lambda v: -sp.oo if v.is_zero else sp.log(v)),
-    sp.atan: _everywhere(sp.atan),
-    sp.sinh: _everywhere(sp.sinh),
-    sp.tanh: _everywhere(sp.tanh),
-    sp.asinh: _everywhere(sp.asinh),
-    sp.asin: _within(sp.S.NegativeOne, sp.S.One, sp.asin, increasing=True),
-    sp.acos: _within(sp.S.NegativeOne, sp.S.One, sp.acos, increasing=False),
-}
-
-
-# -- polynomials that keep their sign ----------------------------------------
-
-#: The highest degree of a polynomial whose real roots are counted.
-_ROOT_COUNTING = 12
-
-
-def _polynomial_holds(predicate: Predicate, expression: sp.Basic) -> bool:
-    """Whether `predicate` holds of a polynomial for all real values of its variables.
-
-    A polynomial keeps its sign if each factor of odd multiplicity does, and a factor
-    in one variable does if it has no real root: `x^2 + x + 1` is positive, `x^2 - 2*x
-    + 1` and `x^2 - 2*x*y + y^2` are squares and so nonnegative. Interval arithmetic
-    misses these because it treats each occurrence of `x` separately.
-    """
-    if predicate not in (Q.positive, Q.negative, Q.nonnegative, Q.nonpositive):
-        return False
-    verdict = _polynomial_sign(expression)
-    if verdict is None:
-        return False
-    sign, strict = verdict
-    wanted = 1 if predicate in (Q.positive, Q.nonnegative) else -1
-    return sign == wanted and (strict or predicate in (Q.nonnegative, Q.nonpositive))
-
-
-def _polynomial_sign(expression: sp.Basic) -> tuple[int, bool] | None:
-    """The sign a polynomial keeps over the reals and whether it excludes zero, or
-    None if it isn't a polynomial with rational coefficients or its sign is unknown."""
-    symbols = expression.free_symbols
-    if not (isinstance(expression, sp.Add) and symbols):
-        return None
-    if not all(symbol.is_extended_real for symbol in symbols):
-        return None
-    if not expression.is_polynomial(*symbols):
-        return None
-    polynomial = sp.Poly(expression, *symbols)
-    if not polynomial.domain.is_QQ and not polynomial.domain.is_ZZ:
-        return None
-    if polynomial.total_degree() > _ROOT_COUNTING:
-        return None
-    leading, factors = polynomial.sqf_list()
-    sign, strict = (1 if leading > 0 else -1), True
-    for factor, multiplicity in factors:
-        rootless = _rootless_sign(factor)
-        if rootless is not None:
-            sign *= rootless**multiplicity
-        elif multiplicity % 2 == 0:
-            strict = False
-        else:
-            return None
-    return sign, strict
-
-
-def _rootless_sign(factor: sp.Poly) -> int | None:
-    """The sign of a polynomial that is never zero over the reals, or None if it may
-    be zero. Only polynomials in one variable are decided, by counting real roots."""
-    if not factor.is_univariate or factor.count_roots() != 0:
-        return None
-    return 1 if factor.LC() > 0 else -1
 
 
 # -- what a sign settles -----------------------------------------------------
@@ -786,12 +395,12 @@ def _step(head: sp.Basic, box: _Box) -> sp.Basic:
     if isinstance(head, sp.floor):
         whole = sp.floor(reach.low)
         above = whole + 1
-        if _true(reach.high < above) or (reach.high_open and reach.high == above):
+        if true(reach.high < above) or (reach.high_open and reach.high == above):
             return whole
         return head
     whole = sp.ceiling(reach.high)
     below = whole - 1
-    if _true(reach.low > below) or (reach.low_open and reach.low == below):
+    if true(reach.low > below) or (reach.low_open and reach.low == below):
         return whole
     return head
 
@@ -841,7 +450,7 @@ def _complex_on_one_branch(head: sp.Basic, angle: sp.Basic) -> sp.Basic:
     else:
         turns = sp.floor(real / pi + sp.S.Half)
         start, end = (turns - sp.S.Half) * pi, (turns + sp.S.Half) * pi
-    if not (turns.is_Integer and _true(real > start) and _true(real < end)):
+    if not (turns.is_Integer and true(real > start) and true(real < end)):
         return head
     if isinstance(head, sp.acos):
         return angle - start if turns.is_even else end - angle
@@ -878,17 +487,17 @@ def _on_one_branch(head: sp.Basic, angle: sp.Basic, box: _Box) -> sp.Basic:
     if isinstance(head, sp.acos):
         turns = sp.floor(reach.low / pi)
         start, end = turns * pi, (turns + 1) * pi
-        if not (_true(reach.low >= start) and _true(reach.high <= end)):
+        if not (true(reach.low >= start) and true(reach.high <= end)):
             return head
         return angle - start if turns.is_even else end - angle
     turns = sp.floor(reach.low / pi + sp.S.Half)
     start, end = (turns - sp.S.Half) * pi, (turns + sp.S.Half) * pi
     if isinstance(head, sp.atan):
-        after = _true(reach.low > start) or (reach.low_open and reach.low == start)
-        before = _true(reach.high < end) or (reach.high_open and reach.high == end)
+        after = true(reach.low > start) or (reach.low_open and reach.low == start)
+        before = true(reach.high < end) or (reach.high_open and reach.high == end)
         inside = after and before
         return angle - turns * pi if inside else head
-    if not (_true(reach.low >= start) and _true(reach.high <= end)):
+    if not (true(reach.low >= start) and true(reach.high <= end)):
         return head
     return (-1) ** turns * (angle - turns * pi)
 

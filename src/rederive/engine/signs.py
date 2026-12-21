@@ -3,13 +3,19 @@
 For real `u`, `ABS(u)`, `SIGN(u)` and `u` are related, and `folded_signs` writes a
 product containing more than one of them in the shortest way. For any `z`, the modulus
 and phase are the parts of a logarithm, which `polar_logarithms` joins.
+`real_where_defined` tells whether an argument is real, as these identities need.
 """
 
 from __future__ import annotations
 
 import sympy as sp
 
-__all__ = ["folded_signs", "odd_functions_of_signs", "polar_logarithms"]
+__all__ = [
+    "folded_signs",
+    "odd_functions_of_signs",
+    "polar_logarithms",
+    "real_where_defined",
+]
 
 
 #: Indices of the `ABS(u)`, `SIGN(u)` and `u` exponents in a group. Since `ABS(u) =
@@ -206,3 +212,20 @@ def polar_logarithms(expression: sp.Basic) -> sp.Basic:
     if not (expression.has(sp.arg) and expression.has(sp.Abs)):
         return expression
     return expression.replace(lambda e: isinstance(e, sp.Add), joined)
+
+
+def real_where_defined(argument: sp.Basic) -> bool:
+    """Whether `argument` is real wherever it is defined.
+
+    Sympy won't say so of `1/x` or `x/y`, which are infinite where the denominator
+    vanishes, but a call of the argument (an arc, the logarithm of its square) is
+    undefined there anyway, so any rational function of real variables with real
+    coefficients counts.
+    """
+    if argument.is_extended_real:
+        return True
+    return (
+        bool(argument.is_rational_function())
+        and all(symbol.is_real for symbol in argument.free_symbols)
+        and not argument.has(sp.I)
+    )

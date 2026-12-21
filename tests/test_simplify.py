@@ -50,7 +50,7 @@ from test_matrices import (
     VECTORS,
 )
 
-from rederive.engine import pipeline, printer
+from rederive.engine import pipeline, printer, sealing
 from rederive.engine.computing import Context, from_sympy, simplify, to_sympy
 from rederive.engine.context import (
     Angle,
@@ -800,15 +800,16 @@ def test_a_power_past_reach_is_not_multiplied_out_to_be_printed():
 def test_the_rewrites_hold_a_power_past_reach_as_a_symbol():
     x, y = sp.symbols("x y", real=True)
     power = (x + 1) ** (10**400)
-    held, back = pipeline._held_past_reach(sp.sin(power) ** 2 + y)
-    (symbol,) = back
-    assert back[symbol] == power
+    held, seal = sealing.sealed(sp.sin(power) ** 2 + y, {sealing.REACH})
+    (symbol,) = seal.kernels
+    assert seal.kernels[symbol] == power
     assert held == sp.sin(symbol) ** 2 + y
     # What it knows of the power's value, for identities that hold only for some.
     assert symbol.is_nonnegative
     # Inside an integral the power depends on the variable bound there.
     integral = sp.Integral(power, x)
-    assert pipeline._held_past_reach(integral) == (integral, {})
+    held, seal = sealing.sealed(integral, {sealing.REACH})
+    assert held == integral and not seal.kernels
     for text, expected in [
         ("SIN((x + 1)^20001)^2 + COS((x + 1)^20001)^2", "1"),
         ("SQRT((x + 1)^20001 + 1) + x", "SQRT((x + 1)^20001 + 1) + x"),
@@ -816,6 +817,60 @@ def test_the_rewrites_hold_a_power_past_reach_as_a_symbol():
         start = time.perf_counter()
         assert simp(text) == expected
         assert time.perf_counter() - start < 5
+
+
+#: A kernel is finished once and sealed from then on (see `sealing`): the sum around it
+#: sees one generator and does not multiply out its argument, which is written as it is
+#: alone.
+SEALED_KERNELS = [
+    ("a + SIN((a^2 + 1)*(t^2 - 4))", "SIN((a^2 + 1)*(t^2 - 4)) + a"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), SEALED_KERNELS, ids=str)
+def test_a_kernel_is_written_alike_whatever_stands_beside_it(text, expected):
+    assert simp(text) == expected
+    assert simp(expected) == expected
+    _same_values(text, expected, Context())
+
+
+@pytest.mark.parametrize("precision", [Precision.MIXED, Precision.APPROXIMATE])
+def test_an_argument_is_finished_alike_in_every_precision(precision):
+    """A kernel's argument is finished exactly, and only the whole answer is
+    approximated: the spellings write it as under Exact."""
+    context = Context().with_precision(precision)
+    assert simp("LN(1/TAN(x))", context) == "LN(COT(x))"
+    assert simp("SIN(SQRT(768*x + 1280))", context) == "SIN(16*SQRT(3*x + 5))"
+
+
+def test_a_placeholder_knows_its_kernel_alone():
+    """A sealed kernel's placeholder answers for its value as the kernel does, but
+    cannot carry what the kernel is beside something else."""
+    q = sp.Symbol("q", real=True)
+    root = sp.sqrt(q**2 + 1)
+    held, seal = sealing.sealed(root - q, sealing.KINDS)
+    (placeholder,) = seal.kernels
+    assert held == placeholder - q
+    assert placeholder.is_positive and placeholder.is_real
+    assert (root - q).is_positive and held.is_positive is None
+
+
+def test_a_seal_records_a_step_whose_result_changes_as_its_kernels_go_back(
+    monkeypatch,
+):
+    """Sympy squares `#e^x` into `#e^(2*x)` as the kernel is put back, which no step
+    chose: the check names the step and the kind of kernel, which the step should
+    read."""
+    record = []
+    monkeypatch.setattr(sealing, "CHECKED", True)
+    monkeypatch.setattr(sealing, "BROKEN", record)
+    x = sp.Symbol("x", real=True)
+    held, seal = sealing.sealed(sp.exp(x) + 1, {sealing.EXPONENTIAL})
+    assert seal.restored(held**2, "squaring") == (sp.exp(x) + 1) ** 2
+    assert record == []
+    squared = sp.exp(2 * x) + 2 * sp.exp(x) + 1
+    assert seal.restored(sp.expand(held**2), "expanding") == squared
+    assert [entry.split(":")[:2] for entry in record] == [["expanding", " exponential"]]
 
 
 def _rule_tables():
@@ -1170,9 +1225,9 @@ def test_a_square_root_outweighing_the_rest_of_a_sum_decides_its_sign(
 
 
 def test_a_sum_too_large_to_compare_with_its_root_is_left_undecided():
-    """The comparison of squares is bounded by the terms of the sum and of the
-    radicand, and by the work of expanding the squares: past them the sign is not
-    sought, though here it is positive."""
+    """The comparison of squares is bounded by the terms of the sum, and by those of the
+    sum and its radicands multiplied out: past them the sign is not sought, though here
+    it is positive."""
     assert simp(
         "SIGN(SQRT((a + b + c + d + g + h)^2 + 1) - a - b - c - d - g - h)"
     ).startswith("SIGN(")
@@ -2299,11 +2354,11 @@ def test_a_logarithm_of_a_number_keeps_a_rational_argument(text, expected):
 _COLLECT = Context(logarithm=Direction.COLLECT)
 _EXPAND = Context(logarithm=Direction.EXPAND)
 
-#: Sums of logarithms in normal form (see `pipeline._logarithm_sums`): every positive
-#: factor split out of its argument, the coefficients of one base collected, a conjugate
-#: counted as the reciprocal of its partner, and the positive bases joined again into a
-#: logarithm whose coefficient they are whole multiples of. One case per mechanism and
-#: direction, and the inputs that took Simplify more than one pass before.
+#: Sums of logarithms in normal form (see `logarithms.logarithms_written`): every
+#: positive factor split out of its argument, the coefficients of one base collected, a
+#: conjugate counted as the reciprocal of its partner, and the positive bases joined
+#: again into a logarithm whose coefficient they are whole multiples of. One case per
+#: mechanism and direction, and the inputs that took Simplify more than one pass before.
 LOGARITHM_SUMS = [
     # A positive factor comes out; a whole multiple goes back in, a fraction stays out,
     # and one argument takes it to the lowest power, the one of highest degree first.
@@ -2316,7 +2371,7 @@ LOGARITHM_SUMS = [
     ("LN(q^2 + 1)/2 + LN(q^2 + 2)/2", "LN((q^2 + 1)*(q^2 + 2))/2", None),
     (
         "LN(x + 1) + LN(x^3 + 1) + LN(x^2 + 1)",
-        "LN((x^2 + 1)*(x^3 + 1)) + LN(x + 1)",
+        "LN((x^2 + 1)*(x^2 - x + 1)) + 2*LN(x + 1)",
         None,
     ),
     ("LN(x + 1) - LN(x - 1)", "LN(x + 1) - LN(x - 1)", None),
@@ -2378,9 +2433,9 @@ LOGARITHM_SUMS = [
         "2*LN(q^2 + SQRT(5) - 2) - LN(SIN(x)/4)",
         None,
     ),
-    # A logarithm's argument is written alike wherever it stands: beside `a`, the
-    # normal form used to multiply it out, and the next split took a different factor
-    # out of the sum.
+    # A logarithm's argument is written alike wherever it stands: beside `a`, the sum
+    # sees the joined logarithm as one sealed kernel and does not multiply out its
+    # argument, from which the next split would take a different factor out.
     ("a + LN(t^2 - 4) + LN(a^2 + 1)", "LN((a^2 + 1)*(t^2 - 4)) + a", None),
     # A number times a sum that a rule left is one sum with the rest: trigsimp writes
     # `3*LN(COS(t)*#e^a)` as `3*(a + LN(COS(t)))`.
@@ -2482,14 +2537,16 @@ def test_one_sum_of_logarithms_has_one_answer_however_written(writings, context)
     assert len({simp(text, context or Context()) for text in writings}) == 1
 
 
-def test_a_sum_of_logarithms_beyond_the_bounds_is_left_as_it_is():
-    """Among more than `_CONJUGATE_LOGARITHMS` candidates conjugates are not sought, and
-    a sum of logarithms of large positive polynomials is joined without factoring or
-    multiplying out anything: with 24 of them, at once."""
+def test_a_sum_of_logarithms_beyond_the_bounds_is_joined_without_search():
+    """Among more than `_CONJUGATE_LOGARITHMS` candidates conjugates are not sought,
+    though the one argument the positive bases are joined into, finished, multiplies
+    them out; and a sum of logarithms of large positive polynomials is joined without
+    factoring or multiplying out anything: with 24 of them, at once."""
     pair = ["LN(SQRT(q^2 + 4) + q)", "LN(SQRT(q^2 + 4) - q)"]
     assert simp(" + ".join(pair)) == "2*LN(2)"
     roots = [f"LN(SQRT(q^2 + {k}) + q)" for k in range(5, 12)]
-    assert "SQRT(q^2 + 4) - q" in simp(" + ".join(pair + roots))
+    joined = "*".join(f"(SQRT(q^2 + {k}) + q)" for k in range(5, 12))
+    assert simp(" + ".join(pair + roots)) == f"LN(4*{joined})"
     large = " + ".join(f"LN((a^2 + b^2 + c^2 + {k})^3)" for k in range(1, 25))
     start = time.perf_counter()
     assert simp(large).startswith("3*LN((a^2 + b^2 + c^2 + 1)*")

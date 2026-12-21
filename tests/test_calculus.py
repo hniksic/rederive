@@ -378,7 +378,7 @@ SUMMATION_FORMULAS = [
     ("SUM(k*(3/4)^k, k, 1, n)", "12 - 3*(3/4)^n*(n + 4)"),
     (
         "SUM(k*a^k, k, 1, n)",
-        "IF(a = 1, n^2/2 + n/2, a*(a*a^n*n - a^n*(n + 1) + 1)/(a - 1)^2)",
+        "IF(a = 1, n^2/2 + n/2, -a*(a^n*(n + 1) - a^(n + 1)*n - 1)/(a - 1)^2)",
     ),
 ]
 
@@ -456,7 +456,7 @@ FACTORS_INTO_CASES = [
     # The else case is undefined at 1, so the cases don't agree there.
     (
         "(1 - x)*SUM(k*x^k, k, 0, n)",
-        "(1 - x)*IF(x = 1, n^2/2 + n/2, x*(n*x*x^n - x^n*(n + 1) + 1)/(x - 1)^2)",
+        "(1 - x)*IF(x = 1, n^2/2 + n/2, -x*(x^n*(n + 1) - n*x^(n + 1) - 1)/(x - 1)^2)",
     ),
 ]
 
@@ -486,15 +486,15 @@ def test_a_summation_formula_keeps_the_shape_it_comes_in(text, expected):
 SUMS_WITH_POLES = [
     (
         "SUM(k*x^(2*k), k, 1, n)",
-        "IF(x = -1 OR x = 1, n*(n + 1)/2, "
-        "x^2*(n*x^2*x^(2*n) - x^(2*n)*(n + 1) + 1)/((x + 1)^2*(x - 1)^2))",
+        "IF(x = -1 OR x = 1, n*(n + 1)/2, -x^2*(x^(2*n)*(n + 1) - n*x^(2*n + 2)"
+        " - 1)/((x + 1)^2*(x - 1)^2))",
     ),
     ("SUBST(SUM(k*x^(2*k), k, 1, n), x, 1)", "n*(n + 1)/2"),
     # The terms are undefined at 0, so the sum stands there.
     (
         "SUM(k*a^k, k, -2, n)",
-        "IF(a = 0, SUM(k*0^k, k, -2, n), IF(a = 1, (n - 2)*(n + 3)/2, "
-        "(a^4*a^n*n - a^3*a^n*(n + 1) + 3*a - 2)/(a^2*(a - 1)^2)))",
+        "IF(a = 0, SUM(k*0^k, k, -2, n), IF(a = 1, (n - 2)*(n + 3)/2, (3*a - a^(n"
+        " + 3)*(n + 1) + a^(n + 4)*n - 2)/(a^2*(a - 1)^2)))",
     ),
     # From 1/2 on the index isn't an integer, so `(-1)^(2*k)` isn't 1.
     (
@@ -560,7 +560,7 @@ def test_real_poles_written_with_complex_cube_roots_get_no_more_cases():
 def test_complex_poles_do_not_keep_the_real_ones_from_a_case():
     # `x^3 + x - 1` and `x^3 + x + 1` have a real root each.
     closed = simp("SUM(k*(x^3 + x)^(2*k), k, 1, n)")
-    root = "(SQRT(93)/18 + 1/2)^(1/3) - 1/(3*(SQRT(93)/18 + 1/2)^(1/3))"
+    root = "-(SQRT(93) - 9)^(1/3)*(12^(1/3) - (SQRT(93) + 9)^(2/3))/6"
     assert f"x = {root}" in closed
 
 

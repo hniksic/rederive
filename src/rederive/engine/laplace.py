@@ -20,11 +20,10 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 from sympy.core.relational import Relational
 
-from rederive.engine import budget
+from rederive.engine import budget, positivity
 from rederive.engine.boundary import Amount
 from rederive.engine.budget import within
 from rederive.engine.context import Context
-from rederive.engine.enclosure import proved_sign
 from rederive.engine.factoring import factored_expression
 from rederive.engine.integration import proved_zero
 from rederive.engine.integration.proof import unbroken
@@ -145,13 +144,11 @@ def _with_conjugates_joined(value: sp.Basic) -> sp.Basic:
 
 
 def _sign(value: sp.Basic) -> int | None:
-    """1 if `value` is known to be positive, -1 if it is known not to be, None where
-    neither is known."""
-    if value.is_number and not value.is_Rational:
-        return proved_sign(value)
-    if value.is_positive:
+    """1 if `value` is proved positive, -1 if it is proved not to be, None where neither
+    is proved (see `positivity`)."""
+    if positivity.positive(value):
         return 1
-    if value.is_nonpositive:
+    if positivity.nonpositive(value):
         return -1
     return None
 
