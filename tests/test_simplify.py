@@ -1144,6 +1144,52 @@ def test_a_sign_kept_over_the_whole_real_line_needs_no_declaration(text, expecte
     assert simp(text) == expected
 
 
+#: A square root against the rest of a sum: `c*SQRT(A) + B` has the sign of `c` where
+#: `c^2*A - B^2` is positive, and that of `B` where `B^2 - c^2*A` is. The first two are
+#: the radicands of Cardano's formula for `x^3 + x = a` and the sum of their cube
+#: roots. In the last but one the squares differ by `1 - 3*a^2`, of either sign; in the
+#: last the variable is complex, and the comparison of squares says nothing.
+OUTWEIGHED_ROOTS = [
+    ("SIGN(SQRT(27*a^2 + 4) - 3*SQRT(3)*a)", "1", None),
+    (
+        "SIGN((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
+        " + (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3))",
+        "1",
+        None,
+    ),
+    ("SIGN(a - SQRT(a^2 + 1))", "-1", None),
+    ("ABS(SQRT(a^2 + 1) - a)", "SQRT(a^2 + 1) - a", None),
+    ("SIGN(SQRT(a^2 + 2) - SQRT(a^2 + 1))", "1", None),
+    ("SIGN(a^2 + 2 - SQRT(a^2 + 1))", "1", None),
+    ("SIGN(SQRT(a^2 + 1) - 2*a)", "SIGN(SQRT(a^2 + 1) - 2*a)", None),
+    ("SIGN(SQRT(x^2 + 1) - x)", "SIGN(SQRT(x^2 + 1) - x)", COMPLEX_X),
+    # Six terms, as many as a sum compared so may have.
+    ("SIGN(SQRT((a + b + c + d + g)^2 + 1) - a - b - c - d - g)", "1", None),
+]
+
+
+@pytest.mark.parametrize(("text", "expected", "context"), OUTWEIGHED_ROOTS, ids=str)
+def test_a_square_root_outweighing_the_rest_of_a_sum_decides_its_sign(
+    text, expected, context
+):
+    assert simp(text, context) == expected
+
+
+def test_a_sum_too_large_to_compare_with_its_root_is_left_undecided():
+    """The comparison of squares is bounded by the terms of the sum and of the
+    radicand, and by the work of expanding the squares: past them the sign is not
+    sought, though here it is positive."""
+    assert simp(
+        "SIGN(SQRT((a + b + c + d + g + h)^2 + 1) - a - b - c - d - g - h)"
+    ).startswith("SIGN(")
+    a, b, c = sp.symbols("a b c", real=True)
+    assert (sp.sqrt(a**2 + 1) - a).is_positive is True
+    many = sum((-1) ** k * k * sp.sqrt(a**2 + k) for k in range(1, 31)) - a
+    assert many.is_positive is None
+    explosive = sp.sqrt((a + b + c + 1) ** 40 + 1) - a - b
+    assert explosive.is_positive is None
+
+
 def test_a_complex_variable_has_no_range():
     context = declared("z :epsilon Complex")
     assert simp("ABS(1 + COS(z))", context) == "ABS(COS(z) + 1)"
@@ -2254,6 +2300,72 @@ LOGARITHMS_OF_NUMBERS = [
 @pytest.mark.parametrize(("text", "expected"), LOGARITHMS_OF_NUMBERS, ids=str)
 def test_a_logarithm_of_a_number_keeps_a_rational_argument(text, expected):
     assert simp(text) == expected
+
+
+#: Logarithms of positive arguments whose product is a number are taken together, since
+#: `LN(v)` is `LN(u*v) - LN(u)`: a sum of the logarithms of conjugates is 0, and their
+#: difference twice one of them, where joining them would hide a 1 or a square in one
+#: argument. The argument with fewer terms written with a minus stays.
+CONJUGATE_LOGARITHMS = [
+    ("LN(SQRT(q^2 + 1) + q) + LN(SQRT(q^2 + 1) - q)", "0"),
+    ("LN(SQRT(x^2 + 1) + x) + LN(SQRT(x^2 + 1) - x) + LN(x^2 + 2)", "LN(x^2 + 2)"),
+    ("LN(SQRT(q^2 + 1) + q) - LN(SQRT(q^2 + 1) - q)", "2*LN(SQRT(q^2 + 1) + q)"),
+    ("LN(SQRT(2) + 1) + LN(SQRT(2) - 1)", "0"),
+    ("3*LN(SQRT(x^2 + 4) + x) + LN(SQRT(x^2 + 4) - x)", "2*LN(2*SQRT(x^2 + 4) + 2*x)"),
+    # A logarithm that has taken in one partner takes in another, with its coefficient
+    # so far: the first is `LN(2) - LN(SQRT(q^2 + 1) + q)`.
+    (
+        "LN(SQRT(q^2 + 1) + q) + LN(SQRT(q^2 + 1) - q) + LN(2*SQRT(q^2 + 1) - 2*q)",
+        "LN(2/(SQRT(q^2 + 1) + q))",
+    ),
+    (
+        "LN(SQRT(q^2 + 1) + q) + 3*LN(SQRT(q^2 + 1) - q) - LN(2*SQRT(q^2 + 1) - 2*q)/2",
+        "-3*LN(SQRT(q^2 + 1) + q)/2 - LN(2)/2",
+    ),
+    # Two pairs apart.
+    (
+        "LN(SQRT(q^2 + 1) + q) + LN(SQRT(q^2 + 1) - q)"
+        " + LN(SQRT(q^2 + 4) + q) + LN(SQRT(q^2 + 4) - q)",
+        "2*LN(2)",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), CONJUGATE_LOGARITHMS, ids=str)
+def test_logarithms_of_conjugates_are_taken_together(text, expected):
+    """The answer, and its value at sample points: the rule rewrites values, so an
+    expectation copied from a wrong answer would still fail."""
+    assert simp(text) == expected
+    given, answer = (to_sympy(parse(side), Context()) for side in (text, expected))
+    for sample in (sp.Rational(-7, 5), sp.Rational(3, 2)):
+        values = {symbol: sample for symbol in given.free_symbols}
+        difference = complex((given - answer).xreplace(values).evalf(30))
+        assert abs(difference) < 1e-20
+
+
+def test_logarithms_that_can_t_be_conjugates_or_are_too_many_are_left_alone():
+    """Only logarithms whose arguments have a root or a reciprocal in them are paired:
+    two polynomials multiply to a number only if both are numbers, so a sum of
+    logarithms of polynomials is passed over at once, however large. Past
+    `_CONJUGATE_LOGARITHMS` candidates, or `_CONJUGATE_TERMS` terms in an argument, the
+    products are not tried, even where a pair would be found."""
+    a, b, c, q = sp.symbols("a b c q", real=True)
+    polynomials = sum(
+        sp.log(sp.expand((a**2 + b**2 + c**2 + k) ** 6)) for k in range(1, 21)
+    )
+    assert pipeline._conjugate_logarithms(polynomials) == polynomials
+
+    def pair(k):
+        root = sp.sqrt(q**2 + k)
+        return sp.log(root + q) + sp.log(root - q)
+
+    assert pipeline._conjugate_logarithms(pair(1) + pair(2)) == sp.log(2)
+    many = pair(1) + sum(sp.log(sp.sqrt(q**2 + k) + q) for k in range(2, 9))
+    assert pipeline._conjugate_logarithms(many) == many
+    root = sp.sqrt(q**2 + 1)
+    large = sum(q**k for k in range(6))
+    wide = sp.log(large * (root + q)) + sp.log((root - q) / large)
+    assert pipeline._conjugate_logarithms(wide) == wide
 
 
 #: Section 4.5's rectangular form, and three cases it doesn't cover: a symbolic base;

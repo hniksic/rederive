@@ -47,7 +47,7 @@ from sympy.matrices.exceptions import MatrixError
 from sympy.ntheory.factor_ import factorint, perfect_power
 
 from rederive import library
-from rederive.engine import enclosure
+from rederive.engine import budget, enclosure
 from rederive.engine.approximation import (
     GUARD,
     approximated,
@@ -4927,6 +4927,121 @@ def _signed_number(self: sp.Expr, positive: bool) -> bool | None:
 
 _sympy_positive_negative = sp.Expr._eval_is_extended_positive_negative
 sp.Expr._eval_is_extended_positive_negative = _signed_number
+
+
+#: How many comparisons of a square root with the rest of a sum are under way, each
+#: asking the sign of a sum with one root fewer.
+_comparing_radicals = contextvars.ContextVar("comparing_radicals", default=0)
+
+#: The most such comparisons nested in one another.
+_RADICAL_DEPTH = 3
+
+#: The most terms of a sum whose sign is found by comparing squares, and of the
+#: radicand of the root compared. The work grows with the square of the terms of the
+#: rest of the sum, and the sums this is for are small: Cardano's radicands, such as
+#: `SQRT(27*a^2 + 4) - 3*SQRT(3)*a`, have two or three terms, and the square roots of a
+#: conjugate pair, such as `2*SQRT(u^2 + v^2 + 2^(2/3)) + u - v`, three or four, with
+#: radicands of at most five.
+_RADICAL_TERMS = 6
+_RADICAND_TERMS = 8
+
+
+# SymPy limitation, still in 1.15.0rc3: a sum is signed only where its terms share a
+# sign, so `sqrt(27*a**2 + 4) - 3*sqrt(3)*a` is not known positive for real `a`, nor a
+# cube root of it, though the square root always outweighs the other term.
+def _radical_sign(total: sp.Add) -> int | None:
+    """The sign of a symbolic sum `c*SQRT(A) + B`, for a nonzero number `c` and real `A`
+    and `B`, by comparing squares, or None.
+
+    Where `c^2*A - B^2` is positive, `A` is too, and `ABS(c)*SQRT(A)` exceeds
+    `ABS(B)`, so the sum has the sign of `c`: `SQRT(27*a^2 + 4) - 3*SQRT(3)*a` is
+    positive, the difference of squares being 4. Where `B^2 - c^2*A` is positive and
+    `A` can't be negative, `B` outweighs the root and the sum has its sign, which must
+    be known. Each comparison asks the sign of a sum with one square root fewer, and
+    they nest only so deep; a sum or a radicand with more terms than the cases this is
+    for is left undecided.
+    """
+    depth = _comparing_radicals.get()
+    if depth >= _RADICAL_DEPTH or len(total.args) > _RADICAL_TERMS:
+        return None
+    for term in total.args:
+        roots = [
+            factor
+            for factor in sp.Mul.make_args(term)
+            if factor.is_Pow and factor.exp is sp.S.Half and not factor.base.is_number
+        ]
+        if len(roots) != 1:
+            continue
+        (root,) = roots
+        if len(sp.Add.make_args(root.base)) > _RADICAND_TERMS:
+            continue
+        coefficient = term / root
+        if not coefficient.is_number or coefficient.is_zero is not False:
+            continue
+        side = 1 if coefficient.is_extended_positive else (
+            -1 if coefficient.is_extended_negative else None
+        )
+        rest = total - term
+        if (
+            side is None
+            or root.base.is_extended_real is not True
+            or rest.is_extended_real is not True
+            or rest.has(root)
+        ):
+            continue
+        token = _comparing_radicals.set(depth + 1)
+        try:
+            sign = budget.within(
+                budget.COMPARED,
+                lambda: _outweighed(side, coefficient, root.base, rest),
+            )
+        finally:
+            _comparing_radicals.reset(token)
+        if sign is not None:
+            return sign
+    return None
+
+
+def _outweighed(
+    side: int, coefficient: sp.Basic, radicand: sp.Basic, rest: sp.Basic
+) -> int | None:
+    """The sign of `coefficient*SQRT(radicand) + rest`, `side` being the sign of the
+    coefficient, by comparing squares (see `_radical_sign`), or None."""
+    gap = sp.expand(coefficient**2 * radicand - rest**2)
+    if gap.is_extended_positive:
+        return side
+    if radicand.is_extended_nonnegative and (-gap).is_extended_positive:
+        if rest.is_extended_positive:
+            return 1
+        if rest.is_extended_negative:
+            return -1
+    return None
+
+
+def _signed_sum(self: sp.Add, positive: bool) -> bool | None:
+    """Whether the sum `self` is positive (`positive`) or negative, as sympy finds it,
+    else by comparing a square root in it with the rest (see `_radical_sign`)."""
+    original = _sympy_sum_positive if positive else _sympy_sum_negative
+    verdict = original(self)
+    if verdict is not None or self.is_number or len(self.args) > _RADICAL_TERMS:
+        return verdict
+    if not any(
+        power.exp is sp.S.Half and not power.base.is_number
+        for power in self.atoms(sp.Pow)
+    ):
+        return None
+    sign = _radical_sign(self)
+    if sign is None:
+        return None
+    return sign == (1 if positive else -1)
+
+
+# Sympy's assumption handlers are bound when a class is made, so they are replaced in
+# its table.
+_sympy_sum_positive = sp.Add._prop_handler["extended_positive"]
+_sympy_sum_negative = sp.Add._prop_handler["extended_negative"]
+sp.Add._prop_handler["extended_positive"] = lambda self: _signed_sum(self, True)
+sp.Add._prop_handler["extended_negative"] = lambda self: _signed_sum(self, False)
 
 
 # SymPy issue, still in 1.15.0rc3: `Mul._eval_real_imag` takes a factor that is not

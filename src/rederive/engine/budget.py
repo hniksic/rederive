@@ -53,11 +53,13 @@ from collections.abc import Callable
 from typing import Any, TypeVar
 
 __all__ = [
+    "COMPARED",
     "CONVERGING",
     "DECIDING",
     "EXTENDED",
     "NORMALIZING",
     "NORMAL_FORM",
+    "PAIRED",
     "RESPELLED",
     "REWRITING",
     "SUMMED",
@@ -129,6 +131,17 @@ EXTENDED = 1_000_000
 #: minimal polynomial that decides whether a number in a matrix being reduced is zero,
 #: which needs at most 21,000 units in the suite.
 DECIDING = 1_000_000
+
+#: A comparison of a square root with the rest of a sum, made to prove the sum's sign
+#: (see `to_sympy._radical_sign`). The most one needs is 7,600 units, in the suite, and
+#: 1,900 where it decides the sign.
+COMPARED = 100_000
+
+#: The product of the arguments of two logarithms multiplied out, to see whether they
+#: are conjugates whose logarithms can be taken together (see
+#: `pipeline._conjugate_logarithms`). The most one needs is 160 units, in the suite,
+#: where the conjugates have two or three terms; this leaves room for larger ones.
+PAIRED = 50_000
 
 
 class OutOfWork(BaseException):

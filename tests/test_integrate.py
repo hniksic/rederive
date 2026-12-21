@@ -398,10 +398,12 @@ def test_an_even_integrand_over_a_positive_variable_is_kept_where_proved_odd():
 
 def test_an_integrand_much_smaller_over_one_denominator_is_integrated_so():
     # ODE.MTH's LAGRANGE_B integrates `DIF(g, d)/(d + g)` as evaluated, on which the
-    # manual rules search for half a minute and fail.
+    # manual rules search for half a minute and fail. The antiderivative
+    # `LN(d^2 + 1)/2 - LN(SQRT(d^2 + 1) + d)` has two logarithms of positive arguments,
+    # joined into one whose quotient by a conjugate is rationalized.
     g = "(SQRT(d^2 + 1) - 1)/(-d - SQRT(d^2 + 1))"
     text = f"INT(DIF({g}, d)/(d + {g}), d)"
-    assert simp(text) == "LN(d^2 + 1)/2 - LN(SQRT(d^2 + 1) + d)"
+    assert simp(text) == "LN(-d*SQRT(d^2 + 1) + d^2 + 1)"
 
 
 def test_an_integral_a_rewrite_leaves_behind_is_evaluated_too():
@@ -2091,10 +2093,11 @@ def test_a_definite_integral_of_a_power_uses_its_antiderivative(text, expected):
     "text, expected",
     [
         # Sympy's antiderivative is piecewise, its cases parted at -1: the difference
-        # at the ends was -9.87*#i. The integral is 15.49*#i.
+        # at the ends was -9.87*#i. The integral is 15.49*#i. The logarithms of
+        # `1 +- SQRT(15)/5`, whose product is 2/5, are one of `SQRT(15) + 4`.
         (
             "INT(t^(3/2)*(1 - t)^(7/2), t, 0, -3/2)",
-            "7*#i*(LN(SQRT(15)/5 + 1) - LN(1 - SQRT(15)/5))/1024 + 1023*SQRT(15)*#i/256",
+            "7*#i*LN(SQRT(15) + 4)/1024 + 1023*SQRT(15)*#i/256",
         ),
         (
             "INT(t^(3/2)*((1 - t)^(7/2) - 1) - (1 - t)^(7/2), t, 0, -3/2)",

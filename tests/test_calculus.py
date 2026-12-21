@@ -69,10 +69,11 @@ CALCULUS = [
     ("INT(LN(x), x, -1, 1)", "-2 + #i*pi"),
     # Sympy has no antiderivative here. Ours is continuous for every `q` (the argument
     # of its logarithm times its conjugate is -1, so never zero), so it gives the
-    # integral.
+    # integral. Its logarithms are of conjugates whose product is 1, so the difference
+    # of the two is twice one.
     (
         "INT(SIN(x)/SQRT(1 + q^2*COS(x)^2), x, 0, pi)",
-        "(LN(SQRT(q^2 + 1) + q) - LN(SQRT(q^2 + 1) - q))/q",
+        "2*LN(SQRT(q^2 + 1) + q)/q",
     ),
     # For `q` > 1 the root in the antiderivative is imaginary on part of the interval
     # and its arctangent isn't proved continuous, so the integral stays.

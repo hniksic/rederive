@@ -8447,9 +8447,130 @@ def _logs_combined(expression: sp.Basic) -> sp.Basic:
 
         written = sp.Add(*map(prepared, terms))
         back = {dummy: part for part, dummy in hidden.items()}
-        return sp.logcombine(written).xreplace(back) + joined
+        # A combined argument is a product or quotient the earlier rules haven't seen:
+        # `LN(d^2 + 1)/2 - LN(SQRT(d^2 + 1) + d)` is the logarithm of a quotient by a
+        # conjugate, rationalized as `_over_conjugates` would on the next Simplify.
+        result = sp.logcombine(written).xreplace(back).replace(
+            lambda e: isinstance(e, sp.log) and e.args[0] not in hidden,
+            lambda e: sp.log(_over_conjugates(e.args[0])),
+        )
+        return result + joined
 
     return combined(expression)
+
+
+#: The most terms an argument of a logarithm may have, multiplied out, to be paired with
+#: another, and the most such logarithms in one sum. The conjugates this is for have two
+#: or three terms, as `SQRT(q^2 + 1) + q` and `2*SQRT(q^2 + 1) - 2*q`, and come in sums
+#: of two or three logarithms; expanding the products of all pairs of many or large
+#: arguments, as in a sum of logarithms of polynomials, would take seconds.
+_CONJUGATE_TERMS = 6
+_CONJUGATE_LOGARITHMS = 8
+
+
+def _conjugate_logarithms(expression: sp.Basic) -> sp.Basic:
+    """Two logarithms in a sum whose positive arguments multiply to a number, taken
+    together: where `u*v` is a positive number `c`, `LN(v)` is `LN(c) - LN(u)`, so
+    `m*LN(u) + n*LN(v)` is `(m - n)*LN(u) + n*LN(c)`.
+
+    `LN(SQRT(q^2 + 1) + q) - LN(SQRT(q^2 + 1) - q)` is `2*LN(SQRT(q^2 + 1) + q)`, and
+    the sum of the two is 0: joined, they would be the logarithm of a product or a
+    quotient by a conjugate, whose argument hides a square or a 1. Of the two arguments
+    the one with fewer terms written with a minus stays. Of numbers only sums are
+    paired: the logarithms of rationals are joined over a common denominator instead.
+
+    Only arguments that could have such a partner are paired: one with a root or a
+    reciprocal in it (two polynomials multiply to a number only if both are numbers),
+    of at most `_CONJUGATE_TERMS` terms multiplied out, with a partner of the same
+    variables, at most `_CONJUGATE_LOGARITHMS` of them in a sum; and each product is
+    multiplied out within a budget of work.
+    """
+    if not expression.has(sp.log):
+        return expression
+
+    def logarithm(term: sp.Basic) -> tuple[sp.Rational, sp.Basic] | None:
+        coefficient, rest = term.as_coeff_Mul()
+        if isinstance(rest, sp.log) and len(rest.args) == 1 and coefficient.is_Rational:
+            return coefficient, rest.args[0]
+        return None
+
+    def minuses(argument: sp.Basic) -> int:
+        return sum(term.could_extract_minus_sign() for term in sp.Add.make_args(argument))
+
+    def terms(part: sp.Basic) -> int:
+        """How many terms `part` has multiplied out, at most."""
+        if part.is_Add:
+            return len(part.args)
+        if part.is_Mul:
+            return prod(terms(factor) for factor in part.args)
+        if part.is_Pow and part.exp.is_Integer and part.exp > 0:
+            return terms(part.base) ** int(part.exp)
+        return 1
+
+    def invertible(part: sp.Basic) -> bool:
+        """Whether `part` has a root or a reciprocal in it, without which it can't
+        multiply with another to a number."""
+        return any(
+            not (power.exp.is_Integer and power.exp > 0)
+            and (not power.exp.is_Integer or not power.base.is_number)
+            for power in part.atoms(sp.Pow)
+        )
+
+    def eligible(argument: sp.Basic) -> bool:
+        return (
+            (argument.is_Add or not argument.is_number)
+            and terms(argument) <= _CONJUGATE_TERMS
+            and invertible(argument)
+            and argument.is_positive is True
+        )
+
+    def joined_pair(
+        standing: dict[int, tuple[sp.Basic, sp.Basic]],
+        products: dict[tuple[sp.Basic, sp.Basic], sp.Basic | None],
+    ) -> tuple[int, int, sp.Basic] | None:
+        for first, second in combinations(list(standing), 2):
+            u, v = standing[first][1], standing[second][1]
+            if u.free_symbols != v.free_symbols:
+                continue
+            if (u, v) not in products:
+                products[u, v] = budget.within(budget.PAIRED, lambda: sp.expand(u * v))
+            product = products[u, v]
+            if product is not None and product.is_number and product.is_positive:
+                return first, second, product
+        return None
+
+    def paired(total: sp.Add) -> sp.Basic:
+        # The coefficient and argument of each logarithm still standing, and the
+        # logarithms of numbers the pairs have left. A logarithm that has taken in a
+        # partner keeps its coefficient so far, and may take in another.
+        standing: dict[int, tuple[sp.Basic, sp.Basic]] = {}
+        others: list[sp.Basic] = []
+        for term in total.args:
+            logs = logarithm(term)
+            if logs is not None and eligible(logs[1]):
+                standing[len(standing)] = logs
+            else:
+                others.append(term)
+        if not 2 <= len(standing) <= _CONJUGATE_LOGARITHMS:
+            return total
+        numbers: list[sp.Basic] = []
+        products: dict[tuple[sp.Basic, sp.Basic], sp.Basic | None] = {}
+        # Each pairing removes a logarithm, and a survivor may pair with one passed over
+        # before, so the pairs are sought again until none is left.
+        while (pair := joined_pair(standing, products)) is not None:
+            first, second, product = pair
+            (m, u), (n, v) = standing[first], standing[second]
+            if minuses(v) < minuses(u):
+                (m, u), (n, v) = (n, v), (m, u)
+            standing[first] = (m - n, u)
+            del standing[second]
+            numbers.append(n * sp.log(product))
+        if not numbers:
+            return total
+        logs = [m * sp.log(u) for m, u in standing.values()]
+        return sp.Add(*others, *logs, *numbers)
+
+    return expression.replace(lambda e: e.is_Add, paired)
 
 
 def _positive_logs_merged(expression: sp.Basic) -> sp.Basic:
@@ -10595,6 +10716,9 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
     # combines only if `x` is declared to exclude values where that is false.
     "logarithm": {
         Direction.AUTO: (
+            _Rule("conjugate logarithms", _conjugate_logarithms, forced,
+                  "LN(SQRT(x^2 + 1) + x) + LN(SQRT(x^2 + 1) - x) is 0: arguments "
+                  "multiplying to a number"),
             _Rule("factored arguments", _log_arguments_factored, forced,
                   "LN(x*y^4 + 2*x*y^2 + x) is LN(x*(y^2 + 1)^2)"),
             _Rule("roots out of logarithms", _roots_out_of_logarithms, forced,
@@ -10608,6 +10732,9 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
                   "logarithms added into one, where it is shorter"),
         ),
         Direction.COLLECT: (
+            _Rule("conjugate logarithms", _conjugate_logarithms, forced,
+                  "LN(SQRT(x^2 + 1) + x) + LN(SQRT(x^2 + 1) - x) is 0: arguments "
+                  "multiplying to a number"),
             _Rule("factored arguments", _log_arguments_factored, forced,
                   "LN(x*y^4 + 2*x*y^2 + x) is LN(x*(y^2 + 1)^2)"),
             _Rule("collected logarithms", _logs_collected, forced,
