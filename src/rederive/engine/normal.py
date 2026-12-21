@@ -1335,16 +1335,42 @@ def _expanded(expression: sp.Basic, generator: sp.Basic | None = None) -> sp.Bas
     generator of a sum, only a factor holding it counts as a variable, the others
     being coefficients: `x + LN(2*x)/a` keeps its logarithm whole, as `(a*x + LN(2*x))/a`
     does.
+
+    Given a generator, the argument of a logarithm is not multiplied out: the
+    logarithm rules write it (see `pipeline._logarithm_sums`), and the sum around it
+    must not write it otherwise, or `LN(t*(b^2 + 1))` beside `b` would be
+    `LN(b^2*t + t)`, from which the rules take a different factor out.
     """
-    expanded = sp.expand(expression, power_exp=False, power_base=False, log=False)
-    return sp.Add(
-        *(
-            term
-            if _lone_logarithm(term, generator)
-            else sp.expand(term, power_exp=False, power_base=False)
-            for term in sp.Add.make_args(expanded)
+    if generator is None:
+        expanded = sp.expand(expression, power_exp=False, power_base=False, log=False)
+        return sp.Add(
+            *(
+                term
+                if _lone_logarithm(term, generator)
+                else sp.expand(term, power_exp=False, power_base=False)
+                for term in sp.Add.make_args(expanded)
+            )
         )
-    )
+
+    def multiplied(part: sp.Basic) -> sp.Basic:
+        """`part` multiplied out with each logarithm an opaque factor."""
+        hidden = {log: sp.Dummy() for log in sp.ordered(part.atoms(sp.log))}
+        found = sp.expand(
+            part.xreplace(hidden), power_exp=False, power_base=False, log=False
+        )
+        return found.xreplace({dummy: log for log, dummy in hidden.items()})
+
+    terms = []
+    for term in sp.Add.make_args(multiplied(expression)):
+        if not _lone_logarithm(term, generator):
+            term = multiplied(
+                term.replace(
+                    lambda e: isinstance(e, sp.log),
+                    lambda e: sp.expand_log(e, deep=False),
+                )
+            )
+        terms.append(term)
+    return sp.Add(*terms)
 
 
 def _lone_logarithm(term: sp.Basic, generator: sp.Basic | None = None) -> bool:

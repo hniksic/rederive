@@ -22,6 +22,7 @@ comparable simplicity.
 
 from __future__ import annotations
 
+import itertools
 import math
 import time
 import warnings
@@ -843,18 +844,11 @@ def test_no_rewrite_changes_a_lone_variable_or_a_rational_number():
         Context(precision=Precision.APPROXIMATE),
         Context(branch=Branch.ANY),
     ]
-    logarithmic = [
-        rule
-        for rules in pipeline._DIRECTED["logarithm"].values()
-        for rule in rules
-    ]
     for value in lone:
         assert pipeline._complex_constants(value) is value
         assert pipeline._symmetries(value) is value
         assert pipeline._by_definition(value) is value
         assert pipeline._powers_of_logarithms(value, Context().order) is value
-        for rule in logarithmic:
-            assert pipeline._numbers_held(rule.rewrite)(value) is value
         for context in contexts:
             for table in _rule_tables():
                 assert pipeline._applied(value, table, context) is value
@@ -2302,70 +2296,204 @@ def test_a_logarithm_of_a_number_keeps_a_rational_argument(text, expected):
     assert simp(text) == expected
 
 
-#: Logarithms of positive arguments whose product is a number are taken together, since
-#: `LN(v)` is `LN(u*v) - LN(u)`: a sum of the logarithms of conjugates is 0, and their
-#: difference twice one of them, where joining them would hide a 1 or a square in one
-#: argument. The argument with fewer terms written with a minus stays.
-CONJUGATE_LOGARITHMS = [
-    ("LN(SQRT(q^2 + 1) + q) + LN(SQRT(q^2 + 1) - q)", "0"),
-    ("LN(SQRT(x^2 + 1) + x) + LN(SQRT(x^2 + 1) - x) + LN(x^2 + 2)", "LN(x^2 + 2)"),
-    ("LN(SQRT(q^2 + 1) + q) - LN(SQRT(q^2 + 1) - q)", "2*LN(SQRT(q^2 + 1) + q)"),
-    ("LN(SQRT(2) + 1) + LN(SQRT(2) - 1)", "0"),
-    ("3*LN(SQRT(x^2 + 4) + x) + LN(SQRT(x^2 + 4) - x)", "2*LN(2*SQRT(x^2 + 4) + 2*x)"),
-    # A logarithm that has taken in one partner takes in another, with its coefficient
-    # so far: the first is `LN(2) - LN(SQRT(q^2 + 1) + q)`.
+_COLLECT = Context(logarithm=Direction.COLLECT)
+_EXPAND = Context(logarithm=Direction.EXPAND)
+
+#: Sums of logarithms in normal form (see `pipeline._logarithm_sums`): every positive
+#: factor split out of its argument, the coefficients of one base collected, a conjugate
+#: counted as the reciprocal of its partner, and the positive bases joined again into a
+#: logarithm whose coefficient they are whole multiples of. One case per mechanism and
+#: direction, and the inputs that took Simplify more than one pass before.
+LOGARITHM_SUMS = [
+    # A positive factor comes out; a whole multiple goes back in, a fraction stays out,
+    # and one argument takes it to the lowest power, the one of highest degree first.
+    ("LN(x^2 + 1) - LN(x)", "-LN(x/(x^2 + 1))", None),
+    ("2*LN(x^2 + 1) - LN(x)", "-LN(x/(x^2 + 1)^2)", None),
+    ("2*LN(x) - LN(x^2 + 1)", "2*LN(x) - LN(x^2 + 1)", None),
+    ("LN(x*(q^2 + 1)) + LN(q^2 + 1)/2", "LN(x) + 3*LN(q^2 + 1)/2", None),
+    ("LN(2*x*SQRT(q^2 + 1))", "LN(2*x) + LN(q^2 + 1)/2", None),
+    ("LN(x)/2 + LN(y^2 + 1)", "LN(x*(y^2 + 1)^2)/2", None),
+    ("LN(q^2 + 1)/2 + LN(q^2 + 2)/2", "LN((q^2 + 1)*(q^2 + 2))/2", None),
     (
-        "LN(SQRT(q^2 + 1) + q) + LN(SQRT(q^2 + 1) - q) + LN(2*SQRT(q^2 + 1) - 2*q)",
-        "LN(2/(SQRT(q^2 + 1) + q))",
+        "LN(x + 1) + LN(x^3 + 1) + LN(x^2 + 1)",
+        "LN((x^2 + 1)*(x^3 + 1)) + LN(x + 1)",
+        None,
+    ),
+    ("LN(x + 1) - LN(x - 1)", "LN(x + 1) - LN(x - 1)", None),
+    ("LN(x*y^2 + x)", "LN(x*(y^2 + 1))", None),
+    ("LN(x^2 - x) - LN(x)", "LN(x^2 - x) - LN(x)", None),
+    ("x*LN(2*x) + x*LN(SQRT(q^2 + 1) - q)", "x*LN(2*x*(SQRT(q^2 + 1) - q))", None),
+    # Logarithms of rationals are one, and go into an argument to a whole power; into a
+    # sum only as a whole factor.
+    ("3/2*LN(9) - LN(x)", "-LN(x/27)", None),
+    ("LN(x + 1) + LN(6)/2", "LN(x + 1) + LN(6)/2", None),
+    ("LN(x + 1) - LN(2)", "LN(x + 1) - LN(2)", None),
+    ("LN(x/2 + 1/2)", "LN(x + 1) - LN(2)", None),
+    ("LN(x + 1) + LN(2)", "LN(2*x + 2)", None),
+    ("LN(8/(SQRT(q^2 + 4) + q)^(5/2))", "3*LN(2) - 5*LN(SQRT(q^2 + 4) + q)/2", None),
+    ("LN((4/(9*(x - 2)))^2) - LN(x)", "2*LN(4/(9*ABS(x - 2))) - LN(x)", None),
+    # A power of an argument of unknown sign is one entry with its absolute value.
+    ("LN(x^2) + 2*LN(q^2 + 1)", "2*LN((q^2 + 1)*ABS(x))", None),
+    ("LN(2*x^2)", "LN(2*x^2)", None),
+    ("LN(x^6) - 6*LN(ABS(x))", "0", None),
+    # Conjugates multiplying to 1, to a number and to a polynomial.
+    ("LN(SQRT(q^2 + 1) + q) + LN(SQRT(q^2 + 1) - q)", "0", None),
+    ("LN(SQRT(q^2 + 1) + q) - LN(SQRT(q^2 + 1) - q)", "2*LN(SQRT(q^2 + 1) + q)", None),
+    ("-LN(SQRT(q^2 + 1) - q)", "LN(SQRT(q^2 + 1) + q)", None),
+    ("LN(SQRT(q^2 + 4) + q) + LN(SQRT(q^2 + 4) - q)", "2*LN(2)", None),
+    (
+        "LN(x*(SQRT(q^2 + 2) + 1)) - LN(SQRT(q^2 + 2) - 1)",
+        "LN(x*(SQRT(q^2 + 2) + 1)^2/(q^2 + 1))",
+        None,
+    ),
+    ("LN(x*(SQRT(q^2 + 1) + q)) + LN(SQRT(q^2 + 1) - q)", "LN(x)", None),
+    ("SIN(LN(x*(SQRT(q^2 + 1) + q)) + LN(SQRT(q^2 + 1) - q))", "SIN(LN(x))", None),
+    ("LN(x*(SQRT(q^2 + 1) + q)) + LN(y*(SQRT(q^2 + 1) - q))", "LN(x) + LN(y)", None),
+    ("LN(x/(SQRT(q^2 + 1) - q))", "LN(x*(SQRT(q^2 + 1) + q))", None),
+    (
+        "LN(-x*(SQRT(q^2 + 1) + q)) + 2*LN(SQRT(q^2 + 1) - q)",
+        "LN(-x*(SQRT(q^2 + 1) - q))",
+        None,
     ),
     (
-        "LN(SQRT(q^2 + 1) + q) + 3*LN(SQRT(q^2 + 1) - q) - LN(2*SQRT(q^2 + 1) - 2*q)/2",
-        "-3*LN(SQRT(q^2 + 1) + q)/2 - LN(2)/2",
+        "LN(SQRT(q^2 + 1) + q) - LN(SQRT(q^2 + 4) - q)",
+        "-LN((SQRT(q^2 + 1) - q)*(SQRT(q^2 + 4) - q))",
+        None,
     ),
-    # Two pairs apart.
     (
-        "LN(SQRT(q^2 + 1) + q) + LN(SQRT(q^2 + 1) - q)"
-        " + LN(SQRT(q^2 + 4) + q) + LN(SQRT(q^2 + 4) - q)",
-        "2*LN(2)",
+        "-LN((SQRT(q^2 + 2) + 1)/(q^2 + 1)^2)/3",
+        "-LN((SQRT(q^2 + 2) + 1)/(q^2 + 1)^2)/3",
+        None,
     ),
+    # Once more than one pass.
+    ("LN(3*SQRT(q^2 + 3) - 3*q)/2 + LN(q + SQRT(q^2 + 3))/2 - LN(x)", "-LN(x/3)", None),
+    (
+        "-LN(SIN(x)*(SQRT(q^2 + 4) + q)*(q + SQRT(q^2 + 3))) + 3/2*LN(SQRT(q^2 + 4) - q)"
+        " + 2*LN(3*SQRT(q^2 + 3) - 3*q) - LN(x)",
+        "-LN(x*(SQRT(q^2 + 3) + q)^3/648) - LN(SIN(x)) - 5*LN(SQRT(q^2 + 4) + q)/2",
+        None,
+    ),
+    (
+        "2*LN(2*q^2 + 2/(SQRT(5) + 2)) - LN(SIN(x))",
+        "2*LN(q^2 + SQRT(5) - 2) - LN(SIN(x)/4)",
+        None,
+    ),
+    # A logarithm's argument is written alike wherever it stands: beside `a`, the
+    # normal form used to multiply it out, and the next split took a different factor
+    # out of the sum.
+    ("a + LN(t^2 - 4) + LN(a^2 + 1)", "LN((a^2 + 1)*(t^2 - 4)) + a", None),
+    # A number times a sum that a rule left is one sum with the rest: trigsimp writes
+    # `3*LN(COS(t)*#e^a)` as `3*(a + LN(COS(t)))`.
+    (
+        "3*LN(COS(t)*#e^a) + 3*LN(a^2 + 1) + LN(t)",
+        "3*LN((a^2 + 1)*COS(t)) + LN(t) + 3*a",
+        None,
+    ),
+    # Collect joins fractions in as roots, also of numbers; Expand joins nothing.
+    ("LN(x)/2 + LN(y^2 + 1)", "LN(SQRT(x)*(y^2 + 1))", _COLLECT),
+    ("LN(x)/(LN(y)/2 + LN(2)/3)", "LN(x)/LN(2^(1/3)*SQRT(y))", _COLLECT),
+    ("LN(x^2 + 1) - LN(x)", "-LN(x/(x^2 + 1))", _COLLECT),
+    ("3/2*LN(9) - LN(x)", "-LN(x/27)", _COLLECT),
+    ("LN(x*(SQRT(q^2 + 1) + q))/2 + LN(SQRT(q^2 + 1) - q)/2", "LN(SQRT(x))", _COLLECT),
+    (
+        "LN(x*(SQRT(q^2 + 1) + q)) + LN(SQRT(q^2 + 1) - q)/2",
+        "LN(x) + LN(SQRT(q^2 + 1) + q)/2",
+        _EXPAND,
+    ),
+    ("3/2*LN(9) - LN(x)", "3*LN(3) - LN(x)", _EXPAND),
+    ("LN(x*y^2 + x)", "LN(x) + LN(y^2 + 1)", _EXPAND),
 ]
 
 
-@pytest.mark.parametrize(("text", "expected"), CONJUGATE_LOGARITHMS, ids=str)
-def test_logarithms_of_conjugates_are_taken_together(text, expected):
-    """The answer, and its value at sample points: the rule rewrites values, so an
-    expectation copied from a wrong answer would still fail."""
-    assert simp(text) == expected
-    given, answer = (to_sympy(parse(side), Context()) for side in (text, expected))
-    for sample in (sp.Rational(-7, 5), sp.Rational(3, 2)):
-        values = {symbol: sample for symbol in given.free_symbols}
-        difference = complex((given - answer).xreplace(values).evalf(30))
-        assert abs(difference) < 1e-20
+def _same_values(given: str, answer: str, context: Context) -> None:
+    """That `given` and `answer` agree at points where every variable is sampled at a
+    negative and a positive value, as `LN(x)` is complex for a negative `x` and an
+    identity must hold there too."""
+    given, answer = (to_sympy(parse(side), context) for side in (given, answer))
+    symbols = sorted(given.free_symbols | answer.free_symbols, key=str)
+    samples = (sp.Rational(-7, 5), sp.Rational(3, 2))
+    for values in itertools.product(samples, repeat=len(symbols)):
+        point = dict(zip(symbols, values))
+        difference = complex((given - answer).xreplace(point).evalf(30))
+        assert abs(difference) < 1e-20, point
 
 
-def test_logarithms_that_can_t_be_conjugates_or_are_too_many_are_left_alone():
-    """Only logarithms whose arguments have a root or a reciprocal in them are paired:
-    two polynomials multiply to a number only if both are numbers, so a sum of
-    logarithms of polynomials is passed over at once, however large. Past
-    `_CONJUGATE_LOGARITHMS` candidates, or `_CONJUGATE_TERMS` terms in an argument, the
-    products are not tried, even where a pair would be found."""
-    a, b, c, q = sp.symbols("a b c q", real=True)
-    polynomials = sum(
-        sp.log(sp.expand((a**2 + b**2 + c**2 + k) ** 6)) for k in range(1, 21)
-    )
-    assert pipeline._conjugate_logarithms(polynomials) == polynomials
+@pytest.mark.parametrize(
+    ("text", "expected", "context"),
+    LOGARITHM_SUMS,
+    ids=[
+        f"{text}-{c.logarithm.value if c else 'Auto'}" for text, _, c in LOGARITHM_SUMS
+    ],
+)
+def test_a_sum_of_logarithms_is_written_in_normal_form(text, expected, context):
+    """The answer, that it is a fixed point, and its value: the rules rewrite values,
+    so an expectation copied from a wrong answer would still fail."""
+    context = context or Context()
+    assert simp(text, context) == expected
+    assert simp(expected, context) == expected
+    _same_values(text, expected, context)
 
-    def pair(k):
-        root = sp.sqrt(q**2 + k)
-        return sp.log(root + q) + sp.log(root - q)
 
-    assert pipeline._conjugate_logarithms(pair(1) + pair(2)) == sp.log(2)
-    many = pair(1) + sum(sp.log(sp.sqrt(q**2 + k) + q) for k in range(2, 9))
-    assert pipeline._conjugate_logarithms(many) == many
-    root = sp.sqrt(q**2 + 1)
-    large = sum(q**k for k in range(6))
-    wide = sp.log(large * (root + q)) + sp.log((root - q) / large)
-    assert pipeline._conjugate_logarithms(wide) == wide
+#: Writings of one sum of logarithms, each a chain of the answers successive Simplifies
+#: gave when the rules took it apart and joined it locally, one form at a time.
+ONE_SUM_WRITTEN_SEVERAL_WAYS = [
+    (["3/2*LN(9) - LN(x)", "3*LN(3) - LN(x)", "-LN(x/27)"], None),
+    (["-LN(x) + LN(x*y) + 3/2*LN(9)", "-LN(x) + LN(x*y) + 3*LN(3)"], None),
+    (
+        [
+            "LN(3*SQRT(q^2 + 3) - 3*q)/2 + LN(q + SQRT(q^2 + 3))/2 - LN(x)",
+            "LN(3) - LN(x)",
+            "-LN(x/3)",
+        ],
+        None,
+    ),
+    (
+        [
+            "LN((q + SQRT(q^2 + 3))^2*x*y) + 3/2*LN(3*SQRT(q^2 + 3) - 3*q)"
+            " + 3/2*LN(q + SQRT(q^2 + 3)) - LN(x)",
+            "-LN(x) + LN(x*y*(SQRT(q^2 + 3) + q)^2) + 3*LN(3)",
+            "LN(x*y*(SQRT(q^2 + 3) + q)^2) - LN(x/27)",
+        ],
+        None,
+    ),
+    (
+        [
+            "-LN(SIN(x)*(SQRT(q^2 + 4) + q)*(q + SQRT(q^2 + 3)))"
+            " + 3/2*LN(SQRT(q^2 + 4) - q) + 2*LN(3*SQRT(q^2 + 3) - 3*q) - LN(x)",
+            "-LN(x*(SQRT(q^2 + 3) + q)^2/81)"
+            " - LN((SQRT(q^2 + 3) + q)*(SQRT(q^2 + 4) + q)*SIN(x))"
+            " + 3*LN(SQRT(q^2 + 4) - q)/2",
+            "-LN(x*(SQRT(q^2 + 3) + q)^3/81) - LN(SIN(x))"
+            " + LN(8/(SQRT(q^2 + 4) + q)^(5/2))",
+            "-LN(x*(SQRT(q^2 + 4) + q)^(5/2)*(SQRT(q^2 + 3) + q)^3/648) - LN(SIN(x))",
+        ],
+        None,
+    ),
+    (["LN(x*y^2 + x)", "LN(x*(y^2 + 1))", "LN(x) + LN(y^2 + 1)"], _EXPAND),
+]
+
+
+@pytest.mark.parametrize(
+    ("writings", "context"), ONE_SUM_WRITTEN_SEVERAL_WAYS, ids=lambda case: str(case)[:60]
+)
+def test_one_sum_of_logarithms_has_one_answer_however_written(writings, context):
+    """The answer is a function of what the logarithms add up to, so every writing of
+    one sum lands on one text."""
+    assert len({simp(text, context or Context()) for text in writings}) == 1
+
+
+def test_a_sum_of_logarithms_beyond_the_bounds_is_left_as_it_is():
+    """Among more than `_CONJUGATE_LOGARITHMS` candidates conjugates are not sought, and
+    a sum of logarithms of large positive polynomials is joined without factoring or
+    multiplying out anything: with 24 of them, at once."""
+    pair = ["LN(SQRT(q^2 + 4) + q)", "LN(SQRT(q^2 + 4) - q)"]
+    assert simp(" + ".join(pair)) == "2*LN(2)"
+    roots = [f"LN(SQRT(q^2 + {k}) + q)" for k in range(5, 12)]
+    assert "SQRT(q^2 + 4) - q" in simp(" + ".join(pair + roots))
+    large = " + ".join(f"LN((a^2 + b^2 + c^2 + {k})^3)" for k in range(1, 25))
+    start = time.perf_counter()
+    assert simp(large).startswith("3*LN((a^2 + b^2 + c^2 + 1)*")
+    assert time.perf_counter() - start < 2
 
 
 #: Section 4.5's rectangular form, and three cases it doesn't cover: a symbolic base;
@@ -3676,19 +3804,6 @@ DERIVE_FORMS = [
     ("2*SIGN(x - 1)*SIN(x - 1)", "2*SIN(ABS(x - 1))", None),
     ("SIGN(x)*COS(x)", "SIGN(x)*COS(x)", None),
     ("SIGN(x)*ATAN(x)^2", "SIGN(x)*ATAN(x)^2", None),
-    # A logarithm of a positive argument is merged into another, of the highest degree.
-    (
-        "LN(x + 1) + LN(x^3 + 1) + LN(x^2 + 1)",
-        "LN((x^2 + 1)*(x^3 + 1)) + LN(x + 1)",
-        None,
-    ),
-    ("LN(x^2 + 1) - LN(x)", "-LN(x/(x^2 + 1))", None),
-    ("2*LN(x^2 + 1) - LN(x)", "-LN(x/(x^2 + 1)^2)", None),
-    ("LN(x^2 + 1) + LN(x)", "LN(x*(x^2 + 1))", None),
-    ("LN(y) - LN(y^4 + 1)", "LN(y/(y^4 + 1))", None),
-    ("LN(x + 1) - LN(x - 1)", "LN(x + 1) - LN(x - 1)", None),
-    ("LN(x + 1) + LN(6)/2", "LN(x + 1) + LN(6)/2", None),
-    ("2*LN(x) - LN(x^2 + 1)", "2*LN(x) - LN(x^2 + 1)", None),
     # Smaller forms: the arc tangent's numeric content in front, a square root before
     # a cube root, a square root taken into Cardano's cube roots.
     (

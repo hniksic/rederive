@@ -2253,11 +2253,11 @@ LIBRARY_CASES = [
         ),
         (
             "HOMOGENEOUS(2*x*y/(y^2 - x^2), x, y, 2, -1)",
-            "LN(y*(y^2 - 3*x^2)/x^3) = LN(11/8) - 3*LN(x/2)",
+            "LN(8*y*(y^2 - 3*x^2)/(11*x^3)) = -3*LN(x/2)",
         ),
         (
             "HOMOGENEOUS((3*x^2*y - y^3)/(x^3 - 3*x*y^2), x, y, -3, -2)",
-            "2*LN(y^2/x^2 + 1) - LN(y/x) = LN(169/54) - 2*LN(-x/3)",
+            "2*LN(y^2/x^2 + 1) - LN(169*y/(54*x)) = -2*LN(-x/3)",
         ),
         ("HOMOGENEOUS(1 + y/x, x, y, 1, 0)", "y/x = LN(x)"),
         ("HOMOGENEOUS(x*y, x, y, 1, 1)", "\"inapplicable\""),
@@ -2421,8 +2421,8 @@ LIBRARY_CASES = [
         ("AUTONOMOUS_CONSERVATIVE(0, x, y, 0, 0, 1)", "x = y"),
         (
             "AUTONOMOUS_CONSERVATIVE(y, x, y, 0, 1, 1)",
-            "x = IF(y < 1, 2*LN(ABS(y)/4 - ABS(ABS(y)/2 + y/2 - 1)/2 + y/4 + 1/2) "
-            "- LN(y), LN(y))",
+            "x = IF(y < 1, 2*LN(ABS(y) - 2*ABS(ABS(y)/2 + y/2 - 1) + y + 2) "
+            "- LN(16*y), LN(y))",
         ),
     ),
     (
@@ -2975,7 +2975,7 @@ LIBRARY_CASES = [
         ("ELLIPTIC_F(phi, 0)", "phi"),
         ("APPROX(ELLIPTIC_F(pi/2, 1/2))", "1.854074677"),
         ("ELLIPTIC_F(pi/4, 1)", "LN(SQRT(2) + 1)"),
-        ("ELLIPTIC_F(-pi/3, 1)", "LN(2 - SQRT(3))"),
+        ("ELLIPTIC_F(-pi/3, 1)", "-LN(SQRT(3) + 2)"),
         ("ELLIPTIC_F(x, 1)", "ELLIPTIC_F(x, 1)"),
         ("ELLIPTIC_F(2, 1)", "ELLIPTIC_F(2, 1)"),
     ),

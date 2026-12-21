@@ -50,8 +50,8 @@ CASES = [
     ("p386.10", "INT(1/SIN(x)^2, x)", "-COT(x)"),
     ("p386.11", "INT(SINH(x), x)", "#e^x/2 + #e^(-x)/2"),
     ("p386.12", "INT(COSH(x), x)", "#e^x/2 - #e^(-x)/2"),
-    ("p386.13", "INT(TANH(x), x)", "LN(#e^x/2 + #e^(-x)/2)"),
-    ("p386.14", "INT(COTH(x), x)", "LN(#e^x/2 - #e^(-x)/2)"),
+    ("p386.13", "INT(TANH(x), x)", "LN(#e^x + #e^(-x)) - LN(2)"),
+    ("p386.14", "INT(COTH(x), x)", "LN(#e^x - #e^(-x)) - LN(2)"),
     ("p386.15", "INT(1/COSH(x)^2, x)", "(#e^(2*x) - 1)/(#e^(2*x) + 1)"),
     ("p386.16", "INT(1/SINH(x)^2, x)", "-2/(#e^(2*x) - 1) - 1"),
     ("p386.17", "INT(1/(a^2 + x^2), x)", "ATAN(x/a)/a"),
@@ -1580,8 +1580,8 @@ CASES = [
         "260",
         "INT(SQRT(a*x^2 + b*x + c)/x, x)",
         "b*LN(2*SQRT(a)*SQRT(a*x^2 + b*x + c) + 2*a*x + b)/(2*SQRT(a)) + "
-        "SQRT(c)*LN(2*SQRT(c)*SQRT(a*x^2 + b*x + c)/x - 2*c/x - b) + SQRT(a*x^2 + b*x "
-        "+ c)",
+        "SQRT(c)*LN((2*SQRT(c)*SQRT(a*x^2 + b*x + c) - b*x - 2*c)/x) + "
+        "SQRT(a*x^2 + b*x + c)",
     ),
     (
         "261",
@@ -1595,7 +1595,7 @@ CASES = [
         "INT((a*x^2 + b*x + c)^((2*3 + 1)/2)/x, x)",
         "b*(2240*a^3*c^3 - 560*a^2*b^2*c^2 + 84*a*b^4*c - "
         "5*b^6)*LN(2*SQRT(a)*SQRT(a*x^2 + b*x + c) + 2*a*x + b)/(2048*a^(7/2)) + "
-        "c^(7/2)*LN(2*SQRT(c)*SQRT(a*x^2 + b*x + c)/x - 2*c/x - b) + "
+        "c^(7/2)*LN((2*SQRT(c)*SQRT(a*x^2 + b*x + c) - b*x - 2*c)/x) + "
         "a^3*x^6*SQRT(a*x^2 + b*x + c)/7 + 43*a^2*b*x^5*SQRT(a*x^2 + b*x + c)/84 + "
         "x^4*(528*a^2*c + 535*a*b^2)*SQRT(a*x^2 + b*x + c)/840 + x^3*(11108*a*b*c + "
         "1905*b^3)*SQRT(a*x^2 + b*x + c)/6720 + x^2*(15616*a^2*c^2 + 16428*a*b^2*c + "
@@ -2221,7 +2221,7 @@ CASES = [
     (
         "400a",
         "INT(1/(SIN(a*x) + COS(a*x)), x)",
-        "SQRT(2)*(LN((1 - COS(a*x + pi/4))/SIN(a*x + pi/4)) - LN(SQRT(2) - 1))/(2*a)",
+        "SQRT(2)*(LN((1 - COS(a*x + pi/4))/SIN(a*x + pi/4)) + LN(SQRT(2) + 1))/(2*a)",
     ),
     (
         "400b",
@@ -2340,14 +2340,13 @@ CASES = [
         "INT(x*COSH(a*x), x)",
         "x*(#e^(a*x) - #e^(-a*x))/(2*a) - (#e^(a*x) + #e^(-a*x))/(2*a^2) + 1/a^2",
     ),
-    ("436", "INT(TANH(a*x), x)", "LN(#e^(a*x)/2 + #e^(-a*x)/2)/a"),
-    ("437", "INT(COTH(a*x), x)", "LN(#e^(a*x)/2 - #e^(-a*x)/2)/a"),
+    ("436", "INT(TANH(a*x), x)", "(LN(#e^(a*x) + #e^(-a*x)) - LN(2))/a"),
+    ("437", "INT(COTH(a*x), x)", "(LN(#e^(a*x) - #e^(-a*x)) - LN(2))/a"),
     (
         "438",
         "INT(TANH(a*x)^2, x)",
-        "(#e^(2*a*x)*(-LN(2 - 2*#e^(a*x)/(#e^(a*x) + #e^(-a*x))) + LN(2/(#e^(a*x)"
-        " + #e^(-a*x))) + a*x - 2) - LN(2 - 2*#e^(a*x)/(#e^(a*x) + #e^(-a*x)))"
-        " + LN(2/(#e^(a*x) + #e^(-a*x))) + a*x + 2)/(2*a*(#e^(2*a*x) + 1))",
+        "-LN((1 - #e^(a*x)/(#e^(a*x) + #e^(-a*x)))*(#e^(a*x) + #e^(-a*x)))/(2*a)"
+        " + x/2 + (#e^(-a*x) - #e^(a*x))/(a*(#e^(a*x) + #e^(-a*x)))",
     ),
     ("439", "INT(COTH(a*x)^2, x)", "x - 2/(a*#e^(2*a*x) - a)"),
     (
@@ -2580,9 +2579,9 @@ CASES = [
     (
         "514",
         "INT(ATANH(x/a), x)",
-        "a*LN(x^2 - a^2)/2 - x*LN(1 - x/a)/2 + x*LN(x/a + 1)/2",
+        "a*LN(x^2 - a^2)/2 - x*LN((a - x)/a)/2 + x*LN((x + a)/a)/2",
     ),
-    ("515", "INT(ACOTH(x/a), x)", "x*LN(2*a/(x - a) + 1)/2 + a*LN(x^2 - a^2)/2"),
+    ("515", "INT(ACOTH(x/a), x)", "x*LN((x + a)/(x - a))/2 + a*LN(x^2 - a^2)/2"),
     # -- Substitution rule ---------------------------------------------------------------
     (
         "p454.1",
@@ -2613,7 +2612,7 @@ CASES = [
     # -- Integrals depending on a parameter ----------------------------------------------
     ("p472.1", "INT(x^(y - 1)*#e^(-x), x, 0, inf)", "IF(y > 0, (y - 1)!, inf)"),
     ("p472.2", "DIF(INT(ATAN(x/y), x, 0, 1), y)", "-LN(1/y^2 + 1)/2"),
-    ("p472.3", "INT(x/(x^2 + y^2), x, 0, 1)", "LN(y^2 + 1)/2 - LN(ABS(y))"),
+    ("p472.3", "INT(x/(x^2 + y^2), x, 0, 1)", "LN((y^2 + 1)/y^2)/2"),
     ("p473.1", "INT(ATAN(x/y), x, 0, 1)", "ATAN(1/y) - y*LN(1/y^2 + 1)/2"),
     # -- Integration under the integral sign ---------------------------------------------
     (

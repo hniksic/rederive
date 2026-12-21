@@ -57,6 +57,7 @@ __all__ = [
     "CONVERGING",
     "DECIDING",
     "EXTENDED",
+    "JOINED",
     "NORMALIZING",
     "NORMAL_FORM",
     "PAIRED",
@@ -139,9 +140,15 @@ COMPARED = 100_000
 
 #: The product of the arguments of two logarithms multiplied out, to see whether they
 #: are conjugates whose logarithms can be taken together (see
-#: `pipeline._conjugate_logarithms`). The most one needs is 160 units, in the suite,
+#: `pipeline._Logarithms.conjugates_paired`). The most one needs is 160 units, in the suite,
 #: where the conjugates have two or three terms; this leaves room for larger ones.
 PAIRED = 50_000
+
+#: The check that a joined logarithm splits back into what was joined: its argument
+#: written in normal form and through the kernel rewrites, then split again (see
+#: `pipeline._JoinCheck`). A check that runs out keeps the logarithms apart, which is
+#: always sound; the arguments it is meant for are small.
+JOINED = 1_000_000
 
 
 class OutOfWork(BaseException):

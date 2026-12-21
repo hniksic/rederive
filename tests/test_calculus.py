@@ -1527,8 +1527,8 @@ LIMITS_BY_SUBSTITUTION = [
     ("LIM(y + (1 + x^2/y^2)/(-x^2/y^3 - 1/y), y, 1)", "0"),
     (
         "LIM(DIF((z^2 - 1)^2*LN((z + 1)/(1 - z)), z, 2), z, COS(1/5))",
-        "12*LN(-(COS(1/5) + 1)/(COS(1/5) - 1))*COS(1/5)^2 - 12*COS(1/5)"
-        " - 4*LN(-(COS(1/5) + 1)/(COS(1/5) - 1))",
+        "12*LN((COS(1/5) + 1)/(1 - COS(1/5)))*COS(1/5)^2 - 12*COS(1/5)"
+        " + 4*LN((1 - COS(1/5))/(COS(1/5) + 1))",
     ),
     # At a jump, or where the value is undefined, the limit is taken.
     ("LIM(SIGN(x), x, 0)", "±1"),
@@ -1586,8 +1586,8 @@ def test_a_limit_substitutes_into_the_value_where_a_call_binds_its_variable():
     body = parse("DIF((z^2-1)^2*LN((z+1)/(1-z)),z,2)")
     context = Context(functions={"G": Definition(("z",), body)})
     assert simp("LIM(G(k), k, COS(1/5))", context) == (
-        "12*LN(-(COS(1/5) + 1)/(COS(1/5) - 1))*COS(1/5)^2 - 12*COS(1/5)"
-        " - 4*LN(-(COS(1/5) + 1)/(COS(1/5) - 1))"
+        "12*LN((COS(1/5) + 1)/(1 - COS(1/5)))*COS(1/5)^2 - 12*COS(1/5)"
+        " + 4*LN((1 - COS(1/5))/(COS(1/5) + 1))"
     )
 
 

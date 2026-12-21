@@ -94,7 +94,6 @@ from rederive.engine.intervals import (
 )
 from rederive.engine.laplace import inverse_transform, transform
 from rederive.engine.logarithms import (
-    numbers_joined,
     root_of_rational,
     small_power,
     small_rational,
@@ -150,6 +149,7 @@ from rederive.engine.to_sympy import (
     simple_constants,
     replaced_in,
     residues_as_floors,
+    to_sympy,
     unwritten,
 )
 from rederive.engine.to_sympy import settled as vectors_settled
@@ -8340,8 +8340,8 @@ def _sum_of_multiples(polynomial: sp.Basic) -> sp.Basic:
 def _nonnegatively(rewrite: Rewrite) -> Rewrite:
     """Run `rewrite` with every nonnegative variable treated as positive.
 
-    Section 6.2 states the logarithm rules for nonnegative arguments, but sympy's
-    `logcombine` and `expand_log` require `is_positive`, skipping a variable declared
+    Section 6.2 states the logarithm rules for nonnegative arguments, but the logarithm
+    rules (see `_logarithm_sums`) require `is_positive`, skipping a variable declared
     `[0, inf)`. The only difference is zero, where both sides of every rule are the same
     infinity, so the manual's condition is safe.
 
@@ -8349,7 +8349,7 @@ def _nonnegatively(rewrite: Rewrite) -> Rewrite:
     stays as is.
     """
 
-    def run(expression: sp.Basic) -> sp.Basic:
+    def run(expression: sp.Basic, **settings: object) -> sp.Basic:
         standing = {
             symbol: sp.Dummy(symbol.name, **{**symbol.assumptions0, "positive": True})
             for symbol in expression.free_symbols
@@ -8357,9 +8357,9 @@ def _nonnegatively(rewrite: Rewrite) -> Rewrite:
             if not symbol.is_positive
         }
         if not standing:
-            return rewrite(expression)
+            return rewrite(expression, **settings)
         back = {dummy: symbol for symbol, dummy in standing.items()}
-        return rewrite(expression.xreplace(standing)).xreplace(back)
+        return rewrite(expression.xreplace(standing), **settings).xreplace(back)
 
     return run
 
@@ -8378,123 +8378,21 @@ def _known(expression: sp.Basic) -> dict[str, bool]:
     return known
 
 
-def _logs_combined(expression: sp.Basic) -> sp.Basic:
-    """`logcombine` of logarithms added to each other, with the power rule
-    `k*LN(a) = LN(a^k)` only for rational `k`.
-
-    Only a sum holding two or more logarithmic terms combines; a lone `k*LN(a)` stays
-    as written beside other terms, as in Derive: `13*LN(2) - 1` is unchanged while
-    `3*LN(2) + LN(5)` is `LN(40)`. The power rule takes only rational `k`, the
-    manual's condition, while sympy takes any real `k`: `LN(3)*x + LN(5)` stays as
-    written instead of becoming `LN(5*3^x)`. In each term holding one logarithm, every
-    factor but the logarithm and a rational is hidden behind a symbol of unknown sign,
-    which sympy keeps outside; a product of several logarithms is hidden whole. The sum
-    rule is unaffected: `x*LN(2) + x*LN(3)` is `x*LN(6)`.
-
-    The rational must be small too, numerator and denominator at most `LOG_POWER`,
-    and the power of a numeric argument it would build at most `LOG_BITS` bits: a
-    coefficient like `12345678901/98765432109`, as an approximation leaves it, is not
-    a power anyone writes, and sympy would spend minutes on its root.
-
-    Logarithms of rationals with fractional coefficients are joined first, over the
-    common denominator of the coefficients, so that the argument stays rational:
-    `LN(7)/2 - LN(5)/2` is `LN(7/5)/2`, not `LN(SQRT(35)/5)` (see `numbers_joined`).
-
-    Each sum is combined on its own: the arguments of its logarithms and its terms
-    without one are hidden too, so that `logcombine`, which works on the whole tree,
-    does not reach the sums inside them, which were already handled.
-    """
-    if not expression.has(sp.log):
-        return expression
-
-    def combined(node: sp.Basic) -> sp.Basic:
-        if node.is_Atom or not node.has(sp.log):
-            return node
-        node = node.func(*map(combined, node.args))
-        if not node.is_Add:
-            return node
-        terms, joined = numbers_joined(sp.Add.make_args(node))
-        if sum(1 for term in terms if _log_term(term)) < 2:
-            return sp.Add(*terms, joined)
-        hidden: dict[sp.Basic, sp.Dummy] = {}
-
-        def hide(part: sp.Basic, **known: bool) -> sp.Dummy:
-            return hidden.setdefault(part, sp.Dummy(**known))
-
-        def logarithm(log: sp.log) -> sp.Basic:
-            (argument,) = log.args
-            return sp.log(hide(argument, **_known(argument)), evaluate=False)
-
-        def prepared(term: sp.Basic) -> sp.Basic:
-            if isinstance(term, sp.log):
-                return logarithm(term)
-            logs = _log_term(term)
-            if not logs:
-                return hide(term)
-            if len(logs) > 1:
-                return hide(term)
-            (log,) = logs
-            factors = []
-            for factor in term.args:
-                if factor == log:
-                    factors.append(logarithm(log))
-                elif small_rational(factor) and small_power(log.args[0], factor):
-                    factors.append(factor)
-                else:
-                    factors.append(hide(factor))
-            return sp.Mul(*factors)
-
-        written = sp.Add(*map(prepared, terms))
-        back = {dummy: part for part, dummy in hidden.items()}
-        # A combined argument is a product or quotient the earlier rules haven't seen:
-        # `LN(d^2 + 1)/2 - LN(SQRT(d^2 + 1) + d)` is the logarithm of a quotient by a
-        # conjugate, rationalized as `_over_conjugates` would on the next Simplify.
-        result = sp.logcombine(written).xreplace(back).replace(
-            lambda e: isinstance(e, sp.log) and e.args[0] not in hidden,
-            lambda e: sp.log(_over_conjugates(e.args[0])),
-        )
-        return result + joined
-
-    return combined(expression)
-
-
-#: The most terms an argument of a logarithm may have, multiplied out, to be paired with
-#: another, and the most such logarithms in one sum. The conjugates this is for have two
-#: or three terms, as `SQRT(q^2 + 1) + q` and `2*SQRT(q^2 + 1) - 2*q`, and come in sums
-#: of two or three logarithms; expanding the products of all pairs of many or large
-#: arguments, as in a sum of logarithms of polynomials, would take seconds.
+#: The most terms a part may have, multiplied out, to be paired with its conjugate, and
+#: the most such parts, logarithms in a sum or factors in a product, among which pairs
+#: are sought. The conjugates this is for have two or three terms, as `SQRT(q^2 + 1) +
+#: q` and `2*SQRT(q^2 + 1) - 2*q`, and come two or three together; expanding the
+#: products of all pairs of many or large parts, as in a sum of logarithms of
+#: polynomials, would take seconds.
 _CONJUGATE_TERMS = 6
 _CONJUGATE_LOGARITHMS = 8
 
 
-def _conjugate_logarithms(expression: sp.Basic) -> sp.Basic:
-    """Two logarithms in a sum whose positive arguments multiply to a number, taken
-    together: where `u*v` is a positive number `c`, `LN(v)` is `LN(c) - LN(u)`, so
-    `m*LN(u) + n*LN(v)` is `(m - n)*LN(u) + n*LN(c)`.
-
-    `LN(SQRT(q^2 + 1) + q) - LN(SQRT(q^2 + 1) - q)` is `2*LN(SQRT(q^2 + 1) + q)`, and
-    the sum of the two is 0: joined, they would be the logarithm of a product or a
-    quotient by a conjugate, whose argument hides a square or a 1. Of the two arguments
-    the one with fewer terms written with a minus stays. Of numbers only sums are
-    paired: the logarithms of rationals are joined over a common denominator instead.
-
-    Only arguments that could have such a partner are paired: one with a root or a
-    reciprocal in it (two polynomials multiply to a number only if both are numbers),
-    of at most `_CONJUGATE_TERMS` terms multiplied out, with a partner of the same
-    variables, at most `_CONJUGATE_LOGARITHMS` of them in a sum; and each product is
-    multiplied out within a budget of work.
-    """
-    if not expression.has(sp.log):
-        return expression
-
-    def logarithm(term: sp.Basic) -> tuple[sp.Rational, sp.Basic] | None:
-        coefficient, rest = term.as_coeff_Mul()
-        if isinstance(rest, sp.log) and len(rest.args) == 1 and coefficient.is_Rational:
-            return coefficient, rest.args[0]
-        return None
-
-    def minuses(argument: sp.Basic) -> int:
-        return sum(term.could_extract_minus_sign() for term in sp.Add.make_args(argument))
+def _conjugate_candidate(part: sp.Basic) -> bool:
+    """Whether `part` could multiply with a conjugate to a number, or to fewer roots: a
+    sum or a non-number, of at most `_CONJUGATE_TERMS` terms multiplied out, with a
+    root or a reciprocal in it (two polynomials multiply to a number only if both are
+    numbers). The tests are cheap, and nothing is multiplied out."""
 
     def terms(part: sp.Basic) -> int:
         """How many terms `part` has multiplied out, at most."""
@@ -8506,27 +8404,49 @@ def _conjugate_logarithms(expression: sp.Basic) -> sp.Basic:
             return terms(part.base) ** int(part.exp)
         return 1
 
-    def invertible(part: sp.Basic) -> bool:
-        """Whether `part` has a root or a reciprocal in it, without which it can't
-        multiply with another to a number."""
-        return any(
+    return (
+        (part.is_Add or not part.is_number)
+        and terms(part) <= _CONJUGATE_TERMS
+        and any(
             not (power.exp.is_Integer and power.exp > 0)
             and (not power.exp.is_Integer or not power.base.is_number)
             for power in part.atoms(sp.Pow)
         )
+    )
 
-    def eligible(argument: sp.Basic) -> bool:
-        return (
-            (argument.is_Add or not argument.is_number)
-            and terms(argument) <= _CONJUGATE_TERMS
-            and invertible(argument)
-            and argument.is_positive is True
-        )
 
-    def joined_pair(
-        standing: dict[int, tuple[sp.Basic, sp.Basic]],
-        products: dict[tuple[sp.Basic, sp.Basic], sp.Basic | None],
-    ) -> tuple[int, int, sp.Basic] | None:
+#: A multiplicity and a part, of a logarithm in a sum or a power in a product.
+_Part = tuple[sp.Basic, sp.Basic]
+
+
+def _conjugates_paired(
+    standing: dict[int, _Part],
+    accepted: Callable[[sp.Basic, _Part, _Part], bool | None],
+    larger_stays: bool = False,
+) -> list[_Part]:
+    """The conjugates among `standing`, which maps places to a multiplicity and a part,
+    taken together: where parts `u` and `v` multiply to `c`, `m` of `u` and `n` of `v`
+    are `m - n` of `u` and `n` of `c`, for the `c` that `accepted` takes given the two.
+    Of the two the part with fewer terms written with a minus stays, or with
+    `larger_stays` the one of larger multiplicity, and then fewer minuses.
+
+    Returns the `n` and `c` of each pair taken, and leaves the survivors in `standing`,
+    each with its multiplicity so far: a survivor may take in another partner, passed
+    over before, so pairs are sought again until none is left. Only parts of the same
+    variables are tried, nothing among more than `_CONJUGATE_LOGARITHMS` parts, and
+    each product is multiplied out once within a budget of work.
+    """
+    if not 2 <= len(standing) <= _CONJUGATE_LOGARITHMS:
+        return []
+
+    def rank(part: _Part) -> tuple[sp.Basic, int]:
+        multiplicity, base = part
+        minuses = sum(t.could_extract_minus_sign() for t in sp.Add.make_args(base))
+        return (-multiplicity if larger_stays else sp.S.Zero, minuses)
+
+    products: dict[tuple[sp.Basic, sp.Basic], sp.Basic | None] = {}
+
+    def pair() -> tuple[int, int, sp.Basic] | None:
         for first, second in combinations(list(standing), 2):
             u, v = standing[first][1], standing[second][1]
             if u.free_symbols != v.free_symbols:
@@ -8534,246 +8454,986 @@ def _conjugate_logarithms(expression: sp.Basic) -> sp.Basic:
             if (u, v) not in products:
                 products[u, v] = budget.within(budget.PAIRED, lambda: sp.expand(u * v))
             product = products[u, v]
-            if product is not None and product.is_number and product.is_positive:
+            parts = standing[first], standing[second]
+            if product is not None and accepted(product, *parts):
                 return first, second, product
         return None
 
-    def paired(total: sp.Add) -> sp.Basic:
-        # The coefficient and argument of each logarithm still standing, and the
-        # logarithms of numbers the pairs have left. A logarithm that has taken in a
-        # partner keeps its coefficient so far, and may take in another.
-        standing: dict[int, tuple[sp.Basic, sp.Basic]] = {}
-        others: list[sp.Basic] = []
-        for term in total.args:
-            logs = logarithm(term)
-            if logs is not None and eligible(logs[1]):
-                standing[len(standing)] = logs
-            else:
-                others.append(term)
-        if not 2 <= len(standing) <= _CONJUGATE_LOGARITHMS:
-            return total
-        numbers: list[sp.Basic] = []
-        products: dict[tuple[sp.Basic, sp.Basic], sp.Basic | None] = {}
-        # Each pairing removes a logarithm, and a survivor may pair with one passed over
-        # before, so the pairs are sought again until none is left.
-        while (pair := joined_pair(standing, products)) is not None:
-            first, second, product = pair
-            (m, u), (n, v) = standing[first], standing[second]
-            if minuses(v) < minuses(u):
-                (m, u), (n, v) = (n, v), (m, u)
-            standing[first] = (m - n, u)
-            del standing[second]
-            numbers.append(n * sp.log(product))
-        if not numbers:
-            return total
-        logs = [m * sp.log(u) for m, u in standing.values()]
-        return sp.Add(*others, *logs, *numbers)
-
-    return expression.replace(lambda e: e.is_Add, paired)
+    numbers = []
+    while (found := pair()) is not None:
+        first, second, product = found
+        (m, u), (n, v) = standing[first], standing[second]
+        if rank((n, v)) < rank((m, u)):
+            (m, u), (n, v) = (n, v), (m, u)
+        standing[first] = (m - n, u)
+        del standing[second]
+        numbers.append((n, product))
+    return numbers
 
 
-def _positive_logs_merged(expression: sp.Basic) -> sp.Basic:
-    """Each logarithm of a positive argument in a sum merged into another logarithm,
-    as Derive 6.10 merges them: `LN(x^2 + 1) - LN(x)` is `-LN(x/(x^2 + 1))`, `2*LN(x^2 +
-    1) - LN(x)` is `-LN(x/(x^2 + 1)^2)`.
+#: The largest integer power of a number the split multiplies out (see
+#: `_Logarithms._taken`). The conjugates of the logarithm rules are taken to small
+#: powers; a larger power stays, a base of its own.
+_NUMBER_POWER = 8
 
-    `LN(u) + k*LN(p)` is `LN(u*p^k)` and `-LN(u) + k*LN(p)` is `-LN(u/p^k)` for a
-    positive `p` and an integer `k`, whatever `u` is: multiplying by a positive number
-    keeps the argument of `u`, so the principal logarithms add up. A fractional `k` is
-    left outside, where it would put a root in the argument: `LN(x + 1) + LN(6)/2`, as
-    Derive 6.10 leaves it. So is a number beside a logarithm of a sum, which sympy
-    would multiply into the sum: `LN(x + 1) - LN(2)` stays, where Derive 6.10 gives
-    `LN((x + 1)/2)`. Merged here it would be `LN(x/2 + 1/2)`, no closer to Derive's
-    form, and keeping the content outside the sum in a logarithm's argument would
-    mean holding a product sympy distributes; this display-only difference is left by
-    the maintainer's standing instruction to drop display changes that are hard to
-    make. Two logarithms that may both have negative arguments aren't
-    merged: `LN(x + 1) + LN(x^3 + 1)` stays. The positive ones go into the logarithm
-    whose argument has the highest degree, which is written first: `LN(x + 1) + LN(x^3
-    + 1) + LN(x^2 + 1)` is `LN((x^2 + 1)*(x^3 + 1)) + LN(x + 1)`.
-    """
-    if not expression.has(sp.log):
-        return expression
-
-    def logarithm(term: sp.Basic) -> tuple[sp.Rational, sp.Basic] | None:
-        coefficient, rest = term.as_coeff_Mul()
-        if isinstance(rest, sp.log) and len(rest.args) == 1 and coefficient.is_Rational:
-            return coefficient, rest.args[0]
-        return None
-
-    def degree(argument: sp.Basic) -> int:
-        try:
-            return sp.Poly(argument, *argument.free_symbols).total_degree()
-        except Exception:
-            return 0
-
-    def merged(total: sp.Basic) -> sp.Basic:
-        positive, targets, others = [], [], []
-        for term in total.args:
-            found = logarithm(term)
-            if found is None:
-                others.append(term)
-                continue
-            coefficient, argument = found
-            if (
-                argument.is_positive
-                and coefficient.is_Integer
-                and small_power(argument, coefficient)
-            ):
-                positive.append(found)
-            elif coefficient in (1, -1):
-                targets.append(found)
-            else:
-                others.append(term)
-        if not positive or not targets:
-            return total
-        target = max(targets, key=lambda found: degree(found[1]))
-        sign, argument = target
-        if argument.is_Add:
-            numbers = [found for found in positive if found[1].is_Rational]
-            others += [power * sp.log(part) for power, part in numbers]
-            positive = [found for found in positive if found not in numbers]
-            if not positive:
-                return total
-        targets.remove(target)
-        argument = sp.Mul(
-            argument, *(part ** (power / sign) for power, part in positive)
-        )
-        rest = (sign * sp.log(part) for sign, part in targets)
-        return sp.Add(*others, *rest, sign * sp.log(argument))
-
-    return expression.replace(
-        lambda e: e.is_Add and sum(1 for t in e.args if t.has(sp.log)) >= 2, merged
-    )
-
-
-def _roots_out_of_logarithms(expression: sp.Basic) -> sp.Basic:
-    """Each logarithm of a root of a rational number as a multiple of the logarithm of
-    a rational: `LN(SQRT(210)/15)` is `LN(14/15)/2` and `LN(2*SQRT(7))` is `LN(28)/2`."""
-    return expression.replace(
-        lambda e: isinstance(e, sp.log) and root_of_rational(e.args[0]) is not None,
-        _extracted_power,
-        simultaneous=False,
-    )
-
-
-def _log_arguments_factored(expression: sp.Basic) -> sp.Basic:
-    """Each logarithm of a polynomial with a repeated factor, with its argument
-    factored: `LN(x*y^4 + 2*x*y^2 + x)` is `LN(x*(y^2 + 1)^2)`. The form shows the
-    power the logarithm rules can take out, where they may. A sum of quotients, the
-    argument or a factor or base in it, is written as one factored quotient where that
-    is not longer but for a sign: `LN((y - 2)/(x + 1) + 1)` is `LN((x + y - 1)/(x +
-    1))`, whose parts the rules can take apart."""
-
-    def over_one_denominator(total: sp.Basic) -> sp.Basic:
-        if (
-            not total.is_Add
-            or sp.count_ops(total) > _LOG_FACTORED
-            or not total.is_rational_function()
-            or all(sp.fraction(term)[1].is_number for term in total.args)
-        ):
-            return total
-        quotient = sp.factor(sp.together(total))
-        # A sign taken out in front is no longer form: `(y - 2)/(x + 1) - 1` is
-        # `-(x - y + 3)/(x + 1)`.
-        sign = 1 if quotient.could_extract_minus_sign() else 0
-        allowed = sp.count_ops(total) + sign
-        return total if sp.count_ops(quotient) > allowed else quotient
-
-    def factored(log: sp.log) -> sp.Basic:
-        (argument,) = log.args
-        if not argument.free_symbols:
-            return log
-        try:
-            if not argument.is_Add:
-                parts = argument.args if argument.is_Mul else [argument]
-                bases = {
-                    part.base if part.is_Pow else part
-                    for part in parts
-                    if (part.base if part.is_Pow else part).is_Add
-                }
-                combined = {base: over_one_denominator(base) for base in bases}
-                return sp.log(argument.xreplace(combined)) if combined else log
-            if sp.count_ops(argument) > _LOG_FACTORED:
-                return log
-            if not argument.is_polynomial():
-                return sp.log(over_one_denominator(argument))
-            _, factors = sp.factor_list(argument)
-        except Exception:
-            return log
-        if not any(power > 1 for _, power in factors):
-            return log
-        return sp.log(sp.factor(argument))
-
-    return expression.replace(
-        lambda e: isinstance(e, sp.log) and len(e.args) == 1, factored
-    )
-
-
-#: The largest logarithm argument, by operation count, `_log_arguments_factored`
-#: factors.
+#: The largest sum in a logarithm's argument, by operation count, that the split
+#: factors or puts over one denominator (see `_Logarithms._sum_taken`).
 _LOG_FACTORED = 60
 
 
-def _logs_collected(expression: sp.Basic) -> sp.Basic:
-    """`Logarithm := Collect`: the logarithms of a sum gathered into one where the
-    rules allow. `k*LN(u)` is `LN(u^k)` for a rational `k` in (-1, 1], whatever `u`
-    is, and for any rational `k` where `u` is nonnegative; `LN(u) + LN(v)` is
-    `LN(u*v)` where one of them is nonnegative: `LN(x)/2 + LN(y^2 + 1)` is
-    `LN(SQRT(x)*(y^2 + 1))`. `2*LN(x)` stays, since `x` may be negative."""
+def _one_quotient(total: sp.Add) -> sp.Basic:
+    """A sum of quotients as one quotient, where that is not longer but for a sign: `(y
+    - 2)/(x + 1) + 1` is `(x + y - 1)/(x + 1)`; otherwise `total`."""
+    if (
+        sp.count_ops(total) > _LOG_FACTORED
+        or not total.is_rational_function()
+        or all(sp.fraction(term)[1].is_number for term in total.args)
+    ):
+        return total
+    quotient = sp.factor(sp.together(total))
+    # A sign taken out in front is no longer form: `(y - 2)/(x + 1) - 1` is
+    # `-(x - y + 3)/(x + 1)`.
+    sign = 1 if quotient.could_extract_minus_sign() else 0
+    return total if sp.count_ops(quotient) > sp.count_ops(total) + sign else quotient
 
-    def powered(term: sp.Basic) -> sp.Basic:
+
+def _content(total: sp.Add) -> tuple[sp.Rational, sp.Basic]:
+    """`(c, s)` where `total` is `c*s` for the positive rational `c` its terms'
+    coefficients share, as `2*x + 2` is `2*(x + 1)`. Only the top level counts: the
+    terms themselves stay as written."""
+    coefficients = [term.as_coeff_Mul()[0] for term in total.args]
+    if not all(coefficient.is_Rational for coefficient in coefficients):
+        return sp.S.One, total
+    content = sp.Rational(
+        gcd(*(int(c.p) for c in coefficients)), lcm(*(int(c.q) for c in coefficients))
+    )
+    if content == 1:
+        return content, total
+    return content, sp.Add(*(term / content for term in total.args))
+
+
+def _number_powers(expression: sp.Basic) -> sp.Basic:
+    """`expression` with each power of a sum of numbers, to a whole exponent of at most
+    `_NUMBER_POWER`, multiplied out, as the normal form writes it: `(SQRT(3) +
+    SQRT(2))^2` is `2*SQRT(6) + 5`."""
+    return expression.replace(
+        lambda e: e.is_Pow
+        and e.base.is_Add
+        and e.exp.is_Integer
+        and abs(e.exp) <= _NUMBER_POWER
+        and not e.base.free_symbols,
+        lambda e: sp.expand(e),
+    )
+
+
+def _polynomial_factors(total: sp.Add, degree: int) -> tuple[sp.Basic, list] | None:
+    """`factor_list` of a polynomial sum of at least `degree` and at most
+    `_LOG_FACTORED` operations, or None."""
+    if not total.is_polynomial() or sp.count_ops(total) > _LOG_FACTORED:
+        return None
+    try:
+        if sp.Poly(total).total_degree() < degree:
+            return None
+        return sp.factor_list(total)
+    except sp.PolynomialError:
+        return None
+
+
+#: What the logarithm rules make of a sum: the logarithms of arguments of unknown sign,
+#: and those of positive bases, each with its coefficient, those of positive rationals,
+#: and the terms the split took out of the logarithms.
+class _Logarithms:
+    """The logarithms of a sum taken apart (see `_logarithm_sums`): `unknown` maps an
+    argument of unknown sign to its coefficient, `positive` a positive base to its
+    coefficient, `numbers` a positive rational to its coefficient, and `others` holds
+    the terms taken out of an argument, as `u` of `#e^u`."""
+
+    def __init__(self, collect: bool, whatever: bool = False) -> None:
+        self.unknown: dict[sp.Basic, sp.Basic] = {}
+        self.positive: dict[sp.Basic, sp.Basic] = {}
+        self.numbers: dict[sp.Basic, sp.Basic] = {}
+        self.others: list[sp.Basic] = []
+        self.collect = collect
+        self.whatever = whatever
+
+    def split(self, argument: sp.Basic, coefficient: sp.Basic) -> None:
+        """Take `coefficient*LN(argument)` apart: every factor proved positive comes
+        out, as a positive base or a rational, and what is left is one argument of
+        unknown sign. For a positive `p`, `LN(p^e*u)` is `e*LN(p) + LN(u)` whatever `u`
+        is, since multiplying by a positive number keeps the argument of `u`."""
+        rest = self._taken(argument, coefficient)
+        if rest == 1:
+            return
+        if rest.is_number:
+            self.others.append(coefficient * sp.log(rest))
+            return
+        if _proved_positive(rest):
+            self._positive(rest, coefficient)
+            return
+        # One entry for the forms the spelling moves between: a power comes out as it
+        # takes it out (see `_extracted_power`), `LN(SQRT(x))` being `LN(x)/2`, and an
+        # argument with bars is the square they come from, so that `LN(x^6)` and
+        # `6*LN(ABS(x))` are `3*LN(x^2)`, and `LN(2*x^2)` stays one logarithm.
+        extracted = _extracted_power(sp.log(rest), self.whatever)
+        if extracted is not None and (found := _logarithm_term(extracted)) is not None:
+            if found[0] == 1 and small_rational(found[1]):
+                rest, coefficient = found[2], coefficient * found[1]
+        bars = rest.atoms(sp.Abs)
+        # Not the bars of a sum, whose square the normal form would multiply out.
+        if bars and rest.is_nonnegative and not any(bar.has(sp.Add) for bar in bars):
+            rest, coefficient = rest**2, coefficient / 2
+        _add(self.unknown, rest, coefficient)
+
+    def _positive(self, base: sp.Basic, coefficient: sp.Basic) -> None:
+        if base.is_Rational:
+            _add(self.numbers, base, coefficient)
+            return
+        if base.is_Add:
+            content, base = _content(base)
+            if content != 1:
+                _add(self.numbers, content, coefficient)
+        _add(self.positive, base, coefficient)
+
+    def _taken(self, part: sp.Basic, scale: sp.Basic) -> sp.Basic:
+        """`part` without its positive factors, which are recorded with `scale`."""
+        if part.is_Rational:
+            if part > 0:
+                _add(self.numbers, part, scale)
+                return sp.S.One
+            if part.is_negative:
+                _add(self.numbers, -part, scale)
+                return sp.S.NegativeOne
+            return part
+        if part.is_Mul:
+            return sp.Mul(*(self._taken(factor, scale) for factor in part.args))
+        if part.is_Pow and (expanded := _number_powers(part)) != part:
+            return self._taken(expanded, scale)
+        if part.is_Pow and part.exp.is_Rational:
+            # `(p*u)^e` is `p^e*u^e` for a positive `p`, whatever `e` and `u` are.
+            base, exponent = part.args
+            return self._taken(base, scale * exponent) ** exponent
+        if (
+            isinstance(part, sp.exp)
+            and not self.collect
+            and part.args[0].is_extended_real
+        ):
+            self.others.append(scale * part.args[0])
+            return sp.S.One
+        if part.is_Add:
+            return self._sum_taken(part, scale)
+        if _proved_positive(part):
+            self._positive(part, scale)
+            return sp.S.One
+        return part
+
+    def _sum_taken(self, total: sp.Add, scale: sp.Basic) -> sp.Basic:
+        """`_taken` of a sum: its numeric content comes out, and a sum of quotients is
+        written as one quotient where that is no longer (see `_one_quotient`). A
+        positive sum is then a base, factored where it has a repeated factor: `x^4 +
+        2*x^2 + 1` is `(x^2 + 1)^2`. A sum of unknown sign is written as the product its
+        terms' common factors make, or factored, where that takes a positive factor
+        out or makes it a power: `x*y^2 + x` is `x*(y^2 + 1)`, whose second factor comes
+        out, `x^2 + 2*x + 1` is `(x + 1)^2`, while `x^2 - x` stays. A power that is
+        left comes out as the spelling takes it out (see `split`). A polynomial larger
+        than `_LOG_FACTORED`, or linear, isn't factored.
+
+        A term over a conjugate that multiplies with its partner to a rational is
+        written over that rational, as the identities rationalize it wherever its
+        neighbors make the whole shorter for it: `t^2 - 4/(SQRT(a^2 + 1) + a)` is
+        `t^2 - 4*SQRT(a^2 + 1) + 4*a`."""
+        over = total.replace(
+            lambda e: e.is_Pow and e.exp == -1 and _conjugate(e.base) is not None,
+            lambda e: _conjugate(e.base)[0] / _conjugate(e.base)[1],
+        )
+        if over != total:
+            total = sp.expand(over, power_base=False, power_exp=False, log=False)
+            if not total.is_Add:
+                return self._taken(total, scale)
+        # In the normal form, as the answer will have it: a sum the rewrites leave as
+        # `x + (a^2 + a*b)/(2*a)` has the content of `x + a`.
+        if any(
+            factor.as_base_exp()[0].is_Add and factor.as_base_exp()[1].is_Integer
+            for term in total.args
+            for factor in sp.Mul.make_args(term)
+        ):
+            total = normal_form(total, ORDER_LIST, over_numbers=False)
+            if not total.is_Add:
+                return self._taken(total, scale)
+        if total.is_negative:
+            return -self._taken(-total, scale)
+        content, primitive = _content(total)
+        if content != 1:
+            _add(self.numbers, content, scale)
+        quotient = _one_quotient(primitive)
+        if not quotient.is_Add:
+            return self._taken(quotient, scale)
+        positive = _proved_positive(primitive)
+        # A positive polynomial with a repeated factor has a degree of 4 at least.
+        factors = _polynomial_factors(primitive, 4 if positive else 2)
+        repeated = factors is not None and any(power > 1 for _, power in factors[1])
+        if positive:
+            if repeated and all(_proved_positive(factor) for factor, _ in factors[1]):
+                for factor, power in factors[1]:
+                    self._positive(factor, scale * power)
+            else:
+                _add(self.positive, primitive, scale)
+            return sp.S.One
+        writings = [sp.factor_terms(primitive)]
+        # A polynomial that is a power is written as one, as the spelling takes it.
+        whole = factors is not None and gcd(*(power for _, power in factors[1])) > 1
+        if factors is not None:
+            number, found = factors
+            writings.append(number * sp.Mul(*(factor**power for factor, power in found)))
+        for written in writings:
+            if written.is_Add:
+                continue
+            saved = (dict(self.positive), dict(self.numbers), list(self.others))
+            rest = self._taken(written, scale)
+            if self.positive != saved[0] or (written is writings[-1] and whole):
+                return rest
+            self.positive, self.numbers, self.others = saved
+        return primitive
+
+    def conjugates_paired(self) -> None:
+        """Positive bases that are conjugates taken together: where `u*v` is `c`,
+        `m*LN(u) + n*LN(v)` is `(m - n)*LN(u) + n*LN(c)` (see `_conjugates_paired`),
+        and `c`, positive, is split in turn. A product may be a positive number, or,
+        where both have roots, any expression free of them: `(SQRT(q^2 + 2) +
+        1)*(SQRT(q^2 + 2) - 1)` is `q^2 + 1`. Then a base left alone whose conjugate
+        has fewer terms written with a minus, and multiplies with it to 1, is written
+        over it: `LN(SQRT(q^2 + 1) - q)` is `-LN(SQRT(q^2 + 1) + q)`."""
+        bases = sorted(
+            (
+                base
+                for base, coefficient in self.positive.items()
+                if coefficient != 0 and _conjugate_candidate(base)
+            ),
+            key=sp.default_sort_key,
+        )
+
+        def accepted(product: sp.Basic, first: _Part, second: _Part) -> bool:
+            if product.is_number:
+                return product.is_Rational
+            return (
+                not _radicals(product)
+                and bool(_radicals(first[1]))
+                and bool(_radicals(second[1]))
+            )
+
+        standing = {place: (self.positive[base], base) for place, base in enumerate(bases)}
+        products = _conjugates_paired(standing, accepted)
+        if products:
+            for base in bases:
+                del self.positive[base]
+            for coefficient, base in standing.values():
+                _add(self.positive, base, coefficient)
+            for coefficient, product in products:
+                rest = self._taken(product, coefficient)
+                if rest != 1:
+                    self._positive(rest, coefficient)
+        for base in sorted(self.positive, key=sp.default_sort_key):
+            coefficient = self.positive[base]
+            partner = _conjugate(base) if coefficient != 0 else None
+            if partner is not None and partner[1] == 1 and _minuses(partner[0]) < _minuses(
+                base
+            ):
+                del self.positive[base]
+                _add(self.positive, partner[0], -coefficient)
+
+    def entries(self) -> int:
+        """How many logarithms these are at most, joined or not: one alone has nothing
+        to be joined with."""
+        found = sum(c != 0 for c in (*self.unknown.values(), *self.positive.values()))
+        return found + any(k != 0 and r != 1 for r, k in self.numbers.items())
+
+    def number(self) -> tuple[sp.Rational, sp.Rational] | None:
+        """The logarithms of rationals as one, `k*LN(b)` for a `b` that isn't a
+        perfect power, which writes their sum one way only, or None where the power
+        that joins them would be too large (see `small_power`)."""
+        numbers = [(r, k) for r, k in self.numbers.items() if k != 0 and r != 1]
+        if not numbers:
+            return sp.S.Zero, sp.S.One
+        if not all(k.is_Rational for _, k in numbers):
+            return None
+        q = lcm(*(int(k.q) for _, k in numbers))
+        if not all(small_power(r, k * q) for r, k in numbers):
+            return None
+        value = sp.Mul(*(r ** (k * q) for r, k in numbers))
+        if value == 1:
+            return sp.S.Zero, sp.S.One
+        base, exponent = sp.perfect_power(value) or (value, 1)
+        return sp.Rational(exponent, q), sp.sympify(base)
+
+
+def _proved_positive(expression: sp.Basic) -> bool:
+    """Whether `expression` is proved positive: by the engine's proofs, or as a sum
+    whose numbers add up to a positive number and whose other terms are nonnegative, as
+    `q^2 + SQRT(5) - 2`."""
+    if expression.is_positive:
+        return True
+    if not expression.is_Add:
+        return False
+    numbers, others = sp.sift(expression.args, lambda term: term.is_number, binary=True)
+    return (
+        bool(numbers)
+        and sp.Add(*numbers).is_positive is True
+        and sp.Add(*others).is_nonnegative is True
+    )
+
+
+def _add(entries: dict[sp.Basic, sp.Basic], key: sp.Basic, amount: sp.Basic) -> None:
+    entries[key] = entries.get(key, sp.S.Zero) + amount
+
+
+def _minuses(total: sp.Basic) -> int:
+    """How many terms of `total` are written with a minus."""
+    return sum(term.could_extract_minus_sign() for term in sp.Add.make_args(total))
+
+
+def _conjugate(base: sp.Basic) -> tuple[sp.Basic, sp.Rational] | None:
+    """`(v, c)` where `base`, a positive sum of two terms with a root, and `v`, the
+    sum with one of its signs changed, multiply to a positive rational `c`."""
+    if not (base.is_Add and len(base.args) == 2 and _radicals(base)):
+        return None
+    first, second = base.args
+    product = budget.within(budget.PAIRED, lambda: sp.expand(first**2 - second**2))
+    if product is None or not product.is_Rational or product == 0:
+        return None
+    if product > 0:
+        return first - second, product
+    return second - first, -product
+
+
+def _degree(argument: sp.Basic) -> int:
+    try:
+        return sp.Poly(argument, *argument.free_symbols).total_degree()
+    except Exception:
+        return 0
+
+
+def _logarithm_term(term: sp.Basic) -> tuple[sp.Basic, sp.Rational, sp.Basic] | None:
+    """`(f, k, a)` where `term` is `k*f*LN(a)` for a rational `k`, an `f` free of
+    logarithms and an `a` free of decimals, or None."""
+    coefficient, rest = term.as_coeff_Mul()
+    if not coefficient.is_Rational:
+        return None
+    factors = sp.Mul.make_args(rest)
+    logs = [factor for factor in factors if isinstance(factor, sp.log)]
+    # An approximation is no number to take apart exactly.
+    if len(logs) != 1 or len(logs[0].args) != 1 or logs[0].has(sp.Float):
+        return None
+    cofactor = sp.Mul(*(factor for factor in factors if factor is not logs[0]))
+    if cofactor.has(sp.log):
+        return None
+    return cofactor, coefficient, logs[0].args[0]
+
+
+def _logarithm_sums(direction: Direction) -> Rewrite:
+    """The logarithm rules of a direction: each sum's logarithms split, collected and
+    joined again, so that the answer is a function of what the logarithms add up to and
+    not of how the sum was written, and a second Simplify leaves it as it is.
+
+    *Split.* Every factor of an argument proved positive comes out of it (see
+    `_Logarithms.split`): `LN(2*x*SQRT(q^2 + 1))` is `LN(x) + LN(2) + LN(q^2 + 1)/2`.
+    What is left of an argument has unknown sign.
+
+    *Collect.* The coefficients of one base are added up, positive conjugates are taken
+    together (see `_Logarithms.conjugates_paired`), and the logarithms of rationals are
+    one, `k*LN(b)` with `b` no perfect power, so `3*LN(3)` and `3*LN(9)/2` are one entry.
+
+    *Join.* As the direction says (see `_rejoined`): Auto and Collect give each
+    logarithm of an argument of unknown sign the positive bases that fit, and join the
+    rest among themselves; Expand joins nothing. Logarithms of two arguments of unknown
+    sign are never added into one, since their principal values need not add up. A
+    join is kept only where its argument, written as Simplify will write it, splits
+    back into what was joined (see `_JoinCheck`), so that the next Simplify collects
+    the same logarithms.
+
+    Terms that are a logarithm times one same factor free of logarithms are taken
+    together: `x*LN(2) + x*LN(3)` is `x*LN(6)`, while `LN(3)*x + LN(5)` stays. A
+    logarithm standing alone, not in a sum, is a sum of one term: `LN(8/(SQRT(q^2 + 4)
+    + q)^(5/2))` is `3*LN(2) - 5*LN(SQRT(q^2 + 4) + q)/2`. A coefficient must be a
+    small rational multiple of the content (see `small_rational`), or the term is left
+    as it is.
+
+    Where the rules before left the numbers decides nothing: a number times a sum is
+    multiplied out, as sympy builds it, and a sum is taken with the rational that
+    multiplies it (see `_multiplied_into_sums`). So `3*(a + LN(x)) + LN(y)` is one sum
+    of logarithms, and `t*(LN(x) + 2*LN(y))/2` is collected as `t*(LN(x)/2 + LN(y))`,
+    which matters to Collect, as it takes coefficients into arguments.
+
+    Branch Any takes powers out as its spelling does. Under Approximate the logarithms
+    of numbers stay as they are: Derive approximates them as it goes, so they are never
+    combined, and `#e^(t*(LN(5) - LN(2))/3)` is `#e^(0.305430*t)`, not a power of 5/2.
+    """
+
+    collect = direction is Direction.COLLECT
+    joining = _JOINING[direction]
+
+    def run(expression: sp.Basic, context: Context) -> sp.Basic:
+        if not expression.has(sp.log):
+            return expression
+        whatever = context.branch is Branch.ANY
+        check = _JoinCheck(collect, whatever, context)
+
+        def normal(terms: Sequence[sp.Basic], given: sp.Basic) -> sp.Basic:
+            groups: dict[sp.Basic, list[tuple[sp.Rational, sp.Basic]]] = {}
+            others: list[sp.Basic] = []
+            for term in terms:
+                found = _logarithm_term(term)
+                if found is None:
+                    others.append(term)
+                else:
+                    cofactor, coefficient, argument = found
+                    groups.setdefault(cofactor, []).append((coefficient, argument))
+            if not groups:
+                return given
+            written = []
+            for cofactor, logs in groups.items():
+                if len(logs) == 1 and logs[0][1].is_Symbol and not collect:
+                    written.append(cofactor * logs[0][0] * sp.log(logs[0][1]))
+                    continue
+                content = _rational_content([coefficient for coefficient, _ in logs])
+                small = [small_rational(coefficient / content) for coefficient, _ in logs]
+                others.extend(
+                    cofactor * coefficient * sp.log(argument)
+                    for (coefficient, argument), kept in zip(logs, small)
+                    if not kept
+                )
+                logs = [entry for entry, kept in zip(logs, small) if kept]
+                if not logs:
+                    continue
+                sum_ = _Logarithms(collect, whatever)
+                for coefficient, argument in logs:
+                    if argument.is_zero or argument.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
+                        sum_.others.append(coefficient * sp.log(argument))
+                    else:
+                        sum_.split(argument, coefficient)
+                sum_.conjugates_paired()
+                if sum_.entries() > 1:
+                    check.finished(sum_)
+                parts = _rejoined(sum_, joining, check)
+                written.extend(cofactor * part for part in parts)
+            return sp.Add(*others, *written)
+
+        def walked(node: sp.Basic, in_sum: bool) -> sp.Basic:
+            """`node` with its sums of logarithms written in normal form, and itself
+            too if it is a logarithmic term outside a sum: inside one, the sum takes
+            it."""
+            if node.is_Atom or not node.has(sp.log):
+                return node
+            if isinstance(node, sp.log):
+                if len(node.args) != 1:
+                    return node
+                argument = walked(node.args[0], False)
+                if argument is not node.args[0]:
+                    node = sp.log(argument)
+                if in_sum or not isinstance(node, sp.log):
+                    return node
+                return normal([node], node)
+            node = _multiplied_into_sums(node)
+            term = node.is_Mul and _logarithm_term(node) is not None
+            arguments = [walked(argument, node.is_Add or term) for argument in node.args]
+            if any(new is not old for new, old in zip(arguments, node.args)):
+                node = node.func(*arguments)
+            if node.is_Add:
+                return normal(node.args, node)
+            if not in_sum and node.is_Mul and _logarithm_term(node) is not None:
+                return normal([node], node)
+            return node
+
+        held = {}
+        if context.precision is Precision.APPROXIMATE:
+            held = {
+                log: sp.Dummy(real=True)
+                for log in sp.ordered(expression.atoms(sp.log))
+                if log.args[0].is_number
+            }
+        if not held:
+            return walked(expression, False)
+        back = {dummy: log for log, dummy in held.items()}
+        return walked(expression.xreplace(held), False).xreplace(back)
+
+    return run
+
+
+def _multiplied_into_sums(node: sp.Basic) -> sp.Basic:
+    """`node` with the rational that multiplies a sum holding a logarithm multiplied
+    into it, or `node` itself. In a sum, a term that is a rational times a sum gives
+    the sum's terms to it, as sympy builds such a product: `LN(y) + 3*(a + LN(x))` has
+    the terms `3*a` and `3*LN(x)`. In a product, the rational coefficient goes into its
+    one factor holding a logarithm, where that is a sum, as the normal form writes it:
+    `t*(LN(x) + 2*LN(y))/2` is `t*(LN(x)/2 + LN(y))`."""
+    if node.is_Mul:
+        coefficient, rest = node.as_coeff_Mul()
+        if not coefficient.is_Rational or coefficient == 1:
+            return node
+        factors = sp.Mul.make_args(rest)
+        holding = [factor for factor in factors if factor.has(sp.log)]
+        if len(holding) != 1 or not holding[0].is_Add:
+            return node
+        spread = sp.Add(*(coefficient * term for term in holding[0].args))
+        return sp.Mul(*(spread if factor is holding[0] else factor for factor in factors))
+    if not node.is_Add:
+        return node
+    terms, changed = [], False
+    for term in node.args:
         coefficient, rest = term.as_coeff_Mul()
-        if not (isinstance(rest, sp.log) and len(rest.args) == 1):
-            return term
-        (argument,) = rest.args
         if (
             coefficient.is_Rational
-            and small_rational(coefficient)
-            and (-1 < coefficient <= 1 or argument.is_nonnegative)
-            and small_power(argument, coefficient)
+            and coefficient != 1
+            and rest.is_Add
+            and rest.has(sp.log)
         ):
-            return sp.log(argument**coefficient)
-        return term
+            terms.extend(coefficient * part for part in rest.args)
+            changed = True
+        else:
+            terms.append(term)
+    return sp.Add(*terms) if changed else node
 
-    def collected(total: sp.Basic) -> sp.Basic:
-        logs, others = [], []
-        for term in sp.Add.make_args(total):
-            if isinstance(term, sp.log) and len(term.args) == 1:
-                logs.append(term.args[0])
-            else:
-                others.append(term)
-        if len(logs) < 2:
-            return total
-        pending = list(logs)
-        merged = [pending.pop(0)]
-        while pending:
-            argument = pending.pop(0)
-            for place, held in enumerate(merged):
-                if held.is_nonnegative or argument.is_nonnegative:
-                    merged[place] = held * argument
-                    break
-            else:
-                merged.append(argument)
-        if len(merged) == len(logs):
-            return total
-        return sp.Add(*others, *(sp.log(argument) for argument in merged))
 
-    expression = expression.replace(
-        lambda e: e.is_Mul and isinstance(e.as_coeff_Mul()[1], sp.log), powered
+class _Joining(NamedTuple):
+    """How a direction joins the logarithms the split left (see `_rejoined`):
+    `joins` is off for Expand, which joins nothing, and `fractions` is on for Collect,
+    which takes any rational power into an argument, where Auto takes whole ones."""
+
+    joins: bool
+    fractions: bool
+
+
+_JOINING = {
+    Direction.AUTO: _Joining(joins=True, fractions=False),
+    Direction.COLLECT: _Joining(joins=True, fractions=True),
+    Direction.EXPAND: _Joining(joins=False, fractions=False),
+}
+
+
+class _JoinCheck:
+    """The logarithms the next Simplify collects from one this one writes, to keep a
+    join only where they are what was joined.
+
+    A logarithm is written in normal form, and the next Simplify applies the identities
+    and the other directions to it before it splits the logarithms again (see
+    `_rewritten`); `again` takes it the same way. A collection is first finished (see
+    `finished`): each logarithm's own argument is taken so, until the split gives back
+    what it holds, so that the logarithms left apart are final. A join is then kept
+    where its argument splits back into exactly what it took (see `kept`). Otherwise, as
+    where a positive root multiplied into a sum is multiplied out, or a quotient by a
+    conjugate is rationalized, the logarithms stay apart, and the next Simplify
+    collects what this one did and writes it the same way. Each argument is taken once,
+    within `budget.JOINED`; one that runs out is kept apart.
+    """
+
+    def __init__(self, collect: bool, whatever: bool, context: Context) -> None:
+        self.collect = collect
+        self.whatever = whatever
+        self.context = context
+        self.seen: dict[tuple[sp.Basic, sp.Basic], _Logarithms | None] = {}
+
+    def pieces(self) -> _Logarithms:
+        """An empty collection, to fill with what a join takes."""
+        return _Logarithms(self.collect, self.whatever)
+
+    def again(self, argument: sp.Basic, coefficient: sp.Basic) -> _Logarithms | None:
+        """What the next Simplify collects from `coefficient*LN(argument)`, or None
+        where that takes too much work or doesn't read back exactly."""
+        key = (argument, coefficient)
+        if key not in self.seen:
+
+            def split() -> _Logarithms | None:
+                if _inert(argument):
+                    taken = sp.log(argument)
+                else:
+                    order = self.context.order
+                    written = normal_form(argument, order, over_numbers=False)
+                    read = _read_back(sp.log(written), self.context)
+                    if read is None:
+                        return None
+                    taken = _rewritten(read, self.context, logarithms=False)
+                found = self.pieces()
+                for term in sp.Add.make_args(taken):
+                    parts = _logarithm_term(term)
+                    if parts is not None and parts[0] == 1:
+                        found.split(parts[2], coefficient * parts[1])
+                    elif term != 0:
+                        # What is no logarithm any more, as `LN(#e^a)` is `a`.
+                        found.others.append(coefficient * term)
+                found.conjugates_paired()
+                return found
+
+            self.seen[key] = budget.within(budget.JOINED, split)
+        return self.seen[key]
+
+    def kept(
+        self, argument: sp.Basic, coefficient: sp.Basic, joined: _Logarithms
+    ) -> bool:
+        """Whether `coefficient*LN(argument)` splits back into the logarithms
+        `joined`."""
+        found = self.again(argument, coefficient)
+        return found is not None and _collection(found) == _collection(joined)
+
+    def finished(self, sum_: _Logarithms) -> None:
+        """`sum_` with each argument the next Simplify would split otherwise replaced
+        by what it splits into, `_REFINISHED` times at most: `LN(q^2 + 1/(SQRT(5) +
+        2))` is `LN(q^2 + SQRT(5) - 2)` once the identities rationalize it."""
+        for _ in range(_REFINISHED):
+            changed = False
+            for entries, unknown in ((sum_.unknown, True), (sum_.positive, False)):
+                for part, coefficient in list(entries.items()):
+                    if coefficient == 0 or part not in entries:
+                        continue
+                    alone = self.pieces()
+                    (alone.unknown if unknown else alone.positive)[part] = sp.S.One
+                    found = self.again(part, sp.S.One)
+                    if found is None or _collection(found) == _collection(alone):
+                        continue
+                    del entries[part]
+                    for mine, theirs in (
+                        (sum_.unknown, found.unknown),
+                        (sum_.positive, found.positive),
+                        (sum_.numbers, found.numbers),
+                    ):
+                        for key, amount in theirs.items():
+                            _add(mine, key, coefficient * amount)
+                    sum_.others.extend(coefficient * other for other in found.others)
+                    changed = True
+            if not changed:
+                return
+            sum_.conjugates_paired()
+
+
+#: How many times `_JoinCheck.finished` takes the arguments of a collection again: a
+#: second round is for an argument whose pieces are rewritten in turn.
+_REFINISHED = 2
+
+
+def _inert(argument: sp.Basic) -> bool:
+    """Whether `argument` is a product of variables to whole powers and a rational,
+    which nothing rewrites, so that its split needs no check."""
+    return all(
+        factor.is_Rational
+        or factor.as_base_exp()[0].is_Symbol and factor.as_base_exp()[1].is_Integer
+        for factor in sp.Mul.make_args(argument)
     )
-    return expression.replace(
-        lambda e: e.is_Add and sum(1 for t in e.args if t.has(sp.log)) >= 2, collected
+
+
+def _read_back(expression: sp.Basic, context: Context) -> sp.Basic | None:
+    """`expression` as the next Simplify reads it back from the answer: written as a
+    worksheet entry and read again, which multiplies a number into a sum, as in
+    `LN(32*t^3/(135*(2*t^2 + 1)))`, whose denominator is `270*t^2 + 135`. Each variable
+    stands in under a name of its own meanwhile, and is put back after. It is written
+    exactly, whatever the precision, and None if it doesn't read back exactly."""
+    exact = context.with_precision(Precision.EXACT)
+    standing = {
+        symbol: sp.Symbol(f"v{place}", **symbol.assumptions0)
+        for place, symbol in enumerate(sp.ordered(expression.free_symbols))
+    }
+    back = {stand_in.name: symbol for symbol, stand_in in standing.items()}
+    read = to_sympy(from_sympy(expression.xreplace(standing), exact).node, exact)
+    if read.has(sp.Float):
+        return None
+    return read.xreplace(
+        {symbol: back[symbol.name] for symbol in read.free_symbols if symbol.name in back}
     )
 
 
-def _log_term(term: sp.Basic) -> list[sp.log]:
-    """The logarithms that are `term` or its factors."""
-    if isinstance(term, sp.log):
-        return [term]
-    if term.is_Mul:
-        return [factor for factor in term.args if isinstance(factor, sp.log)]
-    return []
+def _rational_content(coefficients: Sequence[sp.Rational]) -> sp.Rational:
+    """The largest positive rational the `coefficients` are whole multiples of."""
+    return sp.Rational(
+        gcd(*(int(c.p) for c in coefficients)), lcm(*(int(c.q) for c in coefficients))
+    )
+
+
+def _collection(sum_: _Logarithms) -> tuple:
+    """What `sum_` adds up to, as entries that compare equal for equal collections."""
+    return (
+        frozenset((u, k) for u, k in sum_.unknown.items() if k != 0),
+        frozenset((p, c) for p, c in sum_.positive.items() if c != 0),
+        sum_.number(),
+        tuple(sum_.others),
+    )
+
+
+def _rejoined(sum_: _Logarithms, joining: _Joining, check: _JoinCheck) -> list[sp.Basic]:
+    """The terms of a sum of logarithms taken apart, joined again as `joining` says,
+    where `check` keeps the join.
+
+    Each logarithm of an argument of unknown sign takes back the positive bases whose
+    coefficient is a multiple of its own that the direction takes, a whole one under
+    Auto: `LN(x) + LN(q^2 + 1)` is `LN(x*(q^2 + 1))`, `LN(x) + 3*LN(q^2 + 1)/2` stays,
+    and `LN(x)/2 + LN(q^2 + 1)` is `LN(x*(q^2 + 1)^2)/2`. A fraction left outside would
+    put a root in the argument, which the split takes out again. Collect first writes
+    `k*LN(u)` as `LN(u^k)` for `k` in (-1, 1), which holds whatever `u` is, and takes any
+    power of a positive base: `LN(x)/2 + LN(y^2 + 1)` is `LN(SQRT(x)*(y^2 + 1))`.
+
+    A base goes to the argument that takes it to the lowest power, then to the one of
+    highest degree, which is written first (under Collect, one of coefficient 1 first):
+    `LN(x + 1) + LN(x^3 + 1) + LN(x^2 + 1)` is `LN((x^2 + 1)*(x^3 + 1)) + LN(x + 1)`.
+    Where `check` doesn't keep what an argument takes, the bases stay apart, joined
+    only among themselves, below: `LN(t^3*ATAN(t) + a^2) - LN(SQRT(a^2 + 1) + a)` stays
+    two logarithms, since the root, multiplied into the sum, isn't taken out of it
+    again.
+
+    In an argument, a conjugate to a negative power is written as its partner's
+    positive power where the two multiply to 1: `LN(x/(SQRT(q^2 + 1) - q))` is
+    `LN(x*(SQRT(q^2 + 1) + q))`. Where they don't, it stays outside, since the
+    identities rationalize such a quotient or not depending on what stands beside it,
+    which `check` can't tell. A positive number shares an argument only with other
+    numbers, which are multiplied out where that is shorter: in a product with others
+    the normal form would multiply it out.
+
+    The logarithm of rationals goes into the first argument that takes it to a whole
+    power, or under Collect to any small rational one, `-LN(x/27)` for `3*LN(3) -
+    LN(x)` and `LN(2^(1/3)*SQRT(y))` for `LN(y)/2 + LN(2)/3`, as a fraction of at most
+    `LOG_POWER` in
+    numerator and denominator. Into an argument that is otherwise one sum, which sympy
+    multiplies it into, a fraction goes only where it leaves a term of coefficient 1:
+    `LN(x + 1) + LN(2)` is `LN(2*x + 2)` and `LN(x^2 + x/2 + 1)` stays, while `LN(x +
+    1) - LN(2)` stays where Derive 6.10 gives `LN((x + 1)/2)`, which here would be
+    `LN(x/2 + 1/2)`.
+
+    The positive bases no argument takes are joined among themselves the same way,
+    about the one of least coefficient, written positive unless all are negative:
+    `LN(q^2 + 1)/2 + LN(q^2 + 2)/2` is `LN((q^2 + 1)*(q^2 + 2))/2`, while `3*LN(2) -
+    5*LN(SQRT(q^2 + 4) + q)/2` stays. The logarithm of rationals never takes them, so a
+    lone `k*LN(a)` beside other terms stays, as in Derive: `13*LN(2) - 1` is unchanged
+    while `3*LN(2) + LN(5)` is `LN(40)`. Under Collect, which takes fractions, they are
+    one logarithm.
+    """
+    terms = list(sum_.others)
+    number = sum_.number()
+    if number is None:
+        terms += [k * sp.log(r) for r, k in sum_.numbers.items() if k != 0]
+        number = (sp.S.Zero, sp.S.One)
+    weight, base = number
+    unknown = [(u, k) for u, k in sum_.unknown.items() if k != 0]
+    positive = sorted(
+        ((p, c) for p, c in sum_.positive.items() if c != 0),
+        key=lambda e: sp.default_sort_key(e[0]),
+    )
+    if not joining.joins:
+        terms += [k * sp.log(u) for u, k in unknown]
+        terms += [c * sp.log(p) for p, c in positive]
+        return [*terms, weight * sp.log(base)]
+    fractions = joining.fractions
+
+    def pieces(
+        host: tuple[sp.Basic, sp.Basic] | None,
+        members: Sequence[tuple[sp.Basic, sp.Basic]],
+        share: sp.Basic,
+    ) -> _Logarithms:
+        """The logarithms a join takes: the logarithm `host` of unknown sign, the
+        positive bases `members`, and `share` of the logarithm of rationals."""
+        found = check.pieces()
+        if host is not None:
+            found.unknown[host[0]] = host[1]
+        for p, c in members:
+            _add(found.positive, p, c)
+        if share != 0:
+            found.numbers[base] = share
+        return found
+
+    # Each argument of unknown sign `u`, with its coefficient `k`, and the base and
+    # multiplicity it is written with: `k*LN(u)` is `LN(u^k)` under Collect.
+    hosts = []
+    for u, k in unknown:
+        if fractions and -1 < k < 1 and check.kept(u**k, sp.S.One, pieces((u, k), (), 0)):
+            hosts.append((u, k, u**k, sp.S.One))
+        else:
+            hosts.append((u, k, u, k))
+    hosts.sort(key=lambda e: (fractions and e[3] != 1, *_ranked(e[2])))
+
+    def taken(p: sp.Basic, power: sp.Basic) -> sp.Basic | None:
+        """`p^power` as a factor of an argument, or None where the direction doesn't
+        take it in."""
+        if not small_rational(power) or not (power.is_Integer or fractions):
+            return None
+        if power > 0:
+            return p**power
+        partner = _conjugate(p)
+        if partner is not None and partner[1] == 1:
+            return partner[0] ** -power
+        # A quotient by a conjugate is one the identities may rationalize, depending
+        # on what stands beside it, which the check, taking the argument alone,
+        # can't tell.
+        return None if _conjugate_candidate(p) else p**power
+
+    def argument(factors: list[sp.Basic], value: sp.Basic) -> sp.Basic | None:
+        """The product of `factors` and the rational `value`, or None where that is a
+        sum of unknown sign which a fraction, multiplied into it, leaves with no term of
+        coefficient 1: `LN(x + 1) - LN(2)` stays, while `x^2 + x/2 + 1` and the
+        positive `#e^x/2 + #e^(-x)/2` are written so."""
+        joined = _number_powers(sp.Mul(*factors) * value)
+        if not joined.is_Add:
+            # In a product a fraction stays short, of numerator and denominator at
+            # most `LOG_POWER`, as `648` in `-LN(x/648)`; a longer one reads better as
+            # a logarithm of its own.
+            short = value.is_Integer or small_rational(value) or not value.is_Rational
+            return joined if short else None
+        if value.is_Integer:
+            return joined
+        return joined if any(abs(t.as_coeff_Mul()[0]) == 1 for t in joined.args) else None
+
+    def numeric(power: sp.Basic) -> sp.Basic | None:
+        """The number the logarithm of rationals brings to an argument it goes into to
+        `power`, a whole one or, under Collect, any small rational, or None where it
+        doesn't."""
+        if weight == 0 or not (power.is_Integer or fractions and small_rational(power)):
+            return None
+        return base**power if small_power(base, power) else None
+
+    def host_term(
+        place: int, members: list[tuple[sp.Basic, sp.Basic, sp.Basic]], value: sp.Basic
+    ) -> sp.Basic | None:
+        """The logarithm of the argument at `place` with the bases `members`, each with
+        its coefficient and factor, and the rational `value`, where `check` keeps it.
+        The logarithm of a nonnegative argument is written with a positive
+        coefficient, its reciprocal's, where that is kept."""
+        u, k, written, multiplicity = hosts[place]
+        joined = argument([written, *(factor for _, _, factor in members)], value)
+        if joined is None:
+            return None
+        share = sp.S.Zero if value == 1 else weight
+        taking = pieces((u, k), [(p, c) for p, c, _ in members], share)
+        variants = [(multiplicity, joined)]
+        # Not where that puts a conjugate in a denominator, as for `taken`.
+        if multiplicity < 0 and u.is_nonnegative and not any(
+            _conjugate_candidate(p) for p, _, _ in members
+        ):
+            variants.insert(0, (-multiplicity, 1 / joined))
+        for coefficient, joined in variants:
+            if check.kept(joined, coefficient, taking):
+                return coefficient * sp.log(joined)
+        return None
+
+    assigned: list[list[tuple[sp.Basic, sp.Basic, sp.Basic]]] = [[] for _ in hosts]
+    leftover: dict[sp.Basic, sp.Basic] = {}
+    for p, c in positive:
+        found = [
+            (sp.S.Zero if fractions else abs(c / m), place, factor)
+            for place, (_, _, _, m) in enumerate(hosts)
+            if p.free_symbols and (factor := taken(p, c / m)) is not None
+        ]
+        if found:
+            _, place, factor = min(found, key=lambda e: e[:2])
+            assigned[place].append((p, c, factor))
+        else:
+            leftover[p] = c
+    written = []
+    for place, (_, _, base_, multiplicity) in enumerate(hosts):
+        term = host_term(place, assigned[place], sp.S.One) if assigned[place] else None
+        if term is None:
+            leftover.update((p, c) for p, c, _ in assigned[place])
+            assigned[place] = []
+            term = host_term(place, [], sp.S.One)
+        written.append(multiplicity * sp.log(base_) if term is None else term)
+    for _, place in sorted(
+        (sp.S.Zero if fractions else abs(weight / m), place)
+        for place, (_, _, _, m) in enumerate(hosts)
+    ):
+        value = numeric(weight / hosts[place][3])
+        term = None if value is None else host_term(place, assigned[place], value)
+        if term is not None:
+            written[place] = term
+            weight = sp.S.Zero
+            break
+    terms += written
+
+    def kind(p: sp.Basic) -> str:
+        """Which bases share a logarithm: those with a variable, and numbers without a
+        root; a number with one only goes into a number multiplied out, above."""
+        if p.free_symbols:
+            return "variable"
+        return "root" if _radicals(p) else "number"
+
+    def group(host: sp.Basic, sign: int, number: bool) -> tuple | None:
+        """The logarithm about `host` with a coefficient of sign `sign`: its
+        coefficient, the bases it takes, its argument and what it takes, with the
+        logarithm of rationals if `number`; or None where it can't."""
+        k = sign * abs(leftover[host])
+        members, factors = [], []
+        for p, c in leftover.items():
+            factor = taken(p, c / k)
+            if factor is not None and (p == host or kind(p) == kind(host) != "root"):
+                members.append(p)
+                factors.append(factor)
+        value = numeric(weight / k) if number else sp.S.One
+        if host not in members or value is None:
+            return None
+        joined = argument(factors, value)
+        if joined is None:
+            return None
+        share = weight if number else sp.S.Zero
+        taking = pieces(None, [(p, leftover[p]) for p in members], share)
+        return k, members, joined, taking
+
+    # The logarithms of positive numbers are one, over the largest coefficient they
+    # are whole multiples of, with the number multiplied out, where that is shorter:
+    # `LN(4*SQRT(3) + 7)/2` for `LN(2*SQRT(3) + 3) - LN(3)/2`.
+    numbers = {p: c for p, c in leftover.items() if not p.free_symbols}
+    if numbers and len(numbers) + (weight != 0) > 1:
+        shares = [*numbers.values(), *([weight] if weight != 0 else [])]
+        k = _rational_content(shares)
+        k = -k if all(c < 0 for c in shares) else k
+        separate = sp.Add(*(c * sp.log(p) for p, c in numbers.items()), weight * sp.log(base))
+        if all(small_rational(c / k) for c in shares) and small_power(base, weight / k):
+            joined = sp.expand(
+                sp.Mul(*(p ** (c / k) for p, c in numbers.items()), base ** (weight / k))
+            )
+            # The number is a base of its own, written as the next Simplify splits
+            # it: not `18*SQRT(5) - 36`, whose content it would take out.
+            again = check.again(joined, k)
+            alone = again is not None and len(again.positive) == 1
+            if alone and _collection(again) == _collection(
+                pieces(None, list(again.positive.items()), 0)
+            ):
+                (joined, k), = again.positive.items()
+                if sp.count_ops(k * sp.log(joined)) < sp.count_ops(separate):
+                    terms.append(k * sp.log(joined))
+                    for p in numbers:
+                        del leftover[p]
+                    weight = sp.S.Zero
+    while leftover:
+        host = min(
+            leftover,
+            key=lambda p: (abs(leftover[p]), bool(leftover[p] < 0), sp.default_sort_key(p)),
+        )
+        # The one that takes the most bases, written positive unless all are
+        # negative, then with the logarithm of rationals, of those `check` keeps.
+        found = []
+        for sign in (1, -1):
+            for number in (True, False) if weight != 0 else (False,):
+                joined = group(host, sign, number)
+                if joined is not None:
+                    members = joined[1]
+                    negative = all(leftover[p] < 0 for p in members) and (
+                        not number or weight < 0
+                    )
+                    rank = (-len(members), (sign > 0) == negative, not number)
+                    found.append((rank, number, joined))
+        found.sort(key=lambda e: e[0])
+        kept = next((e for e in found if check.kept(e[2][2], e[2][0], e[2][3])), None)
+        if kept is None:
+            terms.append(leftover.pop(host) * sp.log(host))
+            continue
+        _, number, (k, members, joined, _) = kept
+        for p in members:
+            del leftover[p]
+        if number:
+            weight = sp.S.Zero
+        terms.append(k * sp.log(joined))
+    if weight != 0 and fractions:
+        q = sp.Rational(weight).q
+        terms.append(sp.log(base ** (weight * q)) / q)
+    elif weight != 0:
+        terms.append(weight * sp.log(base))
+    return terms
+
+
+def _ranked(argument: sp.Basic) -> tuple[int, tuple]:
+    """How an argument of unknown sign ranks to take positive bases: highest degree
+    first, then by sympy's order."""
+    return -_degree(argument), sp.default_sort_key(argument)
 
 
 def _logarithmic_powers(expression: sp.Basic) -> sp.Basic:
@@ -10027,7 +10687,9 @@ class _Rule(NamedTuple):
     work: int = budget.REWRITING
 
 
-def _rewritten(expression: sp.Basic, context: Context) -> sp.Basic:
+def _rewritten(
+    expression: sp.Basic, context: Context, logarithms: bool = True
+) -> sp.Basic:
     """Reduce the kernels: apply every identity that pays, then every requested
     direction.
 
@@ -10039,6 +10701,9 @@ def _rewritten(expression: sp.Basic, context: Context) -> sp.Basic:
     such as `#i` or `pi`, and leaves anything else as it is. A test whose sides differ
     by a variable, as `x = 0` does, asks for just that, and a program asks it at each
     pass of a loop.
+
+    Without `logarithms` the logarithm rules are left out, for the logarithm rules
+    themselves to see what the others make of an argument (see `_JoinCheck`).
     """
     if isinstance(expression, sp.Symbol) or expression.is_Rational:
         return expression
@@ -10050,11 +10715,9 @@ def _rewritten(expression: sp.Basic, context: Context) -> sp.Basic:
     expression = _by_definition(expression)
     expression = _applied(expression, _IDENTITIES, context)
     for setting, directions in _DIRECTED.items():
+        if setting == "logarithm" and not logarithms:
+            continue
         rules = directions.get(getattr(context, setting), ())
-        if setting == "logarithm" and context.precision == Precision.APPROXIMATE:
-            rules = tuple(
-                rule._replace(rewrite=_numbers_held(rule.rewrite)) for rule in rules
-            )
         expression = _applied(expression, rules, context)
     # Not in the tables, whose rules don't see the order list. Following the original,
     # the exponential stays under Collect.
@@ -10063,28 +10726,6 @@ def _rewritten(expression: sp.Basic, context: Context) -> sp.Basic:
             expression, lambda e: _powers_of_logarithms(e, context.order)
         )
     return expression
-
-
-def _numbers_held(rewrite: Rewrite) -> Rewrite:
-    """`rewrite` with the logarithms of numbers held as they are.
-
-    Under Approximate, Derive approximates the logarithms of numbers as it goes, so
-    they are never combined: `#e^(t*(LN(5) - LN(2))/3)` is `#e^(0.305430*t)`, not a
-    power of 5/2.
-    """
-
-    def run(expression: sp.Basic) -> sp.Basic:
-        held = {
-            log: sp.Dummy(real=True)
-            for log in sp.ordered(expression.atoms(sp.log))
-            if log.args[0].is_number
-        }
-        if not held:
-            return rewrite(expression)
-        back = {dummy: log for log, dummy in held.items()}
-        return rewrite(expression.xreplace(held)).xreplace(back)
-
-    return run
 
 
 #: Heads that remain in an answer as unevaluated integrals, sums and products.
@@ -10246,6 +10887,8 @@ def _applied(
         rewrite = rule.rewrite
         if rewrite is _extracted_powers and context.branch is Branch.ANY:
             rewrite = _any_extracted_powers
+        elif rewrite in _LOGARITHM_REWRITES:
+            rewrite = partial(rewrite, context=context)
         elif rewrite is _collected_powers or rewrite is _collected_by_pieces:
             rewrite = partial(rewrite, order=context.order)
         elif rewrite is _simpler_arcs:
@@ -10767,6 +11410,13 @@ _IDENTITIES = (
           "a denominator under a denominator is cleared, #e^(-z) put over #e^z"),
 )
 
+#: The logarithm rules of each direction (see `_logarithm_sums`), which `_applied`
+#: gives the context.
+_LOGARITHM_RULES = {
+    direction: _nonnegatively(_logarithm_sums(direction)) for direction in Direction
+}
+_LOGARITHM_REWRITES = frozenset(_LOGARITHM_RULES.values())
+
 #: Directions, keyed by mode setting and value. Auto rules mean "only where it
 #: cancels" and are gated; Collect and Expand are instructions and forced. No rule
 #: ignores domains: the logarithm rules are sympy's without `force`, run under
@@ -10839,37 +11489,20 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
     # combines only if `x` is declared to exclude values where that is false.
     "logarithm": {
         Direction.AUTO: (
-            _Rule("conjugate logarithms", _conjugate_logarithms, forced,
-                  "LN(SQRT(x^2 + 1) + x) + LN(SQRT(x^2 + 1) - x) is 0: arguments "
-                  "multiplying to a number"),
-            _Rule("factored arguments", _log_arguments_factored, forced,
-                  "LN(x*y^4 + 2*x*y^2 + x) is LN(x*(y^2 + 1)^2)"),
-            _Rule("roots out of logarithms", _roots_out_of_logarithms, forced,
-                  "LN(SQRT(210)/15) is LN(14/15)/2: a root of a rational out of a "
-                  "logarithm"),
-            _Rule("positive logarithms merged", _nonnegatively(_positive_logs_merged),
-                  forced,
-                  "LN(x^2 + 1) - LN(x) is -LN(x/(x^2 + 1)): a logarithm of a positive "
-                  "argument merged into another"),
-            _Rule("logcombine", _nonnegatively(_logs_combined), _gated,
-                  "logarithms added into one, where it is shorter"),
+            _Rule("sums of logarithms",
+                  _LOGARITHM_RULES[Direction.AUTO], forced,
+                  "LN(x^2 + 1) - LN(x) is -LN(x/(x^2 + 1)): positive factors split "
+                  "out, collected and joined again"),
         ),
         Direction.COLLECT: (
-            _Rule("conjugate logarithms", _conjugate_logarithms, forced,
-                  "LN(SQRT(x^2 + 1) + x) + LN(SQRT(x^2 + 1) - x) is 0: arguments "
-                  "multiplying to a number"),
-            _Rule("factored arguments", _log_arguments_factored, forced,
-                  "LN(x*y^4 + 2*x*y^2 + x) is LN(x*(y^2 + 1)^2)"),
-            _Rule("collected logarithms", _logs_collected, forced,
+            _Rule("collected logarithms",
+                  _LOGARITHM_RULES[Direction.COLLECT], forced,
                   "LN(x)/2 + LN(y^2 + 1) is LN(SQRT(x)*(y^2 + 1)) where 6.2 allows it"),
-            _Rule("logcombine", _nonnegatively(_logs_combined), forced,
-                  "logarithms added into one"),
         ),
         Direction.EXPAND: (
-            _Rule("factored arguments", _log_arguments_factored, forced,
-                  "LN(x*y^4 + 2*x*y^2 + x) is LN(x*(y^2 + 1)^2)"),
-            _Rule("expand_log", _nonnegatively(sp.expand_log), forced,
-                  "a logarithm of a product taken apart"),
+            _Rule("expanded logarithms",
+                  _LOGARITHM_RULES[Direction.EXPAND], forced,
+                  "LN(x*(y^2 + 1)) is LN(x) + LN(y^2 + 1): positive factors split out"),
             _Rule("extracted powers", _extracted_powers, forced,
                   "LN(x^2) is 2*LN(ABS(x)): a logarithm of a power taken apart"),
         ),

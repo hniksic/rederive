@@ -48,7 +48,7 @@ from rederive.syntax import ParseState, parse_expression
         (
             "INT(1/((x^2 + 1)*(x^2 + x + a)), x)",
             "-(2*a - 3)*ATAN((2*x + 1)/SQRT(4*a - 1))/(SQRT(4*a - 1)*(a^2 - 2*a + 2)) "
-            "+ (a - 1)*ATAN(x)/(a^2 - 2*a + 2) + (LN(x^2 + x + a) - LN(x^2 + 1))/(2*(a^2 "
+            "+ (a - 1)*ATAN(x)/(a^2 - 2*a + 2) + LN((x^2 + x + a)/(x^2 + 1))/(2*(a^2 "
             "- 2*a + 2))",
         ),
         # Two logarithms with the same coefficient are combined.
@@ -400,10 +400,11 @@ def test_an_integrand_much_smaller_over_one_denominator_is_integrated_so():
     # ODE.MTH's LAGRANGE_B integrates `DIF(g, d)/(d + g)` as evaluated, on which the
     # manual rules search for half a minute and fail. The antiderivative
     # `LN(d^2 + 1)/2 - LN(SQRT(d^2 + 1) + d)` has two logarithms of positive arguments,
-    # joined into one whose quotient by a conjugate is rationalized.
+    # joined over the coefficient of the first, the conjugate's reciprocal written as
+    # its partner.
     g = "(SQRT(d^2 + 1) - 1)/(-d - SQRT(d^2 + 1))"
     text = f"INT(DIF({g}, d)/(d + {g}), d)"
-    assert simp(text) == "LN(-d*SQRT(d^2 + 1) + d^2 + 1)"
+    assert simp(text) == "LN((SQRT(d^2 + 1) - d)^2*(d^2 + 1))/2"
 
 
 def test_an_integral_a_rewrite_leaves_behind_is_evaluated_too():
@@ -439,7 +440,7 @@ def test_partial_fractions_over_a_sine_leave_only_the_nonelementary_part_standin
         (
             "INT(SQRT(x^2/(1 - x^2 - y^2) + y^2/(1 - x^2 - y^2) + 1), y,"
             " -SQRT(1 - x^2), SQRT(1 - x^2))",
-            "IF(-1 < x < 1, pi, -#i*LN(-2*SQRT(1 - x^2)) + #i*LN(2*SQRT(1 - x^2)))",
+            "IF(-1 < x < 1, pi, -#i*LN(-SQRT(1 - x^2)) + #i*LN(1 - x^2)/2)",
         ),
     ],
 )
@@ -492,7 +493,7 @@ def test_an_integral_is_tried_again_once_its_integrand_simplifies(text, expected
         # Each case of a split is simplified for the sign its condition gives.
         (
             "INT(1/SQRT(a - y^2), y, -SQRT(a), SQRT(a))",
-            "IF(a > 0, pi, -#i*LN(-2*SQRT(a)) + #i*LN(2*SQRT(a)))",
+            "IF(a > 0, pi, -#i*LN(-SQRT(a)) + #i*LN(a)/2)",
         ),
     ],
 )
@@ -1519,7 +1520,7 @@ def _summed_over_numeric_roots(answer: str) -> complex:
         (
             "INT(1/(x^4 + x + 1), x, 0, inf)",
             "-ROOT_SUM(229*t^4 + 18*t^2 + 8*t + 1, t, "
-            "t*LN(2061*t^3/64 - 687*t^2/64 + 391*t/64 + 27/64))",
+            "t*LN(2061*t^3 - 687*t^2 + 391*t + 27) - 6*LN(2)*t)",
             0.835877591843161,
         ),
         # At `-inf` each logarithm tends to `LN(-1)` from one side of the cut or the
@@ -2101,7 +2102,7 @@ def test_a_definite_integral_of_a_power_uses_its_antiderivative(text, expected):
         ),
         (
             "INT(t^(3/2)*((1 - t)^(7/2) - 1) - (1 - t)^(7/2), t, 0, -3/2)",
-            "625*SQRT(10)/144 - 2/9 + 7*#i*LN(SQRT(10)/2 + SQRT(6)/2)/512 "
+            "625*SQRT(10)/144 - 2/9 - 7*#i*LN(2)/512 + 7*#i*LN(SQRT(10) + SQRT(6))/512 "
             "+ 1023*SQRT(15)*#i/256 - 9*SQRT(6)*#i/20",
         ),
         # Integrals over a stretch where the integrand is imaginary or crosses a cut.
@@ -2845,7 +2846,7 @@ def test_a_function_defined_by_cases_is_integrated_up_to_a_variable_past_its_tes
         # Up to its own variable, from the side of the lower end, and up to another,
         # past the pole.
         ("INT(1/x, x, -3, x)", "LN(-x/3)"),
-        ("INT(1/(t - 1), t, -3, x)", "IF(x <= 1, LN(1/4 - x/4), ?)"),
+        ("INT(1/(t - 1), t, -3, x)", "IF(x <= 1, LN(1 - x) - 2*LN(2), ?)"),
         # Sympy's answer is on the polar plane, `-POLYLOG(2, (x - 1)*EXP_POLAR(pi*#i))`.
         ("INT(LN(x)/(x - 1), x)", "-POLYLOG(2, 1 - x)"),
     ],

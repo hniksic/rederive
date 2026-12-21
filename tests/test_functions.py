@@ -738,7 +738,8 @@ async def test_a_number_drawn_from_zero_to_one_is_an_exact_rational():
     )
     assert "/" in first
     assert abs(Fraction(first) - Fraction(1806909, 5317964)) < Fraction(1, 10**11)
-    assert logarithm == f"-LN({first})/2"
+    # The logarithm of a rational is written with a positive coefficient.
+    assert logarithm == f"LN({1 / Fraction(first)})/2"
     assert floors == "[339774, 231083, 931130, 574482, 908519]"
     assert decimal == "0.3397745829"
 
