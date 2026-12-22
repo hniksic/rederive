@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 
+import mpmath
 import pytest
 import sympy as sp
 
@@ -4771,6 +4772,36 @@ def test_nsolve_finds_its_root_to_every_digit_asked_for():
     assert simp("NSOLVE(1 = x*#e^x, x)", context) == (
         "x = 0.5671432904097838729999686622103555497538"
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("NSOLVE(x^x = 100, x)", "x = 3.597285023"),
+        ("NSOLVE(x^x = 100, x, 1, 10)", "x = 3.597285023"),
+        ("NSOLVE(24^x = 100, x, 0, 5)", "x = 1.449053550"),
+        ("NSOLVE(FLOOR(x^x) + x = 103.6, x, 1, 10)", "x = 3.6"),
+        ("NSOLVE(x^x = 27, x, 1, 10)", "x = 3"),
+    ],
+    ids=named,
+)
+def test_nsolve_takes_a_variable_power_at_any_point(text, expected):
+    """The points tried are fractions with long denominators, and a power of one to
+    another is evaluated, never written out as a product of roots of its factors."""
+    assert simp(text, TEN) == expected
+
+
+def test_a_power_at_a_point_is_exact_where_its_exponent_is_simple():
+    digits = TEN.precision_digits + 5
+    quarter = X**X - sp.sqrt(2) / 2
+    assert solving._value_at(quarter, X, 0.25, digits).sign == 0
+    # 135 is 3^3*5, whose factors' powers have no large common root.
+    point = sp.Rational(3 * 2**88 + 1, 2**90)
+    value = solving._value_at(135**X - 39, X, point, digits)
+    assert value.sign == 1
+    assert abs(value.size - (mpmath.mpf(135) ** 0.75 - 39)) < 1e-9
+    # Not real: a negative number to a fraction with an even denominator.
+    assert solving._value_at(X**X - 1, X, -point, digits) is None
 
 
 def test_nsolve_answers_false_only_where_it_proves_there_is_no_root():

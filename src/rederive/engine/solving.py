@@ -9720,6 +9720,63 @@ class _Value:
 #: A value whose sign can't be told.
 _UNSIGNED = _Value(None, mpmath.mpf(0))
 
+#: The largest denominator of a rational exponent with which `_value_at` takes a power of
+#: a rational exactly, so that a root such as `x = 1/4` of `x^x = SQRT(2)/2` is proved.
+_EXACT_ROOT = 100
+
+
+# SymPy issue, still in 1.15.0rc3: `Integer(135)**Rational(3*2**88 + 1, 2**90)` never
+# ends. `Integer._eval_power` multiplies the prime factors of the base back together,
+# each to its multiplicity times the exponent's numerator, reduced by the denominator;
+# where the multiplicities differ, as in `135 = 3^3*5`, that can be a number of about as
+# many bits as the denominator is large.
+class _HeldPower(sp.Function):
+    """A power that is not taken exactly where that could build a huge number: one of a
+    rational to a rational exponent with a denominator over `_EXACT_ROOT`. It has a value
+    to any precision, and any other power of numbers is the ordinary one."""
+
+    nargs = 2
+
+    @classmethod
+    def eval(cls, base, exponent):
+        if not (base.is_number and exponent.is_number):
+            return None
+        if (
+            not (base.is_Rational and exponent.is_Rational)
+            or exponent.q <= _EXACT_ROOT
+            or base in (0, 1, -1)
+        ):
+            return base**exponent
+        if base < 0:
+            return sp.S.NegativeOne**exponent * cls(-base, exponent)
+        return None
+
+    def _eval_is_extended_positive(self):
+        return True if self.is_number else None
+
+    def _eval_is_finite(self):
+        return True if self.is_number else None
+
+    def _eval_evalf(self, prec):
+        digits = mpmath.libmp.prec_to_dps(prec) + 5
+        return sp.Pow(*self.args, evaluate=False).evalf(digits)
+
+
+def _powers_held(residual: sp.Basic, variable: sp.Symbol) -> sp.Basic:
+    """`residual` with each power that a rational `variable` can make one of a rational to
+    a long fraction as a `_HeldPower`: one with `variable` in its exponent, or with a long
+    fraction there already."""
+
+    def long(power: sp.Basic) -> bool:
+        if not isinstance(power, sp.Pow) or power.free_symbols != {variable}:
+            return False
+        exponent = power.exp
+        return exponent.has(variable) or (
+            bool(exponent.is_Rational) and exponent.q > _EXACT_ROOT
+        )
+
+    return residual.replace(long, lambda power: _HeldPower(*power.args))
+
 
 def _value_at(
     residual: sp.Basic, variable: sp.Symbol, point, digits: int
@@ -9730,10 +9787,12 @@ def _value_at(
     at it computes exactly, and the value is evaluated to `digits` correct digits,
     with the working precision that takes; a value that needs more than evaluation
     allows has no sign. It is proved zero only where substitution computes an exact 0:
-    a residual with float coefficients computes in floats, and its 0 has no sign.
+    a residual with float coefficients computes in floats, and its 0 has no sign. A power
+    with a long fraction for its exponent, as `x^x` has at most points, is only
+    evaluated, not computed exactly (see `_HeldPower`).
     """
     try:
-        exact = residual.subs(variable, _exact(point))
+        exact = _powers_held(residual, variable).subs(variable, _exact(point))
         if exact == 0:
             return _Value(0, mpmath.mpf(0)) if exact is sp.S.Zero else _UNSIGNED
         real, imaginary = exact.evalf(digits, strict=True).as_real_imag()
