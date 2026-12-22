@@ -8,8 +8,10 @@ whether an optional rewrite is worth keeping.
 from __future__ import annotations
 
 from collections.abc import Callable
+from importlib import import_module
 
 import sympy as sp
+from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
 __all__ = ["Rewrite", "attempt", "forced", "larger_than", "pays", "rationalized"]
 
@@ -190,3 +192,33 @@ def _compound(expression: sp.Basic) -> bool:
             if inner.exp.is_negative and not inner.base.is_number:
                 return True
     return False
+
+
+# SymPy issue, still in 1.15.0rc3: `trigsimp(cos(pi/3 - I*log(3)/3))` is `cosh(log(3)/3 +
+# pi/3)`, a different number. `trigsimp` rewrites hyperbolic functions as trigonometric
+# ones of `d` times the argument, for a dummy `d` that stands for `-I`, and back. On the
+# way back `_osbornei` splits the constant off the angle `u*d + c`, whose hyperbolic
+# argument is `u + I*c`, but it doesn't see the constant in an angle written as a
+# product, `(u*d + c)/3`, and takes that for `(u + c)/3`.
+def _hyperbolic_again(expression: sp.Basic, unit: sp.Dummy) -> sp.Basic:
+    """Sympy's `_osbornei`, the hyperbolic functions that trigonometric ones of `unit`
+    times an argument stand for, with each angle that has a constant part given to it as
+    a sum."""
+
+    def hides_a_constant(part: sp.Basic) -> bool:
+        if not isinstance(part, TrigonometricFunction):
+            return False
+        _, multiple = part.args[0].as_independent(unit, as_Add=True)
+        return multiple.xreplace({unit: sp.S.Zero}).is_zero is not True
+
+    written = expression.replace(
+        hides_a_constant, lambda call: call.func(sp.expand(call.args[0]))
+    )
+    return _sympy_osbornei(written, unit)
+
+
+# `sympy.simplify.fu` names a function as well as this module. The conversion is reached
+# from `trigsimp` and so from `simplify`, which are called in many places.
+_fu = import_module("sympy.simplify.fu")
+_sympy_osbornei = _fu._osbornei
+_fu._osbornei = _hyperbolic_again

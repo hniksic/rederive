@@ -116,9 +116,10 @@ A number built from square roots is written by `surds`, as a sum: `1/(SQRT(5) - 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import reduce
 from itertools import combinations
+from math import lcm, prod
 
 import sympy as sp
 from sympy.core.mul import _keep_coeff
@@ -161,6 +162,7 @@ from rederive.engine.surds import factors_with_surds, is_surd_number, surds_writ
 from rederive.engine.vectors import Vector, mapped
 
 __all__ = [
+    "in_lowest_terms",
     "normal_form",
     "normal_form_in",
     "over_one_denominator",
@@ -1173,6 +1175,95 @@ def _cancelled(
     if not roots:
         return above, below
     return [f.xreplace(roots) for f in above], [f.xreplace(roots) for f in below]
+
+
+def in_lowest_terms(expression: sp.Expr, variable: sp.Symbol) -> sp.Expr:
+    """A quotient of polynomials in `variable` with `#i` in it, without the factors that
+    its numerator and denominator have in common; anything else as it is.
+
+    The normal form rationalizes a denominator with `#i`, which multiplies both by its
+    conjugate: `1/(x + SQRT(3)*#i) - 2` is `x/(x^2 + 3) - 2 - SQRT(3)*#i/(x^2 + 3)`. At
+    `x = SQRT(3)*#i`, where the first is defined, the numerator of the second is zero.
+
+    A number other than a root, as `COS(pi/13)` or `LN(2)`, is first a variable to the
+    gcd: a factor found so is one whatever its value. That misses a factor that takes an
+    identity, as where `COS(pi/9)^2` is written over `COS(2*pi/9)`, so cosines and sines
+    are then taken as numbers of the field, where that is small.
+    """
+    if not expression.has(sp.I) or not expression.is_rational_function(variable):
+        return expression
+    standing: dict[sp.Expr, sp.Dummy] = {}
+
+    def held(node: sp.Expr) -> sp.Expr:
+        if node.is_Rational or node is sp.I:
+            return node
+        if isinstance(node, (sp.Add, sp.Mul)) or (
+            isinstance(node, sp.Pow) and node.exp.is_Rational
+        ):
+            return node.func(*map(held, node.args))
+        return standing.setdefault(node, sp.Dummy()) if node.is_number else node
+
+    found = _without_common_factor(held(expression), variable, 1, _FIELD_DEGREE)
+    if found is not None:
+        return found.xreplace({dummy: number for number, dummy in standing.items()})
+    degree = _wave_degree(standing)
+    if 1 < degree <= _WAVE_DEGREE:
+        found = _without_common_factor(expression, variable, degree, _WAVE_DEGREE)
+    return expression if found is None else found
+
+
+#: The largest degree of a field with cosines in it that `in_lowest_terms` takes a gcd
+#: over: beside `SQRT(2)`, sympy takes a second with `COS(pi/9)`, of degree 3, half a
+#: minute with `COS(pi/11)`, of degree 5, and minutes with `COS(pi/13)`, of degree 6.
+_WAVE_DEGREE = 6
+
+
+def _wave_degree(numbers: Iterable[sp.Expr]) -> int:
+    """A bound on the degree of the field that `numbers` span if all are cosines and sines
+    of rational multiples of `pi`, else one past `_WAVE_DEGREE`. A cosine is half the sum
+    of a root of unity and its reciprocal, and these span half the field that it does."""
+    order = 1
+    for number in numbers:
+        if not isinstance(number, (sp.cos, sp.sin)):
+            return _WAVE_DEGREE + 1
+        turn = number.args[0] / (2 * sp.pi)
+        if isinstance(number, sp.sin):
+            turn = sp.Rational(1, 4) - turn
+        if not turn.is_Rational:
+            return _WAVE_DEGREE + 1
+        order = lcm(order, turn.q)
+    return max(int(sp.totient(order)) // 2, 1)
+
+
+def _without_common_factor(
+    expression: sp.Expr, variable: sp.Symbol, degree: int, limit: int
+) -> sp.Expr | None:
+    """The quotient that `expression` is, with what its numerator and denominator have in
+    common cancelled, or None where that is free of `variable`. The gcd is taken over the
+    field of the numbers in it where its degree is within `limit`; `degree` is that of the
+    numbers other than roots."""
+    (quotient,), roots = with_root_symbols([sp.together(expression)])
+    top, bottom = sp.fraction(sp.together(quotient))
+    if not bottom.has(variable) or not all(map(expands_within_reach, (top, bottom))):
+        return None
+    # Every root in a number counts here, nested ones too: over a field of degree 12 the
+    # gcd of short sums takes about a second, and over one of degree 24 half a minute.
+    surds = {
+        power
+        for power in quotient.atoms(sp.Pow)
+        if power.is_number and power.exp.is_Rational and not power.exp.is_Integer
+    }
+    plain = {surd for surd in surds if surd.base.is_Rational and surd.base.is_positive}
+    degree *= field_degree(plain) * prod(int(surd.exp.q) for surd in surds - plain)
+    over = {"extension": True} if 1 < degree <= limit else {}
+    try:
+        common = sp.gcd(top, bottom, **over)
+        if not common.has(variable):
+            return None
+        top, bottom = (sp.quo(side, common, **over) for side in (top, bottom))
+    except Exception:
+        return None
+    return (top / bottom).xreplace(roots)
 
 
 def _power_in(part: sp.Expr, base: sp.Expr) -> sp.Rational:

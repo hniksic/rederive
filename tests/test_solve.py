@@ -610,6 +610,79 @@ def _solves(text, answers, samples=({},)):
 _SAMPLES = ({"a": sp.Rational(7, 10)}, {"a": sp.Rational(-13, 10)}, {"a": 3})
 
 
+@pytest.mark.parametrize(
+    ("text", "first"),
+    [
+        # A positive discriminant with a positive `p`, as no real cubic has.
+        ("x^3 + x + #i = 0", "x = -2*SQRT(3)*#i*SIN(pi/6 - ACOS(3*SQRT(3)/2)/3)/3"),
+        ("x^3 + x - 3*#i = 0", None),
+        ("x^3 + #i*x^2 + 3*x - 3*#i = 0", None),
+        # With a negative `p`.
+        (
+            "x^3 - x + #i = 0",
+            "x = -2*SQRT(3)*COS(pi/6 - #i*ASINH(3*SQRT(3)/2)/3)/3",
+        ),
+        # `(x + #i)^3 = 2*#i`, of which `p` is 0.
+        ("x^3 + 3*#i*x^2 - 3*x - 3*#i = 0", None),
+        # Here `p` is 0 only once it is multiplied out.
+        ("(x + 1 + #i)^3 = 2", None),
+        ("(x + 1 - 2*#i)^3 = 2 + #i", None),
+        # A discriminant that isn't real.
+        ("x^3 + x + 1 + #i = 0", None),
+        ("x^3 + x^2 + #i*x + 2 = 0", None),
+        # A real cubic factor beside a complex one.
+        ("(x - #i)*(x^3 - 3*x + 1) = 0", "x = -2*COS(pi/9)"),
+    ],
+)
+def test_the_roots_of_a_cubic_with_complex_coefficients_solve_it(text, first):
+    """Viete's form holds for every cubic whose `p` isn't 0, taken with one square root of
+    `-p/3` throughout: for a positive `p`, `SQRT(-3/p)` is minus its reciprocal, and with
+    that the form gives the roots of `x^3 + x - #i`."""
+    answers = solve(parse(text), EXACT, ("x",))
+    if first is not None:
+        assert answers[0].text == first
+    equation = to_sympy(parse(text), EXACT)
+    x = next(iter(equation.free_symbols))
+    residual = equation.lhs - equation.rhs
+    assert len(answers) == sp.degree(residual, x)
+    roots = [to_sympy(answer.node, EXACT).rhs for answer in answers]
+    for root in roots:
+        assert abs(complex(residual.subs(x, root).evalf(30))) < 1e-20
+    values = [complex(root.evalf(30)) for root in roots]
+    assert min(abs(u - v) for u, v in itertools.combinations(values, 2)) > 1e-3
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1/(x + SQRT(3)*#i) = 2", ["x = 1/2 - SQRT(3)*#i"]),
+        ("1/(x + 1 + SQRT(2)*#i) = 2", ["x = -1/2 - SQRT(2)*#i"]),
+        ("x/(x + SQRT(2) + #i) = 3", ["x = -3*SQRT(2)/2 - 3*#i/2"]),
+        ("1/(x + #i*SQRT(1 + SQRT(2))) = 2", ["x = 1/2 - #i*SQRT(SQRT(2) + 1)"]),
+        ("1/(x + SQRT(a)*#i) = 2", ["x = 1/2 - #i*SQRT(a)"]),
+        # A factor that takes `COS(pi/9)^2 = (COS(2*pi/9) + 1)/2` to see.
+        ("1/(x + SQRT(2)*#i*COS(pi/9)) = 2", ["x = 1/2 - SQRT(2)*#i*COS(pi/9)"]),
+        # Over the field of both numbers the common factor takes minutes to find.
+        ("1/(x + SQRT(2)*#i + COS(pi/13)) = 2", ["x = -COS(pi/13) + 1/2 - SQRT(2)*#i"]),
+        ("SQRT(2)*#i/(x + COS(pi/29)) = 1", ["x = -COS(pi/29) + SQRT(2)*#i"]),
+    ],
+)
+def test_the_conjugate_a_denominator_is_rationalized_with_adds_no_root(text, expected):
+    """Simplify writes `1/(x + SQRT(3)*#i)` as `(x - SQRT(3)*#i)/(x^2 + 3)`, and the
+    numerator of `(x - SQRT(3)*#i)/(x^2 + 3) - 2` is zero at `x = SQRT(3)*#i` too, where
+    the equation as typed isn't true."""
+    answers = solve(parse(text), EXACT, ("x",))
+    assert [answer.text for answer in answers] == expected
+    equation = to_sympy(parse(text), EXACT)
+    x = next(symbol for symbol in equation.free_symbols if symbol.name == "x")
+    for answer in answers:
+        root = to_sympy(answer.node, EXACT).rhs
+        residual = (equation.lhs - equation.rhs).subs(x, root)
+        for value in (sp.Rational(7, 10), sp.Rational(-13, 10)):
+            at = residual.subs({symbol: value for symbol in residual.free_symbols})
+            assert abs(complex(at.evalf(30))) < 1e-20
+
+
 def test_a_cubic_with_a_parameter_is_written_in_two_real_cube_roots_where_signs_allow():
     """`x^3 + p*x + q` with `p` positive has the discriminant `q^2/4 + p^3/27` positive
     and `SQRT(D)` larger than `ABS(q)/2` for every value of a parameter in `q`, so both

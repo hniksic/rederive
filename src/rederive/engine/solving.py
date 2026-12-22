@@ -60,6 +60,7 @@ from sympy.core.function import AppliedUndef
 from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.logic.boolalg import Boolean, BooleanAtom
+from sympy.polys import polyroots
 from sympy.simplify.fu import TR2
 
 from rederive.engine import budget, positivity
@@ -68,7 +69,7 @@ from rederive.engine.context import Branch, Context, DomainKind, Precision
 from rederive.engine.enclosure import bounds, proved_ceiling, proved_floor, proved_sign
 from rederive.engine.logarithms import logarithms_written
 from rederive.engine.matrix_factoring import Samples, somewhere_nonzero, vanishes
-from rederive.engine.normal import normal_form_in
+from rederive.engine.normal import in_lowest_terms, normal_form_in
 from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, spelling, term_order
 from rederive.engine.signs import polar_logarithms
@@ -1684,6 +1685,7 @@ def _equation(
     lambert = _lambert(residual, variable, divisors, real)
     if lambert is not None:
         return _answers(variable, lambert, context)
+    residual = in_lowest_terms(residual, variable)
     found = None
     if context.branch is Branch.REAL:
         found = _on_real_branch(residual, variable)
@@ -3091,6 +3093,48 @@ def _exponential(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
         return None
     found = _candidates_checked(found, rewritten, variable)
     return None if found.has(sp.ConditionSet) else found
+
+
+# SymPy issue, still in 1.15.0rc3: `roots(x**3 + x + I, x, trig=True)` is the roots of
+# `x**3 + x - I`. Viete's form divides by `sqrt(-p/3)`, and sympy multiplies by
+# `sqrt(-3/p)` instead, which is minus the reciprocal where `p` is positive. It uses the
+# form where the discriminant is positive, which takes a negative `p` if the coefficients
+# are real, but not if they are complex. Where `p` is 0 it divides by it: `(x + I)**3 -
+# 2*I` has no roots but `nan`. Comparing a discriminant that isn't real with 0 raises
+# TypeError, as for `x**3 + x + 1 + I`. And with or without `trig`, a `p` that is 0 only
+# once multiplied out is not seen to be: `(x + 1 + I)**3 - 2` has the root `-1 - I`, three
+# times.
+def _cubic_roots(polynomial: sp.Poly, trig: bool = False) -> list[sp.Basic]:
+    """Sympy's `roots_cubic`, right for complex coefficients too.
+
+    The depressed cubic `t^3 + p*t + q` at `t = 2*r*COS(w)`, with `r = SQRT(-p/3)`, is
+    `2*r^3*COS(3*w) + q`, and `r^3` is `-p*r/3`. So it is zero where `COS(3*w)` is
+    `3*q/(2*p*r)`, for every complex `q` and every `p` but 0. For that `p` the roots are
+    the cube roots of `-q`.
+    """
+    a, b, c, d = polynomial.all_coeffs()
+    p = sp.expand(sp.expand(3 * a * c - b**2) / (3 * a**2))
+    q = sp.expand((2 * b**3 - 9 * a * b * c + 27 * a**2 * d) / (27 * a**3))
+    if p.is_zero:
+        root = -sp.cbrt(q) if q.is_positive else sp.cbrt(-q)
+        turn = sp.sqrt(3) * sp.I / 2
+        turns = (sp.S.One, turn - sp.S.Half, -turn - sp.S.Half)
+        return [root * unity - b / 3 / a for unity in turns]
+    if trig:
+        # Over `a^4`, the discriminant of the cubic.
+        discriminant = sp.expand(-4 * p**3 - 27 * q**2)
+        if discriminant.is_positive:
+            root = sp.sqrt(-p / 3)
+            angle = sp.acos(sp.expand(3 * q / (2 * p)) / root) / 3
+            return [
+                2 * root * sp.cos(angle - 2 * sp.pi * k / 3) - b / 3 / a for k in range(3)
+            ]
+    return _sympy_roots_cubic(polynomial)
+
+
+# `roots` solves each cubic factor by it, wherever it is called from.
+_sympy_roots_cubic = polyroots.roots_cubic
+polyroots.roots_cubic = _cubic_roots
 
 
 def _binomial_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:

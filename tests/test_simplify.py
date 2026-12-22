@@ -2401,6 +2401,33 @@ def test_an_arc_off_the_real_line_is_written_in_rectangular_form(text, expected)
     assert simp(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("COS(ACOS(-2)/3)", "COS(pi/3 - #i*LN(SQRT(3) + 2)/3)"),
+        ("COS(ACOS(-3)/4)", "COS(pi/4 - #i*LN(2*SQRT(2) + 3)/4)"),
+        ("COS(ACOS(-2)/3)^2", "COS(pi/3 - #i*LN(SQRT(3) + 2)/3)^2"),
+        ("SEC(pi/3 - #i*LN(3)/3)", "1/COS(pi/3 - #i*LN(3)/3)"),
+        ("COS(pi/3 - #i*LN(3)/3)", None),
+        ("SIN(ACOS(-2)/3)", None),
+        ("TAN(ACOS(-2)/3)", None),
+        ("COSH(LN(3)/3 + #i*pi/3)", None),
+        ("COSH(LN(3)/3 + pi/3)", None),
+        ("SQRT(3)*COS(ACOS(-2)/3) + SIN(ACOS(-2)/3)", None),
+    ],
+)
+def test_a_call_of_a_complex_angle_keeps_its_value(text, expected):
+    """`COS(pi/3 - #i*u)` is `COSH(u + #i*pi/3)`, not `COSH(u + pi/3)`."""
+    answer = simplify(parse(text), Context())
+    if expected is not None:
+        assert answer.text == expected
+    typed, written = (
+        complex(to_sympy(node, Context()).evalf(30))
+        for node in (parse(text), answer.node)
+    )
+    assert abs(typed - written) < 1e-20
+
+
 # -- logarithms and exponentials ----------------------------------------------
 
 LOGARITHMS = [
