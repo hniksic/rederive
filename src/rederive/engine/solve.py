@@ -30,7 +30,8 @@ from rederive.engine.from_sympy import deep, from_sympy
 from rederive.engine.printer import shadowing_built_ins
 from rederive.engine.approximation import approximated, noting_approximations
 from rederive.engine.evaluate import divisors
-from rederive.engine.pipeline import simplified
+from rederive.engine.pipeline import complex_value_written, simplified
+from rederive.engine.solution_forms import complex_written
 from rederive.engine.solving import minting, solutions
 from rederive.engine.to_sympy import InOrder, Vector, in_degrees, to_sympy
 from rederive.model.expr import Node
@@ -90,6 +91,10 @@ def solved(
             else (to_sympy(bounds[0], exact), to_sympy(bounds[1], exact))
         )
         answers = solutions(expression, context, variables, interval, divided)
+        answers = dict.fromkeys(
+            complex_written(answer, lambda value: complex_value_written(value, context))
+            for answer in answers
+        )
     if context.angle is Angle.DEGREE and expression.has(TrigonometricFunction):
         answers = [_in_degrees(answer) for answer in answers]
     return tuple(approximated(_entry(answer), context) for answer in answers)

@@ -15,6 +15,7 @@ the last digit of a rounded root.
 from __future__ import annotations
 
 import itertools
+import re
 
 import mpmath
 import pytest
@@ -377,11 +378,11 @@ EXPONENTIALS = [
     # `2^x = -2` holds where `x*LN(2)` is `LN(2) + pi*#i`.
     (
         "4^x - 2^(x + 1) - 8 = 0",
-        ["x = 2 + 2*#i*pi*@n1/LN(2)", "x = 1 + 2*#i*pi*@n1/LN(2) + #i*pi/LN(2)"],
+        ["x = 2 + 2*#i*pi*@n1/LN(2)", "x = 1 + #i*(2*pi*@n1/LN(2) + pi/LN(2))"],
     ),
     (
         "#e^(2*x) - 2*#e^x - 8 = 0",
-        ["x = 2*LN(2) + 2*#i*pi*@n1", "x = LN(2) + 2*#i*pi*@n1 + #i*pi"],
+        ["x = 2*LN(2) + 2*#i*pi*@n1", "x = LN(2) + #i*(2*pi*@n1 + pi)"],
     ),
     ("(1/2)^x = 4", ["x = -2 + 2*#i*pi*@n1/LN(2)"]),
 ]
@@ -579,12 +580,12 @@ def test_a_cubic_factor_is_written_as_the_cubic_is():
     ]
 
 
-def _solves(text, answers, samples=({},), fixed=True):
-    """Each answer satisfies the equation, at each sample of the parameters, and, if
-    `fixed`, is a fixed point of Simplify; the answers are as many as the degree.
+def _solves(text, answers, samples=({},)):
+    """Each answer satisfies the equation, at each sample of the parameters, and is a
+    fixed point of Simplify; the answers are as many as the degree.
 
-    A real answer with a parameter that is a sum divided by a number is none: solving
-    keeps the quotient, `(1 - a)/2`, and Simplify of it gives `1/2 - a/2`, since sympy
+    The one exception is a real answer that is a sum divided by a number: solving keeps
+    the quotient, `(1 - a)/2`, and Simplify of it gives `1/2 - a/2`, since sympy
     multiplies a number into a sum as it builds the product."""
     equation = to_sympy(parse(text), EXACT)
     residual = equation.lhs - equation.rhs
@@ -601,7 +602,7 @@ def _solves(text, answers, samples=({},), fixed=True):
             }
             value = complex(residual.subs(x, root).subs(named).evalf(30))
             assert abs(value) < 1e-20
-        if fixed:
+        if "#i" in answer.text or not re.fullmatch(r"x = -?\(.*\)/\d+", answer.text):
             assert simplify(answer.node, EXACT).text == answer.text
 
 
@@ -635,7 +636,7 @@ def test_a_cubic_with_a_parameter_is_written_in_two_real_cube_roots_where_signs_
     for text in ("x^3 + x^2 + x = a", "x^3 + 3*x = 2*a + 1", "x^3 - x + a^2 + 1 = 0"):
         answers = solve(parse(text), EXACT, ())
         assert "#i" not in answers[0].text
-        _solves(text, answers, _SAMPLES, fixed=False)
+        _solves(text, answers, _SAMPLES)
     a, x = sp.symbols("a x", real=True)
     assert solving._cardano(sp.Poly(x**3 + a * x + 1, x)) is None
 
@@ -703,6 +704,48 @@ def test_a_rational_polynomial_in_the_square_has_a_pair_s_roots_in_radicals():
         answers = solve(parse(text), EXACT, ())
         assert not any("ATAN" in answer.text for answer in answers)
         _solves(text, answers, _SAMPLES)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "x^2 + x + a^2 + 1 = 0",
+            [
+                "x = -1/2 + #i*SQRT(4*a^2 + 3)/2",
+                "x = -1/2 - #i*SQRT(4*a^2 + 3)/2",
+            ],
+        ),
+        # The solver finds `SQRT(1 + 2*#i)`.
+        (
+            "x^2 = 1 + 2*#i",
+            [
+                "x = -SQRT(2)*SQRT(SQRT(5) + 1)/2 - SQRT(2)*#i*SQRT(SQRT(5) - 1)/2",
+                "x = SQRT(2)*SQRT(SQRT(5) + 1)/2 + SQRT(2)*#i*SQRT(SQRT(5) - 1)/2",
+            ],
+        ),
+        # The solver finds `(-1)^(1/4)*SQRT(ABS(a))`, in which no `#i` stands.
+        (
+            "x^4 + a^2 = 0",
+            [
+                "x = -(SQRT(2) + SQRT(2)*#i)*SQRT(ABS(a))/2",
+                "x = (SQRT(2) + SQRT(2)*#i)*SQRT(ABS(a))/2",
+                "x = -(SQRT(2) - SQRT(2)*#i)*SQRT(ABS(a))/2",
+                "x = (SQRT(2) - SQRT(2)*#i)*SQRT(ABS(a))/2",
+            ],
+        ),
+    ],
+    ids=str,
+)
+def test_a_complex_solution_is_written_as_simplify_writes_it(text, expected):
+    """By soLve, `SOLVE` and `SOLUTIONS` alike, and under a condition too."""
+    answers = solve(parse(text), EXACT, ("x",))
+    assert [answer.text for answer in answers] == expected
+    _solves(text, answers, _SAMPLES)
+    values = ", ".join(answer.removeprefix("x = ") for answer in expected)
+    assert simp(f"SOLVE({text}, x)") == " OR ".join(expected)
+    assert simp(f"SOLUTIONS({text}, x)") == f"[{values}]"
+    assert simp(f"SOLVE({text} AND b = c, x)") == f"({' OR '.join(expected)}) AND b = c"
 
 
 def test_a_polynomial_is_solved_factor_by_factor_where_one_factor_is_not():
@@ -795,7 +838,7 @@ PERIODIC_FAMILIES = [
     ("SOLVE(TAN(x) = 0, x)", "x = pi*@n1"),
     ("SOLVE(TAN(x) = a, x)", "x = ATAN(a) + pi*@n1"),
     ("SOLVE(#e^a = 2, a)", "a = LN(2) + 2*#i*pi*@n1"),
-    ("SOLVE(#e^x = -1, x)", "x = 2*#i*pi*@n1 + #i*pi"),
+    ("SOLVE(#e^x = -1, x)", "x = #i*(2*pi*@n1 + pi)"),
     # The families of the shifted angle, each with the member its principal value
     # gives, though `1 - 7*pi/6` is nearer the origin than `5*pi/6 + 1`.
     (

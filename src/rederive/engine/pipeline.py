@@ -14,25 +14,51 @@ The steps:
 2. During evaluation, `_evaluate` works out calculus heads, and `_commanded` runs
    `FACTOR`, `EXPAND`, `SOLVE` and `RATE`. A calculus head that won't evaluate is kept,
    so `INT(#e^(x^2), x)` comes back as an integral rather than an error.
-3. Reduce the kernels: try each identity and keep it only if it pays (fewer operations
-   or one variable fewer), and apply the rules a Collect or Expand mode requires. The
-   tables at the end of this module list them all.
-4. Put every sum and quotient in normal form (`normal_form`): a sum as a rational
+
+An expression evaluated so then goes through the rest, in `_simplified_fully`; the sides
+of a relation, the parts of a logical expression and the elements of a vector each do. A
+polynomial with integer coefficients needs steps 8 and 12 only, and a number that
+Approximate approximates as it is, step 12 only.
+
+3. Seal what the steps below would undo or could not build (see `sealing`): the answer of
+   a command, until step 11, and each power whose expansion is past reach, except during
+   step 8.
+4. Settle what the rewrites are to see settled, in this order: factorials and gammas of
+   fractions, and signs of an `INTERVAL` (`_numeric`); a conditional in the else case of
+   another (`_spliced_cases`); every root, in the form `roots` writes, after even powers
+   of `ABS`; what the declared intervals decide (`settled`); the cases of a conditional,
+   by what their tests say (`_cases_under_their_tests`); series that diverge
+   (`_divergent`); and what an infinite term absorbs (`_absorbed_by_infinity`).
+5. Reduce the kernels (`_rewritten`): the identities, tried in every mode, then the
+   directions the mode settings ask for. The tables at the end of this module,
+   `_IDENTITIES` and `_DIRECTED`, list every rule in the order it runs, and whether it is
+   kept always or only if it pays (fewer operations or one variable fewer). A matrix
+   product is only distributed over sums, and an expression of more than `_REWRITTEN`
+   nodes skips the step. An integral still standing is tried again, since its integrand
+   may have changed (`_retried`).
+6. Write gammas and the functions defined by factorials as factorials (`_factorials`),
+   and take what multiplies a `+-` under it (`ambiguous_products`).
+7. Take the complex powers of numbers apart into real and imaginary part (`_PARTS`), for
+   the normal form to write.
+8. Put every sum and quotient in normal form (`normal_form_in`): a sum as a rational
    function of its main generator, a product cancelled but not distributed. Each
    kernel's arguments are finished first, taken through all of Simplify (see
    `_finished`), and the kernel is then sealed, one opaque generator whose inside the
-   sum does not rewrite (see `sealing`). This always applies; it is why `(x + 1)^9 +
-   y` expands to a polynomial while `(y + 1)^9 + x` does not, and why `(x^2 + 2*x*y +
-   y^2)/(x^2 - y^2)` becomes `(x + y)/(x - y)`. It also writes a complex value as its
-   real part plus `#i` times its imaginary part, once the complex powers of numbers are
-   taken apart for it (see `_PARTS`), every root as `roots` does, and every number built
-   from square roots as `surds` does.
-5. Follow Derive's spelling conventions: `1/COS(x)^2` as `TAN(x)^2 + 1`, `1/TAN(x)` as
-   `COT(x)`, each reading the kernels of its own family, the others sealed.
-6. Approximate, if the precision mode asks for it.
+   sum does not rewrite. This always applies; it is why `(x + 1)^9 + y` expands to a
+   polynomial while `(y + 1)^9 + x` does not, and why `(x^2 + 2*x*y + y^2)/(x^2 - y^2)`
+   becomes `(x + y)/(x - y)`. It also writes a complex value as its real part plus `#i`
+   times its imaginary part, every root as `roots` does, and every number built from
+   square roots as `surds` does.
+9. Follow Derive's spelling conventions (`_SPELLINGS`): `1/TAN(x)` as `COT(x)`, `n*x^n/x`
+   as `n*x^(n - 1)`, each reading the kernels of its own family, the others sealed.
+10. Take in what multiplies a `+-` once more, for the products of steps 8 and 9.
+11. Put the answers of commands back, in the command's form.
+12. Approximate, if the precision mode asks for it, and in a decimal notation write the
+    coefficients as decimals show them best (`_approximated_finally`).
 
 Every rewrite runs inside a `try`, and one that raises is discarded, keeping the
-previous form. Nothing sympy does can turn a valid entry into an error.
+previous form. Nothing sympy does can turn a valid entry into an error. A rule that does
+more work than its budget allows is left out likewise (see `budget`).
 """
 
 from __future__ import annotations
@@ -115,9 +141,14 @@ from rederive.engine.signs import (
     polar_logarithms,
     real_where_defined,
 )
-from rederive.engine.solution_forms import nsolve_head, solutions_head, solve_head
+from rederive.engine.solution_forms import (
+    complex_written,
+    nsolve_head,
+    solutions_head,
+    solve_head,
+)
 from rederive.engine.solving import minting, oriented, periodic, solutions
-from rederive.engine.surds import surds_written
+from rederive.engine.surds import is_numeric_root, surds_written
 from rederive.engine.to_sympy import (
     CALCULUS_HEADS,
     DEGREE,
@@ -166,7 +197,7 @@ from rederive.syntax import DeriveSyntaxError, parse_expression, write_expressio
 from rederive.syntax.names import BINDING_FUNCTIONS, SETTING_VALUES
 from rederive.syntax.state import ParseState
 
-__all__ = ["approx", "approximated", "simplified", "simplify"]
+__all__ = ["approx", "approximated", "complex_value_written", "simplified", "simplify"]
 
 
 #: `combsimp` is tried only where one of these appears, because on an ordinary
@@ -1929,6 +1960,35 @@ def _finished(value: sp.Basic, context: Context) -> sp.Basic:
         return value
     finally:
         _finishing.reset(token)
+
+
+def complex_value_written(value: sp.Basic, context: Context) -> sp.Basic:
+    """A solution that holds a complex number, as Simplify writes a complex value: its
+    roots of complex numbers taken apart into their real and imaginary parts, and the
+    whole then in the normal form, which writes it about `#i` and every root in it.
+
+    The identities for functions are not tried. The solver has written the functions of
+    a solution as it does in a real one, `#i*TANH(a)`, and trying the trigonometric
+    identities on each of the many roots of a high degree costs far more than writing it.
+
+    A root with a root of a complex number under it stays whole. With the inner one taken
+    apart, the outer is in general a root of a complex number still, in a longer form:
+    in the solutions of a system that hold cube roots, several times as long.
+    """
+    exact = context.with_precision(Precision.EXACT)
+    whole = {
+        power: sealing.Sealed(power)
+        for power in value.atoms(sp.Pow)
+        if is_numeric_root(power)
+        and any(
+            _is_complex_power(inner) or _is_off_the_line(inner)
+            for inner in power.base.atoms(sp.Pow)
+        )
+    }
+    value = _applied(value.xreplace(whole), _PARTS, exact)
+    value = _bounded(value, _symbolic_roots_in_rectangular)
+    value = value.xreplace({sealed: power for power, sealed in whole.items()})
+    return normal_form_in(value, exact, over_numbers=False)
 
 
 #: The arguments being finished by `_finished`.
@@ -5160,12 +5220,17 @@ def _commanded(
     def decide(value: sp.Basic) -> sp.Basic:
         return _transform(value, exact, decide=True)
 
+    def write(value: sp.Basic) -> sp.Basic:
+        return complex_value_written(value, context)
+
     match name:
         case "SOLVE":
             vector = isinstance(values[0], Vector) if values else False
             answer = solve_head(args, divisors, context, decide, vector)
+            answer = complex_written(answer, write)
         case "SOLUTIONS":
             answer = solutions_head(args, divisors, context, decide)
+            answer = complex_written(answer, write)
         case "NSOLVE" | "NSOLUTIONS":
             answer = nsolve_head(args, context, name == "NSOLUTIONS")
         case "RATE":
@@ -5472,8 +5537,8 @@ def _as_factorial(argument: sp.Basic) -> sp.Basic:
 
 # -- the kernel rules --------------------------------------------------------
 #
-# Each rewrite below is one kernel rule. The three tables at the end of the module
-# decide which are tried, in which mode, and whether they must pay.
+# Each rewrite below is one kernel rule. The tables at the end of the module decide which
+# are tried, in which mode, and whether they must pay.
 
 
 def _distributed(expression: sp.Basic) -> sp.Basic:
@@ -7261,7 +7326,7 @@ def _positive_rational(number: sp.Basic) -> bool:
     return bool(number.is_Rational and number.is_positive and number != 1)
 
 
-def _powers_of_logarithms(expression: sp.Basic, order: Sequence[str]) -> sp.Basic:
+def _powers_of_logarithms(expression: sp.Basic, context: Context) -> sp.Basic:
     """Rewrite `#e^(u*LN(b))` as `b^u`, which is what the power means.
 
     Each term of the exponent with a logarithm among its factors becomes a power, and
@@ -7276,7 +7341,7 @@ def _powers_of_logarithms(expression: sp.Basic, order: Sequence[str]) -> sp.Basi
     """
     return expression.replace(
         lambda e: isinstance(e, sp.exp) and e.args[0].has(sp.log),
-        lambda e: _power_of_logarithms(e, order),
+        lambda e: _power_of_logarithms(e, context.order),
         simultaneous=False,
     )
 
@@ -7304,6 +7369,12 @@ def _mainness(argument: sp.Basic, order: Sequence[str]) -> tuple[int, int]:
     if not names:
         return (1, 0)
     return (0, main_order({*names, *order}, order).index(main_order(names, order)[0]))
+
+
+def _sums_of_logarithms(expression: sp.Basic, context: Context) -> sp.Basic:
+    """Each sum of logarithms in its normal form (see `logarithms_written`), every
+    argument finished by the one entry for it, `_finished`."""
+    return logarithms_written(expression, context, lambda a: _finished(a, context))
 
 
 def _collected_powers(expression: sp.Basic, context: Context) -> sp.Basic:
@@ -7987,12 +8058,9 @@ def _plain_angle(angle: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
 #
 # Every rewrite above is a rule about kernels: the trigonometric, logarithmic,
 # exponential, sign, arc and radical calls an expression is a rational function of.
-# Three tables, applied by one driver, decide where each is used: identities tried in
-# every mode and kept if they pay; directions requested by mode settings; and spelling
-# conventions applied after the normal form. The output vocabulary is the one spelling
-# applied first, because the identities are stated in it: `TANH(z)` becomes
-# `(#e^(2*z) - 1)/(#e^(2*z) + 1)` only if written as exponentials before denominators
-# are cleared.
+# Four tables, applied by one driver, `_applied`, decide where each is used: identities
+# tried in every mode; directions requested by mode settings; numeric powers taken apart
+# for the normal form; and spelling conventions applied after it.
 
 
 class _Rule(NamedTuple):
@@ -8000,34 +8068,39 @@ class _Rule(NamedTuple):
 
     `kept` decides whether to take the result: `_gated` keeps it if it pays, `forced`
     always. `yields_to` names a mode setting for which this rule is the Auto behavior,
-    so it is skipped when that setting isn't Auto: `1/COS(x)^2` becomes `TAN(x)^2 + 1`
-    only while Trigpower is Auto, not under Cosines.
+    so it is skipped when that setting isn't Auto: `n*x^n/x` becomes `n*x^(n - 1)` only
+    while Exponential is Auto, not under Expand.
 
     `opens` is the set of kinds of kernel the rule reads (see `sealing.KINDS`). Every
     other kernel is sealed while it runs, one opaque thing it does not rewrite inside:
     an empty set seals every kind. A rule without the set, `opens` None, reads every
     kind, and nothing is sealed for it.
+
+    `in_context` says that the rewrite takes the context after the expression, for the
+    order list, the declared intervals or the settings it writes by.
     """
 
     name: str
-    rewrite: Rewrite
+    rewrite: Rewrite | Callable[[sp.Basic, Context], sp.Basic]
     kept: Callable[[sp.Basic, Rewrite], sp.Basic]
     reason: str
     yields_to: str | None = None
     #: A rule for the form of exact answers only: under Approximate the numbers it
     #: would rewrite are approximations, which another form would round again.
     exact_only: bool = False
-    #: The work the rule may do (see `budget.REWRITING`).
-    work: int = budget.REWRITING
+    #: The work the rule may do (see `budget.REWRITING`), or None for a rule that always
+    #: runs to its end, as the definitions must: later steps count on them.
+    work: int | None = budget.REWRITING
     opens: frozenset[str] | None = None
+    in_context: bool = False
 
 
 def _rewritten(expression: sp.Basic, context: Context) -> sp.Basic:
-    """Reduce the kernels: apply every identity that pays, then every requested
-    direction.
+    """Reduce the kernels: apply the identities, then every requested direction.
 
-    Works on the vocabulary `_by_definition` produces, and runs before the normal form,
-    which tidies up the sums the rules leave.
+    Runs before the normal form, which tidies up the sums the rules leave. An expression
+    that holds a matrix has its matrix products distributed over sums and nothing else
+    (see `_distributed`).
 
     A lone variable or rational number is returned at once. It is no kernel and holds
     none: every rule here rewrites a call, a power, a sum or a product, or a constant
@@ -8039,20 +8112,10 @@ def _rewritten(expression: sp.Basic, context: Context) -> sp.Basic:
         return expression
     if expression.has(sp.MatrixExpr, Vector):
         return forced(expression, _distributed)
-    # Before the definitions, which turn its hyperbolic leftovers into exponentials.
-    expression = forced(expression, _complex_constants)
-    expression = forced(expression, _symmetries)
-    expression = _by_definition(expression)
     expression = _applied(expression, _IDENTITIES, context)
     for setting, directions in _DIRECTED.items():
         rules = directions.get(getattr(context, setting), ())
         expression = _applied(expression, rules, context)
-    # Not in the tables, whose rules don't see the order list. Following the original,
-    # the exponential stays under Collect.
-    if context.exponential != Direction.COLLECT:
-        expression = forced(
-            expression, lambda e: _powers_of_logarithms(e, context.order)
-        )
     return expression
 
 
@@ -8151,7 +8214,7 @@ def _spelled(expression: sp.Basic, context: Context) -> sp.Basic:
     """Apply Derive's spelling conventions after the normal form.
 
     Running last means nothing rewrites them afterwards. Each is the form Derive prints,
-    shorter or not: `1/COS(x)^2` is `TAN(x)^2 + 1`, and `1/TAN(x)` is `COT(x)`.
+    shorter or not: `n*x^n/x` is `n*x^(n - 1)`, and `1/TAN(x)` is `COT(x)`.
     """
     if expression.has(sp.MatrixExpr, Vector):
         return expression
@@ -8216,11 +8279,7 @@ def _applied(
         if rule.exact_only and context.precision is Precision.APPROXIMATE:
             continue
         rewrite = rule.rewrite
-        if rewrite is logarithms_written:
-            rewrite = partial(
-                rewrite, context=context, finish=lambda a: _finished(a, context)
-            )
-        elif rewrite in _IN_CONTEXT:
+        if rule.in_context:
             rewrite = partial(rewrite, context=context)
         if rule.opens is None:
             expression = _within_budget(expression, rule.kept, rewrite, rule.work)
@@ -8243,10 +8302,12 @@ def _within_budget(
     expression: sp.Basic,
     kept: Callable[[sp.Basic, Rewrite], sp.Basic],
     rewrite: Rewrite,
-    work: int = budget.REWRITING,
+    work: int | None = budget.REWRITING,
 ) -> sp.Basic:
     """`kept(expression, rewrite)`, or `expression` if the rule runs out of `work`, the
-    work one rewrite may do (see `budget.REWRITING`)."""
+    work one rewrite may do (see `budget.REWRITING`); None sets no limit."""
+    if work is None:
+        return kept(expression, rewrite)
     found = within(work, lambda: kept(expression, rewrite))
     return expression if found is None else found
 
@@ -8544,13 +8605,24 @@ def _powers_into_exponentials(expression: sp.Basic) -> sp.Basic:
 #: takes `#i` out for it reads them too.
 _UNSEALED = frozenset({sealing.ROOT, sealing.EXPONENTIAL, sealing.SIGN})
 
-#: The rules that take the context (see `_applied`).
-_IN_CONTEXT = (_collected_powers, _collected_by_pieces, _simpler_arcs, rectangular_form)
-
 #: Identities tried in every mode. Gated ones are kept when `pays` says the result is
 #: simpler; forced ones always apply, since gating would keep a side that is merely no
 #: longer.
+#:
+#: The definitions come before the identities stated in the words they leave: `TANH(z)`
+#: becomes `(#e^(2*z) - 1)/(#e^(2*z) + 1)` only if written as exponentials before
+#: denominators are cleared. The two rules before them read or leave hyperbolic
+#: functions, which the definitions turn into exponentials.
 _IDENTITIES = (
+    _Rule("complex constants", _complex_constants, forced,
+          "#i^#i is #e^(-pi/2): a power of a number to a complex exponent is its "
+          "principal value", work=None),
+    _Rule("symmetries", _symmetries, forced,
+          "SIGN(SINH(u)) is SIGN(u) and COSH(ABS(u)) is COSH(u), for a real u: odd "
+          "increasing functions and even ones", work=None),
+    _Rule("definitions", _by_definition, forced,
+          "SEC(x) is 1/COS(x): a function that is another spelling, written out",
+          work=None),
     _Rule("arcs off the line", arcs_off_the_line, forced,
           "ASIN(2) is pi/2 - #i*LN(SQRT(3) + 2): a complex value in rectangular form"),
     _Rule("parts of powers", _parts_of_powers, forced,
@@ -8564,7 +8636,7 @@ _IDENTITIES = (
           "(COS(x) + #i*SIN(x))*(COS(x) - #i*SIN(x)) is COS(x)^2 + SIN(x)^2: the "
           "products and denominators with #i multiplied out before the rules that read "
           "the real and imaginary parts",
-          opens=_UNSEALED),
+          opens=_UNSEALED, in_context=True),
     _Rule("signs", folded_signs, forced,
           "ABS(u)*SIGN(u) is u and u/ABS(u) is SIGN(u), for a real u"),
     _Rule("signs of reciprocals", _signs_of_reciprocals, forced,
@@ -8588,7 +8660,8 @@ _IDENTITIES = (
     # The arc and angle rules are our own: sympy doesn't collect these arcs, shorten
     # their arguments, or have rules spanning two angles.
     _Rule("simpler arcs", _simpler_arcs, _gated,
-          "ASIN(u/SQRT(u^2 + 1)) is ATAN(u): an arc about the shorter argument"),
+          "ASIN(u/SQRT(u^2 + 1)) is ATAN(u): an arc about the shorter argument",
+          in_context=True),
     _Rule("complementary arcs", _complementary_arcs, forced,
           "ASIN(u) + ACOS(u) is pi/2 and ATAN(u) + ATAN(1/u) is pi*SIGN(u)/2"),
     _Rule("arctangent sums", _arc_tangent_sums, forced,
@@ -8611,7 +8684,8 @@ _IDENTITIES = (
 )
 
 #: Directions, keyed by mode setting and value. Auto rules mean "only where it
-#: cancels" and are gated; Collect and Expand are instructions and forced. No rule
+#: cancels" and are gated, but for those that write one form of their own (logarithms,
+#: and powers of them); Collect and Expand are instructions and forced. No rule
 #: ignores domains: the logarithm rules take out only factors proved positive, and the
 #: power rules keep sympy's validity check for `(#e^z)^k -> #e^(k*z)`. Only the
 #: direction is chosen here.
@@ -8681,20 +8755,23 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
     # form (see `logarithms_written`).
     "logarithm": {
         Direction.AUTO: (
-            _Rule("sums of logarithms", logarithms_written, forced,
+            _Rule("sums of logarithms", _sums_of_logarithms, forced,
                   "LN(x^2 + 1) - LN(x) is -LN(x/(x^2 + 1)): positive factors split "
-                  "out, collected and joined again"),
+                  "out, collected and joined again", in_context=True),
         ),
         Direction.COLLECT: (
-            _Rule("collected logarithms", logarithms_written, forced,
-                  "LN(x)/2 + LN(y^2 + 1) is LN(SQRT(x)*(y^2 + 1)) where 6.2 allows it"),
+            _Rule("collected logarithms", _sums_of_logarithms, forced,
+                  "LN(x)/2 + LN(y^2 + 1) is LN(SQRT(x)*(y^2 + 1)) where 6.2 allows it",
+                  in_context=True),
         ),
         Direction.EXPAND: (
-            _Rule("expanded logarithms", logarithms_written, forced,
+            _Rule("expanded logarithms", _sums_of_logarithms, forced,
                   "LN(x*(y^2 + 1)) is LN(x) + LN(y^2 + 1), and LN(x^2) is "
-                  "2*LN(ABS(x)): positive factors and powers split out"),
+                  "2*LN(ABS(x)): positive factors and powers split out",
+                  in_context=True),
         ),
     },
+    # Under Collect a power stays the exponential it is written as, as in Derive.
     "exponential": {
         Direction.AUTO: (
             _Rule("powers joined", _on_powers(_powers_joined), _gated,
@@ -8703,6 +8780,9 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
                   "a power of a sum split, where it is shorter"),
             _Rule("expand_power_base", _on_powers(sp.expand_power_base), _gated,
                   "a power of a product split, where it is shorter"),
+            _Rule("powers of logarithms", _powers_of_logarithms, forced,
+                  "#e^(u*LN(b)) is b^u, which is what the power means",
+                  work=None, in_context=True),
         ),
         Direction.COLLECT: (
             _Rule("powers joined", _on_powers(_powers_joined), forced,
@@ -8715,6 +8795,9 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
                   "a power of a sum split"),
             _Rule("expand_power_base", _on_powers(sp.expand_power_base), forced,
                   "a power of a product split"),
+            _Rule("powers of logarithms", _powers_of_logarithms, forced,
+                  "#e^(u*LN(b)) is b^u, which is what the power means",
+                  work=None, in_context=True),
         ),
     },
 }
@@ -8736,7 +8819,8 @@ _PARTS = (
 _SPELLINGS = (
     _Rule("collected powers", _collected_powers, forced,
           "powers of one base are one power: n*x^n/x is n*x^(n - 1)",
-          yields_to="exponential", opens=frozenset({sealing.EXPONENTIAL})),
+          yields_to="exponential", opens=frozenset({sealing.EXPONENTIAL}),
+          in_context=True),
     _Rule("powers of #e", _powers_of_e, forced,
           "#e/2 + #e^(-1)/2 is #e^(-1)*(#e^2 + 1)/2: #e collected like a variable",
           opens=frozenset()),
@@ -8745,7 +8829,7 @@ _SPELLINGS = (
     _Rule("collected by pieces", _collected_by_pieces, forced,
           "x*SIGN(x) + SIGN(x) is (x + 1)*SIGN(x): one polynomial beside each "
           "piecewise factor, as a spline is written", exact_only=True,
-          opens=frozenset({sealing.SIGN, sealing.CALL})),
+          opens=frozenset({sealing.SIGN, sealing.CALL}), in_context=True),
     _Rule("signs", folded_signs, forced,
           "a^2*SIGN(a) is a*ABS(a), for the products the normal form multiplied out",
           exact_only=True, opens=frozenset({sealing.SIGN})),

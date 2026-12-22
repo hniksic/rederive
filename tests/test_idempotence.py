@@ -293,7 +293,7 @@ SETTLES_LATER = {
     ),
     "FACTOR(x^2 - 5*x + 7, Complex)": (
         "a factorization keeps the command's form, as FACTOR(12) is 2^2*3; read back it "
-        "is an expression, and Simplify writes its complex numbers in rectangular form"
+        "is a product, and Simplify multiplies the factors holding #i together"
     ),
     "2*FACTOR(x^2 - 5*x + 7, Complex)": "as for the factorization above",
 }

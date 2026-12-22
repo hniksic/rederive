@@ -1151,10 +1151,6 @@ def test_no_rewrite_changes_a_lone_variable_or_a_rational_number():
         Context(branch=Branch.ANY),
     ]
     for value in lone:
-        assert pipeline._complex_constants(value) is value
-        assert pipeline._symmetries(value) is value
-        assert pipeline._by_definition(value) is value
-        assert pipeline._powers_of_logarithms(value, Context().order) is value
         for context in contexts:
             for table in _rule_tables():
                 assert pipeline._applied(value, table, context) is value
@@ -1170,6 +1166,21 @@ def test_a_lone_variable_or_a_rational_number_goes_through_no_rewrite(monkeypatc
             assert pipeline._rewritten(value, context) is value
     with pytest.raises(AssertionError, match="a rule was applied"):
         pipeline._rewritten(sp.I, Context())
+
+
+def test_a_definition_is_written_out_however_much_work_it_is(monkeypatch):
+    """The rules without a budget run to their end where every budget is spent: `MAX` of
+    many variables is written out, and no other definition beside it is lost."""
+    monkeypatch.setattr(pipeline, "within", lambda limit, compute: None)
+    x, y = sp.symbols("x y", real=True)
+    for value, written in (
+        (sp.Max(x, y), sp.Abs(x - y) / 2 + x / 2 + y / 2),
+        (sp.sec(x), 1 / sp.cos(x)),
+        (sp.I**sp.I, sp.exp(-sp.pi / 2)),
+        (sp.sign(sp.sinh(x)), sp.sign(x)),
+        (sp.exp(x * sp.log(y)), y**x),
+    ):
+        assert pipeline._rewritten(value, Context()) == written
 
 
 def test_numbers_over_roots_are_looked_for_before_a_walk_that_rewrites_only_them():

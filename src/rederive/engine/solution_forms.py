@@ -29,6 +29,17 @@ found, `[]` when there are none.
 
 A call of none of these forms stays as it is written. The answers are built from the
 first argument as simplified, with equations not decided (see `pipeline._commanded`).
+
+An exact solution that holds a complex number, `#i` or a root of a negative number, is
+written by the code that writes a complex value in Simplify, so that Simplify leaves it
+as it is: the solver finds a value and composes no form for it. So the solutions of `x^2
++ x + a^2 + 1 = 0` are `-1/2 + #i*SQRT(4*a^2 + 3)/2` and its conjugate, and those of `x^2
+= 1 + 2*#i` have the root in rectangular form (see `pipeline.complex_value_written`).
+What Simplify does further, in its rules for functions and in roots of complex numbers
+under other roots, is not done: it may still rewrite `#i*TANH(a)`, over the exponential,
+or `COS(pi/16)`, in radicals. Every other solution is written in normal form as a
+quotient, `(1 - a)/2`, for which Simplify gives `1/2 - a/2`, since sympy multiplies a
+number into a sum as it builds the product.
 """
 
 from __future__ import annotations
@@ -85,7 +96,7 @@ from rederive.engine.to_sympy import (
     in_degrees,
 )
 
-__all__ = ["nsolve_head", "solutions_head", "solve_head"]
+__all__ = ["complex_written", "nsolve_head", "solutions_head", "solve_head"]
 
 #: The solution domains the third argument may name.
 _DOMAIN_WORDS = ("Real", "Complex")
@@ -882,6 +893,41 @@ def _restored(
     if answer is None or not strings:
         return answer
     return answer.xreplace(strings)
+
+
+# -- complex values -------------------------------------------------------------
+
+
+def complex_written(
+    answer: sp.Basic | None, write: Callable[[sp.Basic], sp.Basic]
+) -> sp.Basic | None:
+    """`answer` of soLve, `SOLVE` or `SOLUTIONS` with each value in it that holds a
+    complex number written by `write` (see the module's docstring). A value under a
+    condition is written with its condition."""
+    if isinstance(answer, Vector | sp.And | sp.Or):
+        parts = [complex_written(part, write) for part in answer.args]
+        if all(new is old for new, old in zip(parts, answer.args, strict=True)):
+            return answer
+        return answer.func(*parts)
+    if isinstance(answer, sp.Equality) and isinstance(answer.lhs, sp.Symbol):
+        value = complex_written(answer.rhs, write)
+        if value is answer.rhs:
+            return answer
+        return sp.Eq(answer.lhs, value, evaluate=False)
+    if isinstance(answer, sp.Expr) and _holds_complex_number(answer):
+        return write(answer)
+    return answer
+
+
+def _holds_complex_number(value: sp.Expr) -> bool:
+    """Whether a number that is not real, `#i` or a root of a negative number, stands
+    in `value`."""
+    return any(
+        isinstance(part, sp.Expr)
+        and part.is_number
+        and part.is_extended_real is False
+        for part in sp.preorder_traversal(value)
+    )
 
 
 # -- SOLVE ----------------------------------------------------------------------

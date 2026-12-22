@@ -3336,14 +3336,6 @@ class _Pair:
         ]
 
 
-def _signed_root(value: sp.Basic) -> sp.Basic:
-    """The principal square root of `value` as `_root_of_sum` writes it, or `#i` times
-    that of `-value` where `value` is proved negative."""
-    if value.is_negative:
-        return sp.I * _root_of_sum(-value)
-    return _root_of_sum(value)
-
-
 def _root_of_sum(value: sp.Basic) -> sp.Basic:
     """The square root of `value` with its rational content taken out: `SQRT(SQRT(c)/12
     + u/24)` is `SQRT(6)*SQRT(2*SQRT(c) + u)/12`."""
@@ -3384,8 +3376,7 @@ _Split = tuple[list[tuple[sp.Basic, sp.Basic, int]], list[tuple["_Pair", int]]]
 def _split_even(polynomial: sp.Poly) -> _Split | None:
     """The roots of a polynomial in the square of its variable, as single roots and
     conjugate pairs with their multiplicities, or None unless there is a pair. A
-    single root `y` of the inner polynomial gives `+-SQRT(y)`, written `+-#i*SQRT(-y)`
-    where `y` is proved negative."""
+    single root `y` of the inner polynomial gives `+-SQRT(y)`."""
     if polynomial.degree() < 4 or any(k % 2 for (k,), _ in polynomial.terms()):
         return None
     inner = sp.Poly.from_dict(
@@ -3398,7 +3389,7 @@ def _split_even(polynomial: sp.Poly) -> _Split | None:
         return None
     singles, pairs = split
     rooted = [
-        (sp.sqrt(scale), sign * _signed_root(value), count)
+        (sp.sqrt(scale), sign * _root_of_sum(value), count)
         for scale, value, count in singles
         for sign in (1, -1)
     ]
@@ -10914,8 +10905,9 @@ def _equated(variable: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic
     `SIN(2*x) = COS(3*x)` is `pi/10`, not the arctangent of a nest of radicals, and
     `LN(72/53)/10` isn't split into the logarithms of primes. A family of solutions is
     its offset so written, plus its multiples of the step, each in normal form: `pi/4 +
-    pi*@n1`, not `pi*(@n1 + 1/4)`, and `1 + #i*pi/LN(2) + 2*#i*pi*@n1/LN(2)`, not one
-    quotient."""
+    pi*@n1`, not `pi*(@n1 + 1/4)`, and `1 + pi*@n1/LN(2)`, not one quotient. A value with
+    a complex number in it is written once it is an answer (see
+    `pipeline.complex_value_written`)."""
     return _relation(sp.Eq, variable, _value_written(value, context))
 
 

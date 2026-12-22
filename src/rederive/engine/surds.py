@@ -38,6 +38,7 @@ from functools import reduce
 from itertools import chain, combinations
 
 import sympy as sp
+from sympy.core.cache import cacheit
 from sympy.solvers.diophantine.diophantine import diop_DN
 
 from rederive.engine import budget, positivity
@@ -46,7 +47,13 @@ from rederive.engine.expanding import _BOUND
 from rederive.engine.reach import POWER_DIGITS, digits
 from rederive.engine.to_sympy import replaced_in
 
-__all__ = ["factors_with_surds", "is_surd_number", "power_of_unit", "surds_written"]
+__all__ = [
+    "factors_with_surds",
+    "is_numeric_root",
+    "is_surd_number",
+    "power_of_unit",
+    "surds_written",
+]
 
 #: The most independent roots a number may be written over: the primes under its square
 #: roots and the roots of sums. It is a sum of up to two to that power terms, 64 here,
@@ -81,7 +88,7 @@ def surds_written(expression: sp.Basic) -> sp.Basic:
     """`expression` with every number in it that is built from square roots written (see
     the module's docstring), but for the operands of a head that binds a variable."""
     if not isinstance(expression, sp.Basic) or not any(
-        map(_is_numeric_root, expression.atoms(sp.Pow))
+        map(is_numeric_root, expression.atoms(sp.Pow))
     ):
         return expression
     return _walked(expression, {})
@@ -167,12 +174,14 @@ def is_surd_number(expression: sp.Basic) -> bool:
     )
 
 
-def _is_numeric_root(power: sp.Pow) -> bool:
+def is_numeric_root(power: sp.Pow) -> bool:
+    """Whether `power` is a root of a number, or a power of one."""
     return bool(
         power.exp.is_Rational and not power.exp.is_Integer and power.base.is_number
     )
 
 
+@cacheit
 def _number(number: sp.Expr) -> sp.Expr | None:
     """A number built from square roots, written, or None where it stays as it is."""
 
@@ -416,6 +425,7 @@ def _roots_of_sums(number: sp.Expr) -> set[sp.Pow]:
 # -- odd roots -------------------------------------------------------------------------
 
 
+@cacheit
 def _odd_root(power: sp.Pow) -> sp.Expr:
     """A root whose order has an odd factor `m`, of a number built from square roots,
     without that factor where the number is `r*s^m`, for a rational `r` and an `s` of the
