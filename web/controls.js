@@ -140,6 +140,29 @@ export function enable(buttons, name, on) {
   if (button !== undefined) button.disabled = !on;
 }
 
+// The names of an axis or a parameter, which drop the menu of the names that can take
+// their place. What they read, sign of a menu and all, and whether they have one is
+// Python's to say, with `show`; without a menu they are mere words. The menu stands
+// inside `where`, what it offers is asked for as it is raised, and `picked` is told
+// the name chosen.
+export function naming(where, offered, picked) {
+  const element = document.createElement('button');
+  element.className = 'plot-naming';
+  element.tabIndex = -1;
+  element.addEventListener('click', () => {
+    unfold(where, element, offered, (name) => picked(name));
+  });
+  return {
+    element,
+    show(tag) {
+      const { text, opens } = tag || { text: '', opens: false };
+      element.textContent = text;
+      element.disabled = !opens;
+      element.style.display = text ? '' : 'none';
+    },
+  };
+}
+
 // The menu a right click raises, where the click was and inside the element it
 // is put in.
 //

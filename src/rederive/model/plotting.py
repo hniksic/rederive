@@ -11,16 +11,16 @@ is read from the pure-Python `Node`, so this module is testable without an engin
 An expression has a reading in a 2D window and one in a 3D window, either possibly
 none: `SIN(x)` is a curve in the plane and the surface `z = SIN(x)` in space, and
 `x^2 + y^2 = 4` is a circle in the plane and a cylinder in space. The window the plot
-goes to decides which is drawn. Where no window is open, the expression chooses, by
-the rules of section 5's table, first match wins. The reading in the plane is in
-Cartesian coordinates; a polar window reads it in its own (see `Plot.reread`).
+goes to decides which is drawn. Where no window is open, the expression chooses (see
+`Readings.chosen`). The reading in the plane is in Cartesian coordinates; a polar window
+reads it in its own (see `Plot.reread`).
 
-Each shape takes a fixed number of variables, one for a curve and two for a surface. An
-expression in more than its window can draw it over is drawn over some of them, and the
-others get sliders there: it is read as if those were numbers (see `Readings.reading`).
-Where no window is open, the variables on the order list are taken to be the axes, so
-`a*x` is a curve over x with a slider for a rather than a surface (see
-`Readings.chosen`).
+In a window, each name is a variable or a number for every plot there, and the window
+knows which (see `plot.sliders.Roles`). Reading an expression decides it for the names
+the window doesn't know yet: the variables on the order list, the letter an equation is
+solved for, and where that leaves nothing to draw over, the other names, from the end of
+the alphabet backward, are variables. All others are numbers, set by sliders, and the
+expression is read as if it held numbers in their place (see `Readings.reading`).
 
 Some precedence choices stand out: `[SIN(t), COS(t)]` is a parametric pair rather
 than a two-curve family (two curves are just two Plot commands into the same window),
@@ -41,13 +41,14 @@ size), one per direction.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from functools import cached_property
+from itertools import chain, count
 
 from rederive.model.expr import Kind, Node
 from rederive.model.settings import Settings
-from rederive.plot.model import ANGLE, RADIUS, names_in, solutions
+from rederive.plot.model import ANGLE, AXES, RADIUS, names_in, solutions
 from rederive.plot.protocol import (
     Add,
     Member,
@@ -57,6 +58,7 @@ from rederive.plot.protocol import (
     WindowKind,
     dimension,
 )
+from rederive.plot.sliders import Roles
 from rederive.syntax import write_expression
 from rederive.syntax.names import GREEK_NAMES
 
@@ -85,19 +87,6 @@ COMBINATIONS = frozenset({Kind.NOT, Kind.AND, Kind.OR, Kind.XOR, Kind.IMP, Kind.
 #: The kinds a member of a vector can have in a 2D window.
 FLAT = frozenset({PlotKind.CURVE, PlotKind.IMPLICIT, PlotKind.REGION})
 
-#: The floor of a surface given as `z = f(x)`, `z = f(y)` or `z = c`.
-FLOOR = ("x", "y")
-
-#: The axes of space, among which an equation in two variables or fewer is a surface
-#: in a 3D window, free along the axes it doesn't hold.
-SPACE = ("x", "y", "z")
-
-#: Both kinds of window, for the reading that chooses between them.
-EITHER = frozenset(WindowKind)
-
-#: The most variables any shape is drawn over: the three of an implicit surface.
-MOST = 3
-
 
 class Unplottable(Exception):
     """The expression can't be plotted; the message says why."""
@@ -120,6 +109,16 @@ class Plotted:
     as they are written.
 
     `sliders` are the variables it isn't drawn over, each set by a slider.
+
+    `axes` are the names along the two axes of a curve or a region that holds only one
+    variable or none, the other name one that it doesn't hold.
+
+    `turned` are the variables the user put on the angle and the distance of polar
+    coordinates, "" for either that is left to the usual reading (see `Plot.curve`).
+
+    `places` says on which axis, counted from 0, each variable stands whose axis later
+    plots of the window follow. A plain expression in x stands over whatever axis is
+    horizontal, which says nothing about where an equation has its x.
     """
 
     kind: PlotKind
@@ -129,6 +128,9 @@ class Plotted:
     members: tuple[Plotted, ...] = ()
     written: Node | None = None
     sliders: tuple[str, ...] = ()
+    axes: tuple[str, ...] = ()
+    turned: tuple[str, str] = ("", "")
+    places: Mapping[str, int] = field(default_factory=dict, compare=False)
 
     @property
     def options(self) -> Options:
@@ -137,47 +139,148 @@ class Plotted:
             variables=self.variables,
             vertical=self.vertical,
             members=tuple(
-                Member(member.kind, member.variables, member.vertical, member.sliders)
+                Member(
+                    member.kind,
+                    member.variables,
+                    member.vertical,
+                    member.sliders,
+                    member.axes,
+                )
                 for member in self.members
             ),
             sliders=self.sliders,
+            axes=self.axes,
+            turned=self.turned,
         )
 
 
 @dataclass(frozen=True)
 class _Scope:
-    """What a reading may be: the kinds of window it may be drawn in, and whether
-    names are free to be axes they don't appear in.
+    """What a reading is made for: the kind of window, and what is known of its axes.
 
-    `floor` says whether x and y are free to be the floor of `z = f(x)`, neither having
-    a value, and `space` whether x, y and z are free to be the axes of an equation in
-    two of them.
+    `places` are the axes the window has its variables on, `lifted` the letters that
+    equations have alone on the left, `order` the order list, and `taken` the names that
+    an axis along which nothing varies can't go by, since they stand for something.
     """
 
-    windows: frozenset[WindowKind]
-    floor: bool
-    space: bool
+    kind: WindowKind
+    places: Mapping[str, int]
+    lifted: frozenset[str]
+    order: tuple[str, ...]
+    taken: Callable[[str], bool]
+
+    @property
+    def flat(self) -> bool:
+        return self.kind is WindowKind.TWO_D
+
+    @property
+    def size(self) -> int:
+        """How many axes the window has."""
+        return 2 if self.flat else 3
 
     def allows(self, plotted: Plotted | None) -> bool:
         """Whether `plotted` is a reading of this scope."""
-        return plotted is not None and dimension(plotted.kind) in self.windows
+        return plotted is not None and dimension(plotted.kind) is self.kind
 
-    def only(self, kind: WindowKind) -> _Scope:
-        """This scope narrowed to windows of `kind`.
+    def holding(self, places: Mapping[str, int]) -> _Scope:
+        """This scope with the axes of some more variables, for what is read next."""
+        return replace(self, places={**places, **self.places})
 
-        In the plane, x and y are no floor, so `z = x^2` is the curve it is with z on
-        the vertical axis."""
-        floor = self.floor and kind is WindowKind.THREE_D
-        return replace(self, windows=frozenset({kind}), floor=floor)
+    def arranged(self, names: Sequence[str]) -> list[str]:
+        """The variables `names` of an equation or an inequality on the window's axes,
+        horizontal first and the vertical one last, "" for an axis that none is on.
 
-    def without(self, sliders: Sequence[str]) -> _Scope:
-        """This scope with `sliders` set by sliders, so that none of them is free to be
-        an axis."""
-        return replace(
-            self,
-            floor=self.floor and not set(FLOOR) & set(sliders),
-            space=self.space and not set(SPACE) & set(sliders),
+        One the window has an axis for goes there. Then come the letter an equation has
+        alone on the left, which is the height (see `_rises`), and x, y and z on the
+        axes of their names, and the rest take the free axes in the engine's order.
+        """
+        slots = [""] * self.size
+        waiting = sorted(names, key=lambda name: name not in self.lifted)
+
+        def put(name: str, at: int | None) -> None:
+            if at is not None and at < len(slots) and not slots[at]:
+                slots[at] = name
+                waiting.remove(name)
+
+        for name in list(waiting):
+            put(name, self.places.get(name))
+        for name in list(waiting):
+            if name in self.lifted and self._rises(name, names):
+                put(name, len(slots) - 1)
+        for name in list(waiting):
+            put(name, self._natural(name))
+        for name in [name for name in names if name in waiting]:
+            put(name, slots.index("") if "" in slots else None)
+        return slots
+
+    def floor(self, names: Sequence[str]) -> list[str]:
+        """The variables of an expression in space on the two horizontal axes, "" for an
+        axis that none is on."""
+        slots = ["", ""]
+        rest = []
+        for name in names:
+            at = self.places.get(name, self._natural(name))
+            if at in (0, 1) and not slots[at]:
+                slots[at] = name
+            else:
+                rest.append(name)
+        for name in rest:
+            slots[slots.index("")] = name
+        return slots
+
+    def filled(self, slots: Sequence[str]) -> tuple[str, ...]:
+        """`slots` with a name for each axis that none is on, along which nothing
+        varies: that of the axis, or another letter where that one stands for
+        something."""
+        found = list(slots)
+        for at, name in enumerate(found):
+            if not name:
+                letters = chain(
+                    (_named(self.order)[at],),
+                    "wvutsrqponmlkjihgfedcbaxyz",
+                    (f"x{number}" for number in count(1)),
+                )
+                found[at] = next(
+                    one
+                    for one in letters
+                    if one not in found
+                    and not self.taken(one)
+                    and self.places.get(one, at) == at
+                )
+        return tuple(found)
+
+    def _natural(self, name: str) -> int | None:
+        """The axis of x, y or z. In the plane, z shares the vertical one with y."""
+        if name not in AXES:
+            return None
+        return min(_named(self.order).index(name), self.size - 1)
+
+    def _rises(self, name: str, names: Sequence[str]) -> bool:
+        """Whether `name`, alone on the left of an equation in `names`, is its height.
+
+        It is, but for a name that has a horizontal axis of its own and stands beside
+        others that have one: `x = SIN(y)` is a curve along the y axis, and `y = x` in
+        space the plane over that line. An equation in all three axes is a surface over
+        the other two.
+        """
+        if self._natural(name) == self.size - 1:
+            return True
+        if name not in AXES and name not in self.order:
+            return True
+        others = [other for other in names if other != name]
+        if self.size == 3 and len(others) == 2:
+            return True
+        return bool(others) and not any(
+            other in AXES or other in self.order for other in others
         )
+
+
+def _named(order: Sequence[str]) -> tuple[str, str, str]:
+    """The names of the axes x, y and z, y first where the order list has it so."""
+    x, y, z = AXES
+    if x in order and y in order and order.index(y) < order.index(x):
+        return y, x, z
+    return x, y, z
 
 
 @dataclass(frozen=True)
@@ -185,119 +288,186 @@ class Readings:
     """What an expression is in each kind of window, and where none is open.
 
     `node` is its tree, `names` its variables, most main first, and `order` the order
-    list, whose variables are the likeliest axes.
+    list, whose variables are the likeliest axes. `assigned` tells whether the session
+    gives a name a value.
     """
 
     node: Node
     names: tuple[str, ...]
     order: tuple[str, ...]
-    scope: _Scope
+    assigned: Callable[[str], bool]
 
     def reading(
         self,
         kind: WindowKind,
+        roles: Roles | None = None,
         polar: bool = False,
-        over: Sequence[str] | None = None,
+        first: str = "",
     ) -> Plotted | None:
         """The reading in a window of `kind`, if there is one, the coordinates of a 2D
         window being `polar` or not.
 
-        An expression the window can draw as it is has no sliders. Of one in more
-        variables than that, as many as the window can draw it over become its plot
-        variables, those `_ranked` first before others, and the rest sliders.
-
-        `over` names the plot variables instead: those and no others.
+        `roles` says which names are variables and which numbers there; the expression
+        is drawn over the variables it holds. It holds more than its shape takes where
+        names meet that never did, such as t and x in `SIN(x - t)`. Then the likelier
+        ones are drawn over, `first` before all, and the others get sliders. Names the
+        window doesn't know become one or the other (see `_wanted`).
         """
-        scope = self.scope.only(kind)
-        if over is not None:
-            return self._over(over, scope)
-        return self._most(self.names, scope, polar)
+        roles = roles or Roles()
+        scope = _Scope(
+            kind,
+            roles.axes,
+            frozenset(_lifted(self.node)),
+            self.order,
+            self.assigned,
+        )
+        wanted = self._wanted(kind, roles, polar, first)
+        for many in range(len(wanted), -1, -1):
+            found = self._over(wanted[:many], scope)
+            if found is not None:
+                return replace(found, turned=roles.turned_in(wanted[:many]))
+        return None
 
     @cached_property
     def flat(self) -> Plotted | None:
-        """The reading in a 2D window with Cartesian coordinates."""
+        """The reading in a new 2D window."""
         return self.reading(WindowKind.TWO_D)
 
     @cached_property
     def solid(self) -> Plotted | None:
-        """The reading in a 3D window."""
+        """The reading in a new 3D window."""
         return self.reading(WindowKind.THREE_D)
 
     @cached_property
     def chosen(self) -> Plotted | None:
         """The reading drawn where no window is open, which opens one of its kind.
 
-        The variables on the order list are the plot variables there, as many of them
-        as can be, and all others are sliders. They make a picture in space where they
-        are two in a plain expression or three in an equation, and in the shapes that
-        are one whatever their names: an equation solved for z and three expressions.
-
-        An equation solved for the only one of them it has, such as `y = t^2`, is a
-        function of its other variables, so it is drawn over those too, as a window
-        would: as a surface if it is solved for z in two or more, and else in the plane.
-        Were they all sliders, it would be a level line. That is what `y = a` is, where
-        the other side is a name alone, which says what y is and not how it varies.
-
-        Without any of them, it is read as in a 2D window, but for three expressions,
-        which are a shape in space, and so are shapes in a vector: each has parameters
-        of its own, whatever they are called.
+        That is a 3D window for a shape in space, such as three expressions, for an
+        equation solved for z, and for what is drawn there over more of its axes than in
+        the plane: `x*y`, `v = x*y` and `x^2 + y^2 + z^2 = 25`. Variables that are drawn
+        over only since there are no others don't count, so `s = v*t` is a curve.
         """
-        listed = [name for name in self.names if name in self.order]
-        found = None
-        if not self.names:
-            found = self._over((), self.scope)
-        elif _nested(self.node):
-            found = self.solid
-        elif (function := self._function()) is not None:
-            name, others = function
-            found = self.solid if name == "z" and len(others) > 1 else self.flat
-        elif listed:
-            for count in range(min(len(listed), MOST), 0, -1):
-                found = found or self._over(listed[:count], self.scope)
-        elif _triple(self.node):
-            found = self.solid
-        return found or self.flat or self.solid
+        flat, solid = self.flat, self.solid
+        if flat is None or solid is None or not self.names:
+            return flat or solid
+        if _triple(self.node) or _nested(self.node) or self._raised():
+            return solid
+        certain = set(self._certain(WindowKind.THREE_D, Roles(), False))
+        spread = [len(certain - set(plotted.sliders)) for plotted in (flat, solid)]
+        return solid if spread[1] > spread[0] else flat
 
-    def _function(self) -> tuple[str, set[str]] | None:
-        """The variable on the order list that the equation is solved for, or that all
-        equations of a vector are, and the variables it is a function of, none of them
-        on the list. None for anything else, and where the other sides are all single
-        names."""
-        node = self.node
-        equations = node.children if node.kind is Kind.VECTOR else (node,)
-        solved, others, alone = set(), set(), True
-        for equation in equations:
-            found = [
-                (name, other)
-                for name, other in solutions(equation, self.names)
-                if name in self.order
-            ]
-            if not found:
-                return None
-            name, other = found[0]
-            solved.add(name)
-            others |= names_in(other) & set(self.names)
-            alone = alone and other.kind is Kind.NAME
-        if alone or len(solved) != 1 or not others or others & set(self.order):
-            return None
-        return solved.pop(), others
+    def _raised(self) -> bool:
+        """Whether this is an equation solved for z, or a vector of them, and so a
+        surface; but a function of one variable that is no axis, such as `z = t^2`, is a
+        curve."""
+        z = AXES[2]
+        others: set[str] = set()
+        alone = True
+        for equation in _parts(self.node):
+            found = dict(solutions(equation, self.names))
+            if z not in found:
+                return False
+            others |= names_in(found[z]) & set(self.names)
+            alone = alone and found[z].kind is Kind.NAME
+        return alone or len(others) != 1 or bool(others & {*AXES, *self.order})
 
-    def _most(
-        self, names: Sequence[str], scope: _Scope, polar: bool = False
-    ) -> Plotted | None:
-        """The reading over all of `names`, or else over as many as `scope` allows."""
-        found = self._over(names, scope)
-        ranked = _ranked(names, self.order, polar)
-        for count in range(min(len(names) - 1, MOST), -1, -1):
-            found = found or self._over(ranked[:count], scope)
-        return found
+    def _wanted(
+        self, kind: WindowKind, roles: Roles, polar: bool, first: str
+    ) -> list[str]:
+        """The names to draw the expression over, the likeliest first.
+
+        They are the `_certain` ones, and where those leave nothing to draw over, all
+        others that are no numbers. That is so for the height alone, as in `s = v*t`,
+        but not for `y = a`: a name alone says what y is and not how it varies, so that
+        is a level line.
+
+        Three expressions have parameters, which are no axes, whatever they are called,
+        so there all names count alike.
+        """
+        free = [name for name in self.names if name not in roles.numbers]
+        ranked = _ranked(free, self.order, polar)
+        spatial = kind is WindowKind.THREE_D
+        lifted = _lifted(self.node)
+        if spatial and (_triple(self.node) or _nested(self.node)):
+            wanted = ranked
+        else:
+            certain = self._certain(kind, roles, polar)
+            if not self._spanned(certain) and not self._level(certain):
+                certain = certain | set(free)
+            wanted = [name for name in ranked if name in certain]
+            wanted.sort(key=lambda name: name not in lifted)
+        return sorted(wanted, key=lambda name: name != first)
+
+    def _certain(self, kind: WindowKind, roles: Roles, polar: bool) -> set[str]:
+        """The names that are variables whatever else the expression holds: those that
+        are variables in the window, and of the ones it doesn't know, those on the order
+        list, in the plane only the first two of them the expression has, and a letter
+        that is alone on the left of an equation. In polar coordinates r and a Greek
+        letter come before the order list."""
+        listed = [
+            name
+            for name in _ranked(self.names, self.order, polar)
+            if name in self.order or (polar and (name == RADIUS or _greek(name)))
+        ]
+        if kind is WindowKind.TWO_D:
+            left_out = set(listed[2:])
+            listed = listed[:2]
+        else:
+            left_out = set()
+        fresh = set(listed) | (_lifted(self.node) - left_out)
+        return {
+            name
+            for name in self.names
+            if name in roles.variables or (name in fresh and name not in roles.numbers)
+        }
+
+    def _spanned(self, names: set[str]) -> bool:
+        """Whether `names` hold anything for the expression, or a member of a vector, to
+        be drawn over, rather than just what its equation is solved for."""
+        return bool(names - names_in(self.node)) or any(
+            names & (names_in(part) - _lifted(part)) for part in _parts(self.node)
+        )
+
+    def _level(self, names: set[str]) -> bool:
+        """Whether every equation says that an axis, one of `names`, is a name alone."""
+        return all(
+            any(
+                name in names and name in self.order and other.kind is Kind.NAME
+                for name, other in solutions(part, self.names)[:1]
+            )
+            for part in _parts(self.node)
+        )
 
     def _over(self, over: Sequence[str], scope: _Scope) -> Plotted | None:
         """The reading over the variables `over`, the others being sliders."""
         names = tuple(name for name in self.names if name in over)
         sliders = tuple(name for name in self.names if name not in over)
-        plotted = _read(self.node, names, scope.without(sliders))
+        numbers = (names_in(self.node) | {*sliders}) - {*names}
+        scope = replace(
+            scope, taken=lambda name: name in numbers or self.assigned(name)
+        )
+        plotted = _read(self.node, names, scope)
         return None if plotted is None else _slid(plotted, self.node, sliders)
+
+
+def _parts(node: Node) -> tuple[Node, ...]:
+    """The members of a vector, or else the expression itself."""
+    return node.children if node.kind is Kind.VECTOR else (node,)
+
+
+def _lifted(node: Node) -> set[str]:
+    """The letters that stand alone on the left of an equation and not on its right: v
+    in `v = a*x`. Those of a vector's members are the vector's, but for one that others
+    are given in, as y is in `[z = y + 1, y = 2]`."""
+    if node.kind is Kind.VECTOR:
+        found = [(_lifted(child), names_in(child)) for child in node.children]
+        given = set().union(*(held - lifted for lifted, held in found))
+        return set().union(*(lifted for lifted, _ in found)) - given
+    if node.kind is not Kind.REL or node.value != "=" or len(node.children) != 2:
+        return set()
+    left, right = node.children
+    alone = left.kind is Kind.NAME and str(left.value) not in names_in(right)
+    return {str(left.value)} if alone else set()
 
 
 def _slid(plotted: Plotted, node: Node, sliders: tuple[str, ...]) -> Plotted:
@@ -326,18 +496,19 @@ def _ranked(names: Sequence[str], order: Sequence[str], polar: bool) -> list[str
     usually coefficients.
     """
 
-    def greek(name: str) -> bool:
-        return name[:1] in GREEK_NAMES
-
     listed = [name for name in order if name in names]
     rest = sorted(set(names) - set(listed), reverse=True)
-    rest.sort(key=lambda name: 2 if not name[:1].isalpha() else greek(name))
+    rest.sort(key=lambda name: 2 if not name[:1].isalpha() else _greek(name))
     ranked = listed + rest
     if polar:
-        angles = [name for name in (ANGLE, *rest) if name in names and greek(name)]
+        angles = [name for name in (ANGLE, *rest) if name in names and _greek(name)]
         first = [name for name in (RADIUS, *angles[:1]) if name in names]
         ranked = first + [name for name in ranked if name not in first]
     return ranked
+
+
+def _greek(name: str) -> bool:
+    return name[:1] in GREEK_NAMES
 
 
 def _triple(node: Node) -> bool:
@@ -363,7 +534,7 @@ def classify(
     text: str = "",
     relation: str | None = None,
     assigned: Callable[[str], bool] | None = None,
-    order: Sequence[str] = SPACE,
+    order: Sequence[str] = AXES,
 ) -> Readings:
     """Classify `node` as a plot in each kind of window, given the variables the engine
     found in it, most main first.
@@ -373,7 +544,7 @@ def classify(
     written as a relation is classified as written, regardless of evaluation.
 
     `assigned` tells whether the session gives a name a value. Such a name is no
-    variable, so it can't be an axis that `z = f(y)` adds to the variables it holds.
+    variable, so an axis along which nothing varies doesn't go by it.
 
     `order` is the order list, which `Manage Ordering` changes.
 
@@ -429,29 +600,15 @@ def _classified(
     order: Sequence[str],
 ) -> Readings:
     """The readings of `node`, whether or not there are any (see `classify`)."""
-    names = tuple(variables)
     if node.kind is not Kind.REL and relation is not None:
         node = _as_relation(node, relation)
-
-    def free(axes: tuple[str, ...]) -> bool:
-        return assigned is None or not any(assigned(name) for name in axes)
-
-    scope = _Scope(EITHER, floor=free(FLOOR), space=free(SPACE))
-    return Readings(node, names, tuple(order), scope)
+    known = assigned or (lambda _name: False)
+    return Readings(node, tuple(variables), tuple(order), known)
 
 
 def _read(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
     """The first reading of `node` that `scope` allows, or None."""
-    for reading in (
-        _solved,
-        _equation,
-        _implicit,
-        _region,
-        _vector,
-        _scalar,
-        _spatial_equation,
-        _height,
-    ):
+    for reading in (_solved, _equation, _region, _vector, _scalar):
         plotted = reading(node, names, scope)
         if scope.allows(plotted):
             return plotted
@@ -470,89 +627,68 @@ def _as_relation(node: Node, relation: str) -> Node:
 def _solved(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
     """`z = f(x, y)` or `y = u(x)`: an equation solved for the vertical axis.
 
-    The lone variable is the vertical axis and the others the abscissa or the floor,
-    and what is drawn is the other side, so `y = 1/x` is the curve `1/x`, broken at its
-    pole, rather than the zero contour of `y - 1/x`, which crosses zero there too. With
-    two variables, the lone one must be the second in axis order: `x = 1/y` gives x
-    as a function of y, which is drawn as an implicit curve. With three variables, it
-    is the surface `x = f(y, z)`, `y = f(x, z)` or `z = f(x, y)`, before an equation
-    in three variables is read as an implicit surface.
+    The lone variable is on the vertical axis (see `_Scope.arranged`), and what is drawn
+    is the other side, so `y = 1/x` is the curve `1/x`, broken at its pole, rather than
+    the zero contour of `y - 1/x`, which crosses zero there too. `x = 1/y` gives x as a
+    function of y, which is drawn as an implicit curve.
 
-    With fewer variables, the names decide whether it is a curve or a surface: solved
-    for z with only x, only y or neither on the other side, as in `z = y + 1`, `z = x^2`
-    and `z = 5`, it is a surface over x and y where the scope's floor is free, while
-    `w = v + 1` is a curve.
+    In space, a surface with fewer variables on the other side is constant along the
+    axes that have none, as `z = y + 1`, `z = x^2` and `z = 5` are.
     """
-    if len(names) not in (1, 2, 3):
+    if len(names) > scope.size:
         return None
+    slots = scope.arranged(names)
     for name, other in solutions(node, names):
-        axes = tuple(found for found in names if found != name)
-        for plotted in _solutions(name, names, axes, other, scope.floor):
-            if scope.allows(plotted):
-                return plotted
+        if name != slots[-1]:
+            continue
+        places = _placed(slots)
+        if not scope.flat:
+            floor = scope.filled(slots)[:2]
+            return Plotted(PlotKind.SURFACE, floor, name, other, places=places)
+        if slots[0]:
+            return Plotted(PlotKind.CURVE, (slots[0],), name, other, places=places)
     return None
 
 
-def _solutions(
-    name: str, names: tuple[str, ...], axes: tuple[str, ...], other: Node, floor: bool
-) -> list[Plotted]:
-    """The readings of an equation solved for `name`, in the order they are tried."""
-    if len(names) == 3:
-        return [Plotted(PlotKind.SURFACE, axes, name, other)]
-    found = []
-    if floor and name == "z" and set(axes) < set(FLOOR):
-        found.append(Plotted(PlotKind.SURFACE, FLOOR, name, other))
-    if len(names) == 2 and name == names[1]:
-        found.append(Plotted(PlotKind.CURVE, axes, name, other))
-    return found
+def _placed(slots: Sequence[str]) -> dict[str, int]:
+    """The axis of each variable that stands in `slots`."""
+    return {name: at for at, name in enumerate(slots) if name}
+
+
+def _field(kind: PlotKind, names: tuple[str, ...], scope: _Scope) -> Plotted:
+    """A plot of an equation or an inequality over the plane, in at most two names."""
+    slots = scope.arranged(names)
+    held = tuple(name for name in slots if name)
+    axes = scope.filled(slots) if len(held) < 2 else ()
+    return Plotted(kind, held, axes=axes, places=_placed(slots))
 
 
 def _equation(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
-    """`u = v` in at most two variables: the zero contour of `u - v`."""
-    if node.kind is not Kind.REL or node.value != "=" or len(names) > 2:
-        return None
-    return Plotted(PlotKind.IMPLICIT, names)
+    """`u = v`: in the plane, in at most two variables, the zero contour of `u - v`, and
+    in space, in at most three, the surface where that is zero.
 
-
-def _implicit(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
-    """`u = v` in three variables: the implicit surface where `u - v` is zero, the 3D
-    counterpart of the implicit curve. An inequality would be a solid region, which
-    isn't drawn.
+    The surface is free along the axes the equation doesn't hold, so `y = x` is a plane
+    and `x^2 + y^2 = 4` a cylinder.
     """
-    if node.kind is not Kind.REL or node.value != "=" or len(names) != 3:
+    if node.kind is not Kind.REL or node.value != "=" or len(names) > scope.size:
         return None
-    return Plotted(PlotKind.IMPLICIT_SURFACE, names)
-
-
-def _spatial_equation(
-    node: Node, names: tuple[str, ...], scope: _Scope
-) -> Plotted | None:
-    """`u = v` in at most two of x, y and z, in space: the surface where it holds, free
-    along the axes it doesn't hold, so `y = x` is a plane and `x^2 + y^2 = 4` a
-    cylinder."""
-    if node.kind is not Kind.REL or node.value != "=" or len(names) > 2:
-        return None
-    if not scope.space or not set(names) <= set(SPACE):
-        return None
-    return Plotted(PlotKind.IMPLICIT_SURFACE, SPACE)
-
-
-def _height(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
-    """An expression `f` in x alone, y alone or neither, in space: the surface
-    `z = f`, as `_solved` reads that equation."""
-    if not _component(node) or not scope.floor or not set(names) < set(FLOOR):
-        return None
-    return Plotted(PlotKind.SURFACE, FLOOR)
+    if scope.flat:
+        return _field(PlotKind.IMPLICIT, names, scope)
+    slots = scope.arranged(names)
+    return Plotted(
+        PlotKind.IMPLICIT_SURFACE, scope.filled(slots), places=_placed(slots)
+    )
 
 
 def _region(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
-    """An inequality, or a boolean combination of relations: a region."""
-    if len(names) > 2:
+    """An inequality, or a boolean combination of relations: a region of the plane. In
+    space it would be a solid, which isn't drawn."""
+    if len(names) > 2 or not scope.flat:
         return None
     if node.kind in COMBINATIONS or (
         node.kind is Kind.REL and str(node.value) in INEQUALITIES
     ):
-        return Plotted(PlotKind.REGION, names)
+        return _field(PlotKind.REGION, names, scope)
     return None
 
 
@@ -563,36 +699,36 @@ def _vector(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None
     are a space curve or a parametric surface (see `_spatial`). Constant points, alone
     or in vectors nested to any depth, are a data plot: pairs in the plane, triples in
     space. A vector that holds vectors is in space all the shapes it holds (see
-    `_pieces`). Otherwise each member is plotted as what it is (see `_members`).
+    `_pieces`). Otherwise each member is plotted as what it is (see `_family_of`,
+    `_floored` and `_pieces`).
     """
     if node.kind is not Kind.VECTOR or not node.children:
         return None
     children = node.children
-    plain = [child for child in children if _plain(child)]
-    flat = WindowKind.TWO_D in scope.windows
-    solid = WindowKind.THREE_D in scope.windows
-    if flat and len(children) == 2 and len(plain) == 2:
-        if not names:
+    if scope.flat:
+        if len(children) == 2 and all(_plain(child) for child in children):
+            if not names:
+                return Plotted(PlotKind.DATA, names)
+            if len(names) == 1:
+                return Plotted(PlotKind.PARAMETRIC, names)
+        if not names and _points(node, 2):
             return Plotted(PlotKind.DATA, names)
-        if len(names) == 1:
-            return Plotted(PlotKind.PARAMETRIC, names)
-    spatial = _spatial(node, names) if solid else None
-    if spatial is not None:
-        return spatial
-    if flat and not names and _points(node, 2):
-        return Plotted(PlotKind.DATA, names)
-    # A lone triple of numbers is a point in space, but in the plane it is three
-    # curves, as any vector of expressions is, and the plane comes first.
-    if solid and not (flat and plain) and not names and _points(node, 3):
-        return Plotted(PlotKind.POINTS, names)
+    else:
+        spatial = _spatial(node, names)
+        if spatial is not None:
+            return spatial
+        if not names and _points(node, 3):
+            return Plotted(PlotKind.POINTS, names)
     if any(child.kind is Kind.VECTOR for child in children):
-        return _pieces(node, names, scope.only(WindowKind.THREE_D)) if solid else None
+        return None if scope.flat else _pieces(node, names, scope)
     if len(children) < 2:
         return None
-    if solid and _triple(node) and len(names) > 2:
+    if scope.flat:
+        return _family_of(node, names, scope)
+    if _triple(node) and len(names) > 2:
         # One shape in more variables than it takes, not three surfaces.
         return None
-    return _members(node, names, scope)
+    return _floored(node, names, scope) or _pieces(node, names, scope)
 
 
 def _spatial(node: Node, names: tuple[str, ...]) -> Plotted | None:
@@ -613,90 +749,64 @@ def _spatial(node: Node, names: tuple[str, ...]) -> Plotted | None:
     return None
 
 
-def _members(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
-    """A vector of things to plot together, each classified as it would be alone.
+def _family_of(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
+    """The members of a vector in one 2D window, each classified as it would be alone.
 
-    So `[x = 4, x - 6, x^2]` is a vertical line and two curves. Its members can share
-    a 2D window if they are curves, implicit curves and regions, and the curves share
-    one abscissa. Otherwise they are surfaces over one floor: `z = f(x, y)` or an
-    expression in those two variables; a member in fewer variables is a surface that is
-    constant along the others, as `x` is in `[x + y, x]`.
-
-    Where `z = x^2` is a surface over x and y (see `_solved`) but its fellows can't all
-    be, the vector is read in the plane: `[z = x^2, x = 1]` is a curve and a line.
-
-    In space, a vector whose members share no floor is the surfaces its members are
-    alone (see `_pieces`), so `[y = x, y = x^2]` is a plane and a parabolic cylinder.
+    So `[x = 4, x - 6, x^2]` is a vertical line and two curves. The members are curves,
+    implicit curves and regions, and the curves share one abscissa.
     """
-    found = _together(node, names, scope)
-    if found is None and scope.floor:
-        found = _together(node, names, replace(scope, floor=False))
-    if found is None and WindowKind.THREE_D in scope.windows:
-        found = _pieces(node, names, scope.only(WindowKind.THREE_D))
-    return found
-
-
-def _together(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
-    """The members of a vector in one 2D window or over one floor, as `_members`
-    describes, or None where they fit neither the scope allows."""
-    members = [_member(child, names, scope.floor) for child in node.children]
-    if any(member is None for member in members):
-        return None
+    members = [_member(child, names, scope) for child in node.children]
     found = [member for member in members if member is not None]
-    flat = _flat_family(node, names, found)
-    if flat is not None and WindowKind.TWO_D in scope.windows:
-        return flat
-    if WindowKind.THREE_D in scope.windows:
-        return _floored(node, names, found)
-    return None
-
-
-def _flat_family(
-    node: Node, names: tuple[str, ...], found: list[Plotted]
-) -> Plotted | None:
-    """The members in one 2D window: curves, implicit curves and regions, the curves
-    sharing one abscissa."""
+    if len(found) < len(members):
+        return None
     abscissas = {
         member.variables[0]
         for member in found
         if member.kind is PlotKind.CURVE and member.variables
     }
-    if not all(member.kind in FLAT for member in found) or len(abscissas) > 1:
+    if len(abscissas) > 1:
         return None
-    variables = tuple(abscissas) or names
     found = [
         replace(member, variables=tuple(abscissas))
         if member.kind is PlotKind.CURVE
         else member
         for member in found
     ]
-    return _family(node, PlotKind.FAMILY, variables, "", found)
+    return _family(node, PlotKind.FAMILY, tuple(abscissas) or names, "", found)
 
 
-def _floored(node: Node, names: tuple[str, ...], found: list[Plotted]) -> Plotted | None:
-    """The members as surfaces over one floor."""
-    floors = {member.variables for member in found if member.kind is PlotKind.SURFACE}
-    if not floors and len(names) == 2:
-        floors = {names}
-    if len(floors) != 1:
+def _floored(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
+    """The members of a vector as surfaces over one floor: expressions, and equations
+    solved for one vertical axis. One in fewer variables is constant along the others,
+    as `x` is in `[x + y, x]`."""
+    slots = scope.arranged(names) if len(names) <= 3 else []
+    vertical = ""
+    sides = []
+    for child in node.children:
+        solved = dict(solutions(child, names))
+        if slots and slots[2] in solved:
+            vertical = slots[2]
+            sides.append(solved[vertical])
+        elif _component(child):
+            sides.append(child)
+        else:
+            return None
+    over = tuple(name for name in names if name != vertical)
+    if len(over) > 2 or any(vertical in names_in(side) for side in sides if vertical):
         return None
-    common = floors.pop()
-
-    def standing(member: Plotted) -> bool:
-        """Whether the member is a surface over the floor, or can be read as one."""
-        if member.kind is PlotKind.SURFACE:
-            return True
-        # A plain expression, not `y = u(x)`, which is a curve in the plane.
-        plain = member.kind is PlotKind.CURVE and member.node is None
-        return plain and set(member.variables) <= set(common)
-
-    if not all(standing(member) for member in found):
-        return None
-    vertical = next((member.vertical for member in found if member.vertical), "")
-    found = [
-        replace(member, kind=PlotKind.SURFACE, variables=common) for member in found
+    places = _placed(slots) if vertical else _placed(scope.floor(over))
+    floor = scope.filled(slots)[:2] if vertical else scope.filled(scope.floor(over))
+    members = [
+        Plotted(
+            PlotKind.SURFACE,
+            floor,
+            "" if side is child else vertical,
+            None if side is child else side,
+            places=places,
+        )
+        for side, child in zip(sides, node.children, strict=True)
     ]
-    return _family(node, PlotKind.SURFACES, common, vertical, found)
+    return _family(node, PlotKind.SURFACES, floor, vertical, members)
 
 
 def _pieces(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
@@ -709,6 +819,8 @@ def _pieces(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None
     polyhedron beside a surface is one name in the legend rather than one for each face.
     It comes last, since its parts take the colors that follow its own in the palette.
     A member that is no shape in space refuses the whole.
+
+    Like plots that come one after another, each follows the axes of those before it.
     """
     found: list[tuple[Plotted, Node]] = []
     for child in node.children:
@@ -719,6 +831,7 @@ def _pieces(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None
         member = _read(child, inside, scope)
         if member is None:
             return None
+        scope = scope.holding(member.places)
         if member.kind is PlotKind.SURFACES:
             drawn, written = member.node or child, member.written or child
             found += [
@@ -762,23 +875,21 @@ def _standing(node: Node, variable: bool) -> bool:
     return not (len(node.children) == 2 and all(_plain(child) for child in node.children))
 
 
-def _member(node: Node, names: tuple[str, ...], floor: bool) -> Plotted | None:
-    """One member of a vector, classified as it would be alone.
+def _member(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
+    """One member of a vector in the plane, classified as it would be alone.
 
-    Solved equations and fields are read in the vector's variables, so they share its
-    axes. An expression is read in the variables it holds, so `x^2` beside `y = 1/x` is
-    a curve rather than a surface. A relation in more variables than a field has is no
-    member of either kind.
+    Equations and inequalities are read in the vector's variables, so they share its
+    axes, or in their own where the vector has more than the plane. An expression is
+    read in the variables it holds, so `x^2` beside `y = 1/x` is a curve.
     """
-    scope = _Scope(EITHER, floor, space=False)
+    held = names_in(node)
+    inside = tuple(name for name in names if name in held)
+    shared = names if len(names) <= scope.size else inside
     for reading in (_solved, _equation, _region):
-        plotted = reading(node, names, scope)
+        plotted = reading(node, shared, scope)
         if plotted is not None:
             return plotted
-    if not _plain(node):
-        return None
-    held = names_in(node)
-    return _scalar(node, tuple(name for name in names if name in held), scope)
+    return _scalar(node, inside, scope) if _plain(node) else None
 
 
 def _family(
@@ -799,7 +910,10 @@ def _family(
             ),
         )
     stripped = tuple(replace(member, node=None) for member in members)
-    return Plotted(kind, variables, vertical, drawn, stripped)
+    places: dict[str, int] = {}
+    for member in members:
+        places = {**member.places, **places}
+    return Plotted(kind, variables, vertical, drawn, stripped, places=places)
 
 
 def _plain(node: Node) -> bool:
@@ -835,18 +949,20 @@ def _points(node: Node, size: int) -> bool:
 
 
 def _scalar(node: Node, names: tuple[str, ...], scope: _Scope) -> Plotted | None:
-    """One expression: a curve in one variable, a surface in two.
+    """One expression: in the plane a curve over its variable, and in space the surface
+    it is the height of, over its two, constant along an axis that has none.
 
     Relations, statements and non-values (assignments, definitions, strings) are
     rejected.
     """
-    if not _component(node):
+    if not _component(node) or len(names) > scope.size - 1:
         return None
-    if len(names) <= 1:
+    if scope.flat:
         return Plotted(PlotKind.CURVE, names)
-    if len(names) == 2:
-        return Plotted(PlotKind.SURFACE, names)
-    return None
+    slots = scope.floor(names)
+    # An axis named x, y or z may have its variable elsewhere in an equation.
+    places = {name: at for name, at in _placed(slots).items() if name not in AXES}
+    return Plotted(PlotKind.SURFACE, scope.filled(slots), places=places)
 
 
 def preferences(settings: Settings) -> Prefer:

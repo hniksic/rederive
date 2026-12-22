@@ -22,6 +22,11 @@ import sys
 import types
 
 
+def said(tags):
+    """What the names that drop menus read, those without a menu as they are."""
+    return tuple(tag["text"] for tag in tags)
+
+
 class FakePane:
     """A 2D pane that records the calls the backend makes on it.
 
@@ -61,6 +66,10 @@ class FakePane:
         self.framable = True
         #: The axis names, and which plot the parameter range fields refer to.
         self.axes = ("", "")
+        #: What the names on the axes and of the two polar coordinates read on the
+        #: screen.
+        self.tags = ()
+        self.polar_names = ()
         self.parameters = (None, "", "", "")
         #: The sliders under the picture, and what a picture says of them.
         self.rows = []
@@ -82,11 +91,15 @@ class FakePane:
     def equalize(self):
         self.done.append("equalize")
 
-    def named(self, across, up):
+    def named(self, across, up, tags):
         self.axes = (across, up)
+        self.tags = said(tags)
 
-    def parametrized(self, serial, name, low, high):
-        self.parameters = (serial, name, low, high)
+    def coordinates(self, tags):
+        self.polar_names = said(tags)
+
+    def parametrized(self, serial, tags, low, high):
+        self.parameters = (serial, *said(tags), low, high)
 
     def ask(self, form, values):
         self.form = form
@@ -124,9 +137,9 @@ class FakePane:
     def said(self, message):
         self.message = message
 
-    def add(self, serial, spec):
+    def add(self, serial, spec, at):
         self.plots[serial] = spec
-        self.order.append(serial)
+        self.order.insert(at, serial)
 
     def respec(self, serial, spec):
         self.plots[serial] = spec
@@ -223,6 +236,9 @@ class FakeSolid:
         #: The three axis names, and how many times the camera dialog was opened and
         #: refilled.
         self.axes = ()
+        self.tags = ()
+        #: What stays on the status line as the surfaces are drawn.
+        self.note = ""
         self.inspected = 0
         self.refilled = 0
         #: Every `starting` the backend announced, as (surface, generation).
@@ -249,11 +265,15 @@ class FakeSolid:
         self.inspected += 1
         self.done.append("inspect")
 
+    def noted(self, note):
+        self.note = note
+
     def showing(self):
         self.refilled += 1
 
-    def named(self, across, along, up):
+    def named(self, across, along, up, tags):
         self.axes = (across, along, up)
+        self.tags = said(tags)
 
     def box(self):
         self.done.append("box")
@@ -279,9 +299,9 @@ class FakeSolid:
     def enable(self, name, on):
         self.enabled[name] = bool(on)
 
-    def add(self, serial, spec):
+    def add(self, serial, spec, at):
         self.plots[serial] = spec
-        self.order.append(serial)
+        self.order.insert(at, serial)
 
     def respec(self, serial, spec):
         self.plots[serial] = spec
@@ -307,9 +327,9 @@ class FakeSolid:
     def bounds(self, *fields):
         self.fields = fields
 
-    def parametrized(self, serial, names, bounds):
+    def parametrized(self, serial, tags, bounds):
         self.parametric = (
-            None if serial is None else (serial, tuple(names), tuple(bounds))
+            None if serial is None else (serial, said(tags), tuple(bounds))
         )
 
     def said(self, message):

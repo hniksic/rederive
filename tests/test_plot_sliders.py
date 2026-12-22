@@ -1,10 +1,10 @@
 """Tests for the sliders of plot windows: which variables get them, how they move, and
 that the picture follows them.
 
-A variable a window can't draw an expression over has a slider there. The tables of
-which variables those are go through the app's own path, from a typed line to the window
-that received it, on a fake backend. The windows themselves are driven offscreen, and
-the browser's panes on a fake page.
+In a window each name is a variable, on an axis or a parameter, or a number, with a
+slider, for every plot there. The tables of which are which go through the app's own path,
+from a typed line to the window that received it, on a fake backend. The windows
+themselves are driven offscreen, and the browser's panes on a fake page.
 """
 
 import asyncio
@@ -20,6 +20,7 @@ from test_plot import InlineSession, QueuedSession, qt  # noqa: F401
 
 from rederive.engine.boundary import Allowed
 from rederive.engine.context import Context
+from rederive.model import plotting
 from rederive.model.session import Session
 from rederive.plot import evaluate, forms, resample
 from rederive.plot import protocol as plots
@@ -59,6 +60,23 @@ def registry():
     return PlotSession(FakeBackend(), InlineExecutor())
 
 
+async def shown(registry, *texts, kind=None, lines=(), session=None):
+    """The window where `texts` were plotted one after another: a new one of `kind`, or
+    the one the first of them opens."""
+    if kind is not None:
+        registry.open(kind)
+    session = session or Session()
+    for at, text in enumerate(texts):
+        registry.add(await classified(text, *(lines if at == 0 else ()), session=session))
+    (window,) = registry.windows.values()
+    return window
+
+
+def offered(choices):
+    """The lines of an axis's or a parameter's menu, the checked ones with a star."""
+    return ["*" * one.checked + one.label for one in choices]
+
+
 def read(window):
     """How a window reads its plots: the kind, variables and sliders of each."""
     return [
@@ -81,14 +99,22 @@ def read(window):
         (FLAT, "x + y + z < 5", PlotKind.REGION, "xy", "z"),
         # Points take no variables, so all that their coordinates hold are sliders.
         (FLAT, "[[0, 0], [a, b]]", PlotKind.DATA, "", "ab"),
-        (SOLID, "SIN(m*x)", PlotKind.SURFACE, "xm", ""),
+        (SOLID, "SIN(m*x)", PlotKind.SURFACE, "xy", "m"),
         (SOLID, "a*x^2 + b*y^2", PlotKind.SURFACE, "xy", "ab"),
         (SOLID, "x^2 + y^2 + z^2 = r^2", PlotKind.IMPLICIT_SURFACE, "xyz", "r"),
         (SOLID, "[a*COS(t), a*SIN(t), b*t]", PlotKind.PARAMETRIC_SURFACE, "bt", "a"),
-        (SOLID, "z = a*x^2", PlotKind.SURFACE, "xa", ""),
+        (SOLID, "z = a*x^2", PlotKind.SURFACE, "xy", "a"),
+        (SOLID, "z = a*y", PlotKind.SURFACE, "xy", "a"),
+        (SOLID, "z = s*t", PlotKind.SURFACE, "st", ""),
+        (FLAT, "y = a", PlotKind.IMPLICIT, "y", "a"),
+        (FLAT, "a*x = 1", PlotKind.IMPLICIT, "x", "a"),
+        (FLAT, "z = x^2", PlotKind.CURVE, "x", ""),
+        (FLAT, "y = t^2", PlotKind.CURVE, "t", ""),
+        (FLAT, "s = v*t", PlotKind.CURVE, "v", "t"),
+        (FLAT, "v = a*x", PlotKind.CURVE, "x", "a"),
     ],
 )
-async def test_the_active_window_draws_over_as_many_variables_as_it_can(
+async def test_the_names_new_to_an_open_window_start_by_the_order_list(
     registry, window, text, kind, over, sliders
 ):
     number = registry.open(window).window
@@ -110,10 +136,13 @@ async def test_the_active_window_draws_over_as_many_variables_as_it_can(
         ("w = v + 1", FLAT, PlotKind.CURVE, "v", ""),
         # Solved for the only one on the list, it is a function of the others, not the
         # level line or plane it would be with sliders for all of them.
-        ("y = t^2", FLAT, PlotKind.IMPLICIT, "yt", ""),
-        ("z = t^2", FLAT, PlotKind.IMPLICIT, "zt", ""),
-        ("x = 1/t", FLAT, PlotKind.IMPLICIT, "xt", ""),
-        ("y = s*t", FLAT, PlotKind.IMPLICIT, "yt", "s"),
+        ("y = t^2", FLAT, PlotKind.CURVE, "t", ""),
+        ("z = t^2", FLAT, PlotKind.CURVE, "t", ""),
+        ("x = 1/t", FLAT, PlotKind.CURVE, "t", ""),
+        ("y = s*t", FLAT, PlotKind.CURVE, "t", "s"),
+        # A letter alone on the left is the height, whatever it is called.
+        ("v = x^2", FLAT, PlotKind.CURVE, "x", ""),
+        ("v = x*y", SOLID, PlotKind.SURFACE, "xy", ""),
         ("z = s*t", SOLID, PlotKind.SURFACE, "st", ""),
         ("z = a*s*t", SOLID, PlotKind.SURFACE, "st", "a"),
         # A name alone is a level to be moved.
@@ -122,6 +151,7 @@ async def test_the_active_window_draws_over_as_many_variables_as_it_can(
         ("z = a", SOLID, PlotKind.SURFACE, "xy", "a"),
         # Three expressions are a shape in space whatever their names.
         ("[COS(s)*SIN(t), SIN(s)*SIN(t), COS(t)]", SOLID, "parametric surface", "st", ""),
+        ("[x, COS(t), SIN(t)]", SOLID, "parametric surface", "xt", ""),
     ],
 )
 async def test_with_no_window_open_the_order_list_names_the_axes(
@@ -147,7 +177,7 @@ async def test_a_polar_window_draws_over_the_distance_and_the_angle(registry):
     number = registry.open(FLAT).window
     registry.windows[number].polar = True
     registry.add(await classified("r = a*COS(n*θ)"))
-    assert read(registry.windows[number]) == [(PlotKind.IMPLICIT, "rθ", "an")]
+    assert read(registry.windows[number]) == [(PlotKind.CURVE, "θ", "an")]
     registry.add(await classified("1 + a*COS(n*θ + x)"))
     assert read(registry.windows[number])[1:] == [(PlotKind.CURVE, "θ", "xan")]
 
@@ -170,76 +200,193 @@ async def test_a_demonstration_step_is_read_as_where_no_window_is_open(registry)
     assert read(registry.windows[number]) == [(PlotKind.SURFACE, "xy", "a")]
 
 
-async def test_other_variables_can_be_typed_for_a_demonstrations_picture(registry):
-    step = replace(await classified("SIN(m*x)"), window=FLAT, demonstrating=True)
-    registry.add(step)
-    window = registry.windows[1]
-    assert registry.redraw(1, window.plots[0], "m") == ""
-    assert read(window) == [(PlotKind.CURVE, "m", "x")]
+# -- swapping names ----------------------------------------------------------------
 
 
-# -- choosing others --------------------------------------------------------------
+async def test_a_name_is_a_variable_or_a_number_for_every_plot(registry):
+    window = await shown(
+        registry, "a*x^2 + b*y^2 + c*z^2 = 25", "z = a*y", kind=SOLID
+    )
+    ellipsoid = (PlotKind.IMPLICIT_SURFACE, "xyz", "abc")
+    assert read(window) == [ellipsoid, (PlotKind.SURFACE, "xy", "a")]
+    # Put on the first axis, a is there in both, and x has a slider.
+    window.put("a", 0)
+    assert read(window) == [
+        (PlotKind.IMPLICIT_SURFACE, "ayz", "xbc"),
+        (PlotKind.SURFACE, "ay", ""),
+    ]
+    assert window.names_on_axes() == (("a",), ("y",), ("z",))
 
 
-async def test_other_variables_can_be_typed_and_are_kept(registry):
-    number = registry.open(SOLID).window
-    request = await classified("[a*COS(t), a*SIN(t), b*t]")
-    registry.add(request)
-    window = registry.windows[number]
-    assert registry.redraw(number, window.plots[0], "t") == ""
-    helix = (PlotKind.SPACE_CURVE, "t", "ab")
-    assert read(window) == [helix]
-    # Plotted again, it keeps what its picture has.
-    assert registry.add(request) == plots.Placed(number, replaced=True)
-    assert read(window) == [helix]
+async def test_a_number_draws_as_it_would_assigned(registry):
+    window = await shown(
+        registry, "SIN(x)", "b*x", "t*x", "COS(t)", "[b, b^2]", kind=FLAT
+    )
+    assert read(window)[3:] == [(PlotKind.CURVE, "", "t"), (PlotKind.DATA, "", "b")]
+    window = await shown(PlotSession(FakeBackend(), InlineExecutor()), "a*x", kind=FLAT)
+    window.swap_slider("a")
+    window.session.add(await classified("x^2 + a^2 = 4"))
+    assert read(window)[-1] == (PlotKind.IMPLICIT, "a", "x")
 
 
-async def test_every_variable_can_have_a_slider(registry):
-    registry.add(request := await classified("a*x"))
-    window = registry.windows[1]
-    assert registry.redraw(1, window.plots[0], "") == ""
-    assert read(window) == [(PlotKind.CURVE, "", "xa")]
-    registry.add(request)
-    assert read(window) == [(PlotKind.CURVE, "", "xa")]
+async def test_the_menu_of_an_axis_swaps_names(registry):
+    window = await shown(registry, "s = v*t + a*t^2/2", kind=FLAT)
+    assert offered(window.axis_choices(0)) == ["*v", "s", "a := 1", "t := 1"]
+    window.put("t", 0)
+    assert read(window) == [(PlotKind.CURVE, "t", "av")]
+    assert offered(window.axis_choices(0)) == ["*t", "s", "a := 1", "v := 1"]
+    # On the vertical axis, v gives s a slider.
+    window.put("v", 1)
+    assert window.names_on_axes() == (("t",), ("v",))
+    assert set(read(window)[0][2]) == {"s", "a"}
 
 
-async def test_a_surface_can_be_made_constant_along_an_axis(registry):
-    number = registry.open(SOLID).window
-    registry.add(await classified("SIN(m*x)"))
-    window = registry.windows[number]
-    assert registry.redraw(number, window.plots[0], "x") == ""
+async def test_an_axis_exchanges_its_name_with_the_other_axis(registry):
+    window = await shown(registry, "x^2 + 4*y^2 = 4", kind=FLAT)
+    window.put("y", 0)
+    assert window.names_on_axes() == (("y",), ("x",))
+    assert read(window) == [(PlotKind.IMPLICIT, "yx", "")]
+
+
+async def test_a_name_takes_the_place_of_those_it_shares_an_expression_with(registry):
+    window = await shown(registry, "a*t^2", "x^2", kind=FLAT)
+    assert window.names_on_axes()[0] == ("t", "x")
+    window.put("a", 0)
+    assert window.names_on_axes()[0] == ("a", "x")
+    assert read(window) == [(PlotKind.CURVE, "a", "t"), (PlotKind.CURVE, "x", "")]
+
+
+async def test_a_clash_gives_the_earlier_name_a_slider_and_says_so(registry):
+    window = await shown(registry, "SIN(t)", "SIN(x - t)", kind=FLAT)
+    assert read(window) == [(PlotKind.CURVE, "", "t"), (PlotKind.CURVE, "x", "t")]
+    assert window.noted == ("t",)
+    window.put("t", 0)
+    assert read(window) == [(PlotKind.CURVE, "t", ""), (PlotKind.CURVE, "t", "x")]
+
+
+async def test_v_goes_through_the_names_that_can_be_on_the_axis(registry):
+    window = await shown(registry, "s = v*t + a*t^2/2", kind=FLAT)
+    seen = [window.names_on_axes()[0]]
+    for _ in range(3):
+        window.swap_slider()
+        seen.append(window.names_on_axes()[0])
+    assert {name for (name,) in seen[1:]} == {"a", "t", "v"}
+    assert seen[3] == seen[0]
+
+
+async def test_a_slider_is_as_it_was_when_its_name_leaves_the_axis(registry):
+    window = await shown(registry, "a*x", kind=FLAT)
+    window.sliders["a"].typed("high", 20.0)
+    window.sliders["a"].typed("value", 12.0)
+    window.swap_slider("a")
+    assert "a" not in window.sliders
+    window.swap_slider("x")
+    assert (window.sliders["a"].value, window.sliders["a"].high) == (12.0, 20.0)
+
+
+async def test_a_plot_removed_and_plotted_again_looks_as_it_did(registry):
+    session = Session()
+    window = await shown(registry, "a*x", session=session)
+    window.swap_slider("a")
+    window.sliders.move("x", 3.0)
+    before = read(window)
+    window.remove(window.plots[0])
+    assert len(window.sliders) == 0
+    registry.add(await classified("a*x", session=session))
+    assert read(window) == before == [(PlotKind.CURVE, "a", "x")]
+    assert window.sliders["x"].value == 3.0
+
+
+async def test_a_swap_leaves_the_plots_without_the_names_alone(registry):
+    window = await shown(registry, "a*x", "t^2", kind=FLAT)
+    other = window.plots[1]
+    window.swap_slider("a")
+    assert window.plots[1] is other
+
+
+async def test_a_surface_gets_other_axes_from_its_menus(registry):
+    window = await shown(registry, "SIN(m*x)", kind=SOLID)
+    assert window.names_on_axes() == (("x",), ("y",), ("z",))
+    window.put("m", 1)
+    assert read(window) == [(PlotKind.SURFACE, "xm", "")]
+    # The axis's own name turns m back into a number.
+    assert offered(window.axis_choices(1)) == ["*m", "x", "y"]
+    window.put("y", 1)
     assert read(window) == [(PlotKind.SURFACE, "xy", "m")]
 
 
-async def test_names_that_cannot_be_drawn_over_are_refused_in_words(registry):
-    number = registry.open(SOLID).window
-    registry.add(await classified("x*y*a"))
-    window = registry.windows[number]
+@pytest.mark.parametrize("points_first", [True, False])
+async def test_a_name_that_points_hold_stays_a_number(registry, points_first):
+    texts = ["[[0, 0], [a, b]]", "a*x"][:: 1 if points_first else -1]
+    window = await shown(registry, *texts, kind=FLAT)
     before = read(window)
-
-    def refused(typed):
-        return registry.redraw(number, window.plots[0], typed)
-
-    assert refused("q") == "#1 has no variable q"
-    assert refused("2*x") == forms.VARIABLE_NAMES
-    assert refused("x, y, a") == "#1 can't be drawn over x, y and a in a 3D window"
-    # `z = f(x)` would be constant along y, which has a slider here.
-    assert refused("x") == "#1 can't be drawn over x in a 3D window"
+    # Points are drawn over nothing, so a stays a number for the curve too.
+    assert window.axis_choices(0) == ()
+    window.swap_slider("a")
+    label = "#1" if points_first else "#2"
+    assert window.message == f"{label} can't be drawn over a"
     assert read(window) == before
+    assert window.names_on_axes()[0] == ("x",)
+    window.remove(window.plots[0 if points_first else 1])
+    window.swap_slider("a")
+    assert read(window) == [(PlotKind.CURVE, "a", "x")]
 
 
-async def test_a_vector_drawn_over_other_variables_replaces_all_of_itself(registry):
+async def test_a_swap_is_refused_by_an_expression_without_a_label(registry):
+    window = await shown(registry, "a*x", kind=FLAT)
+    registry.add(replace(await classified("[[0, 0], [a, b]]"), label=""))
+    before = read(window)
+    window.swap_slider("a")
+    assert window.message == "[[0, 0], [a, b]] can't be drawn over a"
+    assert read(window) == before and "x" in window.sliders.roles.variables
+
+
+async def test_the_menu_of_a_parameter_chooses_among_the_names_of_the_shape(registry):
+    window = await shown(registry, "[a*COS(t), a*SIN(t), b*t]", kind=SOLID)
+    assert read(window) == [(PlotKind.PARAMETRIC_SURFACE, "bt", "a")]
+    (plot,) = window.plots
+    assert offered(window.parameter_choices(plot, 0)) == ["*b", "a := 1", "t"]
+    # The other parameter in b's place leaves one, and a helix.
+    window.put_parameter("t", "b")
+    assert read(window) == [(PlotKind.SPACE_CURVE, "t", "ab")]
+
+
+@pytest.mark.parametrize("assigned", [False, True])
+async def test_a_surface_is_constant_along_an_axis_whose_name_has_a_value(
+    registry, assigned
+):
+    lines = ("y := 1",) if assigned else ()
+    texts = ("z = x*y", "x^2 + y^2 + z^2 = 9")
+    window = await shown(registry, *texts, kind=SOLID, lines=lines)
+    if not assigned:
+        window.session.settle(window.number, lambda roles: roles._number({"y"}) or {"y"})
+    assert [kind for kind, _, _ in read(window)] == [
+        PlotKind.SURFACE,
+        PlotKind.IMPLICIT_SURFACE,
+    ]
+    for plot in window.plots:
+        assert "y" not in plot.options.variables
+        assert plot.options.sliders == (() if assigned else ("y",))
+
+
+async def test_polar_coordinates_change_no_name(registry):
+    window = await shown(registry, "r = a*COS(n*θ)", kind=FLAT)
+    before = (read(window), window.names_on_axes())
+    for polar in (True, False):
+        window.polar = polar
+        for plot in window.plots:
+            plot.reread(polar)
+    assert (read(window), window.names_on_axes()) == before
+
+
+async def test_a_demonstration_step_forgets_the_roles_of_the_last(registry):
     number = registry.open(FLAT).window
-    registry.add(await classified("[a*x, a + x^2, 3]"))
     window = registry.windows[number]
-    assert registry.redraw(number, window.plots[1], "a") == ""
-    assert [plot.label for plot in window.plots] == ["#1.1", "#1.2", "#1.3"]
-    assert {sliders for _, _, sliders in read(window)} == {"x", ""}
-
-
-def test_the_variables_form_takes_any_text_for_its_headings():
-    form = forms.varying("{a, x}", ("a", "x"))
-    assert form.heading.format(number=1) == "Variables of {a, x}"
+    registry.add(replace(await classified("a*x"), window=number, demonstrating=True))
+    window.swap_slider("a")
+    assert read(window) == [(PlotKind.CURVE, "a", "x")]
+    registry.add(replace(await classified("a*x + 1"), window=number, demonstrating=True))
+    assert read(window) == [(PlotKind.CURVE, "x", "a")]
 
 
 # -- a slider ---------------------------------------------------------------------
@@ -348,7 +495,10 @@ def test_a_window_has_one_slider_a_name_as_long_as_a_plot_has_it():
     assert (one.slider_values, two.slider_values) == ((1.0,), (1.0, 3.0))
     sliders.sync([one])
     assert [slider.name for slider in sliders] == ["a"] and sliders.selected == "a"
-    # One that went starts anew when it comes back.
+    # One that went comes back as it was, until the window is cleared.
+    sliders.sync([one, two])
+    assert sliders["b"].value == 3.0
+    sliders.clear()
     sliders.sync([one, two])
     assert sliders["b"].value == 1.0
 
@@ -359,8 +509,8 @@ def test_a_picture_says_the_values_of_the_sliders_it_shows():
     sliders = Sliders()
     sliders.sync([one, two])
     sliders.move("a", 2.0)
-    assert sliders.lines([one, two]) == ("a = 2, b = 1",)
-    assert sliders.lines([one]) == ("a = 2",)
+    assert sliders.lines([one, two]) == ("a := 2, b := 1",)
+    assert sliders.lines([one]) == ("a := 2",)
 
 
 # -- the values in the samples ------------------------------------------------------
@@ -809,19 +959,84 @@ def test_a_plot_with_nothing_to_draw_says_so_until_a_slider_gives_it_something(f
     assert flat.status.text() == ""
 
 
-def test_the_variables_dialog_opens_on_what_the_plot_is_drawn_over(flat):
-    asked = []
-    flat.session.redraw = lambda *typed: asked.append(typed) or "no"
-    plot = flat.add(_plot("a*x", PlotKind.CURVE, "x", "a"))
-    flat._pointed = plot
-    flat.choose_variables()
-    assert flat.chooser.fields["over"].text() == "x"
-    flat.chooser.fields["over"].setText("a")
-    flat.chooser.accept()
-    assert asked == [(1, plot, "a")]
-    assert flat.status.text() == "no"
+async def fill(window, *texts, session=None):
+    """Plot `texts` into a real window through a session that has only that window."""
+    registry = PlotSession(FakeBackend(), InlineExecutor())
+    window.session.settle, window.session.allows = registry.settle, registry.allows
+    registry.windows[window.number] = window
+    registry._active = [window.number]
+    session = session or Session()
+    for text in texts:
+        request = await classified(text, session=session)
+        registry.add(replace(request, window=window.number))
+    return registry
 
 
+async def test_the_names_on_the_axes_drop_menus_that_swap_them(flat):
+    await fill(flat, "a*x")
+    across = flat.item.getAxis("bottom")
+    assert across.labelText == "x ▾"
+    choices, picked = flat._axis_menu(0)
+    assert offered(choices()) == ["*x", "a := 1"]
+    picked("a")
+    assert across.labelText == "a ▾"
+    assert list(flat.panel.rows) == ["x"]
+    # The button on the slider's row puts it back, and so does the key.
+    flat.panel.rows["x"].swap.click()
+    assert across.labelText == "x ▾"
+    _key(flat, "V")
+    assert across.labelText == "a ▾"
+    # A picture that leaves the window has no menus.
+    flat._show_names(paper=True)
+    assert across.labelText == "a"
+
+
+@pytest.mark.parametrize("window", [FLAT, SOLID])
+async def test_a_long_vector_is_read_no_more_often_than_a_short_one(
+    page, monkeypatch, window
+):
+    readings = []
+    reading = plotting.Readings.reading
+    monkeypatch.setattr(
+        plotting.Readings,
+        "reading",
+        lambda *given, **named: readings.append(given) or reading(*given, **named),
+    )
+    counts = []
+    for number, length in enumerate((3, 12), 1):
+        page.session.open(window)
+        members = ", ".join(f"a*x^2 + b*x + {at}" for at in range(length))
+        request = await classified(f"[{members}, c]")
+        for act in (
+            lambda: page.session.add(request),
+            lambda: page.session.windows[number].swap_slider("a"),
+            lambda: page.session.windows[number].clear(),
+        ):
+            readings.clear()
+            act()
+            counts.append(len(readings))
+    assert counts[:3] == counts[3:]
+
+
+async def test_a_swap_keeps_another_curve_traced(flat):
+    await fill(flat, "a*x", "SIN(t)")
+    flat.trace()
+    flat._tracing = 1
+    flat.swap_slider("a")
+    assert flat._active is flat.plots[1]
+    flat.remove(flat.plots[0])
+    assert flat._active is flat.plots[0]
+
+
+async def test_the_names_before_the_box_and_the_parameters_drop_menus(deep):
+    await fill(deep, "SIN(m*x)")
+    assert [button.text() for button in deep.axis_buttons][:2] == ["x ▾", "y ▾"]
+    assert deep.panel.rows["m"].name.text() == "m :="
+    _key(deep, "V")
+    assert deep.axis_names[0] == "m"
+    assert deep.axis_buttons[0].text() == "m ▾"
+    await fill(deep, "[a*COS(t), a*SIN(t), t]")
+    assert [button.text() for button in deep._parameter_names] == ["a ▾", "t ▾"]
 # -- the browser's panes --------------------------------------------------------------
 
 
@@ -853,7 +1068,7 @@ async def test_a_pane_slides_its_plots_one_request_at_a_time(page):
         ("a", "1", 60),
         ("b", "1", 60),
     ]
-    assert pane.lines == ["a = 1, b = 1"]
+    assert pane.lines == ["a := 1, b := 1"]
     await settle()
     await land(page)
     for step in (70, 80, 90):
@@ -871,7 +1086,7 @@ async def test_a_pane_slides_its_plots_one_request_at_a_time(page):
     assert page.engine.sent[-1][2].model.source is None
 
 
-async def test_a_pane_takes_typed_values_and_variables(page):
+async def test_a_pane_takes_typed_values_and_parameters(page):
     page.session.open(SOLID)
     page.session.add(await classified("[a*COS(t), a*SIN(t), b*t]"))
     pane = page.solid.panes[1]
@@ -881,15 +1096,84 @@ async def test_a_pane_takes_typed_values_and_variables(page):
     pane.say["slider"]("a", "value", "5/2")
     await settle()
     assert pane.rows[0]["value"] == "2.5"
-    state = types.SimpleNamespace(pointed=1)
-    labels = [entry["label"] for entry in pane.say["card"](state)]
-    assert "Variables..." in labels
-    pane.say["command"]("plot.variables", None)
-    assert (pane.form_asked["title"], pane.values) == ("Variables of #1", ("b, t",))
-    pane.say["typed"](forms.VARIABLES.name, ["t"])
+    # The names of the parameters drop menus of the others, which take their place.
+    assert pane.parametric[1] == ("b ▾", "t ▾")
+    menu = pane.say["parameter"](0)
+    assert [(one["name"], one["label"], one["checked"]) for one in menu] == [
+        ("b", "b", True),
+        ("a", "a := 2.5", False),
+        ("t", "t", False),
+    ]
+    pane.say["parametrize"](0, "a")
     (plot,) = page.session.windows[1].plots
-    assert plot.kind is PlotKind.SPACE_CURVE
-    assert [row["name"] for row in pane.rows] == ["a", "b"]
+    assert plot.kind is PlotKind.PARAMETRIC_SURFACE
+    assert plot.options.variables == ("a", "t")
+    assert [row["name"] for row in pane.rows] == ["b"]
+
+
+async def test_the_menus_and_buttons_of_a_pane_swap_names(page):
+    page.session.add(await classified("s = v*t + a*t^2/2"))
+    pane = page.flat.panes[1]
+    assert (pane.axes, pane.tags) == (("v", "s"), ("v ▾", "s ▾"))
+    assert [row["name"] for row in pane.rows] == ["a", "t"]
+    menu = pane.say["axis"](0)
+    offering = [one["label"] for one in menu if not one["checked"]]
+    assert offering[-2:] == ["a := 1", "t := 1"]
+    pane.say["put"](0, "t")
+    assert pane.axes == ("t", "s")
+    assert [row["name"] for row in pane.rows] == ["a", "v"]
+    pane.say["swap"]("a")
+    assert pane.axes == ("a", "s")
+    # V goes on from there, through the names that have sliders.
+    seen = []
+    for _ in range(3):
+        pane.say["command"]("slider.swap", None)
+        seen.append(pane.axes[0])
+    assert sorted(seen) == ["a", "t", "v"]
+
+
+async def test_a_pane_names_the_polar_coordinates_beside_the_button(page):
+    page.session.open(FLAT)
+    pane = page.flat.panes[1]
+    assert pane.polar_names == ()
+    pane.say["command"]("view.polar", None)
+    page.session.add(await classified("r = a*COS(n*θ)"))
+    assert pane.axes == ("", "") and pane.tags == ()
+    assert pane.polar_names == ("angle: θ ▾", "distance: r ▾")
+    pane.say["put"](0, "n")
+    assert pane.polar_names[0] == "angle: n ▾"
+    pane.say["command"]("view.polar", None)
+    assert pane.polar_names == ()
+
+
+async def test_a_pane_says_which_variables_got_sliders(page):
+    session = Session()
+    page.session.open(FLAT)
+    page.session.add(await classified("SIN(t)", session=session))
+    page.session.add(await classified("SIN(x - t)", session=session))
+    pane = page.flat.panes[1]
+    assert pane.message == forms.slid(("t",))
+    assert [pane.plots[serial]["name"] for serial in pane.order] == [
+        "#1  SIN(t)",
+        "#2  SIN(x - t)",
+    ]
+    page.session.open(SOLID)
+    page.session.add(await classified("s*t", session=session))
+    page.session.add(await classified("x*y*s", session=session))
+    solid = page.solid.panes[2]
+    assert solid.message == solid.note == forms.slid(("s",))
+
+
+async def test_a_plot_read_again_in_a_pane_keeps_its_place(page):
+    session = Session()
+    for text in ("a*x", "x^2"):
+        page.session.add(await classified(text, session=session))
+    pane = page.flat.panes[1]
+    pane.say["command"]("slider.swap", None)
+    assert [pane.plots[serial]["name"] for serial in pane.order] == [
+        "#1  a*x",
+        "#2  x^2",
+    ]
 
 
 async def test_a_slide_in_a_3d_pane_keeps_its_box(page):

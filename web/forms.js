@@ -243,9 +243,12 @@ function cell(className, text) {
 // What stands between two dividers is one answer - `x: -5 ... 5` - and is held
 // together in a run of its own, so that a row too narrow for the pane's
 // controls wraps between answers rather than between a word and its field.
-export function strip(where, description, edited) {
+//
+// A piece with a name is where the names of an axis or a parameter are written: `naming`
+// makes the element for each, in order, and `names` has them.
+export function strip(where, description, edited, naming) {
   const fields = new Map();
-  const words = new Map();
+  const names = [];
   const pieces = [];
   let run = null;
   for (const piece of description.pieces) {
@@ -279,30 +282,23 @@ export function strip(where, description, edited) {
         if (event.key === 'Enter') edited();
       });
       fields.set(piece.entry, element);
+    } else if (piece.name) {
+      names.push(naming(names.length));
+      element = names[names.length - 1].element;
     } else {
       element = document.createElement('span');
       element.className = 'plot-label';
       element.textContent = piece.word;
-      if (piece.name) words.set(piece.name, { element, word: piece.word });
     }
     run.appendChild(element);
   }
   return {
     fields,
+    names,
     // Whether the strip stands at all, which is what a range of nothing comes
     // to: a control about no plot is not a control.
     show(on) {
       for (const element of pieces) element.style.display = on ? '' : 'none';
-    },
-    // One of the strip's words rewritten as it changes what it is about, which
-    // the description marks by giving the piece a name.
-    rename(name, values) {
-      const held = words.get(name);
-      if (held === undefined) return;
-      held.element.textContent = held.word.replace(
-        /\{(\w+)\}/g,
-        (whole, key) => (key in values ? values[key] : whole),
-      );
     },
   };
 }

@@ -156,8 +156,6 @@ class Pointed:
     kind: PlotKind
     connected: bool = False
     wire: bool = False
-    #: Whether its expression has variables, to choose which of them it is drawn over.
-    varying: bool = False
 
 
 @dataclass(frozen=True)
@@ -212,6 +210,13 @@ SLIDING: tuple[Control, ...] = (
         label="Next slider",
         keys=("S",),
         web=("s",),
+        menu=False,
+    ),
+    Control(
+        name="slider.swap",
+        label="Slider's name on the horizontal axis",
+        keys=("V",),
+        web=("v",),
         menu=False,
     ),
     Control(
@@ -330,11 +335,6 @@ FLAT: tuple[Control, ...] = (
         keys=("Q", "Ctrl+W"),
         web=("q",),
         group=2,
-    ),
-    Control(
-        name="plot.variables",
-        label="Variables...",
-        group=3,
     ),
     Control(
         name="plot.remove",
@@ -477,7 +477,7 @@ SOLID: tuple[Control, ...] = (
     Control(
         name="view.inspect",
         label="Camera...",
-        web=("v",),
+        web=("c",),
         group=1,
     ),
     Control(
@@ -583,16 +583,11 @@ SOLID: tuple[Control, ...] = (
         icon="lines",
     ),
     # Per-surface entries of a legend row's menu: wireframe toggle (overriding the
-    # `mesh` box), the variables it is drawn over, and removal.
+    # `mesh` box) and removal.
     Control(
         name="surface.wire",
         label="Draw as wire mesh",
         flipped="Draw solid",
-        menu=False,
-    ),
-    Control(
-        name="plot.variables",
-        label="Variables...",
         menu=False,
     ),
     Control(
@@ -704,9 +699,7 @@ def card(
         return ()
     flat = isinstance(state, Flat)
     names = (
-        ("plot.variables", "plot.remove", "points.connect")
-        if flat
-        else ("surface.wire", "plot.variables", "plot.remove")
+        ("plot.remove", "points.connect") if flat else ("surface.wire", "plot.remove")
     )
     controls = FLAT if flat else SOLID
     resolve = _flat if flat else _solid
@@ -721,8 +714,6 @@ def card(
 def _flat(one: Control, state: Flat, page: bool) -> Entry | None:
     """An entry of a 2D window's menu, or None if it doesn't apply."""
     pointed = state.pointed
-    if one.name == "plot.variables" and (pointed is None or not pointed.varying):
-        return None
     if one.name in ("plot.remove", "points.connect", "points.size"):
         if pointed is None:
             return None
@@ -743,8 +734,6 @@ def _solid(one: Control, state: Solid, page: bool) -> Entry | None:
     """An entry of a 3D window's menu, or None if it doesn't apply."""
     pointed = state.pointed
     if one.name in ("plot.remove", "surface.wire") and pointed is None:
-        return None
-    if one.name == "plot.variables" and (pointed is None or not pointed.varying):
         return None
     # A space curve is a line, with no solid to draw instead.
     if one.name == "surface.wire" and pointed is not None:

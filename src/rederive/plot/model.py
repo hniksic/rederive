@@ -27,6 +27,7 @@ from rederive.syntax.names import GREEK_NAMES
 
 __all__ = [
     "ANGLE",
+    "AXES",
     "EXACT_LENGTH",
     "FIELDS",
     "FUNCTIONS",
@@ -49,7 +50,6 @@ __all__ = [
     "kept_ranges",
     "names_in",
     "naming",
-    "placed",
     "pointed",
     "polar_axes",
     "reading",
@@ -131,6 +131,9 @@ PARAMETERS = {PlotKind.PARAMETRIC_SURFACE: 2, PlotKind.SPACE_CURVE: 1}
 #: over a grid like fields, as functions of two variables.
 SOLIDS = frozenset({PlotKind.SURFACE, PlotKind.SURFACES})
 
+#: The names of the axes, of which a plane has the first two.
+AXES = ("x", "y", "z")
+
 #: The names polar coordinates are read in, as in Derive: a variable named `r` is always
 #: the radius, and a Greek letter, θ above all, always the angle. `ANGLE` also stands for
 #: the angle of a field in one variable, which doesn't hold it.
@@ -143,7 +146,9 @@ def angular(name: str) -> bool:
     return name in GREEK_NAMES
 
 
-def polar_axes(names: Sequence[str]) -> tuple[str, str]:
+def polar_axes(
+    names: Sequence[str], turned: tuple[str, str] = ("", "")
+) -> tuple[str, str]:
     """The radius and the angle of an equation or inequality in polar coordinates,
     from its variables.
 
@@ -153,15 +158,19 @@ def polar_axes(names: Sequence[str]) -> tuple[str, str]:
     radius unless it is Greek, so `x^2 = 4` is the circle that `x = 2` is (see
     `Plot.curve`). The coordinate a field doesn't hold is named `RADIUS` or `ANGLE`,
     which it doesn't hold either.
+
+    `turned` are the variables the user made the angle and the radius, which decides
+    between two that aren't told apart by `r` and Greek letters.
     """
 
-    def rank(name: str) -> tuple[int, str]:
-        return (0 if angular(name) else 2 if name == RADIUS else 1, name)
+    def rank(name: str) -> tuple[int, int, str]:
+        kind = 0 if angular(name) else 2 if name == RADIUS else 1
+        return kind, 0 if name == turned[0] else 2 if name == turned[1] else 1, name
 
     ordered = sorted(names[:2], key=rank)
     if len(ordered) == 2:
         return ordered[1], ordered[0]
-    if ordered and angular(ordered[0]):
+    if ordered and rank(ordered[0])[:2] <= (1, 0):
         return RADIUS, ordered[0]
     return (ordered[0] if ordered else RADIUS), ANGLE
 
@@ -393,10 +402,102 @@ class Plot:
         return naming(self.label, self.text)
 
     @property
-    def choices(self) -> tuple[str, ...]:
-        """The variables of the plot's expression, some of which it is drawn over."""
+    def names(self) -> tuple[str, ...]:
+        """The names of the plot's expression that have no value: those it is drawn over
+        and those of its sliders. A member of a vector has all of the vector's."""
         subject = None if self.source is None else self.source.subject
-        return () if subject is None else subject.variables
+        if subject is None:
+            return (*self._drawn, *self.options.sliders)
+        return subject.variables
+
+    @property
+    def _drawn(self) -> tuple[str, ...]:
+        """The names the options have for what the plot is drawn over, which may hold
+        some that its expression doesn't."""
+        vertical = self.options.vertical
+        names = self.options.variables
+        return (*names, vertical) if vertical and vertical not in names else names
+
+    @property
+    def on_axes(self) -> tuple[str, ...]:
+        """The variable of the expression on each axis, horizontal first and the
+        vertical one last, or in polar coordinates the angle and then the distance; ""
+        for an axis that none of them is on. Empty for a plot that has no axes, such as
+        a parametric curve."""
+        names = self._axial
+        if self.source is None or self.source.subject is None:
+            return names
+        held = set(self.source.subject.variables) - set(self.source.options.sliders)
+        return tuple(name if name in held else "" for name in names)
+
+    def gives_way(self, name: str, at: int) -> str | None:
+        """The variable whose place `name` takes if it is put on axis `at`, counted as in
+        `on_axes`: "" if none is there, and None if the plot can't have it there.
+
+        The height of a plain expression is its value, which no variable is. In polar
+        coordinates its one variable is the angle, or the distance if it is r, and `r`
+        and Greek letters are what they always are in an equation too.
+        """
+        names = self.on_axes
+        if not 0 <= at < len(names):
+            return None
+        if not self.equated:
+            if self.polar:
+                return max(names) if at == (name == RADIUS) else None
+            return names[at] if at < len(names) - 1 else None
+        if self.polar:
+            other = names[at] if names[1 - at] == name else names[1 - at]
+            turned = (name, "") if at == 0 else ("", name)
+            pair = tuple(one for one in (name, other) if one)
+            if polar_axes(pair, turned)[1 - at] != name:
+                return None
+        return names[at]
+
+    @property
+    def equated(self) -> bool:
+        """Whether the plot is of an equation or an inequality, whose variables are on
+        all the axes, rather than the value of an expression over some of them."""
+        if self.kind is PlotKind.POLAR:
+            return bool(self._solved)
+        fields = self.kind in FIELDS or self.kind is PlotKind.IMPLICIT_SURFACE
+        return fields or bool(self.options.vertical)
+
+    def spare(self, at: int) -> bool:
+        """Whether the plot can do without its variable on axis `at`: it has another to
+        be drawn over, besides the height, or gives its height without any."""
+        names = self.on_axes
+        height = self.options.vertical or (self.equated and self._solved)
+        rest = {name for axis, name in enumerate(names) if axis != at} - {"", height}
+        return bool(rest) or (
+            at < len(names) - 1 and bool(height) and self.node.kind is Kind.NAME
+        )
+
+    @property
+    def _axial(self) -> tuple[str, ...]:
+        """The name along each axis (see `on_axes`), whether or not the expression holds
+        it, "" for the vertical axis of a plain expression."""
+        if self.kind in FIELDS:
+            first, second = self.axes
+            return (second, first) if self.polar else (first, second)
+        if self.kind is PlotKind.POLAR:
+            curve = self.curve
+            over, value = (*curve.variables, "")[0], self._solved or ""
+            return (value, over) if curve.angle else (over, value)
+        if self.kind in FUNCTIONS:
+            return (*self.options.variables, "")[0], self.options.vertical
+        return ()
+
+    @property
+    def _solved(self) -> str:
+        """The variable the plot's equation is solved for, or ""."""
+        found = solutions(self.node, self.options.variables)
+        return found[0][0] if found else self.options.vertical
+
+    @property
+    def parameters(self) -> tuple[str, ...]:
+        """The names of the parameters of a plot that has any, which are on no axis: the
+        one of a parametric curve."""
+        return (self.variable,) if self.kind is PlotKind.PARAMETRIC else ()
 
     @property
     def variable(self) -> str:
@@ -457,6 +558,9 @@ class Plot:
         radius as a function of t, the angle, as Derive reads both. A variable named
         `r` is the radius whatever its place (see `RADIUS`), so `f(r)` and `s = f(r)`
         are the angle as a function of r, and so is `θ = f(t)`, which names the angle.
+
+        The user can turn an equation around (see `Options.turned`): with s made the
+        angle or t the radius, `s = f(t)` is the angle as a function of the radius.
         """
         names = self.options.variables
         found = solutions(self.node, names)
@@ -465,7 +569,20 @@ class Plot:
             variables = tuple(other for other in names if other != name)
         else:
             name, expression, variables = self.options.vertical, self.node, names[:1]
-        return PolarCurve(expression, variables, RADIUS in variables or angular(name))
+        if name and variables:
+            angle = polar_axes((name, *variables), self._turned(name))[1] == name
+        else:
+            angle = RADIUS in variables or angular(name)
+        return PolarCurve(expression, variables, angle)
+
+    def _turned(self, solved: str) -> tuple[str, str]:
+        """What the user made the angle and the radius, or if nothing of the plot's
+        equation, solved for `solved`, that as the radius, or a Greek letter as the
+        angle."""
+        turned = self.options.turned
+        if {solved, *self.options.variables} & {*turned} - {""}:
+            return turned
+        return (solved, "") if angular(solved) else ("", solved)
 
     def reread(self, polar: bool) -> None:
         """Read the plot in polar or in Cartesian coordinates, as its window is.
@@ -506,17 +623,20 @@ class Plot:
         polar coordinates the radius first (see `polar_axes`).
 
         An equation in one variable still needs two: `y = 3` is a horizontal line and
-        `x = 3` a vertical one. The lone variable is paired with another from the
-        worksheet's variable order, and the two are arranged in that order.
+        `x = 3` a vertical one. `Options.axes` has them; without it, the lone variable
+        is paired with another from the worksheet's variable order, and the two are
+        arranged in that order.
         """
         names = self.options.variables
         if self.polar:
-            radius, angle = polar_axes(names)
+            radius, angle = polar_axes(names, self.options.turned)
             radius = radius if radius in names else self._unused(radius)
             angle = angle if angle in names else self._unused(angle, other=radius)
             return radius, angle
         if len(names) >= 2:
             return names[0], names[1]
+        if self.options.axes:
+            return self.options.axes[0], self.options.axes[1]
         order = list(self.context.order)
         lone = names[0] if names else self._unused("x")
         other = self._unused(*order[:2], "y", other=lone)
@@ -595,6 +715,12 @@ class Surface(Plot):
         return _cycled(SOLID_PAPER, self.paper)
 
     @property
+    def _axial(self) -> tuple[str, ...]:
+        if self.kind is PlotKind.SURFACE:
+            return (*self.axes, self.options.vertical)
+        return (*self.axes, self.vertical) if self.implicit else ()
+
+    @property
     def arguments(self) -> tuple[str, ...]:
         """The variables the closure takes, in order (see `Plot.arguments`): a
         surface's axes or a shape's parameters, and then the sliders."""
@@ -627,52 +753,60 @@ def _cycled(palette: tuple[str, ...], color: str) -> tuple[str, ...]:
 
 
 def kept_ranges(
-    existing: Surface, replacing: Surface
+    existing: Surface, replacing: Surface, again: bool = False
 ) -> tuple[tuple[tuple[float, float], ...], tuple[Spelled, ...]]:
     """The parameter ranges a replotted surface starts with, and their exact values:
     those it replaces, if both are parametric in as many parameters, so replotting
-    doesn't undo typed ranges."""
+    doesn't undo typed ranges. In an expression read `again`, whose names mean the same
+    as before, a range belongs to its parameter, and a new one has the default."""
+    if again and existing.ranges and replacing.parameters != existing.parameters:
+        known = {
+            name: (existing.ranges[at], existing.spelled[2 * at : 2 * at + 2])
+            for at, name in enumerate(existing.parameters)
+        }
+        found = [
+            known.get(name, (turn, TURN_SPELLED))
+            for name, turn in zip(replacing.parameters, replacing.limits, strict=True)
+        ]
+        spelled = tuple(end for _, both in found for end in both)
+        return tuple(ends for ends, _ in found), spelled
     if existing.spatial and replacing.spatial and existing.kind is replacing.kind:
         return existing.ranges, existing.spelled
     return replacing.ranges, replacing.spelled
 
 
-def axis_names(surfaces: Sequence[Surface]) -> tuple[str, str, str]:
-    """The names of a 3D window's axes, from the first surface that has axes.
+def axis_names(plots: Sequence[Plot], count: int) -> tuple[tuple[str, ...], ...]:
+    """The variables on each of the `count` axes of a window, over all its plots.
 
-    A surface's axes are its expression's variables and the vertical name an equation
-    gave, and an implicit surface's its three variables; with surfaces in different
-    variables, the first one names them. The parameters of a parametric surface or
-    space curve name no axis, and a numeric shape has no names, so a window holding only
-    those labels its axes x, y and z.
+    An axis that no variable is on goes by its own name, x, y or z, or θ and r in polar
+    coordinates, unless that means something else in the window: a number, or a variable
+    on another axis. The parameters of a parametric plot name no axis, and a numeric
+    shape has no names, so a 3D window holding only those has the axes x, y and z. The
+    vertical axis of a plane has no name of its own where it is only the value of
+    expressions, and neither has any axis where there are just parametric plots.
     """
-    for surface in surfaces:
-        if not surface.spatial:
-            return (*surface.axes, surface.vertical)
-    return ("x", "y", "z")
-
-
-def placed(surface: Surface, names: Sequence[str]) -> Options:
-    """The options of `surface` with its variables on the axes of those names.
-
-    `names` are the axes of the window it goes into, as `axis_names` gives them. A
-    surface's variable named as one of the two horizontal axes goes on that axis, and
-    the other takes the remaining one, so `z = y*t` in a window with the axes x, y and
-    z has t on the first axis and y on the second, lining up with a sphere drawn there.
-    An implicit surface's variables are placed so on all three axes. The variables not
-    named so keep the engine's order.
-    """
-    options = surface.options
-    count = len(options.variables)
-    if surface.spatial or count != (3 if surface.implicit else 2):
-        return options
-    axes = list(names[:count])
-    slots: list[str | None] = [None] * count
-    rest = []
-    for name in options.variables:
-        if name in axes:
-            slots[axes.index(name)] = name
-        else:
-            rest.append(name)
-    variables = tuple(slot if slot is not None else rest.pop(0) for slot in slots)
-    return replace(options, variables=variables)
+    found: list[list[str]] = [[] for _ in range(count)]
+    held: set[str] = set()
+    polar = any(plot.polar for plot in plots)
+    own = (ANGLE, RADIUS) if polar else AXES[:count]
+    free = [polar or count == 3] * count
+    for plot in plots:
+        names = plot.on_axes
+        held |= {*names, *plot.options.sliders}
+        for at, name in enumerate(names):
+            if name and name not in found[at]:
+                found[at].append(name)
+            free[at] = free[at] or at == 0 or plot.kind in FIELDS
+    # The letter of an axis along which nothing varies was passed over for another where
+    # it stands for something the plots don't hold, such as a name with a value.
+    passed = {
+        at
+        for plot in plots
+        for at, name in enumerate(plot._axial)
+        if name and not plot.on_axes[at] and name != own[at]
+    }
+    return tuple(
+        tuple(names)
+        or ((own[at],) if free[at] and at not in passed and own[at] not in held else ())
+        for at, names in enumerate(found)
+    )

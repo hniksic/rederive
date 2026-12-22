@@ -22,7 +22,7 @@ export function panel(where, say, settle, grown) {
     line.className = 'plot-slider';
     const label = document.createElement('span');
     label.className = 'plot-slider-name';
-    label.textContent = `${name} =`;
+    label.textContent = `${name} :=`;
     label.addEventListener('click', () => say.selected(name));
     const fields = new Map(FIELDS.map((field) => [field, edit(name, field)]));
     const track = document.createElement('input');
@@ -33,10 +33,16 @@ export function panel(where, say, settle, grown) {
     track.addEventListener('pointerdown', () => say.selected(name));
     track.addEventListener('input', () => say.slid(name, track.valueAsNumber));
     track.addEventListener('change', settle);
+    const swap = document.createElement('button');
+    swap.className = 'plot-swap';
+    swap.addEventListener('click', () => {
+      settle();
+      say.swap(name);
+    });
     line.append(
-      label, fields.get('value'), fields.get('low'), track, fields.get('high'),
+      label, fields.get('value'), fields.get('low'), track, fields.get('high'), swap,
     );
-    return { line, label, fields, track };
+    return { line, label, fields, track, swap };
   }
 
   function edit(name, field) {
@@ -71,7 +77,9 @@ export function panel(where, say, settle, grown) {
     where.style.display = names.length ? '' : 'none';
     if (where.offsetHeight !== before) grown(where.offsetHeight - before);
     for (const one of sliders) {
-      const { label, fields, track } = rows.get(one.name);
+      const { label, fields, track, swap } = rows.get(one.name);
+      swap.textContent = one.swap;
+      swap.title = one.hint;
       label.classList.toggle('on', Boolean(one.selected));
       track.max = one.steps;
       track.value = one.position;

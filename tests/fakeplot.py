@@ -10,6 +10,8 @@ a snapshot, so it needs no display, toolkit or window.
 """
 
 from rederive.plot import controls, protocol
+from rederive.plot.protocol import WindowKind
+from rederive.plot.sliders import Sliders, Sliding
 
 
 def offered(state):
@@ -29,8 +31,8 @@ def ticked(state):
     return [entry.label for entry in controls.menu(state) if entry.checked]
 
 
-class FakeWindow:
-    """A window reduced to what the session sees of it."""
+class FakeWindow(Sliding):
+    """A window reduced to what the session sees of it, and the roles of its names."""
 
     def __init__(self, session, kind, number, preferences):
         self.session = session
@@ -40,6 +42,13 @@ class FakeWindow:
         #: wire look reaches a real window.
         self.preferences = preferences
         self.plots = []
+        self.axis_count = 3 if kind is WindowKind.THREE_D else 2
+        self.sliders = Sliders()
+        #: What was last said about variables that got sliders.
+        self.noted = ()
+        self.message = ""
+        #: The plots a slider had sampled anew.
+        self.started = []
         #: Whether the coordinates are polar; a test sets it.
         self.polar = False
         self.current = False
@@ -54,20 +63,37 @@ class FakeWindow:
         self.camera = None
         self.frame = None
 
-    def add(self, plot):
+    def add(self, plot, again=False):
         existing = self.find(plot.worksheet, plot.label)
         if existing is not None:
             plot.color = existing.color
             self.plots[self.plots.index(existing)] = plot
         else:
             self.plots.append(plot)
+        self._sync_sliders()
         self.retitle()
         return plot
+
+    def note(self, names):
+        self.noted = tuple(names)
 
     def remove(self, plot):
         if plot in self.plots:
             self.plots.remove(plot)
+        self._sync_sliders()
         self.retitle()
+
+    def _start(self, plot, slid=False):
+        self.started.append(plot)
+
+    def _show_sliders(self):
+        pass
+
+    def _show_names(self):
+        pass
+
+    def say(self, message):
+        self.message = message
 
     def find(self, worksheet, label):
         for plot in self.plots:

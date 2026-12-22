@@ -352,6 +352,34 @@
     cursor: pointer;
     font: inherit;
   }
+  /* The names of an axis or a parameter, which drop a menu where they have one. */
+  .plot-naming, .plot-swap {
+    padding: 1px 2px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: #dde3ec;
+    cursor: pointer;
+    font: inherit;
+    white-space: nowrap;
+  }
+  .plot-naming:hover, .plot-swap:hover { border-color: #3a3a46; }
+  .plot-naming:disabled {
+    padding: 1px 0;
+    border-color: transparent;
+    color: #8d93a0;
+    cursor: default;
+  }
+  /* Those of a flat picture stand along its edges, the vertical one's read upward. */
+  .plot-axis { position: absolute; z-index: 3; padding: 0 4px; line-height: 16px; }
+  .plot-axis:disabled { padding: 0 4px; }
+  .plot-axis.across { left: 50%; bottom: 0; transform: translateX(-50%); }
+  .plot-axis.up {
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%) rotate(180deg);
+    writing-mode: vertical-rl;
+  }
   .plot-toggle:hover { color: #dde3ec; border-color: #3a3a46; }
   /* A button showing a drawing rather than words: as tall as the others, a line
      of text and their padding and border, as wide as it is tall, and with the
@@ -428,7 +456,7 @@
     color: #d0d0d0;
   }
   .plot-mark.name { color: #dde3ec; }
-  /* The sliders of the variables the plots are not drawn over, a row for each, under
+  /* The sliders of the names that are numbers in the plots, a row for each, under
      the picture. A formula with many coefficients scrolls them rather than leave its
      picture no room. */
   .plot-sliders {

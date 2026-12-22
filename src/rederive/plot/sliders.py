@@ -1,13 +1,20 @@
-"""The sliders of a plot window: their ranges, steps and values, and what moves them.
+"""The names in a plot window: which are variables, and the sliders of the others.
 
-A variable a plot isn't drawn over has a slider in its window, which gives it a value.
+In a window each name is a variable or a number, for every plot there. A variable is
+what the expressions holding it are drawn over, and stands on an axis or is a parameter.
+A number has a slider, and is as if it had been assigned with `:=`. `Roles` keeps which
+is which. How a new name starts is guessed from the expressions (see `model.plotting`),
+and the user changes it by putting another name on an axis, which gives a slider to the
+one that was there.
+
 The value is a further argument of the plot's compiled closure, so moving a slider only
 samples again. What a slider is, how far a drag or a key moves it and what may be typed
 into its fields are decided here, for both backends, which only draw the sliders and
 sample the plots.
 
-A window has one slider per name, for every plot that has the name as a slider. It
-appears with the first such plot and goes with the last (see `Sliders.sync`).
+A window shows one slider per name that is a number in some plot (see `Sliders.sync`).
+It remembers the roles of names, and the ranges and values of sliders, that no plot has
+now, until it is cleared, so an expression removed and plotted again looks as it did.
 
 A drag moves a slider many times while one sampling runs. A new job for a plot makes the
 answer of the one running useless, so a plot that asked for a sampling at every move
@@ -19,15 +26,42 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from typing import Any
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 from rederive.engine.boundary import Allowed
 from rederive.model.expr import Node
 from rederive.plot import forms
-from rederive.plot.model import NAME_WIDTH, Plot, ends, entered
+from rederive.plot.model import (
+    AXES,
+    NAME_WIDTH,
+    PARAMETERS,
+    Plot,
+    axis_names,
+    ends,
+    entered,
+)
+from rederive.plot.protocol import PlotKind
 
-__all__ = ["FAST", "FIELDS", "Slider", "Sliders", "Sliding"]
+if TYPE_CHECKING:
+    from rederive.model.plotting import Plotted
+
+__all__ = [
+    "ARROW",
+    "FAST",
+    "FIELDS",
+    "POLAR_NAMES",
+    "SWAP",
+    "SWAP_HINT",
+    "Choice",
+    "Roles",
+    "Slider",
+    "Sliders",
+    "Sliding",
+    "tagged",
+]
 
 #: The range and the value a slider starts with, where nothing is declared: 1 rather
 #: than 0, so that `a*x^2` and `SIN(m*x)` show something on the first picture.
@@ -45,6 +79,15 @@ MOST_STEPS = 1_000_000
 
 #: The fields of a slider, as the backends name them.
 FIELDS = ("value", "low", "high")
+
+#: The sign of a menu after a name, and the button on a slider's row that puts its name
+#: on the horizontal axis.
+ARROW = "▾"
+SWAP = "⇄"
+SWAP_HINT = "Draw over {name} (V)"
+
+#: What stands before the names of the two polar coordinates in the toolbar.
+POLAR_NAMES = ("angle: ", "distance: ")
 
 #: Why a typed value is refused, for a variable with a declaration.
 UNDECLARED = "{name} is not declared to take the value {value}"
@@ -187,15 +230,141 @@ class Slider:
         return round(value, 8 - math.floor(math.log10(step))) + 0.0
 
 
-class Sliders:
-    """The sliders of one window, in the order they appeared."""
+class Roles:
+    """What each name is in one window: a variable or a number.
+
+    `axes` says on which axis a variable is, counted from 0, horizontal first and the
+    vertical one last, where that is known: a parameter is on none, and what a plain
+    expression is drawn over is horizontal wherever equations have it. `turned` says the
+    same of polar coordinates, whose axes are the angle and the distance, but only for
+    what the user put there.
+    """
 
     def __init__(self) -> None:
+        self.variables: set[str] = set()
+        self.numbers: set[str] = set()
+        self.axes: dict[str, int] = {}
+        self.turned: dict[str, int] = {}
+
+    def copy(self) -> Roles:
+        """The same roles, to be changed apart from these."""
+        other = Roles()
+        other.variables, other.numbers = set(self.variables), set(self.numbers)
+        other.axes, other.turned = dict(self.axes), dict(self.turned)
+        return other
+
+    def learn(self, names: Iterable[str], plotted: Plotted) -> set[str]:
+        """Take the roles that `plotted`, a reading of an expression in `names`, gives
+        them. Returns the names that were variables and are numbers now."""
+        changed = {
+            name
+            for name in names
+            if name in plotted.sliders and name in self.variables
+        }
+        self._number(plotted.sliders)
+        self.variables |= set(names) - self.numbers
+        for name, at in plotted.places.items():
+            if name in self.variables:
+                self.axes.setdefault(name, at)
+        return changed
+
+    def turned_in(self, names: Sequence[str]) -> tuple[str, str]:
+        """Those of `names` that the user made the angle and the distance, or ""."""
+        angle, distance = (
+            next((name for name in names if self.turned.get(name) == at), "")
+            for at in (0, 1)
+        )
+        return angle, distance
+
+    def put(self, name: str, at: int, plots: Sequence[Plot], polar: bool) -> set[str]:
+        """Put `name` on axis `at`, in the place of the names that share an expression
+        of `plots` with it there, which become numbers; or if `name` is on another axis,
+        exchange them. Returns the names whose role or axis changed."""
+        sharing = [plot for plot in plots if name in plot.names]
+        gone = {plot.gives_way(name, at) for plot in sharing} - {None, "", name}
+        before = {
+            axis
+            for plot in sharing
+            for axis, one in enumerate(plot.on_axes)
+            if one == name
+        } - {at}
+        places = self.turned if polar else self.axes
+        if name in self.variables and before:
+            for other in gone:
+                places[other] = min(before)
+        else:
+            self._take_over(name, gone)
+        # In the plane, an expression alone says nothing about where equations have it.
+        axial = [plot for plot in sharing if plot.on_axes]
+        if polar or any(len(plot.on_axes) > 2 or plot.equated for plot in axial):
+            places[name] = at
+        return {name, *gone}
+
+    def replace(self, name: str, other: str) -> set[str]:
+        """Make `name` a variable in the place of the parameter `other`, "" for none,
+        which becomes a number. Returns the names whose role changed."""
+        gone = {other} - {"", name}
+        self._take_over(name, gone)
+        return {name, *gone}
+
+    def free(self, at: int, plots: Sequence[Plot]) -> set[str]:
+        """Make the names on axis `at` numbers, and return them."""
+        gone = {plot.on_axes[at] for plot in plots if at < len(plot.on_axes)} - {""}
+        self._number(gone)
+        return gone
+
+    def _take_over(self, name: str, gone: Collection[str]) -> None:
+        """Make `name` a variable, on the axes that the names `gone` had, and those
+        numbers."""
+        for places in (self.axes, self.turned):
+            for other in sorted(gone):
+                if other in places:
+                    places[name] = places[other]
+        self._number(gone)
+        self.numbers.discard(name)
+        self.variables.add(name)
+
+    def _number(self, names: Iterable[str]) -> None:
+        """Make `names` numbers, which are on no axis."""
+        for name in names:
+            self.variables.discard(name)
+            self.numbers.add(name)
+            self.axes.pop(name, None)
+            self.turned.pop(name, None)
+
+
+@dataclass(frozen=True)
+class Choice:
+    """A line of the menu of an axis or a parameter: a name to put there, as the menu
+    writes it, and whether it is there now."""
+
+    name: str
+    label: str
+    checked: bool = False
+
+
+def tagged(names: str, choosing: bool, end: str = ":") -> str:
+    """What a name before fields reads: with the sign of a menu if it has one, or else
+    with `end`."""
+    return f"{names} {ARROW}".strip() if choosing else f"{names}{end}"
+
+
+class Sliders:
+    """The sliders of one window, in the order they first appeared, and the roles of
+    its names."""
+
+    def __init__(self) -> None:
+        self.roles = Roles()
+        #: Every slider the window had since it was cleared, and those it shows.
+        self._known: dict[str, Slider] = {}
         self._held: dict[str, Slider] = {}
         #: The name of the slider the keys move: the one last moved or clicked.
         self.selected = ""
         #: Plots being sampled, by identity, and whether a slider moved meanwhile.
         self._asked: dict[int, bool] = {}
+        #: Whether a name can take a place, by both, as far as it was asked since the
+        #: names last changed: reading the expressions to tell can take long.
+        self.allowed: dict[tuple[str, int | str], bool] = {}
 
     def __iter__(self) -> Iterator[Slider]:
         return iter(self._held.values())
@@ -210,10 +379,10 @@ class Sliders:
         return name in self._held
 
     def sync(self, plots: Sequence[Plot]) -> set[str]:
-        """Have a slider for every name that is one in `plots` and no others, and give
+        """Show a slider for every name that is one in `plots` and no others, and give
         the plots their values. Returns the names of sliders whose value had to change.
 
-        A slider keeps its range and value as long as some plot has it, unless the
+        A slider keeps its range and value, also while no plot has it, unless the
         variable's declaration changed, which it then follows.
         """
         wanted: dict[str, Allowed] = {}
@@ -222,21 +391,21 @@ class Sliders:
                 allowed = _declared(plot, name)
                 known = wanted.get(name)
                 wanted[name] = allowed if known is None else _both(known, allowed)
-        self._held = {name: one for name, one in self._held.items() if name in wanted}
         moved = set()
         for name, allowed in wanted.items():
-            known = self._held.get(name)
+            known = self._known.get(name)
             made = Slider.of(allowed)
             if known is None:
-                self._held[name] = made
+                self._known[name] = made
             elif known.allowed != made.allowed:
                 made.value, before = known.value, known.value
                 made.hold()
-                self._held[name] = made
+                self._known[name] = made
                 if made.value != before:
                     moved.add(name)
+        self._held = {name: one for name, one in self._known.items() if name in wanted}
         if self.selected not in self._held:
-            self.selected = next(iter(self._held), "")
+            self.following()
         living = {id(plot) for plot in plots}
         self._asked = {key: on for key, on in self._asked.items() if key in living}
         for plot in plots:
@@ -253,10 +422,23 @@ class Sliders:
             self.selected = name
 
     def following(self) -> None:
-        """Select the slider after the selected one, around the end."""
-        names = list(self._held)
-        if names:
-            self.selected = names[(names.index(self.selected) + 1) % len(names)]
+        """Select the slider after the selected one, around the end. That one may be
+        gone, its name now on an axis, so that putting the selected name on the axis
+        again and again goes through all of them."""
+        names = list(self._known)
+        at = names.index(self.selected) + 1 if self.selected in names else 0
+        onward = (*names[at:], *names[:at])
+        self.selected = next((name for name in onward if name in self._held), "")
+
+    def clear(self) -> None:
+        """Forget all sliders and what the names are."""
+        self.roles = Roles()
+        self._known, self._held, self._asked = {}, {}, {}
+        self.selected = ""
+
+    def said(self, name: str) -> str:
+        """The name with its value, as in `a := 2`."""
+        return f"{name} := {self._known[name].texts()[0]}"
 
     def move(self, name: str, value: float) -> bool:
         """Set and select a slider, saying whether its value changed."""
@@ -290,14 +472,14 @@ class Sliders:
     # -- what a picture says -------------------------------------------------
 
     def lines(self, plots: Iterable[Plot]) -> tuple[str, ...]:
-        """The values of the sliders of `plots`, such as `a = 2, b = 0.5`, for a picture
-        that leaves the window: as many to a line as a plot's name is long."""
+        """The values of the sliders of `plots`, such as `a := 2, b := 0.5`, for a
+        picture that leaves the window: as many to a line as a plot's name is long."""
         shown = {name for plot in plots for name in plot.options.sliders}
         lines: list[str] = []
         for slider in self:
             if slider.name not in shown:
                 continue
-            said = f"{slider.name} = {slider.texts()[0]}"
+            said = self.said(slider.name)
             if lines and len(lines[-1]) + len(said) + 2 <= NAME_WIDTH:
                 lines[-1] += f", {said}"
             else:
@@ -306,23 +488,35 @@ class Sliders:
 
 
 class Sliding:
-    """What a plot window of either backend does with its sliders.
+    """What a plot window of either backend does with its sliders and the names on its
+    axes.
 
-    The window has `plots`, a `session` and a `number`, reads typed text in `_state` and
-    `_context`, and keeps the plot its menu is about in `_pointed`. It draws the sliders
-    in `_show_sliders` and puts back the text of a field in `_restore_slider`, evaluates
-    an expression in `_evaluated`, samples a plot anew, after a slider of it moved, with
-    `_start(plot, slid=True)`, opens a form in `_ask_variables` and says things with
-    `say`.
+    The window has `plots`, `polar` coordinates or not, a `session` and a `number`, and
+    reads typed text in `_state` and `_context`. It draws the sliders in `_show_sliders`,
+    the names on its axes and of its parameters in `_show_names`, puts back the text of
+    a field in `_restore_slider`, evaluates an expression in `_evaluated`, samples a plot
+    anew, after a slider of it moved, with `_start(plot, slid=True)`, and says things
+    with `say`, the last of them kept in `_message`. Its menus are of the `axis_choices`
+    and the `parameter_choices`.
     """
 
     sliders: Sliders
 
+    #: How many axes the window has.
+    axis_count = 2
+
+    #: Whether plots are being added and removed `together`, and the names on the axes
+    #: changed meanwhile.
+    _together = _stale = False
+
+    #: What was last said about names that got sliders (see `note`).
+    _noted = ""
+
     def slider_handlers(self) -> dict[str, Callable[[], None]]:
-        """The handlers of the sliders' keys and of `Variables...`, by control name."""
+        """The handlers of the sliders' keys, by control name."""
         return {
-            "plot.variables": self.choose_variables,
             "slider.next": self.next_slider,
+            "slider.swap": self.swap_slider,
             "slider.down": lambda: self.nudge_slider(-1),
             "slider.up": lambda: self.nudge_slider(1),
             "slider.down.fast": lambda: self.nudge_slider(-FAST),
@@ -330,8 +524,30 @@ class Sliding:
         }
 
     def _sync_sliders(self) -> None:
-        """Have the sliders the plots have, after the plot list changed."""
+        """Have the sliders and the names the plots have, after the plot list
+        changed."""
         self._slid(self.sliders.sync(self.plots))
+        self._renamed()
+
+    def _renamed(self) -> None:
+        """Show the names on the axes and of the parameters, and what they can be, after
+        the plots or their coordinates changed."""
+        self._stale = self._together
+        if not self._together:
+            self.sliders.allowed = {}
+            self._show_names()
+
+    @contextmanager
+    def together(self) -> Iterator[None]:
+        """Have the plots added and removed meanwhile show the names once, at the end:
+        what they can be takes a reading of every expression."""
+        outer, self._together = self._together, True
+        try:
+            yield
+        finally:
+            self._together = outer
+            if self._stale:
+                self._renamed()
 
     def _slid(self, names: Collection[str]) -> None:
         """Draw the sliders, and the plots that have one of `names` at its new value."""
@@ -395,22 +611,138 @@ class Sliding:
             self._restore_slider(name, field)
             self.say(trouble)
 
-    def choose_variables(self) -> None:
-        """The menu's `Variables...`: type the names of the variables to draw a plot's
-        expression over, the others becoming sliders."""
-        plot = self._pointed
-        if plot is None or plot.source is None:
-            return
-        form = forms.varying(plot.source.label or plot.source.text, plot.choices)
-        self._ask_variables(plot, form, ", ".join(plot.source.drawn_over))
+    # -- the names on the axes ---------------------------------------------
 
-    def _chosen(self, plot: Plot, typed: str) -> None:
-        """Draw a plot over the variables typed for it, or say why not."""
-        trouble = self.session.redraw(self.number, plot, typed)
-        if trouble:
-            self.say(trouble)
+    def names_on_axes(self) -> tuple[tuple[str, ...], ...]:
+        """The names on each axis, or in polar coordinates those of the angle and of the
+        distance."""
+        return axis_names(self.plots, self.axis_count)
+
+    def axis_choices(self, at: int) -> tuple[Choice, ...]:
+        """The menu of axis `at`: the names there, those on other axes, which exchange
+        places with them, and the sliders. It is empty if it would change nothing."""
+        there = {plot.on_axes[at] for plot in self.plots if at < len(plot.on_axes)}
+        names = self.names_on_axes()
+        elsewhere = [name for each in names for name in each if name not in names[at]]
+        offered = [
+            name
+            for name in (*elsewhere, *(slider.name for slider in self.sliders))
+            if self._fits(name, at) and self._allowed(name, at, self._putting(name, at))
+        ]
+        held = {name for plot in self.plots for name in plot.names}
+        if self._freed(at) and AXES[at] not in held:
+            offered.append(AXES[at])
+        standing = [name for name in names[at] if name in there]
+        return self._choices(standing, offered)
+
+    def parameter_choices(self, plot: Plot | None, which: int) -> tuple[Choice, ...]:
+        """The menu of a parameter of `plot`, by its place: the other names the plot
+        holds that can be variables. It is empty if there are none."""
+        names = () if plot is None else plot.parameters
+        if plot is None or which >= len(names):
+            return ()
+        there = names[which]
+        others = [
+            name
+            for name in plot.names
+            if name != there
+            and self._allowed(name, there, partial(Roles.replace, name=name, other=there))
+        ]
+        return self._choices([there], others)
+
+    def _choices(self, there: list[str], offered: list[str]) -> tuple[Choice, ...]:
+        if not offered:
+            return ()
+        said = [
+            Choice(name, self.sliders.said(name) if name in self.sliders else name)
+            for name in dict.fromkeys(offered)
+        ]
+        return (*(Choice(name, name, True) for name in there), *said)
+
+    def _fits(self, name: str, at: int) -> bool:
+        """Whether some plot can have `name` on axis `at`."""
+        return any(
+            name in plot.names and plot.gives_way(name, at) is not None
+            for plot in self.plots
+        )
+
+    def _allowed(
+        self, name: str, place: int | str, change: Callable[[Roles], set[str]]
+    ) -> bool:
+        """Whether every plot that holds `name` can have it as a variable after `change`,
+        which puts it on the axis `place` or in the place of that parameter. A list of
+        points can't."""
+        known = self.sliders.allowed
+        if (name, place) not in known:
+            known[name, place] = self.session.allows(self.number, change, name)
+        return known[name, place]
+
+    def _putting(self, name: str, at: int) -> Callable[[Roles], set[str]]:
+        """What putting `name` on axis `at` changes in the roles."""
+        return lambda roles: roles.put(name, at, self.plots, self.polar)
+
+    def _freed(self, at: int) -> bool:
+        """Whether the axis can do without a variable: something is on it, and every
+        plot that has a variable there still has one to be drawn over, or says what its
+        height is without any, as `y = a` does."""
+        found = [
+            plot for plot in self.plots if at < len(plot.on_axes) and plot.on_axes[at]
+        ]
+        return not self.polar and bool(found) and all(plot.spare(at) for plot in found)
+
+    def put(self, name: str, at: int) -> None:
+        """Put a name on an axis, as its menu does. The axis's own name, which no plot
+        holds, leaves the axis without a variable."""
+        if any(name in plot.names for plot in self.plots):
+            if self._fits(name, at):
+                self._change(self._putting(name, at), name)
+        elif self._freed(at):
+            self._change(lambda roles: roles.free(at, self.plots))
+
+    def put_parameter(self, name: str, other: str) -> None:
+        """Draw over `name` in the place of the parameter `other`, "" for none."""
+        self._change(lambda roles: roles.replace(name, other), name)
+
+    def _change(self, change: Callable[[Roles], set[str]], first: str = "") -> None:
+        """Change what names are and draw the plots so, or say which plot can't have
+        `first` as a variable."""
+        label = self.session.settle(self.number, change, first)
+        if label is not None:
+            self.say(forms.FIXED.format(label=label, name=first))
+
+    def swap_slider(self, name: str = "") -> None:
+        """`V`, and the button on a slider's row: put the name of a slider, the selected
+        one if none is given, on the horizontal axis.
+
+        That is the angle in polar coordinates, or the distance for a name that can't be
+        the angle. A name that only parametric plots hold takes the place of the first
+        parameter, or none where their shape has room for one more.
+        """
+        name = name or self.sliders.selected
+        if name not in self.sliders:
+            return
+        self.sliders.select(name)
+        for at in range(self.axis_count):
+            if self._fits(name, at):
+                self.put(name, at)
+                return
+        other = ""
+        for plot in self.plots:
+            if name in plot.names and len(plot.parameters) >= _room(plot):
+                other = other or plot.parameters[0]
+        self.put_parameter(name, other)
+
+    def note(self, names: Sequence[str]) -> None:
+        """Say that the variables `names` have sliders now, or with none, no longer say
+        what was said of others."""
+        before, self._noted = self._noted, forms.slid(names) if names else ""
+        if self._noted or (before and self._message == before):
+            self.say(self._noted)
 
     def _show_sliders(self) -> None:
+        raise NotImplementedError
+
+    def _show_names(self) -> None:
         raise NotImplementedError
 
     def _restore_slider(self, name: str, field: str) -> None:
@@ -419,8 +751,11 @@ class Sliding:
     def _evaluated(self, key: Any, node: Node, done: Callable[[float], None]) -> None:
         raise NotImplementedError
 
-    def _ask_variables(self, plot: Any, form: forms.Form, text: str) -> None:
-        raise NotImplementedError
+
+def _room(plot: Plot) -> int:
+    """How many parameters the shape of a parametric plot can have."""
+    spatial = plot.kind in PARAMETERS
+    return max(PARAMETERS.values()) if spatial or plot.kind is PlotKind.POINTS else 1
 
 
 def _declared(plot: Plot, name: str) -> Allowed:

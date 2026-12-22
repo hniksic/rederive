@@ -345,6 +345,8 @@ class Pane {
     // redraw a photograph is taken off and cleared again before anything else
     // is painted, so the screen never shows the paper colors.
     this.papered = false;
+    // The names on the two axes as a photograph has them, with no sign of a menu.
+    this.labels = ['', ''];
     this._build();
     this._frame();
     this._home();
@@ -383,9 +385,30 @@ class Pane {
       this.element.focus();
       this.say.command(name, null);
     });
+    // The names of the angle and the distance, which have no axes to stand on, beside
+    // the button that makes the coordinates polar: the distance first.
+    this.coordinateNames = [0, 1].map((at) => this._naming(at));
+    for (const one of this.coordinateNames) {
+      this.buttons.get('view.polar').after(one.element);
+      one.show(null);
+    }
+    // The names on the axes, over the room uPlot leaves for its labels.
+    this.axisNames = [0, 1].map((at) => this._naming(at));
+    this.axisNames.forEach((one, at) => {
+      one.element.classList.add('plot-axis', at ? 'up' : 'across');
+      this.canvas.appendChild(one.element);
+      one.show(null);
+    });
     // The parameter range stands after the buttons and only while there is a
     // plot for it to be about: a range of nothing is not a control.
-    this.range = sheets.strip(this.tools, this.description, () => this._ranged());
+    this.range = sheets.strip(
+      this.tools, this.description, () => this._ranged(),
+      (which) => controls.naming(
+        this.canvas,
+        () => this.say.parameter(which),
+        (name) => this.say.parametrize(which, name),
+      ),
+    );
     this.range.show(false);
     surface().appendChild(pane);
     pane.querySelector('.plot-close').addEventListener('click', () => {
@@ -400,6 +423,15 @@ class Pane {
     this._movable();
     this._watch();
     pane.focus();
+  }
+
+  // The names of one axis or polar coordinate, with their menu.
+  _naming(at) {
+    return controls.naming(
+      this.canvas,
+      () => this.say.axis(at),
+      (name) => this.say.put(at, name),
+    );
   }
 
   // Dragging by the title bar, which is what a pane has instead of a window
@@ -438,11 +470,14 @@ class Pane {
     this.observer = observer;
   }
 
-  _resized() {
+  // uPlot lays the axes out only for another size, so where it is to do so `anew`
+  // at the same one, it is given another first.
+  _resized(anew = false) {
     const width = Math.max(this.canvas.clientWidth, 120);
     const height = Math.max(this.canvas.clientHeight, 120);
     if (this.plot === undefined) return;
     const before = this._picture();
+    if (anew) this.plot.setSize({ width, height: height + 1 });
     this.plot.setSize({ width, height });
     const { x0, x1, y0, y1 } = this.shown;
     if (!this.equal) {
@@ -547,7 +582,8 @@ class Pane {
 
   // -- what the plot session calls -------------------------------------------
 
-  add(serial, spec) {
+  // One more plot, `at` its place in the list, which one read again keeps.
+  add(serial, spec, at) {
     this.plots.set(serial, {
       serial,
       ...spec,
@@ -563,7 +599,7 @@ class Pane {
       generation: 0,
       fresh: false,
     });
-    if (!this.order.includes(serial)) this.order.push(serial);
+    if (!this.order.includes(serial)) this.order.splice(at, 0, serial);
     this._relabel();
   }
 
@@ -618,24 +654,33 @@ class Pane {
 
   // What the axes are plots against, as Python worked it out off the plot list.
   // The room uPlot leaves for an axis depends on whether it has a label, so a
-  // name that changed lays the picture out again rather than merely redrawing
-  // it - and one that did not change does neither.
-  named(across, up) {
-    const [one, two] = [across || null, up || null];
-    if (this.plot.axes[0].label === one && this.plot.axes[1].label === two) return;
-    this.plot.axes[0].label = one;
-    this.plot.axes[1].label = two;
-    this._resized();
+  // name that comes or goes lays the picture out again rather than merely redrawing
+  // it - and one that did neither does neither.
+  //
+  // On the screen the names are elements, `tags`, since they drop menus. uPlot draws
+  // a label only in a photograph, and keeps its room otherwise.
+  named(across, up, tags) {
+    this.labels = [across, up];
+    this.axisNames.forEach((one, at) => one.show(tags[at]));
+    const rooms = this.axisNames.map(({ element }) => (element.textContent ? ' ' : null));
+    const changed = this.plot.axes.some((axis, at) => axis.label !== rooms[at]);
+    this.plot.axes.forEach((axis, at) => { axis.label = rooms[at]; });
+    if (changed) this._resized(true);
+  }
+
+  // The names of the angle and the distance, none while the coordinates are not polar.
+  coordinates(tags) {
+    this.coordinateNames.forEach((one, at) => one.show(tags[at]));
   }
 
   // Which plot the parameter range fields are about, under what name, and the
   // two bounds as Python spells them. Nothing on this side writes a number into
   // a field: what stands there is what the range came back as.
-  parametrized(serial, name, low, high) {
+  parametrized(serial, tags, low, high) {
     this.ranged = serial === null || serial === undefined ? null : serial;
     this.range.show(this.ranged !== null);
     if (this.ranged === null) return;
-    this.range.rename('parameter', { parameter: name });
+    this.range.names[0].show(tags[0]);
     const fields = this.range.fields;
     if (!fields.get('low').matches(':focus')) fields.get('low').value = low;
     if (!fields.get('high').matches(':focus')) fields.get('high').value = high;
@@ -842,15 +887,22 @@ class Pane {
   // throughout, exactly as the desktop's window does.
   async _onPaper(take) {
     const strokes = this.plot.axes.map((axis) => axis.stroke);
+    const rooms = this.plot.axes.map((axis) => axis.label);
     this.papered = true;
-    for (const axis of this.plot.axes) axis.stroke = () => PAPER_TEXT;
+    this.plot.axes.forEach((axis, at) => {
+      axis.stroke = () => PAPER_TEXT;
+      if (axis.label !== null) axis.label = this.labels[at] || ' ';
+    });
     this.plot.redraw(false, true);
     try {
       await null;
       return take();
     } finally {
       this.papered = false;
-      this.plot.axes.forEach((axis, at) => { axis.stroke = strokes[at]; });
+      this.plot.axes.forEach((axis, at) => {
+        axis.stroke = strokes[at];
+        axis.label = rooms[at];
+      });
       this.plot.redraw(false, true);
     }
   }

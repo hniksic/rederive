@@ -151,7 +151,7 @@ def test_a_surface_solved_in_one_floor_variable_is_constant_along_the_other():
     ("text", "variables", "kind"),
     [
         ("w = v + 1", ("v", "w"), PlotKind.CURVE),
-        ("y = z + 1", ("y", "z"), PlotKind.IMPLICIT),
+        ("y = z + 1", ("y", "z"), PlotKind.CURVE),
         ("x = z^2", ("x", "z"), PlotKind.IMPLICIT),
         ("z = t^2", ("t", "z"), PlotKind.CURVE),
     ],
@@ -161,21 +161,23 @@ def test_other_equations_in_two_variables_stay_in_the_plane(text, variables, kin
 
 
 @pytest.mark.parametrize(
-    ("text", "variables", "assigned", "kind"),
+    ("text", "variables", "assigned", "axis"),
     [
-        ("z = 3*y", ("y", "z"), "x", PlotKind.CURVE),
-        ("z = x + 1", ("x", "z"), "y", PlotKind.CURVE),
-        ("z = 5", ("z",), "x", PlotKind.IMPLICIT),
+        ("z = 3*y", ("y", "z"), "x", 0),
+        ("z = x + 1", ("x", "z"), "y", 1),
+        ("z = 5", ("z",), "x", 0),
     ],
 )
-def test_z_solved_in_one_floor_variable_is_no_surface_where_the_other_has_a_value(
-    text, variables, assigned, kind
+def test_z_solved_is_constant_along_an_axis_whose_name_has_a_value(
+    text, variables, assigned, axis
 ):
-    # With `x := 3`, `z = x*y` is `z = 3*y`, and x is no variable to be an axis.
+    # With `x := 3`, `z = x*y` is the plane `z = 3*y`, along an axis that x, a number,
+    # doesn't name.
     plotted = classify(
         parsed(text), variables, text, None, lambda name: name == assigned
     ).chosen
-    assert plotted.kind is kind
+    assert plotted.kind is PlotKind.SURFACE
+    assert plotted.variables[axis] not in (*variables, assigned)
 
 
 @pytest.mark.parametrize(
@@ -319,7 +321,8 @@ def read_polar(text, variables=()):
     """The plots `text` makes in a 2D window, read in polar coordinates."""
     from rederive.plot.session import curves
 
-    plotted = classify(parsed(text), variables, text).flat
+    readings = classify(parsed(text), variables, text)
+    plotted = readings.reading(plots.WindowKind.TWO_D, polar=True)
     request = plots.Add(
         worksheet=0,
         node=parsed(text) if plotted.node is None else plotted.node,
@@ -380,7 +383,8 @@ def test_every_spelling_of_a_function_is_a_curve_in_polar_coordinates(
         ("y > SIN(x)", ("x", "y"), PlotKind.REGION, ("y", "x")),
         # r and a Greek letter are what they always are.
         ("r*x = 1", ("r", "x"), PlotKind.IMPLICIT, ("r", "x")),
-        ("t*θ = 1", ("t", "θ"), PlotKind.IMPLICIT, ("t", "θ")),
+        # Other names get sliders beside them.
+        ("t*θ = 1", ("t", "θ"), PlotKind.IMPLICIT, ("r", "θ")),
         ("r < 1", ("r",), PlotKind.REGION, ("r", "θ")),
         ("θ < 1", ("θ",), PlotKind.REGION, ("r", "θ")),
         # A lone variable is the radius, so this is the circle `x = 2` is.
@@ -3222,6 +3226,9 @@ class InlineSession:
     def touched(self, number):
         pass
 
+    def allows(self, number, change, first):
+        return True
+
     def closed(self, number):
         pass
 
@@ -4006,7 +4013,6 @@ def test_the_canvas_menu_is_the_windows_own_and_not_pyqtgraphs(flat):
         ("Export...", "Ctrl+S"),
         ("Clear", "Del"),
         ("Close", "Q"),
-        ("Variables...", ""),
         ("Remove", ""),
         ("Connect points", ""),
         ("Point size", ""),
@@ -4550,10 +4556,7 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
     assert shown() == (False, False)
     sphere = deep.add(_shape(SPHERE))
     assert shown() == (True, True)
-    assert [deep._parameter_names[name][0].text() for name in ("first", "second")] == [
-        "s:",
-        "t:",
-    ]
+    assert [button.text() for button in deep._parameter_names] == ["s ▾", "t ▾"]
     assert [deep.parameter_fields[name].text() for name in ("u0", "u1", "v0", "v1")] == [
         "-π",
         "π",
@@ -4563,7 +4566,7 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
     curve = _shape("[2*COS(w), 2*SIN(w), w/2]", PlotKind.SPACE_CURVE, ("w",), label="#2")
     deep.add(curve)
     assert shown() == (True, False)
-    assert deep._parameter_names["first"][0].text() == "w:"
+    assert deep._parameter_names[0].text() == "w:"
     # The plot whose legend row was right-clicked is the one the fields are about.
     deep._pointed = sphere
     deep._show_parameters()
@@ -4753,33 +4756,29 @@ def test_a_surface_beside_a_shape_names_the_axes_and_shares_its_scale(deep):
     assert deep.box_now.spans == ((-5.0, 5.0), (-5.0, 5.0), (-25.0, 25.0))
 
 
-def test_a_surface_puts_its_variables_on_the_axes_of_their_names():
-    from rederive.plot.model import placed
+@pytest.mark.parametrize(
+    ("text", "variables", "axes"),
+    [
+        ("y*t", ("t", "y"), ("t", "y")),
+        ("t*x", ("t", "x"), ("x", "t")),
+        ("x*y", ("x", "y"), ("x", "y")),
+        ("s*t", ("s", "t"), ("s", "t")),
+        ("x + y + t = 4", ("t", "x", "y"), ("x", "y", "t")),
+    ],
+)
+def test_a_surface_puts_its_variables_on_the_axes_of_their_names(text, variables, axes):
+    from rederive.plot.sliders import Roles
 
-    def floor(variables, names=("x", "y", "z"), kind=PlotKind.SURFACE):
-        return placed(_shape("1", kind, variables), names).variables
-
-    assert floor(("y", "t")) == ("t", "y")
-    assert floor(("t", "x")) == ("x", "t")
-    assert floor(("y", "x")) == ("x", "y")
-    assert floor(("x", "t")) == ("x", "t")
-    assert floor(("s", "t")) == ("s", "t")
-    assert floor(("v", "u"), ("u", "v", "w")) == ("u", "v")
-    # A vertical name is no floor axis, and parameters name no axis at all.
-    assert floor(("z", "t")) == ("z", "t")
-    assert floor(("y", "t"), kind=PlotKind.PARAMETRIC_SURFACE) == ("y", "t")
-    # An implicit surface's three variables are placed so on all three axes.
-    implicit = PlotKind.IMPLICIT_SURFACE
-    assert floor(("z", "x", "y"), kind=implicit) == ("x", "y", "z")
-    assert floor(("y", "t", "s"), kind=implicit) == ("t", "y", "s")
-    assert floor(("a", "b", "c"), kind=implicit) == ("a", "b", "c")
-    assert floor(("p", "x", "q"), ("t", "y", "x"), implicit) == ("p", "q", "x")
+    roles = Roles()
+    roles.variables = set(variables)
+    readings = classify(parsed(text), variables, text)
+    plotted = readings.reading(plots.WindowKind.THREE_D, roles)
+    assert plotted.variables == axes
 
 
 def test_a_surface_beside_a_shape_lines_up_with_its_axes(deep):
     deep.add(_shape(SPHERE))
-    surface = deep.add(_shape("t + 2*y", PlotKind.SURFACE, ("y", "t"), label="#2"))
-    assert surface.axes == ("t", "y")
+    surface = deep.add(_shape("t + 2*y", PlotKind.SURFACE, ("t", "y"), label="#2"))
     assert deep.axis_names == ("t", "y", "z")
     assert np.allclose(surface.values, surface.xs[:, None] + 2 * surface.ys[None, :])
 
@@ -6956,15 +6955,18 @@ async def test_a_program_the_simplification_cannot_settle_is_sent_as_written(app
 @pytest.mark.parametrize("text", ["z = x*y", "z = g(y)"])
 async def test_an_assigned_x_is_no_axis_of_z_solved_in_y(app, text):
     # Closed form, `z = x*y` is `z = 3*y`; point by point, `z = g(y)` returns the
-    # assigned x below 15. Neither is a surface over a grid of x.
+    # assigned x below 15. Each is a surface constant along the first axis, which x
+    # doesn't name.
     async with app.run_test() as pilot:
         await authored(pilot, app, "x := 3")
         await authored(pilot, app, "g(t) := PROG(IF(t < 15, RETURN x), t)")
         await authored(pilot, app, text)
         await pilot.press("p", "p")
         request = app.plots.sent[0]
-        assert request.kind is PlotKind.CURVE
-        assert (request.options.variables, request.options.vertical) == (("y",), "z")
+        assert request.kind is PlotKind.SURFACE
+        first, second = request.options.variables
+        assert (second, request.options.vertical) == ("y", "z")
+        assert first not in ("x", "y", "z")
 
 
 async def test_what_simplifies_to_a_closed_form_is_sent_simplified(app):

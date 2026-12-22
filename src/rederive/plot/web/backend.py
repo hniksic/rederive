@@ -51,27 +51,34 @@ from typing import Any
 from rederive.engine.context import Angle, Context
 from rederive.plot import actions, appearance, controls, forms, protocol, resample, view
 from rederive.plot.model import (
-    FIELDS,
+    ANGLE,
     FUNCTIONS,
     PALETTE,
     PAPER_PALETTE,
+    RADIUS,
     SOLID_PALETTE,
     SOLID_PAPER,
     TURN_SPELLED,
     Plot,
     Spelled,
     Surface,
-    axis_names,
     ends,
     entered,
     kept_ranges,
-    placed,
     turns,
 )
 from rederive.plot.protocol import PARAMETRIZED, PlotKind, Prefer, WindowKind
 from rederive.plot.session import said
 from rederive.plot.sliders import FIELDS as SLIDER_FIELDS
-from rederive.plot.sliders import Sliders, Sliding
+from rederive.plot.sliders import (
+    POLAR_NAMES,
+    SWAP,
+    SWAP_HINT,
+    Choice,
+    Sliders,
+    Sliding,
+    tagged,
+)
 from rederive.plot.web import protocol as asking
 from rederive.syntax import ParseState
 
@@ -154,25 +161,33 @@ class Standing(Surface):
 
 
 class SlidingPane(Sliding):
-    """The sliders of a pane, which the page draws under its picture."""
+    """The sliders of a pane, which the page draws under its picture, and the menus of
+    the names on its axes."""
 
     page: Any
 
     def _make_sliders(self) -> None:
         self.sliders = Sliders()
-        #: The plot that the `Variables...` form now open is about.
-        self._choosing: Any = None
 
     def _slider_commands(self) -> dict[str, Callable[[Any], None]]:
-        """The commands of the sliders' keys and of `Variables...`."""
+        """The commands of the sliders' keys."""
         return {
             name: lambda _value, run=run: run()
             for name, run in self.slider_handlers().items()
         }
 
     def _slider_callbacks(self) -> dict[str, Callable[..., Any]]:
-        """What the page calls as its sliders are moved, clicked and typed into."""
+        """What the page calls as its sliders are moved, clicked and typed into, and
+        for the menus of its names: what one offers, as it is raised, and what was
+        chosen there."""
         return {
+            "swap": lambda name: self.swap_slider(str(name)),
+            "axis": lambda at: _choosing(self.axis_choices(int(at))),
+            "put": lambda at, name: self.put(str(name), int(at)),
+            "parameter": lambda which: _choosing(
+                self.parameter_choices(self._ranged_plot(), int(which))
+            ),
+            "parametrize": lambda which, name: self._parametrize(int(which), str(name)),
             "slid": lambda name, position: self.slide(str(name), int(position)),
             "selected": lambda name: self.select_slider(str(name)),
             "slider": lambda name, field, text: self.type_slider(
@@ -182,6 +197,7 @@ class SlidingPane(Sliding):
 
     def say(self, message: str) -> None:
         """Show a message on the pane's status line."""
+        self._message = message
         self.page.said(message)
 
     def _show_sliders(self) -> None:
@@ -193,6 +209,8 @@ class SlidingPane(Sliding):
                 "steps": slider.steps,
                 "position": slider.position,
                 "selected": slider.name == self.sliders.selected,
+                "swap": SWAP,
+                "hint": SWAP_HINT.format(name=slider.name),
             }
             for slider in self.sliders
         ]
@@ -214,14 +232,34 @@ class SlidingPane(Sliding):
 
         self.session.sample(key, lambda _report: request, answered)
 
-    def _ask_variables(self, plot: Any, form: forms.Form, text: str) -> None:
-        self._choosing = plot
-        self.page.ask(_form(form, self.number), _js([text]))
+    def _ranged_plot(self) -> Any:
+        """The plot the parameter range fields are about, or None."""
+        raise NotImplementedError
 
-    def _take_variables(self, values: Any) -> None:
-        """Draw the plot the form was about over the variables typed there."""
-        if self._choosing in self.plots:
-            self._chosen(self._choosing, str(next(iter(values), "")))
+    def _parametrize(self, which: int, name: str) -> None:
+        """Put a name in the place of a parameter of the plot the fields are about."""
+        plot = self._ranged_plot()
+        if plot is not None and which < len(plot.parameters):
+            self.put_parameter(name, plot.parameters[which])
+
+    def _axis_tags(self, names: Sequence[str], end: str) -> Any:
+        """The names of the axes as the page shows them: the words, and whether they
+        drop a menu."""
+        return _js(
+            [
+                _tag(name, bool(self.axis_choices(at)), end)
+                for at, name in enumerate(names)
+            ]
+        )
+
+    def _parameter_tags(self, plot: Any, names: Sequence[str]) -> Any:
+        """The same for the names of a plot's parameters."""
+        return _js(
+            [
+                _tag(name, bool(self.parameter_choices(plot, which)), ":")
+                for which, name in enumerate(names)
+            ]
+        )
 
 
 class WebBackend:
@@ -329,6 +367,7 @@ class Pane(SlidingPane):
         self._pointed: Shown | None = None
         #: The plot last traced, which selects whose parameter range the tool row shows.
         self._ridden: Shown | None = None
+        self._message = ""
         self._make_sliders()
         self.page = backend.page.open(
             number,
@@ -368,18 +407,26 @@ class Pane(SlidingPane):
 
     # -- session interface -------------------------------------------------
 
-    def add(self, plot: Plot) -> Shown:
+    def add(self, plot: Plot, again: bool = False) -> Shown:
         """Add a plot to the pane, replacing one with the same identity.
 
         Replotting the same label updates the existing curve and keeps its color, so
-        the picture doesn't reshuffle.
+        the picture doesn't reshuffle. One that is only read `again`, over other
+        variables, also keeps its place in the legend, its style and whether it is
+        shown.
         """
         fields = Plot.__dataclass_fields__
         shown = Shown(**{name: getattr(plot, name) for name in fields})
         existing = self.find(plot.worksheet, plot.label)
+        at = len(self.plots)
         if existing is not None:
             shown.color, shown.paper = existing.color, existing.paper
+            if again:
+                at, shown.hidden = self.plots.index(existing), existing.hidden
+                shown.connected = existing.connected
+                shown.point_size = existing.point_size
             self._take_out(existing)
+            at = min(at, len(self.plots))
         else:
             index = self._counter % len(PALETTE)
             shown.color, shown.paper = PALETTE[index], PAPER_PALETTE[index]
@@ -395,11 +442,11 @@ class Pane(SlidingPane):
         # before the sampling answers.
         shown.reread(self.polar)
         shown.trange = turns(shown.context, 1)[0]
-        self.plots.append(shown)
-        self.page.add(shown.serial, self._spec(shown))
+        if again and existing is not None and existing.parameters == shown.parameters:
+            shown.trange, shown.spelled = existing.trange, existing.spelled
+        self.plots.insert(at, shown)
+        self.page.add(shown.serial, self._spec(shown), at)
         self.retitle()
-        self._axes()
-        self._parameter()
         self._sync_sliders()
         self._start(shown, fresh=True)
         return shown
@@ -419,16 +466,19 @@ class Pane(SlidingPane):
         if self._pointed is plot:
             self._pointed = None
         self.retitle()
-        self._axes()
-        self._parameter()
+        self._renamed()
 
     def clear(self) -> None:
-        """Remove all plots, for the Del key and the tool row's `clear`.
+        """Remove all plots, for the Del key and the tool row's `clear`, and forget what
+        the pane's names were.
 
         Axis names and range fields go with the plots that set them.
         """
-        for plot in list(self.plots):
-            self.remove(plot)
+        with self.together():
+            for plot in list(self.plots):
+                self.remove(plot)
+        self.sliders.clear()
+        self.note(())
 
     def find(self, worksheet: int, label: str) -> Shown | None:
         """Return the plot with this worksheet and label, if the pane has it."""
@@ -568,7 +618,7 @@ class Pane(SlidingPane):
         if plot is None:
             return
         said = actions.AUTOSCALED_Y if graph else actions.AUTOSCALED
-        self.page.said(said.format(named=plot.named))
+        self.say(said.format(named=plot.named))
 
     def repolar(self, polar: bool) -> None:
         """Switch the pane's coordinates and read every plot again in them.
@@ -589,8 +639,7 @@ class Pane(SlidingPane):
             self._start(plot)
         # A plot's parameter and axes depend on its reading, so the range fields and
         # axis names change too.
-        self._axes()
-        self._parameter()
+        self._renamed()
 
     def connect(self, plot: Shown, connected: bool) -> None:
         """Connect or disconnect a data plot's points.
@@ -639,21 +688,16 @@ class Pane(SlidingPane):
         `role` is the form button pressed. A 2D pane's forms have one button, but `role`
         is checked anyway so the interface matches the 3D camera dialog's.
 
-        The form is that of `Variables...`, or the four view bounds, which are
-        expressions like `-π`, not just floats. `plot/forms.py` parses them with the
-        last plot's grammar, and the worker evaluates them, since the main thread
-        evaluates nothing.
+        The form is that of the four view bounds, which are expressions like `-π`, not
+        just floats. `plot/forms.py` parses them with the last plot's grammar, and the
+        worker evaluates them, since the main thread evaluates nothing.
         """
-        if not _applying(role):
-            return
-        if str(name) == forms.VARIABLES.name:
-            self._take_variables(values)
-        if str(name) != forms.RANGE.name:
+        if not _applying(role) or str(name) != forms.RANGE.name:
             return
         texts = [str(one) for one in values]
         nodes = forms.parsed(texts, self._state)
         if nodes is None:
-            self.page.said(forms.EXPRESSIONS)
+            self.say(forms.EXPRESSIONS)
             return
         request = asking.Numbers(
             pane=self.number, nodes=nodes, context=self._context, spelled=True
@@ -673,7 +717,7 @@ class Pane(SlidingPane):
         bounds = forms.parsed((str(low), str(high)), plot.state)
         if bounds is None:
             self._parameter()
-            self.page.said(
+            self.say(
                 forms.PARAMETER_EXPRESSIONS.format(parameter=plot.parameter)
             )
             return
@@ -829,7 +873,6 @@ class Pane(SlidingPane):
                 named=pointed.named,
                 kind=pointed.kind,
                 connected=pointed.connected,
-                varying=bool(pointed.choices),
             ),
         )
 
@@ -864,7 +907,7 @@ class Pane(SlidingPane):
             (left, right), (low, high) = framed.ranges
             self.page.reframe(left, right, low, high, self._framing.equal)
         if framed.message:
-            self.page.said(framed.message)
+            self.say(framed.message)
 
     def _step(self, direction: int) -> None:
         """Step back or forward through the view history (Backspace, Shift-Backspace)."""
@@ -886,7 +929,7 @@ class Pane(SlidingPane):
         """
         self._framing.remember(self._where())
         found = bool(self.page.autoscale())
-        self.page.said(actions.FRAMED_ALL if found else actions.NOTHING_FRAMED)
+        self.say(actions.FRAMED_ALL if found else actions.NOTHING_FRAMED)
 
     def _ask_range(self) -> None:
         """Open the `Set range...` form for the four view bounds.
@@ -910,42 +953,52 @@ class Pane(SlidingPane):
         the bound.
         """
         if isinstance(answer, str) and answer:
-            self.page.said(answer)
+            self.say(answer)
             return
         pairs = _pairs(answer)
         if len(pairs) != 4:
-            self.page.said(forms.NOT_NUMBERS)
+            self.say(forms.NOT_NUMBERS)
             return
         values = tuple(value for value, _ in pairs)
         trouble = forms.framed(values)
         if trouble:
-            self.page.said(trouble)
+            self.say(trouble)
             return
         self._spelled = pairs
         left, right, bottom, top = values
         self._apply(self._framing.typed(self._where(), ((left, right), (bottom, top))))
-        self.page.said(forms.showing(left, right, bottom, top))
+        self.say(forms.showing(left, right, bottom, top))
 
     # -- axes and parameter range ------------------------------------------
 
-    def _axes(self) -> None:
-        """Label the axes, as the desktop does.
+    def _show_names(self) -> None:
+        """Label the axes, and name the angle and the distance in polar coordinates, as
+        the desktop does.
 
-        The x axis is named after the variable. The y axis gets the label of the only
-        curve, or nothing if there are several (that's what the legend is for). Kinds
-        without an abscissa don't contribute, so a parametric pair beside `SIN(x)`
-        still leaves an x axis. In polar coordinates no variable is an axis, and
-        neither is labeled.
+        The vertical axis that no variable is on gets the label of the only curve, or
+        nothing if there are several (that's what the legend is for). Kinds without axes
+        don't contribute, so a parametric pair beside `SIN(x)` still leaves an x axis.
+        In polar coordinates no variable is an axis, and neither is labeled; the two
+        coordinates are named beside the button.
         """
-        names = {plot.abscissa for plot in self.plots} - {""}
+        names = [", ".join(each) for each in self.names_on_axes()]
         single = self.plots[0] if len(self.plots) == 1 else None
-        if single is not None and single.kind in FIELDS and not single.polar:
-            up = single.axes[1]
-        elif single is not None and single.label and single.kind in FUNCTIONS:
-            up = single.label
-        else:
-            up = ""
-        self.page.named(names.pop() if len(names) == 1 else "", up)
+        labels = ["", ""] if self.polar else list(names)
+        if not labels[1] and not self.polar and single and single.kind in FUNCTIONS:
+            labels[1] = single.label
+        tags = _js([]) if self.polar else self._axis_tags(labels, "")
+        self.page.named(*labels, tags)
+        polar: list[dict[str, Any]] = []
+        if self.polar and any(plot.on_axes for plot in self.plots):
+            polar = [
+                {**tag, "text": lead + tag["text"]}
+                for lead, name, own, at in zip(
+                    POLAR_NAMES, names, (ANGLE, RADIUS), (0, 1), strict=True
+                )
+                for tag in (_tag(name or own, bool(self.axis_choices(at)), ""),)
+            ]
+        self.page.coordinates(_js(polar))
+        self._parameter()
 
     def _parameter(self) -> None:
         """Tell the page which plot the tool row's range fields describe, if any.
@@ -955,11 +1008,11 @@ class Pane(SlidingPane):
         """
         plot = self._ranged_plot()
         if plot is None:
-            self.page.parametrized(None, "", "", "")
+            self.page.parametrized(None, _js([]), "", "")
             return
         self.page.parametrized(
             plot.serial,
-            plot.parameter,
+            self._parameter_tags(plot, [plot.parameter]),
             *ends(*plot.trange, plot.spelled),
         )
 
@@ -1093,6 +1146,7 @@ class Solid(SlidingPane):
     """
 
     kind = WindowKind.THREE_D
+    axis_count = 3
 
     def __init__(
         self, session: Any, number: int, backend: WebBackend, grid: int, wire: bool
@@ -1143,6 +1197,7 @@ class Solid(SlidingPane):
         self._serial = 0
         #: The surface under the last context menu, which per-surface entries act on.
         self._pointed: Standing | None = None
+        self._message = ""
         self._make_sliders()
         self.page = backend.solids.open(
             number,
@@ -1170,7 +1225,7 @@ class Solid(SlidingPane):
             ),
         )
         self._show()
-        self._axes()
+        self._show_names()
         self.page.lit("mesh", self.wired)
         self.page.enable("view.all", False)
         # Initial camera from `plot/actions.py`, so it matches the desktop.
@@ -1178,37 +1233,44 @@ class Solid(SlidingPane):
 
     # -- session interface -------------------------------------------------
 
-    def add(self, plot: Plot) -> Standing:
-        """Add a surface to the pane, replacing one with the same identity."""
+    def add(self, plot: Plot, again: bool = False) -> Standing:
+        """Add a surface to the pane, replacing one with the same identity.
+
+        One that is only read `again`, over other variables, keeps its place in the
+        legend and whether it is shown.
+        """
         fields = Surface.__dataclass_fields__
         standing = Standing(**{name: getattr(plot, name) for name in fields})
         existing = self.find(plot.worksheet, plot.label)
+        at = len(self.plots)
         if existing is not None:
+            if again:
+                at, standing.hidden = self.plots.index(existing), existing.hidden
             # A replacement keeps the color and wireframe setting, so replotting doesn't
             # reshuffle the picture.
             standing.color, standing.paper = existing.color, existing.paper
             standing.wire = existing.wire
-            standing.ranges, standing.spelled = kept_ranges(existing, standing)
+            standing.ranges, standing.spelled = kept_ranges(
+                existing, standing, again
+            )
             # Where View all found it stays where the box is fitted to, so that plotting
             # it again leaves the box as it is.
             if existing.implicit and standing.implicit:
                 standing.reach = existing.reach
             self._take_out(existing)
+            at = min(at, len(self.plots))
         else:
             index = self._counter % len(SOLID_PALETTE)
             standing.color, standing.paper = SOLID_PALETTE[index], SOLID_PAPER[index]
             self._counter += 1
             standing.wire = self.wired
-        standing.options = placed(standing, axis_names(self.plots))
         self._serial += 1
         standing.serial = self._serial
         # Typed bounds are read with the grammar and context of the last surface added.
         self._state, self._context = plot.state, plot.context
-        self.plots.append(standing)
-        self.page.add(standing.serial, self._spec(standing))
+        self.plots.insert(at, standing)
+        self.page.add(standing.serial, self._spec(standing), at)
         self.retitle()
-        self._axes()
-        self._parameters()
         self._sync_sliders()
         self.page.enable("view.all", True)
         self._start(standing)
@@ -1228,14 +1290,17 @@ class Solid(SlidingPane):
         if self._pointed is plot:
             self._pointed = None
         self.retitle()
-        self._axes()
-        self._parameters()
+        self._renamed()
         self._rebox()
 
     def clear(self) -> None:
-        """Remove all surfaces, for the Del key and the tool row's `clear`."""
-        for plot in list(self.plots):
-            self.remove(plot)
+        """Remove all surfaces, for the Del key and the tool row's `clear`, and forget
+        what the pane's names were."""
+        with self.together():
+            for plot in list(self.plots):
+                self.remove(plot)
+        self.sliders.clear()
+        self.note(())
 
     def find(self, worksheet: int, label: str) -> Standing | None:
         """Return the surface with this worksheet and label, if the pane has it."""
@@ -1363,7 +1428,7 @@ class Solid(SlidingPane):
         bounds = forms.parsed(texts, self._state) if len(texts) == 6 else None
         if bounds is None:
             self._show()
-            self.page.said(forms.BOX_EXPRESSIONS)
+            self.say(forms.BOX_EXPRESSIONS)
             return
         self._edit += 1
         edit = self._edit
@@ -1389,14 +1454,14 @@ class Solid(SlidingPane):
             return
         if isinstance(answer, str) and answer:
             self._show()
-            self.page.said(answer)
+            self.say(answer)
             return
         pairs = _pairs(answer)
         values = tuple(value for value, _ in pairs)
         trouble = forms.bounded(values)
         if trouble:
             self._show()
-            self.page.said(trouble)
+            self.say(trouble)
             return
         self._spelled = pairs
         x0, x1, y0, y1, z0, z1 = values
@@ -1449,7 +1514,7 @@ class Solid(SlidingPane):
         bounds = forms.parsed(texts, plot.state)
         if bounds is None or len(bounds) != 2 * len(plot.parameters):
             self._parameters()
-            self.page.said(
+            self.say(
                 forms.PARAMETER_EXPRESSIONS.format(
                     parameter=forms.named(plot.parameters)
                 )
@@ -1561,7 +1626,6 @@ class Solid(SlidingPane):
                 named=pointed.named,
                 kind=pointed.kind,
                 wire=pointed.wire,
-                varying=bool(pointed.choices),
             ),
         )
 
@@ -1613,16 +1677,13 @@ class Solid(SlidingPane):
         self.page.inspect()
 
     def typed(self, name: Any, values: Any, role: Any = None) -> None:
-        """Handle the camera dialog's Apply, the grid dialog's OK, or the variables
-        typed for a plot.
+        """Handle the camera dialog's Apply or the grid dialog's OK.
 
         The camera's three fields, azimuth, elevation and distance, are expressions
         such as `π/4`: parsed here with the last surface's grammar and evaluated by
         the worker, as the box fields are. Either way the fields are refilled to match
         the result.
         """
-        if str(name) == forms.VARIABLES.name and _applying(role):
-            self._take_variables(values)
         if str(name) == forms.GRID.name and _applying(role):
             self.regrid([str(one) for one in values])
         if str(name) != forms.CAMERA.name or not _applying(role):
@@ -1630,7 +1691,7 @@ class Solid(SlidingPane):
         texts = [str(one) for one in values]
         nodes = forms.parsed(texts, self._state) if len(texts) == 3 else None
         if nodes is None:
-            self.page.said(forms.CAMERA_EXPRESSIONS)
+            self.say(forms.CAMERA_EXPRESSIONS)
             self.page.showing()
             return
         request = asking.Numbers(pane=self.number, nodes=nodes, context=self._context)
@@ -1648,7 +1709,7 @@ class Solid(SlidingPane):
         else:
             trouble = forms.aimed(values)
         if trouble:
-            self.page.said(trouble)
+            self.say(trouble)
         else:
             azimuth, elevation, distance = (float(value) for value in values)
             self.page.look(elevation, azimuth, max(distance, 0.1))
@@ -1734,7 +1795,7 @@ class Solid(SlidingPane):
         self._seeking.remove(plot)
         plot.reach = _reach(answer)
         if isinstance(answer, str) and answer:
-            self.page.said(f"{plot.label}: {answer}")
+            self.say(f"{plot.label}: {answer}")
         if not self._seeking:
             self._rebox()
 
@@ -1744,7 +1805,7 @@ class Solid(SlidingPane):
         numbers can't hold is refused (see `view.scaled`)."""
         box = view.scaled(self._current(), factor)
         if box is None:
-            self.page.said(actions.unscaled(factor))
+            self.say(actions.unscaled(factor))
             return
         x, y, z = box
         self._spelled = ()
@@ -1769,7 +1830,7 @@ class Solid(SlidingPane):
         """
         grid = forms.counts(texts) if len(texts) == 2 else None
         if grid is None:
-            self.page.said(forms.GRID_NUMBERS)
+            self.say(forms.GRID_NUMBERS)
             return
         if grid == self.grid:
             return
@@ -1987,9 +2048,18 @@ class Solid(SlidingPane):
         """Fill the box fields with the pane's current box."""
         self.page.bounds(*self._shown())
 
-    def _axes(self) -> None:
-        """Name the three axes after the first surface, as `model.axis_names` says."""
-        self.page.named(*axis_names(self.plots))
+    def note(self, names: Sequence[str]) -> None:
+        """Say which variables got sliders, also once the plots are drawn, when the page
+        clears what was said before."""
+        super().note(names)
+        self.page.noted(self._noted)
+
+    def _show_names(self) -> None:
+        """Write the names on the axes at the box and before its fields, and those of
+        the parameters before theirs."""
+        names = [", ".join(each) for each in self.names_on_axes()]
+        self.page.named(*names, self._axis_tags(names, ":"))
+        self._parameters()
 
     def _parameters(self) -> None:
         """Tell the page which plot the parameter fields describe, if any.
@@ -2004,7 +2074,7 @@ class Solid(SlidingPane):
             return
         self.page.parametrized(
             plot.serial,
-            _js(list(plot.parameters)),
+            self._parameter_tags(plot, plot.parameters),
             _js(
                 [
                     text
@@ -2330,6 +2400,22 @@ def _strip(strip: forms.Strip) -> Any:
                 for one in strip.pieces
             ],
         }
+    )
+
+
+def _tag(names: str, choosing: bool, end: str) -> dict[str, Any]:
+    """Names of an axis or a parameter as the page shows them (see `tagged`), and
+    whether they drop a menu."""
+    return {"text": tagged(names, choosing, end), "opens": choosing}
+
+
+def _choosing(choices: Sequence[Choice]) -> Any:
+    """The menu of an axis or a parameter, for the page to draw as it does any other."""
+    return _entries(
+        tuple(
+            controls.Entry(name=one.name, label=one.label, checked=one.checked)
+            for one in choices
+        )
     )
 
 

@@ -267,13 +267,14 @@ class Solid {
     // the three axes are: a field and a method of one name are one name, and
     // the field would answer the call.
     this.lettered = true;
-    // What the three axes are called. Python says, taking them from the first
-    // surface's own expression.
+    // What the three axes are called. Python says, off the plots.
     this.axes = [...AXES];
     // The camera dialog now up over the pane, so that a second `Camera...` closes
     // it rather than standing a second one on top of it.
     this.sheet = null;
     this.spinning = null;
+    // What stays said as the plots are drawn: which names got sliders.
+    this.note = '';
     // Whether a demonstration step is showing here, which makes a click on the
     // picture the program's next step.
     this.stepping = false;
@@ -384,7 +385,14 @@ class Solid {
   // so that a row too narrow for everything wraps before them rather than
   // leaving one alone on a line.
   _toolbar() {
-    this.strip = sheets.strip(this.tools, this.description, () => this._framed());
+    this.strip = sheets.strip(
+      this.tools, this.description, () => this._framed(),
+      (at) => controls.naming(
+        this.canvas,
+        () => this.say.axis(at),
+        (name) => this.say.put(at, name),
+      ),
+    );
     const split = document.createElement('span');
     split.className = 'plot-break';
     this.tools.appendChild(split);
@@ -393,7 +401,14 @@ class Solid {
     // filling them again leaves alone one that is being typed into.
     this.written = new Map();
     this.sent = new Map();
-    this.ranges = sheets.strip(this.tools, this.rangeDescription, () => this._reranged());
+    this.ranges = sheets.strip(
+      this.tools, this.rangeDescription, () => this._reranged(),
+      (which) => controls.naming(
+        this.canvas,
+        () => this.say.parameter(which),
+        (name) => this.say.parametrize(which, name),
+      ),
+    );
     this.ranges.show(false);
     // The keyboard is taken back from the button before the command runs rather
     // than after it, so that a command that raises a dialog keeps the focus it
@@ -610,10 +625,11 @@ class Solid {
 
   // -- what the plot session calls -------------------------------------------
 
-  add(serial, spec) {
+  // One more plot, `at` its place in the list, which one read again keeps.
+  add(serial, spec, at) {
     const plot = new Standing(serial, spec);
     this.plots.set(serial, plot);
-    if (!this.order.includes(serial)) this.order.push(serial);
+    if (!this.order.includes(serial)) this.order.splice(at, 0, serial);
     if (this.world !== undefined) plot.enter(this.world);
     this._relabel();
     this._paint();
@@ -699,30 +715,37 @@ class Solid {
     });
   }
 
-  // Which plot the parameter fields are about, the names of its parameters and
+  // What to say once the plots are drawn, where they say nothing themselves.
+  noted(note) {
+    this.note = note;
+  }
+
+  // Which plot the parameter fields are about, the `tags` of its parameters and
   // their bounds as Python spells them, two to a parameter; no plot at all hides
   // the fields. A space curve has one parameter, and the second group of fields,
   // with the hairline in front of it, stands down for it.
-  parametrized(serial, names, bounds) {
+  parametrized(serial, tags, bounds) {
     this.parametric = serial === null || serial === undefined ? null : serial;
     this.ranges.show(this.parametric !== null);
     if (this.parametric === null) return;
     const fields = this.ranges.fields;
-    const one = names.length < 2;
+    const one = tags.length < 2;
     grouped(fields.get('v0'), !one);
-    this.ranges.rename('first', { first: names[0] });
-    if (!one) this.ranges.rename('second', { second: names[1] });
+    this.ranges.names.forEach((name, which) => {
+      if (which < tags.length) name.show(tags[which]);
+    });
     ['u0', 'u1', 'v0', 'v1'].forEach((name, at) => {
       const edit = fields.get(name);
       if (at < bounds.length && !edit.matches(':focus')) edit.value = bounds[at];
     });
   }
 
-  // What the three axes are called, which is the first surface's own reading of
-  // its expression. Python takes them off the plot list; nothing here invents a
-  // letter, and an empty pane is told the three every reader supplies anyway.
-  named(across, along, up) {
+  // What the three axes are called, at the box and, as the `tags` that drop menus,
+  // before its fields. Python takes the names off the plot list; nothing here invents
+  // a letter, and an empty pane is told the three every reader supplies anyway.
+  named(across, along, up, tags) {
     this.axes = [across, along, up];
+    this.strip.names.forEach((name, at) => name.show(tags[at]));
     this._anchor();
   }
 
@@ -810,7 +833,7 @@ class Solid {
     }
     plot.upload(message);
     if (message.world) this._stand(message);
-    this.said(message.words || '');
+    this.said(message.words || this.note);
     this._relabel();
     this._paint();
     // What the surface's values measure, the box it was drawn in, and the

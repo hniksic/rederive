@@ -191,13 +191,15 @@ class Member:
     The kind and variables are those of the member alone, so `x = 4` in
     `[x = 4, x - 6, x^2]` is an implicit curve beside two functions of x, and each row
     of a matrix of three columns is a parametric surface or a space curve in its own
-    parameters. `sliders` are the ones of the whole expression that the member holds.
+    parameters. `sliders` are the ones of the whole expression that the member holds, and
+    `axes` as in `Options`.
     """
 
     kind: PlotKind
     variables: tuple[str, ...] = ()
     vertical: str = ""
     sliders: tuple[str, ...] = ()
+    axes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -242,6 +244,13 @@ class Options:
 
     `sliders` are the expression's other variables, each set by a slider of the window.
 
+    `axes` are the names along the axes of an implicit curve or a region in one variable
+    or none, horizontal first: the variable, and a name that the expression doesn't hold
+    for an axis along which nothing varies.
+
+    `turned` are the variables the user put on the angle and the distance of polar
+    coordinates, "" for either that is left to the usual reading (see `Plot.curve`).
+
     `texts` are the one-line renderings of a family's elements, made like `text` (see
     `model.plotting.drawn`). `members` says how each element is drawn; without it, every
     element is a curve or a surface in `variables`.
@@ -255,6 +264,8 @@ class Options:
     texts: tuple[str, ...] = ()
     members: tuple[Member, ...] = ()
     sliders: tuple[str, ...] = ()
+    axes: tuple[str, ...] = ()
+    turned: tuple[str, str] = ("", "")
     connected: bool | None = None
     point_size: float | None = None
 
@@ -268,8 +279,8 @@ class Subject:
     window it lands in can read it (see `model.plotting`).
 
     `SIN(x)` is a curve in a 2D window and the surface `z = SIN(x)` in a 3D one, and
-    `SIN(m*x)` is a curve over x with a slider for m, or over m with one for x if the
-    user says so there.
+    `SIN(m*x)` is a curve over x with a slider for m, or over m with one for x where the
+    window has m as a variable and x as a number.
 
     `node` is the whole tree, `variables` its variables, most main first, `relation` the
     relation operator it comes to, if any, and `allowed` the values declared for those
@@ -341,13 +352,9 @@ class Add:
     over: bool = False
 
     @property
-    def drawn_over(self) -> tuple[str, ...]:
-        """The variables of the expression that this draws it over: those that are no
-        sliders."""
-        if self.subject is None:
-            return self.options.variables
-        sliders = self.options.sliders
-        return tuple(name for name in self.subject.variables if name not in sliders)
+    def identity(self) -> tuple[int, str]:
+        """What the plots of this expression are known by: its worksheet and label."""
+        return self.worksheet, self.label
 
 
 @dataclass(frozen=True)

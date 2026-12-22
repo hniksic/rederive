@@ -1,23 +1,35 @@
-"""The sliders of a Qt plot window: the panel that draws them, and what moves them.
+"""The sliders of a Qt plot window and the menus of its axis names.
 
 `plot.sliders` says what a slider is and where a drag, a key or a typed number takes it.
-The panel draws one row per slider, under the picture of a 2D or a 3D window.
+The panel draws one row per slider, under the picture of a 2D or a 3D window. It also
+says what stands in the menu of an axis or a parameter, which drops from the name.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any
 
+import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtWidgets
 
-from rederive.plot import evaluate, forms
+from rederive.plot import evaluate
 from rederive.plot.qt import theme
-from rederive.plot.qt.sheets import Sheet, pressed
-from rederive.plot.sliders import FAST, FIELDS, Slider, Sliders, Sliding
+from rederive.plot.qt.sheets import pressed
+from rederive.plot.sliders import (
+    FAST,
+    FIELDS,
+    SWAP,
+    SWAP_HINT,
+    Choice,
+    Slider,
+    Sliders,
+    Sliding,
+    tagged,
+)
 
-__all__ = ["Panel", "SlidingWindow"]
+__all__ = ["NamedAxis", "NameButton", "Panel", "SlidingWindow"]
 
 #: The height of a row, and how many the panel shows before it scrolls, so that a
 #: formula with many coefficients leaves room for its picture.
@@ -26,6 +38,84 @@ MOST_ROWS = 5
 
 #: The width of a slider's fields.
 FIELD_WIDTH = 72
+
+
+def _filled(
+    menu: Any, choices: Sequence[Choice], picked: Callable[[str], None]
+) -> None:
+    """Fill a menu of names, calling `picked` with the one chosen."""
+    menu.clear()
+    for choice in choices:
+        action = menu.addAction(choice.label, partial(picked, choice.name))
+        action.setCheckable(choice.checked)
+        action.setChecked(choice.checked)
+
+
+class NameButton(QtWidgets.QToolButton):
+    """The names of an axis or a parameter in a toolbar, which drop the menu of those
+    that can take their place. Without any, it is a mere word.
+
+    `offered` gives the menu as it opens, and `picked` takes the name chosen. `lead`
+    stands before the names.
+    """
+
+    def __init__(
+        self,
+        offered: Callable[[], Sequence[Choice]],
+        picked: Callable[[str], None],
+        lead: str = "",
+    ) -> None:
+        super().__init__()
+        self.setObjectName(theme.NAMING)
+        self.setAutoRaise(True)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._menu = QtWidgets.QMenu(self)
+        self._menu.aboutToShow.connect(lambda: _filled(self._menu, offered(), picked))
+        self._offered, self._lead = offered, lead
+
+    def show_names(self, names: str, end: str = ":") -> None:
+        """Show `names`, followed by `end` where they have no menu."""
+        choosing = bool(self._offered())
+        self.setMenu(self._menu if choosing else None)
+        self.setEnabled(choosing)
+        self.setText(self._lead + tagged(names, choosing, end))
+
+
+class NamedAxis(pg.AxisItem):
+    """An axis of the plane whose label is the names on it, which drop their menu."""
+
+    def __init__(
+        self,
+        edge: str,
+        offered: Callable[[], Sequence[Choice]],
+        picked: Callable[[str], None],
+    ) -> None:
+        super().__init__(edge)
+        self._offered, self._picked = offered, picked
+        self.menu = QtWidgets.QMenu()
+
+    def show_names(self, names: str, bare: bool = False) -> None:
+        """Label the axis with `names`, and with the sign of a menu if they have one,
+        but not where the picture leaves the window, `bare`."""
+        choosing = not bare and bool(self._offered())
+        self.setLabel(tagged(names, choosing, ""))
+        cursor = QtCore.Qt.CursorShape.PointingHandCursor
+        self.label.setCursor(cursor) if choosing else self.label.unsetCursor()
+
+    def mouseClickEvent(self, event: Any) -> None:
+        """Drop the menu on a click on the label. Any other click is the view's."""
+        on = self.label.isVisible() and self.label.mapRectToParent(
+            self.label.boundingRect()
+        ).contains(event.pos())
+        if not on or event.button() != QtCore.Qt.MouseButton.LeftButton:
+            super().mouseClickEvent(event)
+            return
+        choices = self._offered()
+        if choices:
+            event.accept()
+            _filled(self.menu, choices, self._picked)
+            self.menu.popup(event.screenPos().toPoint())
 
 
 class _Name(QtWidgets.QLabel):
@@ -39,11 +129,11 @@ class _Name(QtWidgets.QLabel):
 
 
 class _Row:
-    """The widgets of one slider: its name, its value, and its track between the ends
-    of its range."""
+    """The widgets of one slider: its name, its value, its track between the ends of
+    its range, and the button that puts its name on the horizontal axis."""
 
     def __init__(self, owner: Any, name: str) -> None:
-        self.name = _Name(f"{name} =")
+        self.name = _Name(f"{name} :=")
         self.name.clicked.connect(partial(owner.select_slider, name))
         self.fields: dict[str, Any] = {}
         #: What the fields show, and what was typed into one and is being evaluated.
@@ -64,12 +154,18 @@ class _Row:
         self.track.setPageStep(FAST)
         self.track.valueChanged.connect(partial(owner.slide, name))
         self.track.sliderPressed.connect(partial(owner.select_slider, name))
+        self.swap = QtWidgets.QToolButton()
+        self.swap.setText(SWAP)
+        self.swap.setToolTip(SWAP_HINT.format(name=name))
+        self.swap.setAutoRaise(True)
+        self.swap.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.swap.clicked.connect(lambda: owner.swap_slider(name))
 
     @property
     def widgets(self) -> tuple[Any, ...]:
         """The widgets in the order they stand."""
-        fields = self.fields
-        return (self.name, fields["value"], fields["low"], self.track, fields["high"])
+        value, low, high = (self.fields[field] for field in FIELDS)
+        return (self.name, value, low, self.track, high, self.swap)
 
     def _edited(self, owner: Any, name: str, field: str) -> None:
         """Hand over what was typed, if anything was, and once: leaving a field
@@ -161,8 +257,6 @@ class SlidingWindow(Sliding):
     def _make_sliders(self) -> Panel:
         self.sliders = Sliders()
         self.panel = Panel(self)
-        #: The dialog of `Variables...`, once opened.
-        self.chooser: Any = None
         return self.panel
 
     def _command(self, ev: Any) -> Any:
@@ -189,10 +283,16 @@ class SlidingWindow(Sliding):
             lambda answer: done(unknown if isinstance(answer, Exception) else answer),
         )
 
-    def _ask_variables(self, plot: Any, form: forms.Form, text: str) -> None:
-        self.chooser = Sheet(self, form)
-        self.chooser.fill({"over": text})
-        self.chooser.accepted.connect(
-            lambda: self._chosen(plot, *self.chooser.said(("over",)))
-        )
-        self.chooser.open()
+    def _axis_menu(self, at: int) -> tuple[Any, Any]:
+        """What the menu of axis `at` offers, and what choosing from it does."""
+        return partial(self.axis_choices, at), lambda name: self.put(name, at)
+
+    def _parameter_menu(self, ranged: Callable[[], Any], which: int) -> tuple[Any, Any]:
+        """The same for a parameter of the plot that the range fields are about."""
+
+        def picked(name: str) -> None:
+            plot = ranged()
+            if plot is not None and which < len(plot.parameters):
+                self.put_parameter(name, plot.parameters[which])
+
+        return lambda: self.parameter_choices(ranged(), which), picked

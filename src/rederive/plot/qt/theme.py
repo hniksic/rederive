@@ -78,10 +78,12 @@ CARD_PAPER_EDGE = "rgba(0, 0, 0, 0.12)"
 CARD_PAPER_ROW_OVER = (0, 0, 0, 18)
 
 #: Object names the style sheet selects on: destructive controls (`clear`), a toolbar
-#: button that drops a menu (`menu`), a dialog's primary button (`Apply`), dividers
-#: between groups of toolbar controls, and the toolbar rows themselves.
+#: button that drops a menu (`menu`), names that drop one (`x ▾`), a dialog's primary
+#: button (`Apply`), dividers between groups of toolbar controls, and the toolbar rows
+#: themselves.
 DANGER = "danger"
 DROPPING = "dropping"
+NAMING = "naming"
 PRIMARY = "primary"
 DIVIDER = "divider"
 ROW = "row"
@@ -129,6 +131,19 @@ QToolButton:checked:hover {{
 }}
 QToolButton:disabled {{ color: {DIM}; border-color: {CHROME_EDGE}; }}
 QToolButton#{DROPPING}::menu-indicator {{ image: none; width: 0px; }}
+QToolButton#{NAMING} {{
+    color: {FIELD_TEXT};
+    border-color: transparent;
+    border-radius: 6px;
+    padding: 2px 5px;
+}}
+QToolButton#{NAMING}::menu-indicator {{ image: none; width: 0px; }}
+QToolButton#{NAMING}:hover {{ color: {TEXT_OVER}; border-color: {FIELD_EDGE_OVER}; }}
+QToolButton#{NAMING}:disabled {{
+    color: {MUTED};
+    border-color: transparent;
+    padding: 2px 1px;
+}}
 QToolButton#{DANGER}:hover {{
     color: {DANGER_TEXT};
     background: {DANGER_FILL};

@@ -483,7 +483,6 @@ FLAT_CONTROLS = (
     ("image.export", "Export...", "Ctrl+S", "Ctrl+S", True),
     ("clear", "Clear", "Del", "Delete", True),
     ("close", "Close", "Q", "q", True),
-    ("plot.variables", "Variables...", "", "", True),
     ("plot.remove", "Remove", "", "", True),
     ("points.connect", "Connect points", "", "", True),
     ("points.size", "Point size", "", "", True),
@@ -499,7 +498,7 @@ SOLID_CONTROLS = (
     ("view.all", "View all", "A", "a", True),
     ("box.double", "Double the box", "-", "-", True),
     ("box.halve", "Halve the box", "+", "+", True),
-    ("view.inspect", "Camera...", "", "v", True),
+    ("view.inspect", "Camera...", "", "c", True),
     ("grid.set", "Grid...", "", "g", True),
     ("mesh", "Mesh", "M", "m", True),
     # A submenu is not a command: it is there while the controls it holds are.
@@ -517,7 +516,7 @@ SOLID_CONTROLS = (
 
 
 #: Menu entries present only when the click was over a plot.
-_POINTED = ("plot.variables", "plot.remove", "points.connect", "points.size")
+_POINTED = ("plot.remove", "points.connect", "points.size")
 
 
 def _flat(pointed=jsnull, **fields):
@@ -1351,7 +1350,7 @@ async def test_a_parametric_plot_in_degree_mode_opens_on_one_turn_of_degrees(
         )
     )
     await drain(page, engine)
-    assert page.panes[1].parameters == (1, "t", "-180", "180")
+    assert page.panes[1].parameters == (1, "t:", "-180", "180")
 
 
 async def test_a_zoomed_in_view_is_offered_as_bounds_that_read_back(
@@ -1516,12 +1515,12 @@ async def test_the_parameter_range_is_a_strip_the_engine_reads(session, page, en
     # The strip comes from `plot/forms.py` and is only shown when there's a
     # parametric plot.
     assert pane.strip["name"] == "trange"
-    assert pane.parameters == (None, "", "", "")
+    assert pane.parameters == (None, "", "")
     session.add(
         _landing("[COS(t), SIN(t)]", "#2", kind=PlotKind.PARAMETRIC, variables=("t",))
     )
     # One turn, written as the exact values it is.
-    assert pane.parameters == (2, "t", "-π", "π")
+    assert pane.parameters == (2, "t:", "-π", "π")
     await drain(page, engine)
     engine.sent.clear()
     # Typed bounds are expressions, and the plot is resampled over them.
@@ -1532,13 +1531,13 @@ async def test_the_parameter_range_is_a_strip_the_engine_reads(session, page, en
     # fields revert to the actual range.
     pane.say["ranged"](2, "(", "2π")
     assert pane.message == "The t bounds are expressions, like -π or 2π"
-    assert pane.parameters == (2, "t", "-π", "π")
+    assert pane.parameters == (2, "t:", "-π", "π")
     # The fields show the range the sampling returned, formatted by Python, with the
     # exact values the worker found for its ends.
     pane.say["spanned"](2, 0.0, 2 * np.pi, ["0", "2π"])
-    assert pane.parameters == (2, "t", "0", "2π")
+    assert pane.parameters == (2, "t:", "0", "2π")
     pane.say["spanned"](2, 0.0, 6.28318)
-    assert pane.parameters == (2, "t", "0", "6.28318")
+    assert pane.parameters == (2, "t:", "0", "6.28318")
 
 
 async def test_copy_image_is_heard_as_an_event_rather_than_as_a_key(session, page):
@@ -2886,10 +2885,10 @@ async def test_a_shapes_parameter_fields_show_its_names_and_one_turn(session, so
     pane = solids.panes[1]
     assert pane.parametric is None
     session.add(_shaped(SPHERE, "#2"))
-    assert pane.parametric == (2, ("s", "t"), TURN + TURN)
+    assert pane.parametric == (2, ("s ▾", "t ▾"), TURN + TURN)
     assert pane.axes == ("x", "y", "z")
     session.add(_shaped(HELIX, "#3", PlotKind.SPACE_CURVE, ("s",)))
-    assert pane.parametric == (3, ("s",), TURN)
+    assert pane.parametric == (3, ("s:",), TURN)
     # A space curve is lines, whatever the pane's mesh setting.
     assert pane.plots[3]["wire"] is True
     session.add(_plotted("x^2 - y^2", "#1"))
@@ -2902,7 +2901,7 @@ async def test_a_surface_beside_a_shape_lines_up_with_its_axes(session, solids, 
     pane = solids.panes[1]
     await drain(page_of(solids), engine)
     engine.sent.clear()
-    session.add(_landing("t + 2*y", "#2", PlotKind.SURFACE, ("y", "t")))
+    session.add(_landing("t + 2*y", "#2", PlotKind.SURFACE, ("t", "y")))
     assert pane.axes == ("t", "y", "z")
     await settle()
     assert engine.sent[-1][2].model.axes == ("t", "y")
@@ -2931,11 +2930,11 @@ async def test_typed_parameter_bounds_go_to_the_worker_as_trees(session, solids,
         [-np.pi, np.pi, -1.3, 1.3],
         ["-π", "π", "-13/10", "13/10"],
     )
-    assert pane.parametric == (1, ("s", "t"), TURN + ("-1.3", "1.3"))
+    assert pane.parametric == (1, ("s ▾", "t ▾"), TURN + ("-1.3", "1.3"))
     # Text that doesn't parse is refused and the fields are filled again.
     pane.say["ranged"](1, "*", "π", "0", "1")
     assert pane.message == "The s and t bounds are expressions, like -π or 2π"
-    assert pane.parametric == (1, ("s", "t"), TURN + ("-1.3", "1.3"))
+    assert pane.parametric == (1, ("s ▾", "t ▾"), TURN + ("-1.3", "1.3"))
 
 
 async def test_a_shape_in_a_pane_makes_its_box_one_scale(session, solids, engine):
@@ -3348,7 +3347,7 @@ async def test_a_legend_row_picks_the_shape_its_fields_are_about(session, solids
     # A space curve's legend menu has no wire to toggle: it is only lines.
     assert _labels(pane.say["card"](_deep(pointed=2))) == [f"Remove #2  {HELIX}"]
     pane.say["card"](_deep(pointed=1))
-    assert pane.parametric == (1, ("s", "t"), TURN + TURN)
+    assert pane.parametric == (1, ("s ▾", "t ▾"), TURN + TURN)
 
 
 def test_the_page_puts_the_z_axis_on_the_edge_python_would():

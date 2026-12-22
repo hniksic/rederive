@@ -68,10 +68,12 @@ from rederive.plot.appearance import (
     STEP_SHARE,
 )
 from rederive.plot.model import (
+    ANGLE,
     FIELDS,
     FUNCTIONS,
     PALETTE,
     PAPER_PALETTE,
+    RADIUS,
     Plot,
     Spelled,
     ends,
@@ -83,7 +85,8 @@ from rederive.plot.model import (
 from rederive.plot.protocol import PlotKind
 from rederive.plot.qt import theme
 from rederive.plot.qt.sheets import Sheet
-from rederive.plot.qt.sliders import SlidingWindow
+from rederive.plot.qt.sliders import NameButton, NamedAxis, SlidingWindow
+from rederive.plot.sliders import POLAR_NAMES
 from rederive.syntax import ParseState
 
 __all__ = ["Drawn", "Legend", "Window2D"]
@@ -709,7 +712,15 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
 
     def _build(self) -> None:
         self.canvas = Canvas(self)
-        self.plot = pg.PlotWidget(viewBox=self.canvas, background=BACKGROUND)
+        self._edges = tuple(
+            NamedAxis(edge, *self._axis_menu(at))
+            for at, edge in enumerate(("bottom", "left"))
+        )
+        self.plot = pg.PlotWidget(
+            viewBox=self.canvas,
+            background=BACKGROUND,
+            axisItems=dict(zip(("bottom", "left"), self._edges)),
+        )
         self.item = self.plot.getPlotItem()
         self._strip_spines()
         self._origin_axes()
@@ -764,7 +775,8 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         """The toolbar, the canvas, and the status line.
 
         The toolbar holds window-wide controls: the equal-scales and polar toggles,
-        where their state is visible, and Clear.
+        where their state is visible, the names of the distance and the angle in polar
+        coordinates, and Clear.
         """
         holder = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(holder)
@@ -776,6 +788,15 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         self.equal = self._button(bar, "scales.equal", handlers)
         self.equal.setChecked(True)
         self.polar_toggle = self._button(bar, "view.polar", handlers)
+        #: The names of the angle and the distance, which have no axes to stand on,
+        #: shown in polar coordinates.
+        self.polar_names = tuple(
+            NameButton(*self._axis_menu(at), lead=lead)
+            for at, lead in enumerate(POLAR_NAMES)
+        )
+        for names in reversed(self.polar_names):
+            names.setVisible(False)
+            bar.layout().addWidget(names)
         bar.layout().addWidget(theme.divider())
         self.clear_action = self._button(bar, "clear", handlers)
         theme.dangerous(self.buttons["clear"])
@@ -836,10 +857,11 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             elif piece.entry:
                 widget = self._range_field(forms.TRANGE.field(piece.entry))
                 self.range_fields[piece.entry] = widget
+            elif piece.name:
+                widget = NameButton(*self._parameter_menu(self._ranged_plot, 0))
+                self.range_name = widget
             else:
-                widget = QtWidgets.QLabel("" if piece.name else piece.word)
-                if piece.name:
-                    self.range_name = widget
+                widget = QtWidgets.QLabel(piece.word)
             widget.setVisible(False)
             bar.layout().addWidget(widget)
             raised.append(widget)
@@ -1019,23 +1041,32 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
                 named=pointed.named,
                 kind=pointed.kind,
                 connected=pointed.connected,
-                varying=bool(pointed.choices),
             ),
         )
 
     # -- the plot list -----------------------------------------------------
 
-    def add(self, plot: Plot) -> Drawn:
+    def add(self, plot: Plot, again: bool = False) -> Drawn:
         """Add a plot to the window, replacing one with the same identity.
 
         A replaced plot keeps its color, so re-plotting doesn't reshuffle the picture.
+        One that is only read `again`, over other variables, also keeps its place in the
+        legend, its style and whether it is shown.
         Returns the window's own record of the plot.
         """
         plot = Drawn.of(plot)
         existing = self.find(plot.worksheet, plot.label)
+        at, shown = len(self.plots), True
         if existing is not None:
             plot.color, plot.paper = existing.color, existing.paper
+            if again:
+                at, shown = self.plots.index(existing), existing.visible
+                plot.connected = existing.connected
+                plot.point_size = existing.point_size
+            if self._active is existing:
+                self._trace_off()
             self._take_out(existing)
+            at = min(at, len(self.plots))
         else:
             index = self._counter % len(PALETTE)
             plot.color, plot.paper = PALETTE[index], PAPER_PALETTE[index]
@@ -1048,6 +1079,8 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         # before the sampling answers.
         plot.reread(self.polar)
         plot.trange = turns(plot.context, 1)[0]
+        if again and existing is not None and existing.parameters == plot.parameters:
+            plot.trange, plot.spelled = existing.trange, existing.spelled
         plot.item = self._made(plot)
         plot.item.setCurveClickable(True, width=int(HIT_PX))
         # The curve gets the click before the view box, so clicking a curve traces
@@ -1063,10 +1096,15 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             plot.fill.setOpts(axisOrder="col-major")
             plot.fill.setZValue(-5)
             self.item.addItem(plot.fill, ignoreBounds=True)
-        self.plots.append(plot)
+        traced = self._active
+        self.plots.insert(at, plot)
+        if traced is not None:
+            self._tracing = self.plots.index(traced)
+        plot.item.setVisible(shown)
+        if plot.fill is not None:
+            plot.fill.setVisible(shown)
         self._relabel()
         self.retitle()
-        self._axis_names()
         self._show_trange()
         self._sync_sliders()
         self._start(plot, fresh=True)
@@ -1137,8 +1175,11 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             self.item.removeItem(plot.item)
         if plot.fill is not None:
             self.item.removeItem(plot.fill)
+        traced = self._active
         if plot in self.plots:
             self.plots.remove(plot)
+        if traced is not None and traced is not plot:
+            self._tracing = self.plots.index(traced)
         self._relabel()
         self.retitle()
         self._show_trange()
@@ -1146,10 +1187,13 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             self._trace_off()
 
     def clear(self) -> None:
-        """Remove all plots from the window, along with range fields and axis labels."""
-        for plot in list(self.plots):
-            self.remove(plot)
-        self._axis_names()
+        """Remove all plots from the window, along with range fields and axis labels,
+        and forget what its names were."""
+        with self.together():
+            for plot in list(self.plots):
+                self.remove(plot)
+        self.sliders.clear()
+        self.note(())
 
     def _relabel(self, paper: bool = False) -> None:
         """Rebuild the legend from the current plots, in paper colors if `paper`."""
@@ -1176,25 +1220,29 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         )
         self.legend.move(corner.x() + 12, corner.y() + 12)
 
-    def _axis_names(self) -> None:
-        """Label the axes.
+    def _show_names(self, paper: bool = False) -> None:
+        """Label the axes, and name the angle and the distance in polar coordinates.
 
-        The horizontal axis gets the variable's name. The vertical axis gets the label
-        of the only curve, or nothing if there are several, since the legend names them.
+        Each name is a menu of those that can take its place, but for a picture on
+        `paper`. The vertical axis that no variable is on gets the label of the only
+        curve, or nothing if there are several, since the legend names them.
 
         Kinds without an opinion on the axes, such as parametric pairs, are ignored, so
         a window with one beside `SIN(x)` still labels the x axis. In polar coordinates
         no variable is an axis, and neither is labeled.
         """
-        names = {plot.abscissa for plot in self.plots} - {""}
-        self.item.setLabel("bottom", names.pop() if len(names) == 1 else "")
+        names = [", ".join(each) for each in self.names_on_axes()]
         single = self.plots[0] if len(self.plots) == 1 else None
-        if single is not None and single.kind in FIELDS and not single.polar:
-            self.item.setLabel("left", single.axes[1])
-        elif single is not None and single.label and single.kind in FUNCTIONS:
-            self.item.setLabel("left", single.label)
-        else:
-            self.item.setLabel("left", "")
+        labels = ["", ""] if self.polar else list(names)
+        if not labels[1] and not self.polar and single and single.kind in FUNCTIONS:
+            labels[1] = single.label
+        for axis, label in zip(self._edges, labels):
+            axis.show_names(label, bare=paper or self.polar)
+        axial = self.polar and any(plot.on_axes for plot in self.plots)
+        for button, said, own in zip(self.polar_names, names, (ANGLE, RADIUS)):
+            button.show_names(said or own, "")
+            button.setVisible(axial)
+        self._show_trange()
 
     # -- sampling ----------------------------------------------------------
 
@@ -1395,10 +1443,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             widget.setVisible(plot is not None)
         if plot is None:
             return
-        named = next(
-            piece for piece in forms.TRANGE.pieces if piece.name == "parameter"
-        )
-        self.range_name.setText(named.word.format(parameter=plot.parameter))
+        self.range_name.show_names(plot.parameter)
         for name, text in zip(("low", "high"), ends(*plot.trange, plot.spelled)):
             self.range_fields[name].present(text)
 
@@ -1552,8 +1597,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         # An implicit curve read back from a polar curve can't be traced.
         if active is not None and active.kind not in TRACEABLE:
             self._trace_off()
-        self._axis_names()
-        self._show_trange()
+        self._renamed()
 
     def center_on(self, point: Any) -> None:
         """Double-click: center the view on the clicked point."""
@@ -2519,10 +2563,9 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         super().changeEvent(ev)
 
     def closeEvent(self, ev: Any) -> None:
-        """Close the dialogs, if open, and report the close to the session."""
-        for dialog in (self._bounds, self.chooser):
-            if dialog is not None:
-                dialog.close()
+        """Close the dialog, if open, and report the close to the session."""
+        if self._bounds is not None:
+            self._bounds.close()
         self.session.closed(self.number)
         super().closeEvent(ev)
 
@@ -2670,6 +2713,7 @@ class _on_paper:
             if plot.fill is not None and plot.grid is not None:
                 plot.fill.setImage(_shading(plot.grid[2], plot.paper), autoLevels=False)
         window._relabel(paper=True)
+        window._show_names(paper=True)
         for edge in ("bottom", "left"):
             window.item.getAxis(edge).setTextPen(pg.mkPen("k"))
         for line in window.axes:
@@ -2686,6 +2730,7 @@ class _on_paper:
             if plot.fill is not None and plot.grid is not None:
                 plot.fill.setImage(_shading(plot.grid[2], plot.color), autoLevels=False)
         window._relabel()
+        window._show_names()
         for edge in ("bottom", "left"):
             window.item.getAxis(edge).setTextPen(pg.mkPen(TEXT_COLOR))
         for line in window.axes:

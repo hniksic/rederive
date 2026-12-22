@@ -24,15 +24,16 @@ thread on the desktop, the engine worker in the browser.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, Protocol
 
 from rederive.model import plotting
-from rederive.plot import forms, protocol
+from rederive.plot import protocol
 from rederive.plot.backend import Backend, WindowHandle
 from rederive.plot.model import POINT_SIZE, Plot, Surface
 from rederive.plot.protocol import PlotKind, WindowKind
+from rederive.plot.sliders import Roles
 
 __all__ = [
     "Executor",
@@ -43,6 +44,10 @@ __all__ = [
     "preferred",
     "said",
 ]
+
+
+#: An expression and how it was read.
+type _Read = tuple[protocol.Add, plotting.Plotted]
 
 
 def said(error: Exception) -> str:
@@ -258,90 +263,149 @@ class PlotSession:
         window = self._target(request)
         if isinstance(window, protocol.Refused):
             return window
-        read = request if window is None else self._read(request, window)
-        if read is None:
-            assert window is not None
+        if window is None:
+            if request.kind not in protocol.DRAWN:
+                return protocol.Refused(
+                    protocol.UNDRAWN.format(kind=request.kind.value)
+                )
+            window = self._open(protocol.dimension(request.kind))
+        plotted = self._read(request, window)
+        if plotted is None:
             return protocol.Refused(self._unread(request, window))
+        read = request
+        if request.subject is not None:
+            read = plotting.drawn(request, plotted)
         if read.kind not in protocol.DRAWN:
             return protocol.Refused(protocol.UNDRAWN.format(kind=read.kind.value))
-        if window is None:
-            window = self._open(protocol.dimension(read.kind))
+        slid: set[str] = set()
+        with window.together():
+            if request.demonstrating:
+                # Each step has the window to itself, or with the picture it is drawn
+                # over.
+                ground = set()
+                if request.over:
+                    ground = self._ground.get(window.number, set())
+                for plot in list(window.plots):
+                    if (plot.worksheet, plot.label) not in ground:
+                        window.remove(plot)
+                if not window.plots:
+                    window.sliders.clear()
+            if request.subject is not None:
+                slid = window.sliders.roles.learn(request.subject.variables, plotted)
+            replaced = self._draw(read, window)
+        window.note(())
         if request.demonstrating:
-            # Each step has the window to itself, or with the picture it is drawn over.
-            ground = self._ground.get(window.number, set()) if request.over else set()
-            for plot in list(window.plots):
-                if (plot.worksheet, plot.label) not in ground:
-                    window.remove(plot)
-        replaced = self._draw(read, window)
-        if request.demonstrating and not request.over:
-            self._ground[window.number] = {
-                (plot.worksheet, plot.label) for plot in window.plots
-            }
+            if not request.over:
+                self._ground[window.number] = {
+                    (plot.worksheet, plot.label) for plot in window.plots
+                }
+        elif slid:
+            drawing, following, _ = self._settled(
+                window, window.sliders.roles, slid, read=request.identity
+            )
+            self._redraw(drawing, window)
+            window.note(sorted(slid | following))
         window.present(request.demonstrating, request.camera, request.frame)
         self.touched(window.number)
         return protocol.Placed(window.number, replaced)
 
-    def redraw(self, number: int, plot: Plot, typed: str) -> str:
-        """Draw the expression of `plot`, in window `number`, over the variables typed
-        for it, its others becoming sliders. Returns why not, or "" if it is drawn.
+    def settle(
+        self, number: int, change: Callable[[Roles], set[str]], first: str = ""
+    ) -> str | None:
+        """Draw the plots of window `number` as its names are after `change`, which
+        returns the names it changed. In an expression that holds more variables than
+        its shape takes, `first` is the one that stays.
 
-        `typed` is their names, as `forms.named_variables` reads them. A member of a
-        vector is drawn with all of it, since it was plotted as one expression.
+        Where some expression can hold `first` only as a number, as a list of points
+        does, nothing changes, and what that expression is called is returned.
         """
-        request, window = plot.source, self.windows.get(number)
-        if request is None or request.subject is None or window is None:
-            return ""
-        names = request.subject.variables
-        over = forms.named_variables(typed, plot.state)
-        if over is None:
-            return forms.VARIABLE_NAMES
-        strange = [name for name in over if name not in names]
-        if strange:
-            return forms.STRANGE.format(
-                label=request.label or request.text, name=strange[0]
-            )
-        read = self._read(request, window, over)
-        if read is None:
-            return forms.UNDRAWABLE.format(
-                label=request.label or request.text,
-                names=forms.named(over) or "no variable",
-                kind=window.kind,
-            )
-        self._draw(read, window)
-        return ""
+        window = self.windows[number]
+        roles, names, drawing, slid, trouble = self._tried(window, change, first)
+        if trouble is None:
+            window.sliders.roles = roles
+            self._redraw(drawing, window)
+            window.note(sorted(slid - names))
+        return trouble
+
+    def allows(
+        self, number: int, change: Callable[[Roles], set[str]], first: str
+    ) -> bool:
+        """Whether `settle` would make that change."""
+        return self._tried(self.windows[number], change, first)[-1] is None
+
+    def _tried(
+        self, window: WindowHandle, change: Callable[[Roles], set[str]], first: str
+    ) -> tuple[Roles, set[str], list[_Read], set[str], str | None]:
+        """The roles in `window` after `change`, the names it changed, and what
+        `_settled` finds then."""
+        roles = window.sliders.roles.copy()
+        names = change(roles)
+        return roles, names, *self._settled(window, roles, names, first)
+
+    def _settled(
+        self,
+        window: WindowHandle,
+        roles: Roles,
+        names: set[str],
+        first: str = "",
+        read: tuple[int, str] | None = None,
+    ) -> tuple[list[_Read], set[str], str | None]:
+        """Read again the expressions of `window` that hold some of `names`, which
+        changed to what `roles` says. Returns them with their readings, the variables
+        that became numbers in `roles` thereby, which other expressions follow, and what
+        the expression that made `first` one is called, or None. The expression `read`,
+        by its identity, was read with the roles as they are.
+
+        That ends, since a reading makes no number a variable.
+        """
+        requests = {
+            plot.source.identity: plot.source
+            for plot in window.plots
+            if plot.source is not None and plot.source.subject is not None
+        }
+        drawing: dict[tuple[int, str], _Read] = {}
+        slid: set[str] = set()
+        changed = names
+        while changed:
+            following: set[str] = set()
+            for identity, request in requests.items():
+                assert request.subject is not None
+                held = request.subject.variables
+                if changed.isdisjoint(held) or identity == read:
+                    continue
+                plotted = plotting.readings(request).reading(
+                    window.kind, roles, window.polar, first
+                )
+                if plotted is not None:
+                    drawing[identity] = (request, plotted)
+                    following |= roles.learn(held, plotted)
+                    if first in following:
+                        return [], set(), request.label or request.text
+            slid |= following
+            changed, read = following, None
+        return list(drawing.values()), slid, None
+
+    def _redraw(self, drawing: list[_Read], window: WindowHandle) -> None:
+        """Draw expressions of `window` as they were read again."""
+        with window.together():
+            for request, plotted in drawing:
+                self._draw(plotting.drawn(request, plotted), window, again=True)
 
     def _read(
-        self,
-        request: protocol.Add,
-        window: WindowHandle,
-        over: Sequence[str] | None = None,
-    ) -> protocol.Add | None:
-        """`request` as `window` draws it, or None if it doesn't.
+        self, request: protocol.Add, window: WindowHandle
+    ) -> plotting.Plotted | None:
+        """How `window` draws `request`, or None if it doesn't.
 
-        It is drawn over the variables `over`, or else over those of the picture that
-        the window has of it, or else over those the window chooses. A demonstration
-        step chose its window and has it to itself, so it is drawn as where no window
-        is open, until other variables are typed for it.
+        The window's names are the variables and the numbers they are there. A
+        demonstration step has the window to itself, so it is read as in an empty one.
         """
-        stands = protocol.dimension(request.kind) is window.kind
-        chosen = request.demonstrating and stands and over is None
-        if request.subject is None or chosen:
-            return request if stands else None
-        readings, polar = plotting.readings(request), window.polar
-        found = None
-        if over is not None:
-            found = readings.reading(window.kind, polar, over)
-        else:
-            for plot in self._pictures(request, window):
-                known = plot.source
-                if known is None or known.text != request.text:
-                    continue
-                # One that had no variables, all of them assigned, chose none.
-                if known.drawn_over or known.options.sliders:
-                    found = readings.reading(window.kind, polar, known.drawn_over)
-                    break
-            found = found or readings.reading(window.kind, polar)
-        return None if found is None else plotting.drawn(request, found)
+        if request.subject is None:
+            stands = protocol.dimension(request.kind) is window.kind
+            return plotting.Plotted(request.kind) if stands else None
+        readings = plotting.readings(request)
+        if request.demonstrating:
+            return readings.reading(window.kind)
+        return readings.reading(window.kind, window.sliders.roles, window.polar)
 
     def _pictures(self, request: protocol.Add, window: WindowHandle) -> list[Any]:
         """The plots `window` has of the expression `request` names: one, or those of
@@ -354,9 +418,12 @@ class PlotSession:
             and (plot.label == label or plot.label.startswith(f"{label}."))
         ]
 
-    def _draw(self, request: protocol.Add, window: WindowHandle) -> bool:
+    def _draw(
+        self, request: protocol.Add, window: WindowHandle, again: bool = False
+    ) -> bool:
         """Put the plots of `request`, as it is read, in `window`, in the place of those
-        of its expression there. Returns whether there were any.
+        of its expression there, which it is read from `again` or not (see
+        `WindowHandle.add`). Returns whether there were any.
 
         Those that have no counterpart go last, such as the elements of a family that
         has grown shorter, so that a slider they share with the new ones stays.
@@ -365,7 +432,7 @@ class PlotSession:
         kept = {plot.label for plot in drawing}
         before = self._pictures(request, window)
         for plot in drawing:
-            window.add(plot)
+            window.add(plot, again)
         for plot in before:
             if plot.label not in kept:
                 window.remove(plot)
@@ -640,6 +707,7 @@ def curves(request: protocol.Add) -> list[Plot]:
             variables=member.variables,
             vertical=member.vertical or request.options.vertical,
             sliders=member.sliders,
+            axes=member.axes,
             members=(),
         )
         return one(label, text, node, member.kind, options)

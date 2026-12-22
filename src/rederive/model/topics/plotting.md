@@ -17,25 +17,40 @@ and the surface z = SIN(x) in the other. Where the active window can't draw the
 expression, as a 3D window can't draw `x^2 + y^2 < 9`, Plot says so: use Plot 2D for a
 new 2D window, or click in a 2D window to make it active.
 
-An expression in more variables than the window can draw it over is drawn over some of
-them, and the others get [sliders](help:plotting/sliders): `SIN(m*x)` in a 2D window is a
-curve over x with a slider for m.
+In a window each name is a variable or a number, for every plot there. A variable is on an
+axis, or is a parameter, and the expressions with it are drawn over it. A number has a
+[slider](help:plotting/sliders), and is as if it were assigned: with b a number,
+`[b, b^2]` is a point that moves along a parabola. Names a window has seen stay what they
+are. New ones start so:
 
-Only when no window is open does the expression choose the kind of window. The variables
-on the order list, which are x, y and z unless Manage Ordering changed it, are then its
-axes, and all others get sliders, so `a*x` is a curve and `a*x^2 + b*y^2` a surface. It
-opens a 3D window where two of them are in a plain expression or three in an equation, for
-an equation solved for z, such as `z = x^2` or `z = 5`, and for a vector of three
-expressions, and otherwise a 2D window. An expression with none of them opens a 2D window
-too, unless it is such a vector or holds one. An equation solved for the only one of them
-it has is drawn over its other variables too: `y = t^2` is a curve, and `z = s*t` a
-surface over s and t. With just a name on the other side, as in `y = a`, it is a level
-line with a slider for a.
+- x, y and z are variables, or whichever names Manage Ordering put on the order list; in a
+  2D window only the first two of them that the expression has, so z is one where x or y
+  is missing. In polar coordinates it is r and a Greek letter that come first.
+- A letter alone on the left of = is the height: v in `v = a*x`.
+- If that leaves nothing to draw over, the other names are used, from the end of the
+  alphabet backward, Greek letters last: `y = t^2` is a parabola.
+- All others are numbers: `SIN(m*x)` is a wave over x with a slider for m, and `y = a` a
+  level line with a slider for a.
+
+To change what a name is, [put another in its place](help:plotting/sliders). Where an
+expression needs a choice between two variables of the window, as `SIN(x - t)` does after
+`SIN(t)` in a 2D window, one of them becomes a number, for the earlier plots too, and the
+window says which.
+
+The letters of a vector of three expressions are its parameters, not axes, whatever they
+are called. As many of those that are no numbers as the shape takes, up to two, are drawn
+over: `[x, COS(t), SIN(t)]` is a cylinder.
+
+Only when no window is open does the expression choose the kind of window. It opens a 3D
+window where it is drawn over two variables, or is an equation in three, for an equation
+solved for z, such as `z = x^2` or `z = 5`, and for a vector of three expressions, and
+otherwise a 2D window. An equation that gives z by one variable that is no axis, such as
+`z = t^2`, is a curve in a 2D window.
 
 | In 2D | Drawn as |
 |---|---|
 | one variable, or none | a curve: `SIN(x)/x`, `x^2 - 1`, `3` |
-| y = f(x) | the curve of f(x): `y = 1/x`; also `z = x^2`, with z on the vertical axis |
+| y = f(x) | the curve of f(x): `y = 1/x`; also `s = t^2`, with s on the vertical axis |
 | u = v | the curve where the two sides are equal |
 | an inequality | the area where it holds: `x^2 + y^2 < 9` |
 | [u, v] | a parametric curve: `[3SIN(3t), 3SIN(4t)]` |
@@ -72,13 +87,9 @@ open, `[1, 2, 3]` is three horizontal lines.
 
 To draw two curves together, Plot each expression in turn. Plotting an expression again
 replaces its old picture in the window it is drawn in rather than adding one; other
-windows keep theirs. The axes take their names from the expression's own
-variables, except that a parametric surface or space curve has its parameters as
-variables, which name no axis, so its axes are x, y and z. In a 3D window, a surface's
-variable with the name of one of the window's horizontal axes goes on that axis, so
-`z = y*t` drawn beside a sphere has t on the first axis and y on the second, where the
-sphere has its y; so does a variable of an equation in three with the name of any of the
-window's axes.
+windows keep theirs. The axes take their names from the variables on them, several where
+the expressions have different ones, as in `t, x`. A parametric surface or space curve has
+parameters, which name no axis, so by itself its axes are x, y and z.
 
 The expression is simplified first, so a program it calls runs before anything is drawn.
 One with no variable, such as a matrix of points, is approximated instead, since what it
@@ -98,9 +109,9 @@ variable, the program runs again at each point, which is slower.
 | click a legend entry | hide that plot, or show it again |
 | right click | the window's menu |
 
-The menu also acts on the plot the click was over: choose its
-[variables](help:plotting/sliders), remove it, or join a data plot's points and change
-their size.
+The menu also acts on the plot the click was over: remove it, or join a data plot's points
+and change their size. The names on the axes have a menu of their own, which puts
+[another name](help:plotting/sliders) there.
 
 | Key | Action |
 |---|---|
@@ -124,9 +135,10 @@ automatically.
 
 The polar button switches the window to polar coordinates, the distance r from the
 origin and the angle θ, and back. Everything in the window is drawn in its coordinates,
-including what was plotted before the switch. In polar coordinates a variable named r is
-always the distance, and a Greek letter, such as θ (typed `theta` or Alt-H), always the
-angle.
+including what was plotted before the switch. The names keep being variables or numbers.
+In polar coordinates a variable named r is the distance, and a Greek letter, such as θ
+(typed `theta` or Alt-H), the angle, until the menus of the two, beside the button, put
+other names there.
 
 | In polar coordinates | Drawn as |
 |---|---|
@@ -146,27 +158,31 @@ Copies and saved files use dark lines on a white background, and include the leg
 
 ## Sliders
 
-A variable that a plot has no axis for has a slider under the picture, and moving the
-slider redraws the plot. A window has one slider for each name, which sets that variable
-in every plot that has it as a slider. The view, or the box of a 3D window, stays as it is
-while a slider moves.
+A name that is a number in the window has a slider under the picture, and moving the
+slider redraws the plots with that name. The view, or the box of a 3D window, stays as it
+is while a slider moves.
 
-A window draws an expression over as many of its variables as it can: one for a curve, a
-parametric curve or a space curve, two for an equation or inequality in the plane and for a
-surface, three for an equation in space. Those are, first, the ones on the order list, and
-then the others from the end of the alphabet backward, Greek letters last, since early
-letters are usually coefficients. In polar coordinates r and a Greek letter come first.
+To draw over such a name, put it on an axis. The name it displaces gets a slider in turn:
 
-To choose others, right-click the plot or its legend entry and use Variables..., which
-shows the variables the plot is drawn over. Type other names in their place, and the rest
-get sliders: `t` makes `[a*COS(t), a*SIN(t), b*t]` in a 3D window a helix with sliders a
-and b, and `x` makes `SIN(m*x)` there a surface constant along y. Plotting the expression
-again keeps the choice.
+- The name on an axis, marked ▾, is a menu of the names that can stand there. With several
+  names on the axis, the chosen one takes the place of those that share an expression with
+  it. A name from the other axis exchanges places. In a 3D window the menus are the names
+  before the fields of the box.
+- The ⇄ button on a slider's row puts its name on the horizontal axis, and so does V for
+  the selected slider. Pressed again and again, V shows `s = v*t + a*t^2/2` over v, t and
+  a in turn.
+- The name of a parameter, before the fields for its range, is a menu too. With t in the
+  place of b, `[a*COS(t), a*SIN(t), b*t]` is a helix with sliders a and b.
+
+A name that comes back to a slider finds the value and range it had. A window remembers
+those, and which names are variables, also for plots that are removed, until it is
+cleared. Another window can show the same expression over other variables.
 
 | Key | Action |
 |---|---|
 | comma and period | move the selected slider a step down or up; ten steps with Shift |
 | S | select the next slider |
+| V | draw over the name of the selected slider |
 
 The slider last moved or clicked is the selected one, its name in color. The fields of a
 slider hold its value and the two ends of its range, and take expressions, such as π/2; a

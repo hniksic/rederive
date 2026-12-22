@@ -18,12 +18,11 @@ and a backend may lay out a form its own way.
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 
-from rederive.model.expr import Kind, Node
+from rederive.model.expr import Node
 from rederive.plot.model import roughly
 from rederive.plot.view import MAX_GRID, MIN_GRID
 from rederive.syntax import DeriveSyntaxError, ParseState, parse_expression
@@ -41,11 +40,7 @@ __all__ = [
     "PARAMETERS",
     "PARAMETER_EXPRESSIONS",
     "RANGE",
-    "STRANGE",
     "TRANGE",
-    "UNDRAWABLE",
-    "VARIABLES",
-    "VARIABLE_NAMES",
     "Button",
     "Field",
     "Form",
@@ -61,10 +56,9 @@ __all__ = [
     "edited",
     "framed",
     "named",
-    "named_variables",
     "parsed",
     "showing",
-    "varying",
+    "slid",
 ]
 
 
@@ -150,9 +144,9 @@ class Piece:
     """One element of a toolbar strip: a word, a field, or a divider.
 
     `entry` names one of the strip's fields and `word` is literal text. A divider
-    separates groups of fields, such as the x, y and z ranges of a box. A word
-    containing `{parameter}` is rewritten when the strip switches to another plot, and
-    `name` lets the window find it.
+    separates groups of fields, such as the x, y and z ranges of a box. A piece with a
+    `name` is where the window writes the names of an axis or a parameter, which drop the
+    menu of those that can take their place.
     """
 
     word: str = ""
@@ -239,18 +233,8 @@ GRID = Form(
     groups=(Group(title="", heads=("x", "y"), rows=(Row("", ("nx", "ny")),)),),
 )
 
-#: The variables a plot is drawn over, typed as names; its others are sliders. The
-#: title and the subtitle name the expression and its variables (see `varying`).
-VARIABLES = Form(
-    name="variables",
-    heading="Variables of {label}",
-    title="Variables of {label}",
-    subtitle="draw over some of {names}; the others are sliders",
-    fields=(Field("over", "Draw over", width=140),),
-    groups=(Group(title="", rows=(Row("", ("over",)),)),),
-)
-
-#: The box of a 3D window, as the low and high end of each axis.
+#: The box of a 3D window, as the low and high end of each axis, labeled with the names
+#: on the axis.
 BOX = Strip(
     name="box",
     fields=(
@@ -262,17 +246,17 @@ BOX = Strip(
         Field("z1", width=BOUND_WIDTH),
     ),
     pieces=(
-        Piece(word="x:"),
+        Piece(name="x"),
         Piece(entry="x0"),
         Piece(word=" … "),
         Piece(entry="x1"),
         Piece(divider=True),
-        Piece(word="y:"),
+        Piece(name="y"),
         Piece(entry="y0"),
         Piece(word=" … "),
         Piece(entry="y1"),
         Piece(divider=True),
-        Piece(word="z:"),
+        Piece(name="z"),
         Piece(entry="z0"),
         Piece(word=" … "),
         Piece(entry="z1"),
@@ -286,7 +270,7 @@ TRANGE = Strip(
     fields=(Field("low", width=64), Field("high", width=64)),
     pieces=(
         Piece(divider=True),
-        Piece(word="   {parameter}: ", name="parameter"),
+        Piece(name="parameter"),
         Piece(entry="low"),
         Piece(word=" … "),
         Piece(entry="high"),
@@ -306,12 +290,12 @@ PARAMETERS = Strip(
         Field("v1", width=PARAMETER_WIDTH),
     ),
     pieces=(
-        Piece(word="{first}:", name="first"),
+        Piece(name="first"),
         Piece(entry="u0"),
         Piece(word=" … "),
         Piece(entry="u1"),
         Piece(divider=True),
-        Piece(word="{second}:", name="second"),
+        Piece(name="second"),
         Piece(entry="v0"),
         Piece(word=" … "),
         Piece(entry="v1"),
@@ -330,9 +314,9 @@ BOX_EXPRESSIONS = "The bounds of the box are expressions, like -π or 2π"
 GRID_NUMBERS = "The grid is a pair of numbers"
 CAMERA_EXPRESSIONS = "The camera is described in expressions, like -π or 2π"
 SLIDER_EXPRESSIONS = "The {name} slider takes expressions, like -π or π/2"
-VARIABLE_NAMES = "The variables are names, like x or s, t"
-STRANGE = "{label} has no variable {name}"
-UNDRAWABLE = "{label} can't be drawn over {names} in a {kind} window"
+SLID = "{names} now has a slider"
+SLID_ALL = "{names} now have sliders"
+FIXED = "{label} can't be drawn over {name}"
 
 
 def parsed(texts: Sequence[str], state: ParseState) -> tuple[Node, ...] | None:
@@ -344,28 +328,6 @@ def parsed(texts: Sequence[str], state: ParseState) -> tuple[Node, ...] | None:
         return tuple(parse_expression(text.strip(), state).node for text in texts)
     except DeriveSyntaxError:
         return None
-
-
-def varying(label: str, names: Sequence[str]) -> Form:
-    """The form asking which of its variables `names` the expression `label` is drawn
-    over. A backend puts the window's number into the headings of a form, so braces in
-    `label` are doubled."""
-    label = label.replace("{", "{{").replace("}", "}}")
-    return replace(
-        VARIABLES,
-        heading=VARIABLES.heading.format(label=label),
-        title=VARIABLES.title.format(label=label),
-        subtitle=VARIABLES.subtitle.format(names=", ".join(names)),
-    )
-
-
-def named_variables(text: str, state: ParseState) -> tuple[str, ...] | None:
-    """The names typed into the `VARIABLES` form, apart by commas or spaces, or None if
-    something there is no name. They are read as in the worksheet, so `theta` is θ."""
-    nodes = parsed([one for one in re.split(r"[,\s]+", text) if one], state)
-    if nodes is None or any(node.kind is not Kind.NAME for node in nodes):
-        return None
-    return tuple(dict.fromkeys(str(node.value) for node in nodes))
 
 
 def counts(texts: Sequence[str], most: int = MAX_GRID) -> tuple[int, int] | None:
@@ -417,6 +379,12 @@ def named(parameters: Sequence[str]) -> str:
     `r, s and t`."""
     *others, last = parameters or ("",)
     return f"{', '.join(others)} and {last}" if others else last
+
+
+def slid(names: Sequence[str]) -> str:
+    """What to say of variables that got sliders since a new plot has no room for
+    them."""
+    return (SLID if len(names) == 1 else SLID_ALL).format(names=named(names))
 
 
 def aimed(values: Sequence[float]) -> str:

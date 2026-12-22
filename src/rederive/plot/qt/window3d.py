@@ -68,21 +68,20 @@ from rederive.plot.appearance import (
     WIRE_OFFSET,
 )
 from rederive.plot.model import (
+    AXES,
     SOLID_PALETTE,
     SOLID_PAPER,
     Spelled,
     Surface,
     aligned,
-    axis_names,
     ends,
     entered,
     kept_ranges,
-    placed,
     written,
 )
 from rederive.plot.qt import theme
 from rederive.plot.qt.sheets import Sheet
-from rederive.plot.qt.sliders import SlidingWindow
+from rederive.plot.qt.sliders import NameButton, SlidingWindow
 from rederive.plot.qt.window2d import (
     LONE_KEYS,
     Legend,
@@ -321,6 +320,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         super().__init__()
         self.number = number
         self.kind = protocol.WindowKind.THREE_D
+        self.axis_count = 3
         self.session = session
         self.plots: list[Drawn] = []
         self.polar = False
@@ -343,7 +343,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.spans: view.Spans | None = None
         #: The box the meshes were last built for.
         self._standing: Box | None = None
-        #: The axis names, taken from the first surface.
+        #: The names on the axes, several on one apart by commas.
         self.axis_names = ("x", "y", "z")
         self._fixed: view.Spans | None = None
         #: The upright edge carrying the z axis, kept from one camera move to the next
@@ -408,6 +408,8 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self._make_menu()
         self._furnish()
         self.setCentralWidget(self._laid_out())
+        for button, name in zip(self.axis_buttons, self.axis_names):
+            button.show_names(name)
         self._spin = QtCore.QTimer(self)
         self._spin.setInterval(actions.SPIN_MS)
         self._spin.timeout.connect(lambda: self.view.orbit(-actions.SPIN_DEGREES, 0.0))
@@ -444,15 +446,23 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         return holder
 
     def _toolbar(self) -> QtWidgets.QWidget:
-        """The first toolbar row: the box's x, y and z fields, separated by dividers."""
+        """The first toolbar row: the box's x, y and z fields, separated by dividers.
+
+        The names in front of them are those on the axes, which are menus.
+        """
         bar = theme.row()
         layout = bar.layout()
+        self.axis_buttons: list[NameButton] = []
         self.fields: dict[str, QtWidgets.QLineEdit] = {}
         for piece in forms.BOX.pieces:
             if piece.divider:
                 layout.addWidget(theme.divider())
             elif piece.entry:
                 layout.addWidget(self._field(forms.BOX.field(piece.entry)))
+            elif piece.name:
+                at = AXES.index(piece.name)
+                self.axis_buttons.append(NameButton(*self._axis_menu(at)))
+                layout.addWidget(self.axis_buttons[at])
             else:
                 layout.addWidget(theme.word(piece.word))
         layout.addStretch(1)
@@ -475,7 +485,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         bar = theme.row()
         layout = bar.layout()
         self.parameter_fields: dict[str, QtWidgets.QLineEdit] = {}
-        self._parameter_names: dict[str, tuple[QtWidgets.QLabel, str]] = {}
+        self._parameter_names: list[NameButton] = []
         self._parameter_groups: tuple[list[Any], list[Any]] = ([], [])
         group = 0
         for piece in forms.PARAMETERS.pieces:
@@ -488,10 +498,11 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 widget.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
                 widget.editingFinished.connect(self._parameters_edited)
                 self.parameter_fields[one.name] = widget
+            elif piece.name:
+                widget = NameButton(*self._parameter_menu(self._ranged, group))
+                self._parameter_names.append(widget)
             else:
                 widget = theme.word(piece.word)
-                if piece.name:
-                    self._parameter_names[piece.name] = (widget, piece.word)
             widget.setVisible(False)
             layout.addWidget(widget)
             self._parameter_groups[group].append(widget)
@@ -731,7 +742,6 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
                 named=pointed.named,
                 kind=pointed.kind,
                 wire=pointed.wire,
-                varying=bool(pointed.choices),
             ),
         )
 
@@ -741,30 +751,37 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
 
     # -- the plot list -----------------------------------------------------
 
-    def add(self, surface: Surface) -> Drawn:
+    def add(self, surface: Surface, again: bool = False) -> Drawn:
         """Add a surface to the window, replacing one with the same identity.
 
+        One that is only read `again`, over other variables, keeps its place in the
+        legend and whether it is shown.
         Returns the window's own record of the surface.
         """
         surface = Drawn.of(surface)
         existing = self.find(surface.worksheet, surface.label)
+        at = len(self.plots)
         if existing is not None:
+            if again:
+                at, surface.hidden = self.plots.index(existing), existing.hidden
             # A replacement keeps the color and wireframe setting of what it
             # replaces, so re-plotting doesn't change the picture's look.
             surface.color, surface.paper = existing.color, existing.paper
             surface.wire = existing.wire
-            surface.ranges, surface.spelled = kept_ranges(existing, surface)
+            surface.ranges, surface.spelled = kept_ranges(
+                existing, surface, again
+            )
             # Where View all found it stays where the box is fitted to, so that plotting
             # it again leaves the box as it is.
             if existing.implicit and surface.implicit:
                 surface.reach = existing.reach
             self._take_out(existing)
+            at = min(at, len(self.plots))
         else:
             index = self._counter % len(SOLID_PALETTE)
             surface.color, surface.paper = SOLID_PALETTE[index], SOLID_PAPER[index]
             self._counter += 1
             surface.wire = self.wired
-        surface.options = placed(surface, axis_names(self.plots))
         surface.item = gl.GLMeshItem(
             smooth=True, computeNormals=False, shader=None, glOptions="opaque"
         )
@@ -788,11 +805,9 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         surface.wires.setVisible(False)
         self.view.addItem(surface.wires)
         self._state, self._context = surface.state, surface.context
-        self.plots.append(surface)
+        self.plots.insert(at, surface)
         self._relabel()
         self.retitle()
-        self._name_axes()
-        self._show_parameters()
         self._sync_sliders()
         self._enable()
         self._start(surface)
@@ -827,14 +842,16 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
             self._pointed = None
         self._relabel()
         self.retitle()
-        self._name_axes()
-        self._show_parameters()
+        self._renamed()
         self._frame()
 
     def clear(self) -> None:
-        """Remove all surfaces from the window."""
-        for surface in list(self.plots):
-            self.remove(surface)
+        """Remove all surfaces from the window, and forget what its names were."""
+        with self.together():
+            for surface in list(self.plots):
+                self.remove(surface)
+        self.sliders.clear()
+        self.note(())
 
     def _relabel(self) -> None:
         """Rebuild the legend from the current surfaces, as many as it has room for."""
@@ -857,9 +874,13 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         # so a legend the user hid stays hidden when a surface is added.
         self.legend.setVisible(self._legend and bool(self.plots))
 
-    def _name_axes(self) -> None:
-        """Set the axis names from the first surface, as `model.axis_names` says."""
-        self.axis_names = axis_names(self.plots)
+    def _show_names(self) -> None:
+        """Write the names on the axes at the box and before its fields, and those of
+        the parameters before theirs."""
+        self.axis_names = tuple(", ".join(names) for names in self.names_on_axes())
+        for button, name in zip(self.axis_buttons, self.axis_names):
+            button.show_names(name)
+        self._show_parameters()
         self._anchor()
 
     # -- evaluation --------------------------------------------------------
@@ -1519,10 +1540,8 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         names = plot.parameters if plot is not None else ()
         # The names go in before the fields show: the window widens to fit the row as
         # it is when they show, and the labels' templates are wider than the names.
-        for (name, (label, word)), parameter in zip(
-            self._parameter_names.items(), names
-        ):
-            label.setText(word.format(**{name: parameter}))
+        for button, parameter in zip(self._parameter_names, names):
+            button.show_names(parameter)
         for group, widgets in enumerate(self._parameter_groups):
             for widget in widgets:
                 widget.setVisible(len(names) > group)
@@ -1831,7 +1850,10 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
         self.status.setText(message)
 
     def _quiet(self) -> None:
-        """Clear the status bar, unless OpenGL is broken, which is always reported."""
+        """Clear the status bar, unless OpenGL is broken, which is always reported, or
+        it says what names just got sliders."""
+        if self._noted and self._message == self._noted:
+            return
         self.say(NO_OPENGL.format(reason=self.view.broken) if self.view.broken else "")
 
     def describe(self) -> protocol.WindowInfo:
@@ -1945,7 +1967,7 @@ class Window3D(QtWidgets.QMainWindow, SlidingWindow):
     def closeEvent(self, ev: Any) -> None:
         """Stop rotation, close the dialogs, and report the close to the session."""
         self._spin.stop()
-        for dialog in (self._inspector, self._gridder, self.chooser):
+        for dialog in (self._inspector, self._gridder):
             if dialog is not None:
                 dialog.close()
         self.session.closed(self.number)

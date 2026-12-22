@@ -13,10 +13,13 @@ failed to evaluate, that a sticky control changed.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 from rederive.plot.model import Plot
 from rederive.plot.protocol import Camera, Frame, Prefer, WindowInfo, WindowKind
+from rederive.plot.sliders import Sliders
 
 __all__ = ["Backend", "WindowHandle"]
 
@@ -34,15 +37,28 @@ class WindowHandle(Protocol):
     #: The window's plots in the order added. The session uses it to find leftover
     #: members of a family that was replaced by a shorter one.
     plots: list[Any]
+    #: The window's sliders, and with them the roles of its names.
+    sliders: Sliders
 
-    def add(self, plot: Plot) -> Any:
-        """Put a plot in the window, replacing one with the same identity."""
+    def add(self, plot: Plot, again: bool = False) -> Any:
+        """Put a plot in the window, replacing one with the same identity.
+
+        `again` means that it is the same plot, read again as names changed their roles,
+        so it keeps its place in the list and what the user chose for it.
+        """
 
     def remove(self, plot: Any) -> None:
         """Take one plot out of the window."""
 
     def find(self, worksheet: int, label: str) -> Any | None:
         """The plot a worksheet and a label name, if this window has it."""
+
+    def note(self, names: Sequence[str]) -> None:
+        """Say that variables got sliders, or with none, take back what was said."""
+
+    def together(self) -> AbstractContextManager[None]:
+        """While it lasts, plots are added and removed as one change, and the names on
+        the axes are shown when it ends."""
 
     def present(
         self,
