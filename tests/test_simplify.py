@@ -144,14 +144,13 @@ RADICALS = [
     ("(2 + #i)^3", "2 + 11*#i"),
     ("(2 - #i)^2", "3 - 4*#i"),
     ("(1 + SQRT(2))^5*x", "(29*SQRT(2) + 41)*x"),
-    # The numbers of a product are multiplied out together, and a sum whose every term
-    # has `#i` gives it up to them, as an all-negative sum gives up its sign.
+    # The factors with `#i` are multiplied together, and a real one stays a factor.
     ("(1 + #i)*(SQRT(2) + SQRT(2)*#i)*x", "2*SQRT(2)*#i*x"),
     ("(1 + #i)/(1 - #i)*x", "#i*x"),
     ("SQRT(5)*(2 + #i)*x/5", "SQRT(5)*(2 + #i)*x/5"),
     ("x*(#i*a + #i*b)", "#i*x*(a + b)"),
     ("#i*z*(#i*b + 2*#i)", "-z*(b + 2)"),
-    ("#i*a - #i*b", "#i*a - #i*b"),
+    ("#i*a - #i*b", "#i*(a - b)"),
     ("EXPAND((SQRT(2) + 1)^3)", "5*SQRT(2) + 7"),
     ("EXPAND((1 + 2^(1/3))^3)", "3*2^(2/3) + 3*2^(1/3) + 3"),
     # A power whose value would run to hundreds of digits keeps its exponent, and a
@@ -2661,8 +2660,8 @@ RECTANGULAR_ROOTS = [
     ),
     (
         "(1 + 2*#i)^(3/2)",
-        "SQRT(2*SQRT(5) + 2)/2 - SQRT(2*SQRT(5) - 2) + #i*SQRT(2*SQRT(5) - 2)/2"
-        " + #i*SQRT(2*SQRT(5) + 2)",
+        "SQRT(2*SQRT(5) + 2)/2 - SQRT(2*SQRT(5) - 2)"
+        " + #i*(SQRT(2*SQRT(5) + 2) + SQRT(2*SQRT(5) - 2)/2)",
         None,
     ),
     ("1/SQRT(1 + 2*#i)", "SQRT(10*SQRT(5) + 10)/10 - #i*SQRT(10*SQRT(5) - 10)/10", None),
@@ -2670,12 +2669,12 @@ RECTANGULAR_ROOTS = [
     ("SQRT(a + b*#i)", "SQRT(a + #i*b)", None),
     (
         "SQRT(x + #i)",
-        "SQRT(2)*SQRT(SQRT(x^2 + 1) + x)/2 + SQRT(2)*#i*SQRT(SQRT(x^2 + 1) - x)/2",
+        "SQRT(2*SQRT(x^2 + 1) + 2*x)/2 + #i*SQRT(2*SQRT(x^2 + 1) - 2*x)/2",
         None,
     ),
     (
         "SQRT(x - 2*#i)",
-        "SQRT(2)*SQRT(SQRT(x^2 + 4) + x)/2 - SQRT(2)*#i*SQRT(SQRT(x^2 + 4) - x)/2",
+        "SQRT(2*SQRT(x^2 + 4) + 2*x)/2 - #i*SQRT(2*SQRT(x^2 + 4) - 2*x)/2",
         None,
     ),
     (
@@ -2686,7 +2685,7 @@ RECTANGULAR_ROOTS = [
     ),
     (
         "SQRT(x + #i*y)",
-        "SQRT(2)*SQRT(SQRT(x^2 + y^2) + x)/2 + SQRT(2)*#i*SQRT(SQRT(x^2 + y^2) - x)/2",
+        "SQRT(2*SQRT(x^2 + y^2) + 2*x)/2 + #i*SQRT(2*SQRT(x^2 + y^2) - 2*x)/2",
         declared("y :epsilon Real (0, inf)"),
     ),
     ("SQRT(-x^2 + #i*y)", "SQRT(-x^2 + #i*y)", None),
@@ -2719,6 +2718,12 @@ IMAGINARY_ROOTS = [
     ("SQRT(-2 - SQRT(2))", "#i*SQRT(SQRT(2) + 2)"),
     ("#i*SQRT(2 + SQRT(2))", "#i*SQRT(SQRT(2) + 2)"),
     ("[x = SQRT(1 - SQRT(5))]", "[x = #i*SQRT(SQRT(5) - 1)]"),
+    # In an exponent too, on either side of a derivative.
+    ("#e^(SQRT(1 - SQRT(5))*x)", "#e^(#i*SQRT(SQRT(5) - 1)*x)"),
+    (
+        "DIF(#e^(x*SQRT(1 - SQRT(5))), x)",
+        "#i*SQRT(SQRT(5) - 1)*#e^(#i*SQRT(SQRT(5) - 1)*x)",
+    ),
     # A sum with a variable, proved negative for every value of it.
     ("SQRT(a - SQRT(a^2 + 1))", "#i*SQRT(SQRT(a^2 + 1) - a)"),
 ]
@@ -2729,21 +2734,24 @@ def test_the_imaginary_unit_is_taken_out_of_a_square_root(text, expected):
     assert simp(text) == expected
 
 
-#: A complex number is written as its real part plus its imaginary part, as Derive 6
-#: writes one, also a solution: it gives `12^(1/3)*(-1/2 + SQRT(3)*#i/2)` as
-#: `-12^(1/3)/2 + 2^(2/3)*3^(5/6)*#i/2` (where the product of roots is our
-#: `3888^(1/6)`), keeps the parts of `LN(3)/LN(2) + 2*pi*#i/LN(2)` apart, and simplifies
-#: the solutions of `x^3 = 12` to themselves. A factorization keeps its form, as Derive
-#: writes it, and so does a number with a variable in it.
+#: A complex number is written as its real part plus its imaginary part, also a solution,
+#: and a factor before the two parts stays one, as before any sum. Derive 6 keeps the parts
+#: of `LN(3)/LN(2) + 2*pi*#i/LN(2)` apart too, but multiplies a factor into them: it gives
+#: `12^(1/3)*(-1/2 + SQRT(3)*#i/2)` as `-12^(1/3)/2 + 2^(2/3)*3^(5/6)*#i/2`. A
+#: factorization keeps its form, as Derive writes it.
 RECTANGULAR_NUMBERS = [
-    ("12^(1/3)*(-1/2 + SQRT(3)*#i/2)", "-12^(1/3)/2 + 3888^(1/6)*#i/2"),
+    ("12^(1/3)*(-1/2 + SQRT(3)*#i/2)", "-12^(1/3)*(1 - SQRT(3)*#i)/2"),
     ("LN(3)/LN(2) + 2*pi*#i/LN(2)", "LN(3)/LN(2) + 2*#i*pi/LN(2)"),
     (
         "SOLVE(x^3 = 12, x)",
-        "x = 12^(1/3) OR x = -12^(1/3)/2 + 3888^(1/6)*#i/2 OR x = -12^(1/3)/2 - "
-        "3888^(1/6)*#i/2",
+        "x = 12^(1/3) OR x = -12^(1/3)*(1 - SQRT(3)*#i)/2 OR x = -12^(1/3)*(1 + "
+        "SQRT(3)*#i)/2",
     ),
-    ("SQRT(3)*(1 + #i)", "SQRT(3) + SQRT(3)*#i"),
+    ("SQRT(3)*(1 + #i)", "SQRT(3)*(1 + #i)"),
+    ("SQRT(3) + SQRT(3)*#i", "SQRT(3) + SQRT(3)*#i"),
+    ("(LN(3) + 2*pi*#i)/LN(2)", "LN(3)/LN(2) + 2*#i*pi/LN(2)"),
+    # As `5^(1/3)*(1 + SQRT(2))` is `5^(1/3)*(SQRT(2) + 1)`.
+    ("5^(1/3)*(1 + #i)", "5^(1/3)*(1 + #i)"),
     (
         "2*SQRT(2) + #i*(2*SQRT(2) - 1)*ZETA(3/2)",
         "2*SQRT(2) + #i*(2*SQRT(2) - 1)*ZETA(3/2)",
@@ -2763,6 +2771,72 @@ RECTANGULAR_NUMBERS = [
 @pytest.mark.parametrize(("text", "expected"), RECTANGULAR_NUMBERS, ids=str)
 def test_a_complex_number_is_its_real_part_plus_its_imaginary_part(text, expected):
     assert simp(text) == expected
+
+
+#: A value with a variable is its real part plus its imaginary part too, each in normal
+#: form, `#i` being the most main generator of a sum.
+RECTANGULAR_VALUES = [
+    ("(a + #i*b)^2", "a^2 - b^2 + 2*#i*a*b"),
+    ("#i*(a + #i*b)", "-b + #i*a"),
+    ("(x + #i*y)*(x - #i*y)", "x^2 + y^2"),
+    # Each part has its own denominator, unless a real factor stands before the two.
+    ("1/(a + #i*b)", "a/(a^2 + b^2) - #i*b/(a^2 + b^2)"),
+    ("(a + #i*c)/b", "a/b + #i*c/b"),
+    ("1/(x/y + #i)", "y*(x - #i*y)/(x^2 + y^2)"),
+    ("1/((x + #i)*(x - #i)^2)", "x/(x^2 + 1)^2 + #i/(x^2 + 1)^2"),
+    # A real factor stays one, as in any product.
+    ("x*(y + #i)", "x*(y + #i)"),
+    ("c/(a + #i*b)", "c*(a - #i*b)/(a^2 + b^2)"),
+    ("(x^2 + 1)/(x + #i)", "x - #i"),
+    ("(a + b)*x + #i*(a + b)", "(a + b)*(x + #i)"),
+    ("LN(3)*SQRT(SQRT(5) + 1)*(x + #i*y)", "SQRT(SQRT(5) + 1)*LN(3)*(x + #i*y)"),
+    # The parts typed apart stay apart.
+    (
+        "SQRT(3)*2^(2/3)*(SQRT(a^2 + 1) - SQRT(b^2 + 1))/12"
+        " + 2^(2/3)*#i*(SQRT(a^2 + 1) + SQRT(b^2 + 1))/4",
+        "SQRT(3)*2^(2/3)*(SQRT(a^2 + 1) - SQRT(b^2 + 1))/12"
+        " + 2^(2/3)*#i*(SQRT(a^2 + 1) + SQRT(b^2 + 1))/4",
+    ),
+    # The identities see the two parts.
+    ("1/(COS(x) + #i*SIN(x))", "COS(x) - #i*SIN(x)"),
+    # A power or product is multiplied out while its length can still be read.
+    ("(x + #i)^4", "x^4 - 6*x^2 + 1 + #i*(4*x^3 - 4*x)"),
+    ("1/(x + #i)^300", "1/(x + #i)^300"),
+    ("(x + #i)^2000", "(x + #i)^2000"),
+    ("(2 + #i)^3000*x", "(2 + #i)^3000*x"),
+    ("(a + b*#i + c + d*#i + x)^12", "(x + a + c + #i*(b + d))^12"),
+    # A sign the printer takes out of a sum leaves the imaginary part as it is.
+    ("y*(#i*(COS(x) - 1) - SQRT(2))/2", "-y*(SQRT(2) - #i*(COS(x) - 1))/2"),
+    # A number is proved real like any kernel, and a power of a negative one is not.
+    ("1/((-8)^(1/3) - 1 + SQRT(3)*#i)", "-SQRT(3)*#i/6"),
+    ("1/((-1)^(1/4) - SQRT(2)/2 + SQRT(2)*#i/2)", "-SQRT(2)*#i/2"),
+    (
+        "1/(y + (-1)^(1/3) + #i*x)",
+        "(2*y + 1)/(2*(x^2 + SQRT(3)*x + y^2 + y + 1))"
+        " - #i*(2*x + SQRT(3))/(2*(x^2 + SQRT(3)*x + y^2 + y + 1))",
+    ),
+    ("1/(y + (1 - pi)^(1/3) + #i*x)", "1/(y + (1 - pi)^(1/3) + #i*x)"),
+    ("1/(y + (-2)^SQRT(2) + #i*x)", "1/(y + (-2)^(SQRT(2)) + #i*x)"),
+    # Not where `#i` stands in a call or a root, nor beside a kernel that may not be
+    # real: `(a + #i*b)/(SQRT(x) + #i)` rationalized is undefined at `x = -1`.
+    ("SIN(a + #i*b)", "SIN(a + #i*b)"),
+    ("LN(a + #i*b)", "LN(a + #i*b)"),
+    ("SQRT(a + #i*b)", "SQRT(a + #i*b)"),
+    ("(a + #i*b)/(SQRT(x) + #i)", "(a + #i*b)/(SQRT(x) + #i)"),
+    ("LN(x)*(x + #i)^2", "(x + #i)^2*LN(x)"),
+    ("#e^(#i*x) + (x + #i)^2", "#e^(#i*x) + x^2 - 1 + 2*#i*x"),
+    ("inf + #i", "inf + #i"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), RECTANGULAR_VALUES, ids=str)
+def test_a_complex_value_is_its_real_part_plus_its_imaginary_part(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize("text", ["(x + #i)^2", "1/(x + #i)"], ids=str)
+def test_a_value_with_a_complex_variable_is_left_whole(text):
+    assert simp(text, COMPLEX_X) == text
 
 
 @pytest.mark.parametrize(("text", "expected"), RECTANGULAR_PRODUCTS, ids=str)
@@ -2790,7 +2864,7 @@ COMPLEX_CONSTANTS = [
     ("#e^(#i*pi/4)", "SQRT(2)/2 + SQRT(2)*#i/2"),
     ("#e^(2*pi*#i/3)", "-1/2 + SQRT(3)*#i/2"),
     ("#e^(-#i*pi/4)", "SQRT(2)/2 - SQRT(2)*#i/2"),
-    ("#e^(1 + #i*pi/3)", "#e/2 + SQRT(3)*#e*#i/2"),
+    ("#e^(1 + #i*pi/3)", "#e*(1 + SQRT(3)*#i)/2"),
     ("#e^(pi*#i/3 + LN(2))", "1 + SQRT(3)*#i"),
     ("#e^(#i*pi/3)*x", "(1 + SQRT(3)*#i)*x/2"),
     # Fifths and sevenths of a turn have no simple rectangular form, and one radian
@@ -2803,7 +2877,7 @@ COMPLEX_CONSTANTS = [
     ("COS(pi + #i)", "-(#e^2 + 1)*#e^(-1)/2"),
     (
         "COS(pi/3 + #i)",
-        "#e/4 + #e^(-1)/4 - SQRT(3)*#i*(#e/2 - #e^(-1)/2)/2",
+        "(#e^2 + 1)*#e^(-1)/4 - SQRT(3)*#i*(#e^2 - 1)*#e^(-1)/4",
     ),
     ("COS(1 + #i)", "COS(1 + #i)"),
 ]
@@ -3919,7 +3993,7 @@ def test_an_answer_is_written_as_derive_writes_it(text, expected, context):
 
 def test_the_complex_roots_of_a_cubic_have_the_square_root_inside_the_cube_roots():
     answer = simp("SOLVE(x^3 + x + 1 = 0, x)")
-    assert "#i*((4*SQRT(31) + 12*SQRT(3))^(1/3)/4 + (4*SQRT(31) - 12*SQRT(3))^(1/3)/4)" in (
+    assert "#i*((4*SQRT(31) + 12*SQRT(3))^(1/3) + (4*SQRT(31) - 12*SQRT(3))^(1/3))/4" in (
         answer
     )
     # Without a cube to take out of the radicand, the square root stays outside.

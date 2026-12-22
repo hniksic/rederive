@@ -2868,7 +2868,7 @@ LIBRARY_CASES = [
             "BESSEL_I(3/2, z)",
             "-SQRT(2)*(#e^z - #e^(-z) - z*(#e^z + #e^(-z)))/(2*SQRT(pi)*z^(3/2))",
         ),
-        ("BESSEL_I(1/2, -2)", "(#i*#e^4 - #i)*#e^(-2)/(2*SQRT(pi))"),
+        ("BESSEL_I(1/2, -2)", "#i*(#e^4 - 1)*#e^(-2)/(2*SQRT(pi))"),
         ("APPROX(BESSEL_I(5/2, -3))", "1.515339446*#i"),
         ("BESSEL_I(1/2, 0)", "0"),
     ),

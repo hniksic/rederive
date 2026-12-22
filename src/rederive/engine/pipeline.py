@@ -23,7 +23,9 @@ The steps:
    `_finished`), and the kernel is then sealed, one opaque generator whose inside the
    sum does not rewrite (see `sealing`). This always applies; it is why `(x + 1)^9 +
    y` expands to a polynomial while `(y + 1)^9 + x` does not, and why `(x^2 + 2*x*y +
-   y^2)/(x^2 - y^2)` becomes `(x + y)/(x - y)`.
+   y^2)/(x^2 - y^2)` becomes `(x + y)/(x - y)`. It also writes a complex value as its
+   real part plus `#i` times its imaginary part, once the complex powers of numbers are
+   taken apart for it (see `_PARTS`).
 5. Follow Derive's spelling conventions: `1/COS(x)^2` as `TAN(x)^2 + 1`, `1/TAN(x)` as
    `COT(x)`, each reading the kernels of its own family, the others sealed.
 6. Approximate, if the precision mode asks for it.
@@ -35,7 +37,6 @@ previous form. Nothing sympy does can turn a valid entry into an error.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from collections.abc import Set as AbstractSet
 from contextvars import ContextVar
 from dataclasses import fields, replace
 from functools import partial, reduce
@@ -90,7 +91,7 @@ from rederive.engine.integration import agrees, integral, numerically, proved_ze
 from rederive.engine.intervals import covering, decided, settled
 from rederive.engine.laplace import inverse_transform, transform
 from rederive.engine.logarithms import logarithms_written
-from rederive.engine.normal import normal_form, over_one_denominator
+from rederive.engine.normal import normal_form, over_one_denominator, rectangular_form
 from rederive.engine.ordering import ORDER_LIST, main_order
 from rederive.engine.printer import is_written, shadowing_built_ins, term_order
 from rederive.engine import budget, positivity, sealing
@@ -153,7 +154,7 @@ from rederive.engine.vectors import Undifferentiated
 from rederive.engine.vocabulary import INVERSE_HYPERBOLIC, in_vocabulary
 from rederive.model.expr import Kind, Node
 from rederive.syntax import DeriveSyntaxError, parse_expression, write_expression
-from rederive.syntax.names import BINDING_FUNCTIONS, SETTING_VALUES, is_arbitrary_integer
+from rederive.syntax.names import BINDING_FUNCTIONS, SETTING_VALUES
 from rederive.syntax.state import ParseState
 
 __all__ = ["approx", "approximated", "simplified", "simplify"]
@@ -410,17 +411,6 @@ def simplified(
             settings = context.store.context or context
             result = _transform(expression, settings, decide, top)
             result = floors_as_residues(result)
-            result = forced(result, _imaginary_units_out)
-            # A command's answer, unwrapped by now, keeps the command's form.
-            kept = {
-                part
-                for command in _commands(expression)
-                for part in sp.preorder_traversal(command.args[0])
-            }
-            result = forced(
-                result,
-                lambda value: _in_rectangular_form(value, settings, decide, kept),
-            )
         except Exception:
             # The evaluated input is still a correct answer.
             result = expression
@@ -437,8 +427,9 @@ def _imaginary_units_out(value: sp.Basic) -> sp.Basic:
 
     Sympy splits a root of a negative rational on construction. A root of another
     number stays whole, and the rewrites that collect powers where that is shorter join
-    `#i*SQRT(SQRT(5) - 1)` into it, so the answer takes such roots apart at the end. On
-    the principal branch `(-a)^(n/2)` is `#i^n*a^(n/2)` for positive `a`.
+    `#i*SQRT(SQRT(5) - 1)` into it, so such roots are taken apart after them, before the
+    normal form reads the parts. On the principal branch `(-a)^(n/2)` is `#i^n*a^(n/2)`
+    for positive `a`.
     """
     if not value.has(sp.Pow):
         return value
@@ -459,93 +450,6 @@ def _root_of_negative(part: sp.Basic) -> bool:
     if base.is_number:
         return not base.is_Rational and proved_sign(base) == -1
     return base.is_Add and base.is_extended_negative is True
-
-
-def _in_rectangular_form(
-    value: sp.Basic,
-    context: Context,
-    decide: bool,
-    kept: AbstractSet[sp.Basic] = frozenset(),
-) -> sp.Basic:
-    """`value` with each complex number written as its real part plus its imaginary
-    part times `#i`, as Derive 6 writes one: `12^(1/3)*(-1/2 + SQRT(3)*#i/2)` is
-    `-12^(1/3)/2 + 2^(2/3)*3^(5/6)*#i/2` there, and `LN(3)/LN(2) + 2*pi*#i/LN(2)` keeps
-    its parts apart rather than put them over one denominator. A number may hold
-    arbitrary integers, as soLve's families do: `LN(3)/LN(2) + 2*#i*pi*@n1/LN(2)`. One
-    with variables is left as it is, and so is a part of `kept`, a command's answer,
-    which has the command's form: Derive factors `x^2 - 5*x + 7` over the complex
-    numbers as `(x - (5 - SQRT(3)*#i)/2)*(x - (5 + SQRT(3)*#i)/2)`.
-
-    A number already written so, each of its terms real or `#i` times a real, keeps its
-    form: `2*SQRT(2) + #i*(2*SQRT(2) - 1)*ZETA(3/2)`. Another has its products
-    multiplied out and each term simplified as the number it is, `#i` a factor of each
-    term of the imaginary part. A number whose terms hold `#i` otherwise, inside a root,
-    say, has no such parts and is left as it is.
-    """
-    answers = {}
-    for number in _complex_numbers(value, kept):
-        if _rectangular_terms(number) is not None:
-            continue
-        terms = _rectangular_terms(sp.expand_mul(number))
-        if terms is None:
-            continue
-        real, imaginary = terms
-        written = sp.Add(
-            *(_transform(term, context, decide) for term in real),
-            *(sp.I * _transform(term, context, decide) for term in imaginary),
-        )
-        if written != number:
-            answers[number] = written
-    return replaced_in(value, answers) if answers else value
-
-
-def _complex_numbers(value: sp.Basic, kept: AbstractSet[sp.Basic]) -> list[sp.Basic]:
-    """The outermost sums and products in `value` that are numbers holding `#i`,
-    outside a command's answer and the parts of `kept`."""
-    found = []
-    pending = [value]
-    while pending:
-        part = pending.pop()
-        if isinstance(part, Commanded) or part in kept:
-            continue
-        if _is_complex_number(part):
-            found.append(part)
-        else:
-            pending.extend(part.args)
-    return found
-
-
-def _is_complex_number(part: sp.Basic) -> bool:
-    """Whether `part` is a sum or product holding `#i` and no variable but arbitrary
-    integers, nor a calculus head or a conditional, which simplifying again would
-    work out again."""
-    return (
-        isinstance(part, sp.Expr)
-        and (part.is_Add or part.is_Mul)
-        and part.has(sp.I)
-        and all(
-            is_arbitrary_integer(getattr(symbol, "name", ""))
-            for symbol in part.free_symbols
-        )
-        and not part.has(*_HELD, sp.Piecewise, AppliedUndef)
-    )
-
-
-def _rectangular_terms(
-    number: sp.Basic,
-) -> tuple[list[sp.Basic], list[sp.Basic]] | None:
-    """The terms of `number`'s real part and those of its imaginary part, or None if a
-    term holds `#i` other than as a factor."""
-    real, imaginary = [], []
-    for term in sp.Add.make_args(number):
-        coefficient = term.as_coefficient(sp.I)
-        if coefficient is not None and not coefficient.has(sp.I):
-            imaginary.append(coefficient)
-        elif not term.has(sp.I):
-            real.append(term)
-        else:
-            return None
-    return real, imaginary
 
 
 def _is_content_form(expression: sp.Basic) -> bool:
@@ -1974,6 +1878,7 @@ def _simplified_fully(expression: sp.Basic, context: Context, decide: bool) -> s
     expression = _rewritten_beside_standing(expression, context)
     expression = _factorials(expression)
     expression = forced(expression, ambiguous_products)
+    expression = _applied(expression, _PARTS, context)
     expression = beyond.restored(expression, "the rewrites")
     # The normal form is not gated on getting shorter.
     #
@@ -5279,21 +5184,18 @@ def _commanded(
     match name:
         case "SOLVE":
             vector = isinstance(values[0], Vector) if values else False
-            solved = solve_head(args, divisors, context, decide, vector)
+            answer = solve_head(args, divisors, context, decide, vector)
         case "SOLUTIONS":
-            solved = solutions_head(args, divisors, context, decide)
+            answer = solutions_head(args, divisors, context, decide)
         case "NSOLVE" | "NSOLUTIONS":
-            solved = nsolve_head(args, context, name == "NSOLUTIONS")
+            answer = nsolve_head(args, context, name == "NSOLUTIONS")
         case "RATE":
             return _rate_head(args, context)
         case _:
-            return Commanded(_decided_form(_factor_head(name, args, context), exact))
-    if solved is None:
+            answer = _decided_form(_factor_head(name, args, context), exact)
+    if answer is None:
         return Commanded(_command_head(name, args))
-    # Solutions are written as Simplify writes a complex number, as in Derive 6.
-    return Commanded(
-        forced(solved, lambda value: _in_rectangular_form(value, exact, True))
-    )
+    return Commanded(forced(answer, _imaginary_units_out))
 
 
 def _decided_form(form: sp.Basic, context: Context) -> sp.Basic:
@@ -5784,6 +5686,10 @@ def _over_conjugates(expression: sp.Basic) -> sp.Basic:
         return expression
 
     def rationalized(quotient: sp.Mul) -> sp.Basic:
+        if sp.I in quotient.args:
+            # Apart from an imaginary part's quotient: with it, the cancellation runs
+            # over the field it spans, many times slower.
+            return sp.I * rationalized(quotient / sp.I)
         found = _over_conjugate(quotient)
         return quotient if found is None or not pays(found, quotient) else found
 
@@ -10020,6 +9926,10 @@ def _powers_into_exponentials(expression: sp.Basic) -> sp.Basic:
     return expression.replace(lambda e: e.is_Mul and e.has(sp.exp), drawn)
 
 
+#: The kinds of kernel the normal form reads (see `normal`), and so doesn't finish: what
+#: takes `#i` out for it reads them too.
+_UNSEALED = frozenset({sealing.ROOT, sealing.EXPONENTIAL, sealing.SIGN})
+
 #: Identities tried in every mode. Gated ones are kept when `pays` says the result is
 #: simpler; forced ones always apply, since gating would keep a side that is merely no
 #: longer.
@@ -10033,8 +9943,13 @@ _IDENTITIES = (
     _Rule("negative radicands", _negative_radicands, forced,
           "SQRT(z) is #i*SQRT(-z) for a negative z"),
     _Rule("rectangular roots", _symbolic_roots_in_rectangular, forced,
-          "SQRT(x + #i) is SQRT(2)*SQRT(SQRT(x^2 + 1) + x)/2 + "
-          "SQRT(2)*#i*SQRT(SQRT(x^2 + 1) - x)/2 for a real x"),
+          "SQRT(x + #i) is SQRT(2*SQRT(x^2 + 1) + 2*x)/2 + "
+          "#i*SQRT(2*SQRT(x^2 + 1) - 2*x)/2 for a real x"),
+    _Rule("imaginary unit", rectangular_form, forced,
+          "(COS(x) + #i*SIN(x))*(COS(x) - #i*SIN(x)) is COS(x)^2 + SIN(x)^2: the "
+          "products and denominators with #i multiplied out before the rules that read "
+          "the real and imaginary parts",
+          opens=_UNSEALED),
     _Rule("signs", folded_signs, forced,
           "ABS(u)*SIGN(u) is u and u/ABS(u) is SIGN(u), for a real u"),
     _Rule("signs of reciprocals", _signs_of_reciprocals, forced,
@@ -10221,16 +10136,24 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
     },
 }
 
+#: Powers that are complex numbers taken apart into real part and imaginary part, for the
+#: normal form to write, which reads `#i` only under sums, products and integer powers.
+#: After the branch rules, which decide a root's value: under Real, `(-8)^(1/3)` is
+#: already `-2`.
+_PARTS = (
+    _Rule("rectangular", _rectangular, forced,
+          "a numeric complex power is real part plus imaginary part",
+          opens=frozenset()),
+    _Rule("imaginary units", _imaginary_units_out, forced,
+          "SQRT(1 - SQRT(5)) is #i*SQRT(SQRT(5) - 1)",
+          opens=_UNSEALED),
+)
+
 #: Spelling conventions, applied after the normal form. None is gated: several make the
 #: expression longer, but they are how Derive writes the answer. Each reads only the
 #: kernels of its own family, and to it every other kernel is a sealed generator, as it
 #: is to the normal form.
 _SPELLINGS = (
-    # After the branch rules, which decide a root's value: under Real, `(-8)^(1/3)` is
-    # already `-2`.
-    _Rule("rectangular", _rectangular, forced,
-          "a numeric complex power is real part plus imaginary part",
-          opens=frozenset()),
     _Rule("collected powers", _collected_powers, forced,
           "powers of one base are one power: n*x^n/x is n*x^(n - 1)",
           yields_to="exponential", opens=frozenset({sealing.EXPONENTIAL})),

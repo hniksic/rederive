@@ -416,7 +416,7 @@ def test_an_approximated_degree_valued_inverse_is_in_degrees():
 #: original answers the first `3/5 + 4*#i/5`. Expressions with a variable stay as is.
 COMPLEX_SIGNS = [
     ("SIGN(3 + 4*#i)", "3/5 + 4*#i/5"),
-    ("SIGN(2 + #i)", "2*SQRT(5)/5 + SQRT(5)*#i/5"),
+    ("SIGN(2 + #i)", "SQRT(5)*(2 + #i)/5"),
     ("SIGN(#i)", "#i"),
     ("SIGN(-3)", "-1"),
     ("SIGN(x + #i)", "SIGN(x + #i)"),

@@ -1293,7 +1293,7 @@ DERIVE_6_MATRICES = [
     # two 3- or 2-element vectors; anything else stands.
     (
         "[a + b*#i, c + d*#i] DOTPRODUCT [e + f*#i, g + h*#i]",
-        "a*(e - #i*f) + b*(f + #i*e) + c*(g - #i*h) + d*(h + #i*g)",
+        "a*e + b*f + c*g + d*h + #i*(-a*f + b*e - c*h + d*g)",
     ),
     ("[a + b*#i, c + d*#i] DOTPRODUCT [a + b*#i, c + d*#i]", "a^2 + b^2 + c^2 + d^2"),
     ("[1, 2] DOTPRODUCT [1, 2, 3]", "[1, 2] DOTPRODUCT [1, 2, 3]"),

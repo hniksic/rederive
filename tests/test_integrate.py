@@ -2098,17 +2098,17 @@ def test_a_definite_integral_of_a_power_uses_its_antiderivative(text, expected):
         # `1 +- SQRT(15)/5`, whose product is 2/5, are one of `SQRT(15) + 4`.
         (
             "INT(t^(3/2)*(1 - t)^(7/2), t, 0, -3/2)",
-            "7*#i*LN(SQRT(15) + 4)/1024 + 1023*SQRT(15)*#i/256",
+            "#i*(4092*SQRT(15) + 7*LN(SQRT(15) + 4))/1024",
         ),
         (
             "INT(t^(3/2)*((1 - t)^(7/2) - 1) - (1 - t)^(7/2), t, 0, -3/2)",
-            "625*SQRT(10)/144 - 2/9 - 7*#i*LN(2)/512 + 7*#i*LN(SQRT(10) + SQRT(6))/512 "
-            "+ 1023*SQRT(15)*#i/256 - 9*SQRT(6)*#i/20",
+            "625*SQRT(10)/144 - 2/9 + #i*(10230*SQRT(15) + 35*LN(SQRT(10) + SQRT(6))"
+            " - 35*LN(2) - 1152*SQRT(6))/2560",
         ),
         # Integrals over a stretch where the integrand is imaginary or crosses a cut.
         (
             "INT(t^(1/2)*(1 - t)^(1/2), t, 0, -2)",
-            "#i*LN(SQRT(3) + SQRT(2))/4 - 5*SQRT(6)*#i/4",
+            "#i*(LN(SQRT(3) + SQRT(2)) - 5*SQRT(6))/4",
         ),
         ("INT(LN(t), t, -1, 2)", "2*LN(2) - 3 + #i*pi"),
         ("INT(t^(1/3), t, -1, 1)", "9/8 + 3*SQRT(3)*#i/8"),

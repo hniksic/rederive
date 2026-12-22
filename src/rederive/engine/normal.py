@@ -30,6 +30,25 @@ sum, product, or power with numeric exponent, ranked by its most main variable, 
 variables first. `LN(x)*(y + 1)^2 + LN(x)*z` is collected on `LN(x)` into `(y^2 + 2*y
 + z + 1)*LN(x)`, since `LN(x)` is the most main thing the sum is a polynomial in.
 
+`#i` is a generator too, the most main one of every sum, with `#i^2 = -1`. So a value is
+written `A + #i*B`, its real part and its imaginary part each in normal form: `(a +
+#i*b)^2` is `a^2 - b^2 + 2*#i*a*b`. The policies above hold for it, with two exceptions:
+
+* The factors that hold `#i` are multiplied together, and a denominator with it is
+  rationalized: `(x + #i*y)*(x - #i*y)` is `x^2 + y^2`. A real factor stays a factor, as
+  in any product: `x*(y + #i)`.
+* Each part has its own denominator, shared or not: `1/(a + #i*b)` is `a/(a^2 + b^2) -
+  #i*b/(a^2 + b^2)`. Only where a factor other than a rational number stands before the
+  two parts are all over one line, `c*(a - #i*b)/(a^2 + b^2)`.
+
+A sum typed with its two parts apart stays so, unless a common factor is taken out of it
+as out of any sum: `(a + b)*x + #i*(a + b)` is `(a + b)*(x + #i)`. What multiplying out
+would make too long to read stays a product, or a power (see `_MULTIPLIED_OUT`).
+
+This holds where `#i` stands under sums, products and integer powers and every other
+kernel is proved real (see `_Writer.separated`). A product with any other kernel is left
+whole, `(a + #i*b)/(SQRT(x) + #i)`, and so is such a term of a sum, beside the others.
+
 The walk is a single bottom-up pass. Every argument is normalized before its parent,
 and writing a node only builds sums from already written parts, so the result is a
 fixed point without repeating the walk.
@@ -59,11 +78,12 @@ from rederive.engine import budget, sealing
 from rederive.engine.budget import within
 from rederive.engine.expanding import _BOUND
 from rederive.engine.ordering import ORDER_LIST
-from rederive.engine.reach import expands_within_reach, explodes
+from rederive.engine.reach import expanded_terms, expands_within_reach, explodes
 from rederive.engine.sealing import Sealed, kernel_of, variables
+from rederive.engine.signs import real_where_defined
 from rederive.engine.vectors import Vector, mapped
 
-__all__ = ["normal_form", "over_one_denominator"]
+__all__ = ["normal_form", "over_one_denominator", "rectangular_form"]
 
 
 def normal_form(
@@ -99,6 +119,32 @@ def normal_form(
 #: The kinds of kernel the normal form seals: all but roots, exponentials and absolute
 #: values (see the module docstring).
 _SEALED = sealing.KINDS - {sealing.ROOT, sealing.EXPONENTIAL, sealing.SIGN}
+
+
+def rectangular_form(expression: sp.Basic) -> sp.Basic:
+    """`expression` with each sum, product and power holding `#i` written about it, as
+    the normal form writes it, and everything else as it is."""
+
+    def walked(node: sp.Basic, whole: bool = False) -> sp.Basic:
+        if not node.args or not node.has(sp.I) or isinstance(node, _BOUND):
+            return node
+        if isinstance(node, sp.Expr) and node.is_commutative and not whole:
+            found = writer.rectangular(node)
+            if found is not None:
+                return found
+        arguments = [
+            walked(argument, node.is_Mul and _stays_whole(argument))
+            for argument in node.args
+        ]
+        if all(new is old for new, old in zip(arguments, node.args)):
+            return node
+        return node.func(*arguments)
+
+    if not expression.has(sp.I):
+        return expression
+    writer = _Writer(ORDER_LIST, False)
+    writer.imaginary = True
+    return walked(expression)
 
 
 def over_one_denominator(expression: sp.Basic) -> sp.Basic:
@@ -150,11 +196,16 @@ class _Writer:
         self.over_numbers = over_numbers
         self.finish = self.finished if finish is None else finish
         self.memo: dict[sp.Basic, sp.Basic | None] = {}
+        #: What `separated` has found, asked of a term once for each sum around it.
+        self.separations: dict[sp.Basic, _Separated | None] = {}
+        #: Whether the expression holds `#i` outside its sealed kernels.
+        self.imaginary = False
 
     def finished(self, expression: sp.Basic) -> sp.Basic:
         """`expression` written with its kernels sealed, each kernel's arguments
         finished first by `finish`."""
         hidden, seal = sealing.sealed(expression, _SEALED, self.finish)
+        self.imaginary = isinstance(hidden, sp.Basic) and hidden.has(sp.I)
         written = within(budget.NORMAL_FORM, lambda: self.written(hidden))
         back = seal.restored(hidden if written is None else written, "the normal form")
         # The very object asked about, where nothing changed (see the class docstring).
@@ -185,44 +236,67 @@ class _Writer:
             # arguments are operands.
             return expression
         algebraic = isinstance(expression, sp.Expr) and bool(expression.is_commutative)
+        if self.imaginary and algebraic:
+            value = self.rectangular(expression)
+            if value is not None:
+                return value
         if algebraic and not expression.free_symbols and not expression.has(*_BOUND):
             rebuilt = _attempt(expression, _rebuilt)
             return self._number(expression if rebuilt is None else rebuilt)
         parts = expression.args
         if algebraic and isinstance(expression, sp.Mul):
             parts = self._numbers_together(expression)
-        arguments = [self.written(argument) for argument in parts]
+        factors = algebraic and isinstance(expression, sp.Mul)
+        write = self._factor if factors else self.written
+        arguments = [write(argument) for argument in parts]
         if algebraic and (
             isinstance(expression, (sp.Add, sp.Mul)) or _reciprocal_sum(expression)
         ):
-            return self._step(expression.func(*arguments))
+            written = self._step(expression.func(*arguments))
+            if self.imaginary and written.is_Add and expression.is_Add:
+                # The powers of a sum with `#i` that stand in a sum are multiplied out
+                # there like any others, and leave a sum to be written about it.
+                value = self.rectangular(written)
+                return written if value is None else value
+            return written
         if all(new is old for new, old in zip(arguments, expression.args)):
             return expression
         rebuilt = _attempt(arguments, lambda parts: expression.func(*parts))
         return expression if rebuilt is None else rebuilt
 
+    def _factor(self, factor: sp.Basic) -> sp.Basic:
+        """A factor of a product that is not written as real and imaginary part (see
+        `rectangular`)."""
+        if self.imaginary and _stays_whole(factor):
+            return sp.Pow(self.written(factor.base), factor.exp)
+        return self.written(factor)
+
     def _numbers_together(self, product: sp.Mul) -> tuple[sp.Basic, ...]:
         """The factors of `product`, its irrational numbers multiplied into one if that
-        is shorter.
+        is shorter, and those with `#i` in any case.
 
-        Written one by one, numbers would never meet: `(1 + #i)*(SQRT(2) + SQRT(2)*#i)*x`
-        is `2*SQRT(2)*#i*x` only once the two sums are one number for `_number`. A
-        rational stays apart, since sympy multiplies it into a sum: `(SQRT(13) + 9)*x/68`
-        and `-(COS(a) - #i*SIN(a))*x` keep their sums.
+        Written one by one, numbers would never meet: `(SQRT(2) + 1)*(SQRT(2) - 1)*x` is
+        `x` only once the two sums are one number for `_number`. A rational stays apart,
+        since sympy multiplies it into a sum: `(SQRT(13) + 9)*x/68` keeps its sum.
         """
         # A definite integral has no free variable, but it is no number to multiply
         # out, as in `_written`.
-        numbers = [
-            factor
-            for factor in product.args
-            if factor.is_number and not factor.is_Rational and not factor.has(*_BOUND)
-        ]
+        numbers, others = sp.sift(
+            product.args,
+            lambda f: f.is_number and not f.is_Rational and not f.has(*_BOUND),
+            binary=True,
+        )
+        factors = product.args
+        if self.imaginary:
+            complex_numbers, real = sp.sift(numbers, lambda n: n.has(sp.I), binary=True)
+            if len(complex_numbers) > 1:
+                numbers = [self.written(sp.Mul(*complex_numbers)), *real]
+                factors = (*numbers, *others)
         if len(numbers) < 2:
-            return product.args
+            return factors
         joined = self.written(sp.Mul(*numbers))
         if sp.count_ops(joined) >= sp.count_ops(sp.Mul(*numbers, evaluate=False)):
-            return product.args
-        others = [factor for factor in product.args if factor not in numbers]
+            return factors
         return (joined, *others)
 
     def _step(self, built: sp.Basic) -> sp.Basic:
@@ -245,11 +319,11 @@ class _Writer:
     def _number(self, number: sp.Expr) -> sp.Basic:
         """A number, simplified by plain arithmetic.
 
-        Multiplied out, rationalized and denested term by term, so `(1 + 2*#i)*(3 +
-        #i)` is `1 + 7*#i` and `(2 + #i)/(#i + 1)` is `3/2 - #i/2`.
+        Multiplied out, rationalized and denested term by term, so `(1 + SQRT(2))*(3 -
+        SQRT(2))` is `2*SQRT(2) + 1` and `1/(SQRT(2) + 1)` is `SQRT(2) - 1`.
 
-        The result is kept only if shorter: `SQRT(5)*(2 + #i)/5` multiplied out is two
-        terms each with the root, and `(#e^pi/2 - #e^(-pi)/2)/pi` is better left as
+        The result is kept only if shorter: `SQRT(5)*(SQRT(2) + 1)/5` multiplied out is
+        two terms each with a root, and `(#e^pi/2 - #e^(-pi)/2)/pi` is better left as
         Simplify writes `SINH(pi)/pi`.
         """
         value = _attempt(number, _arithmetic)
@@ -294,12 +368,173 @@ class _Writer:
             cancelled = _cancelled(tops, bottoms)
             if cancelled is not None:
                 # Factors left after cancelling a gcd are new and must be written.
-                tops = [self.written(factor) for factor in cancelled[0]]
-                bottoms = [self.written(factor) for factor in cancelled[1]]
+                tops = [self._factor(factor) for factor in cancelled[0]]
+                bottoms = [self._factor(factor) for factor in cancelled[1]]
         answer = _quotient(tops, bottoms)
         # Cancelling the whole denominator can leave a number times a sum, which sympy
         # turns into a sum, so write it as one.
         return self._step(answer) if answer.is_Add else _folded(answer)
+
+    # -- the imaginary unit ---------------------------------------------------
+
+    def rectangular(self, expression: sp.Expr) -> sp.Basic | None:
+        """`expression`, a sum, product or integer power holding `#i`, written about it
+        (see the module's docstring), or None where it has no such form."""
+        if not _over_unit(expression) or not expands_within_reach(expression):
+            return None
+        if expression.has(*_NOT_FINITE):
+            return None
+        written = _attempt(expression, self._about_unit)
+        if written is None:
+            return None
+        written = written.replace(
+            lambda e: e.is_Mul and _UNIT in e.args,
+            self._step,
+        )
+        value = written.xreplace({_UNIT: sp.I})
+        return expression if value == expression else value
+
+    def _about_unit(self, expression: sp.Expr) -> sp.Basic | None:
+        """`expression` written with `_UNIT` for `#i`, but for the terms of a sum that
+        have `#i` and no real and imaginary part: they stand beside the others, written
+        as they are without them."""
+        if expression.is_Add:
+            whole, terms = [], []
+            for term in expression.args:
+                separable = not term.has(sp.I) or self.separated(term) is not None
+                (terms if separable else whole).append(term)
+            if not any(term.has(sp.I) for term in terms):
+                return None
+            value = self._step(sp.Add(*self._parts(terms)))
+            return sp.Add(value, self.written(sp.Add(*whole))) if whole else value
+        separated = self.separated(expression)
+        if separated is None:
+            return None
+        tops, bottoms, *parts = separated
+        value = self._scaled(parts, sp.S.One)
+        factors = (*tops, value, *(1 / bottom for bottom in bottoms))
+        if expression.free_symbols:
+            product = self._product(sp.Mul(*factors, evaluate=False))
+        else:
+            product = self._step(self._number(sp.Mul(*factors)))
+        tops, bottoms = _fraction(product)
+        others = [top for top in tops if not top.has(_UNIT)]
+        if product.is_Add or not product.has(_UNIT):
+            return product
+        if all(bottom.is_Rational for bottom in bottoms):
+            return product
+        if not all(other.is_Rational for other in others):
+            return product
+        # Only the two parts stand above the line, and each is a quotient of its own.
+        (value,) = (top for top in tops if top.has(_UNIT))
+        imaginary, real = sp.sift(
+            sp.Add.make_args(value), lambda term: term.has(_UNIT), binary=True
+        )
+        return self._scaled(
+            (sp.Add(*real), sp.Add(*imaginary)), sp.Mul(*others) / sp.Mul(*bottoms)
+        )
+
+    def _scaled(self, parts: Sequence[sp.Expr], scale: sp.Expr) -> sp.Basic:
+        """The sum of the two `parts`, each multiplied by `scale` and written."""
+        return self._step(sp.Add(*(self.written(scale * part) for part in parts)))
+
+    def _parts(self, terms: Sequence[sp.Expr]) -> tuple[sp.Basic, sp.Basic]:
+        """The sum of `terms`, each separable or free of `#i`, as its real part and its
+        imaginary part times `_UNIT`, both written. A term free of `#i` belongs to the
+        first, proved real or not."""
+        real, imaginary = [], []
+        for term in terms:
+            separated = self.separated(term) if term.has(sp.I) else None
+            if separated is None:
+                real.append(term)
+                continue
+            tops, bottoms, *parts = separated
+            # In one product, or sympy would multiply a number into a sum beside it.
+            scale = (*tops, *(1 / bottom for bottom in bottoms))
+            real.append(sp.Mul(*scale, parts[0]))
+            imaginary.append(sp.Mul(*scale, parts[1]))
+        return self.written(sp.Add(*real)), self.written(sp.Add(*imaginary))
+
+    def separated(self, expression: sp.Expr) -> _Separated | None:
+        """`expression` as a product of real factors and a sum of two parts (see
+        `_Separated`); None unless it is made of `#i` and kernels proved real by sums,
+        products and integer powers.
+
+        That the kernels are real is what makes a sum and its conjugate zero together:
+        rationalized, `1/(SQRT(x) + #i)` would be undefined at `x = -1`, where it is
+        `-#i/2`.
+        """
+        if expression not in self.separations:
+            self.separations[expression] = self._separated(expression)
+        return self.separations[expression]
+
+    def _separated(self, expression: sp.Expr) -> _Separated | None:
+        if not expression.has(sp.I):
+            if not real_where_defined(expression):
+                return None
+            return *_fraction(expression), sp.S.One, sp.S.Zero
+        if expression is sp.I:
+            return [], [], sp.S.Zero, _UNIT
+        if expression.is_Add:
+            if any(self.separated(term) is None for term in expression.args):
+                return None
+            return [], [], *self._parts(expression.args)
+        if expression.is_Mul:
+            factors = [self.separated(factor) for factor in expression.args]
+            if None in factors:
+                return None
+            tops, bottoms, *value = [], [], sp.S.One, sp.S.Zero
+            length = 1
+            for above, below, *parts in map(_over_the_line, factors):
+                tops += above
+                bottoms += below
+                length *= expanded_terms(sp.Add(*parts))
+                if length > _MULTIPLIED_OUT and value[1] != 0 and parts[1] != 0:
+                    return None
+                value = _multiplied(value, parts)
+            return tops, bottoms, *value
+        if isinstance(expression, sp.Pow) and expression.exp.is_Integer:
+            base, exponent = expression.base, int(expression.exp)
+            if abs(exponent) > 1 and base.is_number:
+                # A number's power is a number, however many terms it is multiplied out
+                # from.
+                base = _arithmetic(base ** abs(exponent))
+                if base is None or _digits(base) > _POWER_DIGITS or _over_power(base):
+                    return None
+                exponent = 1 if exponent > 0 else -1
+            separated = self.separated(base)
+            if separated is None or exponent == 1:
+                return separated
+            return self._raised(_over_the_line(separated), exponent)
+        return None
+
+    def _raised(self, separated: _Separated, exponent: int) -> _Separated | None:
+        """An integer power of a separated value, a negative one by the conjugate: `1/(p
+        + #i*q)` is `(p - #i*q)/(p^2 + q^2)`. A factor common to `p` and `q` is taken out
+        first, or it would stand squared below the line."""
+        tops, bottoms, real, beside = separated
+        imaginary = beside / _UNIT
+        times = abs(exponent)
+        if expanded_terms(sp.Add(real, beside) ** times) > _MULTIPLIED_OUT:
+            return None
+        if real == 0:
+            tops, imaginary = [*tops, imaginary], sp.S.One
+        elif exponent < 0 and imaginary != 0:
+            common = sp.gcd(real, imaginary)
+            if not common.is_number:
+                tops = [*tops, common]
+                real, imaginary = sp.quo(real, common), sp.quo(imaginary, common)
+        if exponent < 0:
+            tops, bottoms = bottoms, tops
+            norm = sp.Add(real**2, imaginary**2)
+            if expanded_terms(norm) > _MULTIPLIED_OUT:
+                return None
+            norm = self.written(norm)
+            if norm != 1:
+                bottoms = [*bottoms, norm]
+            imaginary = -imaginary
+        parts = _powered(real, imaginary, times)
+        return [t**times for t in tops], [b**times for b in bottoms], *parts
 
     # -- sums ---------------------------------------------------------------
 
@@ -333,6 +568,12 @@ class _Writer:
         """`total` as a rational function of `generator`, the rest about the next."""
         holding = [term for term in total.args if _holds(term, generator)]
         free = [term for term in total.args if not _holds(term, generator)]
+        if generator is _UNIT:
+            # Its first power is the only one, and the parts have a quotient each.
+            if len(holding) > 1:
+                imaginary = self.written(sp.Add(*(term / _UNIT for term in holding)))
+                holding = [self._step(_UNIT * imaginary)]
+            return self._shared(sp.Add(*holding, self.written(sp.Add(*free))))
         holder = _Holder()
         symbol = holder.standing_for(generator)
         frozen = sp.Add(*(_frozen(term, generator, symbol, holder) for term in holding))
@@ -412,6 +653,14 @@ class _Writer:
         if not total.is_Add:
             return total
         generator = self._main(total)
+        separate = generator is _UNIT
+        if separate:
+            # The two parts share no denominator with a variable: each is a quotient of
+            # its own. Over a number they are combined about the next generator, which
+            # a number does not have.
+            generator = self._main(total.xreplace({_UNIT: sp.S.One}))
+            if generator is None:
+                return total
         seen: dict[sp.Basic, int] = {}
         for term in total.args:
             if not isinstance(term, sp.Expr):
@@ -420,6 +669,8 @@ class _Writer:
             if denominator == 1:
                 continue
             if denominator.free_symbols:
+                if separate:
+                    continue
                 if generator is not None and _holds(denominator, generator):
                     continue
             elif not self.over_numbers:
@@ -475,9 +726,96 @@ class _Writer:
         return None if best is None else best[1]
 
     def _rank(self, name: str) -> tuple[int, str]:
+        if name == _UNIT.name:
+            return -1, ""
         if name in self.order:
             return self.order.index(name), ""
         return len(self.order), name
+
+
+# -- the imaginary unit ----------------------------------------------------------
+
+#: `#i` while a sum or product is written about it: sympy takes `I` for a number, where
+#: the normal form collects the powers of a symbol. No variable has the name.
+_UNIT = sp.Symbol("#i", real=True)
+
+#: A value as a product of real factors, those above the line and those below it, and a
+#: sum of two parts: a real one, and a real one times `_UNIT`.
+_Separated = tuple[list[sp.Expr], list[sp.Expr], sp.Expr, sp.Expr]
+
+
+#: What is no number, whose parts would not add up: `inf + #i` is not `inf`.
+_NOT_FINITE = (sp.oo, sp.S.NegativeInfinity, sp.zoo, sp.nan, sp.AccumBounds)
+
+
+def _over_unit(expression: sp.Basic) -> bool:
+    """Whether `expression` is a sum, product or integer power that holds `#i` other than
+    inside a root, an exponential or an absolute value."""
+    if isinstance(expression, (sp.Add, sp.Mul)):
+        return any(arg is sp.I or _over_unit(arg) for arg in expression.args)
+    return (
+        isinstance(expression, sp.Pow)
+        and bool(expression.exp.is_Integer)
+        and _over_unit(expression.base)
+    )
+
+
+def _stays_whole(factor: sp.Basic) -> bool:
+    """Whether `factor`, of a product that has no real and imaginary part, is a power of a
+    sum with `#i` and a variable: such a product is left whole, and only the sum is
+    written."""
+    return factor.is_Pow and _over_unit(factor) and bool(factor.free_symbols)
+
+
+#: The most terms the factors with `#i` of a product, or a power, are multiplied out to,
+#: and the denominator a quotient is rationalized with. About as many as can still be
+#: read: a longer product stays one, and `(x + #i)^100` a power.
+_MULTIPLIED_OUT = 50
+
+
+def _over_power(number: sp.Expr) -> bool:
+    """Whether `#i` stands under a power in `number`."""
+    return any(_over_unit(power) for power in number.atoms(sp.Pow))
+
+
+def _multiplied(
+    first: Sequence[sp.Expr], second: Sequence[sp.Expr]
+) -> tuple[sp.Expr, sp.Expr]:
+    """The parts of the product of two values given by their parts."""
+    (a, b), (c, d) = first, second
+    return a * c - (b / _UNIT) * (d / _UNIT), a * d + b * c
+
+
+def _powered(real: sp.Expr, imaginary: sp.Expr, times: int) -> tuple[sp.Expr, sp.Expr]:
+    """The parts of `(real + #i*imaginary)^times`, by the binomial theorem."""
+    parts: tuple[list[sp.Expr], list[sp.Expr]] = ([], [])
+    for power in range(times + 1):
+        sign = -1 if power % 4 > 1 else 1
+        coefficient = sign * sp.binomial(times, power)
+        parts[power % 2].append(
+            coefficient * real ** (times - power) * imaginary**power
+        )
+    return sp.Add(*parts[0]), _UNIT * sp.Add(*parts[1])
+
+
+def _over_the_line(separated: _Separated) -> _Separated:
+    """A separated value with the denominators of its two parts, where they hold a
+    variable, multiplied out of them: `x/y + #i` is `(x + #i*y)/y`."""
+    tops, bottoms, *parts = separated
+    lows = [sp.fraction(sp.together(part))[1] for part in parts]
+    if not any(low.free_symbols for low in lows):
+        return separated
+    shared = sp.lcm(*lows)
+    real, beside = (sp.cancel(part * shared) for part in parts)
+    return tops, [*bottoms, *sp.Mul.make_args(sp.factor_terms(shared))], real, beside
+
+
+def _digits(value: sp.Expr) -> int:
+    """The digits of the rational numbers in `value`."""
+    return sum(
+        len(str(abs(number.p))) + len(str(number.q)) - 1
+        for number in value.atoms(sp.Rational)
+    )
 
 
 def _rational_in(
@@ -599,7 +937,8 @@ def _cancelled(
                 common = sp.gcd(high[0], low[0])
             except Exception:
                 continue
-            if common.is_Number:
+            if common.is_Number or (common.has(sp.I) and not low[0].has(sp.I)):
+                # `x - #i` divides `x^2 + 1`, but leaves `#i` below the line.
                 continue
             # The gcd of the bases cancels as often as the lesser power has it, and
             # what is left of each base keeps that power.
@@ -1205,8 +1544,9 @@ def _frozen(
             (involved if _holds(argument, generator) else free).append(argument)
         parts = [frozen(argument) for argument in involved]
         if isinstance(expression, sp.Mul):
-            parts.extend(argument for argument in free if argument.is_Number)
-            free = [argument for argument in free if not argument.is_Number]
+            numbers = [part for part in free if part.is_Number or part is _UNIT]
+            parts.extend(numbers)
+            free = [argument for argument in free if argument not in numbers]
         if free:
             parts.append(holder.hold(expression.func(*free)))
         return expression.func(*parts)
@@ -1433,9 +1773,9 @@ def _power_evaluated(number: sp.Expr, value: sp.Expr) -> bool:
 
     An integer power of a sum of rationals, `#i` and roots of rationals lies in the
     field the roots span, and Simplify answers with its value there, shorter or not:
-    `(1 + SQRT(2))^5` is `29*SQRT(2) + 41` and `(2 + #i)^3` is `2 + 11*#i`. Only for
-    fully algebraic numbers (so `pi*(1 + SQRT(2))^2` keeps its power), when no such
-    power remains and the digits stay readable.
+    `(1 + SQRT(2))^5` is `29*SQRT(2) + 41`. Only for fully algebraic numbers (so `pi*(1
+    + SQRT(2))^2` keeps its power), when no such power remains and the digits stay
+    readable.
     """
     if not (_algebraic(number) and _algebraic(value)):
         return False
@@ -1443,10 +1783,7 @@ def _power_evaluated(number: sp.Expr, value: sp.Expr) -> bool:
         return False
     if any(_power_of_surds(power) for power in value.atoms(sp.Pow)):
         return False
-    digits = sum(
-        len(str(abs(atom.p))) + len(str(atom.q)) - 1 for atom in value.atoms(sp.Rational)
-    )
-    return digits <= _POWER_DIGITS
+    return _digits(value) <= _POWER_DIGITS
 
 
 def _power_of_surds(power: sp.Pow) -> bool:

@@ -577,9 +577,9 @@ def _solves(text, answers, samples=({},), fixed=True):
     """Each answer satisfies the equation, at each sample of the parameters, and, if
     `fixed`, is a fixed point of Simplify; the answers are as many as the degree.
 
-    A complex answer with a parameter is not always one: solving leaves `x^2 + x + a^2
-    + 1 = 0` with `x = -(1 - #i*SQRT(4*a^2 + 3))/2`, which Simplify writes as its real
-    part plus its imaginary part."""
+    A real answer with a parameter that is a sum divided by a number is none: solving
+    keeps the quotient, `(1 - a)/2`, and Simplify of it gives `1/2 - a/2`, since sympy
+    multiplies a number into a sum as it builds the product."""
     equation = to_sympy(parse(text), EXACT)
     residual = equation.lhs - equation.rhs
     x = next(symbol for symbol in residual.free_symbols if symbol.name == "x")
@@ -616,12 +616,16 @@ def test_a_cubic_with_a_parameter_is_written_in_two_real_cube_roots_where_signs_
     assert [answer.text for answer in answers] == [
         "x = SQRT(3)*2^(2/3)*((SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)"
         " - (SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3))/6",
-        "x = 2^(2/3)*((-SQRT(3) + 3*#i)*(SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)"
-        " + (SQRT(3) + 3*#i)*(SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3))/12",
-        "x = -2^(2/3)*((SQRT(3) + 3*#i)*(SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)"
-        " - (SQRT(3) - 3*#i)*(SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3))/12",
+        "x = 2^(2/3)*(SQRT(3)*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
+        " - (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3))"
+        " + 3*#i*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
+        " + (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)))/12",
+        "x = 2^(2/3)*(SQRT(3)*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
+        " - (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3))"
+        " - 3*#i*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
+        " + (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)))/12",
     ]
-    _solves("x^3 + x = a", answers, _SAMPLES, fixed=False)
+    _solves("x^3 + x = a", answers, _SAMPLES)
     for text in ("x^3 + x^2 + x = a", "x^3 + 3*x = 2*a + 1", "x^3 - x + a^2 + 1 = 0"):
         answers = solve(parse(text), EXACT, ())
         assert "#i" not in answers[0].text
@@ -692,7 +696,7 @@ def test_a_rational_polynomial_in_the_square_has_a_pair_s_roots_in_radicals():
     for text in ("x^4 + x^2 + a^2 + 1 = 0", "x^6 + x^4 + x^2 = a"):
         answers = solve(parse(text), EXACT, ())
         assert not any("ATAN" in answer.text for answer in answers)
-        _solves(text, answers, _SAMPLES, fixed=False)
+        _solves(text, answers, _SAMPLES)
 
 
 def test_a_polynomial_is_solved_factor_by_factor_where_one_factor_is_not():
@@ -737,8 +741,8 @@ def test_a_binomial_is_solved_as_one_real_root_times_the_roots_of_unity():
     ]
     assert sol("2*x^3 + 5 = 0") == [
         "x = -20^(1/3)/2",
-        "x = 20^(1/3)*(1/2 + SQRT(3)*#i/2)/2",
-        "x = 20^(1/3)*(1/2 - SQRT(3)*#i/2)/2",
+        "x = 20^(1/3)*(1 + SQRT(3)*#i)/4",
+        "x = 20^(1/3)*(1 - SQRT(3)*#i)/4",
     ]
 
 
@@ -5313,18 +5317,19 @@ def test_a_root_isolated_in_several_parameters_gives_guarded_solutions():
 def test_a_root_equal_to_a_complex_side_is_solved_where_the_side_is_principal():
     # `SQRT(P) = Q` holds where `P = Q^2` and `Q` is in the range of the principal root:
     # its real part is positive, or zero with a nonnegative imaginary part. Derive 3.14
-    # answers the first with the same value split into real and imaginary parts,
-    # unconditionally; there the real part of the side is
-    # `3*(2*y^2 - 8*y + 25)/(2*(y^2 - 8*y + 25))`, positive for every real y.
+    # answers the first split into real and imaginary parts too, and unconditionally;
+    # there the real part of the side is `3*(2*y^2 - 8*y + 25)/(2*(y^2 - 8*y + 25))`,
+    # positive for every real y.
     assert sol("SQRT(x^2 + y^2) + x + #i*y = 3 + 4*#i", ("x",)) == [
-        "x = ((1 - #i)*y - 4 + 3*#i)*((1 - #i)*y + 3 + 4*#i)/(2*(y - 4 + 3*#i))"
+        "x = 3*(25 - 8*y)/(2*(y^2 - 8*y + 25))"
+        " - #i*(2*y^3 - 16*y^2 + 57*y - 100)/(2*(y^2 - 8*y + 25))"
     ]
-    assert sol("SQRT(x) = 1 + #i*y", ("x",)) == ["x = -(y - #i)^2"]
+    assert sol("SQRT(x) = 1 + #i*y", ("x",)) == ["x = -y^2 + 1 + 2*#i*y"]
     assert sol("SQRT(x) = -1 - #i*y", ("x",)) == []
     # On the imaginary axis the root is the half with a nonnegative imaginary part, so
     # the boundary belongs to the side above the real axis and not to the one below.
-    assert sol("SQRT(x) = y + #i", ("x",)) == ["x = IF(y >= 0, (y + #i)^2)"]
-    assert sol("SQRT(x) = y - #i", ("x",)) == ["x = IF(y > 0, (y - #i)^2)"]
+    assert sol("SQRT(x) = y + #i", ("x",)) == ["x = IF(y >= 0, y^2 - 1 + 2*#i*y)"]
+    assert sol("SQRT(x) = y - #i", ("x",)) == ["x = IF(y > 0, y^2 - 1 - 2*#i*y)"]
     assert sol("SQRT(x) = #i*y", ("x",)) == ["x = IF(y >= 0, -y^2)"]
     assert sol("SQRT(x + y) = a + #i", ("x",)) == [
         "x = IF(a >= 0, -y + a^2 - 1 + 2*#i*a)"
@@ -5338,7 +5343,8 @@ def test_a_complex_side_in_several_parameters_is_guarded_by_its_parts():
         "x = IF(a*(2*y^2 - 8*y + a^2 + 16)/(y^2 - 8*y + a^2 + 16) > 0 OR "
         "(y - 4)*(8*y - a^2 - 16)/(y^2 - 8*y + a^2 + 16) >= 0 AND "
         "a*(2*y^2 - 8*y + a^2 + 16)/(y^2 - 8*y + a^2 + 16) = 0, "
-        "((1 - #i)*y - 4 + #i*a)*((1 - #i)*y + a + 4*#i)/(2*(y - 4 + #i*a)))"
+        "-a*(8*y - a^2 - 16)/(2*(y^2 - 8*y + a^2 + 16))"
+        " - #i*(2*y^3 - 16*y^2 + y*(a^2 + 48) - 4*a^2 - 64)/(2*(y^2 - 8*y + a^2 + 16)))"
     ]
 
 
@@ -5351,9 +5357,11 @@ def test_a_higher_root_is_solved_where_the_side_is_principal():
     assert sol("x^(1/3) + y = a", ("x",)) == ["x = IF(a - y >= 0, -(y - a)^3)"]
     # A complex side is there in a sector, open below and closed above.
     assert sol("x^(1/3) = 1 + #i*y", ("x",)) == [
-        "x = IF(-SQRT(3) < y <= SQRT(3), -#i*(y - #i)^3)"
+        "x = IF(-SQRT(3) < y <= SQRT(3), -3*y^2 + 1 - #i*(y^3 - 3*y))"
     ]
-    assert sol("x^(1/4) = y + #i", ("x",)) == ["x = IF(y >= 1, (y + #i)^4)"]
+    assert sol("x^(1/4) = y + #i", ("x",)) == [
+        "x = IF(y >= 1, y^4 - 6*y^2 + 1 + #i*(4*y^3 - 4*y))"
+    ]
     assert sol("x^(1/3) = -1 + #i*y", ("x",)) == []
     assert sol("x^(1/3) = #i*y", ("x",)) == ["x = IF(y = 0, 0)"]
 
@@ -5394,8 +5402,8 @@ def test_two_square_roots_with_a_complex_side_are_solved_by_its_parts():
     # At y = 1 the answer is `-1/2 + 3*#i/8`, whose roots are `1/4 + 3*#i/4` and `3/4 +
     # #i/4`.
     assert sol("SQRT(x + 1) + SQRT(x) = 1 + #i*y", ("x",)) == [
-        "x = -y^2*(y - 2*#i)^2/(4*(y - #i)^2)"
+        "x = -y^2*(y^4 + 3*y^2 + 4 - #i*y*(2*y^2 + 4))/(4*(y^2 + 1)^2)"
     ]
     assert sol("SQRT(x + a) + SQRT(x) = 1 + #i", ("x",)) == [
-        "x = IF(-2 <= a <= 2, -#i*(a - 2*#i)^2/8)"
+        "x = IF(-2 <= a <= 2, -a/2 - #i*(a^2 - 4)/8)"
     ]

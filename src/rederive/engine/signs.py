@@ -215,17 +215,25 @@ def polar_logarithms(expression: sp.Basic) -> sp.Basic:
 
 
 def real_where_defined(argument: sp.Basic) -> bool:
-    """Whether `argument` is real wherever it is defined.
+    """Whether `argument` is proved real wherever it is defined.
 
     Sympy won't say so of `1/x` or `x/y`, which are infinite where the denominator
-    vanishes, but a call of the argument (an arc, the logarithm of its square) is
-    undefined there anyway, so any rational function of real variables with real
-    coefficients counts.
+    vanishes, but what holds the argument (an arc, the logarithm of its square) is
+    undefined there anyway. So sums, products and rational powers of parts proved real
+    count, a root only where its value is real: `1/SQRT(x^2 + 1)`, not `1/SQRT(x)`. Each
+    part is proved alone, a constant like any other: `(-1)^(1/3)` is not real.
     """
     if argument.is_extended_real:
         return True
-    return (
-        bool(argument.is_rational_function())
-        and all(symbol.is_real for symbol in argument.free_symbols)
-        and not argument.has(sp.I)
-    )
+    if isinstance(argument, (sp.Add, sp.Mul)):
+        return all(
+            isinstance(part, sp.Expr) and real_where_defined(part)
+            for part in argument.args
+        )
+    if isinstance(argument, sp.Pow):
+        base, exponent = argument.args
+        if exponent.is_Integer:
+            return real_where_defined(base)
+        if exponent.is_Rational and exponent.is_negative:
+            return bool(sp.Pow(base, -exponent).is_extended_real)
+    return False
