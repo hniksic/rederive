@@ -1097,6 +1097,22 @@ def test_a_trackpad_pinch_zooms_both_axes_where_ctrl_wheel_zooms_one():
     assert int(re.search(r"const PINCH_PX = (\d+);", source).group(1)) == 100
 
 
+def test_a_line_is_cut_to_a_band_around_the_picture_before_the_canvas_sees_it():
+    """Curves and the trace hairline never reach the canvas at their raw coordinates.
+
+    Chromium and Firefox draw nothing of a path with a point too far away, so
+    `EXP(x^3)*x^8`, which is 1e59 at the edge of a fresh view, would leave the picture
+    empty. Every segment is therefore cut to a band around the picture. The band has
+    to stay in the page: samples are redrawn under other views as the user zooms.
+    """
+    body = _drawing("plot2d.js", "Pane")
+    for named in ("_stroke", "_marker"):
+        drawn = _method(body, named)
+        assert "cut(" in drawn and "around(u)" in drawn
+        ends = re.findall(r"ctx\.(?:moveTo|lineTo)\((.*)\);", drawn)
+        assert ends and all(re.match(r"(from|to|line\[[01]\])\[0\], ", at) for at in ends)
+
+
 def test_the_middle_button_pans_the_2d_pane_and_clicks_nothing():
     """A middle drag pans as a left one does, as in the desktop's 2D window, where
     pyqtgraph pans on both, and in the 3D views. A middle click does nothing there, so

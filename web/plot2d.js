@@ -111,6 +111,14 @@ const WHEEL_MAX_DETENTS = 3;
 const PINCH_PX = 100;
 const PINCH_MAX_PX = PINCH_PX * Math.log(WHEEL_FACTOR ** WHEEL_MAX_DETENTS);
 
+// How far past the picture, in pixels of the canvas, a line is drawn before it is cut
+// off. A canvas computes in single precision and has a limit of its own to how far away
+// a point may be: Chromium and Firefox draw nothing at all of a path that goes too far,
+// not even the part in view, and a curve such as `EXP(x^3)*x^8` goes that far. The
+// distance is well short of any such limit, and far enough out that neither the end of
+// a line cut there nor the width of its stroke can show.
+const BAND_PX = 10000;
+
 // How the plot list is written into an exported picture: the size of the words
 // and how far in from the corner they stand, in logical pixels. The card itself
 // is a floating element and no part of the canvas, so an export that did not
@@ -1153,6 +1161,11 @@ class Pane {
   // the sampler marks a jump, a pole and the end of a contour segment, and a
   // canvas that was handed one would quietly join the two sides of it - so the
   // path is broken here and started again on the far side.
+  //
+  // It is broken as well where the curve is outside the band around the picture,
+  // each segment being cut to the band before the canvas sees it. Cut rather than
+  // left out, since the segment that leaves the view is drawn up to its edge, and
+  // cut rather than its far end moved nearer, since that would turn the segment.
   _stroke(u, ctx, plot, ratio) {
     ctx.save();
     ctx.strokeStyle = this._ink(plot);
@@ -1160,21 +1173,28 @@ class Pane {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.beginPath();
-    let down = false;
+    const band = around(u);
+    // The last sample, or null after a gap, and where the path now ends.
+    let last = null;
+    let pen = null;
     const xs = plot.xs;
     const ys = plot.ys;
     for (let index = 0; index < xs.length; index += 1) {
       const x = xs[index];
       const y = ys[index];
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
-        down = false;
+        last = null;
         continue;
       }
-      const px = u.valToPos(x, 'x', true);
-      const py = u.valToPos(y, 'y', true);
-      if (down) ctx.lineTo(px, py);
-      else ctx.moveTo(px, py);
-      down = true;
+      const at = [u.valToPos(x, 'x', true), u.valToPos(y, 'y', true)];
+      const kept = last === null ? null : cut(band, last, at);
+      if (kept !== null) {
+        const [from, to] = kept;
+        if (from !== pen) ctx.moveTo(from[0], from[1]);
+        ctx.lineTo(to[0], to[1]);
+        pen = to;
+      }
+      last = at;
     }
     ctx.stroke();
     ctx.restore();
@@ -1235,10 +1255,15 @@ class Pane {
     ctx.globalAlpha = look.marker.hairline;
     ctx.setLineDash([4 * ratio, 4 * ratio]);
     ctx.lineWidth = ratio;
-    ctx.beginPath();
-    ctx.moveTo(px, py);
-    ctx.lineTo(px, u.valToPos(0, 'y', true));
-    ctx.stroke();
+    // Either end can be far outside the view: the point where the curve has run off
+    // it, and the axis where the view is a small one a long way up.
+    const line = cut(around(u), [px, py], [px, u.valToPos(0, 'y', true)]);
+    if (line !== null) {
+      ctx.beginPath();
+      ctx.moveTo(line[0][0], line[0][1]);
+      ctx.lineTo(line[1][0], line[1][1]);
+      ctx.stroke();
+    }
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
     ctx.lineWidth = look.marker.width * ratio;
@@ -2074,6 +2099,45 @@ function pinched(event) {
 
 function clamp(value, low, high) {
   return Math.min(Math.max(value, low), high);
+}
+
+// The band around the picture that lines are cut to: its four edges, each as the
+// coordinate it bounds (0 for x and 1 for y), where it is, and which way is out.
+function around(u) {
+  const { left, top, width, height } = u.bbox;
+  return [
+    [0, left - BAND_PX, -1],
+    [0, left + width + BAND_PX, 1],
+    [1, top - BAND_PX, -1],
+    [1, top + height + BAND_PX, 1],
+  ];
+}
+
+// The part of a segment inside the band, as its two ends, or null where there is none.
+// An end that is inside comes back as the very array it was given as, which is how
+// `_stroke` knows a path that goes on from one that starts again.
+function cut(band, from, to) {
+  for (const [axis, edge, way] of band) {
+    const starts = (from[axis] - edge) * way > 0;
+    const ends = (to[axis] - edge) * way > 0;
+    if (starts && ends) return null;
+    if (starts) from = crossing(axis, edge, from, to);
+    else if (ends) to = crossing(axis, edge, from, to);
+  }
+  return [from, to];
+}
+
+// Where a segment crosses one edge of the band. Measured from the end nearer the edge:
+// the other can be 1e40 pixels away, and the rounding of a number that size is itself
+// far larger than the picture.
+function crossing(axis, edge, from, to) {
+  const nearer = Math.abs(from[axis] - edge) < Math.abs(to[axis] - edge);
+  const [near, far] = nearer ? [from, to] : [to, from];
+  const share = (edge - near[axis]) / (far[axis] - near[axis]);
+  const other = 1 - axis;
+  const at = [edge, edge];
+  at[other] = near[other] + share * (far[other] - near[other]);
+  return at;
 }
 
 function padded([left, right, low, high]) {
