@@ -68,7 +68,7 @@ from rederive.engine.context import Branch, Context, DomainKind, Precision
 from rederive.engine.enclosure import bounds, proved_ceiling, proved_floor, proved_sign
 from rederive.engine.logarithms import logarithms_written
 from rederive.engine.matrix_factoring import Samples, somewhere_nonzero, vanishes
-from rederive.engine.normal import normal_form
+from rederive.engine.normal import normal_form_in
 from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, spelling, term_order
 from rederive.engine.signs import polar_logarithms
@@ -1350,7 +1350,7 @@ def parameter_conditions(
         return [
             _relation(
                 sp.Eq,
-                normal_form(numerator_part / denominator_part, context.order),
+                normal_form_in(numerator_part / denominator_part, context),
                 sp.Integer(0),
             )
         ]
@@ -1408,7 +1408,7 @@ def _factor_conditions(
     if len(parameters) > 1:
         if not _defined_at_zeros(factor, rest, samples):
             return []
-        return [_relation(sp.Eq, normal_form(factor, context.order), sp.Integer(0))]
+        return [_relation(sp.Eq, normal_form_in(factor, context), sp.Integer(0))]
     (parameter,) = parameters
     values = parameter_values(factor, parameter, context)
     if values is not None:
@@ -1421,7 +1421,7 @@ def _factor_conditions(
         return [unsolved_equation(factor, context)]
     dividing = [divisor for divisor in over if divisor.has(parameter)]
     if dividing and periodic(factor, parameter):
-        quotient = normal_form(factor / sp.Mul(*dividing), context.order)
+        quotient = normal_form_in(factor / sp.Mul(*dividing), context)
         return [_relation(sp.Eq, quotient, sp.Integer(0))]
     return []
 
@@ -3265,16 +3265,20 @@ def _rational_cardano(
     shift: sp.Basic, p: sp.Basic, q: sp.Basic, discriminant: sp.Basic
 ) -> _Cardano | None:
     """Cardano's radicals for a rational depressed cubic `t^3 + p*t + q` with a
-    positive discriminant `D`, or None. Each cube root of `-q/2 +- SQRT(D)` is written
-    by `_real_cube_root`, with its own rational factor."""
+    positive discriminant `D`, or None. The radicands `-q/2 +- SQRT(D)` have one rational
+    content, whose cube root is the scale."""
     if not discriminant.is_positive:
         return None
     surd = sp.sqrt(discriminant)
-    u = _real_cube_root(-q / 2 + surd)
-    v = _real_cube_root(-q / 2 - surd)
-    if u is None or v is None:
-        return None
-    return _Cardano(shift, sp.S.One, u, v, p)
+    content = (surd - q / 2).as_content_primitive()[0]
+    roots = []
+    for radicand in (surd - q / 2, -surd - q / 2):
+        primitive = sp.expand(radicand / content)
+        sign = positivity.sign(primitive)
+        if sign is None:
+            return None
+        roots.append(sign * sp.cbrt(sign * primitive))
+    return _Cardano(shift, sp.cbrt(content), *roots, p)
 
 
 def _cardano_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
@@ -3289,21 +3293,11 @@ def _cardano_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
     found = _cardano(polynomial)
     if found is None:
         return None
-    u, v = found.scale * found.first, found.scale * found.second
-    mean = found.shift - (u + v) / 2
-    # Pull the coefficients of `u - v` out of the imaginary part, as simplification
-    # would: `SQRT(3)*#i*(U - V)/4` rather than `SQRT(3)*#i*(U/2 - V/2)/2`.
-    terms = sp.Add.make_args(sp.expand(u - v))
-    coefficients = [term.as_coeff_Mul()[0] for term in terms]
-    numerator = math.gcd(0, *(k.p for k in coefficients))
-    content = sp.Rational(numerator, sp.ilcm(1, *(k.q for k in coefficients)))
-    difference = sp.Add(*(term / content for term in terms))
-    taken = _taken_into_cube_roots(sp.sqrt(3) / 2, terms)
-    if taken is None:
-        spread = content / 2 * sp.sqrt(3) * sp.I * difference
-    else:
-        spread = sp.I * taken
-    return {found.real: 1, mean + spread: 1, mean - spread: 1}
+    shift, half, first, second = found.shift, found.scale / 2, found.first, found.second
+    mean = -first - second
+    spread = sp.sqrt(3) * sp.I * (first - second)
+    pair = [shift + half * (mean + sign * spread) for sign in (1, -1)]
+    return dict.fromkeys((found.real, *pair), 1)
 
 
 @dataclass(frozen=True)
@@ -3319,8 +3313,8 @@ class _Pair:
     modulus: sp.Basic
 
     def roots(self) -> list[sp.Basic]:
-        alpha, beta = self.scale * self.real, self.scale * self.imaginary
-        return [alpha + sp.I * beta, alpha - sp.I * beta]
+        spread = sp.I * self.imaginary
+        return [self.scale * (self.real + spread), self.scale * (self.real - spread)]
 
     def square_roots(self) -> list[_Pair]:
         """The square roots of the pair, as two pairs `+-A +- #i*B`.
@@ -3352,21 +3346,9 @@ def _signed_root(value: sp.Basic) -> sp.Basic:
 
 def _root_of_sum(value: sp.Basic) -> sp.Basic:
     """The square root of `value` with its rational content taken out: `SQRT(SQRT(c)/12
-    + u/24)` is `SQRT(6)*SQRT(2*SQRT(c) + u)/12`. In a root of a number the square-free
-    part of the content stays in, as Simplify and Derive 6 write it: `SQRT(SQRT(3)/2 -
-    1/2)` is `SQRT(2*SQRT(3) - 2)/2`."""
-    value = sp.expand(value)
-    if not value.is_Add:
-        return sp.sqrt(value)
-    content, primitive = value.primitive()
-    if not primitive.is_number:
-        return sp.sqrt(content) * sp.sqrt(primitive)
-    whole = content.p * content.q
-    square = 1
-    for prime, power in sp.factorint(whole).items():
-        square *= prime ** (power // 2)
-    inside = sp.expand(whole // square**2 * primitive)
-    return sp.Rational(square, content.q) * sp.sqrt(inside)
+    + u/24)` is `SQRT(6)*SQRT(2*SQRT(c) + u)/12`."""
+    content, primitive = sp.expand(value).as_content_primitive()
+    return sp.sqrt(content) * sp.sqrt(primitive)
 
 
 def _even_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:
@@ -3485,74 +3467,6 @@ def _quadratic_pair(polynomial: sp.Poly) -> _Pair | None:
         _root_of_sum(-discriminant / (4 * a**2)),
         _root_of_sum(c / a),
     )
-
-
-def _taken_into_cube_roots(
-    factor: sp.Basic, terms: tuple[sp.Basic, ...]
-) -> sp.Basic | None:
-    """The sum of `terms`, each a rational times a real cube root of a sum, times
-    `factor`, a rational times `SQRT(3)`, with the square root taken into each cube root
-    and the cube in each new radicand taken out; or None if a term has another form, or
-    a radicand has no cube to take out.
-
-    Derive 6.10 writes the imaginary part of the complex roots of `x^3 + x + 1` as
-    `(4*SQRT(31) - 12*SQRT(3))^(1/3)/4 + (4*SQRT(31) + 12*SQRT(3))^(1/3)/4`, where
-    `_cardano_roots` would have `SQRT(3)*((12*SQRT(93) + 108)^(1/3) + (12*SQRT(93) -
-    108)^(1/3))/12`: `SQRT(3)*r^(1/3)` is `(3*SQRT(3)*r)^(1/3)`, and here 27 comes out of
-    the new radicand. Without a cube to take out, the square root stays outside, as Derive
-    6.10 keeps `SQRT(3)*(SQRT(2) + 1)^(1/3)`.
-    """
-    rational, surd = factor.as_coeff_Mul()
-    if surd != sp.sqrt(3):
-        return None
-    taken = []
-    for term in terms:
-        coefficient, root = term.as_coeff_Mul()
-        if not (root.is_Pow and root.exp == sp.Rational(1, 3) and root.base.is_Add):
-            return None
-        radicand = sp.expand(3 * sp.sqrt(3) * root.base)
-        numbers = [part.as_coeff_Mul()[0] for part in sp.Add.make_args(radicand)]
-        if not all(number.is_Integer for number in numbers):
-            return None
-        cube = 1
-        for prime, power in sp.factorint(math.gcd(*map(int, numbers))).items():
-            cube *= prime ** (power // 3)
-        if cube == 1:
-            return None
-        inside = sp.expand(radicand / cube**3)
-        taken.append(coefficient * cube * sp.Pow(inside, sp.Rational(1, 3)))
-    return rational * sp.Add(*taken)
-
-
-def _real_cube_root(value: sp.Basic) -> sp.Basic | None:
-    """The real cube root of `alpha + beta*SQRT(m)` for rational `alpha` and `beta`, in
-    natural form, or None.
-
-    The sign and denominator are pulled out, as are cube factors: `(-SQRT(5) - 1)/2`
-    has the root `-(4*SQRT(5) + 4)^(1/3)/2`.
-    """
-    alpha, surd = value.as_coeff_Add()
-    beta, radical = surd.as_coeff_Mul()
-    if not (alpha.is_Rational and beta.is_Rational):
-        return None
-    if radical != 1 and not (
-        radical.is_Pow and radical.exp == sp.S.Half and radical.base.is_Integer
-    ):
-        return None
-    if value.is_zero:
-        return sp.S.Zero
-    sign = 1 if value.is_positive else -1 if value.is_negative else None
-    if sign is None:
-        return None
-    denominator = sp.ilcm(alpha.q, beta.q)
-    scale = sign * denominator**3
-    alpha, beta = int(alpha * scale), int(beta * scale)
-    content = math.gcd(alpha, beta)
-    cube = 1
-    for prime, power in sp.factorint(content).items():
-        cube *= prime ** (power // 3)
-    inside = sp.Integer(alpha // cube**3) + sp.Integer(beta // cube**3) * radical
-    return sign * sp.Integer(cube) * sp.Pow(inside, sp.Rational(1, 3)) / denominator
 
 
 # SymPy limitation, still in 1.15.0rc3: solveset gives up (ConditionSet) on Lambert W
@@ -4815,6 +4729,9 @@ def _within_octants(value: sp.Basic) -> sp.Basic:
 
 def _polynomial(residual: sp.Basic, variable: sp.Symbol) -> sp.Poly | None:
     """`residual` as a polynomial in `variable`, or None if it isn't one."""
+    # Sympy takes no conditional for a generator, but first writes out what it holds.
+    if any(case.has(variable) for case in residual.atoms(sp.Piecewise)):
+        return None
     try:
         return sp.Poly(residual, variable)
     except Exception:
@@ -6148,7 +6065,7 @@ def _unsolved(expression: sp.Basic, context: Context) -> tuple[sp.Basic, ...]:
     try:
         if func is sp.Eq:
             return (_rearranged(_residual(expression), context),)
-        residual = normal_form(_residual(expression), context.order)
+        residual = normal_form_in(_residual(expression), context)
     except Exception:
         return (expression,)
     return (_relation(func, residual, sp.Integer(0)),)
@@ -6172,12 +6089,12 @@ def _rearranged(residual: sp.Basic, context: Context) -> sp.Basic:
     1`. The denominator's zeros are no solutions, so leaving it out loses nothing.
     """
     numerator = sp.fraction(sp.together(residual))[0]
-    numerator = normal_form(numerator, context.order)
+    numerator = normal_form_in(numerator, context)
     _, primitive = numerator.as_content_primitive()
     if _leads_negative(primitive, context):
         primitive = -primitive
     number = sp.Add(*(term for term in sp.Add.make_args(primitive) if term.is_number))
-    left = normal_form(primitive - number, context.order)
+    left = normal_form_in(primitive - number, context)
     if left == 0:
         return _relation(sp.Eq, primitive, sp.Integer(0))
     return _relation(sp.Eq, left, -number)
@@ -6443,12 +6360,12 @@ def _span(
     if low is sp.S.NegativeInfinity and high is sp.S.Infinity:
         return _equated(variable, constants.fresh(), context)
     if low is sp.S.NegativeInfinity:
-        return _relation(below, variable, normal_form(high, context.order))
+        return _relation(below, variable, normal_form_in(high, context))
     if high is sp.S.Infinity:
-        return oriented(_relation(above, normal_form(low, context.order), variable))
+        return oriented(_relation(above, normal_form_in(low, context), variable))
     return sp.And(
-        _relation(above, normal_form(low, context.order), variable),
-        _relation(below, variable, normal_form(high, context.order)),
+        _relation(above, normal_form_in(low, context), variable),
+        _relation(below, variable, normal_form_in(high, context)),
     )
 
 
@@ -6643,8 +6560,8 @@ def _written(relation: Relational, context: Context) -> Relational:
     """
     return _relation(
         relation.func,
-        normal_form(relation.lhs, context.order),
-        normal_form(relation.rhs, context.order),
+        normal_form_in(relation.lhs, context),
+        normal_form_in(relation.rhs, context),
     )
 
 
@@ -9778,6 +9695,10 @@ def _value_at(
     a residual with float coefficients computes in floats, and its 0 has no sign. A power
     with a long fraction for its exponent, as `x^x` has at most points, is only
     evaluated, not computed exactly (see `_HeldPower`).
+
+    The digits are those of the larger part of a complex value, so an imaginary part
+    smaller than the last digit of the real one is the rounding of logarithms of complex
+    numbers that cancel, and the value is real.
     """
     try:
         exact = _powers_held(residual, variable).subs(variable, _exact(point))
@@ -9788,7 +9709,7 @@ def _value_at(
         return _UNSIGNED
     except Exception:
         return None
-    if imaginary != 0 or not real.is_Float:
+    if not real.is_Float or abs(imaginary) > abs(real) * sp.Float(10) ** (1 - digits):
         return None
     if real == 0:
         return _UNSIGNED
@@ -11027,7 +10948,7 @@ def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
     ):
         ((_, condition),) = value.args
         return sp.Piecewise(
-            (_value_written(inner, context), normal_form(condition, context.order))
+            (_value_written(inner, context), normal_form_in(condition, context))
         )
     integers = [symbol for symbol in value.free_symbols if _is_integer_index(symbol)]
     if integers and isinstance(value, sp.Expr) and not isinstance(value, sp.Piecewise):
@@ -11036,13 +10957,13 @@ def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
             # A family that is no offset plus multiples of steps, as one of the
             # solutions Lambert W gives, with its integer for the branch, is written
             # whole.
-            return normal_form(value, context.order)
+            return normal_form_in(value, context)
         offset = spread.xreplace({integer: sp.S.Zero for integer in integers})
         steps = spread - offset
         if not steps.has(*integers) or offset.has(*integers):
-            return normal_form(value, context.order)
+            return normal_form_in(value, context)
         terms = [
-            normal_form(sp.Add(*parts), context.order)
+            normal_form_in(sp.Add(*parts), context)
             for parts in _by_integer(steps, integers)
         ]
         if offset != 0:
@@ -11051,7 +10972,7 @@ def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
     if value.has(sp.atan):
         value = value.replace(sp.atan, arctangent)
     value = logarithms_written(value, context)
-    return normal_form(value, context.order)
+    return normal_form_in(value, context)
 
 
 def _linear_in(value: sp.Basic, integers: list[sp.Symbol]) -> bool:

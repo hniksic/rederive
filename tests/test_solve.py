@@ -425,7 +425,7 @@ def test_a_polynomial_in_a_function_of_the_variable_is_solved_through_its_roots(
 
 EQUAL_ARCS = [
     ("ASIN(x) = ATAN(x)", ["x = 0"]),
-    ("ACOS(x) = ATAN(x)", ["x = SQRT(SQRT(5)/2 - 1/2)"]),
+    ("ACOS(x) = ATAN(x)", ["x = SQRT(2)*SQRT(SQRT(5) - 1)/2"]),
     ("ACOS(x) = ASIN(x)", ["x = SQRT(2)/2"]),
 ]
 
@@ -511,15 +511,15 @@ def test_three_real_roots_are_written_without_an_imaginary_unit():
 
 
 def test_one_real_root_is_written_in_two_real_cube_roots():
-    """Cardano's formula as the original writes it: the real root is `u + v`, a sum of
-    real cube roots, with each radicand's denominator taken out of the root and a
-    negative radicand's sign moved in front. The complex pair uses the same two roots."""
+    """Cardano's formula: the real root is `u + v`, a sum of real cube roots, with the
+    content of the two radicands taken out as one factor and a negative radicand's sign
+    moved in front. The complex pair uses the same two roots."""
     assert sol("x^3 + 3*x + 1 = 0") == [
-        "x = (4*SQRT(5) - 4)^(1/3)/2 - (4*SQRT(5) + 4)^(1/3)/2",
-        "x = (4*SQRT(5) + 4)^(1/3)/4 - (4*SQRT(5) - 4)^(1/3)/4"
-        " + SQRT(3)*#i*((4*SQRT(5) + 4)^(1/3) + (4*SQRT(5) - 4)^(1/3))/4",
-        "x = (4*SQRT(5) + 4)^(1/3)/4 - (4*SQRT(5) - 4)^(1/3)/4"
-        " - SQRT(3)*#i*((4*SQRT(5) + 4)^(1/3) + (4*SQRT(5) - 4)^(1/3))/4",
+        "x = 2^(2/3)*((SQRT(5) - 1)^(1/3) - (SQRT(5) + 1)^(1/3))/2",
+        "x = 2^(2/3)*((SQRT(5) + 1)^(1/3) - (SQRT(5) - 1)^(1/3)"
+        " + SQRT(3)*#i*((SQRT(5) + 1)^(1/3) + (SQRT(5) - 1)^(1/3)))/4",
+        "x = 2^(2/3)*((SQRT(5) + 1)^(1/3) - (SQRT(5) - 1)^(1/3)"
+        " - SQRT(3)*#i*((SQRT(5) + 1)^(1/3) + (SQRT(5) - 1)^(1/3)))/4",
     ]
 
 
@@ -530,19 +530,25 @@ def test_one_real_root_is_written_in_two_real_cube_roots():
         ("x^3 - 6*x + 6 = 0", "x = -2^(1/3) - 2^(2/3)"),
         ("x^3 - 6*x - 6 = 0", "x = 2^(2/3) + 2^(1/3)"),
         # Both radicands negative, `SQRT(D)` irrational.
-        ("x^3 - 3*x + 3 = 0", "x = -(12 - 4*SQRT(5))^(1/3)/2 - (4*SQRT(5) + 12)^(1/3)/2"),
-        # A cube comes out of the radicand.
-        ("x^3 + 48*x + 64 = 0", "x = 2*(4*SQRT(5) - 4)^(1/3) - 2*(4*SQRT(5) + 4)^(1/3)"),
+        (
+            "x^3 - 3*x + 3 = 0",
+            "x = -2^(2/3)*((SQRT(5) + 3)^(1/3) + (3 - SQRT(5))^(1/3))/2",
+        ),
+        # The radicands `32*SQRT(5) -+ 32` have a cube in their content.
+        (
+            "x^3 + 48*x + 64 = 0",
+            "x = 2*2^(2/3)*((SQRT(5) - 1)^(1/3) - (SQRT(5) + 1)^(1/3))",
+        ),
         # A leading coefficient, and a rational `SQRT(D)`.
         ("2*x^3 + 6*x + 3 = 0", "x = 2^(2/3)/2 - 2^(1/3)"),
         # With a square term, the shift follows the cube roots.
         (
             "x^3 + x^2 + 1 = 0",
-            "x = -(116 - 12*SQRT(93))^(1/3)/6 - (12*SQRT(93) + 116)^(1/3)/6 - 1/3",
+            "x = -2^(2/3)*((3*SQRT(93) + 29)^(1/3) + (29 - 3*SQRT(93))^(1/3))/6 - 1/3",
         ),
         (
             "2*x^3 - 3*x^2 + 5*x + 7 = 0",
-            "x = (3*SQRT(27273) - 486)^(1/3)/6 - (3*SQRT(27273) + 486)^(1/3)/6 + 1/2",
+            "x = 3^(1/3)*((SQRT(27273) - 162)^(1/3) - (SQRT(27273) + 162)^(1/3))/6 + 1/2",
         ),
         # A cube after shifting, with one radicand zero.
         ("x^3 + 3*x^2 + 3*x - 1 = 0", "x = 2^(1/3) - 1"),
@@ -568,7 +574,7 @@ def test_each_root_of_a_cubic_with_one_real_root_solves_it(text, real):
 
 def test_a_cubic_factor_is_written_as_the_cubic_is():
     assert sol("(x - 2)*(x^3 + 3*x + 1) = 0")[:2] == [
-        "x = (4*SQRT(5) - 4)^(1/3)/2 - (4*SQRT(5) + 4)^(1/3)/2",
+        "x = 2^(2/3)*((SQRT(5) - 1)^(1/3) - (SQRT(5) + 1)^(1/3))/2",
         "x = 2",
     ]
 
@@ -616,13 +622,13 @@ def test_a_cubic_with_a_parameter_is_written_in_two_real_cube_roots_where_signs_
     assert [answer.text for answer in answers] == [
         "x = SQRT(3)*2^(2/3)*((SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)"
         " - (SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3))/6",
-        "x = 2^(2/3)*(SQRT(3)*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
-        " - (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3))"
-        " + 3*#i*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
+        "x = SQRT(3)*2^(2/3)*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
+        " - (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)"
+        " + SQRT(3)*#i*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
         " + (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)))/12",
-        "x = 2^(2/3)*(SQRT(3)*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
-        " - (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3))"
-        " - 3*#i*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
+        "x = SQRT(3)*2^(2/3)*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
+        " - (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)"
+        " - SQRT(3)*#i*((SQRT(27*a^2 + 4) - 3*SQRT(3)*a)^(1/3)"
         " + (SQRT(27*a^2 + 4) + 3*SQRT(3)*a)^(1/3)))/12",
     ]
     _solves("x^3 + x = a", answers, _SAMPLES)
@@ -669,28 +675,28 @@ def test_a_rational_polynomial_in_the_square_has_a_pair_s_roots_in_radicals():
     sines and cosines of half an arctangent. A negative real root of the cubic has
     imaginary square roots, and a quadratic with complex roots has their square roots
     as the cubic's pair has."""
-    u, v = "(12*SQRT(93) - 108)", "(12*SQRT(93) + 108)"
-    r = f"SQRT({v}^(2/3) + {u}^(2/3) + 12)"
-    across = f"SQRT(12*{r} + 6*{u}^(1/3) - 6*{v}^(1/3))"
-    up = f"SQRT(12*{r} + 6*{v}^(1/3) - 6*{u}^(1/3))"
+    u, v = "(SQRT(93) - 9)", "(SQRT(93) + 9)"
+    r = f"SQRT({v}^(2/3) + 12^(1/3) + {u}^(2/3))"
+    across = f"SQRT(2*{r} + {u}^(1/3) - {v}^(1/3))"
+    up = f"SQRT(2*{r} + {v}^(1/3) - {u}^(1/3))"
     answers = solve(parse("x^6 + x^2 = 1"), EXACT, ())
     assert [answer.text for answer in answers] == [
-        f"x = -SQRT(6*{v}^(1/3) - 6*{u}^(1/3))/6",
-        f"x = SQRT(6*{v}^(1/3) - 6*{u}^(1/3))/6",
-        f"x = -{across}/12 + #i*{up}/12",
-        f"x = -{across}/12 - #i*{up}/12",
-        f"x = {across}/12 + #i*{up}/12",
-        f"x = {across}/12 - #i*{up}/12",
+        f"x = -SQRT({v}^(1/3) - {u}^(1/3))/18^(1/6)",
+        f"x = SQRT({v}^(1/3) - {u}^(1/3))/18^(1/6)",
+        f"x = -2592^(1/6)*({across} - #i*{up})/12",
+        f"x = -2592^(1/6)*({across} + #i*{up})/12",
+        f"x = 2592^(1/6)*({across} + #i*{up})/12",
+        f"x = 2592^(1/6)*({across} - #i*{up})/12",
     ]
     _solves("x^6 + x^2 = 1", answers)
     answers = solve(parse("x^6 + x^2 + 1 = 0"), EXACT, ())
-    assert answers[2].text == f"x = #i*SQRT(6*{v}^(1/3) - 6*{u}^(1/3))/6"
+    assert answers[2].text == f"x = SQRT({v}^(1/3) - {u}^(1/3))*#i/18^(1/6)"
     _solves("x^6 + x^2 + 1 = 0", answers)
     assert sol("x^4 + 2*x^2 + 3 = 0") == [
-        "x = -SQRT(2*SQRT(3) - 2)/2 + #i*SQRT(2*SQRT(3) + 2)/2",
-        "x = -SQRT(2*SQRT(3) - 2)/2 - #i*SQRT(2*SQRT(3) + 2)/2",
-        "x = SQRT(2*SQRT(3) - 2)/2 + #i*SQRT(2*SQRT(3) + 2)/2",
-        "x = SQRT(2*SQRT(3) - 2)/2 - #i*SQRT(2*SQRT(3) + 2)/2",
+        "x = -SQRT(2)*SQRT(SQRT(3) - 1)/2 + SQRT(2)*#i*SQRT(SQRT(3) + 1)/2",
+        "x = -SQRT(2)*SQRT(SQRT(3) - 1)/2 - SQRT(2)*#i*SQRT(SQRT(3) + 1)/2",
+        "x = SQRT(2)*SQRT(SQRT(3) - 1)/2 + SQRT(2)*#i*SQRT(SQRT(3) + 1)/2",
+        "x = SQRT(2)*SQRT(SQRT(3) - 1)/2 - SQRT(2)*#i*SQRT(SQRT(3) + 1)/2",
     ]
     _solves("x^12 + x^4 = 1", solve(parse("x^12 + x^4 = 1"), EXACT, ()))
     for text in ("x^4 + x^2 + a^2 + 1 = 0", "x^6 + x^4 + x^2 = a"):
@@ -1239,13 +1245,13 @@ LAMBERT = [
             "x = -5*LAMBERTW(-LN(2)/5)/LN(2)",
             "x = -5*LAMBERTW(-LN(2)/5, -1)/LN(2)",
             "x = -5*LAMBERTW(LN(2)/20 - SQRT(5)*LN(2)/20"
-            " - #i*SQRT(SQRT(5)/8 + 5/8)*LN(2)/5, @n1)/LN(2)",
+            " - SQRT(2)*#i*SQRT(SQRT(5) + 5)*LN(2)/20, @n1)/LN(2)",
             "x = -5*LAMBERTW(LN(2)/20 - SQRT(5)*LN(2)/20"
-            " + #i*SQRT(SQRT(5)/8 + 5/8)*LN(2)/5, @n1)/LN(2)",
+            " + SQRT(2)*#i*SQRT(SQRT(5) + 5)*LN(2)/20, @n1)/LN(2)",
             "x = -5*LAMBERTW(SQRT(5)*LN(2)/20 + LN(2)/20"
-            " - #i*SQRT(5/8 - SQRT(5)/8)*LN(2)/5, @n1)/LN(2)",
+            " - SQRT(2)*#i*SQRT(5 - SQRT(5))*LN(2)/20, @n1)/LN(2)",
             "x = -5*LAMBERTW(SQRT(5)*LN(2)/20 + LN(2)/20"
-            " + #i*SQRT(5/8 - SQRT(5)/8)*LN(2)/5, @n1)/LN(2)",
+            " + SQRT(2)*#i*SQRT(5 - SQRT(5))*LN(2)/20, @n1)/LN(2)",
             "x = -5*LAMBERTW(-LN(2)/5, @n1)/LN(2)",
         ],
     ),
@@ -1899,7 +1905,9 @@ LAGRANGE = (
 )
 
 #: The real root of the cubic factor of the eliminant of `LAGRANGE`.
-LAGRANGE_ROOT = "(18*SQRT(3561) + 43046)^(1/3)/3 + (43046 - 18*SQRT(3561))^(1/3)/3 + 56/3"
+LAGRANGE_ROOT = (
+    "2^(1/3)*((9*SQRT(3561) + 21523)^(1/3) + (21523 - 9*SQRT(3561))^(1/3))/3 + 56/3"
+)
 
 #: The real solutions of `LAGRANGE`, in numbers.
 LAGRANGE_REAL = {
@@ -3256,8 +3264,8 @@ ORDERED_SOLUTIONS = [
     ),
     (
         "SOLUTIONS((x^2 - 5)*(x^3 - 2), x)",
-        "[-SQRT(5), 2^(1/3), SQRT(5), -2^(1/3)/2 + SQRT(3)*2^(1/3)*#i/2, -2^(1/3)/2"
-        " - SQRT(3)*2^(1/3)*#i/2]",
+        "[-SQRT(5), 2^(1/3), SQRT(5), -2^(1/3)*(1 - SQRT(3)*#i)/2,"
+        " -2^(1/3)*(1 + SQRT(3)*#i)/2]",
     ),
     (
         "SOLUTIONS((x^2 - 3)*(x^4 - 2), x)",
@@ -3364,7 +3372,7 @@ ORDERED_SOLUTIONS = [
     # A system's solutions in the order of their values, variable by variable.
     (
         "SOLUTIONS((x - m)^2 + y^2 = (r + d)^2 AND x = d, [x, y])",
-        "[[d, -SQRT((2*d - m + r)*(m + r))], [d, SQRT((2*d - m + r)*(m + r))]]",
+        "[[d, -SQRT(d*(2*m + 2*r) - m^2 + r^2)], [d, SQRT(d*(2*m + 2*r) - m^2 + r^2)]]",
     ),
     (
         "SOLUTIONS(x^2 + y^2 = 5 AND x*y = 2, [x, y])",
@@ -3460,7 +3468,7 @@ REAL = [
     ("SOLVE(x^3 + x^2 + x + 1, x, Real)", {"x = -1"}),
     (
         "SOLVE(x^3 + 3*x + 1 = 0, x, Real)",
-        {"x = (4*SQRT(5) - 4)^(1/3)/2 - (4*SQRT(5) + 4)^(1/3)/2"},
+        {"x = 2^(2/3)*((SQRT(5) - 1)^(1/3) - (SQRT(5) + 1)^(1/3))/2"},
     ),
     ("SOLVE(x^2 - 4, x, Real)", {"x = -2", "x = 2"}),
     ("SOLVE(x^2 + 1 = 0, x, Real)", {"false"}),
@@ -3490,6 +3498,13 @@ REAL = [
 @pytest.mark.parametrize(("text", "expected"), REAL, ids=named)
 def test_real_asks_for_the_solutions_without_an_imaginary_component(text, expected):
     assert disjuncts(text) == expected
+
+
+def test_nsolve_finds_the_root_of_a_real_function_written_with_the_imaginary_unit():
+    """`#i*(LN(x + #i) - LN(x - #i))` is `-2*ATAN(1/x)` for a positive `x`. The logarithms
+    cancel to rounding, which gives the value an imaginary part past its last digit."""
+    assert simp("NSOLVE(#i*(LN(x + #i) - LN(x - #i)) = -1, x)") == "x = 1.830487721"
+    assert simp("APPROX(COT(1/2))") == "1.830487721"
 
 
 def test_a_real_root_written_through_the_imaginary_unit_is_kept():
@@ -5029,7 +5044,7 @@ def test_a_root_of_a_quotient_in_a_system_s_solution_is_simplified():
         " [y, d])"
     )
     assert simp(text) == (
-        "y = -SQRT((-m - r1 + r2)*(-m + r1 - r2)*(2*x - m + r1 - r2)*(2*x - m - r1 + r2))"
+        "y = -SQRT((m - r1 + r2)*(m + r1 - r2)*(2*x - m + r1 - r2)*(2*x - m - r1 + r2))"
         "*SIGN(m)/(2*ABS(r1 - r2)) AND d = (2*m*x - m^2 - r1^2 + r2^2)/(2*(r1 - r2))"
     )
 
@@ -5238,7 +5253,7 @@ def test_a_candidate_holds_on_the_side_of_zero_where_its_root_is_written():
     )
     # `LN(x)` is real only where `x > 0`.
     assert simp("SOLUTIONS(-LN(SQRT(x^2 + 4*v) - x) = LN(x) + k, v)") == (
-        "[IF(x > 0, #e^(-2*k)*(2*x^2*#e^k + 1)/(4*x^2))]"
+        "[IF(x > 0, #e^(-k)*(#e^(-k) + 2*x^2)/(4*x^2))]"
     )
     # The real candidates hold for `x >= 0`, the complex ones, where `v^2 + 1` is a
     # cube root of unity times `ABS(x)^(2/3)`, for `x <= 0`.
@@ -5251,15 +5266,16 @@ def test_a_candidate_holds_on_the_side_of_zero_where_its_root_is_written():
     )
     # At `x = 0` the candidates are undefined, though the equation evaluates to 0.
     assert simp("SOLUTIONS(x - 2/(v^2 + 1)^(3/2) = 0, v)") == (
-        "[IF(x > 0, -SQRT(2^(2/3)/x^(2/3) - 1)), IF(x > 0, SQRT(2^(2/3)/x^(2/3) - 1)), "
-        "IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
-        " - 2)/2), "
-        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) - SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
-        " - 2)/2), "
-        "IF(x < 0, -SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
-        " - 2)/2), "
-        "IF(x < 0, SQRT(2)*SQRT(-2^(2/3)/(-x)^(2/3) + SQRT(3)*2^(2/3)*#i/(-x)^(2/3)"
-        " - 2)/2)]"
+        "[IF(x > 0, -SQRT((2^(2/3) - x^(2/3))/x^(2/3))), "
+        "IF(x > 0, SQRT((2^(2/3) - x^(2/3))/x^(2/3))), "
+        "IF(x < 0, -SQRT(2)*SQRT(-(2*(-x)^(2/3) + 2^(2/3) + SQRT(3)*2^(2/3)*#i)"
+        "/(-x)^(2/3))/2), "
+        "IF(x < 0, SQRT(2)*SQRT(-(2*(-x)^(2/3) + 2^(2/3) + SQRT(3)*2^(2/3)*#i)"
+        "/(-x)^(2/3))/2), "
+        "IF(x < 0, -SQRT(2)*SQRT(-(2*(-x)^(2/3) + 2^(2/3) - SQRT(3)*2^(2/3)*#i)"
+        "/(-x)^(2/3))/2), "
+        "IF(x < 0, SQRT(2)*SQRT(-(2*(-x)^(2/3) + 2^(2/3) - SQRT(3)*2^(2/3)*#i)"
+        "/(-x)^(2/3))/2)]"
     )
     assert simp("SOLUTIONS(SQRT(v^2 + 1) = x, v)") == (
         "[IF(x >= 0, -SQRT(x^2 - 1)), IF(x >= 0, SQRT(x^2 - 1))]"

@@ -17,6 +17,10 @@ computed before. A costly result a later command may well repeat, an integral, i
 remembered across commands (see `remembered`), but a budgeted step only sees what its
 own command computed.
 
+So do the facts sympy has found of its constants, which it keeps with them: finding one
+takes work and random numbers, which the command that asks first would do alone. All are
+asked here, once, with the import of the engine.
+
 So does the first import of a module: sympy imports many of its parts only when a
 computation first needs them, and an import constructs the module's constants, which
 then sit in the caches for the rest of that command. The parts the engine's commands
@@ -31,7 +35,9 @@ from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar
 
+from sympy import S
 from sympy.core import random as sympy_random
+from sympy.core.assumptions import _assume_defined
 from sympy.core.cache import clear_cache
 
 from rederive.engine.budget import budgeted
@@ -57,6 +63,22 @@ _PRELOADED = """
 
 for _name in _PRELOADED:
     importlib.import_module(_name)
+
+for _constant in (
+    S.Zero,
+    S.One,
+    S.NegativeOne,
+    S.Half,
+    S.ImaginaryUnit,
+    S.Pi,
+    S.Exp1,
+    S.Infinity,
+    S.NegativeInfinity,
+    S.ComplexInfinity,
+    S.NaN,
+):
+    for _fact in _assume_defined:
+        getattr(_constant, f"is_{_fact}", None)
 
 P = ParamSpec("P")
 R = TypeVar("R")

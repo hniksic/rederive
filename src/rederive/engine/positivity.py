@@ -404,17 +404,21 @@ def _radical_signs(total: sp.Add) -> Signs | None:
         return None
     for term in total.args:
         found = [factor for factor in sp.Mul.make_args(term) if factor in roots]
-        if len(found) != 1:
+        if not found:
             continue
-        (root,) = found
+        # Several are one root of the product where no radicand is negative.
+        if len(found) > 1 and not all(r.base.is_extended_nonnegative for r in found):
+            continue
+        root = sp.Mul(*found)
+        radicand = sp.Mul(*(factor.base for factor in found))
         coefficient = term / root
         side = sign(coefficient) if coefficient.is_number else None
         rest = total - term
-        if not side or rest.has(root):
+        if not side or rest.has(*found):
             continue
-        if not (root.base.is_extended_real and rest.is_extended_real):
+        if not (radicand.is_extended_real and rest.is_extended_real):
             continue
-        outweighed = _outweighed(side, coefficient, root.base, rest)
+        outweighed = _outweighed(side, coefficient, radicand, rest)
         if outweighed is not None:
             return frozenset({outweighed})
     return None

@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 import sympy as sp
 
-__all__ = ["Rewrite", "attempt", "forced", "larger_than", "pays"]
+__all__ = ["Rewrite", "attempt", "forced", "larger_than", "pays", "rationalized"]
 
 
 Rewrite = Callable[[sp.Basic], sp.Basic]
@@ -68,6 +68,109 @@ def pays(candidate: sp.Basic, previous: sp.Basic) -> bool:
         return sp.count_ops(candidate) < sp.count_ops(previous)
     except Exception:
         return False
+
+
+# SymPy issue, still in 1.15.0rc3: `radsimp` rewrites the denominator with `powdenest(...,
+# force=True)`, which takes every symbol in it for positive, and puts what comes of that
+# back into the answer: `radsimp(x/sqrt(Abs(x)))` is `sqrt(Abs(x))`, though the two have
+# opposite signs for a negative `x`, and `radsimp((sqrt(v**3) + 1)/(v**(3/2) + 1))` is 1,
+# though at `v = -1` the quotient is `I`. The same cause as item R2 of
+# https://github.com/sympy/sympy/issues/31283.
+def rationalized(expression: sp.Basic) -> sp.Basic:
+    """`radsimp` of `expression` where it holds for every value of the variables. A sum of
+    which that can't be told is taken term by term, and of another expression only the
+    denominators under the denominator are cleared.
+
+    What sympy writes otherwise where its variables are positive, as `ABS(x)` or `0^n`,
+    stands under a placeholder meanwhile, and so do a root of a power or product that may
+    be negative, as `SQRT(v^3)`, and a power of a root, as `v^(3/2)`. What is left is
+    arithmetic with roots, where `SQRT(u)^2` is `u` for every `u`. There the one step that
+    needs a sign is the joining of two roots, `SQRT(x)*SQRT(y)` into `SQRT(x*y)`. While
+    the joined root stands for that product, the arithmetic holds for either sign, so an
+    answer is right if it has no root but the ones it started from, and if joining two of
+    these can't give a third.
+    """
+    standing: dict[sp.Basic, sp.Basic] = {}
+    positive = {
+        symbol: sp.Dummy(symbol.name, positive=True)
+        for symbol in sp.ordered(expression.free_symbols)
+        if symbol.is_positive is None
+    }
+    plain = {placeholder: symbol for symbol, placeholder in positive.items()}
+
+    def held(part: sp.Basic, name: str, **known: bool | None) -> sp.Basic:
+        if part not in standing:
+            standing[part] = sp.Dummy(name, **known)
+        return standing[part]
+
+    def opened(node: sp.Basic) -> sp.Basic:
+        if node.is_Atom:
+            return node
+        if isinstance(node, _OPENED):
+            arguments = [opened(argument) for argument in node.args]
+            if any(new is not old for new, old in zip(arguments, node.args)):
+                node = node.func(*arguments)
+        if isinstance(node, (sp.Add, sp.Mul)) or node.is_Atom:
+            return node
+        if isinstance(node, sp.Pow) and (
+            _root_of_compound(node) or _power_of_root(node)
+        ):
+            return held(node, "root")
+        if node.xreplace(positive).xreplace(plain) != node:
+            return held(node, "part", real=node.is_real)
+        return node
+
+    seen = opened(expression)
+    radicands = _radicands(seen)
+    # Of more than two radicands `radsimp` isn't asked: it is slowest there.
+    found = sp.radsimp(seen) if len(radicands) <= 2 else None
+    if found == seen:
+        return expression
+    if found is None or radicands and not _radicands(found) <= radicands:
+        if expression.is_Add:
+            return sp.Add(*(rationalized(term) for term in expression.args))
+        return expression.normal()
+    back = {placeholder: part for part, placeholder in standing.items()}
+    # A part held may hold others.
+    while found.free_symbols & back.keys():
+        found = found.xreplace(back)
+    return found
+
+
+def _radicands(expression: sp.Basic) -> set[sp.Basic]:
+    """What stands under the roots in `expression` that hold a variable, each multiplied
+    out and without its content."""
+    return {
+        sp.expand(power.base).primitive()[1]
+        for power in expression.atoms(sp.Pow)
+        if power.exp.is_Rational and not power.exp.is_Integer and power.free_symbols
+    }
+
+
+#: The heads whose arguments `rationalized` looks into.
+_OPENED = (sp.Add, sp.Mul, sp.Pow, sp.Function)
+
+
+def _root_of_compound(power: sp.Pow) -> bool:
+    """Whether `power` is a root of a power or product not known to be nonnegative."""
+    base, exponent = power.args
+    return (
+        not exponent.is_integer
+        and (base.is_Pow or base.is_Mul)
+        and base.is_nonnegative is not True
+    )
+
+
+def _power_of_root(power: sp.Pow) -> bool:
+    """Whether `power` is a power of a root, like `v^(3/2)`, of a base not known to be
+    nonnegative."""
+    base, exponent = power.args
+    return (
+        exponent.is_Rational
+        and not exponent.is_Integer
+        and abs(exponent.p) != 1
+        and base.is_nonnegative is not True
+    )
 
 
 def _compound(expression: sp.Basic) -> bool:

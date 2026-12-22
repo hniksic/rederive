@@ -518,7 +518,7 @@ CALCULUS_CONCEPTS = [
     ),
     ("8.3", "S ATAN(1, -1)", "3*pi/4"),
     ("8.4", "S ABS(DIF([4*cos(t), sin(t)], t))", "SQRT(16 - 15*COS(t)^2)"),
-    ("lab 8.5", "S ABS(DIF([t - SIN(t), 1 - COS(t)], t))", "SQRT(2 - 2*COS(t))"),
+    ("lab 8.5", "S ABS(DIF([t - SIN(t), 1 - COS(t)], t))", "SQRT(2)*SQRT(1 - COS(t))"),
     (
         "lab 8.5",
         "L [(x/2)^2 + (y/(-3))^2 = 1, 3*x/2 + y = 3] | x, y",
@@ -805,14 +805,14 @@ CALCULUS_CONCEPTS_WITH_ADD_UTIL = [
     (
         "7.3",
         "S DE(k,k/p,t,r,0,1/q)",
-        "r = #e^(-k*t)*(q*#e^(k*t) + p - q)/(p*q)",
+        "r = #e^(-k*t)*(1/q - 1/p) + 1/p",
     ),
     (
         "lab 7.6",
         "S DE(1,SIN(x),x,y,-1,-1)",
-        "y = (SIN(1)/2 + COS(1)/2 - 1)*#e^(-x - 1) - COS(x)/2 + SIN(x)/2",
+        "y = (SQRT(2)*SIN(pi/4 + 1)/2 - 1)*#e^(-x - 1) - SQRT(2)*COS(x + pi/4)/2",
     ),
-    ("lab 7.6", "S DE(k/m,g,t,v,0,0)", "v = g*(m/k - m*#e^(-k*t/m)/k)"),
+    ("lab 7.6", "S DE(k/m,g,t,v,0,0)", "v = g*m*(1 - #e^(-k*t/m))/k"),
     ("lab 7.6", "S DE(0.05,0.05/10,t,r,0,1/2)", "r = 2*#e^(-t/20)/5 + 1/10"),
     (
         "7.4",
@@ -1425,7 +1425,7 @@ EXPLORING_MATH = [
     (
         "ch. 9",
         "S [sin(15deg),sin(18deg),sin(36deg)]",
-        "[SQRT(6)/4 - SQRT(2)/4, SQRT(5)/4 - 1/4, SQRT(5/8 - SQRT(5)/8)]",
+        "[SQRT(6)/4 - SQRT(2)/4, SQRT(5)/4 - 1/4, SQRT(2)*SQRT(5 - SQRT(5))/4]",
     ),
     (
         "p. 108",

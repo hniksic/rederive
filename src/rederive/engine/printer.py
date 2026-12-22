@@ -378,8 +378,10 @@ def _merged_roots(factors: Sequence[sp.Basic]) -> list[sp.Basic]:
     the result is longer.
 
     A rational coefficient and roots of integers may instead be written as a root of a
-    fraction (see `_rational_root`).
+    fraction (see `_rational_root`). Roots of an order over `_ORDER` stay as they are.
     """
+    if any(_is_integer_root(factor) and factor.exp.q > _ORDER for factor in factors):
+        return list(factors)
     found = _rational_root(factors)
     return _integer_roots_merged(factors) if found is None else found
 
@@ -492,6 +494,11 @@ def _rational_root(factors: Sequence[sp.Basic]) -> list[sp.Basic] | None:
 
 #: The largest number `_rational_root` factors.
 _FACTORED = 10**20
+
+#: The largest order of a root of an integer that is merged with others: the integers are
+#: raised to powers up to the order, and a decimal for an exponent, `2^0.3333333333`, has
+#: one in the billions.
+_ORDER = 1000
 
 
 def _raised(base: sp.Basic, power: sp.Basic) -> sp.Basic:

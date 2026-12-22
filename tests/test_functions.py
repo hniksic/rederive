@@ -443,12 +443,12 @@ MAGNITUDES_OF_POWERS = [
     ("ABS(x*(x + y*#i)^2)", "(x^2 + y^2)*ABS(x)"),
     (
         "ABS((x + y*#i - 3/2)^2*(x + y*#i + 3/2)^3)",
-        "(x^2 - 3*x + y^2 + 9/4)*(x^2 + 3*x + y^2 + 9/4)^(3/2)",
+        "(4*x^2 - 12*x + 4*y^2 + 9)*(4*x^2 + 12*x + 4*y^2 + 9)^(3/2)/32",
     ),
     ("SUBST(ABS(a), a, (x + y*#i)^2)", "x^2 + y^2"),
     ("ABS((1 + #i)^5)", "4*SQRT(2)"),
     # A sum is split into its real and imaginary parts.
-    ("ABS((x + y*#i)^2 + 1)", "SQRT(x^4 + x^2*(2*y^2 + 2) + y^4 - 2*y^2 + 1)"),
+    ("ABS((x + y*#i)^2 + 1)", "SQRT(x^2 + y^2 + 2*y + 1)*SQRT(x^2 + y^2 - 2*y + 1)"),
 ]
 
 

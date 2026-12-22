@@ -136,8 +136,12 @@ def _expanded(
 
     Partial fractions are used only if an expansion variable is in the denominator
     (`x/(a^2 - 1)` about `x` has nothing to split over) and the split succeeds.
-    Otherwise it is a polynomial expansion.
+    Otherwise it is a polynomial expansion. A sum is no ratio to split, but each ratio in
+    it is divided out.
     """
+    if expression.is_Add:
+        divided = (_divided_out(term, variables) for term in expression.args)
+        return _polynomial(sp.Add(*divided), variables)
     _, denominator = sp.fraction(expression)
     if denominator.free_symbols & set(variables):
         split = _partial_fractions(expression, variables, amount)
@@ -339,6 +343,31 @@ def _degrees(
 # -- partial fraction expansion ----------------------------------------------
 
 
+def _divided_out(ratio: sp.Expr, variables: tuple[sp.Symbol, ...]) -> sp.Expr:
+    """`ratio` as a polynomial in the primary variable plus a proper ratio, where it is
+    improper: `x/(a*x + 1)` is `1/a - 1/(a*(a*x + 1))`, which Simplify leaves as it is
+    since `a` may be 0."""
+    numerator, denominator = sp.fraction(ratio)
+    primary = _primary(denominator, variables)
+    if primary is None:
+        return ratio
+    try:
+        quotient, remainder = sp.div(numerator, denominator, primary)
+    except sp.PolynomialError:
+        return ratio
+    if quotient == 0:
+        return ratio
+    top, bottom = sp.fraction(sp.together(remainder))
+    return quotient + top / (bottom * denominator)
+
+
+def _primary(
+    denominator: sp.Expr, variables: tuple[sp.Symbol, ...]
+) -> sp.Symbol | None:
+    """The most main expansion variable in `denominator`."""
+    return next((v for v in variables if v in denominator.free_symbols), None)
+
+
 def _partial_fractions(
     expression: sp.Expr, variables: tuple[sp.Symbol, ...], amount: Amount
 ) -> sp.Expr | None:
@@ -352,10 +381,7 @@ def _partial_fractions(
     necessarily the first chosen: `x/(a^2 - 1)` about `x` and `a` splits over `a`.
     """
     numerator, denominator = sp.fraction(expression)
-    primary = next(
-        (variable for variable in variables if variable in denominator.free_symbols),
-        None,
-    )
+    primary = _primary(denominator, variables)
     if primary is None:
         return None
     try:

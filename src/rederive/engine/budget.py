@@ -58,7 +58,6 @@ __all__ = [
     "EXTENDED",
     "NORMALIZING",
     "NORMAL_FORM",
-    "PAIRED",
     "RESPELLED",
     "REWRITING",
     "SUMMED",
@@ -131,12 +130,6 @@ EXTENDED = 1_000_000
 #: minimal polynomial that decides whether a number in a matrix being reduced is zero,
 #: which needs at most 21,000 units in the suite.
 DECIDING = 1_000_000
-
-#: The product of the arguments of two logarithms multiplied out, to see whether they
-#: are conjugates whose logarithms can be taken together (see
-#: `logarithms._Logarithms.conjugates_paired`). The most one needs is 160 units, in the
-#: suite, where the conjugates have two or three terms; this leaves room for larger ones.
-PAIRED = 50_000
 
 
 class OutOfWork(BaseException):

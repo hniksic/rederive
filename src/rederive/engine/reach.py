@@ -17,6 +17,8 @@ import sympy as sp
 __all__ = [
     "EXPANSION",
     "POWER_BITS",
+    "POWER_DIGITS",
+    "digits",
     "expanded_terms",
     "expands_within_reach",
     "explodes",
@@ -127,3 +129,17 @@ def explodes(base: sp.Basic, exponent: sp.Basic) -> bool:
     # exponent's numerator modulo its denominator: with a denominator of 40 digits,
     # `2.13^((1/0.3856)^3)` would never be built.
     return bits * max(exponent.q, abs(exponent.p) // exponent.q) > POWER_BITS
+
+
+#: The most digits the numbers of an evaluated power may have together. `(1 +
+#: SQRT(2))^100` has two forty-digit numbers, `(1 + SQRT(2))^1000` two of nearly four
+#: hundred, which is unreadable compared to the power.
+POWER_DIGITS = 100
+
+
+def digits(value: sp.Expr) -> int:
+    """The digits of the rational numbers in `value`."""
+    return sum(
+        len(str(abs(number.p))) + len(str(number.q)) - 1
+        for number in value.atoms(sp.Rational)
+    )

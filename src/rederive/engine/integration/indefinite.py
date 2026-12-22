@@ -81,7 +81,7 @@ from rederive.engine.integration.special import by_a_definite_rule
 from rederive.engine.printer import shadowed_names
 from rederive.engine.radical import radical_antiderivative
 from rederive.engine.rational import rational_antiderivative
-from rederive.engine.rewriting import attempt, forced
+from rederive.engine.rewriting import attempt, forced, rationalized
 from rederive.engine.signs import folded_signs
 from rederive.engine.trigonometric import trigonometric_antiderivative
 
@@ -234,7 +234,7 @@ def _with_integrand_tidied(head: sp.Basic) -> sp.Basic | None:
             and any(_is_square_root(power, variable) for power in part.atoms(sp.Pow))
             for part in sp.Mul.make_args(denominator)
         ):
-            top, bottom = sp.fraction(sp.radsimp(sp.together(integrand)))
+            top, bottom = sp.fraction(rationalized(sp.together(integrand)))
             candidates.append(sp.cancel(sp.expand(top) / sp.expand(bottom)))
         best = min(candidates, key=sp.count_ops)
         if sp.count_ops(best) > _TIDIER * size:
@@ -1700,7 +1700,7 @@ def _across_the_zeros_of_a_polynomial(head: sp.Basic) -> Candidate | None:
         if reduced is None:
             return None
         value = attempt(
-            reduced, lambda b: sp.radsimp(sp.expand(b.subs(variable, zero)))
+            reduced, lambda b: rationalized(sp.expand(b.subs(variable, zero)))
         )
         # Past a zero where the antiderivative isn't real the integrand isn't either,
         # and the jump there would add an imaginary constant on the real side.
@@ -1800,7 +1800,7 @@ def _real_zeros(
             for other, _ in kinks:
                 if other != factor:
                     right *= other.subs(variable, root)
-            side = attempt(right, lambda r: sp.sign(sp.radsimp(sp.expand(r))))
+            side = attempt(right, lambda r: sp.sign(rationalized(sp.expand(r))))
             if side is None:
                 return None
             if side.is_number and side not in (1, -1):

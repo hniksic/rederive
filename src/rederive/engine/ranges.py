@@ -101,6 +101,11 @@ def range_of(expression: sp.Basic, ranges: dict[sp.Symbol, Range]) -> Range | No
             return None
         return Range(expression, expression, False, False)
     if isinstance(expression, sp.Symbol):
+        # A placeholder for a sealed kernel (see `sealing.Sealed`) takes its kernel's
+        # values.
+        kernel = getattr(expression, "kernel", None)
+        if kernel is not None:
+            return range_of(kernel, ranges)
         return ranges.get(expression) or _assumed(expression)
     if isinstance(expression, sp.Add):
         return _fold(expression.args, ranges, _sum)

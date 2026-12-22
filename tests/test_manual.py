@@ -552,7 +552,7 @@ def test_a_sine_of_a_sixteenth_of_pi_expands_into_radicals():
     # 6.3 p.104: arguments of the form π/n for n a power of two times 1, 3, 5
     # or 15 become algebraic numbers written with radicals.
     assert simp("SIN(pi/24)", Context(trigonometry=Direction.EXPAND)) == (
-        "SQRT(-SQRT(2)/8 - SQRT(6)/8 + 1/2)"
+        "SQRT(2)*SQRT(-SQRT(2) - SQRT(6) + 4)/4"
     )
 
 

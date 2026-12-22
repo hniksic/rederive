@@ -11,6 +11,7 @@ from __future__ import annotations
 import sympy as sp
 
 __all__ = [
+    "folded_product",
     "folded_signs",
     "odd_functions_of_signs",
     "polar_logarithms",
@@ -30,13 +31,13 @@ def folded_signs(expression: sp.Basic) -> sp.Basic:
         # costly.
         return expression
     return expression.replace(
-        lambda e: _folded_product(e) is not None,
-        lambda e: _folded_product(e),
+        lambda e: folded_product(e) is not None,
+        lambda e: folded_product(e),
         simultaneous=False,
     )
 
 
-def _folded_product(expression: sp.Basic) -> sp.Basic | None:
+def folded_product(expression: sp.Basic) -> sp.Basic | None:
     """This product with `ABS(u)`, `SIGN(u)` and `u` folded together, or None.
 
     For real `u`, `ABS(u)*SIGN(u)` and `ABS(u)/SIGN(u)` are `u`, `u/ABS(u)` is
@@ -57,7 +58,8 @@ def _folded_product(expression: sp.Basic) -> sp.Basic | None:
         for argument, exponents in groups.items()
     ]
     candidate = sp.Mul(*rest, *folded)
-    return None if candidate == expression else candidate
+    unfolded = sp.Mul(*rest, *(_written(u, *powers) for u, powers in groups.items()))
+    return None if candidate == unfolded else candidate
 
 
 def _worth_folding(absolute: int, signum: int, bare: int) -> bool:
@@ -78,7 +80,8 @@ def _signed_powers(
 ) -> tuple[dict[sp.Basic, list[int]], list[sp.Basic]]:
     """This product's factors grouped by real argument, plus the remaining factors.
 
-    `ABS(u)^2`, `1/SIGN(u)` and `u` all join the group of `u`. Factors whose argument
+    `ABS(u)^2`, `1/SIGN(u)` and `u` all join the group of `u`, and so does `-u`, with its
+    sign apart: `(5 - w)/ABS(w - 5)` is `-SIGN(w - 5)`. Factors whose argument
     sympy can't prove real, or whose exponent isn't an integer, are kept separately.
 
     So are intervals: `SIGN(INTERVAL(-1, 1))` is a three-point set, not a number the
@@ -102,6 +105,11 @@ def _signed_powers(
             groups.setdefault(argument, [0, 0, 0])[slot] += int(exponent)
         else:
             rest.append(factor)
+    for argument, (absolute, signum, bare) in list(groups.items()):
+        if not (absolute or signum) and any(groups.get(-argument, ())[:2]):
+            del groups[argument]
+            groups[-argument][_BARE] += bare
+            rest.append(sp.S.NegativeOne**bare)
     return groups, rest
 
 

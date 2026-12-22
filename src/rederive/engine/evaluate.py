@@ -6533,14 +6533,16 @@ def _cancelled(value: sp.Basic) -> sp.Basic:
     computes one for `y' - SQRT(y) - x` that is a quotient in `x` and `SQRT(y)` and
     cancels to -2.
     """
+    from rederive.engine.normal import over_one_denominator
+
     if is_simple(value) or isinstance(value, Vector) or not isinstance(value, sp.Expr):
         return value
     try:
         denominator = sp.fraction(value)[1]
         if not denominator.free_symbols or sp.count_ops(value) > _CANCELLED_SIZE:
             return value
-        cancelled = cancelled_over_roots(value)
-        if cancelled is not None and cancelled.free_symbols < value.free_symbols:
+        cancelled = over_one_denominator(value)
+        if cancelled.free_symbols < value.free_symbols:
             return cancelled
     except Exception:
         pass
@@ -6549,38 +6551,6 @@ def _cancelled(value: sp.Basic) -> sp.Basic:
 
 #: The largest argument, in operations, that `_cancelled` cancels.
 _CANCELLED_SIZE = 200
-
-
-def cancelled_over_roots(value: sp.Expr) -> sp.Expr | None:
-    """`value` cancelled as a quotient of polynomials in its variables, their
-    rational powers and the calls in it, each call taken for a variable of its own.
-
-    Each variable raised to fractions with least common denominator `q` is written as
-    the `q`-th power of a new variable `t` standing for its principal `q`-th root, of
-    which each of those powers is a whole power: `y^(3/2)` is `t^3` for `t =
-    SQRT(y)`. That holds whatever `y` is, so the cancelled quotient, with `t` put
-    back, is equal to `value`: `x*(-(x + SQRT(y))/y - x/y)/(y*(x*(x + SQRT(y))/y^2 -
-    x/(2*y^(3/2))))` is -2.
-    """
-    roots: dict[sp.Basic, int] = {}
-    for found in value.atoms(sp.Pow):
-        base, exponent = found.args
-        if base.is_Symbol and exponent.is_Rational and not exponent.is_Integer:
-            roots[base] = math.lcm(roots.get(base, 1), int(exponent.q))
-    if not roots:
-        return sp.cancel(value)
-    standing = {base: sp.Dummy(base.name) for base in sp.ordered(roots)}
-    written = value.replace(
-        lambda e: e.is_Pow and e.base in roots and e.exp.is_Rational,
-        lambda e: standing[e.base] ** int(e.exp * roots[e.base]),
-    )
-    written = written.xreplace(
-        {base: standing[base] ** roots[base] for base in roots}
-    )
-    cancelled = sp.cancel(written)
-    return cancelled.xreplace(
-        {root: base ** sp.Rational(1, roots[base]) for base, root in standing.items()}
-    )
 
 
 def _powered(arguments: Sequence[Node]) -> bool:

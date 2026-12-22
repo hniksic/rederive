@@ -76,7 +76,7 @@ def test_a_quadratic_with_parametric_coefficients_is_integrated_by_its_square(
         # No case for `a = 0`: the pole at `a^2` is only in the constant.
         (
             "INT(x/(SIN(a*x) + 1), x)",
-            "-(LN(2/(COS(a*x) + 1)) - 2*LN(TAN(a*x/2) + 1) + a*x*COT(a*x/2 + pi/4))/a^2",
+            "((2*LN(TAN(a*x/2) + 1) - LN(2/(COS(a*x) + 1)))/a - x*COT(a*x/2 + pi/4))/a",
         ),
     ],
 )
@@ -156,7 +156,7 @@ def test_a_rational_function_of_a_sine_and_cosine_by_the_tables_substitution(
         ),
         (
             "INT(x/((x^2 + 2)*SQRT(x^2 - 1)), x)",
-            "SQRT(3)*ATAN(SQRT(3*x^2 - 3)/3)/3",
+            "SQRT(3)*ATAN(SQRT(3)*SQRT(x^2 - 1)/3)/3",
         ),
     ],
 )
@@ -178,7 +178,7 @@ def test_a_root_of_a_linear_or_quadratic_function_is_integrated_by_the_tables(
         ),
         (
             "INT(1/(SQRT(x + 1)*SQRT(x - 1)), x)",
-            "LN(SQRT(x - 1)/SQRT(x + 1) + 1) - LN(SQRT(x - 1)/SQRT(x + 1) - 1)",
+            "LN(SQRT((x - 1)/(x + 1)) + 1) - LN(SQRT((x - 1)/(x + 1)) - 1)",
         ),
         ("SQRT((x + 1)/(x - 1)) + x", "SQRT((x + 1)/(x - 1)) + x"),
     ],
@@ -211,7 +211,7 @@ def test_a_rational_function_of_exponentials_is_integrated_over_one(text, expect
         ("INT(x^(2*n - 1)*#e^(x^n), x)", "#e^(x^n)*(x^n - 1)/n"),
         (
             "INT(TANH(a*x)^n/COSH(a*x)^2, x)",
-            "(((#e^(a*x) - #e^(-a*x))/(#e^(a*x) + #e^(-a*x)))^(n + 1) - 1)/(a*(n + 1))",
+            "(((#e^(2*a*x) - 1)/(#e^(2*a*x) + 1))^(n + 1) - 1)/(a*(n + 1))",
         ),
     ],
 )
@@ -238,7 +238,7 @@ def test_a_symbolic_power_is_integrated_where_its_derivative_divides(text, expec
         # polynomial factor.
         ("INT(x^49*(3 + 10*x^25)^12, x)", "(130*x^25 - 3)*(10*x^25 + 3)^13/455000"),
         ("INT(x^5*(a + b*x^3)^7, x)", "(8*b*x^3 - a)*(b*x^3 + a)^8/(216*b^2)"),
-        ("INT(x^5/SQRT(1 + x^3), x)", "2*SQRT(x^3 + 1)*(x^3 - 2)/9"),
+        ("INT(x^5/SQRT(1 + x^3), x)", "2*SQRT(x + 1)*SQRT(x^2 - x + 1)*(x^3 - 2)/9"),
         # A logarithm is left to the rational integrator, as is a quotient whose
         # numerator can vanish at zero.
         ("INT(x^5/(1 + x^3)^3, x)", "x^6/(6*(x^3 + 1)^2)"),
@@ -419,8 +419,8 @@ def test_an_integral_a_rewrite_leaves_behind_is_evaluated_too():
 def test_partial_fractions_over_a_sine_leave_only_the_nonelementary_part_standing():
     # The unevaluated integral is a separate term, not put over the common denominator.
     assert simp("INT(x/((SIN(a*x) + 1)*SIN(a*x)), x)") == (
-        "INT(x/SIN(a*x), x) + (LN(2/(COS(a*x) + 1)) - 2*LN(TAN(a*x/2) + 1)"
-        " + a*x*COT(a*x/2 + pi/4))/a^2"
+        "INT(x/SIN(a*x), x) + (x*COT(a*x/2 + pi/4) + (LN(2/(COS(a*x) + 1)) -"
+        " 2*LN(TAN(a*x/2) + 1))/a)/a"
     )
 
 
@@ -454,8 +454,7 @@ def test_an_integral_is_tried_again_once_its_integrand_simplifies(text, expected
         # Products of exponentials are combined, as LAPLACE in INT_APPS.MTH needs.
         (
             "INT(#e^(-a*t)*#e^(-s*t)*SIN(t), t)",
-            "-#e^(-a*t)*(COS(t) + a*SIN(t) + s*SIN(t))/(#e^(s*t)*(a^2 + 2*a*s + s^2"
-            " + 1))",
+            "-#e^(-t*(a + s))*(COS(t) + a*SIN(t) + s*SIN(t))/(a^2 + 2*a*s + s^2 + 1)",
         ),
         # The tables' rule for an exponential times a wave, with irrational slopes.
         (
@@ -485,7 +484,7 @@ def test_an_integral_is_tried_again_once_its_integrand_simplifies(text, expected
         ("INT(SQRT(1 + SINH(x)^2), x)", "#e^x/2 - #e^(-x)/2"),
         (
             "INT(SQRT(COSH(x)^2 - 1), x, -1, 2)",
-            "((#e^2 + #e)*#e^3 + #e^2 + #e)*#e^(-3)/2 - 2",
+            "(#e^4 + #e^3 + #e - 4*#e^2 + 1)*#e^(-2)/2",
         ),
         # `u = COS(t)`, with the cosine inside another function. Half-integer BESSEL_J
         # in BESSEL.MTH needs this one.
@@ -804,8 +803,8 @@ def test_the_rational_part_is_over_factors_and_vanishes_at_zero_where_shorter(
         ("INT(1/(x^6 + 16)^2, x)", " + x/(96*(x^6 + 16))", 270),
         (
             "INT(1/(x^6 + 16)^3, x)",
-            " + x*(11*x^6 + 272)/(18432*(x^12 + 32*x^6 + 256))",
-            322,
+            " + x*(11*x^6 + 272)/(18432*(x^6 + 16)^2)",
+            314,
         ),
         ("INT(1/(x^6 + 2)^2, x)", " + x/(12*(x^6 + 2))", 229),
     ],
@@ -813,9 +812,8 @@ def test_the_rational_part_is_over_factors_and_vanishes_at_zero_where_shorter(
 def test_a_factored_rational_part_does_not_put_the_answer_over_one_denominator(
     text, rational, longest
 ):
-    """If the rational part were factored, Simplify would put the whole answer over one
-    denominator, multiplying the logarithms and arctangents by it and doubling the
-    length. So the rational part stays expanded, as a separate term."""
+    """The rational part stands beside the logarithms and arctangents as a term of its own:
+    over one denominator with them, the answer would be twice as long."""
     answer = simp(text)
     assert answer.endswith(rational)
     assert len(answer) <= longest
@@ -951,7 +949,7 @@ def test_the_constant_is_chosen_for_every_parameter_not_only_the_exponential(
         # `(n + 1)^2` is only in the constant.
         (
             "INT(x^n*LN(x), x)",
-            "(x^(n + 1)*(n + 1)*LN(x) - x^(n + 1) + 1)/(n^2 + 2*n + 1)",
+            "x^(n + 1)*LN(x)/(n + 1) - x^(n + 1)/(n^2 + 2*n + 1) + 1/(n + 1)^2",
         ),
         # An incomplete gamma function, which the notation can't express.
         ("INT(x^n*#e^x, x)", "INT(x^n*#e^x, x)"),
@@ -1041,10 +1039,10 @@ def test_an_antiderivative_is_written_in_radicals_where_the_roots_are_known():
         " + SQRT(3)*2^(2/3)*x + 2*2^(1/3))/192"
     )
     assert simp("INT(1/(x^5 + 16), x)") == (
-        "SQRT(5 - SQRT(5))*2^(3/10)*ATAN(SQRT(5 - SQRT(5))*((5*2^(7/10)"
-        " + 400000^(1/10))*x - 5*SQRT(2) - 3*SQRT(10))/20)/80 + SQRT(SQRT(5)"
-        " + 5)*2^(3/10)*ATAN(SQRT(SQRT(5) + 5)*((5*2^(7/10) - 400000^(1/10))*x"
-        " + 3*SQRT(10) - 5*SQRT(2))/20)/80 + (SQRT(5)*2^(4/5) - 2^(4/5))*LN(x^2"
+        "SQRT(5 - SQRT(5))*2^(3/10)*ATAN(SQRT(SQRT(5) + 5)*400000^(1/10)*x/10"
+        " - SQRT(5)*SQRT(2*SQRT(5) + 5)/5)/80 + SQRT(SQRT(5)"
+        " + 5)*2^(3/10)*ATAN(SQRT(5 - SQRT(5))*400000^(1/10)*x/10 + SQRT(5)*SQRT(5"
+        " - 2*SQRT(5))/5)/80 + (SQRT(5)*2^(4/5) - 2^(4/5))*LN(x^2"
         " + (SQRT(5)*2^(4/5) - 2^(4/5))*x/2 + 2*2^(3/5))/320 - (SQRT(5)*2^(4/5)"
         " + 2^(4/5))*LN(x^2 - (SQRT(5)*2^(4/5) + 2^(4/5))*x/2 + 2*2^(3/5))/320"
         " + 2^(4/5)*LN(x + 2^(4/5))/80"
@@ -1406,14 +1404,14 @@ def test_an_antiderivative_pairs_roots_whose_radicals_are_written_apart():
     answers 0 from 0 to 1.
     """
     assert simp("INT(1/(x^8 + 1), x)") == (
-        "-SQRT(2 - SQRT(2))*ATAN(-2*x/SQRT(2 - SQRT(2)) + SQRT(2) + 1)/8 "
-        "+ SQRT(2 - SQRT(2))*ATAN(2*x/SQRT(2 - SQRT(2)) + SQRT(2) + 1)/8 "
-        "+ SQRT(SQRT(2) + 2)*ATAN(2*x/SQRT(SQRT(2) + 2) + SQRT(2) - 1)/8 "
-        "+ SQRT(SQRT(2) + 2)*ATAN(2*x/SQRT(SQRT(2) + 2) - SQRT(2) + 1)/8 "
-        "- SQRT(2 - SQRT(2))*LN(x^2 - SQRT(2 - SQRT(2))*x + 1)/16 "
-        "+ SQRT(2 - SQRT(2))*LN(x^2 + SQRT(2 - SQRT(2))*x + 1)/16 "
-        "- SQRT(SQRT(2) + 2)*LN(x^2 - SQRT(SQRT(2) + 2)*x + 1)/16 "
-        "+ SQRT(SQRT(2) + 2)*LN(x^2 + SQRT(SQRT(2) + 2)*x + 1)/16"
+        "-SQRT(2 - SQRT(2))*ATAN(-SQRT(2)*SQRT(SQRT(2) + 2)*x + SQRT(2) + 1)/8"
+        " + SQRT(2 - SQRT(2))*ATAN(SQRT(2)*SQRT(SQRT(2) + 2)*x + SQRT(2) + 1)/8"
+        " + SQRT(SQRT(2) + 2)*ATAN(SQRT(2)*SQRT(2 - SQRT(2))*x + SQRT(2) - 1)/8"
+        " + SQRT(SQRT(2) + 2)*ATAN(SQRT(2)*SQRT(2 - SQRT(2))*x - SQRT(2) + 1)/8"
+        " - SQRT(2 - SQRT(2))*LN(x^2 - SQRT(2 - SQRT(2))*x + 1)/16 + SQRT(2"
+        " - SQRT(2))*LN(x^2 + SQRT(2 - SQRT(2))*x + 1)/16 - SQRT(SQRT(2)"
+        " + 2)*LN(x^2 - SQRT(SQRT(2) + 2)*x + 1)/16 + SQRT(SQRT(2) + 2)*LN(x^2"
+        " + SQRT(SQRT(2) + 2)*x + 1)/16"
     )
     between = to_sympy(parse_expression(simp("INT(1/(x^8 + 1), x, 0, 1)"), ParseState()).node)
     assert abs(float(between.evalf(30)) - 0.924651705775538) < 1e-12
@@ -2229,7 +2227,7 @@ def test_a_step_function_is_integrated_between_its_jumps(text, expected):
 PERIODIC_INTEGRALS = [
     ("INT(#e^(-t/10)*STEP(SIN(t)), t, 0, inf)", "10/(#e^(-pi/10) + 1)"),
     ("INT(#e^(-s*t)*SIGN(SIN(t)), t, 0, inf)", "(#e^(pi*s) - 1)/(s*(#e^(pi*s) + 1))"),
-    ("INT(#e^(-t)*(t - FLOOR(t)), t, 0, inf)", "(2 - #e)/(1 - #e)"),
+    ("INT(#e^(-t)*(t - FLOOR(t)), t, 0, inf)", "(#e - 2)/(#e - 1)"),
     # With a parameter of unknown sign, where it is positive.
     (
         "INT(#e^(-a*t)*SIGN(SIN(t)), t, 0, inf)",
@@ -2238,7 +2236,7 @@ PERIODIC_INTEGRALS = [
     ),
     (
         "INT(#e^(-a*t)*CEILING(t), t, 0, inf)",
-        "IF(a > 0, -1/(a*(#e^(-a) - 1)), INT(-#e^(-a*t)*FLOOR(-t), t, 0, inf))",
+        "IF(a > 0, -#e^a/(a*(1 - #e^a)), INT(-#e^(-a*t)*FLOOR(-t), t, 0, inf))",
     ),
     # A power of -1 has twice the period of the floor in its exponent.
     ("INT(#e^(-t)*(-1)^FLOOR(t), t, 0, inf)", "(#e - 1)/(#e + 1)"),
@@ -2436,10 +2434,10 @@ def test_the_jumps_of_a_step_over_many_periods_are_counted_with_a_parameter():
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("LAPLACE(STEP(SIN(t)), t, s)", "1/(s*(#e^(-pi*s) + 1))"),
+        ("LAPLACE(STEP(SIN(t)), t, s)", "#e^(pi*s)/(s*(#e^(pi*s) + 1))"),
         (
             "LAPLACE(ATAN(TAN(t)), t, s)",
-            "(pi*s*#e^(-pi*s/2) + #e^(-pi*s) - 1)/(s^2*(#e^(-pi*s) - 1))",
+            "-(#e^(pi*s) - pi*s*#e^(pi*s/2) - 1)/(s^2*(1 - #e^(pi*s)))",
         ),
     ],
 )

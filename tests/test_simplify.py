@@ -50,8 +50,14 @@ from test_matrices import (
     VECTORS,
 )
 
-from rederive.engine import pipeline, printer, sealing
-from rederive.engine.computing import Context, from_sympy, simplify, to_sympy
+from rederive.engine import pipeline, printer, sealing, surds
+from rederive.engine.computing import (
+    Context,
+    approx,
+    from_sympy,
+    simplify,
+    to_sympy,
+)
 from rederive.engine.context import (
     Angle,
     Branch,
@@ -118,63 +124,106 @@ RADICALS = [
     ("1.075^(1/12)", "(43/40)^(1/12)"),
     ("(1/40)^(1/12)", "1/40^(1/12)"),
     ("(2/3)^(1/4)", "54^(1/4)/3"),
-    ("SQRT(4 - 2*SQRT(3))", "SQRT(3) - 1"),
     ("SQRT(2)*SQRT(3)", "SQRT(6)"),
-    # A cube root denests when the radicand is the cube of a sum of surds. Sympy
-    # only denests square roots, so this factors the minimal polynomial over the
-    # field the surds generate.
-    ("(243*SQRT(5) - 294*SQRT(3))^(1/3)", "3*SQRT(5) - 2*SQRT(3)"),
-    ("(10 + 6*SQRT(3))^(1/3)", "SQRT(3) + 1"),
-    # Denesting counts as simpler even when the result is no shorter: the cube of the
-    # golden ratio is `2 + SQRT(5)`, and `SQRT(2 + SQRT(3))` is two surds over two. A
-    # root that does not denest stays.
-    ("(2 + SQRT(5))^(1/3)", "SQRT(5)/2 + 1/2"),
-    ("SQRT(2 + SQRT(3))", "SQRT(6)/2 + SQRT(2)/2"),
-    ("SQRT(4 + SQRT(15))", "SQRT(10)/2 + SQRT(6)/2"),
-    ("x*SQRT(2 + SQRT(3))", "(SQRT(6) + SQRT(2))*x/2"),
-    ("SQRT(1 + SQRT(2))", "SQRT(SQRT(2) + 1)"),
-    # An integer power of a sum of surds, or its reciprocal, is written as an element
-    # of the field they span, even if that is longer. Expand gives the same result.
-    ("(1 + SQRT(2))^2", "2*SQRT(2) + 3"),
-    ("(1 + SQRT(2))^5", "29*SQRT(2) + 41"),
-    ("(1 + SQRT(2))^(-3)", "5*SQRT(2) - 7"),
-    ("1/(1 + SQRT(2))^2", "3 - 2*SQRT(2)"),
     ("(1 + 2^(1/3))^3", "3*2^(2/3) + 3*2^(1/3) + 3"),
-    ("(SQRT(2) + SQRT(3) + SQRT(5))^4", "56*SQRT(15) + 64*SQRT(10) + 80*SQRT(6) + 224"),
+    ("EXPAND((SQRT(2) + 1)^3)", "5*SQRT(2) + 7"),
+    ("EXPAND((1 + 2^(1/3))^3)", "3*2^(2/3) + 3*2^(1/3) + 3"),
+    # The factors with `#i` are multiplied together, and a real one stays a factor.
     ("(2 + #i)^3", "2 + 11*#i"),
     ("(2 - #i)^2", "3 - 4*#i"),
-    ("(1 + SQRT(2))^5*x", "(29*SQRT(2) + 41)*x"),
-    # The factors with `#i` are multiplied together, and a real one stays a factor.
     ("(1 + #i)*(SQRT(2) + SQRT(2)*#i)*x", "2*SQRT(2)*#i*x"),
     ("(1 + #i)/(1 - #i)*x", "#i*x"),
     ("SQRT(5)*(2 + #i)*x/5", "SQRT(5)*(2 + #i)*x/5"),
     ("x*(#i*a + #i*b)", "#i*x*(a + b)"),
     ("#i*z*(#i*b + 2*#i)", "-z*(b + 2)"),
     ("#i*a - #i*b", "#i*(a - b)"),
-    ("EXPAND((SQRT(2) + 1)^3)", "5*SQRT(2) + 7"),
-    ("EXPAND((1 + 2^(1/3))^3)", "3*2^(2/3) + 3*2^(1/3) + 3"),
-    # A power whose value would run to hundreds of digits keeps its exponent, and a
-    # power involving a transcendental or a variable is not expanded.
-    ("(1 + SQRT(2))^1000", "(SQRT(2) + 1)^1000"),
+    # A power with a transcendental or a variable is not multiplied out.
     ("(1 + pi)^2", "(pi + 1)^2"),
     ("(x + SQRT(2))^2", "(x + SQRT(2))^2"),
     ("(x + 1)^5", "(x + 1)^5"),
+]
+
+#: Numbers built from square roots, which have one writing: a sum of rationals times
+#: square roots of square-free integers, whatever its length (see `surds`).
+SURDS = [
+    # Products and powers are multiplied out.
+    ("(1 + SQRT(2))*(1 + SQRT(3))", "SQRT(6) + SQRT(3) + SQRT(2) + 1"),
+    ("SQRT(2)*(SQRT(2) - 1)", "2 - SQRT(2)"),
+    ("(1 + SQRT(2))^2", "2*SQRT(2) + 3"),
+    ("(1 + SQRT(2))^5", "29*SQRT(2) + 41"),
+    ("(SQRT(2) + SQRT(3) + SQRT(5))^4", "56*SQRT(15) + 64*SQRT(10) + 80*SQRT(6) + 224"),
+    # A value of hundreds of digits keeps its power.
+    ("(1 + SQRT(2))^1000", "(SQRT(2) + 1)^1000"),
+    # Denominators are rational.
+    ("1/(SQRT(5) - 1)", "SQRT(5)/4 + 1/4"),
+    ("1/(1 + SQRT(2) + SQRT(3))", "SQRT(2)/4 - SQRT(6)/4 + 1/2"),
+    ("SQRT(2)/(SQRT(2) + 1)", "2 - SQRT(2)"),
+    ("1/(1 + SQRT(2))^2", "3 - 2*SQRT(2)"),
+    ("(1 + SQRT(2))^(-3)", "5*SQRT(2) - 7"),
+    ("1/(2^(1/4) + 1)", "2^(3/4) + 2^(1/4) - SQRT(2) - 1"),
+    # But for an odd root, below the line or in a product.
+    ("1/(2^(1/3) + 1)", "1/(2^(1/3) + 1)"),
+    ("(2^(1/3) + 1)*(3^(1/3) + 1)", "(2^(1/3) + 1)*(3^(1/3) + 1)"),
+    ("5^(1/3)/(SQRT(2) + 1)", "5^(1/3)*(SQRT(2) - 1)"),
+    # A root is denested where its value is such a sum.
+    ("SQRT(4 - 2*SQRT(3))", "SQRT(3) - 1"),
+    ("SQRT(5 + 2*SQRT(6))", "SQRT(3) + SQRT(2)"),
+    ("SQRT(2 + SQRT(3))", "SQRT(6)/2 + SQRT(2)/2"),
+    ("SQRT(4 + SQRT(15))", "SQRT(10)/2 + SQRT(6)/2"),
+    ("SQRT(1 + SQRT(2))", "SQRT(SQRT(2) + 1)"),
+    # So is an odd root, for which `2 + SQRT(5)` is the cube of the golden ratio and `5 +
+    # 3*SQRT(3)` half that of `1 + SQRT(3)`.
+    ("(243*SQRT(5) - 294*SQRT(3))^(1/3)", "3*SQRT(5) - 2*SQRT(3)"),
+    ("(10 + 6*SQRT(3))^(1/3)", "SQRT(3) + 1"),
+    ("(2 + SQRT(5))^(1/3)", "SQRT(5)/2 + 1/2"),
+    ("(3*SQRT(3) + 5)^(1/3)", "2^(2/3)*(SQRT(3) + 1)/2"),
+    ("(1 + SQRT(2))^(1/3)", "(SQRT(2) + 1)^(1/3)"),
+    # A root of a sum that is left stands alone in its term.
+    ("1/SQRT(1 + SQRT(2))", "SQRT(SQRT(2) - 1)"),
+    ("(1 + SQRT(2))*SQRT(1 + SQRT(2))", "SQRT(5*SQRT(2) + 7)"),
+    (
+        "SQRT(1 + SQRT(2))*SQRT(1 + SQRT(3))",
+        "SQRT(SQRT(6) + SQRT(3) + SQRT(2) + 1)",
+    ),
+    ("SQRT(SQRT(2) + 2 + 2*SQRT(1 + SQRT(2)))", "SQRT(SQRT(2) + 1) + 1"),
+    # Roots nested too deep for that stay as they are.
+    (
+        "1/SQRT(2 + SQRT(2 + SQRT(2 + SQRT(2 + SQRT(2)))))",
+        "1/SQRT(SQRT(SQRT(SQRT(SQRT(2) + 2) + 2) + 2) + 2)",
+    ),
     # The quotient from 3.8 p.47. None of the four roots simplifies on its own, but
-    # the numerator is `(SQRT(3) + 1)^(3/2)` and the denominator twice that, so the
-    # whole quotient lies in the field of `SQRT(3)`.
+    # the numerator is `(SQRT(3) + 1)^(3/2)` and the denominator twice that.
     ("(SQRT(SQRT(3) + 1) + SQRT(3*SQRT(3) + 3))/SQRT(24*SQRT(3) + 40)", "1/2"),
-    # The value need not be rational, only in that field.
     (
         "SQRT(3)*(SQRT(SQRT(3) + 1) + SQRT(3*SQRT(3) + 3))/SQRT(24*SQRT(3) + 40)",
         "SQRT(3)/2",
     ),
-    # A variable factor doesn't prevent it.
-    ("x*(SQRT(SQRT(3) + 1) + SQRT(3*SQRT(3) + 3))/SQRT(24*SQRT(3) + 40)", "x/2"),
-    # Combined differently, the same roots stay: the value `(SQRT(3) + 1)^(3/2)/2`
-    # is one root deeper than the field, so there is no shorter spelling.
     (
         "(SQRT(SQRT(3) + 1) + SQRT(3*SQRT(3) + 3))^2/SQRT(24*SQRT(3) + 40)",
-        "(SQRT(3*SQRT(3) + 3) + SQRT(SQRT(3) + 1))^2/SQRT(24*SQRT(3) + 40)",
+        "SQRT(2)*SQRT(3*SQRT(3) + 5)/2",
+    ),
+    # In a product with anything else the numbers are one factor, over one denominator.
+    ("x*(1 + SQRT(2))*(1 + SQRT(3))", "(SQRT(6) + SQRT(3) + SQRT(2) + 1)*x"),
+    ("x/(SQRT(5) - 1)", "(SQRT(5) + 1)*x/4"),
+    ("2*(SQRT(2) + 1)*x", "(2*SQRT(2) + 2)*x"),
+    ("pi/(SQRT(5) - 1)", "pi*(SQRT(5) + 1)/4"),
+    ("(1 + SQRT(2))^5*x", "(29*SQRT(2) + 41)*x"),
+    ("x*SQRT(2 + SQRT(3))", "(SQRT(6) + SQRT(2))*x/2"),
+    ("x*(SQRT(SQRT(3) + 1) + SQRT(3*SQRT(3) + 3))/SQRT(24*SQRT(3) + 40)", "x/2"),
+    # A quotient of polynomials over them cancels.
+    ("(x^2 - 2)/(x - SQRT(2))", "x + SQRT(2)"),
+    ("(x^2 - 2)/(x^2 - 2*SQRT(2)*x + 2)", "(x + SQRT(2))/(x - SQRT(2))"),
+    # The powers of one unit have one base, the least unit above 1.
+    ("(12*SQRT(2) + 17)^n", "(SQRT(2) + 1)^(4*n)"),
+    ("(SQRT(2) - 1)^n", "(SQRT(2) + 1)^(-n)"),
+    ("(SQRT(5)/2 + 3/2)^n", "(SQRT(5)/2 + 1/2)^(2*n)"),
+    ("(2*SQRT(6) + 5)^n", "(2*SQRT(6) + 5)^n"),
+    ("(12*SQRT(2) + 17)^n - (SQRT(2) + 1)^(4*n)", "0"),
+    ("(12*SQRT(2) + 17)^n + (SQRT(2) + 1)^(4*n)", "2*(SQRT(2) + 1)^(4*n)"),
+    (
+        "(SQRT(2) - 1)^(4*n)*(3/4 - SQRT(2)/2) "
+        "+ (SQRT(2) + 1)^(-4*n)*(SQRT(2)/2 - 3/4)",
+        "0",
     ),
 ]
 
@@ -217,10 +266,24 @@ COMBINATORIAL = [
 
 
 @pytest.mark.parametrize(
-    ("text", "expected"), ARITHMETIC + RATIONAL + RADICALS + COMBINATORIAL, ids=str
+    ("text", "expected"),
+    ARITHMETIC + RATIONAL + RADICALS + SURDS + COMBINATORIAL,
+    ids=str,
 )
 def test_numbers_and_algebra(text, expected):
     assert simp(text) == expected
+
+
+@pytest.mark.parametrize("text", [text for text, _ in SURDS], ids=str)
+def test_a_number_over_roots_keeps_its_value(text):
+    point = {"x": sp.Rational(-7, 3), "n": sp.Rational(5, 4)}
+
+    def value(node):
+        expression = to_sympy(node)
+        return expression.subs({s: point[s.name] for s in expression.free_symbols})
+
+    before, after = value(parse(text)), value(simplify(parse(text), Context()).node)
+    assert abs(sp.N(before - after, 30)) < 1e-9 * max(1, abs(sp.N(before, 30)))
 
 
 def test_a_terms_surd_coefficient_is_rationalized_beside_other_terms():
@@ -503,15 +566,17 @@ def test_a_sum_over_two_powers_of_one_thing_is_written_over_the_higher():
     a quotient into a sum over two powers of the denominator, where the original
     writes one ratio, whose numerator (`1` in the first case) is often the point.
 
-    It applies only where it shortens the sum. `1/SQRT(x) + 1/x` over `x^(3/2)` is
-    longer, and the original leaves it alone. The original also leaves the first
-    case's sum alone if typed directly - the expression has two fixed points, and
-    this test follows the original's answer for the question asked.
+    It applies only where it shortens the sum: `x/SQRT(x + 1) + 1/(x + 1)` over
+    `(x + 1)^(3/2)` is longer. `1/SQRT(x + 1) + 1/(x + 1)` stays too: a sum is written
+    over a root only where the base is its generator, here `x`. The original also leaves
+    the first case's sum alone if typed directly - the expression has two fixed points,
+    and this test follows the original's answer for the question asked.
     """
     assert simp("DIF(x/SQRT(1 - x^2), x)") == "1/(1 - x^2)^(3/2)"
     assert simp("DIF(x^3/SQRT(x^2 + 1), x)") == "x^2*(2*x^2 + 3)/(x^2 + 1)^(3/2)"
     assert simp("1/(x + 1)^(3/2) + 1/SQRT(x + 1)") == "(x + 2)/(x + 1)^(3/2)"
-    assert simp("1/SQRT(x) + 1/x") == "1/SQRT(x) + 1/x"
+    assert simp("x/SQRT(x + 1) + 1/(x + 1)") == "x/SQRT(x + 1) + 1/(x + 1)"
+    assert simp("1/SQRT(x + 1) + 1/(x + 1)") == "1/SQRT(x + 1) + 1/(x + 1)"
 
 
 def test_no_denominator_carries_a_denominator_of_its_own():
@@ -532,40 +597,276 @@ def test_the_order_list_decides_what_gets_multiplied_out():
     assert simp("(x + 1)^9 + y", Context(order=("y", "x", "z"))) == "y + (x + 1)^9"
 
 
-#: A quotient in variables and their roots cancels, each root taken for a variable
-#: whose power the variable is.
+#: What stands under roots is a polynomial variable in its least root: `x` is `t^2` and
+#: `SQRT(x)` is `t`. Sums and quotients are written as those of `t` are.
 OVER_ROOTS = [
-    ("x*(-(x + SQRT(y))/y - x/y)/(y*(x*(x + SQRT(y))/y^2 - x/(2*y^(3/2))))", "-2"),
+    # A quotient cancels, below the line and above it.
+    ("(x - 1)/(x^(1/3) - 1)", "x^(2/3) + x^(1/3) + 1"),
+    ("(x - SQRT(x))/(x - 1)", "SQRT(x)/(SQRT(x) + 1)"),
     ("(x*SQRT(y) + y)/(x + SQRT(y))", "SQRT(y)"),
+    ("x*(-(x + SQRT(y))/y - x/y)/(y*(x*(x + SQRT(y))/y^2 - x/(2*y^(3/2))))", "-2"),
+    ("(x - 2)/(SQRT(x) - SQRT(2))", "SQRT(x) + SQRT(2)"),
+    ("(SQRT(x) + x)/x^2", "(SQRT(x) + 1)/x^(3/2)"),
+    ("(x^(5/2) + x^3)/x^2", "x + SQRT(x)"),
+    # ODE.MTH's canonic forms read the denominator, that of the Bessel equation.
+    ("(4*x^(18/7) - 3*x^2)/(4*x^4)", "(4*x^(4/7) - 3)/(4*x^2)"),
+    # The base may be a sum, a call, a constant, or the magnitude of what is squared.
+    ("((x + 1)^(1/3) - 1)/((x + 1)^(1/6) - 1)", "(x + 1)^(1/6) + 1"),
+    ("(x + 1 + SQRT(x + 1))/SQRT(x + 1)", "SQRT(x + 1) + 1"),
+    ("(ATAN(x) - 1)/(SQRT(ATAN(x)) - 1)", "SQRT(ATAN(x)) + 1"),
+    ("(SQRT(pi)*x + pi)/SQRT(pi)", "x + SQRT(pi)"),
+    ("x^2/ABS(x)^(3/2)", "SQRT(ABS(x))"),
+    # What does not cancel stays, as `x/(x + 1)` and `(x - 1)/(x + 1)` do.
+    ("SQRT(x)/(SQRT(x) + 1)", "SQRT(x)/(SQRT(x) + 1)"),
+    ("(SQRT(x) - 1)/(SQRT(x) + 1)", "(SQRT(x) - 1)/(SQRT(x) + 1)"),
+    ("1 - 1/(SQRT(x) + 1)", "1 - 1/(SQRT(x) + 1)"),
+    # A product stays one, as `x*(1 - x^2)` does.
+    ("x^(1/3)*(1 - x^(2/3))", "x^(1/3)*(1 - x^(2/3))"),
+    ("(r^2 - (r*y)^(4/3))*(r*y)^(2/3)/r^2", "(r^2 - (r*y)^(4/3))*(r*y)^(2/3)/r^2"),
+    ("SQRT(x)*(y + 1)", "SQRT(x)*(y + 1)"),
+    # DUG newsletter 60, ROSETTE.DFW: the deltoid's `x = t*(r^2 - t^2)/r^2` at
+    # `t = (y^2*r^2/x)^(1/3)`. Derive 6 gives `SIGN(x^(2/3))*ABS(r*y)^(2/3)/x^(1/3) -
+    # y^2/x`.
+    (
+        "SUBST(t*(r^2 - t^2)/r^2, t, (y^2*r^2/x)^(1/3))",
+        "(ABS(r)^(2/3) - (1/x)^(2/3)*ABS(y)^(4/3))*(1/x)^(1/3)*ABS(y)^(2/3)",
+    ),
+    # A sum goes over one denominator and is divided out, as `1/x + 1/x^2` and
+    # `x^2/(x + 1) + y` are.
+    ("1/SQRT(x) + 1/x", "(SQRT(x) + 1)/x"),
+    ("1/(SQRT(x) + 1) + 1/(SQRT(x) - 1)", "2*SQRT(x)/(x - 1)"),
+    ("x/(SQRT(x) + 1) + y", "SQRT(x) + y + 1/(SQRT(x) + 1) - 1"),
+    # Under another root too, and only up to a degree that can be read.
+    ("SQRT((x + y)/SQRT(x))", "SQRT((x + y)/SQRT(x))"),
+    ("SQRT((x + 1)/x^(1/3))", "SQRT((x + 1)/x^(1/3))"),
+    ("x^400/(x^(1/12) + 1) + y", "y + x^400/(x^(1/12) + 1)"),
+    (
+        "1/(SQRT(x) + 1) + 1/(x^(1/3) + 1) + 1/(x^(1/5) + 1)",
+        "1/(SQRT(x) + 1) + 1/(x^(1/3) + 1) + 1/(x^(1/5) + 1)",
+    ),
 ]
 
 
 @pytest.mark.parametrize(("text", "expected"), OVER_ROOTS, ids=str)
-def test_a_quotient_in_roots_of_its_variables_cancels(text, expected):
+def test_roots_of_one_base_are_written_as_powers_of_one_variable(text, expected):
     assert simp(text) == expected
 
 
-#: A denominator linear in one square root is multiplied by its conjugate where the
-#: rationalized denominator then cancels, and left alone where it doesn't.
-OVER_CONJUGATES = [
+@pytest.mark.parametrize(("text", "expected"), OVER_ROOTS, ids=str)
+def test_a_quotient_over_roots_keeps_its_value(text, expected):
+    """Wherever the quotient is defined, its answer is, with the same value."""
+    samples = [sp.Rational(p, q) for p, q in ((-7, 5), (0, 1), (1, 3), (1, 1), (5, 2))]
+    given, answer = (to_sympy(parse(t), Context()).doit() for t in (text, expected))
+    symbols = sorted(given.free_symbols | answer.free_symbols, key=str)
+    for values in itertools.product(samples, repeat=len(symbols)):
+        point = dict(zip(symbols, values))
+        value = given.subs(point)
+        if value.has(sp.zoo, sp.nan, sp.oo):
+            continue
+        assert abs(complex((value - answer.subs(point)).evalf(30))) < 1e-20, point
+
+
+def test_a_sum_is_divided_out_where_the_leading_coefficient_is_a_number():
+    """`1/a - 1/(a*(a*x + 1)) + y` would be undefined for `a = 0`. A factor common to the
+    denominator's coefficients is no part of the leading one."""
+    divided = "y + 1/a - 1/(a*(x + 1))"
+    assert simp("x/(a*x + a) + y") == divided
+    assert simp(divided) == divided
+    assert simp("SQRT(x)/(a*SQRT(x) + a) + y") == "y + 1/a - 1/(a*(SQRT(x) + 1))"
+    assert simp("x/(a*x + 1) + y") == "y + x/(a*x + 1)"
+    assert simp("SQRT(x)/(a*SQRT(x) + 1) + y") == "y + SQRT(x)/(a*SQRT(x) + 1)"
+    assert simp("1/(a*x + 1) + a*x/(a*x + 1) + x*z") == "x*z + 1"
+
+
+#: A factor of a quotient crosses the line as its conjugate where that leaves nothing new
+#: behind, two conjugates on one side are multiplied, and any other quotient stays.
+CONJUGATES = [
+    # Below the line: the norm is a number.
+    ("1/(SQRT(q^2 + 1) - q)", "SQRT(q^2 + 1) + q"),
+    ("a/(SQRT(q^2 + 4) - q)", "a*(SQRT(q^2 + 4) + q)/4"),
+    ("y/(SQRT(x + 1) + SQRT(x))", "y*(SQRT(x + 1) - SQRT(x))"),
+    ("1/(SQRT(q^2 + 1) - q)^2", "(SQRT(q^2 + 1) + q)^2"),
+    ("#i/(SQRT(q^2 + 4) - q)", "#i*(SQRT(q^2 + 4) + q)/4"),
+    ("t^2 - 4/(SQRT(a^2 + 1) + a)", "-4*SQRT(a^2 + 1) + 4*a + t^2"),
+    # The norm is cancelled by what stands above.
+    ("(q^2 + 1)/(SQRT(q^2 + 2) - 1)", "SQRT(q^2 + 2) + 1"),
     ("(x + 1)/(SQRT(x + 2) + 1)", "SQRT(x + 2) - 1"),
     ("(x^2 - 1)/(x - SQRT(2*x^2 - 1))", "-SQRT(2*x^2 - 1) - x"),
-    # A solution of a trigonometric system in Reuleaux.dfw (Derive User Group
-    # Newsletter 108); its two roots have one radicand up to a factor 3.
+    ("(q^2 + 1)^2/(SQRT(q^2 + 2) - 1)^3", "(SQRT(q^2 + 2) + 1)^2/(SQRT(q^2 + 2) - 1)"),
+    # Above the line: the norm is cancelled by what stands below.
+    ("(SQRT(q^2 + 2) + 1)/(q^2 + 1)", "1/(SQRT(q^2 + 2) - 1)"),
+    ("(y + y*SQRT(x + 1))/x", "y/(SQRT(x + 1) - 1)"),
+    ("(1 - SQRT(1 - a))/a", "1/(SQRT(1 - a) + 1)"),
+    # A sum that the denominator divides. A solution of a trigonometric system in
+    # Reuleaux.dfw (Derive User Group Newsletter 108); its two roots have one radicand up
+    # to a factor 3.
     (
         "-(a*SQRT(-3*x^2 + 6*a*x + 9*a^2) + x*SQRT(-x^2 + 2*a*x + 3*a^2) + a*SQRT(-x^2"
         " + 2*a*x + 3*a^2) - SQRT(3)*x^2 - (1 - 4*SQRT(3))*a*x - (SQRT(3) - 5)*a^2)"
         "/(SQRT(3)*SQRT(-x^2 + 2*a*x + 3*a^2) - x + 5*a)",
         "-SQRT(-x^2 + 2*a*x + 3*a^2)/2 - SQRT(3)*x/2 + (SQRT(3)/2 - 1)*a",
     ),
+    # Conjugates on one side, as often as both occur, and a cube root's cofactor.
+    ("(SQRT(a^2 + 1) + a)*(SQRT(a^2 + 1) - a)", "1"),
+    ("(SQRT(q^2 + 1) + q)^2*(SQRT(q^2 + 1) - q)", "SQRT(q^2 + 1) + q"),
+    ("x*(SQRT(x + 1) - SQRT(x))*(SQRT(x + 1) + SQRT(x))", "x"),
+    ("(SQRT(x^2 + y^2) - x)*(SQRT(x^2 + y^2) + x)", "y^2"),
+    ("(x + SQRT(2))*(x - SQRT(2))", "x^2 - 2"),
+    ("(x^(1/3) - 1)*(x^(2/3) + x^(1/3) + 1)", "x - 1"),
+    # What fits neither case stays, and so do sums without a root in common.
+    ("1/(SQRT(q^2 + 2) - 1)", "1/(SQRT(q^2 + 2) - 1)"),
+    ("1/(SQRT(q^2 + 1) + q^2 + 2)", "1/(SQRT(q^2 + 1) + q^2 + 2)"),
+    (
+        "(SQRT(q^2 + 2) + 1)/(SQRT(q^2 + 2) - 1)",
+        "(SQRT(q^2 + 2) + 1)/(SQRT(q^2 + 2) - 1)",
+    ),
+    (
+        "(SQRT(u) - SQRT(v))/(SQRT(u) + SQRT(v)) + x*SQRT(w)",
+        "SQRT(w)*x + (SQRT(u) - SQRT(v))/(SQRT(u) + SQRT(v))",
+    ),
+    ("(x - 1)/(SQRT(1 - x) - x + 1)", "-SQRT(1 - x)/(SQRT(1 - x) + 1)"),
+    (
+        "(x + 1)^(-1/2)/(-(x + 1)) + 1/(2*SQRT(x + 1) + SQRT(2))",
+        "1/(2*SQRT(x + 1) + SQRT(2)) - 1/(x + 1)^(3/2)",
+    ),
+    (
+        "(SQRT(y) + 1)*(SQRT(y) + 2)/((y^(3/2) + SQRT(y))*(y^2 + y))",
+        "(SQRT(y) + 1)*(SQRT(y) + 2)/((y^(3/2) + SQRT(y))*(y^2 + y))",
+    ),
     ("1/(SQRT(x) + 1)", "1/(SQRT(x) + 1)"),
     ("(1 - x)/(SQRT(x + 2) + 1)", "(1 - x)/(SQRT(x + 2) + 1)"),
+    ("(SQRT(x) + 1)*(SQRT(x) + 2)", "(SQRT(x) + 1)*(SQRT(x) + 2)"),
+    ("(x - 1)*(x + 1)", "(x + 1)*(x - 1)"),
+]
+
+#: A quotient is put over one line where a sum below has a denominator, or a factor beside
+#: a sum above cancels one in it. A reciprocal exponential is such a denominator; `x^(-n)`
+#: is none, as `x^n` may be undefined where it is 0.
+OVER_ONE_LINE = [
+    ("1/(1 + 1/x)", "x/(x + 1)"),
+    ("(1/x + 1)/(1/y + 1)", "y*(x + 1)/(x*(y + 1))"),
+    ("1/(1 + 1/x)^2", "x^2/(x + 1)^2"),
+    ("1/(1 + 1/SQRT(x + 1))", "SQRT(x + 1)/(SQRT(x + 1) + 1)"),
+    ("1/(SQRT(x + 1) + 1/x)", "x/(x*SQRT(x + 1) + 1)"),
+    ("x*(1/x + 1/y)", "(x + y)/y"),
+    ("(1 - 2*y^2/(x^2 + y^2))*(x^2 + y^2)", "x^2 - y^2"),
+    ("(1/x + 1)/(y + 1)", "(1/x + 1)/(y + 1)"),
+    ("1/(#e^(-x) + 1)", "#e^x/(#e^x + 1)"),
+    ("(#e^x - #e^(-x))/(#e^x + #e^(-x))", "(#e^(2*x) - 1)/(#e^(2*x) + 1)"),
+    ("1/(#e^(x + 1) + #e^(-x - 1))", "#e^(x + 1)/(#e^(2*x + 2) + 1)"),
+    ("1/(#e^(1 - x) + 1)", "#e^x/(#e^x + #e)"),
+    ("1/(1 - #e^(x - 1))", "1/(1 - #e^(x - 1))"),
+    (
+        "1/((1 - #e^(-2*x))/(2*x - 2) + x)",
+        "2*#e^(2*x)*(x - 1)/(#e^(2*x)*(2*x^2 - 2*x + 1) - 1)",
+    ),
+    ("1/(x^(-n) + 1)", "1/(x^(-n) + 1)"),
+    # Above the line it is a factor, which only what cancels it takes for a denominator,
+    # and exponentials of two bases are not multiplied into each other.
+    ("(#e^(-y) + 1 + 1/x)/(1 + 1/x)", "(x*(#e^(-y) + 1) + 1)/(x + 1)"),
+    ("1/(#e^(-2*x) - 2^x)", "1/(#e^(-2*x) - 2^x)"),
+    # A power of a sum is a product of sums.
+    ("(1/(1 + 1/x) + 1)^2", "(2*x + 1)^2/(x + 1)^2"),
+    ("(x/2 - 1/2)^2", "(x - 1)^2/4"),
+    ("(x/2 + 1/3)^1000", "(x/2 + 1/3)^1000"),
+    ("(x/2 - 1/2)*(y + 1)", "(x - 1)*(y + 1)/2"),
+    # A sum goes over a denominator its terms share, but for the terms over another.
+    ("x/a + y/a + z/b", "(x + y)/a + z/b"),
+    ("x/TAN(x) + LN(y)/a + LN(z)/a", "x*COT(x) + (LN(y) + LN(z))/a"),
+]
+
+#: Exponentials of one exponent meet in a product, as Derive writes `SINH(x)*COSH(x)`, and
+#: in a sum; a power of a sum stays one.
+EXPONENTIALS_MULTIPLIED = [
+    ("SINH(x)*COSH(x)", "#e^(2*x)/4 - #e^(-2*x)/4"),
+    ("y*(#e^x - #e^(-x))*(#e^x + #e^(-x))", "y*(#e^(2*x) - #e^(-2*x))"),
+    ("#e^(-x)*(#e^x + 1)/a", "(#e^(-x) + 1)/a"),
+    ("#e^(-x - 1)*(y*#e^(x + 1) + z)", "z*#e^(-x - 1) + y"),
+    ("x*(#e^(a*x) - #e^(-a*x))^2 - x*(#e^(a*x) + #e^(-a*x))^2", "-4*x"),
+    ("TANH(x + y) - (TANH(x) + TANH(y))/(1 + TANH(x)*TANH(y))", "0"),
+    ("(#e^x + 1)*(#e^(-y) + 1)", "(#e^x + 1)*(#e^(-y) + 1)"),
+    ("(#e^x - #e^(-x))^2", "(#e^x - #e^(-x))^2"),
+    # A factor common to the terms of a sum is taken out beside an exponential.
+    ("alpha - #e^(-p*t)*(p*t*alpha + alpha)", "alpha*(1 - #e^(-p*t)*(p*t + 1))"),
+    ("#e^z*(4*x^4 - 6*x^2)", "2*x^2*#e^z*(2*x^2 - 3)"),
 ]
 
 
-@pytest.mark.parametrize(("text", "expected"), OVER_CONJUGATES, ids=str)
-def test_a_denominator_over_a_root_is_rationalized_where_it_cancels(text, expected):
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    CONJUGATES + OVER_ONE_LINE + EXPONENTIALS_MULTIPLIED,
+    ids=str,
+)
+def test_a_quotient_is_written_over_one_line_without_loss(text, expected):
+    """The answer, that it is a fixed point, and its value, with no point lost: the
+    samples include those where a norm or a denominator vanishes."""
     assert simp(text) == expected
+    assert simp(expected) == expected
+    samples = [sp.Rational(p, q) for p, q in ((-7, 5), (-1, 1), (0, 1), (1, 1), (5, 2))]
+    given, answer = (to_sympy(parse(t), Context()).doit() for t in (text, expected))
+    symbols = sorted(given.free_symbols | answer.free_symbols, key=str)
+    if len(symbols) > 2:
+        samples = samples[1:4]
+    for values in itertools.product(samples, repeat=len(symbols)):
+        point = dict(zip(symbols, values))
+        value = given.subs(point)
+        if value.has(sp.zoo, sp.nan, sp.oo):
+            continue
+        assert abs(complex((value - answer.subs(point)).evalf(30))) < 1e-20, point
+
+
+#: Exponential Expand keeps `#e^(x + y)` apart as `#e^x*#e^y`, also where a denominator is
+#: cleared of it, and the other directions keep it together. A base declared positive is
+#: one as `#e` is.
+EXPONENTIALS_BY_DIRECTION = [
+    ("1/(#e^(-x - y) + 1)", "#e^x*#e^y/(#e^x*#e^y + 1)", Direction.EXPAND),
+    ("TANH(x + y)", "(#e^(2*x)*#e^(2*y) - 1)/(#e^(2*x)*#e^(2*y) + 1)", Direction.EXPAND),
+    ("#e^(x - y)*(#e^y + 1)", "#e^x*(#e^(-y) + 1)", Direction.EXPAND),
+    # The terms of an exponent are the same whether it is typed multiplied out or not.
+    (
+        "TANH(x*(y + 1))",
+        "(#e^(2*x)*#e^(2*x*y) - 1)/(#e^(2*x)*#e^(2*x*y) + 1)",
+        Direction.EXPAND,
+    ),
+    ("1/(#e^(-x*(y + 1)) + 1)", "#e^x*#e^(x*y)/(#e^x*#e^(x*y) + 1)", Direction.EXPAND),
+    (
+        "SECH((x + y)^2)",
+        "2*#e^(x^2)*#e^(2*x*y)*#e^(y^2)/(#e^(2*x^2)*#e^(4*x*y)*#e^(2*y^2) + 1)",
+        Direction.EXPAND,
+    ),
+    ("1/(#e^(-x - y) + 1)", "#e^(x + y)/(#e^(x + y) + 1)", Direction.COLLECT),
+    (
+        "(#e^(x + y) + 1)*(#e^(-x - y) + 1)",
+        "#e^(-x - y) + #e^(x + y) + 2",
+        Direction.COLLECT,
+    ),
+    ("(a^x - a^(-x))/(a^x + a^(-x))", "(a^(2*x) - 1)/(a^(2*x) + 1)", Direction.AUTO),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "direction"), EXPONENTIALS_BY_DIRECTION, ids=str
+)
+def test_exponentials_are_written_as_their_direction_says(text, expected, direction):
+    context = declared("a :epsilon Real (0, inf)", exponential=direction)
+    assert simp(text, context) == expected
+    assert simp(expected, context) == expected
+
+
+def test_the_terms_of_a_long_exponent_are_told_apart():
+    """A sum gives its own terms however many there are, and what is built of them is read
+    back as the same, so that a denominator cleared of them cancels."""
+    names = "abcdfghjklmno"
+    total = " + ".join(names)
+    apart = "*".join(f"#e^{name}" for name in names)
+    expand = Context(exponential=Direction.EXPAND)
+    for context, power in ((Context(), f"#e^({total})"), (expand, apart)):
+        assert simp(f"1/(#e^(-({total})) + 1)", context) == f"{power}/({power} + 1)"
+        assert simp(f"#e^({total})*(#e^(-({total})) + 1)", context) == f"{power} + 1"
+    squares = " + ".join(f"#e^(-({u} + {v})^2)" for u, v in ("ab", "cd", "fg", "hj", "kl"))
+    cleared = simp(f"1/({squares})", expand)
+    assert "#e^(-" not in cleared
+    assert simp(cleared, expand) == cleared
 
 
 def test_a_quotient_cancels_over_the_numeric_roots_in_it():
@@ -573,59 +874,26 @@ def test_a_quotient_cancels_over_the_numeric_roots_in_it():
     text = "(x^3 + (SQRT(2) - 2)*x^2 - (2*SQRT(2) + 3)*x - 3*SQRT(2))/(x^2 - 2)"
     assert simp(text) == "(x^2 - 2*x - 3)/(x - SQRT(2))"
     assert simp(f"FACTOR({text})") == "(x + 1)*(x - 3)/(x - SQRT(2))"
+    # Roots of too high an order for that don't keep the rest from cancelling.
+    text = "(x + 2^(1/11))*(x^2 - 1)/((x + 3^(1/13))*(x - 1))"
+    assert simp(text) == "(x + 1)*(x + 2^(1/11))/(x + 3^(1/13))"
 
 
 def test_a_root_of_a_power_is_not_the_power_of_the_root():
-    """For a negative `v`, `SQRT(v^3)` and `v^(3/2)` are conjugates, so neither the
-    quotient nor the quotient of the two sums cancels."""
-    assert simp("(SQRT(v^3) + 1)/(v^(3/2) + 1)") == "(SQRT(v^3) + 1)/(v^(3/2) + 1)"
+    """For a negative `v`, `SQRT(v^3)`, which is `SQRT(v)*ABS(v)`, and `v^(3/2)` are
+    conjugates, so neither the quotient nor the quotient of the two sums cancels."""
+    assert simp("(SQRT(v^3) + 1)/(v^(3/2) + 1)") == "(SQRT(v)*ABS(v) + 1)/(v^(3/2) + 1)"
     numerator = "y - x*(SQRT(v^3)/(1 - v) + v/(v - 1))"
     denominator = "y + v*x/(SQRT(v) + 1)"
     assert simp(f"({numerator})/({denominator})") == (
-        "(x*(SQRT(v^3) - v) + y*(v - 1))/(x*(v^(3/2) - v) + y*(v - 1))"
+        "(x*(v - SQRT(v)*ABS(v)) + y*(1 - v))/((1 - SQRT(v))*(v*x + y*(SQRT(v) + 1)))"
     )
     positive = declared("v :epsilon Real (0, inf)")
     assert simp(f"({numerator})/({denominator})", positive) == "1"
 
 
-#: Sums in a product whose product has fewer roots are multiplied out where that is
-#: shorter, wherever the product stands; sums without roots stay factored.
-CONJUGATE_PRODUCTS = [
-    ("(SQRT(a^2 + 1) + a)*(SQRT(a^2 + 1) - a)", "1"),
-    ("x*(SQRT(x + 1) - SQRT(x))*(SQRT(x + 1) + SQRT(x))", "x"),
-    ("(SQRT(x^2 + y^2) - x)*(SQRT(x^2 + y^2) + x)", "y^2"),
-    ("LN((SQRT(a) + 1)*(SQRT(a) - 1))", "LN(a - 1)"),
-    ("(x^(1/3) - 1)*(x^(2/3) + x^(1/3) + 1)", "x - 1"),
-    ("(SQRT(x) + 1)*(SQRT(x) + 2)", "(SQRT(x) + 1)*(SQRT(x) + 2)"),
-    ("(x - 1)*(x + 1)", "(x + 1)*(x - 1)"),
-]
-
-
-@pytest.mark.parametrize(("text", "expected"), CONJUGATE_PRODUCTS, ids=str)
-def test_a_product_of_conjugates_over_a_root_is_multiplied_out(text, expected):
-    assert simp(text) == expected
-
-
-#: A sum times roots is multiplied out where the roots outside join those inside, so
-#: that the product has fewer roots, and the result is shorter.
-ROOT_PRODUCTS = [
-    ("x^(1/3)*(1 - x^(2/3))", "x^(1/3) - x"),
-    ("(r^2 - (r*y)^(4/3))*(r*y)^(2/3)/r^2", "(r*y)^(2/3) - y^2"),
-    # DUG newsletter 60, ROSETTE.DFW: the deltoid's `x = t*(r^2 - t^2)/r^2` at
-    # `t = (y^2*r^2/x)^(1/3)`. Derive 6 gives `SIGN(x^(2/3))*ABS(r*y)^(2/3)/x^(1/3) -
-    # y^2/x`.
-    (
-        "SUBST(t*(r^2 - t^2)/r^2, t, (y^2*r^2/x)^(1/3))",
-        "ABS(r)^(2/3)*(1/x)^(1/3)*ABS(y)^(2/3) - y^2/x",
-    ),
-    # No root joins another.
-    ("SQRT(x)*(y + 1)", "SQRT(x)*(y + 1)"),
-]
-
-
-@pytest.mark.parametrize(("text", "expected"), ROOT_PRODUCTS, ids=str)
-def test_roots_outside_a_sum_join_its_own_where_that_is_shorter(text, expected):
-    assert simp(text) == expected
+def test_conjugates_in_a_logarithm_are_multiplied():
+    assert simp("LN((SQRT(a) + 1)*(SQRT(a) - 1))") == "LN(a - 1)"
 
 
 #: Terms over one root, with other factors below, go over a common denominator where
@@ -679,22 +947,6 @@ OVER_SINES = [
 
 @pytest.mark.parametrize(("text", "expected"), OVER_SINES, ids=str)
 def test_imaginary_exponentials_of_real_angles_are_cosines_and_sines(text, expected):
-    assert simp(text) == expected
-
-
-#: The power of a variable every term of a numerator sum has cancels against the
-#: denominator's where an exponent is a fraction or a symbol, which the gcd doesn't see.
-#: ODE.MTH's canonic forms read the denominator: `4*x^(18/7) - 3*x^2` over `4*x^4`
-#: is the Bessel equation's `(4*x^(4/7) - 3)/(4*x^2)`. A fractional remainder stays.
-CANCELLED_POWERS = [
-    ("(4*x^(18/7) - 3*x^2)/(4*x^4)", "(4*x^(4/7) - 3)/(4*x^2)"),
-    ("(x^(5/2) + x^3)/x^2", "x + SQRT(x)"),
-    ("(SQRT(x) + x)/x^2", "(x + SQRT(x))/x^2"),
-]
-
-
-@pytest.mark.parametrize(("text", "expected"), CANCELLED_POWERS, ids=str)
-def test_a_power_common_to_numerator_terms_cancels(text, expected):
     assert simp(text) == expected
 
 
@@ -920,31 +1172,14 @@ def test_a_lone_variable_or_a_rational_number_goes_through_no_rewrite(monkeypatc
         pipeline._rewritten(sp.I, Context())
 
 
-def test_roots_are_looked_for_before_a_walk_that_rewrites_only_them(monkeypatch):
-    """`_denested` rewrites roots, and `_flattened` constants with a root of a number
-    that is no rational: an expression without them is returned without the walk over
-    its every part."""
+def test_numbers_over_roots_are_looked_for_before_a_walk_that_rewrites_only_them():
+    """An expression without a root of a number is returned without a look at its every
+    part."""
     x = sp.Symbol("x", real=True)
-    walked = []
-    replace = sp.Basic.replace
-
-    def recorded(self, *args, **kwargs):
-        walked.append(self)
-        return replace(self, *args, **kwargs)
-
-    monkeypatch.setattr(sp.Basic, "replace", recorded)
-    rootless = sp.sin(x) / (x + 1) + sp.exp(2 * x)
-    assert pipeline._denested(rootless) is rootless
-    flat = sp.sqrt(2) * x + sp.cbrt(x) + sp.sqrt(3) / 2 + sp.sqrt(6)
-    assert pipeline._flattened(flat) is flat
-    assert walked == []
-    # A root of a sum of surds is still walked, and found in the field of its surds.
-    nested = (sp.sqrt(sp.sqrt(3) + 1) + sp.sqrt(3 * sp.sqrt(3) + 3)) / sp.sqrt(
-        24 * sp.sqrt(3) + 40
-    )
-    assert pipeline._flattened(x + nested) == x + sp.Rational(1, 2)
-    assert pipeline._denested(sp.sqrt(5 + sp.sqrt(24)) + x) == sp.sqrt(2) + sp.sqrt(3) + x
-    assert walked
+    rootless = sp.sin(x) / (x + 1) + sp.sqrt(x) * sp.exp(2 * x)
+    assert surds.surds_written(rootless) is rootless
+    nested = sp.sqrt(5 + sp.sqrt(24)) + x
+    assert surds.surds_written(nested) == sp.sqrt(2) + sp.sqrt(3) + x
 
 
 def test_a_power_common_to_both_sides_cancels_at_once():
@@ -1545,7 +1780,7 @@ TRIGONOMETRY = [
     ("ATAN(x/SQRT(1 - x^2)) - ASIN(x)", "ATAN(x/SQRT(1 - x^2)) - ASIN(x)", None),
     (
         "ATAN(x/SQRT(1 - x^2))",
-        "ATAN(x/SQRT(1 - x^2))",
+        "ATAN(x/(SQRT(x + 1)*SQRT(1 - x)))",
         declared("x :epsilon Real (0, inf)"),
     ),
     ("ATAN(2/SQRT(1 - 2^2))", "-pi/2 - #i*LN(4*SQRT(3) + 7)/2", None),
@@ -1887,33 +2122,56 @@ def test_a_trigonometric_constant_of_high_degree_is_rejected_quickly():
     assert time.perf_counter() - start < 3
 
 
-#: A square root whose radicand holds fractions in a sum is written over one factored
-#: denominator, with its square factors taken out, where that is shorter: the Lagrange
-#: optimum of EXTREM_aus_Buch.DFW and the conic of CONICS.MTH.
-COMBINED_RADICANDS = [
+#: Roots, each written as its value alone decides (see `engine.roots`).
+ROOTS = [
+    # Split: positive factors come out, with the content of a sum and its denominator.
+    ("SQRT(3*x^2 - 3)", "SQRT(3)*SQRT(x^2 - 1)"),
+    ("SQRT(3)*SQRT(x^2 - 1)", "SQRT(3)*SQRT(x^2 - 1)"),
+    ("SQRT(3*x^2 - 3) + y", "SQRT(3)*SQRT(x^2 - 1) + y"),
+    ("SQRT(x^4 + 3*x^2 + 2)", "SQRT(x^2 + 1)*SQRT(x^2 + 2)"),
+    ("SQRT(x^2 + 1)*SQRT(x^2 + 2)", "SQRT(x^2 + 1)*SQRT(x^2 + 2)"),
+    ("SQRT(4 - SIN(x)^2) + y", "SQRT(2 - SIN(x))*SQRT(SIN(x) + 2) + y"),
+    ("SQRT(768*x + 1280)", "16*SQRT(3*x + 5)"),
+    ("SQRT(4*x + 4*y)", "2*SQRT(x + y)"),
+    ("SQRT(-4*x - 8)", "2*SQRT(-x - 2)"),
+    ("1/SQRT(4*x + 8)", "1/(2*SQRT(x + 2))"),
+    ("(4*x + 8)^(3/2)", "8*(x + 2)^(3/2)"),
+    ("(27*x + 54)^(2/3)", "9*(x + 2)^(2/3)"),
+    ("(16*x + 32)^(1/3)", "2*2^(1/3)*(x + 2)^(1/3)"),
+    ("SQRT(8*x^2 + 8)", "2*SQRT(2)*SQRT(x^2 + 1)"),
+    ("SQRT(4*x + 8) - 2*SQRT(x + 2)", "0"),
+    ("SQRT(x/4 + 1)", "SQRT(x + 4)/2"),
+    ("SQRT(x/4 + 1/2)", "SQRT(x + 2)/2"),
+    ("SQRT(x^2/9 + 1/3)", "SQRT(x^2 + 3)/3"),
+    ("SQRT(3*SQRT(2) - 3)", "SQRT(3)*SQRT(SQRT(2) - 1)"),
+    ("SQRT(3)*SQRT(SQRT(2) - 1)", "SQRT(3)*SQRT(SQRT(2) - 1)"),
+    ("2^(1/3)*(3*SQRT(3) + 5)^(1/3)", "SQRT(3) + 1"),
+    # Powers of real factors, below the line too.
+    ("SQRT(x^3)", "SQRT(x)*ABS(x)"),
+    ("SQRT(1 + 1/x^2)", "SQRT(x^2 + 1)/ABS(x)"),
+    ("SQRT((x + 1)/y^2)", "SQRT(x + 1)/ABS(y)"),
+    ("ABS(x/y^4)", "ABS(x)/y^4"),
+    ("(x^3)^(1/3)", "(x^3)^(1/3)"),
+    # The Lagrange optimum of EXTREM_aus_Buch.DFW and the conic of CONICS.MTH.
     (
         "SQRT(100*pi + 100*(9*pi - 110)^2/(11*(220 - 7*pi)))",
         "20*SQRT(11)*(pi + 55)/(11*SQRT(220 - 7*pi))",
     ),
     (
         "5*SIN(ASIN(w/(4*w - 5)) - pi/2)/(4*COS(ASIN(w/(4*w - 5)) - pi/2) - 1)",
-        "-SQRT(15*w^2 - 40*w + 25)*SIGN(4*w - 5)",
+        "-SQRT(5)*SQRT(3*w^2 - 8*w + 5)*SIGN(4*w - 5)",
     ),
-    ("SQRT((x + 1)/y^2)", "SQRT(x + 1)/ABS(y)"),
-    ("SQRT(a/b + 1)", "SQRT(a/b + 1)"),
-    # An even power of a real factor is its own magnitude, below the line too.
-    ("ABS(x/y^4)", "ABS(x)/y^4"),
-]
-
-
-@pytest.mark.parametrize(("text", "expected"), COMBINED_RADICANDS, ids=str)
-def test_a_radicand_is_combined_over_one_denominator(text, expected):
-    assert simp(text) == expected
-
-
-#: Roots of one radicand spelled two ways, factored and multiplied out, are written with
-#: one spelling, so they cancel: the intersection of a ray and a circle in CONICS_1.DFW.
-ONE_SPELLING = [
+    # A quotient of unknown sign is one radicand; a negative one leaves `#i`.
+    ("SQRT(a/b + 1)", "SQRT((a + b)/b)"),
+    ("SQRT(-x^2 - 1)", "#i*SQRT(x^2 + 1)"),
+    ("(-x^2 - 1)^(1/3)", "(-x^2 - 1)^(1/3)"),
+    ("SQRT(2*a + 2*#i*b)", "SQRT(2)*SQRT(a + #i*b)"),
+    ("SQRT(4*a + 4*#i*b) - 2*SQRT(a + #i*b)", "0"),
+    ("SQRT(2*a + 2*#i*b)/SQRT(a + #i*b)", "SQRT(2)"),
+    ("SQRT(4*a + 4*#i*b) + SQRT(a + #i*b)", "3*SQRT(a + #i*b)"),
+    # One radicand has one spelling, so equal roots meet: the intersection of a ray and a
+    # circle in CONICS_1.DFW.
+    ("SQRT(x^2 - 1)/SQRT((x - 1)*(x + 1))", "1"),
     ("SQRT((2*d - m + r)*(m + r))/SQRT(2*d*(m + r) - m^2 + r^2)", "1"),
     (
         "(m*SQRT(d*(2*m + 2*r) - m^2 + r^2) - r*SQRT((2*d - m + r)*(m + r))*(d - m)"
@@ -1921,68 +2179,143 @@ ONE_SPELLING = [
         "m - r + r*(m + r)/(d + r)",
     ),
     ("SQRT(x^2 - 1)*SQRT((x - 1)*(x + 1))", "x^2 - 1"),
-    # A positive multiple comes out of the root.
     ("SQRT(3*x + 3)*SQRT(x + 1)", "SQRT(3)*(x + 1)"),
     ("SQRT(4*x + 4)/SQRT(6*x + 6)", "SQRT(6)/3"),
-    # Different radicands stay apart.
     ("SQRT(x^2 - 1)/SQRT(x^2 + 1)", "SQRT(x^2 - 1)/SQRT(x^2 + 1)"),
-]
-
-
-@pytest.mark.parametrize(("text", "expected"), ONE_SPELLING, ids=str)
-def test_a_radicand_spelled_two_ways_is_one(text, expected):
-    assert simp(text) == expected
-
-
-#: Two square roots whose radicands cancel are one root, where that holds for every real
-#: value. `SQRT(x)*SQRT(y)` is `-SQRT(x*y)` where both are negative, and
-#: `SQRT(x)/SQRT(y)` is `-SQRT(x/y)` where `x` is positive and `y` negative, so the
-#: roots stay apart where that can happen.
-JOINED_ROOTS = [
-    ("SQRT(s - 1)/SQRT((s - 1)/s)", "SQRT(s)"),
+    ("(x - 1)*SQRT(1 - x)", "-(1 - x)^(3/2)"),
+    ("(x + a)/SQRT((x + a)/a)", "a*SQRT((x + a)/a)"),
+    # Radicands whose ratio has a known sign are written over one.
+    ("SQRT(x)*SQRT(-x)", "#i*ABS(x)"),
+    ("SQRT(x)/SQRT(-x)", "-#i*SIGN(x)"),
+    ("SQRT(x)*SQRT(1/x)", "SIGN(x)"),
+    ("SQRT(x)/SQRT(1/x)", "ABS(x)"),
+    # Radicands never both negative are joined, or never `x > 0` over `y < 0`.
     ("SQRT(s)*SQRT(1 - 1/s)", "SQRT(s - 1)"),
+    ("SQRT(x)*SQRT(1 - x)", "SQRT(x - x^2)"),
+    ("SQRT(s - 1)/SQRT((s - 1)/s)", "SQRT(s)"),
+    ("SQRT(x - 1)/SQRT(x^2 - x)", "SQRT(1/x)"),
     ("DIF(ASIN(1/SQRT(s)), s)", "-1/(2*s*SQRT(s - 1))"),
     (
         "DIF(-s*ATAN(SQRT(s - 1))/2 + s*ASIN(1/SQRT(s))/2 + SQRT(s - 1), s)",
         "ASIN(1/SQRT(s))/2 - ATAN(SQRT(s - 1))/2",
     ),
-    ("SQRT(x - 1)/SQRT(x^2 - x)", "SQRT(1/x)"),
-    # -SQRT(x) for -1 < x < 0.
+    # Joined, these would be wrong: below -1, for -1 < x < 0, and for positive `a` and
+    # negative `b`.
+    ("SQRT(x - 1)*SQRT(x + 1)", "SQRT(x + 1)*SQRT(x - 1)"),
     ("SQRT(x + 1)/SQRT((x + 1)/x)", "SQRT(x + 1)/SQRT((x + 1)/x)"),
-    # -SQRT(b) for positive a and negative b.
     ("SQRT(a)/SQRT(a/b)", "SQRT(a)/SQRT(a/b)"),
     ("SQRT(a)*SQRT(b/a)", "SQRT(a)*SQRT(b/a)"),
 ]
 
 
-@pytest.mark.parametrize(("text", "expected"), JOINED_ROOTS, ids=str)
-def test_roots_whose_radicands_cancel_are_joined_where_that_always_holds(
-    text, expected
-):
+@pytest.mark.parametrize(("text", "expected"), ROOTS, ids=str)
+def test_a_root_is_written_in_one_form(text, expected):
     assert simp(text) == expected
 
 
-#: The perfect powers in the numeric content of a sum under a root come out of it, as
-#: they do from a product.
-RADICAND_CONTENTS = [
-    ("SQRT(768*x + 1280)", "16*SQRT(3*x + 5)"),
-    ("SQRT(4*x + 4*y)", "2*SQRT(x + y)"),
-    ("SQRT(-4*x - 8)", "2*SQRT(-x - 2)"),
-    ("1/SQRT(4*x + 8)", "1/(2*SQRT(x + 2))"),
-    ("(4*x + 8)^(3/2)", "8*(x + 2)^(3/2)"),
-    ("(27*x + 54)^(2/3)", "9*(x + 2)^(2/3)"),
-    ("(16*x + 32)^(1/3)", "2*(2*x + 4)^(1/3)"),
-    # A fraction in the content comes out by the rules for fractions in a radicand.
-    ("SQRT(x/4 + 1/2)", "SQRT(x + 2)/2"),
-    ("SQRT(x^2/9 + 1/3)", "SQRT(x^2 + 3)/3"),
-    ("SQRT(8*x^2 + 8)", "2*SQRT(2*x^2 + 2)"),
-    ("SQRT(4*x + 8) - 2*SQRT(x + 2)", "0"),
+#: Quotients whose denominator is a root of what depends on a sign keep theirs: sympy's
+#: `radsimp` takes `ABS(x)` for `x` in it.
+SIGNED_QUOTIENTS = [
+    ("x/(x^4 + x^2)^(1/4)", "x/((x^2 + 1)^(1/4)*SQRT(ABS(x)))"),
+    ("x^3/(x^4 + x^2)^(3/4)", "x^3/((x^2 + 1)^(3/4)*ABS(x)^(3/2))"),
+    ("x*y/(x^4 + x^2)^(1/4)", "x*y/((x^2 + 1)^(1/4)*SQRT(ABS(x)))"),
+    ("(x + 1)/SQRT(ABS(x) + 1)", "(x + 1)/SQRT(ABS(x) + 1)"),
+    ("x/(3*SQRT(ABS(x)))", "x/(3*SQRT(ABS(x)))"),
+    ("x^3/ABS(x)^(3/2)", "x^3/ABS(x)^(3/2)"),
+    ("1/SQRT(x*ABS(x))", "1/(SQRT(x)*SQRT(ABS(x)))"),
 ]
 
 
-@pytest.mark.parametrize(("text", "expected"), RADICAND_CONTENTS, ids=str)
-def test_the_content_of_a_radicand_comes_out_of_the_root(text, expected):
+@pytest.mark.parametrize(("text", "expected"), SIGNED_QUOTIENTS, ids=str)
+def test_a_quotient_over_a_root_of_a_magnitude_keeps_its_sign(text, expected):
     assert simp(text) == expected
+
+
+#: `SQRT(u)*SQRT(v)` is not `SQRT(u*v)` where both are negative, and rationalized, the
+#: third would be undefined at `x = y = 1`, where it is `1/2`.
+QUOTIENTS_OF_TWO_ROOTS = [
+    (
+        "1/(SQRT(ATAN(x)) + 1/SQRT(SIN(x)))",
+        "SQRT(SIN(x))/(SQRT(SIN(x))*SQRT(ATAN(x)) + 1)",
+    ),
+    (
+        "1/(x*SQRT(SIN(x)) + 1/SQRT(ATAN(x)))",
+        "SQRT(ATAN(x))/(x*SQRT(SIN(x))*SQRT(ATAN(x)) + 1)",
+    ),
+    ("1/(1 + 1/(SQRT(x)*SQRT(y)))", "SQRT(x)*SQRT(y)/(SQRT(x)*SQRT(y) + 1)"),
+    (
+        "1/(1 + 1/(SQRT(x - 1)*SQRT(x + 1)))",
+        "SQRT(x + 1)*SQRT(x - 1)/(SQRT(x + 1)*SQRT(x - 1) + 1)",
+    ),
+]
+
+
+def test_a_quotient_is_rationalized_whatever_roots_are_added_to_it():
+    quotient = "1/(SQRT(x + 1) - SQRT(x))"
+    assert simp(quotient) == "SQRT(x + 1) + SQRT(x)"
+    assert simp(f"{quotient} + SQRT(y)") == "SQRT(x + 1) + SQRT(x) + SQRT(y)"
+
+
+@pytest.mark.parametrize(("text", "expected"), QUOTIENTS_OF_TWO_ROOTS, ids=str)
+def test_the_roots_of_a_quotient_are_not_joined(text, expected):
+    assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    ROOTS + SIGNED_QUOTIENTS + QUOTIENTS_OF_TWO_ROOTS,
+    ids=str,
+)
+def test_the_form_of_a_root_keeps_its_value(text, expected):
+    """At negative, small and large values, where the branches of the roots differ."""
+    samples = [sp.Rational(p, q) for p, q in ((-7, 5), (-2, 7), (1, 3), (5, 2))]
+    given, answer = (to_sympy(parse(t), Context()).doit() for t in (text, expected))
+    symbols = sorted(given.free_symbols | answer.free_symbols, key=str)
+    for values in itertools.product(samples, repeat=len(symbols)):
+        point = dict(zip(symbols, values))
+        difference = complex((given - answer).xreplace(point).evalf(30))
+        assert abs(difference) < 1e-20, point
+
+
+#: Under Branch Any a power comes out of a root without bars, wherever a root is written.
+ROOTS_UNDER_ANY = [
+    ("SQRT(x^2 - 1)*SQRT(x - 1)", "SQRT(x + 1)*(x - 1)"),
+    ("SQRT(x)*SQRT(-x)", "#i*x"),
+    ("SQRT(x - y)*SQRT(y - x)", "#i*(x - y)"),
+    ("SQRT(x - 1)/SQRT(1 - x)", "#i"),
+    ("SQRT(1 + 1/x^2)", "SQRT(x^2 + 1)/x"),
+    ("SQRT(3*x^3 + 3*x^2)", "SQRT(3)*x*SQRT(x + 1)"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), ROOTS_UNDER_ANY, ids=str)
+def test_a_root_under_branch_any_leaves_no_bars(text, expected):
+    context = Context(branch=Branch.ANY)
+    assert simp(text, context) == expected
+    assert simp(expected, context) == expected
+
+
+def test_a_root_of_a_decimal_order_is_left_as_typed():
+    """`0.3333333333` is a root of order 10^10, whose numbers are not raised to it."""
+    assert simp("(0.5*x + 1)^0.3333333333") == "(x/2 + 1)^(3333333333/10000000000)"
+    assert simp("2^0.3333333333*3^0.2222222222*x/5") == (
+        "2^(3333333333/10000000000)*3^(1111111111/5000000000)*x/5"
+    )
+
+
+#: Decimals show a root with its content in it, as it was typed.
+DECIMAL_ROOTS = [
+    ("SQRT(2.5*x + 1)", "SQRT(2.5*x + 1)"),
+    ("SQRT(0.1234567*x + 0.7654321)", "SQRT(0.1234567*x + 0.7654321)"),
+    ("(1.5 + 1/x)^(-3/2)", "1/((1.5*x + 1)/x)^(1.5)"),
+    ("SQRT(8*x + 4)", "2*SQRT(2*x + 1)"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), DECIMAL_ROOTS, ids=str)
+def test_a_root_shown_in_decimals_keeps_its_content(text, expected):
+    assert approx(parse(text)).text == expected
+    assert approx(parse(expected)).text == expected
 
 
 #: A radicand, or any argument, is reduced by `SIN(z)^2 + COS(z)^2 = 1` as it would be
@@ -2397,7 +2730,7 @@ LOGARITHM_SUMS = [
     ("LN(SQRT(q^2 + 4) + q) + LN(SQRT(q^2 + 4) - q)", "2*LN(2)", None),
     (
         "LN(x*(SQRT(q^2 + 2) + 1)) - LN(SQRT(q^2 + 2) - 1)",
-        "LN(x*(SQRT(q^2 + 2) + 1)^2/(q^2 + 1))",
+        "LN(x*(SQRT(q^2 + 2) + 1)/(SQRT(q^2 + 2) - 1))",
         None,
     ),
     ("LN(x*(SQRT(q^2 + 1) + q)) + LN(SQRT(q^2 + 1) - q)", "LN(x)", None),
@@ -2411,12 +2744,12 @@ LOGARITHM_SUMS = [
     ),
     (
         "LN(SQRT(q^2 + 1) + q) - LN(SQRT(q^2 + 4) - q)",
-        "-LN((SQRT(q^2 + 1) - q)*(SQRT(q^2 + 4) - q))",
+        "LN((SQRT(q^2 + 1) + q)*(SQRT(q^2 + 4) + q)/4)",
         None,
     ),
     (
         "-LN((SQRT(q^2 + 2) + 1)/(q^2 + 1)^2)/3",
-        "-LN((SQRT(q^2 + 2) + 1)/(q^2 + 1)^2)/3",
+        "LN((SQRT(q^2 + 2) - 1)*(q^2 + 1))/3",
         None,
     ),
     # Once more than one pass.
@@ -2429,7 +2762,7 @@ LOGARITHM_SUMS = [
     ),
     (
         "2*LN(2*q^2 + 2/(SQRT(5) + 2)) - LN(SIN(x))",
-        "2*LN(q^2 + SQRT(5) - 2) - LN(SIN(x)/4)",
+        "-LN(SIN(x)/(4*(q^2 + SQRT(5) - 2)^2))",
         None,
     ),
     # A logarithm's argument is written alike wherever it stands: beside `a`, the sum
@@ -2596,36 +2929,36 @@ RECTANGULAR_PRODUCTS = [
 #: a square root is in rectangular form anyway (see `RECTANGULAR_ROOTS`), and the terms
 #: are collected; a seventh of a turn has no radicals and stands.
 CANCELLED_PARTS = [
-    ("SQRT(1 + #i) + SQRT(1 - #i)", "SQRT(2*SQRT(2) + 2)"),
-    ("SQRT(1 + #i) - SQRT(1 - #i)", "#i*SQRT(2*SQRT(2) - 2)"),
-    ("SQRT(1 - #i) - SQRT(1 + #i)", "-#i*SQRT(2*SQRT(2) - 2)"),
-    ("#i*SQRT(1 + #i) - #i*SQRT(1 - #i)", "-SQRT(2*SQRT(2) - 2)"),
-    ("SQRT(-1 + #i) + SQRT(-1 - #i)", "SQRT(2*SQRT(2) - 2)"),
-    ("SQRT(1 + 2*#i) + SQRT(1 - 2*#i)", "SQRT(2*SQRT(5) + 2)"),
-    ("SQRT(1/2 + #i/3) - SQRT(1/2 - #i/3)", "#i*SQRT(3*SQRT(13) - 9)/3"),
+    ("SQRT(1 + #i) + SQRT(1 - #i)", "SQRT(2)*SQRT(SQRT(2) + 1)"),
+    ("SQRT(1 + #i) - SQRT(1 - #i)", "SQRT(2)*#i*SQRT(SQRT(2) - 1)"),
+    ("SQRT(1 - #i) - SQRT(1 + #i)", "-SQRT(2)*#i*SQRT(SQRT(2) - 1)"),
+    ("#i*SQRT(1 + #i) - #i*SQRT(1 - #i)", "-SQRT(2)*SQRT(SQRT(2) - 1)"),
+    ("SQRT(-1 + #i) + SQRT(-1 - #i)", "SQRT(2)*SQRT(SQRT(2) - 1)"),
+    ("SQRT(1 + 2*#i) + SQRT(1 - 2*#i)", "SQRT(2)*SQRT(SQRT(5) + 1)"),
+    ("SQRT(1/2 + #i/3) - SQRT(1/2 - #i/3)", "SQRT(3)*#i*SQRT(SQRT(13) - 3)/3"),
     ("1/SQRT(1 + #i) + 1/SQRT(1 - #i)", "SQRT(SQRT(2) + 1)"),
-    ("1/SQRT(1 + 2*#i) + 1/SQRT(1 - 2*#i)", "SQRT(10*SQRT(5) + 10)/5"),
-    ("3*x*SQRT(1 + #i) + 3*x*SQRT(1 - #i)", "3*SQRT(2*SQRT(2) + 2)*x"),
+    ("1/SQRT(1 + 2*#i) + 1/SQRT(1 - 2*#i)", "SQRT(10)*SQRT(SQRT(5) + 1)/5"),
+    ("3*x*SQRT(1 + #i) + 3*x*SQRT(1 - #i)", "3*SQRT(2)*SQRT(SQRT(2) + 1)*x"),
     (
         "SQRT(1 + #i) + SQRT(1 - #i) + SQRT(2 + #i) + SQRT(2 - #i)",
-        "SQRT(2*SQRT(5) + 4) + SQRT(2*SQRT(2) + 2)",
+        "SQRT(2)*SQRT(SQRT(5) + 2) + SQRT(2)*SQRT(SQRT(2) + 1)",
     ),
     ("(-1)^(1/8) + (-1)^(-1/8)", "SQRT(SQRT(2) + 2)"),
     ("#e^(#i*pi/8) + #e^(-#i*pi/8)", "SQRT(SQRT(2) + 2)"),
-    ("(-1)^(1/10) + (-1)^(-1/10)", "SQRT(2*SQRT(5) + 10)/2"),
+    ("(-1)^(1/10) + (-1)^(-1/10)", "SQRT(2)*SQRT(SQRT(5) + 5)/2"),
     ("(-1)^(1/5) + (-1)^(-1/5)", "SQRT(5)/2 + 1/2"),
     ("SQRT(1 + 2*#i)*SQRT(1 - 2*#i)", "SQRT(5)"),
     ("(1 + 2*#i)^(3/2)*(1 - 2*#i)^(3/2)", "5*SQRT(5)"),
     (
         "SQRT(1 + #i) + 2*SQRT(1 - #i)",
-        "3*SQRT(2*SQRT(2) + 2)/2 - #i*SQRT(2*SQRT(2) - 2)/2",
+        "3*SQRT(2)*SQRT(SQRT(2) + 1)/2 - SQRT(2)*#i*SQRT(SQRT(2) - 1)/2",
     ),
     (
         "(1 + 2*#i)^(3/2) + (1 - 2*#i)^(3/2)",
-        "SQRT(2*SQRT(5) + 2) - 2*SQRT(2*SQRT(5) - 2)",
+        "-SQRT(2)*SQRT(5*SQRT(5) - 11)",
     ),
     ("(-1)^(1/7) + (-1)^(-1/7)", "(-1)^(1/7) - (-1)^(6/7)"),
-    ("SQRT(x + #i) + SQRT(x - #i)", "SQRT(2*SQRT(x^2 + 1) + 2*x)"),
+    ("SQRT(x + #i) + SQRT(x - #i)", "SQRT(2)*SQRT(SQRT(x^2 + 1) + x)"),
 ]
 
 
@@ -2650,31 +2983,42 @@ def test_complex_powers_are_real_radicals_where_a_part_cancels(text, expected):
 #: as `-#i*SQRT(-a)` would be wrong there. A part that isn't plainly real, as `LN(x)`
 #: isn't, leaves the root as it is.
 RECTANGULAR_ROOTS = [
-    ("SQRT(1 + 2*#i)", "SQRT(2*SQRT(5) + 2)/2 + #i*SQRT(2*SQRT(5) - 2)/2", None),
+    (
+        "SQRT(1 + 2*#i)",
+        "SQRT(2)*SQRT(SQRT(5) + 1)/2 + SQRT(2)*#i*SQRT(SQRT(5) - 1)/2",
+        None,
+    ),
     ("SQRT(3 + 4*#i)", "2 + #i", None),
-    ("SQRT(1 - SQRT(2)*#i)", "SQRT(2*SQRT(3) + 2)/2 - #i*SQRT(2*SQRT(3) - 2)/2", None),
+    (
+        "SQRT(1 - SQRT(2)*#i)",
+        "SQRT(2)*SQRT(SQRT(3) + 1)/2 - SQRT(2)*#i*SQRT(SQRT(3) - 1)/2",
+        None,
+    ),
     (
         "SQRT(SQRT(2) + #i)",
-        "SQRT(2*SQRT(3) + 2*SQRT(2))/2 + #i*SQRT(2*SQRT(3) - 2*SQRT(2))/2",
+        "SQRT(2)*SQRT(SQRT(3) + SQRT(2))/2 + SQRT(2)*#i*SQRT(SQRT(3) - SQRT(2))/2",
         None,
     ),
     (
         "(1 + 2*#i)^(3/2)",
-        "SQRT(2*SQRT(5) + 2)/2 - SQRT(2*SQRT(5) - 2)"
-        " + #i*(SQRT(2*SQRT(5) + 2) + SQRT(2*SQRT(5) - 2)/2)",
+        "-SQRT(2)*SQRT(5*SQRT(5) - 11)/2 + SQRT(2)*#i*SQRT(5*SQRT(5) + 11)/2",
         None,
     ),
-    ("1/SQRT(1 + 2*#i)", "SQRT(10*SQRT(5) + 10)/10 - #i*SQRT(10*SQRT(5) - 10)/10", None),
+    (
+        "1/SQRT(1 + 2*#i)",
+        "SQRT(10)*SQRT(SQRT(5) + 1)/10 - SQRT(10)*#i*SQRT(SQRT(5) - 1)/10",
+        None,
+    ),
     ("(-1)^(1/8)*(-1)^(1/5)*SQRT(1 + #i)", "(-1)^(13/40)*SQRT(1 + #i)", None),
     ("SQRT(a + b*#i)", "SQRT(a + #i*b)", None),
     (
         "SQRT(x + #i)",
-        "SQRT(2*SQRT(x^2 + 1) + 2*x)/2 + #i*SQRT(2*SQRT(x^2 + 1) - 2*x)/2",
+        "SQRT(2)*SQRT(SQRT(x^2 + 1) + x)/2 + SQRT(2)*#i*SQRT(SQRT(x^2 + 1) - x)/2",
         None,
     ),
     (
         "SQRT(x - 2*#i)",
-        "SQRT(2*SQRT(x^2 + 4) + 2*x)/2 - #i*SQRT(2*SQRT(x^2 + 4) - 2*x)/2",
+        "SQRT(2)*SQRT(SQRT(x^2 + 4) + x)/2 - SQRT(2)*#i*SQRT(SQRT(x^2 + 4) - x)/2",
         None,
     ),
     (
@@ -2685,7 +3029,7 @@ RECTANGULAR_ROOTS = [
     ),
     (
         "SQRT(x + #i*y)",
-        "SQRT(2*SQRT(x^2 + y^2) + 2*x)/2 + #i*SQRT(2*SQRT(x^2 + y^2) - 2*x)/2",
+        "SQRT(2)*SQRT(SQRT(x^2 + y^2) + x)/2 + SQRT(2)*#i*SQRT(SQRT(x^2 + y^2) - x)/2",
         declared("y :epsilon Real (0, inf)"),
     ),
     ("SQRT(-x^2 + #i*y)", "SQRT(-x^2 + #i*y)", None),
@@ -2932,7 +3276,7 @@ PERFECT_POWERS = [
     ("SQRT(x^2 + 2*2^(1/4)*x + SQRT(2))", "ABS(x + 2^(1/4))", None),
     ("(3*x^2 + 2*SQRT(3)*x + 1)^(3/2)", "(SQRT(3)*x + 1)^2*ABS(SQRT(3)*x + 1)", None),
     ("SQRT(3*x^2 + 2*SQRT(3)*x + 1)", "SQRT(3)*x + 1", POSITIVE_X),
-    ("SQRT(-3*x^2 - 2*SQRT(3)*x - 1)", "SQRT(-3*x^2 - 2*SQRT(3)*x - 1)", None),
+    ("SQRT(-3*x^2 - 2*SQRT(3)*x - 1)", "#i*ABS(SQRT(3)*x + 1)", None),
     # A power that is a factor comes out of the root, which keeps the rest.
     ("SQRT(x^3 + x^2)", "SQRT(x + 1)*ABS(x)", None),
     ("SQRT((x^2 + 2*x*y + y^2)*(x + 1))", "SQRT(x + 1)*ABS(x + y)", None),
@@ -2959,7 +3303,7 @@ PERFECT_POWERS = [
     # The principal cube root of a negative cube is not real, and a negative radicand
     # or one that is not a perfect power has no root to take.
     ("(x^3 + 3*x^2 + 3*x + 1)^(1/3)", "(x^3 + 3*x^2 + 3*x + 1)^(1/3)", None),
-    ("SQRT(-x^2 - 2*x - 1)", "SQRT(-x^2 - 2*x - 1)", None),
+    ("SQRT(-x^2 - 2*x - 1)", "#i*ABS(x + 1)", None),
     ("SQRT(x^2 + 1)", "SQRT(x^2 + 1)", None),
 ]
 
@@ -3545,7 +3889,7 @@ SLOW_TO_STAND = {"INT(SIN(m*x)*SIN(2*x), x, 0, pi)"}
 EVERY_CASE = [
     *(
         (text, expected, None, ())
-        for text, expected in ARITHMETIC + RATIONAL + RADICALS + COMBINATORIAL
+        for text, expected in ARITHMETIC + RATIONAL + RADICALS + SURDS + COMBINATORIAL
     ),
     *(
         (text, expected, context, tuple(context.functions) if context else ())
@@ -3690,7 +4034,7 @@ def test_a_heading_heads_its_column_only_while_it_is_a_heading():
 #: and a logarithm split off where a coefficient multiplied it.
 SETTLED_AT_ONCE = [
     ("(-6144*t*#e^(3*t) + 1536*#e^(3*t))*#e^(-4*t)", "#e^(-t)*(1536 - 6144*t)"),
-    ("1536*(1 - 4*t)*#e^(-t)", "#e^(-t)*(1536 - 6144*t)"),
+    ("1536*(1 - 4*t)*#e^(-t)", "1536*#e^(-t)*(1 - 4*t)"),
     ("6*t*#e^(-t) + 3*#e^(-t)", "#e^(-t)*(6*t + 3)"),
     ("x^3*SIGN(3 - x)/3 - 9*SIGN(3 - x)", "(x^3/3 - 9)*SIGN(3 - x)"),
     ("INT(x^2*SIGN(3 - x), x)", "(x^3/3 - 9)*SIGN(3 - x)"),
@@ -3760,7 +4104,7 @@ def test_multiple_angles_are_transformed_under_auto_only_where_that_cancels(
         ("SINH(2*x)/COSH(x)", "#e^x - #e^(-x)"),
         ("COSH(1/COS(x))", "#e^(1/COS(x))/2 + #e^(-1/COS(x))/2"),
         ("3*SECH(SEC(x))", "6*#e^(1/COS(x))/(#e^(2/COS(x)) + 1)"),
-        ("INT(SINH(a*x)^2, x)", "#e^(2*a*x)/(8*a) - #e^(-2*a*x)/(8*a) - x/2"),
+        ("INT(SINH(a*x)^2, x)", "(#e^(2*a*x) - #e^(-2*a*x) - 4*a*x)/(8*a)"),
     ],
 )
 def test_exponentials_of_variables_stay_terms_while_powers_of_e_are_collected(
@@ -3850,14 +4194,6 @@ def test_undefined_and_command_answers_in_tests(text, expected):
         ("#e^(-#i*w*t) + #i*SIN(w*t)", "COS(t*w)"),
         ("p*(#e^(#i*x) - #i*SIN(x))", "p*COS(x)"),
         ("#e^x + SIN(x)", "#e^x + SIN(x)"),
-        # Powers of one positive unit are written over it.
-        ("(12*SQRT(2) + 17)^n - (SQRT(2) + 1)^(4*n)", "0"),
-        ("(12*SQRT(2) + 17)^n + (SQRT(2) + 1)^(4*n)", "2*(SQRT(2) + 1)^(4*n)"),
-        (
-            "(SQRT(2) - 1)^(4*n)*(3/4 - SQRT(2)/2) "
-            "+ (SQRT(2) + 1)^(-4*n)*(SQRT(2)/2 - 3/4)",
-            "0",
-        ),
         # A line that is a convex combination of the others plus a constant of the right
         # sign never decides MIN or MAX.
         (
@@ -3902,7 +4238,7 @@ DERIVE_FORMS = [
     ("(x*SIN(x) - COS(x))*#e^x/2", "#e^x*(x*SIN(x)/2 - COS(x)/2)", None),
     (
         "-a*#e^(a*x)/(2*x) - #e^(a*x)/(2*x^2)",
-        "-#e^(a*x)*(a/(2*x) + 1/(2*x^2))",
+        "-#e^(a*x)*(a*x + 1)/(2*x^2)",
         None,
     ),
     ("INT(#e^x*SIN(x), x)", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
@@ -3950,8 +4286,7 @@ DERIVE_FORMS = [
     ("INT(1/(x^2 + x + 1), x)", "2*SQRT(3)*ATAN(SQRT(3)*(2*x + 1)/3)/3", None),
     (
         "SOLUTIONS((x^3 - 2)*(x - 1), x)",
-        "[1, 2^(1/3), -2^(1/3)/2 + SQRT(3)*2^(1/3)*#i/2, -2^(1/3)/2"
-        " - SQRT(3)*2^(1/3)*#i/2]",
+        "[1, 2^(1/3), -2^(1/3)*(1 - SQRT(3)*#i)/2, -2^(1/3)*(1 + SQRT(3)*#i)/2]",
         None,
     ),
     ("3^(1/3)*SQRT(2)*x", "SQRT(2)*3^(1/3)*x", None),
@@ -3991,10 +4326,12 @@ def test_an_answer_is_written_as_derive_writes_it(text, expected, context):
     assert simp(text, context) == expected
 
 
-def test_the_complex_roots_of_a_cubic_have_the_square_root_inside_the_cube_roots():
-    answer = simp("SOLVE(x^3 + x + 1 = 0, x)")
-    assert "#i*((4*SQRT(31) + 12*SQRT(3))^(1/3) + (4*SQRT(31) - 12*SQRT(3))^(1/3))/4" in (
-        answer
+def test_the_complex_roots_of_a_cubic_are_written_over_the_real_one_s_cube_roots():
+    """The two parts of a root of `x^3 + x + 1` share one factor."""
+    u, v = "(SQRT(93) - 9)^(1/3)", "(SQRT(93) + 9)^(1/3)"
+    assert simp("SOLVE(x^3 + x + 1 = 0, x)") == (
+        f"x = 12^(1/3)*({u} - {v})/6"
+        f" OR x = ({v} - {u} + SQRT(3)*#i*({v} + {u}))/12^(2/3)"
+        f" OR x = ({v} - {u} - SQRT(3)*#i*({v} + {u}))/12^(2/3)"
     )
-    # Without a cube to take out of the radicand, the square root stays outside.
-    assert "SQRT(3)*#i*((4*SQRT(5) + 4)^(1/3)" in simp("SOLUTIONS(x^3 + 3*x - 1, x)")
+    assert "SQRT(3)*#i*((SQRT(5) + 1)^(1/3)" in simp("SOLUTIONS(x^3 + 3*x - 1, x)")

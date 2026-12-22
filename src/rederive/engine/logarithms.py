@@ -13,12 +13,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from itertools import combinations
-from math import gcd, lcm, prod
+from math import gcd, lcm
 from typing import NamedTuple
 
 import sympy as sp
 
-from rederive.engine import budget, positivity
+from rederive.engine import positivity
+from rederive.engine.conjugates import conjugates, free_product, minuses
 from rederive.engine.context import Branch, Context, Direction, Precision
 from rederive.engine.normal import normal_form
 from rederive.engine.ordering import ORDER_LIST
@@ -82,6 +83,7 @@ def logarithms_written(
     joining = _JOINING[context.logarithm]
     collect = context.logarithm is Direction.COLLECT
     whatever = context.branch is Branch.ANY
+    apart = context.exponential is Direction.EXPAND
     approximate = context.precision is Precision.APPROXIMATE
     standing = {
         symbol: sp.Dummy(symbol.name, **{**symbol.assumptions0, "positive": True})
@@ -125,7 +127,7 @@ def logarithms_written(
             logs = [entry for entry, kept in zip(logs, small) if kept]
             if not logs:
                 continue
-            sum_ = _Logarithms(whatever)
+            sum_ = _Logarithms(whatever, apart)
             for coefficient, argument in logs:
                 if argument.is_zero or argument.has(sp.zoo, sp.nan, sp.oo, -sp.oo):
                     sum_.others.append(coefficient * sp.log(argument))
@@ -218,97 +220,8 @@ _JOINING = {
 }
 
 
-#: The most terms a part may have, multiplied out, to be paired with its conjugate, and
-#: the most such parts, logarithms in a sum or factors in a product, among which pairs
-#: are sought. The conjugates this is for have two or three terms, as `SQRT(q^2 + 1) +
-#: q` and `2*SQRT(q^2 + 1) - 2*q`, and come two or three together; expanding the
-#: products of all pairs of many or large parts, as in a sum of logarithms of
-#: polynomials, would take seconds.
-_CONJUGATE_TERMS = 6
+#: The most logarithms with a root in their arguments among which conjugates are sought.
 _CONJUGATE_LOGARITHMS = 8
-
-
-def _conjugate_candidate(part: sp.Basic) -> bool:
-    """Whether `part` could multiply with a conjugate to a number, or to fewer roots: a
-    sum or a non-number, of at most `_CONJUGATE_TERMS` terms multiplied out, with a
-    root or a reciprocal in it (two polynomials multiply to a number only if both are
-    numbers). The tests are cheap, and nothing is multiplied out."""
-
-    def terms(part: sp.Basic) -> int:
-        """How many terms `part` has multiplied out, at most."""
-        if part.is_Add:
-            return len(part.args)
-        if part.is_Mul:
-            return prod(terms(factor) for factor in part.args)
-        if part.is_Pow and part.exp.is_Integer and part.exp > 0:
-            return terms(part.base) ** int(part.exp)
-        return 1
-
-    return (
-        (part.is_Add or not part.is_number)
-        and terms(part) <= _CONJUGATE_TERMS
-        and any(
-            not (power.exp.is_Integer and power.exp > 0)
-            and (not power.exp.is_Integer or not power.base.is_number)
-            for power in part.atoms(sp.Pow)
-        )
-    )
-
-
-#: A multiplicity and a part, of a logarithm in a sum or a power in a product.
-_Part = tuple[sp.Basic, sp.Basic]
-
-
-def _conjugates_paired(
-    standing: dict[int, _Part],
-    accepted: Callable[[sp.Basic, _Part, _Part], bool | None],
-    larger_stays: bool = False,
-) -> list[_Part]:
-    """The conjugates among `standing`, which maps places to a multiplicity and a part,
-    taken together: where parts `u` and `v` multiply to `c`, `m` of `u` and `n` of `v`
-    are `m - n` of `u` and `n` of `c`, for the `c` that `accepted` takes given the two.
-    Of the two the part with fewer terms written with a minus stays, or with
-    `larger_stays` the one of larger multiplicity, and then fewer minuses.
-
-    Returns the `n` and `c` of each pair taken, and leaves the survivors in `standing`,
-    each with its multiplicity so far: a survivor may take in another partner, passed
-    over before, so pairs are sought again until none is left. Only parts of the same
-    variables are tried, nothing among more than `_CONJUGATE_LOGARITHMS` parts, and
-    each product is multiplied out once within a budget of work.
-    """
-    if not 2 <= len(standing) <= _CONJUGATE_LOGARITHMS:
-        return []
-
-    def rank(part: _Part) -> tuple[sp.Basic, int]:
-        multiplicity, base = part
-        minuses = sum(t.could_extract_minus_sign() for t in sp.Add.make_args(base))
-        return (-multiplicity if larger_stays else sp.S.Zero, minuses)
-
-    products: dict[tuple[sp.Basic, sp.Basic], sp.Basic | None] = {}
-
-    def pair() -> tuple[int, int, sp.Basic] | None:
-        for first, second in combinations(list(standing), 2):
-            u, v = standing[first][1], standing[second][1]
-            if u.free_symbols != v.free_symbols:
-                continue
-            if (u, v) not in products:
-                products[u, v] = budget.within(budget.PAIRED, lambda: sp.expand(u * v))
-            product = products[u, v]
-            parts = standing[first], standing[second]
-            if product is not None and accepted(product, *parts):
-                return first, second, product
-        return None
-
-    numbers = []
-    while (found := pair()) is not None:
-        first, second, product = found
-        (m, u), (n, v) = standing[first], standing[second]
-        if rank((n, v)) < rank((m, u)):
-            (m, u), (n, v) = (n, v), (m, u)
-        standing[first] = (m - n, u)
-        del standing[second]
-        numbers.append((n, product))
-    return numbers
 
 
 #: The largest integer power of a number the split multiplies out (see
@@ -388,16 +301,17 @@ class _Logarithms:
     coefficient, `numbers` a positive rational to its coefficient, and `others` holds
     the terms taken out of an argument, as `u` of `#e^u`."""
 
-    def __init__(self, whatever: bool = False) -> None:
+    def __init__(self, whatever: bool = False, apart: bool = False) -> None:
         self.unknown: dict[sp.Basic, sp.Basic] = {}
         self.positive: dict[sp.Basic, sp.Basic] = {}
         self.numbers: dict[sp.Basic, sp.Basic] = {}
         self.others: list[sp.Basic] = []
         self.whatever = whatever
+        self.apart = apart
 
     def fresh(self) -> _Logarithms:
         """An empty collection, taken apart the same way."""
-        return _Logarithms(self.whatever)
+        return _Logarithms(self.whatever, self.apart)
 
     def split(self, argument: sp.Basic, coefficient: sp.Basic) -> None:
         """Take `coefficient*LN(argument)` apart: every factor proved positive comes
@@ -475,20 +389,7 @@ class _Logarithms:
         out or makes it a power: `x*y^2 + x` is `x*(y^2 + 1)`, whose second factor comes
         out, `x^2 + 2*x + 1` is `(x + 1)^2`, while `x^2 - x` stays. A power that is
         left comes out as the split takes it out (see `split`). A polynomial larger
-        than `_LOG_FACTORED`, or linear, isn't factored.
-
-        A term over a conjugate that multiplies with its partner to a rational is
-        written over that rational, as the identities rationalize it wherever its
-        neighbors make the whole shorter for it: `t^2 - 4/(SQRT(a^2 + 1) + a)` is
-        `t^2 - 4*SQRT(a^2 + 1) + 4*a`."""
-        over = total.replace(
-            lambda e: e.is_Pow and e.exp == -1 and _conjugate(e.base) is not None,
-            lambda e: _conjugate(e.base)[0] / _conjugate(e.base)[1],
-        )
-        if over != total:
-            total = sp.expand(over, power_base=False, power_exp=False, log=False)
-            if not total.is_Add:
-                return self._taken(total, scale)
+        than `_LOG_FACTORED`, or linear, isn't factored."""
         # In the normal form, as the answer will have it: a sum the rewrites leave as
         # `x + (a^2 + a*b)/(2*a)` has the content of `x + a`.
         if any(
@@ -496,7 +397,13 @@ class _Logarithms:
             for term in total.args
             for factor in sp.Mul.make_args(term)
         ):
-            total = normal_form(total, ORDER_LIST, over_numbers=False)
+            total = normal_form(
+                total,
+                ORDER_LIST,
+                over_numbers=False,
+                whatever=self.whatever,
+                apart=self.apart,
+            )
             if not total.is_Add:
                 return self._taken(total, scale)
         if total.is_negative:
@@ -535,50 +442,40 @@ class _Logarithms:
         return primitive
 
     def conjugates_paired(self) -> None:
-        """Positive bases that are conjugates taken together: where `u*v` is `c`,
-        `m*LN(u) + n*LN(v)` is `(m - n)*LN(u) + n*LN(c)` (see `_conjugates_paired`),
-        and `c`, positive, is split in turn. A product may be a positive number, or,
-        where both have roots, any expression free of them: `(SQRT(q^2 + 2) +
-        1)*(SQRT(q^2 + 2) - 1)` is `q^2 + 1`. Then a base left alone whose conjugate
-        has fewer terms written with a minus, and multiplies with it to 1, is written
-        over it: `LN(SQRT(q^2 + 1) - q)` is `-LN(SQRT(q^2 + 1) + q)`."""
-        bases = sorted(
-            (
-                base
-                for base, coefficient in self.positive.items()
-                if coefficient != 0 and _conjugate_candidate(base)
-            ),
-            key=sp.default_sort_key,
-        )
-
-        def accepted(product: sp.Basic, first: _Part, second: _Part) -> bool:
-            if product.is_number:
-                return product.is_Rational
-            return (
-                not _has_root(product)
-                and _has_root(first[1])
-                and _has_root(second[1])
-            )
-
-        standing = {place: (self.positive[base], base) for place, base in enumerate(bases)}
-        products = _conjugates_paired(standing, accepted)
-        if products:
-            for base in bases:
-                del self.positive[base]
-            for coefficient, base in standing.values():
-                _add(self.positive, base, coefficient)
-            for coefficient, product in products:
-                rest = self._taken(product, coefficient)
-                if rest != 1:
-                    self._positive(rest, coefficient)
+        """Positive bases that are conjugates taken together: where `u*v` is a `c` without
+        roots, `m*LN(u) + n*LN(v)` is `(m - n)*LN(u) + n*LN(c)`, and `c`, positive, is
+        split in turn: `(SQRT(q^2 + 2) + 1)*(SQRT(q^2 + 2) - 1)` is `q^2 + 1`. Of the two
+        the one with fewer terms written with a minus stays. Then a base left alone whose
+        conjugate has fewer such terms, and multiplies with it to 1, is written over it:
+        `LN(SQRT(q^2 + 1) - q)` is `-LN(SQRT(q^2 + 1) + q)`."""
+        while (pair := self._pair()) is not None:
+            u, v, product = pair
+            coefficient = self.positive.pop(v)
+            _add(self.positive, u, -coefficient)
+            rest = self._taken(product, coefficient)
+            if rest != 1:
+                self._positive(rest, coefficient)
         for base in sorted(self.positive, key=sp.default_sort_key):
             coefficient = self.positive[base]
-            partner = _conjugate(base) if coefficient != 0 else None
-            if partner is not None and partner[1] == 1 and _minuses(partner[0]) < _minuses(
-                base
-            ):
+            partner = _partner(base) if coefficient != 0 else None
+            if partner is not None and minuses(partner) < minuses(base):
                 del self.positive[base]
-                _add(self.positive, partner[0], -coefficient)
+                _add(self.positive, partner, -coefficient)
+
+    def _pair(self) -> tuple[sp.Basic, sp.Basic, sp.Basic] | None:
+        """Two bases and their product, if that has no root, the one that stays first."""
+        bases = [
+            base
+            for base, coefficient in self.positive.items()
+            if coefficient != 0 and _has_root(base)
+        ]
+        if len(bases) > _CONJUGATE_LOGARITHMS:
+            return None
+        for first, second in combinations(sorted(bases, key=sp.default_sort_key), 2):
+            product = free_product(first, second)
+            if product is not None and not _has_root(product):
+                return *sorted((first, second), key=minuses), product
+        return None
 
     def entries(self) -> int:
         """How many logarithms these are at most, joined or not: one alone has nothing
@@ -609,23 +506,10 @@ def _add(entries: dict[sp.Basic, sp.Basic], key: sp.Basic, amount: sp.Basic) -> 
     entries[key] = entries.get(key, sp.S.Zero) + amount
 
 
-def _minuses(total: sp.Basic) -> int:
-    """How many terms of `total` are written with a minus."""
-    return sum(term.could_extract_minus_sign() for term in sp.Add.make_args(total))
-
-
-def _conjugate(base: sp.Basic) -> tuple[sp.Basic, sp.Rational] | None:
-    """`(v, c)` where `base`, a positive sum of two terms with a root, and `v`, the
-    sum with one of its signs changed, multiply to a positive rational `c`."""
-    if not (base.is_Add and len(base.args) == 2 and _has_root(base)):
-        return None
-    first, second = base.args
-    product = budget.within(budget.PAIRED, lambda: sp.expand(first**2 - second**2))
-    if product is None or not product.is_Rational or product == 0:
-        return None
-    if product > 0:
-        return first - second, product
-    return second - first, -product
+def _partner(base: sp.Basic) -> sp.Basic | None:
+    """The conjugate of the positive `base` that multiplies with it to 1, or None."""
+    found = (conjugate for conjugate, norm in conjugates(base) if norm == 1)
+    return next(found, None)
 
 
 def _has_root(expression: sp.Basic) -> bool:
@@ -687,11 +571,9 @@ def _rejoined(sum_: _Logarithms, joining: _Joining, finish: Finish) -> list[sp.B
 
     In an argument, a conjugate to a negative power is written as its partner's
     positive power where the two multiply to 1: `LN(x/(SQRT(q^2 + 1) - q))` is
-    `LN(x*(SQRT(q^2 + 1) + q))`. Where they don't, it stays outside, since the
-    identities rationalize such a quotient or not depending on what stands beside it.
-    A positive number shares an argument only with other numbers, which are multiplied
-    out where that is shorter: in a product with others the normal form would multiply
-    it out.
+    `LN(x*(SQRT(q^2 + 1) + q))`. A positive number shares an argument only with other
+    numbers, which are multiplied out where that is shorter: in a product with others the
+    normal form would multiply it out.
 
     The logarithm of rationals goes into the first argument that takes it to a whole
     power, or under Collect to any small rational one, `-LN(x/27)` for `3*LN(3) -
@@ -755,12 +637,8 @@ def _rejoined(sum_: _Logarithms, joining: _Joining, finish: Finish) -> list[sp.B
             return None
         if power > 0:
             return p**power
-        partner = _conjugate(p)
-        if partner is not None and partner[1] == 1:
-            return partner[0] ** -power
-        # A quotient by a conjugate is one the identities may rationalize, depending
-        # on what stands beside it.
-        return None if _conjugate_candidate(p) else p**power
+        partner = _partner(p)
+        return p**power if partner is None else partner**-power
 
     def argument(factors: list[sp.Basic], value: sp.Basic) -> sp.Basic | None:
         """The product of `factors` and the rational `value`, or None where that is a
@@ -797,10 +675,7 @@ def _rejoined(sum_: _Logarithms, joining: _Joining, finish: Finish) -> list[sp.B
         joined = argument([written, *(factor for _, _, factor in members)], value)
         if joined is None:
             return None
-        # Not where that puts a conjugate in a denominator, as for `taken`.
-        if multiplicity < 0 and u.is_nonnegative and not any(
-            _conjugate_candidate(p) for p, _, _ in members
-        ):
+        if multiplicity < 0 and u.is_nonnegative:
             return -multiplicity * logarithm(1 / joined)
         return multiplicity * logarithm(joined)
 

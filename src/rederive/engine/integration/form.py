@@ -170,8 +170,7 @@ def _with_a_factored_rational_part(
 
     `INT(1/(1 + x)^3, x)` should be `-1/(2*(x + 1)^2)`, not `-1/(2*x^2 + 4*x + 2)`. The
     denominator is written over `_denominator_factors`, unless the factored form would
-    read back multiplied out anyway (`_multiplied_when_read`) or would make the whole
-    answer merge over one denominator (`_merged_only_when_factored`).
+    read back multiplied out anyway (`_multiplied_when_read`).
 
     `R - R(0)` is used if its numerator is shorter (`INT(x^4/(1 + x)^6, x)` is
     `x^5/(5*(x + 1)^5)`), but only if `q(0)` is nonzero for every parameter value;
@@ -201,8 +200,6 @@ def _with_a_factored_rational_part(
             return value
         written = part
     beside = coefficient * sp.Add(*others)
-    if others and _merged_only_when_factored(beside + written, beside + part):
-        return value if shifted is None else beside + part
     return beside + written
 
 
@@ -276,18 +273,6 @@ def _over_the_factors(part: sp.Basic, bases: list[sp.Poly]) -> sp.Basic | None:
     content = sp.factor_terms(sp.sqf(remaining.as_expr()))
     under = [factor**-1 for factor in sp.Mul.make_args(content)]
     return sp.Mul(numerator, *under, *(power**-1 for power in powers))
-
-
-def _merged_only_when_factored(factored: sp.Basic, multiplied: sp.Basic) -> bool:
-    """Whether the simplifier would merge the whole answer over one denominator with its
-    rational part factored, but not with it multiplied out.
-
-    A factored denominator gives `radsimp` a common factor to merge everything over:
-    for `INT(1/(x^6 + 16)^2, x)` the result is twice as long as the sum.
-    """
-    return pays(sp.radsimp(factored), factored) and not pays(
-        sp.radsimp(multiplied), multiplied
-    )
 
 
 def _multiplied_when_read(written: sp.Basic) -> bool:

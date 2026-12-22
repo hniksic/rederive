@@ -45,7 +45,7 @@ from sympy.logic.boolalg import Boolean, BooleanAtom
 
 from rederive.engine.context import Angle, Context, Precision
 from rederive.engine.matrix_factoring import reduced_echelon
-from rederive.engine.normal import normal_form
+from rederive.engine.normal import normal_form_in
 from rederive.engine.ordering import main_order
 from rederive.engine.sets import is_set
 from rederive.engine.solving import (
@@ -839,7 +839,7 @@ def _equated(symbol: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic:
     family = family_written(value, context)
     if family is not None:
         return sp.Eq(symbol, family, evaluate=False)
-    value = normal_form(value, context.order)
+    value = normal_form_in(value, context)
     coefficient, rest = value.as_coeff_Mul()
     if context.precision is not Precision.EXACT and coefficient != 1 and rest.is_Add:
         # Shown in digits, a number is distributed over a sum rather than kept as a
@@ -1470,8 +1470,8 @@ def _echelon(
             sp.S.Zero,
         )
         value = echelon[index, len(symbols)]
-        left = normal_form(sp.cancel(left), context.order)
-        value = normal_form(value, context.order)
+        left = normal_form_in(sp.cancel(left), context)
+        value = normal_form_in(value, context)
         rows.append(sp.Eq(left, value, evaluate=False))
     return InOrder(*rows)
 

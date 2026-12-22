@@ -258,7 +258,10 @@ STRINGS = [
     ("STRING(a OR b OR c)", '["∨", a, b, c]'),
     ("STRING((a OR b) AND c)", '["∧", a OR b, c]'),
     ("STRING(SIGN(x - 1))", '["SIGN", x - 1]'),
-    ("STRING(INT(1/SQRT(1 - x^4), x))", '["∫", 1/SQRT(1 - x^4), x]'),
+    (
+        "STRING(INT(1/SQRT(1 - x^4), x))",
+        '["∫", 1/(SQRT(x^2 + 1)*SQRT(1 - x^2)), x]',
+    ),
     ("STRING(pi)", '"pi"'),
     ("STRING(?)", '"?"'),
     ('STRING("abc")', '"abc"'),

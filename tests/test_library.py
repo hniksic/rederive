@@ -1654,7 +1654,7 @@ LIBRARY_CASES = [
     ),
     (
         "POLY_INTERPOLATE",
-        ("POLY_INTERPOLATE([[0, 0], [1, 1], [2, 2], [3, 0]], x)", "3*x^2/2 - x^3/2"),
+        ("POLY_INTERPOLATE([[0, 0], [1, 1], [2, 2], [3, 0]], x)", "x^2*(3 - x)/2"),
         ("POLY_INTERPOLATE([[0, 1], [1, 2], [2, 5]], x)", "x^2 + 1"),
     ),
     (
@@ -1897,7 +1897,7 @@ LIBRARY_CASES = [
         # The place of the step may be of either sign.
         (
             "LAPLACE(STEP(t - a), t, s)",
-            "#e^(-a*s)*(SIGN(a) + 1)/(2*s) + (1 - SIGN(a))/(2*s)",
+            "-(SIGN(a) - #e^(-a*s)*(SIGN(a) + 1) - 1)/(2*s)",
         ),
         ("LAPLACE([t, 1; SIN(t), 0], t, s)", "[[1/s^2, 1/s], [1/(s^2 + 1), 0]]"),
     ),
@@ -1925,7 +1925,7 @@ LIBRARY_CASES = [
             "LAPLACE(COSH(t)*ERF(SQRT(t)), t, s)",
             "1/(2*(s + 1)*SQRT(s + 2)) + 1/(2*SQRT(s)*(s - 1))",
         ),
-        ("LAPLACE(1 + t^n, t, s)", "IF(n > -1, s^(-n - 1)*n! + 1/s, inf)"),
+        ("LAPLACE(1 + t^n, t, s)", "IF(n > -1, (s^(-n)*n! + 1)/s, inf)"),
     ),
     (
         "LAPLACE",
@@ -1966,7 +1966,7 @@ LIBRARY_CASES = [
         ("INVERSE_LAPLACE(1/(s^2 + a), s, t)", "SIN(SQRT(a)*t)/SQRT(a)"),
         (
             "INVERSE_LAPLACE(1/((s + a)*(s + b)), s, t)",
-            "#e^(-b*t)/(a - b) - #e^(-a*t)/(a - b)",
+            "(#e^(-b*t) - #e^(-a*t))/(a - b)",
         ),
         (
             "INVERSE_LAPLACE((s + 3)/(s^2 + 2*s + 5), s, t)",
@@ -2292,8 +2292,8 @@ LIBRARY_CASES = [
         ),
         (
             "INTEGRATING_FACTOR(x^5 + a*x^4 + x^2*y + y^3, -x^3 - x*y^2)",
-            "(3*x0^3*x^5 + 6*a*x0^3*x^4 + x^3*(-6*a*x0^4 - 3*x0^5 + 6*x0^2*y0 + "
-            "2*y0^3) - 6*x0^3*x^2*y - 2*x0^3*y^3)/(x0^3*x^3) = 0",
+            "2*y*(3*x^2 + y^2)/x^3 - 3*x^2 - 6*a*x + 6*a*x0 - 2*y0*(3*x0^2 + y0^2)/x0^3"
+            " + 3*x0^2 = 0",
         ),
     ),
     (
@@ -2556,7 +2556,7 @@ LIBRARY_CASES = [
             "LIN2_CCF(-8, 16, 4*(n + 1)^2, n)",
             "2^(2*n)*(c1 + c2*n) + 4*n^2/9 + 40*n/27 + 44/27",
         ),
-        ("LIN2_CCF(-6, 9, 3^(n + 2), n)", "3^n*(c1 + c2*n + n^2/2 - n/2)"),
+        ("LIN2_CCF(-6, 9, 3^(n + 2), n)", "3^n*(c1 + n*(c2 + n/2 - 1/2))"),
         ("LIN2_CCF(6, 9, 10, x, c1, c2)", "2*c*x*(-3)^x + c*(-3)^x + 5/8"),
         ("LIN2_CCF(-3, 2, 0, x, c1, c2)", "c*2^x + 2*c"),
         ("LIN2_CCF(-2, 1, 0, x, c1, c2)", "2*c*x + c"),
@@ -2565,9 +2565,9 @@ LIBRARY_CASES = [
         # Derive 6.10 also leaves these sums standing.
         (
             "LIN2_CCF(1, 1, n, n, a, b)",
-            "SUM(-2*SQRT(3)*n*COS(pi*(2*n/3 + 1/6))/3, n)*COS(2*pi*n/3) + "
-            "b*COS(2*pi*n/3) + SUM(-2*SQRT(3)*n*SIN(pi*(2*n/3 + 1/6))/3, n)*"
-            "SIN(2*pi*n/3) + a*SIN(2*pi*n/3)",
+            "SUM(-2*SQRT(3)*n*SIN(pi*(2*n/3 + 2/3))/3, n)*COS(2*pi*n/3) +"
+            " b*COS(2*pi*n/3) + SUM(2*SQRT(3)*n*COS(pi*(2*n/3 + 2/3))/3,"
+            " n)*SIN(2*pi*n/3) + a*SIN(2*pi*n/3)",
         ),
     ),
     (
@@ -2866,7 +2866,7 @@ LIBRARY_CASES = [
         ("BESSEL_I(-1/2, z)", "SQRT(2)*(#e^z + #e^(-z))/(2*SQRT(pi)*SQRT(z))"),
         (
             "BESSEL_I(3/2, z)",
-            "-SQRT(2)*(#e^z - #e^(-z) - z*(#e^z + #e^(-z)))/(2*SQRT(pi)*z^(3/2))",
+            "SQRT(2)*(#e^z*(z - 1) + #e^(-z)*(z + 1))/(2*SQRT(pi)*z^(3/2))",
         ),
         ("BESSEL_I(1/2, -2)", "#i*(#e^4 - 1)*#e^(-2)/(2*SQRT(pi))"),
         ("APPROX(BESSEL_I(5/2, -3))", "1.515339446*#i"),

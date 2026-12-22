@@ -25,7 +25,8 @@ The steps:
    y` expands to a polynomial while `(y + 1)^9 + x` does not, and why `(x^2 + 2*x*y +
    y^2)/(x^2 - y^2)` becomes `(x + y)/(x - y)`. It also writes a complex value as its
    real part plus `#i` times its imaginary part, once the complex powers of numbers are
-   taken apart for it (see `_PARTS`).
+   taken apart for it (see `_PARTS`), every root as `roots` does, and every number built
+   from square roots as `surds` does.
 5. Follow Derive's spelling conventions: `1/COS(x)^2` as `TAN(x)^2 + 1`, `1/TAN(x)` as
    `COT(x)`, each reading the kernels of its own family, the others sealed.
 6. Approximate, if the precision mode asks for it.
@@ -70,7 +71,6 @@ from rederive.engine.evaluate import (
     Environment,
     Suspended,
     branched,
-    cancelled_over_roots,
     evaluate,
     exact_closed_form,
     exact_number,
@@ -81,23 +81,33 @@ from rederive.engine.evaluate import (
     released,
     released_held,
 )
-from rederive.engine.enclosure import proved_sign
 from rederive.engine.expanding import EXPAND_AMOUNTS, expanded_expression
 from rederive.engine.factoring import amount_named, factored_expression
 from rederive.engine.fresh import afresh
 from rederive.engine.matrix_factoring import MATRIX_AMOUNTS, matrix_product
 from rederive.engine.from_sympy import deep, from_sympy
-from rederive.engine.integration import agrees, integral, numerically, proved_zero
+from rederive.engine.integration import agrees, integral, numerically
 from rederive.engine.intervals import covering, decided, settled
 from rederive.engine.laplace import inverse_transform, transform
 from rederive.engine.logarithms import logarithms_written
-from rederive.engine.normal import normal_form, over_one_denominator, rectangular_form
-from rederive.engine.ordering import ORDER_LIST, main_order
+from rederive.engine.normal import normal_form_in, over_one_denominator, rectangular_form
+from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, shadowing_built_ins, term_order
 from rederive.engine import budget, positivity, sealing
 from rederive.engine.budget import within
-from rederive.engine.rewriting import Rewrite, attempt, forced, larger_than, pays
+from rederive.engine.rewriting import (
+    Rewrite,
+    attempt,
+    forced,
+    larger_than,
+    pays,
+)
 from rederive.engine.scopes import binding_parts, binds_values
+from rederive.engine.roots import (
+    Roots,
+    contents_joined,
+    roots_joined,
+)
 from rederive.engine.sets import SetOf, equal_sets, is_elided, is_set
 from rederive.engine.signs import (
     folded_signs,
@@ -107,6 +117,7 @@ from rederive.engine.signs import (
 )
 from rederive.engine.solution_forms import nsolve_head, solutions_head, solve_head
 from rederive.engine.solving import minting, oriented, periodic, solutions
+from rederive.engine.surds import surds_written
 from rederive.engine.to_sympy import (
     CALCULUS_HEADS,
     DEGREE,
@@ -118,7 +129,6 @@ from rederive.engine.to_sympy import (
     annuity,
     Declare,
     FunDef,
-    InOrder,
     Logical,
     MAPPED_OVER_EQUATIONS,
     MovingLimit,
@@ -144,7 +154,6 @@ from rederive.engine.to_sympy import (
     Power,
     Quotient,
     simple_constants,
-    replaced_in,
     residues_as_floors,
     unwritten,
 )
@@ -417,39 +426,6 @@ def simplified(
     finally:
         _simplified_already.reset(token)
     return released(result)
-
-
-def _imaginary_units_out(value: sp.Basic) -> sp.Basic:
-    """`value` with the imaginary unit taken out of each square root of a number or sum
-    proved negative, as Derive 6 writes it: `SQRT(1 - SQRT(5))` is `#i*SQRT(SQRT(5) -
-    1)`, as `SQRT(-3)` is `SQRT(3)*#i`, so that an answer shows its real and imaginary
-    parts. So is `SQRT(a - SQRT(a^2 + 1))` `#i*SQRT(SQRT(a^2 + 1) - a)` for real `a`.
-
-    Sympy splits a root of a negative rational on construction. A root of another
-    number stays whole, and the rewrites that collect powers where that is shorter join
-    `#i*SQRT(SQRT(5) - 1)` into it, so such roots are taken apart after them, before the
-    normal form reads the parts. On the principal branch `(-a)^(n/2)` is `#i^n*a^(n/2)`
-    for positive `a`.
-    """
-    if not value.has(sp.Pow):
-        return value
-    roots = {part for part in sp.preorder_traversal(value) if _root_of_negative(part)}
-    # Substituted without evaluating the relations around them, which sympy would
-    # decide: a real `x` is never `#i*SQRT(SQRT(5) - 1)`, but the equation stands.
-    return replaced_in(
-        value, {root: sp.I**root.exp.p * (-root.base) ** root.exp for root in roots}
-    )
-
-
-def _root_of_negative(part: sp.Basic) -> bool:
-    """Whether `part` is a power of a number or a sum proved negative to an exponent
-    with denominator 2, other than of a rational, which sympy splits itself."""
-    if not (part.is_Pow and part.exp.is_Rational and part.exp.q == 2):
-        return False
-    base = part.base
-    if base.is_number:
-        return not base.is_Rational and proved_sign(base) == -1
-    return base.is_Add and base.is_extended_negative is True
 
 
 def _is_content_form(expression: sp.Basic) -> bool:
@@ -1097,7 +1073,7 @@ def _rearranged(relation: Relational, context: Context) -> sp.Basic:
     if left == relation.lhs and right == relation.rhs and func is type(relation):
         rearranged = relation
     else:
-        right = normal_form(right, context.order, over_numbers=False)
+        right = normal_form_in(right, context, over_numbers=False)
         rearranged = func(left, right, evaluate=False)
     solved = _solved_alone(rearranged, context)
     return rearranged if solved is None else solved
@@ -1438,7 +1414,7 @@ def _one_value(relation: Relational, context: Context) -> bool | None:
         return True
     difference = attempt(relation, lambda r: _rewritten(r.lhs - r.rhs, context))
     if difference is not None and not difference.is_number:
-        difference = normal_form(difference, context.order, over_numbers=False)
+        difference = normal_form_in(difference, context, over_numbers=False)
     if difference is None or not difference.is_number:
         return None
     # A variable beside an infinity is absorbed by it, so `x = inf` leaves `x` free.
@@ -1765,7 +1741,7 @@ def _plain_polynomial_form(expression: sp.Basic, context: Context) -> sp.Basic |
     15)/2`."""
     if not _plain_polynomial(expression):
         return None
-    return normal_form(expression, context.order, over_numbers=False)
+    return normal_form_in(expression, context, over_numbers=False)
 
 
 def _plain_polynomial(expression: sp.Basic) -> bool:
@@ -1864,11 +1840,11 @@ def _simplified_fully(expression: sp.Basic, context: Context, decide: bool) -> s
     expression, beyond = sealing.sealed(expression, {sealing.REACH})
     expression = _numeric(expression)
     expression = _bounded(expression, _spliced_cases)
-    # Roots of perfect powers go before the intervals, which then settle the absolute
-    # value left behind: `SQRT(x^2 + 2*x + 1)` is `-x - 1` below -1. Under Branch Any
-    # the root is taken whatever the sign, by the branch rules.
-    if context.branch is not Branch.ANY:
-        expression = _bounded(expression, _perfect_powers)
+    # The roots are written before the intervals, which then settle the absolute value a
+    # power leaves behind: `SQRT(x^2 + 2*x + 1)` is `-x - 1` below -1. Even powers of
+    # `ABS` go first, since the magnitude of a vector is a root of a sum of them.
+    roots = Roots(whatever=context.branch is Branch.ANY)
+    expression = _bounded(expression, lambda e: roots.written(_even_magnitudes(e)))
     # Before the rewrites, so they see what the intervals settle: `ABS(x) + ABS(x - 1)`
     # over `(0, 1)` cancels only once both bars are removed.
     expression = _bounded(expression, lambda e: settled(e, context))
@@ -1896,9 +1872,9 @@ def _simplified_fully(expression: sp.Basic, context: Context, decide: bool) -> s
     # instruction to drop a display-only change that means fighting sympy's canonical
     # forms; the difficulty is the rationale. Don't change it to follow Derive without
     # asking.
-    expression = normal_form(
+    expression = normal_form_in(
         expression,
-        context.order,
+        context,
         over_numbers=False,
         finish=lambda argument: _finished(argument, context),
     )
@@ -1964,13 +1940,16 @@ _finishing: ContextVar[frozenset[sp.Basic]] = ContextVar(
 def _approximated_finally(expression: sp.Basic, context: Context) -> sp.Basic:
     """The last steps of `_simplified_expression`: the precision mode applied, and
     decimal coefficients spread as a decimal notation shows them."""
-    if context.precision == Precision.APPROXIMATE:
-        expression = forced(expression, _one_exponential)
-    expression = approximated(expression, context)
-    if context.precision is Precision.APPROXIMATE or context.notation in (
+    decimal = context.precision is Precision.APPROXIMATE or context.notation in (
         Notation.DECIMAL,
         Notation.SCIENTIFIC,
-    ):
+    )
+    if context.precision == Precision.APPROXIMATE:
+        expression = forced(expression, _one_exponential)
+    if decimal:
+        expression = _within_budget(expression, forced, contents_joined)
+    expression = approximated(expression, context)
+    if decimal:
         # After the numbers are rounded, so that spreading a coefficient changes only
         # the form, never how a number is approximated.
         expression = _within_budget(expression, forced, _decimal_coefficients)
@@ -5195,7 +5174,7 @@ def _commanded(
             answer = _decided_form(_factor_head(name, args, context), exact)
     if answer is None:
         return Commanded(_command_head(name, args))
-    return Commanded(forced(answer, _imaginary_units_out))
+    return Commanded(answer)
 
 
 def _decided_form(form: sp.Basic, context: Context) -> sp.Basic:
@@ -5640,236 +5619,8 @@ def _defined(expression: sp.Basic, head: type, over: type) -> sp.Basic:
     return expression.replace(head, defined)
 
 
-def _over_roots(expression: sp.Basic) -> sp.Basic:
-    """A quotient with roots of its variables cancelled (see `cancelled_over_roots`),
-    which the normal form, taking `SQRT(y)` and `y` for unrelated, does not see. A sum
-    stays a sum: `1/SQRT(x) + 1/x` is not put over `x`."""
-    if not isinstance(expression, sp.Expr) or expression.is_Add or not any(
-        power.base.is_Symbol and power.exp.is_Rational and not power.exp.is_Integer
-        for power in expression.atoms(sp.Pow)
-    ):
-        return expression
-    if sp.count_ops(expression) > _OVER_ROOTS_SIZE or not sp.fraction(
-        sp.together(expression)
-    )[1].free_symbols:
-        return expression
-    cancelled = cancelled_over_roots(expression)
-    return expression if cancelled is None else cancelled
-
-
-#: The largest expression, in operations, `_over_roots` cancels.
-_OVER_ROOTS_SIZE = 200
-
-
-def _over_conjugates(expression: sp.Basic) -> sp.Basic:
-    """Each quotient whose denominator is `p + q*SQRT(u)` for one radicand `u`, `p` and
-    `q` free of its roots, multiplied above and below by the conjugate `p - q*SQRT(u)`
-    and cancelled, where that is shorter.
-
-    The denominator is then `p^2 - q^2*u`, without the root, and may cancel against the
-    numerator: `(x + 1)/(SQRT(x + 2) + 1)` is `SQRT(x + 2) - 1`, as is a quotient of
-    sums of `SQRT(-x^2 + 2*a*x + 3*a^2)` that is a solution of a trigonometric system.
-    The roots of `u` are written as powers of one root `r`, reduced by `r^2 = u`, which
-    holds for every `u`. The cancelled quotient `N'/D'` then equals `N/D` as a rational
-    function of the variables and `r` modulo `r^2 - u`, so `N*D'` is `D*N'` at every
-    point, and the two have one value wherever both denominators are nonzero. Where the
-    conjugate vanishes but `D` doesn't, `D'` may vanish too: `1/(SQRT(x) + 1)` is
-    `(1 - SQRT(x))/(1 - x)`, undefined at `x = 1`. So `D'` must divide `g^2`, `g` the
-    greatest common divisor of `p` and `q`, which vanishes only where `D` does; the
-    result then only adds points where `D` vanished, as `x/x` is 1. Where the
-    rationalized denominator doesn't cancel, the result is longer and is not kept. A
-    sum stays a sum, as in `_over_roots`.
-    """
-    if not isinstance(expression, sp.Expr) or not _radicals(expression):
-        return expression
-    if sp.count_ops(expression) > _OVER_ROOTS_SIZE:
-        return expression
-
-    def rationalized(quotient: sp.Mul) -> sp.Basic:
-        if sp.I in quotient.args:
-            # Apart from an imaginary part's quotient: with it, the cancellation runs
-            # over the field it spans, many times slower.
-            return sp.I * rationalized(quotient / sp.I)
-        found = _over_conjugate(quotient)
-        return quotient if found is None or not pays(found, quotient) else found
-
-    return expression.replace(
-        lambda e: e.is_Mul and any(_square_roots(f) for f in _denominators(e)),
-        rationalized,
-    )
-
-
-def _denominators(product: sp.Mul) -> list[sp.Basic]:
-    """The bases of the factors of `product` to a negative integer power."""
-    return [
-        factor.base
-        for factor in product.args
-        if factor.is_Pow and factor.exp.is_Integer and factor.exp.is_negative
-    ]
-
-
-def _square_roots(expression: sp.Basic) -> set[sp.Basic]:
-    """The radicands of the square roots in `expression` that aren't numbers."""
-    return {
-        power.base
-        for power in _radicals(expression)
-        if power.exp.q == 2 and not power.base.is_number
-    }
-
-
-def _over_conjugate(quotient: sp.Mul) -> sp.Basic | None:
-    """`quotient` multiplied by the conjugate of its denominator and cancelled (see
-    `_over_conjugates`), or None if the denominator isn't linear in one root."""
-    numerator, denominator = sp.fraction(sp.together(quotient))
-    radicands = _square_roots(denominator)
-    if len(radicands) != 1:
-        return None
-    (radicand,) = radicands
-    root = sp.Dummy("root")
-
-    def written(part: sp.Basic) -> sp.Poly | None:
-        part = part.replace(
-            lambda e: e.is_Pow
-            and e.base == radicand
-            and e.exp.is_Rational
-            and e.exp.q == 2,
-            lambda e: root ** int(2 * e.exp),
-        )
-        if any(
-            power.base == radicand and not power.exp.is_Integer
-            for power in part.atoms(sp.Pow)
-        ):
-            return None
-        return sp.Poly(part, root).rem(sp.Poly(root**2 - radicand, root))
-
-    above, below = written(numerator), written(denominator)
-    if above is None or below is None or below.degree() != 1:
-        return None
-    p, q = below.coeff_monomial(1), below.coeff_monomial(root)
-    conjugate = sp.Poly(p - q * root, root)
-    rationalized = sp.expand(p**2 - q**2 * radicand)
-    if rationalized == 0:
-        return None
-    raised = (above * conjugate).rem(sp.Poly(root**2 - radicand, root)).as_expr()
-    cancelled = sp.cancel(raised / rationalized, extension=True)
-    remaining = sp.fraction(cancelled)[1]
-    if remaining.has(root):
-        return None
-    common = sp.gcd(p, q, extension=True)
-    if sp.fraction(sp.cancel(common**2 / remaining, extension=True))[1].free_symbols:
-        return None
-    return cancelled.xreplace({root: sp.sqrt(radicand)})
-
-
-def _radicals(expression: sp.Basic) -> set[sp.Basic]:
-    """The roots in `expression`: powers to a fraction that isn't an integer."""
-    return {
-        power
-        for power in expression.atoms(sp.Pow)
-        if power.exp.is_Rational and not power.exp.is_Integer
-    }
-
-
-def _conjugate_products(expression: sp.Basic) -> sp.Basic:
-    """Two sums in a product multiplied out where that leaves fewer roots and is shorter.
-
-    `(SQRT(x + 1) - SQRT(x))*(SQRT(x + 1) + SQRT(x))` is `1` and `(SQRT(a) + 1)*(SQRT(a)
-    - 1)` is `a - 1`: factors conjugate over a root multiply to a difference of squares,
-    which the normal form, keeping a product of sums as it is, doesn't form. Multiplying
-    out is ring arithmetic and `SQRT(u)^2` is `u` for every `u`, so this holds wherever
-    the factors are defined. Factors are paired in equal integer powers, so a
-    denominator `1/((SQRT(a) + 1)*(SQRT(a) - 1))` pairs too. A product of sums without
-    roots, such as `(x - 1)*(x + 1)`, stays factored.
-    """
-
-    def paired(product: sp.Mul) -> sp.Basic:
-        factors = [factor.as_base_exp() for factor in product.args]
-        for i, (first, power) in enumerate(factors):
-            if not first.is_Add or not power.is_Integer or not _radicals(first):
-                continue
-            for j in range(i + 1, len(factors)):
-                second, other = factors[j]
-                if not second.is_Add or other != power or not _radicals(second):
-                    continue
-                written = sp.Mul(first, second)
-                multiplied = sp.expand(written)
-                roots = _radicals(first) | _radicals(second)
-                if len(_radicals(multiplied)) >= len(roots) or sp.count_ops(
-                    multiplied
-                ) >= sp.count_ops(written):
-                    continue
-                rest = [b**e for k, (b, e) in enumerate(factors) if k not in (i, j)]
-                return paired_or_not(sp.Mul(multiplied**power, *rest))
-        return product
-
-    def paired_or_not(node: sp.Basic) -> sp.Basic:
-        return paired(node) if node.is_Mul else node
-
-    if not isinstance(expression, sp.Expr) or not _radicals(expression):
-        return expression
-    if sp.count_ops(expression) > _OVER_ROOTS_SIZE:
-        return expression
-    return expression.replace(lambda e: isinstance(e, sp.Mul), paired)
-
-
-def _root_products(expression: sp.Basic) -> sp.Basic:
-    """A product of one sum and roots multiplied out where that leaves fewer roots and is
-    shorter.
-
-    `x^(1/3)*(1 - x^(2/3))` is `x^(1/3) - x`: the root outside joins a root of the same
-    base inside into a power the normal form, keeping a product as it is, doesn't form.
-    Substituting `t = (r^2*y^2/x)^(1/3)` into `t*(r^2 - t^2)/r^2` gives such a product,
-    whose terms are `t` and `-y^2/x`. Multiplying out is ring arithmetic, and `u^a*u^b`
-    is `u^(a + b)` for principal powers of one base, so this holds wherever the product
-    is defined. A product with two sums is left to `_conjugate_products`, and one whose
-    roots don't join stays factored: `SQRT(x)*(y + 1)`.
-    """
-
-    def multiplied(product: sp.Mul) -> sp.Basic:
-        sums = [factor for factor in product.args if factor.is_Add]
-        if len(sums) != 1 or not _radicals(sums[0]):
-            return product
-        (total,) = sums
-        rest = [factor for factor in product.args if factor is not total]
-        if not _radicals(sp.Mul(*rest)):
-            return product
-        written = sp.Add(*(sp.Mul(term, *rest) for term in total.args))
-        if len(_radicals(written)) >= len(_radicals(product)) or sp.count_ops(
-            written
-        ) >= sp.count_ops(product):
-            return product
-        return written
-
-    if not isinstance(expression, sp.Expr) or not _radicals(expression):
-        return expression
-    if sp.count_ops(expression) > _OVER_ROOTS_SIZE:
-        return expression
-    return expression.replace(lambda e: isinstance(e, sp.Mul), multiplied)
-
-
-def _over_surds(expression: sp.Basic) -> sp.Basic:
-    """A quotient cancelled over the field its numeric roots span.
-
-    `(x^3 + (SQRT(2) - 2)*x^2 - (2*SQRT(2) + 3)*x - 3*SQRT(2))/(x^2 - 2)` has the
-    factor `x + SQRT(2)` above and below, which cancelling over the rationals can't
-    see; over `Q(SQRT(2))` it is `(x^2 - 2*x - 3)/(x - SQRT(2))`. Only a cancelled
-    factor is taken: a denominator written as a product, `(x + 2^(1/3))*(x^2 - 2^(1/3)*x
-    + 2^(2/3))`, isn't multiplied out. A sum stays a sum, as in `_over_roots`.
-    """
-    if not isinstance(expression, sp.Expr) or expression.is_Add:
-        return expression
-    surds = {
-        power
-        for power in expression.atoms(sp.Pow)
-        if power.base.is_Rational and power.exp.is_Rational and not power.exp.is_Integer
-    }
-    if not surds or len(surds) > _SURDS or sp.count_ops(expression) > _OVER_ROOTS_SIZE:
-        return expression
-    denominator = sp.fraction(sp.together(expression))[1]
-    if not denominator.free_symbols:
-        return expression
-    cancelled = sp.cancel(expression, extension=True)
-    return cancelled if _lowered(denominator, sp.fraction(cancelled)[1]) else expression
+#: The largest expression, in operations, that the rules on exponentials cancel.
+_CANCELLED_SIZE = 200
 
 
 def _lowered(before: sp.Basic, after: sp.Basic) -> bool:
@@ -5877,10 +5628,6 @@ def _lowered(before: sp.Basic, after: sp.Basic) -> bool:
     removed a factor, rather than only multiplying the factors out."""
     symbols = sorted(before.free_symbols, key=str)
     return sp.Poly(after, *symbols).total_degree() < sp.Poly(before, *symbols).total_degree()
-
-
-#: The most numeric roots `_over_surds` cancels over.
-_SURDS = 2
 
 
 def _over_exponentials(expression: sp.Basic) -> sp.Basic:
@@ -5891,7 +5638,7 @@ def _over_exponentials(expression: sp.Basic) -> sp.Basic:
     greatest common measure of the `c`, makes the quotient rational in `t`, and
     cancelled it is `#e^(x/2) - 1`. Likewise for powers `b^(c*u)` of a positive number
     `b`, so `(4^x - 1)/(2^x + 1)` is `2^x - 1`. As `c/g` is an integer, `#e^(c*u)` is
-    `t^(c/g)` whatever `u` is. A sum stays a sum, as in `_over_roots`.
+    `t^(c/g)` whatever `u` is. A sum is left to the normal form.
     """
     if not isinstance(expression, sp.Expr) or expression.is_Add:
         return expression
@@ -5911,7 +5658,7 @@ def _over_exponentials(expression: sp.Basic) -> sp.Basic:
     # Exponentials to cancel, which are rare, before the costlier tests.
     if not measures:
         return expression
-    if sp.count_ops(expression) > _OVER_ROOTS_SIZE or not sp.fraction(
+    if sp.count_ops(expression) > _CANCELLED_SIZE or not sp.fraction(
         sp.together(expression)
     )[1].free_symbols:
         return expression
@@ -5982,7 +5729,7 @@ def _over_sines(expression: sp.Basic) -> sp.Basic:
         return expression
     if not any(_imaginary_angle(found) is not None for found in expression.atoms(sp.exp)):
         return expression
-    if sp.count_ops(expression) > _OVER_ROOTS_SIZE:
+    if sp.count_ops(expression) > _CANCELLED_SIZE:
         return expression
     numerator, denominator = sp.fraction(sp.together(expression))
     numerator, above = _about_mean_angle(numerator)
@@ -6062,26 +5809,6 @@ def _gated(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
     return candidate if pays(candidate, expression) else expression
 
 
-def _unnested(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
-    """`rewrite`, if the result is simpler or has less deeply nested radicals.
-
-    Denesting counts as simplification even if it adds terms: `SQRT(2 + SQRT(3))` is
-    `SQRT(6)/2 + SQRT(2)/2` and `(2 + SQRT(5))^(1/3)` is `SQRT(5)/2 + 1/2`. But not if
-    the result more than doubles in length.
-    """
-    candidate = attempt(expression, rewrite)
-    if candidate is None or _unchanged(candidate, expression):
-        return expression
-    if pays(candidate, expression):
-        return candidate
-    try:
-        flatter = _nesting(candidate) < _nesting(expression)
-        short = sp.count_ops(candidate) <= 2 * sp.count_ops(expression)
-    except Exception:
-        return expression
-    return candidate if flatter and short else expression
-
-
 def _vanished(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
     """`rewrite`, if the result is 0: a test applied only for that outcome."""
     if not isinstance(expression, sp.Add):
@@ -6095,7 +5822,7 @@ def _cancelled(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
 
     A quotient of calls that cancels to a polynomial in them counts as simpler even if
     it isn't shorter, just like `(x^3 - 1)/(x - 1)`: `SIN(3*x)/SIN(x)` becomes
-    `2*COS(2*x) + 1`. As with `_unnested`, not if the result more than doubles.
+    `2*COS(2*x) + 1`. Not if the result more than doubles in length.
     """
     candidate = attempt(expression, rewrite)
     if candidate is None or _unchanged(candidate, expression):
@@ -6176,15 +5903,6 @@ def _called_denominator(expression: sp.Basic) -> bool:
         power.exp.is_negative and power.base.has(TrigonometricFunction)
         for power in expression.atoms(sp.Pow)
     )
-
-
-def _nesting(expression: sp.Basic) -> int:
-    """How deep the radicals of `expression` are nested in one another."""
-    if not isinstance(expression, sp.Basic) or not expression.args:
-        return 0
-    if isinstance(expression, sp.Pow) and not expression.exp.is_Integer:
-        return 1 + _nesting(expression.base)
-    return max(_nesting(argument) for argument in expression.args)
 
 
 def _signs_of_reciprocals(expression: sp.Basic) -> sp.Basic:
@@ -6434,354 +6152,6 @@ def _conjugate_pairs(expression: sp.Basic) -> sp.Basic:
     return expression.replace(lambda e: isinstance(e, sp.Mul), paired)
 
 
-def _one_spelling_of_radicands(expression: sp.Basic) -> sp.Basic:
-    """Write the roots of one radicand spelled two ways with one spelling, the shorter,
-    so that they cancel or combine.
-
-    `SQRT((2*d - m + r)*(m + r))/SQRT(2*d*(m + r) - m^2 + r^2)` is 1 where defined: the
-    radicands are one polynomial, factored and multiplied out. Only roots of compound
-    radicands are compared, and only when two of them have the same variables.
-
-    Radicands that are positive rational multiples of one polynomial are spelled as
-    that polynomial, the multiple taken out of the root: `SQRT(3*x^2 - 3)` beside
-    `SQRT(x^2 - 1)` is `SQRT(3)*SQRT(x^2 - 1)`. That holds for every value, as a
-    positive number has no phase to add to the radicand's. The polynomial is the
-    shortest of the radicands that are their own primitive part, or else that part.
-    """
-    roots = [
-        power
-        for power in expression.atoms(sp.Pow)
-        if power.exp.is_Rational
-        and not power.exp.is_Integer
-        and power.base.has(sp.Add)
-        and not power.base.is_number
-    ]
-    bases: dict[frozenset, set[sp.Basic]] = {}
-    for power in roots:
-        bases.setdefault(frozenset(power.base.free_symbols), set()).add(power.base)
-    spellings: dict[sp.Basic, list[tuple[sp.Basic, sp.Basic]]] = {}
-    for group in bases.values():
-        if len(group) < 2:
-            continue
-        for base in group:
-            content, primitive = _positive_content(sp.expand(base))
-            spellings.setdefault(primitive, []).append((base, content))
-    chosen: dict[sp.Basic, tuple[sp.Basic, sp.Basic]] = {}
-    for primitive, same in spellings.items():
-        if len(same) < 2:
-            continue
-        contents = {content for _, content in same}
-        if len(contents) == 1:
-            spelling, content = min(same, key=lambda pair: _spelling_key(pair[0]))
-        else:
-            plain = [base for base, content in same if content == 1]
-            spelling = min(plain, key=_spelling_key) if plain else primitive
-            content = sp.S.One
-        chosen.update(
-            {
-                base: (spelling, multiple / content)
-                for base, multiple in same
-                if base != spelling
-            }
-        )
-    if not chosen:
-        return expression
-    return expression.xreplace(
-        {
-            power: chosen[power.base][1] ** power.exp
-            * sp.Pow(chosen[power.base][0], power.exp)
-            for power in roots
-            if power.base in chosen
-        }
-    )
-
-
-def _positive_content(polynomial: sp.Basic) -> tuple[sp.Basic, sp.Basic]:
-    """`(c, p)` with `polynomial` equal to `c*p`, `c` a positive rational and `p`
-    having integer coefficients with no common factor, or `(1, polynomial)`."""
-    content, primitive = polynomial.as_content_primitive()
-    if not content.is_Rational or not content.is_positive:
-        return sp.S.One, polynomial
-    return content, primitive
-
-
-def _spelling_key(base: sp.Basic) -> tuple:
-    return sp.count_ops(base), sp.default_sort_key(base)
-
-
-def _joined_roots(expression: sp.Basic) -> sp.Basic:
-    """Write two square roots in a product as one where their radicands cancel, if
-    that holds for every real value of the variables.
-
-    `SQRT(s)*SQRT(1 - 1/s)` is `SQRT(s - 1)` and `SQRT(s - 1)/SQRT((s - 1)/s)` is
-    `SQRT(s)`. For real nonzero `x` and `y`, `SQRT(x)*SQRT(y)` is `SQRT(x*y)` unless
-    both are negative (then it is `-SQRT(x*y)`), and `SQRT(x)/SQRT(y)` is `SQRT(x/y)`
-    unless `x` is positive and `y` negative (then it is `-SQRT(x/y)`). At zero both
-    sides vanish or are undefined. So the roots are joined only where that failing
-    case is proved impossible: `SQRT(s)*SQRT(1 - 1/s)` qualifies since `1 - 1/s` is
-    positive wherever `s` is negative, but `SQRT(a)/SQRT(a/b)` stays, being
-    `-SQRT(b)` for positive `a` and negative `b`. A power `x^(k/2)` is `x^((k - 1)/2)`
-    times `SQRT(x)` for any `x`, so the root is taken from it. The joined radicand is
-    cancelled and must be shorter than the two it replaces; a point where it is
-    defined but the roots were not is a removable singularity, as `x/x` is 1.
-    """
-
-    def root(factor: sp.Basic) -> bool:
-        return (
-            factor.is_Pow
-            and factor.exp.is_Rational
-            and factor.exp.q == 2
-            and not factor.base.is_number
-            and all(symbol.is_extended_real for symbol in factor.base.free_symbols)
-        )
-
-    def joined(product: sp.Mul) -> sp.Basic:
-        factors = list(product.args)
-        changed = True
-        while changed:
-            changed = False
-            roots = [index for index, factor in enumerate(factors) if root(factor)]
-            for i, j in combinations(roots, 2):
-                found = _joined_pair(factors[i], factors[j])
-                if found is not None:
-                    factors[i], factors[j] = found, sp.S.One
-                    changed = True
-                    break
-        return sp.Mul(*factors)
-
-    return expression.replace(
-        lambda e: e.is_Mul and sum(1 for factor in e.args if root(factor)) > 1,
-        joined,
-    )
-
-
-def _joined_pair(first: sp.Pow, second: sp.Pow) -> sp.Basic | None:
-    """`first*second`, two powers to halves, with their square roots joined into one,
-    or None where that isn't shorter or isn't proved to hold (see `_joined_roots`)."""
-    (x, a), (y, b) = first.args, second.args
-    if a < 0 and b > 0:
-        (x, a), (y, b) = (y, b), (x, a)
-    half = sp.S.Half if a > 0 else -sp.S.Half
-    if (a > 0) == (b > 0):
-        # SQRT(x)*SQRT(y), or its reciprocal: wrong where both are negative.
-        radicand = sp.cancel(x * y)
-        held = _never_both_negative(x, y)
-    else:
-        # SQRT(x)/SQRT(y): wrong where x is positive and y negative.
-        radicand = sp.cancel(x / y)
-        held = _never_both_negative(-x, y)
-    if sp.count_ops(radicand) >= max(sp.count_ops(x), sp.count_ops(y)):
-        return None
-    if not held:
-        return None
-    rest = x ** (a - half) * y ** (b - (half if (a > 0) == (b > 0) else -half))
-    return rest * radicand**half
-
-
-def _never_both_negative(p: sp.Basic, q: sp.Basic) -> bool:
-    """Whether no real value of the variables makes `p` and `q` both negative.
-
-    Either one never being negative settles it. Otherwise, for rational functions of
-    one real variable, the sets where each is negative are found exactly and must not
-    meet.
-    """
-    if positivity.nonnegative(p) or positivity.nonnegative(q):
-        return True
-    symbols = (p + q).free_symbols
-    if len(symbols) != 1:
-        return False
-    (symbol,) = symbols
-    if not symbol.is_extended_real:
-        return False
-    for part in (p, q):
-        if not part.is_rational_function(symbol):
-            return False
-        for side in sp.fraction(sp.cancel(part)):
-            polynomial = sp.Poly(side, symbol)
-            if not (polynomial.domain.is_QQ or polynomial.domain.is_ZZ):
-                return False
-            if polynomial.degree() > _NEVER_BOTH_DEGREE:
-                return False
-    plain = sp.Dummy(real=True)
-    below = [
-        sp.solve_univariate_inequality(
-            sp.StrictLessThan(part.xreplace({symbol: plain}), 0),
-            plain,
-            relational=False,
-            domain=sp.S.Reals,
-        )
-        for part in (p, q)
-    ]
-    return sp.Intersection(*below) is sp.S.EmptySet
-
-
-#: The highest degree of a numerator or denominator whose sign `_never_both_negative`
-#: works out.
-_NEVER_BOTH_DEGREE = 6
-
-
-def _radicand_contents(expression: sp.Basic) -> sp.Basic:
-    """Take the perfect powers in the numerator of the numeric content of a sum under
-    a root out of it, as sympy does for a product: `SQRT(768*x + 1280)` is `16*SQRT(3*x
-    + 5)`, like `SQRT(768*x)` is `16*SQRT(3)*SQRT(x)`. The content is positive, so this
-    holds for every value of the sum. A denominator stays: `(x^2 + 3*x + 9/4)^(3/2)` is
-    no simpler as `(4*x^2 + 12*x + 9)^(3/2)/8`."""
-
-    def root_of_sum(power: sp.Basic) -> bool:
-        return (
-            isinstance(power, sp.Pow)
-            and power.base.is_Add
-            and power.exp.is_Rational
-            and not power.exp.is_Integer
-            and not power.base.is_number
-        )
-
-    def taken(power: sp.Pow) -> sp.Basic:
-        content, primitive = power.base.as_content_primitive()
-        if not content.is_Rational or content <= 0:
-            return power
-        degree = power.exp.q
-        # The coefficient sympy takes out of the root of the numerator.
-        outside = sp.root(content.p, degree).as_coeff_Mul()[0]
-        if outside == 1:
-            return power
-        rest = content / outside**degree * primitive
-        return outside**power.exp.p * sp.Pow(rest, power.exp)
-
-    return expression.replace(root_of_sum, taken)
-
-
-def _combined_radicands(expression: sp.Basic) -> sp.Basic:
-    """Write the radicand of each square root that holds a denominator as one factored
-    quotient, and take the square factors out of the root, where that is shorter.
-
-    `SQRT(100*pi + 100*(9*pi - 110)^2/(11*(220 - 7*pi)))` is `20*SQRT(11)*(pi +
-    55)/(11*SQRT(220 - 7*pi))`: over one denominator the numerator is `400*(pi + 55)^2`.
-    A square factor `b^2` of a real `b` leaves the root as `ABS(b)`, which holds for
-    every value, since the radicand is `b^2` times the rest: `SQRT(5*(5 - 8*w)/(16*(4*w
-    - 5)^2) + 15/16)` is `SQRT(15*w^2 - 40*w + 25)/ABS(4*w - 5)`. A factor of both
-    numerator and denominator cancels only as far as some of it stays below the line,
-    so the root is undefined where it was.
-    """
-
-    def candidate(power: sp.Basic) -> bool:
-        if not (
-            isinstance(power, sp.Pow) and power.exp.is_Rational and power.exp.q == 2
-        ):
-            return False
-        base = power.base
-        if base.is_Add:
-            return any(not sp.fraction(term)[1].is_Number for term in base.args)
-        # A quotient of sums: `SQRT(P/(r1 - r2)^2)`.
-        return (
-            base.is_Mul
-            and base.has(sp.Add)
-            and not sp.fraction(base)[1].is_Number
-        )
-
-    def combined(power: sp.Pow) -> sp.Basic:
-        numerator, denominator = sp.fraction(sp.together(power.base))
-        if denominator == 1:
-            return power
-        outside = sp.S.One
-        parts = []
-        above = [
-            factor.as_base_exp() for factor in sp.Mul.make_args(sp.factor(numerator))
-        ]
-        below = [
-            factor.as_base_exp() for factor in sp.Mul.make_args(sp.factor(denominator))
-        ]
-        # A factor of both is cancelled as long as some of it stays below the line, so
-        # that the root is still undefined where it was: `(1 - 2*d)*(2*d + 3)/(1 -
-        # 2*d)^2` is `(2*d + 3)/(1 - 2*d)` under it.
-        powers_below = {}
-        for base, exponent in below:
-            if exponent.is_Integer:
-                powers_below[base] = powers_below.get(base, 0) + int(exponent)
-        cancelled = {}
-        for base, exponent in above:
-            if exponent.is_Integer and powers_below.get(base, 0) > 1:
-                taken = min(int(exponent), powers_below[base] - 1)
-                cancelled[base] = taken
-                powers_below[base] -= taken
-        numerator = sp.Mul(
-            *(base ** (exponent - cancelled.get(base, 0)) for base, exponent in above)
-        )
-        denominator = sp.Mul(
-            *(
-                base ** (exponent - cancelled.get(base, 0))
-                for base, exponent in below
-            )
-        )
-        for whole, sign in ((numerator, 1), (denominator, -1)):
-            rest = sp.S.One
-            for factor in sp.Mul.make_args(sp.factor(whole)):
-                base, exponent = factor.as_base_exp()
-                if exponent.is_Integer and exponent % 2 == 0 and base.is_real is True:
-                    outside *= sp.Abs(base) ** (sign * exponent / 2)
-                else:
-                    rest *= factor
-            # The rest multiplied out, or as factored where that is shorter.
-            content, primitive = sp.expand(rest).as_content_primitive()
-            factored = sp.factor_terms(rest)
-            if len(str(factored)) < len(str(primitive)):
-                content, primitive = factored.as_content_primitive()
-            parts.append((content, primitive))
-        (top_number, top), (bottom_number, bottom) = parts
-        if bottom.could_extract_minus_sign() or (
-            bottom != 1 and top.could_extract_minus_sign()
-        ):
-            top, bottom = -top, -bottom
-        number = top_number / bottom_number
-        if top == 1 and outside == 1:
-            # Nothing comes out of the root: `SQRT(1/D)` is no better than the
-            # reciprocal root the other rules write.
-            return power
-        if bottom != 1 and bottom.is_positive and bottom_number > 0:
-            # The root of the denominator's number apart, so that it can meet the same
-            # surd in other terms: `20*SQRT(11)*(pi + 55)/(11*SQRT(220 - 7*pi))`.
-            root = sp.sqrt(top_number * top) / (sp.sqrt(bottom_number) * sp.sqrt(bottom))
-        else:
-            root = sp.sqrt(number * top / bottom)
-        found = (outside * root) ** (2 * power.exp)
-        # Measured as written, since counting operations misses the fractions nested in
-        # a sum under the root: shorter, or no longer by more than a fifth and with no
-        # such fraction left.
-        before, after = (len(str(form).replace(" ", "")) for form in (power, found))
-        if after < before or (
-            outside != 1 and 5 * after <= 6 * before and not found.has(*nested(found))
-        ):
-            return found
-        return power
-
-    def nested(expression: sp.Basic) -> list[sp.Basic]:
-        return [part for part in expression.atoms(sp.Pow) if candidate(part)]
-
-    return expression.replace(candidate, combined)
-
-
-def _denested(expression: sp.Basic) -> sp.Basic:
-    """Denest each radical separately.
-
-    `sqrtdenest` gives up on a sum of nested roots but handles each one alone:
-    `SQRT(5 + SQRT(24)) + SQRT(5 - SQRT(24))` becomes `2*SQRT(3)` only if the terms are
-    denested separately.
-
-    `sqrtdenest` only handles square roots. Section 3.8's other example, a cube root of
-    a sum of surds, is handled by `_flat_root`.
-
-    An expression without a root is returned at once, as the walk would return it:
-    only a root is rewritten.
-    """
-    if not any(map(_is_root, expression.atoms(sp.Pow))):
-        return expression
-    return expression.replace(
-        _is_root,
-        lambda e: sp.sqrtdenest(e) if e.exp is sp.S.Half else _flat_root(e),
-        simultaneous=False,
-    )
-
-
 def _is_root(expression: sp.Basic) -> bool:
     """Whether `expression` is a power with a fractional exponent."""
     return (
@@ -6791,266 +6161,8 @@ def _is_root(expression: sp.Basic) -> bool:
     )
 
 
-#: Maximum polynomial degree for denesting a root of surds. An nth root of a number
-#: over k square roots satisfies a polynomial of degree at most n*2^k: twelve for
-#: 3.8's `(243*SQRT(5) - 294*SQRT(3))^(1/3)` (four in practice). The bound is computed
-#: before building any polynomial, so taller towers are refused cheaply instead of
-#: spending minutes on a minimal polynomial of hundreds of terms.
-_DENESTING_DEGREE = 12
-
-#: The variable the minimal polynomial of a radical is written in.
+#: The variable minimal polynomials are written in.
 _ROOT = sp.Dummy("root")
-
-
-def _flat_root(power: sp.Pow) -> sp.Basic:
-    """Remove the outer root from a root of a sum of surds, if possible.
-
-    `(243*SQRT(5) - 294*SQRT(3))^(1/3)` is `3*SQRT(5) - 2*SQRT(3)`, since the cube root
-    lies in the field of the radicand's surds. It denests exactly when its minimal
-    polynomial has a linear factor over that field, which factoring over the extension
-    reveals.
-
-    Each linear factor is only a candidate: a quartic gives four, one per branch, and
-    only one is the principal root. A candidate is kept only if raising it back gives
-    the radicand and `proved_zero` proves it equal to the radical.
-    """
-    exponent = power.exp
-    if exponent.p != 1 or not power.base.is_number or power.base.is_Rational:
-        return power
-    field = _surd_field(power.base)
-    if field is None or exponent.q * 2 ** len(field) > _DENESTING_DEGREE:
-        return power
-    try:
-        minimal = sp.minimal_polynomial(power, _ROOT)
-        factored = sp.factor(minimal, extension=list(field))
-    except Exception:
-        return power
-    for factor in sp.Mul.make_args(factored):
-        candidate = _linear_root(factor)
-        if candidate is None or candidate.count_ops() > 2 * power.count_ops():
-            continue
-        if sp.expand(sp.radsimp(candidate**exponent.q - power.base)) != 0:
-            continue
-        if proved_zero(candidate - power):
-            return candidate
-    return power
-
-
-def _surd_field(radicand: sp.Basic) -> tuple[sp.Basic, ...] | None:
-    """The square roots `radicand` is built from, or None if it isn't a sum of
-    rational multiples of square roots of rationals.
-
-    The field's degree sets the bound above. Anything else (a transcendental, a nested
-    root, a cube root) is refused rather than handed to an expensive factoring.
-    """
-    surds = set()
-    for term in sp.Add.make_args(radicand):
-        for factor in sp.Mul.make_args(term):
-            if factor.is_Rational:
-                continue
-            root = _rational_square_root(factor)
-            if root is None:
-                return None
-            surds.add(root)
-    if not surds:
-        return None
-    return tuple(sorted(surds, key=sp.default_sort_key))
-
-
-def _rational_square_root(factor: sp.Basic) -> sp.Basic | None:
-    """`SQRT(5)` for `SQRT(5)` and for `1/SQRT(5)`, and None for anything else."""
-    if not isinstance(factor, sp.Pow) or abs(factor.exp) != sp.S.Half:
-        return None
-    if not (factor.base.is_Rational and factor.base.is_positive):
-        return None
-    return sp.sqrt(factor.base)
-
-
-def _linear_root(factor: sp.Basic) -> sp.Basic | None:
-    """The root of `factor`, if it is linear in `_ROOT`."""
-    try:
-        polynomial = sp.Poly(factor, _ROOT)
-    except sp.PolynomialError:
-        return None
-    if polynomial.degree() != 1:
-        return None
-    above, below = polynomial.all_coeffs()
-    return sp.radsimp(-below / above)
-
-
-def _flattened(expression: sp.Basic) -> sp.Basic:
-    """Reduce every constant containing nested radicals to the field of its surds.
-
-    `_denested` works one radical at a time, which misses 3.8 p.47's
-    `(SQRT(SQRT(3) + 1) + SQRT(3*SQRT(3) + 3))/SQRT(24*SQRT(3) + 40)`, equal to 1/2
-    although none of its four roots simplifies alone (the numerator is
-    `(SQRT(3) + 1)^(3/2)` and the denominator twice that). So the `_flat_root` question
-    is asked of whole sums and products: does the value lie in the field of its surds?
-
-    Only constants with nested roots are tried. Sympy already combines roots of
-    rationals, so the minimal polynomial would only confirm that at a cost.
-
-    An expression without a root of a number that is no rational is returned at once.
-    `_flat_value` changes only a constant in which `_radical_field` finds such a root,
-    and the constant is a part of the expression or the product of numeric factors of
-    one, where sympy makes such a root only from one: it adds the exponents of one
-    base, and joins the roots of rationals into a root of a rational.
-    """
-    if not any(
-        _is_root(power) and power.is_number and not power.base.is_Rational
-        for power in expression.atoms(sp.Pow)
-    ):
-        return expression
-    return expression.replace(
-        lambda part: isinstance(part, sp.Add | sp.Mul), _flat_part, simultaneous=False
-    )
-
-
-def _flat_part(part: sp.Add | sp.Mul) -> sp.Basic:
-    """`part` with its constant flattened.
-
-    The tree walk reaches constant terms of a sum directly, but not the constant part of
-    a product: `x` times the quotient from 3.8 is one product of five factors, so the
-    numeric factors must be gathered first.
-    """
-    if part.is_number:
-        return _flat_value(part)
-    if not isinstance(part, sp.Mul):
-        return part
-    constants = [factor for factor in part.args if factor.is_number]
-    if len(constants) < 2:
-        return part
-    value = sp.Mul(*constants)
-    flat = _flat_value(value)
-    if flat is value:
-        return part
-    return flat * sp.Mul(*[factor for factor in part.args if not factor.is_number])
-
-
-#: Maximum field degree for flattening a constant, computed like `_DENESTING_DEGREE`
-#: as the product of its root orders: sixteen for the quotient of 3.8 (four in
-#: practice). Two more roots would mean a degree-64 minimal polynomial and minutes of
-#: work, usually for nothing.
-_FLATTENING_DEGREE = 16
-
-
-def _flat_value(constant: sp.Basic) -> sp.Basic:
-    """`constant` written in the field of its surds, if its value lies there.
-
-    The same steps as `_flat_root`: take the minimal polynomial, factor it over the
-    field to get a linear factor per branch, and keep only a candidate `proved_zero`
-    proves equal to the constant, since a shorter but different number is the one
-    mistake to avoid.
-    """
-    field, degree = _radical_field(constant)
-    if field is None or degree > _FLATTENING_DEGREE:
-        return constant
-    try:
-        minimal = sp.minimal_polynomial(constant, _ROOT)
-        factored = sp.factor(minimal, extension=list(field))
-    except Exception:
-        return constant
-    for factor in sp.Mul.make_args(factored):
-        candidate = _linear_root(factor)
-        if candidate is None or candidate.count_ops() >= constant.count_ops():
-            continue
-        if proved_zero(candidate - constant):
-            return candidate
-    return constant
-
-
-def _rationalized(expression: sp.Basic) -> sp.Basic:
-    """Each constant over square roots of rationals written over a rational denominator,
-    where that is shorter, including the constant part of a product.
-
-    Rationalizing the whole expression puts a sum's terms over one denominator, which
-    is longer, so the coefficients of a sum's terms are taken one by one: the term
-    `(SQRT(5) - 5)*(1/2 - SQRT(5)/2)^n/(5*(SQRT(5) - 1))` is
-    `-SQRT(5)*(1/2 - SQRT(5)/2)^n/5` beside other terms just as it is alone.
-    """
-    return expression.replace(
-        lambda part: isinstance(part, sp.Add | sp.Mul), _rationalized_part
-    )
-
-
-def _rationalized_part(part: sp.Add | sp.Mul) -> sp.Basic:
-    if part.is_number:
-        return _rationalized_value(part)
-    if not isinstance(part, sp.Mul):
-        return part
-    constants = [factor for factor in part.args if factor.is_number]
-    if len(constants) < 2:
-        return part
-    value = sp.Mul(*constants)
-    rational = _rationalized_value(value)
-    if rational is value:
-        return part
-    return rational * sp.Mul(*[factor for factor in part.args if not factor.is_number])
-
-
-def _rationalized_value(constant: sp.Basic) -> sp.Basic:
-    """`constant` with a rational denominator if it is rational arithmetic over square
-    roots of positive rationals with a root in a denominator, and that is shorter."""
-    generators: set[sp.Basic] = set()
-    orders: dict[sp.Pow, int] = {}
-    if not _over_radicals(constant, generators, orders) or not generators:
-        return constant
-    if any(order != 2 or not root.base.is_Rational for root, order in orders.items()):
-        return constant
-    _, denominator = sp.fraction(sp.together(constant))
-    if denominator.is_Rational or len(generators) > _SURDS:
-        return constant
-    candidate = sp.radsimp(constant)
-    if sp.fraction(candidate)[1].is_Rational and sp.count_ops(
-        candidate
-    ) < sp.count_ops(constant):
-        return candidate
-    return constant
-
-
-def _radical_field(constant: sp.Basic) -> tuple[tuple[sp.Basic, ...] | None, int]:
-    """The roots of rationals in `constant` and a degree bound, or None if it isn't a
-    nested radical over them.
-
-    The generators are the roots with rational radicands. The degree is the product of
-    the orders of all roots, an upper bound on the field's degree. Anything other than
-    rational arithmetic over such roots (a transcendental, a variable, a root of a
-    negative) is refused, as is a constant with no nesting, which is already flat.
-    """
-    generators: set[sp.Basic] = set()
-    orders: dict[sp.Pow, int] = {}
-    if not _over_radicals(constant, generators, orders):
-        return None, 0
-    if not generators or all(root.base.is_Rational for root in orders):
-        return None, 0
-    degree = 1
-    for order in orders.values():
-        degree *= order
-    return tuple(sorted(generators, key=sp.default_sort_key)), degree
-
-
-def _over_radicals(
-    part: sp.Basic, generators: set[sp.Basic], orders: dict[sp.Pow, int]
-) -> bool:
-    """Whether `part` is rational arithmetic over roots of positive rationals,
-    collecting the generators and the order of every root."""
-    if part.is_Rational:
-        return True
-    if isinstance(part, sp.Add | sp.Mul):
-        return all(_over_radicals(argument, generators, orders) for argument in part.args)
-    if not (isinstance(part, sp.Pow) and part.exp.is_Rational):
-        return False
-    if not _over_radicals(part.base, generators, orders):
-        return False
-    if part.exp.q > 1:
-        orders[part] = part.exp.q
-        if part.base.is_Rational:
-            if not part.base.is_positive:
-                return False
-            # Use the plain qth root; it generates the same field as its powers.
-            generators.add(sp.Pow(part.base, sp.Rational(1, part.exp.q)))
-    return True
-
 
 #: Maximum field degree for evaluating trigonometric constants: the degree of the
 #: cyclotomic field of their angles times the orders of accompanying roots, which
@@ -7537,6 +6649,7 @@ def _arc_of_angle(ordinate: sp.Basic, abscissa: sp.Basic) -> sp.Basic | None:
         (abscissa, ordinate, sp.asin),
         (ordinate, abscissa, sp.acos),
     ):
+        root = roots_joined(root)
         if not (isinstance(root, sp.Pow) and root.exp is sp.S.Half):
             continue
         square = sp.expand(root.base + other**2)
@@ -7548,11 +6661,15 @@ def _arc_of_angle(ordinate: sp.Basic, abscissa: sp.Basic) -> sp.Basic | None:
 
 
 def _over_a_root(argument: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
-    """`u` and `v` where `argument` is `u/SQRT(v)`."""
+    """`u` and `v` where `argument` is `u/SQRT(v)`, a number before the root being in
+    `u`."""
     numerator, denominator = sp.fraction(sp.together(argument))
-    if not (isinstance(denominator, sp.Pow) and denominator.exp is sp.S.Half):
+    number, root = roots_joined(denominator).as_independent(
+        *denominator.free_symbols, as_Add=False
+    )
+    if not (isinstance(root, sp.Pow) and root.exp is sp.S.Half):
         return None
-    return numerator, denominator.base
+    return numerator / number, root.base
 
 
 def _vanishes(difference: sp.Basic) -> bool:
@@ -7719,67 +6836,6 @@ def _phases_of_positive_values(expression: sp.Basic) -> sp.Basic:
         return call
 
     return expression.replace(lambda e: isinstance(e, sp.atan2), angle)
-
-
-#: The largest power `_powers_of_one_unit` looks for between two bases.
-_MOST_UNIT_POWER = 64
-
-
-def _powers_of_one_unit(expression: sp.Basic) -> sp.Basic:
-    """Powers with a variable in the exponent whose bases are integer powers of one
-    positive real algebraic number, written as powers of it: `(12*SQRT(2) + 17)^n` is
-    `(SQRT(2) + 1)^(4*n)` and `(SQRT(2) - 1)^n` is `(SQRT(2) + 1)^-n`. For a positive
-    base, `(u^k)^n = u^(k*n)` holds for every n. The base chosen is the smallest one
-    above 1 among those in the expression and their reciprocals; each relation `b =
-    u^k` is proved exactly, the size of `k` only guessed from the values."""
-    powers = [
-        power
-        for power in expression.atoms(sp.Pow)
-        if not power.exp.is_number
-        and power.base.is_number
-        and not power.base.is_Rational
-        and power.base.is_positive is True
-        and power.base.is_algebraic is True
-    ]
-    bases = list(dict.fromkeys(power.base for power in powers))
-    if len(bases) < 2:
-        return expression
-    try:
-        sizes = {base: float(sp.log(base).evalf(30)) for base in bases}
-    except (TypeError, ValueError):
-        return expression
-    candidates = [
-        (abs(size), base if size > 0 else sp.radsimp(1 / base))
-        for base, size in sizes.items()
-        if size != 0
-    ]
-    if not candidates:
-        return expression
-    smallest, unit = min(candidates, key=lambda pair: pair[0])
-    exponents: dict[sp.Basic, int] = {}
-    for base, size in sizes.items():
-        guess = round(size / smallest)
-        if guess == 0 or abs(guess) > _MOST_UNIT_POWER:
-            continue
-        if abs(size / smallest - guess) > 1e-9:
-            continue
-        power = unit ** abs(guess)
-        proved = sp.expand(power - base) if guess > 0 else sp.expand(power * base - 1)
-        if proved == 0:
-            exponents[base] = guess
-    if len(exponents) < 2:
-        return expression
-    written = {
-        power: unit ** (exponents[power.base] * power.exp)
-        for power in powers
-        if power.base in exponents
-    }
-    unified = list(dict.fromkeys(written.values()))
-    # Terms over the same power now combine.
-    return expression.xreplace(written).replace(
-        lambda e: e.is_Add and e.has(*unified),
-        lambda e: sp.collect(sp.expand(e), unified),
-    )
 
 
 def _exponentials_as_waves(expression: sp.Basic) -> sp.Basic:
@@ -8250,9 +7306,7 @@ def _mainness(argument: sp.Basic, order: Sequence[str]) -> tuple[int, int]:
     return (0, main_order({*names, *order}, order).index(main_order(names, order)[0]))
 
 
-def _collected_powers(
-    expression: sp.Basic, order: Sequence[str] = ORDER_LIST
-) -> sp.Basic:
+def _collected_powers(expression: sp.Basic, context: Context) -> sp.Basic:
     """Combine powers of the same base in a product, and nothing else.
 
     This follows Derive's spelling rather than saving length: sympy gives `DIF(x^n, x)`
@@ -8264,12 +7318,22 @@ def _collected_powers(
     normal form.
 
     The exponent of a power this combines is a new sum, which is written in normal
-    form under the variable order `order`, as the normal form writes any exponent, so
+    form under the settings of `context`, as the normal form writes any exponent, so
     that simplifying the answer again leaves it as it is. Sympy keeps
     `#e^(3*t)*#e^(-4*#i*t)` apart, so the normal form leaves the two to this step, and
     combined they are `#e^((3 - 4*#i)*t)`, not `#e^(3*t - 4*#i*t)`.
     """
-    collected = sp.powsimp(expression, combine="exp")
+
+    def joined(value: sp.Basic) -> sp.Basic:
+        return sp.powsimp(value, combine="exp")
+
+    # Sympy doesn't look into a denominator.
+    collected = joined(
+        expression.replace(
+            lambda e: e.is_Pow and e.exp.is_Integer and e.base.is_Add,
+            lambda e: joined(e.base) ** e.exp,
+        )
+    )
     if collected == expression:
         return expression
     before = expression.atoms(sp.Pow, sp.exp)
@@ -8280,38 +7344,10 @@ def _collected_powers(
         base, exponent = power.as_base_exp()
         if not exponent.is_Add:
             continue
-        written = normal_form(exponent, order, over_numbers=False)
+        written = normal_form_in(exponent, context, over_numbers=False)
         if written != exponent:
             combined[power] = sp.exp(written) if base is sp.E else sp.Pow(base, written)
     return collected.xreplace(combined) if combined else collected
-
-
-#: Maximum terms and total degree of a radicand for trying square-free factorization.
-#: Perfect squares in worksheets are small, and factoring larger radicands is wasted
-#: effort.
-_PERFECT_TERMS = 24
-_PERFECT_DEGREE = 12
-
-
-def _perfect_powers(expression: sp.Basic) -> sp.Basic:
-    """Take roots of polynomials that are perfect powers.
-
-    For real `x`, `SQRT(x^2 + 2*x + 1)` is `ABS(x + 1)`, just like `SQRT((x + 1)^2)`, and
-    `(x^2 + 2*x + 1)^(3/2)` is `(x + 1)^2*ABS(x + 1)`. The radicand is a positive
-    rational times a power of a polynomial, or has such powers among its factors,
-    which come out of the root (see `_extracted_root`), and sympy takes the root using
-    declared domains: no bars when the base is provably nonnegative (`SQRT(x^4 + 2*x^2 +
-    1)` is `x^2 + 1`), and a complex variable keeps its root. A call is a variable of the
-    polynomial too: ODE.MTH's `SPECIAL_A_1` takes the root of `4*PHI(x)^2 -
-    8*k*PHI(x) + 4*k^2`.
-
-    A quotient of such powers is taken over its denominator when that is an even power,
-    and so positive where it is defined: `SQRT(1/x^2 + 2/x + 1)` is `ABS(x + 1)/ABS(x)`.
-    Even powers of `ABS` are written out first, since a magnitude of a vector is a root
-    of a sum of them.
-    """
-    expression = _even_magnitudes(expression)
-    return expression.replace(_is_polynomial_root, _perfect_root, simultaneous=False)
 
 
 def _any_powsimp(expression: sp.Basic) -> sp.Basic:
@@ -8356,283 +7392,6 @@ def _any_powsimp(expression: sp.Basic) -> sp.Basic:
         joined,
     )
     return combined.xreplace(back)
-
-
-def _any_perfect_powers(expression: sp.Basic) -> sp.Basic:
-    """Take roots of polynomials that are perfect powers, as `_perfect_powers` does,
-    but whatever the sign of the base, as Branch Any takes `SQRT(x^2)` to be `x`."""
-    return expression.replace(
-        _is_polynomial_root,
-        lambda power: _perfect_root(power, whatever=True),
-        simultaneous=False,
-    )
-
-
-def _is_polynomial_root(expression: sp.Basic) -> bool:
-    return (
-        isinstance(expression, sp.Pow)
-        and (
-            (bool(expression.exp.is_Rational) and not expression.exp.is_Integer)
-            or not expression.exp.is_number
-        )
-        and (
-            isinstance(expression.base, sp.Add)
-            or (
-                isinstance(expression.base, sp.Mul)
-                and any(isinstance(factor, sp.Add) for factor in expression.base.args)
-            )
-        )
-        and len(expression.base.args) <= _PERFECT_TERMS
-        and bool(expression.base.free_symbols)
-    )
-
-
-def _perfect_root(power: sp.Pow, whatever: bool = False) -> sp.Basic:
-    taken = _whole_root(power, whatever)
-    if taken == power:
-        taken = _extracted_root(power, whatever)
-    return taken
-
-
-def _whole_root(power: sp.Pow, whatever: bool) -> sp.Basic:
-    """The root of `power` whose radicand is a rational times a power of a polynomial
-    with rational coefficients, or a quotient of such, or `power` unchanged."""
-    roots = _variable_roots(power.base)
-    if roots:
-        written = power.base.replace(
-            lambda e: e.is_Pow and e.base in roots and e.exp.is_Rational,
-            lambda e: roots[e.base][0] ** int(e.exp * roots[e.base][1]),
-        )
-        written = written.xreplace({s: root**q for s, (root, q) in roots.items()})
-        taken = _perfect_root(written**power.exp, whatever)
-        if taken == written**power.exp:
-            return power
-        back = {root: s ** sp.Rational(1, q) for s, (root, q) in roots.items()}
-        return taken.xreplace(back)
-    base, exponent = power.args
-    numerator, denominator = sp.fraction(sp.together(base))
-    if denominator.is_number:
-        numerator, denominator = base, sp.S.One
-    top = _as_power(numerator)
-    bottom = _as_power(denominator)
-    if top is None or bottom is None:
-        return power
-    multiple = gcd(top[2], bottom[2])
-    content = top[0] / bottom[0]
-    # Whatever the sign, a negative content's root is taken too: `SQRT(-a^2 + 2*a*b -
-    # b^2)` is `#i*(a - b)`.
-    if multiple < 2 or not (content.is_positive or whatever and content.is_nonzero):
-        return power
-    upper = top[1] ** (top[2] // multiple)
-    lower = bottom[1] ** (bottom[2] // multiple)
-    if denominator != 1:
-        # The root of a quotient is the quotient of the roots where the denominator
-        # is positive, which an even power with a positive content is wherever it is
-        # nonzero: `SQRT((x + y)^2/z^2)` is `ABS(x + y)/ABS(z)`.
-        if multiple % 2 or not bottom[0].is_positive or not exponent.is_Rational:
-            return power
-        wholes = (upper**multiple, lower**multiple)
-        taken = content**exponent * wholes[0] ** exponent / wholes[1] ** exponent
-        if any(found.base in wholes for found in taken.atoms(sp.Pow)):
-            return power
-        return taken
-    root = upper
-    whole = root**multiple
-    if whatever:
-        # Raised in one step, since sympy writes `((x - 1)^2)^(1/2)` as `ABS(x - 1)`
-        # for real `x`.
-        taken = content**exponent * root ** (multiple * exponent)
-    else:
-        taken = content**exponent * whole**exponent
-    if any(found.base == whole for found in taken.atoms(sp.Pow)):
-        return power
-    return taken
-
-
-def _as_power(polynomial: sp.Basic) -> tuple[sp.Basic, sp.Basic, int] | None:
-    """`(c, r, m)` where the polynomial `polynomial` is `c*r^m` for its square-free
-    factorization, `m` the largest such multiplicity, or None if it isn't a polynomial
-    with rational coefficients of a size worth factoring. A number is `(c, 1, 0)`."""
-    if polynomial.is_number:
-        return (polynomial, sp.S.One, 0) if polynomial.is_Rational else None
-    try:
-        terms = sp.Poly(polynomial)
-    except sp.PolynomialError:
-        return None
-    if not terms.domain.is_QQ and not terms.domain.is_ZZ:
-        return None
-    if terms.total_degree() > _PERFECT_DEGREE or len(terms.terms()) > _PERFECT_TERMS:
-        return None
-    content, factors = sp.sqf_list(polynomial)
-    multiple = reduce(gcd, (int(times) for _, times in factors), 0)
-    if multiple < 1:
-        return None
-    root = sp.Mul(*(factor ** (times // multiple) for factor, times in factors))
-    return content, root, multiple
-
-
-#: The largest degree of the field spanned by a radicand's numeric roots over which
-#: its powers are found: two square roots, or one fourth root.
-_ROOTS_DEGREE = 4
-
-
-def _extracted_root(power: sp.Pow, whatever: bool) -> sp.Basic:
-    """The `q`-th root of a polynomial with the `q`-th powers of its factors taken out,
-    or `power` unchanged.
-
-    `SQRT(x^3 + x^2)` is `ABS(x)*SQRT(x + 1)`, as `SQRT(x^2*(x + 1))` is, since the root
-    of a product is the product of the roots where one of the factors is nonnegative,
-    as an even power of a real polynomial is. The coefficients may be roots of
-    rationals, the factors then found over the field they span: `SQRT(3*x^2 +
-    2*SQRT(3)*x*y + y^2)` is `ABS(SQRT(3)*x + y)`. What is left under the root is
-    multiplied out. Under Branch Any (`whatever`) the power comes out whatever its sign.
-    """
-    base, exponent = power.args
-    if not exponent.is_Rational or exponent.is_Integer:
-        return power
-    split = _power_part(base, exponent.q)
-    if split is None:
-        return power
-    root, rest = split
-    if rest.is_number and (rest.is_zero or not (whatever or positivity.positive(rest))):
-        return power
-    whole = root**exponent.q
-    if whatever:
-        outside = root ** (exponent.q * exponent)
-    elif whole.is_nonnegative:
-        outside = whole**exponent
-        if any(found.base == whole for found in outside.atoms(sp.Pow)):
-            return power
-    else:
-        return power
-    return outside * rest**exponent
-
-
-def _power_part(polynomial: sp.Basic, q: int) -> tuple[sp.Basic, sp.Basic] | None:
-    """`(r, s)` with `polynomial` equal to `r^q*s`, `r` the product of the factors of
-    the square-free factorization of `polynomial` to the power of their multiplicity
-    divided by `q`, and `s` multiplied out, or None if `r` is a number or `polynomial`
-    isn't a polynomial whose coefficients are rational or in the field of a few
-    roots of positive rationals, of a size worth factoring."""
-    try:
-        terms = sp.Poly(polynomial)
-    except sp.PolynomialError:
-        return None
-    variables = [gen for gen in terms.gens if gen.free_symbols]
-    numbers = [gen for gen in terms.gens if not gen.free_symbols]
-    if not variables:
-        return None
-    if numbers:
-        if not all(_is_surd(number) for number in numbers):
-            return None
-        if _roots_degree(numbers) > _ROOTS_DEGREE:
-            return None
-    elif not terms.domain.is_QQ and not terms.domain.is_ZZ:
-        return None
-    if terms.total_degree() > _PERFECT_DEGREE or len(terms.terms()) > _PERFECT_TERMS:
-        return None
-    if numbers:
-        return within(
-            budget.EXTENDED, lambda: _power_part_over_roots(polynomial, variables, q)
-        )
-    _, factors = terms.sqf_list()
-    root = sp.Mul(*(factor.as_expr() ** (times // q) for factor, times in factors))
-    if root.is_number:
-        return None
-    return root, terms.exquo(sp.Poly(root**q, *terms.gens)).as_expr()
-
-
-def _power_part_over_roots(
-    polynomial: sp.Basic, variables: list[sp.Basic], q: int
-) -> tuple[sp.Basic, sp.Basic] | None:
-    """`_power_part` for a polynomial whose coefficients have roots of rationals in
-    them, factored over the field the roots span."""
-    terms = sp.Poly(polynomial, *variables, extension=True)
-    if not terms.domain.is_Algebraic:
-        return None
-    _, factors = terms.sqf_list()
-    root = sp.Poly(1, *variables, domain=terms.domain)
-    for factor, times in factors:
-        root *= factor ** (times // q)
-    if root.is_ground:
-        return None
-    return _plainest_split(terms, root, q)
-
-
-def _plainest_split(terms: sp.Poly, root: sp.Poly, q: int) -> tuple[sp.Basic, sp.Basic]:
-    """`(r, s)` with `terms` equal to `r^q*s` and `r` a multiple of `root`, the plainest
-    of the multiples that have a coefficient 1, or that take in the `q`-th root of a
-    positive rational `s`: `3*x^2 + 2*SQRT(3)*x*y + y^2` is `(SQRT(3)*x + y)^2`, not
-    `3*(x + SQRT(3)*y/3)^2`, and `2*x^2 + 2*SQRT(2)*x + 1` is `(SQRT(2)*x + 1)^2`."""
-    domain = root.domain
-    splits = []
-    for coefficient in root.rep.coeffs():
-        multiple = root.mul_ground(domain.quo(domain.one, coefficient))
-        rest = terms.exquo(multiple**q)
-        splits.append((multiple, rest))
-        if rest.is_ground and rest.as_expr().is_Rational and rest.as_expr() > 0:
-            try:
-                taken = domain.from_sympy(sp.root(rest.as_expr(), q))
-            except sp.polys.polyerrors.CoercionFailed:
-                continue
-            splits.append((multiple.mul_ground(taken), rest.quo_ground(taken**q)))
-    found = [(multiple.as_expr(), sp.expand(rest.as_expr())) for multiple, rest in splits]
-    return min(found, key=_plainness)
-
-
-def _plainness(split: tuple[sp.Basic, sp.Basic]) -> tuple[int, int]:
-    """How plainly a root and the rest of a radicand are written: by the denominators
-    of their rational coefficients, then by their operations."""
-    denominators = sum(
-        term.as_coeff_Mul()[0].q
-        for part in split
-        for term in sp.Add.make_args(part)
-        if term.as_coeff_Mul()[0].is_Rational
-    )
-    return denominators, sum(sp.count_ops(part) for part in split)
-
-
-def _roots_degree(numbers: list[sp.Pow]) -> int:
-    """A bound on the degree of the field the roots of positive rationals `numbers`
-    span: each prime of their bases contributes the least common multiple of the orders
-    of its roots, so that `SQRT(2)`, `SQRT(3)` and `SQRT(6)` span a field of degree 4."""
-    orders: dict[int, int] = {}
-    for number in numbers:
-        primes = sp.factorrat(number.base, limit=1000)
-        for prime in primes:
-            orders[prime] = lcm(orders.get(prime, 1), number.exp.q)
-    return prod(orders.values())
-
-
-def _is_surd(number: sp.Basic) -> bool:
-    """Whether `number` is a root of a positive rational."""
-    return (
-        isinstance(number, sp.Pow)
-        and number.base.is_Rational
-        and number.base.is_positive
-        and number.exp.is_Rational
-        and not number.exp.is_Integer
-    )
-
-
-def _variable_roots(base: sp.Basic) -> dict[sp.Symbol, tuple[sp.Dummy, int]]:
-    """For each variable of `base` raised to fractions, a new variable `t` standing for
-    its principal `q`-th root, `q` the least common denominator of the fractions, so
-    that `4*r + 4*SQRT(r) + 1` is the polynomial `4*t^2 + 4*t + 1`. `t` is nonnegative
-    where the variable is."""
-    denominators: dict[sp.Symbol, int] = {}
-    for found in base.atoms(sp.Pow):
-        if found.base.is_Symbol and found.exp.is_Rational and not found.exp.is_Integer:
-            denominators[found.base] = lcm(denominators.get(found.base, 1), found.exp.q)
-    return {
-        symbol: (
-            sp.Dummy(symbol.name, nonnegative=True)
-            if symbol.is_nonnegative
-            else sp.Dummy(symbol.name),
-            q,
-        )
-        for symbol, q in denominators.items()
-    }
 
 
 def _real_roots(expression: sp.Basic) -> sp.Basic:
@@ -9124,31 +7883,6 @@ def _as_exponential(power: sp.Pow) -> sp.Basic:
     return sp.exp(sp.expand(power.exp * sp.log(power.base)))
 
 
-def _negative_radicands(expression: sp.Basic) -> sp.Basic:
-    """Write a square root of a negative radicand as `#i` times a real root.
-
-    For `u` known to be negative, `u^(p/2)` is `#i^p*(-u)^(p/2)` on the principal
-    branch, so `SQRT(z)` is `#i*SQRT(-z)` and `1/SQRT(z)` is `-#i/SQRT(-z)` where `z <
-    0`. Sympy already does this for numbers and for some radicands (`SQRT(1/z)` is
-    `#i/SQRT(-z)`), and writing every such root the same way lets them cancel.
-    """
-    return expression.replace(_is_negative_radicand, _imaginary_root, simultaneous=False)
-
-
-def _is_negative_radicand(expression: sp.Basic) -> bool:
-    return (
-        isinstance(expression, sp.Pow)
-        and bool(expression.exp.is_Rational)
-        and expression.exp.q == 2
-        and not expression.base.is_number
-        and expression.base.is_negative is True
-    )
-
-
-def _imaginary_root(power: sp.Pow) -> sp.Basic:
-    return sp.I**power.exp.p * (-power.base) ** power.exp
-
-
 def _imaginary_phases(expression: sp.Basic) -> sp.Basic:
     """Rewrite `PHASE(#i*u)` as `pi*SIGN(u)/2` for real `u`.
 
@@ -9398,14 +8132,17 @@ def _retried(expression: sp.Basic, context: Context) -> sp.Basic:
 
     def normalized(head: sp.Basic) -> sp.Basic:
         function, *rest = head.args
-        normal = normal_form(function, context.order, over_numbers=False)
-        if normal == function:
+        normal = normal_form_in(function, context, over_numbers=False)
+        # Written with its roots split, it is no other integrand, and trying it takes many
+        # times longer: the integrator knows a root by its whole radicand.
+        if roots.written(normal) == roots.written(function):
             return head
-        answer = _evaluate(head.func(normal, *rest), context)
+        answer = _evaluate(head.func(roots_joined(normal), *rest), context)
         return head if answer.has(type(head)) else answer
 
     if not expression.has(*_RETRIED):
         return expression
+    roots = Roots(whatever=context.branch is Branch.ANY)
     again = forced(expression, retried)
     return expression if again == expression else _rewritten(again, context)
 
@@ -9483,9 +8220,7 @@ def _applied(
             rewrite = partial(
                 rewrite, context=context, finish=lambda a: _finished(a, context)
             )
-        elif rewrite is _collected_powers or rewrite is _collected_by_pieces:
-            rewrite = partial(rewrite, order=context.order)
-        elif rewrite is _simpler_arcs:
+        elif rewrite in _IN_CONTEXT:
             rewrite = partial(rewrite, context=context)
         if rule.opens is None:
             expression = _within_budget(expression, rule.kept, rewrite, rule.work)
@@ -9516,155 +8251,13 @@ def _within_budget(
     return expression if found is None else found
 
 
-def _one_denominator(expression: sp.Basic) -> sp.Basic:
-    """`radsimp`, with a reciprocal exponential multiplied back into its sum.
-
-    Sympy takes `#e^(-z)` as a denominator, so `radsimp` puts `#e^z/2 + #e^(-z)/2` over
-    `#e^z` as `(#e^(2*z) + 1)*#e^(-z)/2`, which is shorter. Derive keeps the
-    exponentials as separate terms, as COSH's definition gives them: `COSH(1/COS(x))`
-    is `#e^(1/COS(x))/2 + #e^(-1/COS(x))/2`. A denominator under a denominator stays
-    cleared: `1/(#e^z + #e^(-z))` is `#e^z/(#e^(2*z) + 1)`.
-
-    A root of a power or product that may be negative is opaque to `radsimp`, which
-    takes `SQRT(v^3)` for `v^(3/2)`: for a negative `v` they are conjugates, so
-    `(SQRT(v^3) + 1)/(v^(3/2) + 1)` is not 1. So is a power like `v^(3/2)` itself,
-    which `radsimp` writes as `SQRT(v^3)`.
-
-    Numeric denominators alone are not gathered: `radsimp` would put `a/2 + b/3` over
-    6, which is shorter only by the divisions it saves, and sympy spreads the 6 over the
-    terms again whenever it builds a sum from it. The rules after this one would then
-    count their results longer for that alone: in a sum of several sines with
-    fractional coefficients, `trigsimp` writes `SIN(pi*(t/3 - 11/2))` as `COS(pi*t/3)`,
-    but with its coefficients spread over the terms again the result is no shorter than
-    the quotient, and the cosine would not be taken.
-    """
-    found = _radsimp_opened(expression)
-    return expression if _numbers_distributed(found) == expression else found
-
-
-def _numbers_distributed(expression: sp.Basic) -> sp.Basic:
-    """`expression` with each product of a number and a sum multiplied out, as sympy
-    builds it: `(3*a + 2*b)/6` is `a/2 + b/3`."""
-    return expression.replace(
-        lambda e: e.is_Mul and e.args[0].is_Rational and any(f.is_Add for f in e.args),
-        lambda e: sp.Mul(*e.args),
-    )
-
-
-# SymPy issue, still in 1.15.0rc3: radsimp takes `sqrt(v**3)` and `v**(3/2)` for equal,
-# which they aren't for negative `v`: `radsimp((sqrt(v**3) + 1)/(v**(3/2) + 1))` is 1,
-# though at `v = -1` the quotient is `I`. The same cause as item R2 of
-# https://github.com/sympy/sympy/issues/31283.
-def _radsimp_opened(expression: sp.Basic) -> sp.Basic:
-    """`radsimp`, with reciprocal exponentials multiplied back and roots that may be
-    negative hidden from it (see `_one_denominator`)."""
-    hidden = {
-        power: sp.Dummy("root")
-        for power in sp.ordered(expression.atoms(sp.Pow))
-        if _root_of_compound(power) or _power_of_root(power)
-    }
-    if not hidden:
-        return _exponentials_distributed(sp.radsimp(expression))
-    shown = {dummy: power for power, dummy in hidden.items()}
-    rationalized = sp.radsimp(expression.xreplace(hidden))
-    return _exponentials_distributed(rationalized.xreplace(shown))
-
-
-def _root_of_compound(power: sp.Pow) -> bool:
-    """Whether `power` is a root of a power or product not known to be nonnegative,
-    which `radsimp` may split or merge with other roots as if it were."""
-    base, exponent = power.args
-    return (
-        not exponent.is_integer
-        and (base.is_Pow or base.is_Mul)
-        and base.is_nonnegative is not True
-    )
-
-
-def _power_of_root(power: sp.Pow) -> bool:
-    """Whether `power` is a power of a root, like `v^(3/2)`, of a base not known to be
-    nonnegative."""
-    base, exponent = power.args
-    return (
-        exponent.is_Rational
-        and not exponent.is_Integer
-        and abs(exponent.p) != 1
-        and base.is_nonnegative is not True
-    )
-
-
-def _polynomials_distributed(expression: sp.Basic) -> sp.Basic:
-    """`_exponentials_distributed` for products of nothing else but numbers, of sums
-    without symbolic denominators, as the normal form leaves `SINH(2*x)/COSH(x)`:
-    `(#e^(2*x) - 1)*#e^(-x)` is `#e^x - #e^(-x)`."""
-    return _exponentials_distributed(expression, polynomial=True)
-
-
-def _exponentials_distributed(
-    expression: sp.Basic, polynomial: bool = False
-) -> sp.Basic:
-    """Every product of a reciprocal exponential and a sum of exponentials multiplied
-    out, each term's powers collected; with `polynomial`, only products of nothing else
-    but numbers, of sums whose terms have numeric denominators."""
-
-    def exponential(node: sp.Basic) -> bool:
-        return isinstance(node, sp.exp) or (
-            isinstance(node, sp.Pow) and node.base.is_number and not node.exp.is_Number
-        )
-
-    def reciprocal(node: sp.Basic) -> bool:
-        exponent = exponential(node) and node.as_base_exp()[1]
-        return bool(exponent) and bool(exponent.free_symbols) and (
-            exponent.could_extract_minus_sign()
-        )
-
-    def of_exponentials(factor: sp.Basic) -> bool:
-        base, exponent = factor.as_base_exp()
-        return (
-            base.is_Add
-            and exponent.is_Integer
-            and exponent > 0
-            and any(map(exponential, sp.preorder_traversal(base)))
-            and not (polynomial and any(map(divided, base.args)))
-        )
-
-    def divided(term: sp.Basic) -> bool:
-        return any(
-            factor.is_Pow
-            and factor.exp.is_negative
-            and not factor.base.is_number
-            and not exponential(factor)
-            for factor in sp.Mul.make_args(term)
-        )
-
-    def spread(product: sp.Basic) -> bool:
-        return (
-            product.is_Mul
-            and any(map(reciprocal, product.args))
-            and any(map(of_exponentials, product.args))
-            and not (polynomial and any(map(other, product.args)))
-        )
-
-    def other(factor: sp.Basic) -> bool:
-        return not (factor.is_number or reciprocal(factor) or of_exponentials(factor))
-
-    def spread_out(product: sp.Basic) -> sp.Basic:
-        terms = sp.Add.make_args(
-            sp.expand(product, power_base=False, power_exp=False, log=False)
-        )
-        return sp.Add(*(sp.powsimp(term) for term in terms))
-
-    if not expression.has(sp.exp, sp.Pow):
-        return expression
-    return expression.replace(spread, spread_out)
-
-
 def _powers_of_e(expression: sp.Basic) -> sp.Basic:
     """Each sum of rational multiples of integer powers of `#e`, one of them negative,
     written as the lowest power times a polynomial in `#e`, unless it is part of a
-    larger sum, which the normal form would multiply out again.
+    larger sum, which the normal form would multiply out again. The real part and the
+    imaginary part of a value are sums of their own, as they are to the normal form.
 
-    Exponentials of variables stay separate terms (`_exponentials_distributed`), but
+    Exponentials of variables stay separate terms (see `normal`), but
     `#e` to a number is a constant that Derive collects like a variable over its
     denominator: `COS(pi + #i)` is `-#e^(-1)*(#e^2 + 1)/2`, and `INT(x*#e^(-x), x, 0,
     1)` is `#e^(-1)*(#e - 2)`. In a logarithm's argument, so written, the power is a
@@ -9706,6 +8299,12 @@ def _powers_of_e(expression: sp.Basic) -> sp.Basic:
             return node
         if node.is_Add and not in_sum and laurent(node):
             return collected(node)
+        if node.is_Add and not in_sum:
+            imaginary, real = sp.sift(
+                node.args, lambda term: sp.I in sp.Mul.make_args(term), binary=True
+            )
+            if imaginary and real:
+                return sp.Add(walked(sp.Add(*real), False), walked(sp.Add(*imaginary), False))
         inner = node.is_Add or (in_sum and node.is_Mul)
         args = [walked(arg, inner) for arg in node.args]
         return node.func(*args) if args != list(node.args) else node
@@ -9715,9 +8314,7 @@ def _powers_of_e(expression: sp.Basic) -> sp.Basic:
     return walked(expression, False)
 
 
-def _collected_by_pieces(
-    expression: sp.Basic, order: Sequence[str] = ORDER_LIST
-) -> sp.Basic:
+def _collected_by_pieces(expression: sp.Basic, context: Context) -> sp.Basic:
     """Collect the terms of a sum by their piecewise factors: one polynomial beside each
     `SIGN(u)`, `ABS(u)` or standing `CHI` call, as a spline is written.
 
@@ -9770,7 +8367,7 @@ def _collected_by_pieces(
             else:
                 content, rest = together.as_content_primitive()
                 product = _keep_coeff(content, rest) * kernel
-                collected.append(normal_form(product, order, over_numbers=False))
+                collected.append(normal_form_in(product, context, over_numbers=False))
         if all(len(parts) < 2 for kernel, parts in groups.items() if kernel != 1):
             return total
         return sp.Add(*collected)
@@ -9863,6 +8460,23 @@ def _combinatorial(expression: sp.Basic) -> sp.Basic:
     return candidate if pays(candidate, simplified) else simplified
 
 
+def _powers_joined(expression: sp.Basic) -> sp.Basic:
+    """Powers of one base, and powers of positive bases to one exponent, each joined into
+    one, by `powsimp`: `2^x*3^x` is `6^x`. Roots of different bases stay apart, as the
+    root of their product is split into them (see `roots`)."""
+
+    def joined(product: sp.Mul) -> sp.Basic:
+        roots, others = sp.sift(product.args, _is_root, binary=True)
+        bases = sp.Mul(*others)
+        # The product of two numbers is a new number: `(-1)^n*(SQRT(2) + 1)^(-n)` is
+        # `(1 - SQRT(2))^n`.
+        combined = surds_written(sp.powsimp(bases, combine="base"))
+        return product if combined == bases else combined * sp.Mul(*roots)
+
+    collected = sp.powsimp(expression, combine="exp")
+    return collected.replace(lambda e: isinstance(e, sp.Mul), joined)
+
+
 def _on_powers(rewrite: Rewrite) -> Rewrite:
     """`rewrite`, but only if it changed some power.
 
@@ -9930,6 +8544,9 @@ def _powers_into_exponentials(expression: sp.Basic) -> sp.Basic:
 #: takes `#i` out for it reads them too.
 _UNSEALED = frozenset({sealing.ROOT, sealing.EXPONENTIAL, sealing.SIGN})
 
+#: The rules that take the context (see `_applied`).
+_IN_CONTEXT = (_collected_powers, _collected_by_pieces, _simpler_arcs, rectangular_form)
+
 #: Identities tried in every mode. Gated ones are kept when `pays` says the result is
 #: simpler; forced ones always apply, since gating would keep a side that is merely no
 #: longer.
@@ -9940,8 +8557,6 @@ _IDENTITIES = (
           "IM(2^(x + #i*y)) is 2^x*SIN(y*LN(2)): a power of a positive base splits"),
     _Rule("imaginary phases", _imaginary_phases, forced,
           "PHASE(#i*x) is pi*SIGN(x)/2 for a real x"),
-    _Rule("negative radicands", _negative_radicands, forced,
-          "SQRT(z) is #i*SQRT(-z) for a negative z"),
     _Rule("rectangular roots", _symbolic_roots_in_rectangular, forced,
           "SQRT(x + #i) is SQRT(2*SQRT(x^2 + 1) + 2*x)/2 + "
           "#i*SQRT(2*SQRT(x^2 + 1) - 2*x)/2 for a real x"),
@@ -9963,9 +8578,6 @@ _IDENTITIES = (
     _Rule("phases of positive values", _phases_of_positive_values, forced,
           "ATAN(0, 4 - 3*COS(t)^2) is 0: the angle of a value positive for every "
           "value of its variables"),
-    _Rule("powers of one unit", _powers_of_one_unit, _gated,
-          "(12*SQRT(2) + 17)^n is (SQRT(2) + 1)^(4*n): powers of one positive real "
-          "number written over it"),
     _Rule("exponentials beside waves", _exponentials_as_waves, _gated,
           "#e^(-#i*u) + #i*SIN(u) is COS(u): an exponential of an imaginary angle "
           "written as waves where a sine or cosine of the angle stands beside it"),
@@ -9990,40 +8602,12 @@ _IDENTITIES = (
     _Rule("half angles", _half_angles, _gated,
           "calls of fractional multiples of one angle cancel written about it",
           work=budget.TRIGONOMETRIC),
-    _Rule("one spelling of radicands", _one_spelling_of_radicands, forced,
-          "SQRT((d + 1)*(d - 1))/SQRT(d^2 - 1) is 1: one radicand spelled one way"),
-    _Rule("joined roots", _joined_roots, forced,
-          "SQRT(s)*SQRT(1 - 1/s) is SQRT(s - 1): roots whose radicands cancel joined, "
-          "where that holds for every real value"),
-    _Rule("combined radicands", _combined_radicands, forced,
-          "SQRT(a + b^2/c) is ABS(b')/SQRT(c') when its radicand over one denominator "
-          "factors with squares", exact_only=True),
-    _Rule("denested", _denested, _unnested,
-          "SQRT(5 + SQRT(24)) is SQRT(2) + SQRT(3): each radical denested"),
-    _Rule("flattened", _flattened, _gated,
-          "a constant over nested radicals reduced in the field its surds span"),
-    _Rule("rationalized", _rationalized, _gated,
-          "the coefficient 1/(SQRT(2) + 1) of a term is SQRT(2) - 1"),
     _Rule("trigonometric constants", _trigonometric_constants, _gated,
           "COS(pi/9)*COS(2*pi/9)*COS(4*pi/9) is 1/8: values of rational angles"),
-    _Rule("conjugate products", _conjugate_products, _gated,
-          "(SQRT(a) + 1)*(SQRT(a) - 1) is a - 1: conjugates over a root multiplied out"),
-    _Rule("root products", _root_products, _gated,
-          "x^(1/3)*(1 - x^(2/3)) is x^(1/3) - x: roots outside a sum joined with its "
-          "own"),
-    _Rule("over roots", _over_roots, _gated,
-          "a quotient in x and SQRT(y) cancels: (x*SQRT(y) + y)/(x + SQRT(y)) is SQRT(y)"),
-    _Rule("over conjugates", _over_conjugates, _gated,
-          "(x + 1)/(SQRT(x + 2) + 1) is SQRT(x + 2) - 1: a denominator linear in one "
-          "root multiplied by its conjugate, where that cancels"),
-    _Rule("over surds", _over_surds, _gated,
-          "a quotient cancels over the numeric roots in it: (x^2 - 2)/(x - SQRT(2))"),
     _Rule("over sines", _over_sines, _realized,
           "(#e^(#i*x) + #e^(-#i*x))/2 is COS(x): imaginary exponentials of real angles"),
     _Rule("over exponentials", _over_exponentials, _gated,
           "(#e^x - 1)/(#e^(x/2) + 1) is #e^(x/2) - 1: exponentials over one measure"),
-    _Rule("one denominator", _one_denominator, _gated,
-          "a denominator under a denominator is cleared, #e^(-z) put over #e^z"),
 )
 
 #: Directions, keyed by mode setting and value. Auto rules mean "only where it
@@ -10044,8 +8628,6 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
                   "a power of a power is one power, whatever the base"),
             _Rule("any powsimp", _any_powsimp, forced,
                   "powers over one exponent are one power, whatever the bases"),
-            _Rule("any perfect powers", _any_perfect_powers, forced,
-                  "SQRT(PHI(x)^2 - 2*PHI(x) + 1) is PHI(x) - 1, whatever PHI(x) is"),
         ),
     },
     "trigonometry": {
@@ -10115,7 +8697,7 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
     },
     "exponential": {
         Direction.AUTO: (
-            _Rule("powsimp", _on_powers(sp.powsimp), _gated,
+            _Rule("powers joined", _on_powers(_powers_joined), _gated,
                   "powers collected, where it is shorter"),
             _Rule("expand_power_exp", _on_powers(sp.expand_power_exp), _gated,
                   "a power of a sum split, where it is shorter"),
@@ -10123,7 +8705,8 @@ _DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
                   "a power of a product split, where it is shorter"),
         ),
         Direction.COLLECT: (
-            _Rule("powsimp", _on_powers(sp.powsimp), forced, "powers collected"),
+            _Rule("powers joined", _on_powers(_powers_joined), forced,
+                  "powers collected"),
             _Rule("powers into exponentials", _powers_into_exponentials, forced,
                   "x^a*#e^b is #e^(a*LN(x) + b) for positive x"),
         ),
@@ -10144,9 +8727,6 @@ _PARTS = (
     _Rule("rectangular", _rectangular, forced,
           "a numeric complex power is real part plus imaginary part",
           opens=frozenset()),
-    _Rule("imaginary units", _imaginary_units_out, forced,
-          "SQRT(1 - SQRT(5)) is #i*SQRT(SQRT(5) - 1)",
-          opens=_UNSEALED),
 )
 
 #: Spelling conventions, applied after the normal form. None is gated: several make the
@@ -10157,9 +8737,6 @@ _SPELLINGS = (
     _Rule("collected powers", _collected_powers, forced,
           "powers of one base are one power: n*x^n/x is n*x^(n - 1)",
           yields_to="exponential", opens=frozenset({sealing.EXPONENTIAL})),
-    _Rule("distributed exponentials", _polynomials_distributed, forced,
-          "#e^x - #e^(-x), not (#e^(2*x) - 1)*#e^(-x), as the normal form leaves it",
-          opens=frozenset({sealing.EXPONENTIAL})),
     _Rule("powers of #e", _powers_of_e, forced,
           "#e/2 + #e^(-1)/2 is #e^(-1)*(#e^2 + 1)/2: #e collected like a variable",
           opens=frozenset()),
@@ -10169,15 +8746,7 @@ _SPELLINGS = (
           "x*SIGN(x) + SIGN(x) is (x + 1)*SIGN(x): one polynomial beside each "
           "piecewise factor, as a spline is written", exact_only=True,
           opens=frozenset({sealing.SIGN, sealing.CALL})),
-    _Rule("combined radicands", _combined_radicands, forced,
-          "a radicand the normal form left with fractions in a sum, over one "
-          "denominator", exact_only=True, opens=frozenset({sealing.ROOT})),
     _Rule("signs", folded_signs, forced,
-          "u/ABS(u) is SIGN(u), for the bars a combined radicand leaves",
+          "a^2*SIGN(a) is a*ABS(a), for the products the normal form multiplied out",
           exact_only=True, opens=frozenset({sealing.SIGN})),
-    # After a radicand with fractions is combined, which takes its own square factors
-    # out: a content taken first would leave it with fractions still in a sum.
-    _Rule("radicand contents", _radicand_contents, forced,
-          "SQRT(768*x + 1280) is 16*SQRT(3*x + 5): perfect powers out of a sum's "
-          "content", exact_only=True, opens=frozenset({sealing.ROOT})),
 )

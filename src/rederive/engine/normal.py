@@ -22,8 +22,9 @@ Two further rules shape a sum. If some term has a sum as a factor, a factor comm
 all terms is taken outside: `2*(x^2 - y^2)^6 - (x^2 - y^2)^5*(2*x^2 - 3)` becomes
 `(x^2 - y^2)^5*(3 - 2*y^2)`, while a sum of monomials keeps its terms. And a
 denominator free of the generator (a coefficient's denominator) shared by two or more
-terms puts the whole sum over it: `(x + 1)^2/y + z` is `(x^2 + 2*x + y*z + 1)/y`,
-while `x/y + z` stays.
+terms puts the sum over it: `(x + 1)^2/y + z` is `(x^2 + 2*x + y*z + 1)/y`, while `x/y +
+z` stays. A term over another denominator stays a term: `x/a + y/a + z/b` is `(x + y)/a +
+z/b`.
 
 The generator is a kernel, not just a variable: a maximal subexpression that isn't a
 sum, product, or power with numeric exponent, ranked by its most main variable, plain
@@ -49,6 +50,47 @@ This holds where `#i` stands under sums, products and integer powers and every o
 kernel is proved real (see `_Writer.separated`). A product with any other kernel is left
 whole, `(a + #i*b)/(SQRT(x) + #i)`, and so is such a term of a sum, beside the others.
 
+A generator that stands under roots is written over the least of them, `t = x^(1/n)`,
+of which `x` is the power `t^n` (see `roots.with_root_symbols`). A sum or quotient is then
+a rational function of `t`, collected and cancelled as one of `x` is, so that roots behave
+as the variable does: `(x - 1)/(x^(1/3) - 1)` is `x^(2/3) + x^(1/3) + 1` and `1/SQRT(x) +
+1/x` is `(SQRT(x) + 1)/x`, while `SQRT(x)/(SQRT(x) + 1)` and `x^(1/3)*(1 - x^(2/3))` stay,
+as `x/(x + 1)` and `x*(1 - x^2)` do. So are the other bases under roots in a quotient, as
+its factors are cancelled: `((x + 1)^(1/3) - 1)/((x + 1)^(1/6) - 1)` is `(x + 1)^(1/6) +
+1`. A sum is written over a root only where the base is its generator, which is never a
+sum: `1/SQRT(x + 1) + 1/(x + 1)`, whose generator is `x`, stays.
+
+A square root `r` of `u` obeys `r^2 = u`. A sum holding it has a conjugate, and their
+product, the norm, is free of the root (see `conjugates`). Seven choices write a quotient,
+or a product, over roots, denominators and exponentials. Each step holds wherever the
+quotient is defined, whatever the signs; two writings of one value may both stay.
+
+1. A factor below the line crosses it, as its conjugate, when its norm is a number or is
+   cancelled by what stands above: `y/(SQRT(x + 1) + SQRT(x))` is `y*(SQRT(x + 1) -
+   SQRT(x))` and `(q^2 + 1)/(SQRT(q^2 + 2) - 1)` is `SQRT(q^2 + 2) + 1`.
+2. A factor above the line crosses it when its norm is cancelled by what stands below:
+   `(SQRT(q^2 + 2) + 1)/(q^2 + 1)` is `1/(SQRT(q^2 + 2) - 1)`.
+3. Two factors on one side whose product is free of a root that both hold are multiplied
+   out: `(SQRT(q^2 + 1) + q)^2*(SQRT(q^2 + 1) - q)` is `SQRT(q^2 + 1) + q`.
+4. A sum above the line that a factor below divides is divided by it, as any common factor
+   is cancelled; over a root the division comes out only with `r^2` written as `u`.
+5. Any other quotient over roots stays: `(SQRT(u) - SQRT(v))/(SQRT(u) + SQRT(v))`.
+6. A quotient is put over one line where a sum below it, or a power of a sum, has a
+   denominator with a variable, and where a factor cancels one in a sum beside it:
+   `1/(1 + 1/x)` is `x/(x + 1)`, `(1 + 1/x)^2` is `(x + 1)^2/x^2` and `x*(1/x + 1/y)` is
+   `(x + y)/y`, while `(1/x + 1)/(y + 1)` stays. Numeric denominators go over one line
+   wherever sums are multiplied: `(x/2 - 1/2)*(y + 1)` is `(x - 1)*(y + 1)/2`.
+7. Exponentials of one base are powers of `#e^x` for each term `x` of their exponents, of
+   which a negative one is a denominator below the line and a factor above it (see
+   `exponentials`): `1/(1 + #e^(-x))` is `#e^x/(#e^x + 1)`, `(#e^(2*x) - 1)*#e^(-x)` is
+   `#e^x - #e^(-x)`, and sums of them are multiplied out in a sum, and in a product where
+   terms add up or cancel: `(#e^x - #e^(-x))*(#e^x + #e^(-x))` is `#e^(2*x) - #e^(-2*x)`.
+
+A quotient in a sum is divided out only where the leading coefficient of its denominator,
+without the factors common to all its coefficients, is a number: `x/(a*x + a) + y` is `y +
+1/a - 1/(a*(x + 1))`, but `x/(a*x + 1) + y` stays, where `y + 1/a - 1/(a*(a*x + 1))` would
+be undefined for `a = 0`.
+
 The walk is a single bottom-up pass. Every argument is normalized before its parent,
 and writing a node only builds sums from already written parts, so the result is a
 fixed point without repeating the walk.
@@ -63,27 +105,67 @@ sympy, which it multiplies as such: the normal form relates a root to its radica
 `x^2/(1 - x^2)^(3/2) + 1/SQRT(1 - x^2)`, which is `1/(1 - x^2)^(3/2)`, and sympy joins a
 root with a power of its radicand, squares `#e^x` into `#e^(2*x)` and `ABS(b)` into
 `b^2`, which no placeholder can do.
+
+A root's radicand is then within reach of the sum around it, but what the sum does to it
+makes no difference: every root the normal form builds is written by `roots`, which
+multiplies the radicand out and splits it, so that the root depends on its value alone.
+
+A number built from square roots is written by `surds`, as a sum: `1/(SQRT(5) - 1)` is
+`SQRT(5)/4 + 1/4`. In a product all such numbers are one factor, `(SQRT(5) + 1)*x/4`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from functools import reduce
+from itertools import combinations
 
 import sympy as sp
 from sympy.core.mul import _keep_coeff
 from sympy.core.intfunc import integer_log
 
-from rederive.engine import budget, sealing
+from rederive.engine import budget, positivity, sealing
 from rederive.engine.budget import within
+from rederive.engine.conjugates import conjugates, free_product, multiplied_out
+from rederive.engine.context import Branch, Context, Direction
 from rederive.engine.expanding import _BOUND
+from rederive.engine.exponentials import (
+    exponential_powers,
+    exponentials_multiplied_in,
+    exponentials_taken_out,
+    exponentials_written,
+    is_exponential,
+    is_sum_of_exponentials,
+    one_base,
+    sums_multiplied,
+)
 from rederive.engine.ordering import ORDER_LIST
-from rederive.engine.reach import expanded_terms, expands_within_reach, explodes
+from rederive.engine.reach import (
+    POWER_DIGITS,
+    digits,
+    expanded_terms,
+    expands_within_reach,
+    explodes,
+)
+from rederive.engine.roots import (
+    Roots,
+    field_degree,
+    is_root,
+    radicals,
+    root_order,
+    with_root_symbols,
+)
 from rederive.engine.sealing import Sealed, kernel_of, variables
-from rederive.engine.signs import real_where_defined
+from rederive.engine.signs import folded_product, real_where_defined
+from rederive.engine.surds import factors_with_surds, is_surd_number, surds_written
 from rederive.engine.vectors import Vector, mapped
 
-__all__ = ["normal_form", "over_one_denominator", "rectangular_form"]
+__all__ = [
+    "normal_form",
+    "normal_form_in",
+    "over_one_denominator",
+    "rectangular_form",
+]
 
 
 def normal_form(
@@ -91,6 +173,8 @@ def normal_form(
     order: Sequence[str] = ORDER_LIST,
     over_numbers: bool = True,
     finish: Callable[[sp.Basic], sp.Basic] | None = None,
+    whatever: bool = False,
+    apart: bool = False,
 ) -> sp.Basic:
     """`expression` with every sum and quotient in it written in Derive's normal form.
 
@@ -106,6 +190,12 @@ def normal_form(
     pipeline passes `False` and solving uses the default. Denominators containing a
     variable are combined either way.
 
+    `whatever` is Branch Any, under which a root takes a power out whatever the sign of
+    its base (see `roots`).
+
+    `apart` is Exponential Expand, under which a product of exponentials is not written
+    as one: `#e^x*#e^y`, not `#e^(x + y)` (see `exponentials`).
+
     Never raises; a failed rewrite is skipped. One that does more work than
     `budget.NORMALIZING` is skipped too, and the sums and quotients around the sealed
     kernels are left as they were if writing them does more than `budget.NORMAL_FORM`:
@@ -113,7 +203,23 @@ def normal_form(
     end. Finishing a kernel's arguments is not counted in that budget, being work of
     its own.
     """
-    return _Writer(tuple(order), over_numbers, finish).finished(expression)
+    writer = _Writer(tuple(order), over_numbers, finish, whatever, apart)
+    return writer.finished(expression)
+
+
+def normal_form_in(
+    expression: sp.Basic,
+    context: Context,
+    over_numbers: bool = True,
+    finish: Callable[[sp.Basic], sp.Basic] | None = None,
+) -> sp.Basic:
+    """`normal_form` under the settings of `context`: its variable order, its branch and
+    its direction for exponentials."""
+    whatever = context.branch is Branch.ANY
+    apart = context.exponential is Direction.EXPAND
+    return normal_form(
+        expression, context.order, over_numbers, finish, whatever, apart
+    )
 
 
 #: The kinds of kernel the normal form seals: all but roots, exponentials and absolute
@@ -121,7 +227,7 @@ def normal_form(
 _SEALED = sealing.KINDS - {sealing.ROOT, sealing.EXPONENTIAL, sealing.SIGN}
 
 
-def rectangular_form(expression: sp.Basic) -> sp.Basic:
+def rectangular_form(expression: sp.Basic, context: Context) -> sp.Basic:
     """`expression` with each sum, product and power holding `#i` written about it, as
     the normal form writes it, and everything else as it is."""
 
@@ -142,7 +248,12 @@ def rectangular_form(expression: sp.Basic) -> sp.Basic:
 
     if not expression.has(sp.I):
         return expression
-    writer = _Writer(ORDER_LIST, False)
+    writer = _Writer(
+        ORDER_LIST,
+        False,
+        whatever=context.branch is Branch.ANY,
+        apart=context.exponential is Direction.EXPAND,
+    )
     writer.imaginary = True
     return walked(expression)
 
@@ -191,10 +302,14 @@ class _Writer:
         order: tuple[str, ...],
         over_numbers: bool,
         finish: Callable[[sp.Basic], sp.Basic] | None = None,
+        whatever: bool = False,
+        apart: bool = False,
     ) -> None:
         self.order = order
+        self.apart = apart
         self.over_numbers = over_numbers
         self.finish = self.finished if finish is None else finish
+        self.roots = Roots(self.written, whatever)
         self.memo: dict[sp.Basic, sp.Basic | None] = {}
         #: What `separated` has found, asked of a term once for each sum around it.
         self.separations: dict[sp.Basic, _Separated | None] = {}
@@ -205,11 +320,18 @@ class _Writer:
         """`expression` written with its kernels sealed, each kernel's arguments
         finished first by `finish`."""
         hidden, seal = sealing.sealed(expression, _SEALED, self.finish)
-        self.imaginary = isinstance(hidden, sp.Basic) and hidden.has(sp.I)
-        written = within(budget.NORMAL_FORM, lambda: self.written(hidden))
+        written = within(budget.NORMAL_FORM, lambda: self._over_kernels(hidden))
         back = seal.restored(hidden if written is None else written, "the normal form")
         # The very object asked about, where nothing changed (see the class docstring).
         return expression if back == expression else back
+
+    def _over_kernels(self, hidden: sp.Basic) -> sp.Basic:
+        """`hidden`, whose kernels are sealed, written. Its roots are written first, since
+        one of a negative radicand holds `#i`."""
+        self.imaginary = isinstance(hidden, sp.Basic) and hidden.has(sp.I)
+        hidden = self.roots.written(hidden)
+        self.imaginary = isinstance(hidden, sp.Basic) and hidden.has(sp.I)
+        return self.written(hidden)
 
     def written(self, expression: sp.Basic) -> sp.Basic:
         try:
@@ -236,6 +358,10 @@ class _Writer:
             # arguments are operands.
             return expression
         algebraic = isinstance(expression, sp.Expr) and bool(expression.is_commutative)
+        if self.apart and algebraic and is_exponential(expression):
+            split = exponentials_written(expression, True, self.written)
+            if split.is_Mul:
+                return self.written(split)
         if self.imaginary and algebraic:
             value = self.rectangular(expression)
             if value is not None:
@@ -243,6 +369,8 @@ class _Writer:
         if algebraic and not expression.free_symbols and not expression.has(*_BOUND):
             rebuilt = _attempt(expression, _rebuilt)
             return self._number(expression if rebuilt is None else rebuilt)
+        if algebraic and is_root(expression):
+            return self._rooted(self.roots.root(*map(self.written, expression.args)))
         parts = expression.args
         if algebraic and isinstance(expression, sp.Mul):
             parts = self._numbers_together(expression)
@@ -250,7 +378,7 @@ class _Writer:
         write = self._factor if factors else self.written
         arguments = [write(argument) for argument in parts]
         if algebraic and (
-            isinstance(expression, (sp.Add, sp.Mul)) or _reciprocal_sum(expression)
+            isinstance(expression, (sp.Add, sp.Mul)) or _power_of_sum(expression)
         ):
             written = self._step(expression.func(*arguments))
             if self.imaginary and written.is_Add and expression.is_Add:
@@ -264,29 +392,37 @@ class _Writer:
         rebuilt = _attempt(arguments, lambda parts: expression.func(*parts))
         return expression if rebuilt is None else rebuilt
 
+    def _rooted(self, value: sp.Basic) -> sp.Basic:
+        """`value`, which `roots` wrote, noting whether that brought `#i` in."""
+        self.imaginary = self.imaginary or value.has(sp.I)
+        return value
+
     def _factor(self, factor: sp.Basic) -> sp.Basic:
         """A factor of a product that is not written as real and imaginary part (see
-        `rectangular`)."""
-        if self.imaginary and _stays_whole(factor):
+        `rectangular`). Of a denominator only the sum is written: what becomes of the
+        quotient depends on what stands above it."""
+        reciprocal = _reciprocal_sum(factor) and bool(factor.free_symbols)
+        if reciprocal or self.imaginary and _stays_whole(factor):
             return sp.Pow(self.written(factor.base), factor.exp)
         return self.written(factor)
 
     def _numbers_together(self, product: sp.Mul) -> tuple[sp.Basic, ...]:
-        """The factors of `product`, its irrational numbers multiplied into one if that
-        is shorter, and those with `#i` in any case.
+        """The factors of `product`, its numbers built from square roots taken together
+        (see `surds`), and its irrational numbers multiplied into one if that is shorter,
+        those with `#i` in any case.
 
-        Written one by one, numbers would never meet: `(SQRT(2) + 1)*(SQRT(2) - 1)*x` is
-        `x` only once the two sums are one number for `_number`. A rational stays apart,
+        Written one by one, numbers would never meet: `(pi + 1)*(pi - 1)*x` is `(pi^2 -
+        1)*x` only once the two sums are one number for `_number`. A rational stays apart,
         since sympy multiplies it into a sum: `(SQRT(13) + 9)*x/68` keeps its sum.
         """
+        factors = factors_with_surds(product.args)
         # A definite integral has no free variable, but it is no number to multiply
         # out, as in `_written`.
         numbers, others = sp.sift(
-            product.args,
+            factors,
             lambda f: f.is_number and not f.is_Rational and not f.has(*_BOUND),
             binary=True,
         )
-        factors = product.args
         if self.imaginary:
             complex_numbers, real = sp.sift(numbers, lambda n: n.has(sp.I), binary=True)
             if len(complex_numbers) > 1:
@@ -309,7 +445,7 @@ class _Writer:
             return built
         if built.is_Add:
             rewrite = self._sum
-        elif built.is_Mul or _reciprocal_sum(built):
+        elif built.is_Mul or _power_of_sum(built):
             rewrite = self._product
         else:
             return built
@@ -317,23 +453,18 @@ class _Writer:
         return built if answer is None else answer
 
     def _number(self, number: sp.Expr) -> sp.Basic:
-        """A number, simplified by plain arithmetic.
+        """A number, its parts built from square roots written as `surds` writes them.
 
-        Multiplied out, rationalized and denested term by term, so `(1 + SQRT(2))*(3 -
-        SQRT(2))` is `2*SQRT(2) + 1` and `1/(SQRT(2) + 1)` is `SQRT(2) - 1`.
-
-        The result is kept only if shorter: `SQRT(5)*(SQRT(2) + 1)/5` multiplied out is
-        two terms each with a root, and `(#e^pi/2 - #e^(-pi)/2)/pi` is better left as
-        Simplify writes `SINH(pi)/pi`.
+        Any other number is multiplied out only if that is shorter: `(#e^pi/2 -
+        #e^(-pi)/2)/pi` is better left as Simplify writes `SINH(pi)/pi`.
         """
+        number = surds_written(self.roots.written(number))
+        if is_surd_number(number):
+            return number
         value = _attempt(number, _arithmetic)
         if value is None:
             return number
-        terms = []
-        for term in sp.Add.make_args(value):
-            denested = _attempt(term, sp.sqrtdenest)
-            terms.append(term if denested is None else denested)
-        value = sp.Add(*terms)
+        value = surds_written(self.roots.written(value))
         if _power_evaluated(number, value):
             return value
         value = min(value, _constants_divided(number), key=sp.count_ops)
@@ -346,7 +477,8 @@ class _Writer:
     # -- products -----------------------------------------------------------
 
     def _product(self, product: sp.Basic) -> sp.Basic:
-        """A product, cancelled but never multiplied out.
+        """A product, cancelled, and multiplied out only where conjugates or exponentials
+        meet (see the module's docstring).
 
         Common factors of numerator and denominator are cancelled, so `(x^2 + 2*x*y +
         y^2)/(x^2 - y^2)` becomes `(x + y)/(x - y)`. The denominator keeps its original
@@ -354,26 +486,49 @@ class _Writer:
         18))` is not expanded into a quartic. A constant other than a number is a
         factor like any other: `(pi - pi*ERF(z))/pi` is `1 - ERF(z)`.
         """
-        if not (product.is_Mul or _reciprocal_sum(product)):
+        if not (product.is_Mul or _power_of_sum(product)):
             return product
         # An undecidable four-argument `IF` can put a truth value in a product; only
         # expressions have numerators.
         if not all(isinstance(factor, sp.Expr) for factor in product.args):
             return product
-        tops, bottoms = _fraction(product)
+        joined = self._rooted(self.roots.product(product))
+        joined = exponentials_written(joined, self.apart, self.written)
+        if joined != product:
+            return self.written(joined)
+        tops, bottoms = map(exponentials_taken_out, _fraction(product))
+        cleared = _over_one_line(tops, bottoms)
+        if cleared is not None:
+            above, below = (list(map(self.written, side)) for side in cleared)
+            if _denominators_in(above + below) < _denominators_in(tops + bottoms):
+                return self.written(sp.Mul(*above, *(1 / part for part in below)))
         tops, bottoms = _constants_cancelled(tops, bottoms)
         tops, bottoms = _shared_powers_cancelled(tops, bottoms)
         tops, bottoms = _symbolic_powers_multiplied_in(tops, bottoms)
+        multiplied = exponentials_multiplied_in(tops)
+        if multiplied is not None:
+            return self.written(sp.Mul(*multiplied, *(1 / bottom for bottom in bottoms)))
         if not all(bottom.is_Number for bottom in bottoms):
             cancelled = _cancelled(tops, bottoms)
             if cancelled is not None:
                 # Factors left after cancelling a gcd are new and must be written.
                 tops = [self._factor(factor) for factor in cancelled[0]]
                 bottoms = [self._factor(factor) for factor in cancelled[1]]
+        crossed = _conjugates_crossed(tops, bottoms)
+        if crossed is not None:
+            tops, bottoms = crossed
+            return self.written(sp.Mul(*tops, *(1 / bottom for bottom in bottoms)))
         answer = _quotient(tops, bottoms)
         # Cancelling the whole denominator can leave a number times a sum, which sympy
         # turns into a sum, so write it as one.
-        return self._step(answer) if answer.is_Add else _folded(answer)
+        if answer.is_Add:
+            return self._step(answer)
+        # The bars a root leaves beside what they hold: `u/ABS(u)` is `SIGN(u)`.
+        if any(isinstance(f.as_base_exp()[0], sp.Abs) for f in sp.Mul.make_args(answer)):
+            folded = folded_product(answer)
+            if folded is not None:
+                return self.written(folded)
+        return _folded(answer)
 
     # -- the imaginary unit ---------------------------------------------------
 
@@ -499,7 +654,7 @@ class _Writer:
                 # A number's power is a number, however many terms it is multiplied out
                 # from.
                 base = _arithmetic(base ** abs(exponent))
-                if base is None or _digits(base) > _POWER_DIGITS or _over_power(base):
+                if base is None or digits(base) > POWER_DIGITS or _over_power(base):
                     return None
                 exponent = 1 if exponent > 0 else -1
             separated = self.separated(base)
@@ -551,6 +706,9 @@ class _Writer:
         if unified is not total:
             # Unified kernels may cancel, leaving something other than a sum.
             return self._step(unified)
+        *exponentials, rest = exponentials_taken_out([total])
+        if exponentials:
+            return self._step(sp.Mul(*exponentials, self.written(rest)))
         generator = self._main(total)
         if generator is None:
             return total
@@ -565,18 +723,22 @@ class _Writer:
         return answer if common is None else common
 
     def _about(self, total: sp.Add, generator: sp.Basic) -> sp.Basic:
-        """`total` as a rational function of `generator`, the rest about the next."""
+        """`total` as a rational function of `generator`, or of its root where it stands
+        under roots, the rest about the next."""
         holding = [term for term in total.args if _holds(term, generator)]
         free = [term for term in total.args if not _holds(term, generator)]
+        spread = [_exponentials_spread(term, generator) for term in holding]
+        if spread != holding:
+            return self.written(sp.Add(*spread, *free))
         if generator is _UNIT:
             # Its first power is the only one, and the parts have a quotient each.
             if len(holding) > 1:
                 imaginary = self.written(sp.Add(*(term / _UNIT for term in holding)))
                 holding = [self._step(_UNIT * imaginary)]
             return self._shared(sp.Add(*holding, self.written(sp.Add(*free))))
-        holder = _Holder()
-        symbol = holder.standing_for(generator)
-        frozen = sp.Add(*(_frozen(term, generator, symbol, holder) for term in holding))
+        holder = _Holder(generator, root_order(sp.Add(*holding), generator))
+        symbol = holder.symbol
+        frozen = sp.Add(*map(holder.frozen, holding))
 
         def thaw(part: sp.Basic) -> sp.Basic:
             return self.written(part.xreplace(holder.held))
@@ -588,7 +750,7 @@ class _Writer:
             except Exception:
                 written = None
         if written is None:
-            # Not a rational function of the generator (`1/SQRT(x) + 1/x`, `(x + 1)^n
+            # Not a rational function of the generator (`1/SQRT(x + 1) + 1/x`, `(x + 1)^n
             # + y`), or too large to multiply out: keep the terms holding it as is.
             terms = list(holding)
             rest = self.written(sp.Add(*free))
@@ -607,7 +769,8 @@ class _Writer:
 
         `2*(x^2 - y^2)^6 - (x^2 - y^2)^5*(2*x^2 - 3)` becomes `(x^2 - y^2)^5*(3 -
         2*y^2)`, as in Derive, rather than a degree-twelve polynomial in `x`. A factor
-        is common if every term has it, with the lowest power shared.
+        is common if every term has it, with the lowest power shared, or a power to a
+        symbolic exponent as it is: `x*(a + b)^n + y*(a + b)^n` is `(x + y)*(a + b)^n`.
 
         Only if some term has a sum as a factor. Extracting a common factor from a sum
         of monomials is factoring, Factor's job: `x^2 + 2*x`, `2*x + 2*y` and `y*x^2 +
@@ -643,8 +806,9 @@ class _Writer:
         """A sum whose terms share a coefficient's denominator, written over it.
 
         So `(x + 1)^2/y + z` becomes `(x^2 + 2*x + y*z + 1)/y` (three terms over `y`),
-        while `x/y + z` stays (only one). Two terms suffice: `(u - v)/h*(x - a) + w`
-        becomes `(x*(u - v) - a*(u - v) + h*w)/h`.
+        while `x/y + z` stays (only one). A term over a denominator that doesn't divide
+        the shared one stays a term: `x/a + y/a + z/b` is `(x + y)/a + z/b`. Two terms
+        suffice: `(u - v)/h*(x - a) + w` becomes `(x*(u - v) - a*(u - v) + h*w)/h`.
 
         Denominators containing the generator are excluded, having been handled by
         the rational step. Without `over_numbers`, numeric denominators are excluded
@@ -661,11 +825,13 @@ class _Writer:
             generator = self._main(total.xreplace({_UNIT: sp.S.One}))
             if generator is None:
                 return total
+        carried = []
         seen: dict[sp.Basic, int] = {}
         for term in total.args:
             if not isinstance(term, sp.Expr):
                 return total
-            denominator = _carried(term)[1]
+            carried.append(_carried(term))
+            denominator = carried[-1][1]
             if denominator == 1:
                 continue
             if denominator.free_symbols:
@@ -676,19 +842,34 @@ class _Writer:
             elif not self.over_numbers:
                 continue
             seen[denominator] = seen.get(denominator, 0) + 1
-        if not any(count > 1 for count in seen.values()):
+        # The terms each repeated denominator takes; the one that takes the most is taken.
+        taking = [
+            [_divides(denominator, shared) for _, denominator in carried]
+            for shared, count in seen.items()
+            if count > 1
+        ]
+        if not taking:
             return total
-        holder = _Holder()
+        taken = max(taking, key=sum)
+        apart = [term for term, along in zip(total.args, taken) if not along]
+        combined = self._over_denominator(
+            [pair for pair, along in zip(carried, taken) if along], generator
+        )
+        return self._shared(sp.Add(combined, *apart)) if apart else combined
+
+    def _over_denominator(
+        self, carried: list[tuple[sp.Expr, sp.Expr]], generator: sp.Basic | None
+    ) -> sp.Basic:
+        """The sum of quotients, given as numerators and denominators, over their least
+        common denominator."""
+        holder = _Holder(generator)
         # Freeze the numerators but not the denominators, which are combined over.
         parts = []
-        symbol = None if generator is None else holder.standing_for(generator)
-        for numerator, denominator in map(_carried, total.args):
+        for numerator, denominator in carried:
             if generator is not None:
-                numerator = _frozen(numerator, generator, symbol, holder)
+                numerator = holder.frozen(numerator)
             parts.append(numerator / denominator)
-        numerator, denominator = sp.fraction(sp.together(sp.Add(*parts)))
-        if denominator == 1:
-            return total
+        numerator, denominator = _divided_apart(sp.together(sp.Add(*parts)))
         numerator = numerator.xreplace(holder.held)
         bottoms = list(sp.Mul.make_args(denominator))
         if denominator.free_symbols:
@@ -810,14 +991,6 @@ def _over_the_line(separated: _Separated) -> _Separated:
     return tops, [*bottoms, *sp.Mul.make_args(sp.factor_terms(shared))], real, beside
 
 
-def _digits(value: sp.Expr) -> int:
-    """The digits of the rational numbers in `value`."""
-    return sum(
-        len(str(abs(number.p))) + len(str(number.q)) - 1
-        for number in value.atoms(sp.Rational)
-    )
-
-
 def _rational_in(
     frozen: sp.Expr, generator: sp.Basic, thaw: Callable[[sp.Basic], sp.Basic]
 ) -> tuple[list[sp.Basic], sp.Basic]:
@@ -833,39 +1006,65 @@ def _rational_in(
     """
     # Hide roots of quotients behind symbols during the algebra, since their bases
     # are written separately: the root of `(x + 1)/(x - 1)` would otherwise become
-    # the root of `2/(x - 1) + 1`.
+    # the root of `2/(x - 1) + 1`. And reciprocal exponentials, which are no
+    # denominators of a sum: over `#e^(2*x)`, `x*(#e^x - #e^(-x))^2` is no polynomial
+    # in `x`.
     hidden: dict[sp.Basic, sp.Basic] = {}
-    frozen = _roots_of_quotients_hidden(frozen, hidden)
+    frozen = _hidden_from_division(frozen, hidden)
     shown = {symbol: root for root, symbol in hidden.items()}
     numerator, denominator = sp.fraction(sp.together(frozen))
-    numerator = _expanded(numerator)
+    numerator = multiplied_out(numerator)
     cancelled = _cancelled([numerator], list(sp.Mul.make_args(denominator)))
     if cancelled is not None:
-        numerator = _expanded(sp.Mul(*cancelled[0]))
+        numerator = multiplied_out(sp.Mul(*cancelled[0]))
         denominator = sp.Mul(*cancelled[1])
     if _frozen_holds(denominator, generator):
         if any(_sealed_holding(part, generator) for part in (numerator, denominator)):
             raise sp.PolynomialError("a kernel holds the generator")
-        quotient, remainder = sp.div(numerator, denominator, generator)
+        if not _leads_with_number(denominator, generator, thaw):
+            # Divided out, the terms would be over that coefficient: `x/(a*x + 1)` would
+            # be `1/a - 1/(a*(a*x + 1))`.
+            quotient = multiplied_out(
+                sp.Add(
+                    *(
+                        term
+                        for term in sp.Add.make_args(frozen)
+                        if not _frozen_holds(sp.fraction(term)[1], generator)
+                    )
+                )
+            )
+            remainder = multiplied_out(numerator - quotient * denominator)
+        else:
+            quotient, remainder = sp.div(numerator, denominator, generator)
     else:
         # A denominator free of the generator is a coefficient and divides each term:
         # `(x + y*z)/y` is `x/y + z`, a polynomial in `x`.
-        quotient, remainder = _expanded(numerator / denominator), sp.S.Zero
+        quotient, remainder = multiplied_out(numerator / denominator), sp.S.Zero
     terms, constant = _collected(quotient.xreplace(shown), generator, thaw)
     if remainder != 0:
         rest, rest_constant = _collected(
-            _expanded(remainder).xreplace(shown), generator, thaw
+            multiplied_out(remainder).xreplace(shown), generator, thaw
         )
-        # Cancel again unfrozen, since the frozen gcd saw only the generator.
-        tops = [sp.Add(*rest, thaw(rest_constant))]
+        # A new quotient, written as any other is: the frozen gcd saw only the generator.
+        top = sp.Add(*rest, thaw(rest_constant))
         bottoms = [
             thaw(factor.xreplace(shown)) for factor in sp.Mul.make_args(denominator)
         ]
-        cancelled = _cancelled(tops, bottoms)
-        if cancelled is not None:
-            tops, bottoms = ([thaw(factor) for factor in side] for side in cancelled)
-        terms.append(_quotient(tops, bottoms))
+        terms.append(thaw(sp.Mul(top, *(1 / bottom for bottom in bottoms))))
     return terms, constant
+
+
+def _leads_with_number(
+    polynomial: sp.Expr, generator: sp.Basic, thaw: Callable[[sp.Basic], sp.Basic]
+) -> bool:
+    """Whether the leading coefficient of a frozen polynomial, without the factors common
+    to all its coefficients, is a number."""
+    coefficients = sp.Poly(polynomial, generator).coeffs()
+    if coefficients[0].is_number:
+        return True
+    leading, *others = map(thaw, coefficients)
+    common = sp.gcd_list([leading, *others])
+    return bool(sp.cancel(leading / common).is_number)
 
 
 def _collected(
@@ -900,11 +1099,12 @@ def _fraction(product: sp.Expr) -> tuple[list[sp.Expr], list[sp.Expr]]:
     """A product's numerator and denominator factors, as lists.
 
     Kept as lists because sympy distributes a number over a sum when multiplying: the
-    numerator of `2*(a + b)/(n + 1)` built alone would be `2*a + 2*b`.
+    numerator of `2*(a + b)/(n + 1)` built alone would be `2*a + 2*b`. A reciprocal
+    exponential is a factor above the line, where sympy takes it for a denominator.
     """
     tops, bottoms = [], []
     for factor in sp.Mul.make_args(product):
-        top, bottom = sp.fraction(factor)
+        top, bottom = (factor, 1) if is_exponential(factor) else sp.fraction(factor)
         if top != 1:
             tops.append(top)
         if bottom != 1:
@@ -921,20 +1121,38 @@ def _cancelled(
     `(x + 1)^2*(x + 2)`, not a cubic. A partly cancelled factor is replaced by what
     remains. None if nothing cancels.
 
+    The factors are taken as polynomials in the roots of what stands under roots in them
+    (see `with_root_symbols`): over `t = x^(1/3)`, `(x - 1)/(x^(1/3) - 1)` is `(t^3 -
+    1)/(t - 1)`, which is `x^(2/3) + x^(1/3) + 1`. A number under a root is then a number
+    of the field the gcd works over: `(x - 2)/(SQRT(x) - SQRT(2))` is `SQRT(x) +
+    SQRT(2)`.
+
     Factors too large to expand are skipped, since gcd works on the expanded
     polynomial: `(v + w + x + y + z)^60/q` would be six hundred thousand terms.
     """
-    highs = [list(factor.as_base_exp()) for factor in tops]
-    lows = [list(factor.as_base_exp()) for factor in bottoms]
+    factors, roots = with_root_symbols([*tops, *bottoms])
+    highs = [list(factor.as_base_exp()) for factor in factors[: len(tops)]]
+    lows = [list(factor.as_base_exp()) for factor in factors[len(tops) :]]
     changed = False
     for low in lows:
         if not _cancellable(low):
             continue
         for high in highs:
-            if not (low[1] > 0 and high[1] > 0 and _cancellable(high)):
+            if not (low[1] > 0 and _cancellable(high)):
                 continue
+            power = min(_power_in(high[0], low[0]), low[1]) if high[0].is_Add else 0
+            if high[1] == 1 and power > 0:
+                # Term by term: the gcd would multiply out the products in the sum.
+                high[0] = _divided_by(high[0], low[0], power)
+                low[1] -= power
+                changed = True
+                if low[1] == 0:
+                    continue
+            if _seen_coprime(high[0], low[0]):
+                continue
+            over = _field([high[0], low[0]])
             try:
-                common = sp.gcd(high[0], low[0])
+                common = sp.gcd(high[0], low[0], **over)
             except Exception:
                 continue
             if common.is_Number or (common.has(sp.I) and not low[0].has(sp.I)):
@@ -944,27 +1162,111 @@ def _cancelled(
             # what is left of each base keeps that power.
             shared = min(high[1], low[1])
             for side, sides in ((high, highs), (low, lows)):
-                rest = sp.quo(side[0], common)
+                rest = sp.quo(side[0], common, **over)
                 side[1] -= shared
                 if rest != 1:
                     sides.append([rest, shared])
             changed = True
     if not changed:
         return None
-    return _powers(highs), _powers(lows)
+    above, below = _powers(highs), _powers(lows)
+    if not roots:
+        return above, below
+    return [f.xreplace(roots) for f in above], [f.xreplace(roots) for f in below]
+
+
+def _power_in(part: sp.Expr, base: sp.Expr) -> sp.Rational:
+    """The power of `base` that is a factor of `part`, as `part` is written: of each term
+    of a sum, in a product or alone."""
+    if part.is_Add:
+        return min(_power_in(term, base) for term in part.args)
+    if part.is_Mul:
+        return sp.Add(*(_power_in(factor, base) for factor in part.args))
+    inner, exponent = part.as_base_exp()
+    return exponent if inner == base and exponent.is_Rational else sp.S.Zero
+
+
+def _divided_by(part: sp.Expr, base: sp.Expr, power: sp.Rational) -> sp.Expr:
+    """`part` divided by a power of `base` no greater than `_power_in` finds."""
+    if part.is_Add:
+        return sp.Add(*(_divided_by(term, base, power) for term in part.args))
+    if part.is_Mul:
+        factors = []
+        for factor in part.args:
+            taken = min(max(_power_in(factor, base), 0), power)
+            factors.append(_divided_by(factor, base, taken) if taken else factor)
+            power -= taken
+        return sp.Mul(*factors)
+    return part / base**power
+
+
+#: The most numeric roots a gcd is taken over the field of, and the largest degree of that
+#: field: two cube roots, or a square root and a sixth root. Over `2^(1/7)` and `3^(1/8)`,
+#: of degree 56, the gcd of two short sums takes seconds.
+_SURDS = 2
+_FIELD_DEGREE = 12
+
+
+def _field(factors: Sequence[sp.Expr]) -> dict[str, bool]:
+    """The option that has a gcd of `factors` taken over the field of the numeric roots in
+    them, where these are few and of low order."""
+    surds = {
+        power
+        for factor in factors
+        for power in factor.atoms(sp.Pow)
+        if power.exp.is_Rational and not power.exp.is_Integer and power.is_number
+    }
+    if not 0 < len(surds) <= _SURDS or not all(
+        surd.base.is_Rational and surd.base.is_positive for surd in surds
+    ):
+        return {}
+    return {"extension": True} if field_degree(surds) <= _FIELD_DEGREE else {}
+
+
+#: The terms of a sum above which `_seen_coprime` looks at it before the gcd does.
+_LONG = 30
+
+
+def _seen_coprime(total: sp.Expr, divisor: sp.Expr) -> bool:
+    """Whether `total` is quickly seen to have no factor in common with `divisor`.
+
+    A variable divides only what is zero where the variable is. A factor common to a long
+    sum and `divisor` is free of the generators that are in the sum alone, so it divides
+    the coefficient of each of their monomials, and one or two of those tell. The gcd
+    itself takes seconds for a sum of a thousand terms over a dozen roots."""
+    if divisor.is_Symbol:
+        rest = multiplied_out(total.xreplace({divisor: sp.S.Zero}))
+        return rest != 0 and not rest.has(*_NOT_FINITE)
+    if len(sp.Add.make_args(total)) <= _LONG:
+        return False
+    try:
+        common, terms = sp.Poly(divisor), sp.Poly(total)
+    except sp.PolynomialError:
+        return False
+    places = [
+        terms.gens.index(gen) if gen in terms.gens else None for gen in common.gens
+    ]
+    groups: dict[tuple, dict[tuple, sp.Expr]] = {}
+    for powers, coefficient in terms.terms():
+        shared = tuple(0 if place is None else powers[place] for place in places)
+        alone = tuple(p for place, p in enumerate(powers) if place not in places)
+        groups.setdefault(alone, {})[shared] = coefficient
+    for group in groups.values():
+        common = common.gcd(sp.Poly.from_dict(group, *common.gens))
+        if common.is_ground:
+            return True
+    return False
 
 
 def _shared_powers_cancelled(
     tops: list[sp.Expr], bottoms: list[sp.Expr]
 ) -> tuple[list[sp.Expr], list[sp.Expr]]:
     """The factors with the power of a variable that every term of a numerator sum has
-    cancelled against its power in the denominator, where an exponent is not an integer.
+    cancelled against its power in the denominator, where an exponent is symbolic.
 
-    The gcd takes `x^(18/7)` for a generator apart from `x`, and knows nothing of
-    symbolic exponents, so it finds nothing common to `4*x^(18/7) - 3*x^2` and `x^2`,
-    where the quotient is `x^(4/7) - 3/4`, or to `x^(2*k + 3) + x^(4*k + 3)` and
-    `x^(4*k + 3)`, where for positive `k` it is `x^(-2*k) + 1`. A number of the power
-    is cancelled only in whole: `(x + SQRT(x))/x^2` stays.
+    The gcd knows nothing of symbolic exponents, so it finds nothing common to `x^(2*k +
+    3) + x^(4*k + 3)` and `x^(4*k + 3)`, where for positive `k` the quotient is
+    `x^(-2*k) + 1`.
     """
     lows = {}
     for index, bottom in enumerate(bottoms):
@@ -980,16 +1282,9 @@ def _shared_powers_cancelled(
         for variable, index in lows.items():
             low = bottoms[index].as_base_exp()[1]
             exponents = [term.as_powers_dict().get(variable, sp.S.Zero) for term in top.args]
-            if all(exponent.is_Integer for exponent in exponents) and low.is_Integer:
+            if all(exponent.is_Number for exponent in (*exponents, low)):
                 continue
-            least = _least(exponents)
-            if least is None:
-                continue
-            if least.is_Number:
-                least = sp.floor(least)
-            if low.is_Number:
-                low = sp.floor(low)
-            shared = _least([least, low])
+            shared = _least([*exponents, low])
             if shared is None or not shared.is_positive:
                 continue
             top = sp.Add(*(_lowered(term, variable, shared) for term in top.args))
@@ -998,6 +1293,311 @@ def _shared_powers_cancelled(
             )
         tops[place] = top
     return tops, [bottom for bottom in bottoms if bottom != 1]
+
+
+# -- conjugates --------------------------------------------------------------------
+
+
+def _conjugates_crossed(
+    tops: list[sp.Expr], bottoms: list[sp.Expr]
+) -> tuple[list[sp.Expr], list[sp.Expr]] | None:
+    """The factors of a quotient after one step with a conjugate (see the module's
+    docstring), or None where there is none to take: two conjugates on one side of the
+    line multiplied, a factor taken across the line, or one that divides a sum above it
+    cancelled. What the terms of a sum above the line have in common is a factor of its
+    own, as `_quotient` writes it."""
+    if any(bottom.free_symbols for bottom in bottoms):
+        tops = [part for top in tops for part in sp.Mul.make_args(_content(top))]
+    above = _conjugates_multiplied(tops)
+    if above is not None:
+        return above, bottoms
+    below = _conjugates_multiplied(bottoms)
+    if below is not None:
+        return tops, below
+    for place, bottom in enumerate(bottoms):
+        rest = bottoms[:place] + bottoms[place + 1 :]
+        for base, times, conjugate, norm in _conjugate_powers(bottom):
+            crossing = conjugate**times
+            left = [*rest, bottom / base**times]
+            if norm.is_number:
+                if positivity.nonzero(norm):
+                    return [*tops, crossing], [*left, norm**times]
+                continue
+            found = _cancelled_by(norm**times, tops)
+            if found is not None:
+                return [*found, crossing], left
+            for index, top in enumerate(tops):
+                divided = _divided_over_roots(top, base, conjugate, norm)
+                if divided is not None:
+                    others = tops[:index] + tops[index + 1 :]
+                    return [*others, divided], [*rest, bottom / base]
+    for place, top in enumerate(tops):
+        if top.has(sp.I, _UNIT):
+            # The imaginary unit does not go below the line.
+            continue
+        for base, times, conjugate, norm in _conjugate_powers(top):
+            if norm.is_number:
+                continue
+            found = _cancelled_by(norm**times, bottoms)
+            if found is not None:
+                others = tops[:place] + tops[place + 1 :]
+                return [*others, top / base**times], [*found, conjugate**times]
+    return None
+
+
+def _conjugate_powers(
+    factor: sp.Expr,
+) -> Iterator[tuple[sp.Expr, sp.Integer, sp.Expr, sp.Expr]]:
+    """The base of a factor, a power of a sum over square roots, with a power of it to
+    take across the line, all of it and then one, and the conjugate and the norm of the
+    base over each root."""
+    base, power = factor.as_base_exp()
+    if not (base.free_symbols and power.is_Integer and power > 0):
+        return
+    for conjugate, norm in conjugates(base):
+        for times in sorted({power, sp.S.One}, reverse=True):
+            yield base, times, conjugate, norm
+
+
+def _cancelled_by(norm: sp.Expr, factors: list[sp.Expr]) -> list[sp.Expr] | None:
+    """`factors`, on the other side of the line, after they cancel all of `norm` but a
+    number, or None where they don't."""
+    found = _cancelled(factors, [norm])
+    if found is None or any(left.free_symbols for left in found[1]):
+        return None
+    return [*found[0], *(1 / left for left in found[1])]
+
+
+def _divided_over_roots(
+    top: sp.Expr, base: sp.Expr, conjugate: sp.Expr, norm: sp.Expr
+) -> sp.Expr | None:
+    """`top`, a sum, divided by the sum `base`, where that leaves no denominator, or None:
+    the norm of `base` then divides `top` times the conjugate. Multiplied back, the
+    quotient is `top`, so it is the value of `top/base` wherever that is defined."""
+    if not top.is_Add or not radicals(top):
+        return None
+    if expanded_terms(top) * expanded_terms(conjugate) > _DIVIDED_TERMS:
+        return None
+    parts, roots = with_root_symbols([multiplied_out(top * conjugate), norm])
+    try:
+        quotient, remainder = sp.div(*parts, **_field(parts))
+    except sp.PolynomialError:
+        return None
+    if remainder != 0:
+        return None
+    quotient = multiplied_out(quotient.xreplace(roots))
+    return quotient if multiplied_out(quotient * base - top) == 0 else None
+
+
+#: The most terms a sum times a conjugate may have, multiplied out, before terms are
+#: collected, for the sum to be divided over the root.
+_DIVIDED_TERMS = 200
+
+
+def _conjugates_multiplied(factors: list[sp.Expr]) -> list[sp.Expr] | None:
+    """`factors` with two sums multiplied out where their product is free of a root that
+    both hold, or None where no two are such.
+
+    `(SQRT(x + 1) - SQRT(x))*(SQRT(x + 1) + SQRT(x))` is 1 and `(SQRT(a) + 1)^2*(SQRT(a)
+    - 1)` is `(SQRT(a) + 1)*(a - 1)`. This holds wherever the factors are defined; sums
+    in a fractional power are multiplied where they are positive: `SQRT(SQRT(x^2 + 1) +
+    x)*SQRT(SQRT(x^2 + 1) - x)` is 1. A product of sums without roots, `(x - 1)*(x + 1)`,
+    stays, but for sums of exponentials (see `exponentials.sums_multiplied`).
+    """
+    powers = [factor.as_base_exp() for factor in factors]
+    sums = [
+        place
+        for place, (base, power) in enumerate(powers)
+        if base.is_Add and power.is_Rational and power > 0
+    ]
+    for i, j in combinations(sums, 2):
+        (first, power), (second, other) = powers[i], powers[j]
+        if not (power.is_Integer and other.is_Integer) and not (
+            positivity.positive(first) and positivity.positive(second)
+        ):
+            continue
+        product = free_product(first, second)
+        if product is None:
+            product = sums_multiplied(first, second)
+        if product is None or product == 0:
+            continue
+        shared = min(power, other)
+        rest = [factor for place, factor in enumerate(factors) if place not in (i, j)]
+        return [
+            *rest,
+            product**shared,
+            first ** (power - shared),
+            second ** (other - shared),
+        ]
+    return None
+
+
+# -- denominators under the line ---------------------------------------------------
+
+
+#: A denominator: the power of each base in it. An exponential counts by the terms of its
+#: exponent, so `#e^(2*x + y)` is `#e^x` twice and `#e^y` once.
+_Denominator = dict[tuple[sp.Expr, sp.Expr | None], sp.Rational]
+
+
+def _over_one_line(
+    tops: list[sp.Expr], bottoms: list[sp.Expr]
+) -> tuple[list[sp.Expr], list[sp.Expr]] | None:
+    """The factors of a quotient with each sum above and below the line put over its
+    denominator, or None. That is done where a sum below has a denominator with a
+    variable, where a sum above that is raised to a power does, and where a factor beside
+    a sum above cancels some of its denominator: `(1/x + 1)/(1/y + 1)` is `y*(x + 1)/(x*(y
+    + 1))`, `(1/x + 1)^2` is `(x + 1)^2/x^2` and `x*(1/x + 1/y)` is `(x + y)/y`, while
+    `(1/x + 1)/(y + 1)` stays.
+
+    A reciprocal exponential above the line is a denominator only for a factor beside it
+    or a sum below to cancel: `(#e^(-y) + 1/x)/(1/x + 1)` is `(x*#e^(-y) + 1)/(x + 1)`."""
+    sums = [
+        (base, power) if base.is_Add and power.is_Integer else (factor, sp.S.One)
+        for factor in (*tops, *bottoms)
+        for base, power in [factor.as_base_exp()]
+    ]
+    own = [_denominator(base) if base.is_Add else {} for base, _ in sums]
+    below = {key for denominator in own[len(tops) :] for key in denominator}
+    shared = list(own)
+    needed = bool(below)
+    for place, denominator in enumerate(own[: len(tops)]):
+        if not denominator:
+            continue
+        beside = [
+            _over(base, own[other])
+            for other, (base, _) in enumerate(sums[: len(tops)])
+            if other != place
+        ]
+        plain = {key: power for key, power in denominator.items() if key[1] is None}
+        exponentials = {
+            key: power
+            for key, power in denominator.items()
+            if key not in plain
+            and (key in below or any(exponential_powers(b).get(key, 0) > 0 for b in beside))
+        }
+        shared[place] = plain | exponentials
+        needed = needed or bool(exponentials)
+        if plain and not needed:
+            needed = sums[place][1] > 1 or any(
+                _cancelled([numerator], _product_of(plain)) is not None
+                for numerator in beside
+            )
+    if not needed:
+        return None
+    sides: tuple[list[sp.Expr], list[sp.Expr]] = ([], [])
+    for place, ((base, power), denominator) in enumerate(zip(sums, shared)):
+        side = int(place >= len(tops))
+        sides[side].append(_over(base, denominator) ** power)
+        sides[1 - side].extend(part**power for part in _product_of(denominator))
+    # Only where that leaves fewer denominators in the sums, so that it is never done
+    # again for want of an effect.
+    left = _denominators_in([*sides[0], *sides[1]])
+    return sides if left < _denominators_in([*tops, *bottoms]) else None
+
+
+def _denominators_in(factors: Sequence[sp.Expr]) -> int:
+    """How many bases the denominators of the sums among `factors` have in all."""
+    return sum(
+        len(_denominator(base))
+        for factor in factors
+        for part in sp.Mul.make_args(factor)
+        for base in part.as_base_exp()[:1]
+        if base.is_Add
+    )
+
+
+def _denominator(expression: sp.Expr) -> _Denominator:
+    """The denominator with variables of `expression`, the least one common to the terms
+    of a sum as their factors are written.
+
+    An exponential has one for each negative term of its exponent, if one of these has a
+    variable, being never zero: `#e^(-x)` and `#e^(1 - x)` have `#e^x`. `x^(-n)` has none:
+    it is 0 at `x = 0` for a negative `n`, where `x^n` is undefined. Nor have the
+    exponentials of a sum with those of two bases (see `exponentials`)."""
+    if not expression.free_symbols:
+        return {}
+    if expression.is_Add:
+        shared: _Denominator = {}
+        for term in expression.args:
+            for key, power in _denominator(term).items():
+                shared[key] = max(shared.get(key, power), power)
+        if any(term is not None for _, term in shared) and not one_base([expression]):
+            return {key: power for key, power in shared.items() if key[1] is None}
+        return shared
+    if expression.is_Mul:
+        # The exponentials as one, since a reciprocal one may be cancelled by another.
+        below = _reciprocals(expression)
+        for factor in expression.args:
+            if is_exponential(factor):
+                continue
+            for key, power in _denominator(factor).items():
+                below[key] = below.get(key, sp.S.Zero) + power
+        return below
+    base, exponent = expression.as_base_exp()
+    if exponent.is_Rational and exponent < 0:
+        return {(base, None): -exponent}
+    if exponent.is_Integer:
+        return {} if exponent == 1 else {
+            key: power * exponent for key, power in _denominator(base).items()
+        }
+    return _reciprocals(expression)
+
+
+def _reciprocals(product: sp.Expr) -> _Denominator:
+    """The denominator the exponentials among the factors of `product` have."""
+    powers = exponential_powers(product)
+    below = {key: -power for key, power in powers.items() if power.is_negative}
+    return below if any(term.free_symbols for _, term in below) else {}
+
+
+def _over(expression: sp.Expr, denominator: _Denominator) -> sp.Expr:
+    """`expression` times `denominator`, a multiple of all or a part of its own, the terms
+    of a sum each multiplied."""
+    if not denominator:
+        return expression
+    if expression.is_Add:
+        return sp.Add(*(_over(term, denominator) for term in expression.args))
+    left = dict(denominator)
+    factors = []
+    for factor in sp.Mul.make_args(expression):
+        base, exponent = factor.as_base_exp()
+        if base.is_Add and exponent.is_Integer and exponent > 0:
+            own = {key: p for key, p in _denominator(base).items() if key in left}
+            factor = _over(base, own) ** exponent
+            left = {k: power - exponent * own.get(k, 0) for k, power in left.items()}
+        factors.append(factor)
+    return sp.Mul(*factors, *_product_of(left))
+
+
+def _product_of(denominator: _Denominator) -> list[sp.Expr]:
+    """The factors of a denominator."""
+    factors = []
+    exponents: dict[sp.Expr, list[sp.Expr]] = {}
+    for (base, term), power in denominator.items():
+        if term is None:
+            factors.append(base**power)
+        else:
+            exponents.setdefault(base, []).append(power * term)
+    return factors + [sp.Pow(base, sp.Add(*parts)) for base, parts in exponents.items()]
+
+
+def _exponentials_spread(term: sp.Expr, generator: sp.Basic) -> sp.Expr:
+    """A term of a sum about `generator` with the sums of exponentials among its factors
+    multiplied out, where that is few enough terms (see `_MULTIPLIED_OUT`): exponentials
+    of multiples of one exponent are powers of one thing, and are collected as the powers
+    of a variable are."""
+    sums, others = [], []
+    for factor in sp.Mul.make_args(term):
+        base, power = factor.as_base_exp()
+        spread = power.is_Integer and is_sum_of_exponentials(base)
+        if spread and power < 0 or _under_the_line(factor) and _holds(factor, generator):
+            return term
+        (sums if spread else others).append(factor)
+    if not sums or expanded_terms(sp.Mul(*sums)) > _MULTIPLIED_OUT:
+        return term
+    product = multiplied_out(sp.Mul(*sums))
+    return sp.Add(*(sp.Mul(*others, part) for part in sp.Add.make_args(product)))
 
 
 def _symbolic_powers_multiplied_in(
@@ -1051,10 +1651,10 @@ def _constants_cancelled(
     tops: list[sp.Expr], bottoms: list[sp.Expr]
 ) -> tuple[list[sp.Expr], list[sp.Expr]]:
     """The factors with a constant common to a numerator sum's terms merged into the
-    constant factors, if that leaves a rational number.
+    constant factors, if that leaves fewer irrational factors.
 
     `(SQRT(2)*x + SQRT(2))/SQRT(2)` is `SQRT(2)*(SQRT(2)*x + SQRT(2))/2` to sympy, and
-    is `x + 1`.
+    is `x + 1`; `SQRT(pi)*(SQRT(pi)*x + SQRT(pi)*y)` is `pi*(x + y)`.
     """
     constants = [top for top in tops if not top.free_symbols]
     numbers = [bottom for bottom in bottoms if not bottom.free_symbols]
@@ -1072,11 +1672,16 @@ def _constants_cancelled(
             *top.free_symbols, as_Add=False
         )
         merged = constant * common
-        if common.is_Rational or not merged.is_Rational:
+        if _irrationals(merged) >= _irrationals(constant) + _irrationals(common):
             continue
         rest[index] = primitive
         return [merged, *rest], [b for b in bottoms if b.free_symbols]
     return tops, bottoms
+
+
+def _irrationals(constant: sp.Expr) -> int:
+    """How many factors of `constant` are not rational."""
+    return sum(not factor.is_Rational for factor in sp.Mul.make_args(constant))
 
 
 def _cancellable(factor: list[sp.Basic]) -> bool:
@@ -1099,13 +1704,16 @@ def _quotient(tops: list[sp.Expr], bottoms: list[sp.Expr]) -> sp.Expr:
     Over a denominator with a variable, a sum in the numerator has its common factor
     taken out, as a gcd leaves it: `(n^2 + n)/(x + 1)` is `n*(n + 1)/(x + 1)`, and
     `(4*x + 6)/(x^2 + 1)` is `2*(2*x + 3)/(x^2 + 1)`. This is not full factoring:
-    `(x^2 - 1)/(y + 1)` stays.
+    `(x^2 - 1)/(y + 1)` stays. Beside an exponential the common factor is taken out too,
+    but for a number: `#e^x*(a*x + a)` is `a*#e^x*(x + 1)`.
 
     Over a number, a number alone beside a sum in the numerator is multiplied in, as
     sympy multiplies it in anyway, and the integer content of a numerator sum cancels
     against the number: `(x - 1)*(6*x^2 + 12*x)/6` is `(x - 1)*(x^2 + 2*x)`.
     """
     tops, bottoms = _cleared(tops, bottoms)
+    if not any(bottom.free_symbols for bottom in bottoms):
+        tops, bottoms = _denominators_joined(tops, bottoms)
     if bottoms and all(bottom.is_Integer for bottom in bottoms):
         tops, bottoms = _contents_cancelled(tops, bottoms)
     if any(bottom.free_symbols for bottom in bottoms):
@@ -1120,6 +1728,8 @@ def _quotient(tops: list[sp.Expr], bottoms: list[sp.Expr]) -> sp.Expr:
             tops = [-numbers[0], -sums[0]]
     elif bottoms and len(tops) == 2 and sum(top.is_Number for top in tops) == 1:
         tops = [sp.Add(*map(_folded, sp.Add.make_args(sp.Mul(*tops))))]
+    elif any(map(is_exponential, tops)):
+        tops = [part for top in tops for part in sp.Mul.make_args(_content(top))]
     # Pull `#i` out of an all-imaginary sum, for the number in front to absorb:
     # `SQRT(pi)*(#i*ERF(x) - #i*ERFI(x))` is `#i*SQRT(pi)*(ERF(x) - ERFI(x))`, and
     # `#i*z*(#i*b + 2*#i)` is `-z*(b + 2)`.
@@ -1136,8 +1746,42 @@ def _quotient(tops: list[sp.Expr], bottoms: list[sp.Expr]) -> sp.Expr:
     if any(negated):
         tops = [-top if flip else top for top, flip in zip(tops, negated)]
         tops.append(sp.Integer(-1) ** sum(negated))
-    quotient = sp.Mul(*tops, *(sp.Pow(bottom, -1) for bottom in bottoms))
-    return _coefficient_spelled(quotient)
+    # The numbers that the steps above took out of sums are one with those beside them.
+    under = any(bottom.free_symbols for bottom in bottoms)
+    factors = [*tops, *(sp.Pow(bottom, -1) for bottom in bottoms)]
+    return _coefficient_spelled(sp.Mul(*factors_with_surds(factors, content_out=under)))
+
+
+def _denominators_joined(
+    tops: list[sp.Expr], bottoms: list[sp.Expr]
+) -> tuple[list[sp.Expr], list[sp.Expr]]:
+    """The factors over a number with the numeric denominators of the sums above the line
+    taken out into it: `(x/6 - y/6)*(y + z)` is `(x - y)*(y + z)/6` and `(x/2 - 1/2)^2` is
+    `(x - 1)^2/4`. A power whose denominator would have too many digits to read (see
+    `POWER_DIGITS`) stays as it is. Where there is one sum, no power of it and no number
+    below, its coefficients decide (see `_coefficient_spelled`)."""
+    powers = [top.as_base_exp() for top in tops]
+    sums = [
+        exponent if base.is_Add and exponent.is_Integer else sp.S.Zero
+        for base, exponent in powers
+    ]
+    if sum(sums) < (1 if bottoms else 2):
+        return tops, bottoms
+    joined, number = [], sp.S.One
+    for top, (base, _), times in zip(tops, powers, sums):
+        shared = sp.Integer(_shared_denominator(base.args) if times else 1)
+        if shared != 1 and len(str(shared)) * times <= POWER_DIGITS:
+            top = sp.Add(*(_multiplied_by(shared, term) for term in base.args)) ** times
+            number *= shared**times
+        joined.append(top)
+    if number == 1:
+        return tops, bottoms
+    number = sp.Mul(*(top for top in joined if top.is_Rational)) / number
+    for bottom in bottoms:
+        number = number / bottom if bottom.is_Rational else number
+    rest = [top for top in joined if not top.is_Rational]
+    below = [bottom for bottom in bottoms if not bottom.is_Rational]
+    return [sp.Integer(number.p), *rest], [*below, sp.Integer(number.q)]
 
 
 def _contents_cancelled(
@@ -1206,9 +1850,9 @@ def _cleared(
         if base.is_Add and exponent.is_Integer and exponent > 0:
             numbers = [term.as_coeff_Mul()[0] for term in base.args]
             if all(number.is_Rational for number in numbers):
-                shared = reduce(sp.ilcm, (number.q for number in numbers), 1)
+                shared = _shared_denominator(base.args)
                 if shared != 1 and not explodes(sp.Integer(shared), exponent):
-                    base = sp.Add(*(shared * term for term in base.args))
+                    base = sp.Add(*(_multiplied_by(shared, term) for term in base.args))
                     scale *= sp.Integer(shared) ** exponent
                     bottom = base**exponent
         cleared.append(bottom)
@@ -1280,12 +1924,27 @@ def _divided(term: sp.Expr, number: sp.Rational) -> sp.Expr:
     `x*(8*y + 12) + 2` the sum does, becoming `x*(4*y + 6) + 1`. Sympy's primitive part
     would take all of a sum's content out, `2*x*(2*y + 3) + 1`, though a coefficient
     keeps it inside where there is no number to divide (see `_collected`).
+
+    A whole number takes the fractions of a sum inside the term with it: `12*x*(1 - y/3)`
+    is `4*x*(3 - y)`. Into a sum of numbers it goes as a whole, being one number with it,
+    which is written as `surds` does where it is built from square roots.
     """
     coefficient, rest = term.as_coeff_Mul()
     quotient = coefficient / number
-    if quotient.is_Integer:
-        return _keep_coeff(quotient, rest)
     factors = list(sp.Mul.make_args(rest))
+    if any(factor.is_Add and is_surd_number(factor) for factor in factors):
+        return sp.Mul(*factors_with_surds([quotient, *factors]))
+    if quotient.is_Integer:
+        for index, factor in enumerate(factors):
+            if not factor.is_Add:
+                continue
+            shared = _shared_denominator(factor.args)
+            if quotient % shared:
+                continue
+            taken = quotient if factor.is_number else shared
+            factors[index] = sp.Add(*(taken * part for part in factor.args))
+            quotient /= taken
+        return _keep_coeff(quotient, sp.Mul(*factors))
     for index, factor in enumerate(factors):
         if factor.is_Add:
             spread = [quotient * part for part in factor.args]
@@ -1293,17 +1952,31 @@ def _divided(term: sp.Expr, number: sp.Rational) -> sp.Expr:
                 factors[index] = sp.Add(*spread)
                 return sp.Mul(*factors)
     content, primitive = term.as_content_primitive()
-    return _keep_coeff(content / number, primitive)
+    return _divided(_keep_coeff(content / number, primitive), sp.S.One)
+
+
+def _multiplied_by(number: int, term: sp.Expr) -> sp.Expr:
+    """`term` times a whole number, which goes into it as `_divided` puts one."""
+    return _divided(term, sp.Rational(1, number))
+
+
+def _shared_denominator(terms: Sequence[sp.Expr]) -> int:
+    """The least common denominator of the rational coefficients of `terms`."""
+    return reduce(sp.ilcm, (term.as_coeff_Mul()[0].q for term in terms), 1)
+
+
+def _power_of_sum(expression: sp.Basic) -> bool:
+    """Whether `expression` is a sum to an integer power, a product or quotient alone."""
+    return (
+        isinstance(expression, sp.Pow)
+        and expression.base.is_Add
+        and bool(expression.exp.is_Integer)
+    )
 
 
 def _reciprocal_sum(expression: sp.Basic) -> bool:
     """Whether `expression` is a sum to a negative integer power, a quotient alone."""
-    return (
-        isinstance(expression, sp.Pow)
-        and expression.base.is_Add
-        and expression.exp.is_Integer
-        and expression.exp < 0
-    )
+    return _power_of_sum(expression) and expression.exp < 0
 
 
 def _all_negated(factor: sp.Expr) -> bool:
@@ -1321,9 +1994,10 @@ def _all_imaginary(factor: sp.Expr) -> bool:
 def _content(top: sp.Expr) -> sp.Expr:
     if not isinstance(top, sp.Add):
         return top
-    content = _attempt(top, sp.factor_terms)
+    (written,), roots = with_root_symbols([top], variables=True)
+    content = _attempt(written, sp.factor_terms)
     if isinstance(content, sp.Mul) and not content.as_coeff_Mul()[1].is_Add:
-        return content
+        return content.xreplace(roots)
     return top
 
 
@@ -1354,9 +2028,9 @@ def _coefficient_spelled(product: sp.Expr) -> sp.Expr:
     numbers = [term.as_coeff_Mul()[0] for term in terms]
     if not all(number.is_Rational for number in numbers):
         return product
-    shared = reduce(sp.ilcm, (number.q for number in numbers), 1)
+    shared = _shared_denominator(terms)
     if shared != 1:
-        terms = [shared * term for term in terms]
+        terms = [_multiplied_by(shared, term) for term in terms]
         coefficient = coefficient / shared
     under = any(map(_under_the_line, others))
     if under:
@@ -1372,7 +2046,9 @@ def _coefficient_spelled(product: sp.Expr) -> sp.Expr:
                 coefficient = coefficient * common
     rewritten = terms != list(sums[0].args)
     if coefficient.q == 1:
-        if not under and all(sp.fraction(other)[0] == 1 for other in others):
+        if not under and not any(
+            other.free_symbols or sp.fraction(other)[0] != 1 for other in others
+        ):
             # An integer beside only denominators with no variable goes into the
             # sum, matching `_quotient` and how it reads back.
             if not rewritten and coefficient == 1:
@@ -1395,23 +2071,41 @@ def _under_the_line(factor: sp.Expr) -> bool:
     return bool(exponent.is_Number and exponent.is_negative)
 
 
+def _divides(divisor: sp.Expr, denominator: sp.Expr) -> bool:
+    """Whether `denominator` is a multiple of `divisor`, but for a number."""
+    return divisor.is_number or not (
+        sp.fraction(sp.cancel(denominator / divisor))[1].free_symbols
+    )
+
+
 def _carried(term: sp.Expr) -> tuple[sp.Expr, sp.Expr]:
     """A term's numerator and denominator, including denominators inside coefficients.
 
     `b*(1 - 1/n)` has denominator `n` just like `a/n`, so together they become `(a +
-    b*(n - 1))/n`.
+    b*(n - 1))/n`. A reciprocal exponential is no denominator of a term: `x*#e^(-y) +
+    #e^(-y) + y` stays.
     """
-    numerator, denominator = sp.fraction(term)
-    inner = [
-        factor
-        for factor in sp.Mul.make_args(numerator)
-        if factor.is_Add
-        and any(sp.fraction(part)[1].free_symbols for part in factor.args)
-    ]
-    if not inner:
-        return numerator, denominator
+    above, below = _divided_apart(term)
+    if not any(
+        factor.is_Add
+        and any(_divided_apart(part)[1].free_symbols for part in factor.args)
+        for factor in sp.Mul.make_args(above)
+    ):
+        return above, below
     combined = _attempt(term, sp.together)
-    return (numerator, denominator) if combined is None else sp.fraction(combined)
+    return (above, below) if combined is None else _divided_apart(combined)
+
+
+def _divided_apart(term: sp.Expr) -> tuple[sp.Expr, sp.Expr]:
+    """The numerator and the denominator of a product, but for the powers to symbolic
+    exponents, all of which stay in the numerator."""
+    below, above = sp.sift(
+        sp.Mul.make_args(term),
+        lambda f: _under_the_line(f) or f.is_Rational and f.q != 1,
+        binary=True,
+    )
+    tops, bottoms = zip(*map(sp.fraction, below)) if below else ((), ())
+    return sp.Mul(*above, *tops), sp.Mul(*bottoms)
 
 
 def _over_one_denominator(total: sp.Basic) -> sp.Basic:
@@ -1425,8 +2119,8 @@ def _over_one_denominator(total: sp.Basic) -> sp.Basic:
 
     Every term must have the denominator, and combining must shorten the sum. The
     first rules out `b*SQRT(b^2 - 4*a*c)/(4*a) - c*LN(b + SQRT(b^2 - 4*a*c)) -
-    b^2/(4*a)`, Derive's answer to an integral. The second rules out `1/SQRT(x) + 1/x`
-    over `x^(3/2)`, which Derive also leaves alone.
+    b^2/(4*a)`, Derive's answer to an integral. The second rules out `x/SQRT(x + 1) +
+    1/(x + 1)` over `(x + 1)^(3/2)`.
     """
     if not total.is_Add:
         return total
@@ -1488,11 +2182,25 @@ class _Holder:
     Each distinct coefficient gets one placeholder, so the same quantity in two terms
     is the same symbol to gcd and collecting: `x*(a + b) + (a + b)` has one
     coefficient, not two that happen to be equal.
+
+    `symbol` is the symbol to do the algebra in: the generator itself where it is a
+    variable or a sealed kernel, or else a placeholder sealing it, a power to a symbolic
+    exponent, so that nothing reaches inside it. Where the generator stands under roots,
+    whose exponents have the common denominator `order`, it is `t =
+    generator^(1/order)`, of which the generator is the power `t^order`.
     """
 
-    def __init__(self) -> None:
-        self.held: dict[sp.Dummy, sp.Basic] = {}
+    def __init__(self, generator: sp.Basic | None, order: int = 1) -> None:
+        self.held: dict[sp.Symbol, sp.Basic] = {}
         self.placeholders: dict[sp.Basic, sp.Dummy] = {}
+        self.generator = generator
+        self.order = order
+        self.symbol = generator
+        if order > 1:
+            self.symbol = sp.Dummy("root")
+            self.held[self.symbol] = generator ** sp.Rational(1, order)
+        elif generator is not None and not isinstance(generator, sp.Symbol):
+            self.symbol = self.sealing(generator)
 
     def hold(self, expression: sp.Basic) -> sp.Basic:
         # Numbers aren't held, so `(2 + 3)^2` still evaluates to 25.
@@ -1504,62 +2212,59 @@ class _Holder:
             self.held[placeholder] = expression
         return placeholder
 
-    def standing_for(self, generator: sp.Basic) -> sp.Symbol:
-        """The symbol to do the algebra in: the generator itself where it is a variable
-        or a sealed kernel, or else a placeholder sealing it, a power to a symbolic
-        exponent, so that nothing reaches inside it."""
-        if isinstance(generator, sp.Symbol):
-            return generator
-        symbol = Sealed(generator)
-        self.held[symbol] = generator
-        return symbol
+    def sealing(self, kernel: sp.Basic) -> sp.Symbol:
+        """The placeholder sealing `kernel`, which holds the generator."""
+        placeholder = self.placeholders.get(kernel)
+        if placeholder is None:
+            placeholder = self.placeholders[kernel] = Sealed(kernel)
+            self.held[placeholder] = kernel
+        return placeholder
 
+    def frozen(self, expression: sp.Basic) -> sp.Basic:
+        """`expression` with the generator written over `symbol` and every maximal part
+        free of it replaced by a placeholder.
 
-def _frozen(
-    expression: sp.Basic, generator: sp.Basic, symbol: sp.Symbol, holder: _Holder
-) -> sp.Basic:
-    """`expression` with every maximal part free of the generator replaced by a
-    placeholder.
-
-    In a sum or product, all parts free of the generator share one placeholder, so `x
-    + 2*y + 1` becomes `x + d` and `(x + 2*y + 1)^3` about `x` is in powers of `2*y +
-    1`. A product's numeric factor stays outside, being the coefficient collecting
-    looks for, as does a power's numeric exponent. Heads binding their own variable
-    are replaced whole, generator and all; see `expanding._BOUND`.
-    """
-    if expression == generator:
-        return symbol
-    if not _holds(expression, generator) or isinstance(expression, _BOUND):
-        return holder.hold(expression)
-    if isinstance(expression, Sealed):
-        # A kernel holding the generator, as `LN(x)` holds `x`: no coefficient.
-        return expression
-
-    def frozen(part: sp.Basic) -> sp.Basic:
-        return _frozen(part, generator, symbol, holder)
-
-    if isinstance(expression, (sp.Add, sp.Mul)):
-        involved, free = [], []
-        for argument in expression.args:
-            (involved if _holds(argument, generator) else free).append(argument)
-        parts = [frozen(argument) for argument in involved]
-        if isinstance(expression, sp.Mul):
-            numbers = [part for part in free if part.is_Number or part is _UNIT]
-            parts.extend(numbers)
-            free = [argument for argument in free if argument not in numbers]
-        if free:
-            parts.append(holder.hold(expression.func(*free)))
-        return expression.func(*parts)
-    if isinstance(expression, sp.Pow):
-        base, exponent = expression.args
-        if _holds(exponent, generator):
-            exponent = frozen(exponent)
-        elif not exponent.is_Number:
-            exponent = holder.hold(exponent)
-        return sp.Pow(frozen(base), exponent)
-    if not expression.args:
-        return holder.hold(expression)
-    return expression.func(*(frozen(argument) for argument in expression.args))
+        In a sum or product, all parts free of the generator share one placeholder, so
+        `x + 2*y + 1` becomes `x + d` and `(x + 2*y + 1)^3` about `x` is in powers of
+        `2*y + 1`. A product's numeric factor stays outside, being the coefficient
+        collecting looks for, as does a power's numeric exponent. Heads binding their own
+        variable are replaced whole, generator and all; see `expanding._BOUND`.
+        """
+        generator = self.generator
+        if expression == generator:
+            return self.symbol**self.order
+        if not _holds(expression, generator) or isinstance(expression, _BOUND):
+            return self.hold(expression)
+        if isinstance(expression, Sealed):
+            # A kernel holding the generator, as `LN(x)` holds `x`: no coefficient.
+            return expression
+        if isinstance(expression, (sp.Add, sp.Mul)):
+            involved, free = [], []
+            for argument in expression.args:
+                (involved if _holds(argument, generator) else free).append(argument)
+            parts = [self.frozen(argument) for argument in involved]
+            if isinstance(expression, sp.Mul):
+                numbers = [part for part in free if part.is_Number or part is _UNIT]
+                parts.extend(numbers)
+                free = [argument for argument in free if argument not in numbers]
+            if free:
+                parts.append(self.hold(expression.func(*free)))
+            return expression.func(*parts)
+        if isinstance(expression, sp.Pow):
+            base, exponent = expression.args
+            if base == generator and exponent.is_Rational:
+                return self.symbol ** (self.order * exponent)
+            if _holds(exponent, generator):
+                exponent = self.frozen(exponent)
+            elif not exponent.is_Number:
+                exponent = self.hold(exponent)
+            return sp.Pow(self.frozen(base), exponent)
+        if not expression.args:
+            return self.hold(expression)
+        if self.order > 1:
+            # A call holds the generator itself, not its root: `ABS(x)`.
+            return self.sealing(expression)
+        return expression.func(*map(self.frozen, expression.args))
 
 
 def _thaws_back(frozen: sp.Basic, holder: _Holder, terms: list[sp.Basic]) -> bool:
@@ -1636,7 +2341,7 @@ def _unified_kernels(total: sp.Add) -> sp.Basic:
         if not all(expands_within_reach(a) for a in inner.args):
             continue
         try:
-            key = (inner.func, tuple(_expanded(a) for a in inner.args))
+            key = (inner.func, tuple(multiplied_out(a) for a in inner.args))
         except Exception:
             continue
         group = groups.setdefault(key, [])
@@ -1679,10 +2384,13 @@ def _calls(expression: sp.Basic) -> list[sp.Basic]:
 
 
 def _is_compound(term: sp.Basic) -> bool:
-    """Whether a term has a sum, or a positive integer power of one, as a factor."""
+    """Whether a term has a sum as a factor, or a power of one to a positive integer or to
+    a symbolic exponent."""
     for factor in sp.Mul.make_args(term):
         base, exponent = factor.as_base_exp()
-        if base.is_Add and exponent.is_Integer and exponent > 0:
+        if base.is_Add and (
+            exponent > 0 if exponent.is_Integer else not exponent.is_number
+        ):
             return True
     return False
 
@@ -1740,41 +2448,31 @@ def _without(term: sp.Basic, common: dict[sp.Basic, sp.Basic]) -> sp.Basic:
 # -- sizes ---------------------------------------------------------------------
 
 
-def _expanded(expression: sp.Basic) -> sp.Basic:
-    """Multiplied out, without splitting powers or logarithms: Derive keeps `x^(a + b)`
-    and `(x*y)^n` as they are, and a logarithm, of a number too, is written by the
-    logarithm rules (see `logarithms`)."""
-    return sp.expand(expression, power_exp=False, power_base=False, log=False)
-
-
-def _roots_of_quotients_hidden(
+def _hidden_from_division(
     expression: sp.Basic, hidden: dict[sp.Basic, sp.Basic]
 ) -> sp.Basic:
     """`expression` with each non-integer power of a base with a variable in its
-    denominator replaced by a symbol, recorded in `hidden`."""
+    denominator, and each reciprocal exponential, replaced by a symbol, recorded in
+    `hidden`."""
     if not expression.free_symbols or expression.is_Atom:
         return expression
     if isinstance(expression, sp.Pow) and not expression.exp.is_Integer:
         if sp.denom(sp.together(expression.base)).free_symbols:
             return hidden.setdefault(expression, sp.Dummy())
+    if is_exponential(expression) and _denominator(expression):
+        return hidden.setdefault(expression, sp.Dummy())
     return expression.func(
-        *(_roots_of_quotients_hidden(argument, hidden) for argument in expression.args)
+        *(_hidden_from_division(argument, hidden) for argument in expression.args)
     )
 
 
-#: Maximum total digits in an evaluated power's integers before the power is kept as
-#: written. `(1 + SQRT(2))^100` has two forty-digit numbers, `(1 + SQRT(2))^1000` two of
-#: nearly four hundred, which is unreadable compared to the power.
-_POWER_DIGITS = 100
-
-
 def _power_evaluated(number: sp.Expr, value: sp.Expr) -> bool:
-    """Whether `value` is `number` with its powers of sums of surds evaluated.
+    """Whether `value` is `number` with its powers of sums of roots evaluated.
 
     An integer power of a sum of rationals, `#i` and roots of rationals lies in the
     field the roots span, and Simplify answers with its value there, shorter or not:
-    `(1 + SQRT(2))^5` is `29*SQRT(2) + 41`. Only for fully algebraic numbers (so `pi*(1
-    + SQRT(2))^2` keeps its power), when no such power remains and the digits stay
+    `(1 + 2^(1/3))^3` is `3*2^(2/3) + 3*2^(1/3) + 3`. Only for fully algebraic numbers (so
+    `pi*(1 + 2^(1/3))^2` keeps its power), when no such power remains and the digits stay
     readable.
     """
     if not (_algebraic(number) and _algebraic(value)):
@@ -1783,7 +2481,7 @@ def _power_evaluated(number: sp.Expr, value: sp.Expr) -> bool:
         return False
     if any(_power_of_surds(power) for power in value.atoms(sp.Pow)):
         return False
-    return _digits(value) <= _POWER_DIGITS
+    return digits(value) <= POWER_DIGITS
 
 
 def _power_of_surds(power: sp.Pow) -> bool:
@@ -1818,7 +2516,7 @@ def _arithmetic(number: sp.Expr) -> sp.Expr | None:
     rationalized = sp.radsimp(expanded)
     if not expands_within_reach(rationalized):
         return None
-    return _expanded(rationalized)
+    return multiplied_out(rationalized)
 
 
 def _constants_divided(number: sp.Expr) -> sp.Expr:

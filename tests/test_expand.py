@@ -221,6 +221,13 @@ def test_a_sum_of_a_ratio_and_a_polynomial_is_left_alone():
     assert exp("x + 1/(x + 1)") == "x + 1/(x + 1)"
 
 
+def test_an_improper_ratio_in_a_sum_is_divided_out():
+    """By a coefficient that may be zero too, which Simplify doesn't."""
+    assert exp("x^2/(a*x + b) + y", variables=["x"]) == (
+        "x/a + y - b/a^2 + b^2/(a^2*(a*x + b))"
+    )
+
+
 def test_a_multivariate_denominator_splits_over_the_primary_variable():
     assert exp("1/(x^2 - y^2)") == "1/(2*y*(x - y)) - 1/(2*y*(x + y))"
 

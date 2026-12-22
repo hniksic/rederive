@@ -206,7 +206,7 @@ def test_the_calculus_heads_take_their_argument_forms(text, expected):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("SUBST_DIFF(-SQRT(1 - a*x)/a, x, 0, 1)", "(1 - SQRT(1 - a))/a"),
+        ("SUBST_DIFF(-SQRT(1 - a*x)/a, x, 0, 1)", "1/(SQRT(1 - a) + 1)"),
         ("SUBST_DIFF(x^2, x, 1, 3)", "8"),
         ("SUBST_DIFF(x^2, x, a, b)", "b^2 - a^2"),
         ("SUBST_DIFF([x, x^2], x, 0, 2)", "[2, 4]"),
@@ -560,7 +560,9 @@ def test_real_poles_written_with_complex_cube_roots_get_no_more_cases():
 def test_complex_poles_do_not_keep_the_real_ones_from_a_case():
     # `x^3 + x - 1` and `x^3 + x + 1` have a real root each.
     closed = simp("SUM(k*(x^3 + x)^(2*k), k, 1, n)")
-    root = "-(SQRT(93) - 9)^(1/3)*(12^(1/3) - (SQRT(93) + 9)^(2/3))/6"
+    root = (
+        "12^(1/3)*(SQRT(93) - 9)^(1/3)/6 - (SQRT(93) - 9)^(1/3)*(SQRT(93) + 9)^(2/3)/6"
+    )
     assert f"x = {root}" in closed
 
 
@@ -790,8 +792,8 @@ def test_a_derivative_of_a_derivative_differentiates_it_over_one_denominator():
         "DIF(z^(5/2)*DIF(z^2*(1 - z)^5*DIF(ATAN(SQRT(-z))/SQRT(-z), z, 5), z, 2), z, 3)"
     )
     assert simp(text) == (
-        "945*(225*z^2*ATAN(SQRT(-z)) - 1050*z*ATAN(SQRT(-z)) + 945*ATAN(SQRT(-z))"
-        " - 64*(-z)^(5/2) - 735*(-z)^(3/2) - 945*SQRT(-z))/(32*z^(11/2)*SQRT(-z))"
+        "-945*#i*(225*z^2*ATAN(SQRT(-z)) - 1050*z*ATAN(SQRT(-z)) + 945*ATAN(SQRT(-z))"
+        " - 64*(-z)^(5/2) - 735*(-z)^(3/2) - 945*SQRT(-z))*SIGN(z)/(32*z^6)"
     )
     assert simp(f"APPROX(SUBST({text}, z, -2), 5)") == "-3.9868*#i"
 
@@ -1104,7 +1106,7 @@ def test_a_shifted_index_is_not_searched_for_a_telescope():
     assert simp(
         "SUM(k*COS(pi*(2*k/3 + 2/3))/(SIN(pi*(2*k/3 + 2/3))*SIN(2*pi*(k + 1)/3 + pi/6)"
         " + COS(pi*(2*k/3 + 2/3))*COS(2*pi*(k + 1)/3 + pi/6)), k)"
-    ) == "SUM(-2*SQRT(3)*k*SIN(pi*(2*k/3 + 1/6))/3, k)"
+    ) == "SUM(2*SQRT(3)*k*COS(pi*(2*k/3 + 2/3))/3, k)"
 
 
 @pytest.mark.parametrize(

@@ -13,7 +13,7 @@ import sympy as sp
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
 from rederive.engine.integration.waves import waving, zeros_between, zeros_in_a_period
-from rederive.engine.rewriting import Rewrite, attempt
+from rederive.engine.rewriting import Rewrite, attempt, rationalized
 
 __all__ = [
     "Stretch",
@@ -663,7 +663,7 @@ _ZERO_STEPS: tuple[Rewrite, ...] = (
     lambda d: sp.cancel(sp.together(d)),
     lambda d: sp.cancel(sp.together(sp.expand_func(d))),
     lambda d: sp.cancel(sp.together(d.rewrite(sp.exp))),
-    lambda d: sp.cancel(sp.together(sp.radsimp(sp.together(d)))),
+    lambda d: sp.cancel(sp.together(rationalized(sp.together(d)))),
 )
 
 

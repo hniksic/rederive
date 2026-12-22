@@ -52,8 +52,8 @@ CASES = [
     ("p386.12", "INT(COSH(x), x)", "#e^x/2 - #e^(-x)/2"),
     ("p386.13", "INT(TANH(x), x)", "LN(#e^x + #e^(-x)) - LN(2)"),
     ("p386.14", "INT(COTH(x), x)", "LN(#e^x - #e^(-x)) - LN(2)"),
-    ("p386.15", "INT(1/COSH(x)^2, x)", "(#e^(2*x) - 1)/(#e^(2*x) + 1)"),
-    ("p386.16", "INT(1/SINH(x)^2, x)", "-2/(#e^(2*x) - 1) - 1"),
+    ("p386.15", "INT(1/COSH(x)^2, x)", "(#e^x - 1)*(#e^x + 1)/(#e^(2*x) + 1)"),
+    ("p386.16", "INT(1/SINH(x)^2, x)", "-2/((#e^x - 1)*(#e^x + 1)) - 1"),
     ("p386.17", "INT(1/(a^2 + x^2), x)", "ATAN(x/a)/a"),
     ("p386.18", "INT(1/(a^2 - x^2), x)", "(LN(x + a) - LN(x - a))/(2*a)"),
     ("p386.19", "INT(1/(x^2 - a^2), x)", "(LN(x - a) - LN(x + a))/(2*a)"),
@@ -136,7 +136,8 @@ CASES = [
     (
         "3",
         "INT(x*(a*x + b)^n, x)",
-        "(a*x + b)^n*(a^2*x^2*(n + 1) + a*b*n*x - b^2)/(a^2*(n^2 + 3*n + 2))",
+        "(a*x + b)^n*(x^2/(n + 2) + b*n*x/(a*(n^2 + 3*n + 2)) - b^2/(a^2*(n^2 + 3*n +"
+        " 2)))",
     ),
     (
         "4@n=3,m=2",
@@ -147,13 +148,14 @@ CASES = [
     (
         "6",
         "INT(x/(a*x + b)^2, x)",
-        "(a*x*LN(a*x + b) + b*LN(a*x + b) - b*LN(b) - a*x*(LN(b) + 1))/(a^2*(a*x + b))",
+        "(LN(a*x + b) - LN(b) - 1)/a^2 + b/(a^2*(a*x + b))",
     ),
     ("7", "INT(x/(a*x + b)^3, x)", "-(2*a*x + b)/(2*a^2*(a*x + b)^2)"),
     (
         "8",
         "INT(x/(a*x + b)^n, x)",
-        "(a*x + b)^(-n)*(a^2*x^2*(1 - n) - a*b*n*x - b^2)/(a^2*(n^2 - 3*n + 2))",
+        "-(a*x + b)^(-n)*(x^2/(n - 2) + b*n*x/(a*(n^2 - 3*n + 2)) + b^2/(a^2*(n^2 - 3*n"
+        " + 2)))",
     ),
     (
         "9",
@@ -163,8 +165,7 @@ CASES = [
     (
         "10",
         "INT(x^2/(a*x + b)^2, x)",
-        "-(2*a*b*x*LN(a*x + b) + 2*b^2*LN(a*x + b) - 2*b^2*LN(b) - a^2*x^2 - "
-        "a*b*x*(2*LN(b) + 2))/(a^3*(a*x + b))",
+        "-(2*b*LN(a*x + b) - a*x - b*(2*LN(b) + 1))/a^3 - b^2/(a^3*(a*x + b))",
     ),
     (
         "11",
@@ -174,8 +175,9 @@ CASES = [
     (
         "12",
         "INT(x^2/(a*x + b)^n, x)",
-        "(a*x + b)^(-n)*(a^3*x^3*(-n^2 + 3*n - 2) + a^2*b*x^2*(n - n^2) - 2*a*b^2*n*x "
-        "- 2*b^3)/(a^3*(n^3 - 6*n^2 + 11*n - 6))",
+        "-(a*x + b)^(-n)*(x^3/(n - 3) + b*n*x^2/(a*(n^2 - 5*n + 6)) +"
+        " 2*b^2*n*x/(a^2*(n^3 - 6*n^2 + 11*n - 6)) + 2*b^3/(a^3*(n^3 - 6*n^2 + 11*n -"
+        " 6)))",
     ),
     (
         "13",
@@ -186,8 +188,8 @@ CASES = [
     (
         "14",
         "INT(x^3/(a*x + b)^2, x)",
-        "(6*a*b^2*x*LN(a*x + b) + 6*b^3*LN(a*x + b) - 6*b^3*LN(b) + a^3*x^3 - "
-        "3*a^2*b*x^2 - a*b^2*x*(6*LN(b) + 6))/(2*a^4*(a*x + b))",
+        "(6*b^2*LN(a*x + b) + a^2*x^2 - 4*a*b*x - 2*b^2*(3*LN(b) + 1))/(2*a^4) +"
+        " b^3/(a^4*(a*x + b))",
     ),
     (
         "15",
@@ -204,9 +206,9 @@ CASES = [
     (
         "17",
         "INT(x^3/(a*x + b)^n, x)",
-        "(a*x + b)^(-n)*(a^4*x^4*(-n^3 + 6*n^2 - 11*n + 6) + a^3*b*x^3*(-n^3 + 3*n^2 - "
-        "2*n) + a^2*b^2*x^2*(3*n - 3*n^2) - 6*a*b^3*n*x - 6*b^4)/(a^4*(n^4 - 10*n^3 + "
-        "35*n^2 - 50*n + 24))",
+        "-(a*x + b)^(-n)*(x^4/(n - 4) + b*n*x^3/(a*(n^2 - 7*n + 12)) +"
+        " 3*b^2*n*x^2/(a^2*(n^3 - 9*n^2 + 26*n - 24)) + 6*b^3*n*x/(a^3*(n^4 - 10*n^3 +"
+        " 35*n^2 - 50*n + 24)) + 6*b^4/(a^4*(n^4 - 10*n^3 + 35*n^2 - 50*n + 24)))",
     ),
     ("18", "INT(1/(x*(a*x + b)), x)", "(LN(a) - LN(b/x + a))/b"),
     ("19", "INT(1/(x*(a*x + b)^2), x)", "(LN(x) - LN(x + b/a))/b^2 + 1/(b*(a*x + b))"),
@@ -229,16 +231,14 @@ CASES = [
     (
         "24",
         "INT(1/(x^2*(a*x + b)^3), x)",
-        "-(6*a^3*x^3*LN(x) - 6*a^3*x^3*LN(a*x + b) + 12*a^2*b*x^2*LN(x) - "
-        "12*a^2*b*x^2*LN(a*x + b) + 6*a*b^2*x*LN(x) - 6*a*b^2*x*LN(a*x + b) + "
-        "6*a^2*b*x^2 + 9*a*b^2*x + 2*b^3)/(2*b^4*x*(a*x + b)^2)",
+        "3*a*(LN(a*x + b) - LN(x))/b^4 - (6*a^2*x^2 + 9*a*b*x + 2*b^2)/(2*b^3*x*(a*x +"
+        " b)^2)",
     ),
     (
         "25@n=3",
         "INT(1/(x^2*(a*x + b)^3), x)",
-        "-(6*a^3*x^3*LN(x) - 6*a^3*x^3*LN(a*x + b) + 12*a^2*b*x^2*LN(x) - "
-        "12*a^2*b*x^2*LN(a*x + b) + 6*a*b^2*x*LN(x) - 6*a*b^2*x*LN(a*x + b) + "
-        "6*a^2*b*x^2 + 9*a*b^2*x + 2*b^3)/(2*b^4*x*(a*x + b)^2)",
+        "3*a*(LN(a*x + b) - LN(x))/b^4 - (6*a^2*x^2 + 9*a*b*x + 2*b^2)/(2*b^3*x*(a*x +"
+        " b)^2)",
     ),
     (
         "26",
@@ -254,23 +254,20 @@ CASES = [
     (
         "28",
         "INT(1/(x^3*(a*x + b)^3), x)",
-        "(12*a^4*x^4*LN(x) - 12*a^4*x^4*LN(a*x + b) + 24*a^3*b*x^3*LN(x) - "
-        "24*a^3*b*x^3*LN(a*x + b) + 12*a^2*b^2*x^2*LN(x) - 12*a^2*b^2*x^2*LN(a*x + b) "
-        "+ 12*a^3*b*x^3 + 18*a^2*b^2*x^2 + 4*a*b^3*x - b^4)/(2*b^5*x^2*(a*x + b)^2)",
+        "6*a^2*(LN(x) - LN(a*x + b))/b^5 + (12*a^3*x^3 + 18*a^2*b*x^2 + 4*a*b^2*x -"
+        " b^3)/(2*b^4*x^2*(a*x + b)^2)",
     ),
     (
         "29@n=3",
         "INT(1/(x^3*(a*x + b)^3), x)",
-        "(12*a^4*x^4*LN(x) - 12*a^4*x^4*LN(a*x + b) + 24*a^3*b*x^3*LN(x) - "
-        "24*a^3*b*x^3*LN(a*x + b) + 12*a^2*b^2*x^2*LN(x) - 12*a^2*b^2*x^2*LN(a*x + b) "
-        "+ 12*a^3*b*x^3 + 18*a^2*b^2*x^2 + 4*a*b^3*x - b^4)/(2*b^5*x^2*(a*x + b)^2)",
+        "6*a^2*(LN(x) - LN(a*x + b))/b^5 + (12*a^3*x^3 + 18*a^2*b*x^2 + 4*a*b^2*x -"
+        " b^3)/(2*b^4*x^2*(a*x + b)^2)",
     ),
     (
         "30@n=3,m=2",
         "INT(1/(x^2*(a*x + b)^3), x)",
-        "-(6*a^3*x^3*LN(x) - 6*a^3*x^3*LN(a*x + b) + 12*a^2*b*x^2*LN(x) - "
-        "12*a^2*b*x^2*LN(a*x + b) + 6*a*b^2*x*LN(x) - 6*a*b^2*x*LN(a*x + b) + "
-        "6*a^2*b*x^2 + 9*a*b^2*x + 2*b^3)/(2*b^4*x*(a*x + b)^2)",
+        "3*a*(LN(a*x + b) - LN(x))/b^4 - (6*a^2*x^2 + 9*a*b*x + 2*b^2)/(2*b^3*x*(a*x +"
+        " b)^2)",
     ),
     (
         "31",
@@ -286,41 +283,34 @@ CASES = [
     (
         "34",
         "INT(1/((a*x + b)^2*(f*x + g)), x)",
-        "-(a*f*x*LN(a*x + b) - a*f*x*LN(f*x + g) + b*f*LN(a*x + b) - b*f*LN(f*x + g) "
-        "+ a*g - b*f)/((a*g - b*f)^2*(a*x + b))",
+        "f*(LN(f*x + g) - LN(a*x + b))/(a*g - b*f)^2 - 1/((a*g - b*f)*(a*x + b))",
     ),
     (
         "35",
         "INT(x/((a + x)*(b + x)^2), x)",
-        "-(a*x*LN(x + a) - a*x*LN(x + b) + a*b*LN(x + a) - a*b*LN(x + b) - b*(a - "
-        "b))/((a - b)^2*(x + b))",
+        "b/((a - b)*(x + b)) + a*(LN(x + b) - LN(x + a))/(a - b)^2",
     ),
     (
         "36",
         "INT(x^2/((a + x)*(b + x)^2), x)",
-        "-(b*x*(2*a - b)*LN(x + b) - a^2*x*LN(x + a) + b^2*(2*a - b)*LN(x + b) - "
-        "a^2*b*LN(x + a) + b^2*(a - b))/((a - b)^2*(x + b))",
+        "(a^2*LN(x + a) - b*(2*a - b)*LN(x + b))/(a - b)^2 - b^2/((a - b)*(x + b))",
     ),
     (
         "37",
         "INT(1/((a + x)^2*(b + x)^2), x)",
-        "(2*x^2*LN(x + a) - 2*x^2*LN(x + b) + x*(2*a + 2*b)*LN(x + a) - x*(2*a + "
-        "2*b)*LN(x + b) + 2*a*b*LN(x + a) - 2*a*b*LN(x + b) - 2*x*(a - b) - (a + b)*(a "
-        "- b))/((a - b)^3*(x + a)*(x + b))",
+        "2*(LN(x + a) - LN(x + b))/(a - b)^3 - (2*x + a + b)/((a - b)^2*(x + a)*(x + b))",
     ),
     (
         "38",
         "INT(x/((a + x)^2*(b + x)^2), x)",
-        "-(x^2*(a + b)*LN(x + a) - x^2*(a + b)*LN(x + b) + x*(a + b)^2*LN(x + a) - x*(a "
-        "+ b)^2*LN(x + b) + a*b*(a + b)*LN(x + a) - a*b*(a + b)*LN(x + b) - x*(a + "
-        "b)*(a - b) - 2*a*b*(a - b))/((a - b)^3*(x + a)*(x + b))",
+        "(x*(a + b) + 2*a*b)/((a - b)^2*(x + a)*(x + b)) + (a + b)*(LN(x + b) - LN(x +"
+        " a))/(a - b)^3",
     ),
     (
         "39",
         "INT(x^2/((a + x)^2*(b + x)^2), x)",
-        "(2*a*b*x^2*LN(x + a) - 2*a*b*x^2*LN(x + b) + x*(2*a^2*b + 2*a*b^2)*LN(x + a) - "
-        "x*(2*a^2*b + 2*a*b^2)*LN(x + b) + 2*a^2*b^2*LN(x + a) - 2*a^2*b^2*LN(x + b) - "
-        "x*(a - b)*(a^2 + b^2) - (a - b)*(a^2*b + a*b^2))/((a - b)^3*(x + a)*(x + b))",
+        "2*a*b*(LN(x + a) - LN(x + b))/(a - b)^3 - (x*(a^2 + b^2) + a^2*b + a*b^2)/((a"
+        " - b)^2*(x + a)*(x + b))",
     ),
     # -- Integrals with ax^2 + bx + c ----------------------------------------------------
     (
@@ -483,8 +473,8 @@ CASES = [
     ("62b", "INT(x/(a^2 - x^2)^2, x)", "1/(2*(a^2 - x^2))"),
     ("63a", "INT(x/(a^2 + x^2)^3, x)", "-1/(4*(x^2 + a^2)^2)"),
     ("63b", "INT(x/(a^2 - x^2)^3, x)", "1/(4*(a^2 - x^2)^2)"),
-    ("64a", "INT(x/(a^2 + x^2)^(n + 1), x)", "1/(2*n) - (x^2 + a^2)^(-n)/(2*n)"),
-    ("64b", "INT(x/(a^2 - x^2)^(n + 1), x)", "(a^2 - x^2)^(-n)/(2*n) - 1/(2*n)"),
+    ("64a", "INT(x/(a^2 + x^2)^(n + 1), x)", "(1 - (x^2 + a^2)^(-n))/(2*n)"),
+    ("64b", "INT(x/(a^2 - x^2)^(n + 1), x)", "((a^2 - x^2)^(-n) - 1)/(2*n)"),
     ("65a", "INT(x^2/(a^2 + x^2), x)", "x - a*ATAN(x/a)"),
     ("65b", "INT(x^2/(a^2 - x^2), x)", "-a*LN(x - a)/2 + a*LN(x + a)/2 - x"),
     ("66a", "INT(x^2/(a^2 + x^2)^2, x)", "ATAN(x/a)/(2*a) - x/(2*(x^2 + a^2))"),
@@ -523,14 +513,16 @@ CASES = [
     (
         "72a",
         "INT(x^3/(a^2 + x^2)^(n + 1), x)",
-        "-(x^2 + a^2)^(-n - 1)*(n*x^4 + a^2*x^2*(n + 1) + a^4)/(2*(n^2 - n))",
+        "-(x^2 + a^2)^(-n - 1)*(x^4/(n - 1) + a^2*x^2*(n + 1)/(n*(n - 1)) + a^4/(n^2 -"
+        " n))/2",
     ),
     (
         "72b",
         "INT(x^3/(a^2 - x^2)^(n + 1), x)",
-        "-(a^2 - x^2)^(-n - 1)*(n*x^4 - a^2*x^2*(n + 1) + a^4)/(2*(n^2 - n))",
+        "-(a^2 - x^2)^(-n - 1)*(x^4/(n - 1) - a^2*x^2*(n + 1)/(n*(n - 1)) + a^4/(n^2 -"
+        " n))/2",
     ),
-    ("73a", "INT(1/(x*(a^2 + x^2)), x)", "(2*LN(x) - LN(x^2 + a^2))/(2*a^2)"),
+    ("73a", "INT(1/(x*(a^2 + x^2)), x)", "LN(x)/a^2 - LN(x^2 + a^2)/(2*a^2)"),
     ("73b", "INT(1/(x*(a^2 - x^2)), x)", "-LN(1 - a^2/x^2)/(2*a^2)"),
     (
         "74a",
@@ -588,14 +580,12 @@ CASES = [
     (
         "80a",
         "INT(1/(x^3*(a^2 + x^2)^2), x)",
-        "(2*x^4*LN(x^2 + a^2) + 2*a^2*x^2*LN(x^2 + a^2) - 4*x^4*LN(x) - 4*a^2*x^2*LN(x)"
-        " - 2*a^2*x^2 - a^4)/(2*a^6*x^2*(x^2 + a^2))",
+        "(LN(x^2 + a^2) - 2*LN(x))/a^6 - (2*x^2 + a^2)/(2*a^4*x^2*(x^2 + a^2))",
     ),
     (
         "80b",
         "INT(1/(x^3*(a^2 - x^2)^2), x)",
-        "-(2*x^4*LN(x^2 - a^2) - 2*a^2*x^2*LN(x^2 - a^2) - 4*x^4*LN(x) + 4*a^2*x^2*LN(x)"
-        " + 2*a^2*x^2 - a^4)/(2*a^6*x^2*(x^2 - a^2))",
+        "(2*LN(x) - LN(x^2 - a^2))/a^6 + (a^2 - 2*x^2)/(2*a^4*x^2*(x^2 - a^2))",
     ),
     (
         "81a",
@@ -637,18 +627,14 @@ CASES = [
     (
         "84a",
         "INT(1/(a^3 + x^3)^2, x)",
-        "(2*SQRT(3)*x^3*ABS(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a)))"
-        " + 2*SQRT(3)*a^3*ABS(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a))) - a*x^3*LN(x^2"
-        " - a*x + a^2) - a^4*LN(x^2 - a*x + a^2) + 2*a*x^3*LN(x + a) + 2*a^4*LN(x"
-        " + a) + 3*a^3*x)/(9*a^6*(x^3 + a^3))",
+        "2*SQRT(3)*ABS(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a)))/(9*a^6) + (2*LN(x + a) -"
+        " LN(x^2 - a*x + a^2))/(9*a^5) + x/(3*a^3*(x^3 + a^3))",
     ),
     (
         "84b",
         "INT(1/(a^3 - x^3)^2, x)",
-        "(2*SQRT(3)*x^3*ABS(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a)))"
-        " - 2*SQRT(3)*a^3*ABS(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a))) + a*x^3*LN(x^2"
-        " + a*x + a^2) - a^4*LN(x^2 + a*x + a^2) - 2*a*x^3*LN(x - a) + 2*a^4*LN(x - a)"
-        " - 3*a^3*x)/(9*a^6*(x^3 - a^3))",
+        "2*SQRT(3)*ABS(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a)))/(9*a^6) + (LN(x^2 + a*x +"
+        " a^2) - 2*LN(x - a))/(9*a^5) - x/(3*a^3*(x^3 - a^3))",
     ),
     (
         "85a",
@@ -665,18 +651,14 @@ CASES = [
     (
         "86a",
         "INT(x/(a^3 + x^3)^2, x)",
-        "(2*SQRT(3)*x^3*SIGN(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a)))"
-        " + 2*SQRT(3)*a^3*SIGN(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a))) + x^3*LN(x^2"
-        " - a*x + a^2) + a^3*LN(x^2 - a*x + a^2) - 2*x^3*LN(x + a) - 2*a^3*LN(x + a)"
-        " + 6*a*x^2)/(18*a^4*(x^3 + a^3))",
+        "(2*SQRT(3)*SIGN(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a))) + LN(x^2 - a*x + a^2) -"
+        " 2*LN(x + a))/(18*a^4) + x^2/(3*a^3*(x^3 + a^3))",
     ),
     (
         "86b",
         "INT(x/(a^3 - x^3)^2, x)",
-        "-(2*SQRT(3)*x^3*SIGN(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a)))"
-        " - 2*SQRT(3)*a^3*SIGN(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a))) - x^3*LN(x^2 + a*x"
-        " + a^2) + a^3*LN(x^2 + a*x + a^2) + 2*x^3*LN(x - a) - 2*a^3*LN(x - a)"
-        " + 6*a*x^2)/(18*a^4*(x^3 - a^3))",
+        "-(2*SQRT(3)*SIGN(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a))) - LN(x^2 + a*x + a^2) +"
+        " 2*LN(x - a))/(18*a^4) - x^2/(3*a^3*(x^3 - a^3))",
     ),
     ("87a", "INT(x^2/(a^3 + x^3), x)", "LN(x^3 + a^3)/3"),
     ("87b", "INT(x^2/(a^3 - x^3), x)", "-LN(x^3 - a^3)/3"),
@@ -706,8 +688,8 @@ CASES = [
         "-SQRT(3)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a)))/(9*a*ABS(a)) - LN(x^2 + a*x"
         " + a^2)/(18*a^2) + LN(x - a)/(9*a^2) - x/(3*(x^3 - a^3))",
     ),
-    ("91a", "INT(1/(x*(a^3 + x^3)), x)", "(3*LN(x) - LN(x^3 + a^3))/(3*a^3)"),
-    ("91b", "INT(1/(x*(a^3 - x^3)), x)", "(3*LN(x) - LN(x^3 - a^3))/(3*a^3)"),
+    ("91a", "INT(1/(x*(a^3 + x^3)), x)", "LN(x)/a^3 - LN(x^3 + a^3)/(3*a^3)"),
+    ("91b", "INT(1/(x*(a^3 - x^3)), x)", "LN(x)/a^3 - LN(x^3 - a^3)/(3*a^3)"),
     (
         "92a",
         "INT(1/(x*(a^3 + x^3)^2), x)",
@@ -721,30 +703,26 @@ CASES = [
     (
         "93a",
         "INT(1/(x^2*(a^3 + x^3)), x)",
-        "-(2*SQRT(3)*x*SIGN(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a))) + x*LN(x^2 - a*x"
-        " + a^2) - 2*x*LN(x + a) + 6*a)/(6*a^4*x)",
+        "-(2*SQRT(3)*SIGN(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a))) + LN(x^2 - a*x + a^2) -"
+        " 2*LN(x + a))/(6*a^4) - 1/(a^3*x)",
     ),
     (
         "93b",
         "INT(1/(x^2*(a^3 - x^3)), x)",
-        "-(2*SQRT(3)*x*SIGN(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a))) - x*LN(x^2 + a*x"
-        " + a^2) + 2*x*LN(x - a) + 6*a)/(6*a^4*x)",
+        "-(2*SQRT(3)*SIGN(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a))) - LN(x^2 + a*x + a^2) +"
+        " 2*LN(x - a))/(6*a^4) - 1/(a^3*x)",
     ),
     (
         "94a",
         "INT(1/(x^2*(a^3 + x^3)^2), x)",
-        "-(4*SQRT(3)*x^4*ABS(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a)))"
-        " + 4*SQRT(3)*a^3*x*ABS(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a)))"
-        " + 2*a*x^4*LN(x^2 - a*x + a^2) + 2*a^4*x*LN(x^2 - a*x + a^2) - 4*a*x^4*LN(x"
-        " + a) - 4*a^4*x*LN(x + a) + 12*a^2*x^3 + 9*a^5)/(9*a^8*x*(x^3 + a^3))",
+        "-4*SQRT(3)*ABS(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a)))/(9*a^8) + 2*(2*LN(x + a)"
+        " - LN(x^2 - a*x + a^2))/(9*a^7) - (4*x^3 + 3*a^3)/(3*a^6*x*(x^3 + a^3))",
     ),
     (
         "94b",
         "INT(1/(x^2*(a^3 - x^3)^2), x)",
-        "-(4*SQRT(3)*x^4*ABS(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a)))"
-        " - 4*SQRT(3)*a^3*x*ABS(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a))) - 2*a*x^4*LN(x^2"
-        " + a*x + a^2) + 2*a^4*x*LN(x^2 + a*x + a^2) + 4*a*x^4*LN(x - a) - 4*a^4*x*LN(x"
-        " - a) + 12*a^2*x^3 - 9*a^5)/(9*a^8*x*(x^3 - a^3))",
+        "-4*SQRT(3)*ABS(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a)))/(9*a^8) + 2*(LN(x^2 + a*x"
+        " + a^2) - 2*LN(x - a))/(9*a^7) + (3*a^3 - 4*x^3)/(3*a^6*x*(x^3 - a^3))",
     ),
     (
         "95a",
@@ -761,18 +739,14 @@ CASES = [
     (
         "96a",
         "INT(1/(x^3*(a^3 + x^3)^2), x)",
-        "-(10*SQRT(3)*x^5*SIGN(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a)))"
-        " + 10*SQRT(3)*a^3*x^2*SIGN(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a)))"
-        " - 5*x^5*LN(x^2 - a*x + a^2) - 5*a^3*x^2*LN(x^2 - a*x + a^2) + 10*x^5*LN(x"
-        " + a) + 10*a^3*x^2*LN(x + a) + 15*a^2*x^3 + 9*a^5)/(18*a^8*x^2*(x^3 + a^3))",
+        "-5*(2*SQRT(3)*SIGN(a)*ATAN(SQRT(3)*(2*x - a)/(3*ABS(a))) - LN(x^2 - a*x + a^2)"
+        " + 2*LN(x + a))/(18*a^8) - (5*x^3 + 3*a^3)/(6*a^6*x^2*(x^3 + a^3))",
     ),
     (
         "96b",
         "INT(1/(x^3*(a^3 - x^3)^2), x)",
-        "(10*SQRT(3)*x^5*SIGN(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a)))"
-        " - 10*SQRT(3)*a^3*x^2*SIGN(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a)))"
-        " + 5*x^5*LN(x^2 + a*x + a^2) - 5*a^3*x^2*LN(x^2 + a*x + a^2) - 10*x^5*LN(x"
-        " - a) + 10*a^3*x^2*LN(x - a) - 15*a^2*x^3 + 9*a^5)/(18*a^8*x^2*(x^3 - a^3))",
+        "5*(2*SQRT(3)*SIGN(a)*ATAN(SQRT(3)*(2*x + a)/(3*ABS(a))) + LN(x^2 + a*x + a^2)"
+        " - 2*LN(x - a))/(18*a^8) + (3*a^3 - 5*x^3)/(6*a^6*x^2*(x^3 - a^3))",
     ),
     # -- Integrals with a^4 + x^4 --------------------------------------------------------
     (
@@ -793,7 +767,7 @@ CASES = [
     (
         "101",
         "INT(1/(a^4 - x^4), x)",
-        "(2*ABS(a)*ATAN(x/ABS(a)) + a*(LN(x + a) - LN(x - a)))/(4*a^4)",
+        "ABS(a)*ATAN(x/ABS(a))/(2*a^4) + (LN(x + a) - LN(x - a))/(4*a^3)",
     ),
     ("102", "INT(x/(a^4 - x^4), x)", "(LN(x^2 + a^2) - LN(x^2 - a^2))/(4*a^2)"),
     (
@@ -833,9 +807,8 @@ CASES = [
     (
         "111b",
         "INT(SQRT(x)/(a^2 - b^2*x)^2, x)",
-        "(b^2*x*LN(SQRT(x) - a/b) - b^2*x*LN(SQRT(x) + a/b) - a^2*LN(SQRT(x) - a/b) + "
-        "a^2*LN(SQRT(x) + a/b) + b^2*x*(LN(a) - LN(-a)) - 2*a*b*SQRT(x) - a^2*(LN(a) "
-        "- LN(-a)))/(2*a*b^3*(b^2*x - a^2))",
+        "(LN(SQRT(x) - a/b) - LN(SQRT(x) + a/b) - LN(-a) + LN(a))/(2*a*b^3) -"
+        " SQRT(x)/(b^2*(b^2*x - a^2))",
     ),
     (
         "112a",
@@ -845,10 +818,8 @@ CASES = [
     (
         "112b",
         "INT(SQRT(x)^3/(a^2 - b^2*x)^2, x)",
-        "(3*a*b^2*x*LN(SQRT(x) - a/b) - 3*a*b^2*x*LN(SQRT(x) + a/b) - "
-        "3*a^3*LN(SQRT(x) - a/b) + 3*a^3*LN(SQRT(x) + a/b) + 4*b^3*x^(3/2) + "
-        "3*a*b^2*x*(LN(a) - LN(-a)) - 6*a^2*b*SQRT(x) - 3*a^3*(LN(a) - "
-        "LN(-a)))/(2*b^5*(b^2*x - a^2))",
+        "3*a*(LN(SQRT(x) - a/b) - LN(SQRT(x) + a/b) - LN(-a) + LN(a))/(2*b^5) +"
+        " SQRT(x)*(2*b^2*x - 3*a^2)/(b^4*(b^2*x - a^2))",
     ),
     ("113a", "INT(1/((a^2 + b^2*x)*SQRT(x)), x)", "2*ATAN(b*SQRT(x)/a)/(a*b)"),
     (
@@ -874,9 +845,8 @@ CASES = [
     (
         "115b",
         "INT(1/((a^2 - b^2*x)^2*SQRT(x)), x)",
-        "-(b^2*x*LN(SQRT(x) - a/b) - b^2*x*LN(SQRT(x) + a/b) - a^2*LN(SQRT(x) - a/b) "
-        "+ a^2*LN(SQRT(x) + a/b) - b^2*x*(LN(-a) - LN(a)) + 2*a*b*SQRT(x) + "
-        "a^2*(LN(-a) - LN(a)))/(2*a^3*b*(b^2*x - a^2))",
+        "-(LN(SQRT(x) - a/b) - LN(SQRT(x) + a/b) - LN(-a) + LN(a))/(2*a^3*b) -"
+        " SQRT(x)/(a^2*(b^2*x - a^2))",
     ),
     (
         "116a",
@@ -905,12 +875,12 @@ CASES = [
     (
         "119",
         "INT(SQRT(x)/(a^4 - x^2), x)",
-        "-(2*ATAN(SQRT(x)/a) + LN(SQRT(x) - a) - LN(SQRT(x) + a))/(2*a)",
+        "(LN(SQRT(x) + a) - LN(SQRT(x) - a))/(2*a) - ATAN(SQRT(x)/a)/a",
     ),
     (
         "120",
         "INT(1/((a^4 - x^2)*SQRT(x)), x)",
-        "(2*ATAN(SQRT(x)/a) - LN(SQRT(x) - a) + LN(SQRT(x) + a))/(2*a^3)",
+        "ATAN(SQRT(x)/a)/a^3 + (LN(SQRT(x) + a) - LN(SQRT(x) - a))/(2*a^3)",
     ),
     # -- Integrals with sqrt(a*x + b) ----------------------------------------------------
     ("121", "INT(SQRT(a*x + b), x)", "2*(a*x + b)^(3/2)/(3*a)"),
@@ -993,25 +963,28 @@ CASES = [
     (
         "141a",
         "INT(x*(a*x + b)^(n/2), x)",
-        "(a*x + b)^(n/2)*(a^2*x^2*(2*n + 4) + 2*a*b*n*x - 4*b^2)/(a^2*(n^2 + 6*n + 8))",
+        "(a*x + b)^(n/2)*(2*x^2/(n + 4) + 2*b*n*x/(a*(n^2 + 6*n + 8)) - 4*b^2/(a^2*(n^2"
+        " + 6*n + 8)))",
     ),
     (
         "141b",
         "INT(x*(a*x + b)^(-n/2), x)",
-        "-2*(a*x + b)^(-n)*(a^2*x^2*(n - 2) + a*b*n*x + 2*b^2)*SQRT((a*x + "
-        "b)^n)/(a^2*(n^2 - 6*n + 8))",
+        "-2*(a*x + b)^(-n/2)*(x^2/(n - 4) + b*n*x/(a*(n^2 - 6*n + 8)) + 2*b^2/(a^2*(n^2"
+        " - 6*n + 8)))",
     ),
     (
         "142a",
         "INT(x^2*(a*x + b)^(n/2), x)",
-        "(a*x + b)^(n/2)*(a^3*x^3*(2*n^2 + 12*n + 16) + a^2*b*x^2*(2*n^2 + 4*n) - "
-        "8*a*b^2*n*x + 16*b^3)/(a^3*(n^3 + 12*n^2 + 44*n + 48))",
+        "(a*x + b)^(n/2)*(2*x^3/(n + 6) + 2*b*n*x^2/(a*(n^2 + 10*n + 24)) -"
+        " 8*b^2*n*x/(a^2*(n^3 + 12*n^2 + 44*n + 48)) + 16*b^3/(a^3*(n^3 + 12*n^2 + 44*n"
+        " + 48)))",
     ),
     (
         "142b",
         "INT(x^2*(a*x + b)^(-n/2), x)",
-        "-2*(a*x + b)^(-n)*(a^3*x^3*(n^2 - 6*n + 8) + a^2*b*x^2*(n^2 - 2*n) + "
-        "4*a*b^2*n*x + 8*b^3)*SQRT((a*x + b)^n)/(a^3*(n^3 - 12*n^2 + 44*n - 48))",
+        "-2*(a*x + b)^(-n/2)*(x^3/(n - 6) + b*n*x^2/(a*(n^2 - 10*n + 24)) +"
+        " 4*b^2*n*x/(a^2*(n^3 - 12*n^2 + 44*n - 48)) + 8*b^3/(a^3*(n^3 - 12*n^2 + 44*n"
+        " - 48)))",
     ),
     (
         "143@n=3",
@@ -1046,9 +1019,9 @@ CASES = [
     (
         "147",
         "INT(x/SQRT((a*x + b)*(f*x + g)), x)",
-        "(2*SQRT(a*f*x^2 + x*(a*g + b*f) + b*g) - (a*g + "
-        "b*f)*LN(2*SQRT(a*f)*SQRT(a*f*x^2 + x*(a*g + b*f) + b*g) + 2*a*f*x + a*g + "
-        "b*f)/SQRT(a*f))/(2*a*f)",
+        "SQRT(a*f*x^2 + x*(a*g + b*f) + b*g)/(a*f) - (a*g +"
+        " b*f)*LN(2*SQRT(a*f)*SQRT(a*f*x^2 + x*(a*g + b*f) + b*g) + 2*a*f*x + a*g +"
+        " b*f)/(2*a*f*SQRT(a*f))",
     ),
     (
         "148",
@@ -1068,9 +1041,9 @@ CASES = [
     (
         "150",
         "INT(SQRT((a*x + b)*(f*x + g)), x)",
-        "(4*a*f*x*SQRT(a*f*x^2 + x*(a*g + b*f) + b*g) + 2*(a*g + b*f)*SQRT(a*f*x^2 + "
-        "x*(a*g + b*f) + b*g) - (a*g - b*f)^2*LN(2*SQRT(a*f)*SQRT(a*f*x^2 + x*(a*g + "
-        "b*f) + b*g) + 2*a*f*x + a*g + b*f)/SQRT(a*f))/(8*a*f)",
+        "x*SQRT(a*f*x^2 + x*(a*g + b*f) + b*g)/2 + (a*g + b*f)*SQRT(a*f*x^2 + x*(a*g +"
+        " b*f) + b*g)/(4*a*f) - (a*g - b*f)^2*LN(2*SQRT(a*f)*SQRT(a*f*x^2 + x*(a*g +"
+        " b*f) + b*g) + 2*a*f*x + a*g + b*f)/(8*a*f*SQRT(a*f))",
     ),
     (
         "151",
@@ -1087,11 +1060,10 @@ CASES = [
     (
         "153@n=3",
         "INT((f*x + g)^3/SQRT(a*x + b), x)",
-        "2*(5*a^3*f^3*x^3*SQRT(a*x + b) + x^2*(21*a^3*f^2*g - 6*a^2*b*f^3)*SQRT(a*x "
-        "+ b) + x*(35*a^3*f*g^2 - 28*a^2*b*f^2*g + 8*a*b^2*f^3)*SQRT(a*x + b) + "
-        "(35*a^3*g^3 - 70*a^2*b*f*g^2 + 56*a*b^2*f^2*g - 16*b^3*f^3)*SQRT(a*x + b) - "
-        "35*a^3*SQRT(b)*g^3 + 70*a^2*b^(3/2)*f*g^2 - 56*a*b^(5/2)*f^2*g + "
-        "16*b^(7/2)*f^3)/(35*a^4)",
+        "2*(5*a^3*f^3*x^3*SQRT(a*x + b) + 3*a^2*f^2*x^2*(7*a*g - 2*b*f)*SQRT(a*x + b) +"
+        " a*f*x*(35*a^2*g^2 - 28*a*b*f*g + 8*b^2*f^2)*SQRT(a*x + b) + (35*a^3*g^3 -"
+        " 70*a^2*b*f*g^2 + 56*a*b^2*f^2*g - 16*b^3*f^3)*SQRT(a*x + b) +"
+        " SQRT(b)*(-35*a^3*g^3 + 70*a^2*b*f*g^2 - 56*a*b^2*f^2*g + 16*b^3*f^3))/(35*a^4)",
     ),
     (
         "154@n=3",
@@ -1103,12 +1075,12 @@ CASES = [
     (
         "155@n=3",
         "INT(SQRT(a*x + b)*(f*x + g)^3, x)",
-        "2*(35*a^4*f^3*x^4*SQRT(a*x + b) + x^3*(135*a^4*f^2*g + 5*a^3*b*f^3)*SQRT(a*x "
-        "+ b) + x^2*(189*a^4*f*g^2 + 27*a^3*b*f^2*g - 6*a^2*b^2*f^3)*SQRT(a*x + b) + "
-        "x*(105*a^4*g^3 + 63*a^3*b*f*g^2 - 36*a^2*b^2*f^2*g + 8*a*b^3*f^3)*SQRT(a*x + "
-        "b) + b*(105*a^3*g^3 - 126*a^2*b*f*g^2 + 72*a*b^2*f^2*g - "
-        "16*b^3*f^3)*SQRT(a*x + b) - 105*a^3*b^(3/2)*g^3 + 126*a^2*b^(5/2)*f*g^2 - "
-        "72*a*b^(7/2)*f^2*g + 16*b^(9/2)*f^3)/(315*a^4)",
+        "2*(35*a^4*f^3*x^4*SQRT(a*x + b) + 5*a^3*f^2*x^3*(27*a*g + b*f)*SQRT(a*x + b) +"
+        " 3*a^2*f*x^2*(63*a^2*g^2 + 9*a*b*f*g - 2*b^2*f^2)*SQRT(a*x + b) +"
+        " a*x*(105*a^3*g^3 + 63*a^2*b*f*g^2 - 36*a*b^2*f^2*g + 8*b^3*f^3)*SQRT(a*x + b)"
+        " + b*(105*a^3*g^3 - 126*a^2*b*f*g^2 + 72*a*b^2*f^2*g - 16*b^3*f^3)*SQRT(a*x +"
+        " b) + b^(3/2)*(-105*a^3*g^3 + 126*a^2*b*f*g^2 - 72*a*b^2*f^2*g +"
+        " 16*b^3*f^3))/(315*a^4)",
     ),
     (
         "156@n=3",
@@ -1698,15 +1670,15 @@ CASES = [
     (
         "291",
         "INT(x/SIN(a*x)^2, x)",
-        "(a*x*TAN(a*x/2)^2 - 2*TAN(a*x/2)*LN(2/(COS(a*x) + 1))"
-        " + 2*TAN(a*x/2)*LN(TAN(a*x/2)) - a*x)/(2*a^2*TAN(a*x/2))",
+        "-x*COT(a*x/2)/(2*a) - (2*LN(2/(COS(a*x) + 1)) - 2*LN(TAN(a*x/2)) -"
+        " a*x*TAN(a*x/2))/(2*a^2)",
     ),
     ("293", "INT(1/(1 + SIN(a*x)), x)", "1/a - COS(a*x)/(a*(SIN(a*x) + 1))"),
     ("294", "INT(1/(1 - SIN(a*x)), x)", "COS(a*x)/(a*(1 - SIN(a*x))) - 1/a"),
     (
         "295",
         "INT(x/(1 + SIN(a*x)), x)",
-        "-(LN(2/(COS(a*x) + 1)) - 2*LN(TAN(a*x/2) + 1) + a*x*COT(a*x/2 + pi/4))/a^2",
+        "((2*LN(TAN(a*x/2) + 1) - LN(2/(COS(a*x) + 1)))/a - x*COT(a*x/2 + pi/4))/a",
     ),
     (
         "296",
@@ -1792,18 +1764,18 @@ CASES = [
     (
         "309",
         "INT(1/(b + c*SIN(a*x))^2, x)",
-        "(2*b^2*(c*SIN(a*x) + b)*ATAN((b*TAN(a*x/2) + c)/SQRT(b^2 - c^2)) + "
-        "b*c*SQRT(b^2 - c^2)*COS(a*x) + (c*SIN(a*x) + b)*(2*pi*b^2*SIGN(b*(b^2 - "
-        "c^2))*FLOOR(a*x/(2*pi) + 1/2) - 2*b^2*ATAN(c/SQRT(b^2 - c^2)) - c*SQRT(b^2 - "
-        "c^2)))/(a*b*(b^2 - c^2)^(3/2)*(c*SIN(a*x) + b))",
+        "-(2*b*ATAN(c/SQRT(b^2 - c^2))/(b^2*SQRT(b^2 - c^2) - c^2*SQRT(b^2 - c^2)) +"
+        " c/(b^3 - b*c^2))/a + c*COS(a*x)/(a*(b^2 - c^2)*(c*SIN(a*x) + b)) +"
+        " 2*b*(pi*SIGN(b*(b^2 - c^2))*FLOOR(a*x/(2*pi) + 1/2) + ATAN((b*TAN(a*x/2) +"
+        " c)/SQRT(b^2 - c^2)))/(a*(b^2 - c^2)^(3/2))",
     ),
     (
         "310",
         "INT(SIN(a*x)/(b + c*SIN(a*x))^2, x)",
-        "-(2*c*(c*SIN(a*x) + b)*ATAN((b*TAN(a*x/2) + c)/SQRT(b^2 - c^2)) + b*SQRT(b^2 "
-        "- c^2)*COS(a*x) - (c*SIN(a*x) + b)*(-2*pi*c*SIGN(b*(b^2 - "
-        "c^2))*FLOOR(a*x/(2*pi) + 1/2) + 2*c*ATAN(c/SQRT(b^2 - c^2)) + SQRT(b^2 - "
-        "c^2)))/(a*(b^2 - c^2)^(3/2)*(c*SIN(a*x) + b))",
+        "(2*c*ATAN(c/SQRT(b^2 - c^2))/(b^2*SQRT(b^2 - c^2) - c^2*SQRT(b^2 - c^2)) +"
+        " 1/(b^2 - c^2))/a - b*COS(a*x)/(a*(b^2 - c^2)*(c*SIN(a*x) + b)) -"
+        " 2*c*(pi*SIGN(b*(b^2 - c^2))*FLOOR(a*x/(2*pi) + 1/2) + ATAN((b*TAN(a*x/2) +"
+        " c)/SQRT(b^2 - c^2)))/(a*(b^2 - c^2)^(3/2))",
     ),
     (
         "311",
@@ -1863,8 +1835,11 @@ CASES = [
     (
         "330",
         "INT(x/COS(a*x)^2, x)",
-        "-(LN(2/(COS(a*x) + 1)) - LN(TAN(a*x/2) - 1) - LN(TAN(a*x/2) + 1)"
-        " - a*x*TAN(a*x/2)/COS(a*x) - a*x*TAN(a*x/2))/a^2",
+        "SIN(a*x/2)^2*LN(2/(COS(a*x) + 1))/(a^2*COS(a*x)) - SIN(a*x/2)^2*LN(TAN(a*x/2)"
+        " - 1)/(a^2*COS(a*x)) - SIN(a*x/2)^2*LN(TAN(a*x/2) + 1)/(a^2*COS(a*x)) -"
+        " (1/COS(a*x) + 1)*LN(2/(COS(a*x) + 1))/(2*a^2) + (1/COS(a*x) +"
+        " 1)*LN(TAN(a*x/2) - 1)/(2*a^2) + (1/COS(a*x) + 1)*LN(TAN(a*x/2) + 1)/(2*a^2) +"
+        " x*(1/COS(a*x) + 1)*TAN(a*x/2)/a",
     ),
     ("332", "INT(1/(1 + COS(a*x)), x)", "TAN(a*x/2)/a"),
     ("333", "INT(1/(1 - COS(a*x)), x)", "-COT(a*x/2)/a"),
@@ -1876,8 +1851,7 @@ CASES = [
     (
         "335",
         "INT(x/(1 - COS(a*x)), x)",
-        "-(TAN(a*x/2)*LN(2/(COS(a*x) + 1)) - 2*TAN(a*x/2)*LN(TAN(a*x/2))"
-        " + a*x)/(a^2*TAN(a*x/2))",
+        "(2*LN(TAN(a*x/2)) - LN(2/(COS(a*x) + 1)))/a^2 - x*COT(a*x/2)/a",
     ),
     ("336", "INT(COS(a*x)/(1 + COS(a*x)), x)", "x - TAN(a*x/2)/a"),
     ("337", "INT(COS(a*x)/(1 - COS(a*x)), x)", "-COT(a*x/2)/a - x"),
@@ -1934,18 +1908,16 @@ CASES = [
     (
         "350",
         "INT(1/(b + c*COS(a*x))^2, x)",
-        "(2*pi*b*c*SIGN(b + c)*COS(a*x)*FLOOR(a*x/(2*pi) + 1/2) + 2*pi*b^2*SIGN(b"
-        " + c)*FLOOR(a*x/(2*pi) + 1/2) + 2*b*(c*COS(a*x) + b)*ATAN((b"
-        " - c)*TAN(a*x/2)/SQRT(b^2 - c^2)) - c*SQRT(b^2 - c^2)*SIN(a*x))/(a*(b^2"
-        " - c^2)^(3/2)*(c*COS(a*x) + b))",
+        "(2*b*(pi*SIGN(b + c)*FLOOR(a*x/(2*pi) + 1/2) + ATAN((b -"
+        " c)*TAN(a*x/2)/SQRT(b^2 - c^2)))/(b^2 - c^2)^(3/2) - c*SIN(a*x)/((b^2 -"
+        " c^2)*(c*COS(a*x) + b)))/a",
     ),
     (
         "351",
         "INT(COS(a*x)/(b + c*COS(a*x))^2, x)",
-        "-(2*pi*c^2*SIGN(b + c)*COS(a*x)*FLOOR(a*x/(2*pi) + 1/2) + 2*pi*b*c*SIGN(b"
-        " + c)*FLOOR(a*x/(2*pi) + 1/2) + 2*c*(c*COS(a*x) + b)*ATAN((b"
-        " - c)*TAN(a*x/2)/SQRT(b^2 - c^2)) - b*SQRT(b^2 - c^2)*SIN(a*x))/(a*(b^2"
-        " - c^2)^(3/2)*(c*COS(a*x) + b))",
+        "(b*SIN(a*x)/((b^2 - c^2)*(c*COS(a*x) + b)) - 2*c*(pi*SIGN(b +"
+        " c)*FLOOR(a*x/(2*pi) + 1/2) + ATAN((b - c)*TAN(a*x/2)/SQRT(b^2 - c^2)))/(b^2 -"
+        " c^2)^(3/2))/a",
     ),
     (
         "352",
@@ -1956,14 +1928,14 @@ CASES = [
     (
         "353a",
         "INT(1/(b^2 - c^2*COS(a*x)^2), x)",
-        "(pi*SIGN(b^2 - c^2)*FLOOR(a*x/pi + 1/2) + ATAN(ABS(b)*TAN(a*x)/SQRT(b^2"
-        " - c^2)))/(a*SQRT(b^2 - c^2)*ABS(b))",
+        "(pi*SIGN(b^2 - c^2)*FLOOR(a*x/pi + 1/2) + ATAN(ABS(b)*TAN(a*x)/SQRT(b^2 -"
+        " c^2)))/(a*SQRT(b^2 - c^2)*ABS(b))",
     ),
     (
         "353b",
         "INT(1/(b^2 - c^2*COS(a*x)^2), x)",
-        "(pi*SIGN(b^2 - c^2)*FLOOR(a*x/pi + 1/2) + ATAN(ABS(b)*TAN(a*x)/SQRT(b^2"
-        " - c^2)))/(a*SQRT(b^2 - c^2)*ABS(b))",
+        "(pi*SIGN(b^2 - c^2)*FLOOR(a*x/pi + 1/2) + ATAN(ABS(b)*TAN(a*x)/SQRT(b^2 -"
+        " c^2)))/(a*SQRT(b^2 - c^2)*ABS(b))",
     ),
     # -- Integrals with sine and cosine --------------------------------------------------
     ("354", "INT(SIN(a*x)*COS(a*x), x)", "SIN(a*x)^2/(2*a)"),
@@ -2086,7 +2058,7 @@ CASES = [
     (
         "383",
         "INT(COS(a*x)/SIN(a*x)^n, x)",
-        "(SIN(a*x)^(1 - n) - 1)/(a*(1 - n))",
+        "(1 - SIN(a*x)^(1 - n))/(a*(n - 1))",
     ),
     (
         "384",
@@ -2147,14 +2119,12 @@ CASES = [
     (
         "393a",
         "INT(1/(COS(a*x)*(1 + SIN(a*x))), x)",
-        "-((SIN(a*x) + 1)*LN(1 - SIN(a*x)) - (SIN(a*x) + 1)*LN(SIN(a*x) + 1) - "
-        "2*SIN(a*x))/(4*a*(SIN(a*x) + 1))",
+        "-(LN(1 - SIN(a*x)) - LN(SIN(a*x) + 1) - 2)/(4*a) - 1/(2*a*(SIN(a*x) + 1))",
     ),
     (
         "393b",
         "INT(1/(COS(a*x)*(1 - SIN(a*x))), x)",
-        "-((SIN(a*x) - 1)*LN(1 - SIN(a*x)) - (SIN(a*x) - 1)*LN(SIN(a*x) + 1) + "
-        "2*SIN(a*x))/(4*a*(SIN(a*x) - 1))",
+        "-(LN(1 - SIN(a*x)) - LN(SIN(a*x) + 1) + 2)/(4*a) - 1/(2*a*(SIN(a*x) - 1))",
     ),
     (
         "394a",
@@ -2179,14 +2149,12 @@ CASES = [
     (
         "396a",
         "INT(SIN(a*x)/(COS(a*x)*(1 + SIN(a*x))), x)",
-        "-((SIN(a*x) + 1)*LN(1 - SIN(a*x)) - (SIN(a*x) + 1)*LN(SIN(a*x) + 1) + "
-        "2*SIN(a*x))/(4*a*(SIN(a*x) + 1))",
+        "1/(2*a*(SIN(a*x) + 1)) - (LN(1 - SIN(a*x)) - LN(SIN(a*x) + 1) + 2)/(4*a)",
     ),
     (
         "396b",
         "INT(SIN(a*x)/(COS(a*x)*(1 - SIN(a*x))), x)",
-        "((SIN(a*x) - 1)*LN(1 - SIN(a*x)) - (SIN(a*x) - 1)*LN(SIN(a*x) + 1) - "
-        "2*SIN(a*x))/(4*a*(SIN(a*x) - 1))",
+        "(LN(1 - SIN(a*x)) - LN(SIN(a*x) + 1) - 2)/(4*a) - 1/(2*a*(SIN(a*x) - 1))",
     ),
     (
         "397a",
@@ -2297,28 +2265,27 @@ CASES = [
     ("425a", "INT(1/(1 + COT(a*x)), x)", "x/2 - LN(COS(a*x) + SIN(a*x))/(2*a)"),
     ("425b", "INT(1/(1 - COT(a*x)), x)", "LN(COS(a*x) - SIN(a*x))/(2*a) + x/2"),
     # -- Integrals of hyperbolic functions -----------------------------------------------
-    ("426", "INT(SINH(a*x), x)", "#e^(a*x)/(2*a) + #e^(-a*x)/(2*a) - 1/a"),
+    ("426", "INT(SINH(a*x), x)", "(#e^(a*x) + #e^(-a*x) - 2)/(2*a)"),
     ("427", "INT(COSH(a*x), x)", "(#e^(a*x) - #e^(-a*x))/(2*a)"),
     (
         "428",
         "INT(SINH(a*x)^2, x)",
-        "#e^(2*a*x)/(8*a) - #e^(-2*a*x)/(8*a) - x/2",
+        "(#e^(2*a*x) - #e^(-2*a*x) - 4*a*x)/(8*a)",
     ),
     (
         "429",
         "INT(COSH(a*x)^2, x)",
-        "#e^(2*a*x)/(8*a) - #e^(-2*a*x)/(8*a) + x/2",
+        "(#e^(2*a*x) - #e^(-2*a*x) + 4*a*x)/(8*a)",
     ),
     (
         "430a@n=3",
         "INT(SINH(a*x)^3, x)",
-        "#e^(3*a*x)/(24*a) - 3*#e^(a*x)/(8*a) - 3*#e^(-a*x)/(8*a) + #e^(-3*a*x)/(24*a) "
-        "+ 2/(3*a)",
+        "(#e^(3*a*x) - 9*#e^(a*x) - 9*#e^(-a*x) + #e^(-3*a*x) + 16)/(24*a)",
     ),
     (
         "431a@n=3",
         "INT(COSH(a*x)^3, x)",
-        "#e^(3*a*x)/(24*a) + 3*#e^(a*x)/(8*a) - 3*#e^(-a*x)/(8*a) - #e^(-3*a*x)/(24*a)",
+        "(#e^(3*a*x) + 9*#e^(a*x) - 9*#e^(-a*x) - #e^(-3*a*x))/(24*a)",
     ),
     (
         "432",
@@ -2333,38 +2300,38 @@ CASES = [
     (
         "434",
         "INT(x*SINH(a*x), x)",
-        "x*(#e^(a*x) + #e^(-a*x))/(2*a) + (#e^(-a*x) - #e^(a*x))/(2*a^2)",
+        "(#e^(a*x)*(a*x - 1) + #e^(-a*x)*(a*x + 1))/(2*a^2)",
     ),
     (
         "435",
         "INT(x*COSH(a*x), x)",
-        "x*(#e^(a*x) - #e^(-a*x))/(2*a) - (#e^(a*x) + #e^(-a*x))/(2*a^2) + 1/a^2",
+        "(#e^(a*x)*(a*x - 1) - #e^(-a*x)*(a*x + 1) + 2)/(2*a^2)",
     ),
     ("436", "INT(TANH(a*x), x)", "(LN(#e^(a*x) + #e^(-a*x)) - LN(2))/a"),
     ("437", "INT(COTH(a*x), x)", "(LN(#e^(a*x) - #e^(-a*x)) - LN(2))/a"),
     (
         "438",
         "INT(TANH(a*x)^2, x)",
-        "x + (#e^(-a*x) - #e^(a*x))/(a*(#e^(a*x) + #e^(-a*x)))",
+        "x + (1 - #e^(2*a*x))/(a*(#e^(2*a*x) + 1))",
     ),
     ("439", "INT(COTH(a*x)^2, x)", "x - 2/(a*#e^(2*a*x) - a)"),
     (
         "440",
         "INT(SINH(a*x)*SINH(b*x), x)",
-        "#e^(a*x)*(#e^(b*x)/(a + b) - #e^(-b*x)/(a - b))/4 + #e^(-a*x)*(#e^(b*x)/(a"
-        " - b) - #e^(-b*x)/(a + b))/4",
+        "(#e^(x*(a + b)) - #e^(-x*(a + b)))/(4*(a + b)) + (#e^(x*(b - a)) - #e^(x*(a -"
+        " b)))/(4*(a - b))",
     ),
     (
         "441",
         "INT(COSH(a*x)*COSH(b*x), x)",
-        "#e^(a*x)*(#e^(b*x)/(a + b) + #e^(-b*x)/(a - b))/4 - #e^(-a*x)*(#e^(b*x)/(a"
-        " - b) + #e^(-b*x)/(a + b))/4",
+        "(#e^(x*(a + b)) - #e^(-x*(a + b)))/(4*(a + b)) + (#e^(x*(a - b)) - #e^(x*(b -"
+        " a)))/(4*(a - b))",
     ),
     (
         "442",
         "INT(COSH(a*x)*SINH(b*x), x)",
-        "#e^(a*x)*(#e^(b*x)/(a + b) - #e^(-b*x)/(a - b))/4 + #e^(-a*x)*(#e^(-b*x)/(a"
-        " + b) - #e^(b*x)/(a - b))/4",
+        "(#e^(x*(a + b)) + #e^(-x*(a + b)))/(4*(a + b)) - (#e^(x*(b - a)) + #e^(x*(a -"
+        " b)))/(4*(a - b))",
     ),
     (
         "443",
@@ -2455,14 +2422,14 @@ CASES = [
     (
         "463",
         "INT(x*#e^(a*x)*SIN(b*x), x)",
-        "-#e^(a*x)*(x*(a^2*b + b^3)*COS(b*x) - 2*a*b*COS(b*x) - x*(a^3"
-        " + a*b^2)*SIN(b*x) - (b^2 - a^2)*SIN(b*x))/(a^4 + 2*a^2*b^2 + b^4)",
+        "-#e^(a*x)*(x*(a^2*b + b^3)*COS(b*x) - 2*a*b*COS(b*x) - x*(a^3 +"
+        " a*b^2)*SIN(b*x) - (b^2 - a^2)*SIN(b*x))/(a^2 + b^2)^2",
     ),
     (
         "464",
         "INT(x*#e^(a*x)*COS(b*x), x)",
-        "#e^(a*x)*(x*(a^3 + a*b^2)*COS(b*x) + (b^2 - a^2)*COS(b*x) + x*(a^2*b"
-        " + b^3)*SIN(b*x) - 2*a*b*SIN(b*x))/(a^4 + 2*a^2*b^2 + b^4)",
+        "#e^(a*x)*(x*(a^3 + a*b^2)*COS(b*x) + (b^2 - a^2)*COS(b*x) + x*(a^2*b +"
+        " b^3)*SIN(b*x) - 2*a*b*SIN(b*x))/(a^2 + b^2)^2",
     ),
     # -- Integrals of logarithmic functions ----------------------------------------------
     ("465", "INT(LN(x), x)", "x*LN(x) - x"),
@@ -2474,7 +2441,7 @@ CASES = [
     (
         "471",
         "INT(x^m*LN(x), x)",
-        "(x^(m + 1)*(m + 1)*LN(x) - x^(m + 1) + 1)/(m^2 + 2*m + 1)",
+        "x^(m + 1)*LN(x)/(m + 1) - x^(m + 1)/(m^2 + 2*m + 1) + 1/(m + 1)^2",
     ),
     (
         "472@n=3,m=2",
@@ -2486,7 +2453,7 @@ CASES = [
     (
         "474",
         "INT(LN(x)/x^m, x)",
-        "(x^(1 - m)*(1 - m)*LN(x) - x^(1 - m) + 1)/(m^2 - 2*m + 1)",
+        "-x^(1 - m)*LN(x)/(m - 1) - x^(1 - m)/(m^2 - 2*m + 1) + 1/(m - 1)^2",
     ),
     ("475@n=3,m=2", "INT(LN(x)^3/x^2, x)", "-(LN(x)^3 + 3*LN(x)^2 + 6*LN(x) + 6)/x"),
     ("476", "INT(x^m/LN(x), x)", "EI((m + 1)*LN(x))"),
@@ -2502,32 +2469,40 @@ CASES = [
     ("486", "INT(COS(LN(x)), x)", "x*COS(LN(x))/2 + x*SIN(LN(x))/2"),
     ("487", "INT(#e^(a*x)*LN(x), x)", "(#e^(a*x)*LN(x) - EI(a*x))/a"),
     # -- Integrals of inverse trigonometric functions ------------------------------------
-    ("488", "INT(ASIN(x/a), x)", "x*ASIN(x/a) + a*SQRT(1 - x^2/a^2)"),
+    ("488", "INT(ASIN(x/a), x)", "x*ASIN(x/a) + SQRT(a^2 - x^2)*SIGN(a)"),
     (
         "489",
         "INT(x*ASIN(x/a), x)",
-        "x^2*ASIN(x/a)/2 + a*x*SQRT(1 - x^2/a^2)/4 - a*LN(2*SQRT(-1/a^2)*SQRT(1 - "
-        "x^2/a^2) - 2*x/a^2)/(4*SQRT(-1/a^2))",
+        "x^2*ASIN(x/a)/2 + x*SQRT(a^2 - x^2)*SIGN(a)/4 + #i*a*ABS(a)*LN(-2*(x -"
+        " #i*SQRT(a^2 - x^2))/a^2)/4",
     ),
     (
         "490",
         "INT(x^2*ASIN(x/a), x)",
-        "x^3*ASIN(x/a)/3 + a*x^2*SQRT(1 - x^2/a^2)/9 + 2*a^3*SQRT(1 - x^2/a^2)/9",
+        "x^3*ASIN(x/a)/3 + 2*a*SQRT(a^2 - x^2)*ABS(a)/9 + x^2*SQRT(a^2 - x^2)*SIGN(a)/9",
     ),
-    ("492", "INT(ASIN(x/a)/x^2, x)", "LN((SQRT(1 - x^2/a^2) - 1)/x)/a - ASIN(x/a)/x"),
-    ("493", "INT(ACOS(x/a), x)", "x*ACOS(x/a) - a*SQRT(1 - x^2/a^2)"),
+    (
+        "492",
+        "INT(ASIN(x/a)/x^2, x)",
+        "LN((SQRT(a^2 - x^2)/ABS(a) - 1)/x)/a - ASIN(x/a)/x",
+    ),
+    ("493", "INT(ACOS(x/a), x)", "x*ACOS(x/a) - SQRT(a^2 - x^2)*SIGN(a)"),
     (
         "494",
         "INT(x*ACOS(x/a), x)",
-        "x^2*ACOS(x/a)/2 - a*x*SQRT(1 - x^2/a^2)/4 + a*LN(2*SQRT(-1/a^2)*SQRT(1 - "
-        "x^2/a^2) - 2*x/a^2)/(4*SQRT(-1/a^2))",
+        "x^2*ACOS(x/a)/2 - x*SQRT(a^2 - x^2)*SIGN(a)/4 - #i*a*ABS(a)*LN(-2*(x -"
+        " #i*SQRT(a^2 - x^2))/a^2)/4",
     ),
     (
         "495",
         "INT(x^2*ACOS(x/a), x)",
-        "x^3*ACOS(x/a)/3 - a*x^2*SQRT(1 - x^2/a^2)/9 - 2*a^3*SQRT(1 - x^2/a^2)/9",
+        "x^3*ACOS(x/a)/3 - 2*a*SQRT(a^2 - x^2)*ABS(a)/9 - x^2*SQRT(a^2 - x^2)*SIGN(a)/9",
     ),
-    ("497", "INT(ACOS(x/a)/x^2, x)", "-ACOS(x/a)/x - LN((SQRT(1 - x^2/a^2) - 1)/x)/a"),
+    (
+        "497",
+        "INT(ACOS(x/a)/x^2, x)",
+        "-ACOS(x/a)/x - LN((SQRT(a^2 - x^2)/ABS(a) - 1)/x)/a",
+    ),
     ("498", "INT(ATAN(x/a), x)", "x*ATAN(x/a) - a*LN(x^2 + a^2)/2"),
     (
         "499",
@@ -2569,11 +2544,16 @@ CASES = [
         "ATAN(x/a)/(2*x^2) + (ATAN(x/ABS(a))/ABS(a) + 1/x)/(2*a) - pi/(4*x^2)",
     ),
     # -- Integrals of inverse hyperbolic (area) functions --------------------------------
-    ("512", "INT(ASINH(x/a), x)", "x*LN(SQRT(x^2/a^2 + 1) + x/a) - a*SQRT(x^2/a^2 + 1)"),
+    (
+        "512",
+        "INT(ASINH(x/a), x)",
+        "x*LN(SQRT(x^2 + a^2)/ABS(a) + x/a) - SQRT(x^2 + a^2)*SIGN(a)",
+    ),
     (
         "513",
         "INT(ACOSH(x/a), x)",
-        "2*x*LN(SQRT(x/a - 1) + SQRT(x/a + 1)) - a*SQRT(x/a + 1)*SQRT(x/a - 1) - LN(2)*x",
+        "2*x*LN(SQRT((x - a)/a) + SQRT((x + a)/a)) - a*SQRT((x + a)/a)*SQRT((x"
+        " - a)/a) - LN(2)*x",
     ),
     (
         "514",
@@ -2643,7 +2623,7 @@ CASES = [
     (
         "D18",
         "INT(COS(a*x)/(1 + x^2), x, 0, inf)",
-        "pi*#e^a/4 - pi*#e^ABS(a)/4 + pi*#e^(-ABS(a))/4 + pi*#e^(-a)/4",
+        "pi*(#e^a - #e^ABS(a) + #e^(-ABS(a)) + #e^(-a))/4",
     ),
     ("D19", "INT(SIN(a*x)^2/x^2, x, 0, inf)", "pi*ABS(a)/2"),
     ("D20a", "INT(SIN(x^2), x, -inf, inf)", "SQRT(2)*SQRT(pi)/2"),
@@ -2661,7 +2641,7 @@ CASES = [
     (
         "D45",
         "INT(1/(1 + 2*x*COS(a) + x^2), x, 0, inf)",
-        "-(2*ASIN(COS(a)) - pi)/(2*ABS(SIN(a)))",
+        "(pi - 2*ASIN(COS(a)))/(2*ABS(SIN(a)))",
     ),
 ]
 
