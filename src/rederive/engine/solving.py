@@ -1942,10 +1942,9 @@ def _on_real_branch(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
 @dataclass(frozen=True)
 class _LambertForm:
     """An equation written as `y^power*#e^(slope*y^degree) = constant` in `y = x +
-    shift`, for a positive integer `power`, a nonzero integer `degree`, which is 1
-    except over the reals, and a nonzero `slope` and `constant`, and the `points` where
-    it holds besides, at which the polynomials multiplying its exponentials both
-    vanish."""
+    shift`, for a positive integer `power`, a nonzero integer `degree` and a nonzero
+    `slope` and `constant`, and the `points` where it holds besides, at which the
+    polynomials multiplying its exponentials both vanish."""
 
     shift: sp.Basic
     power: int
@@ -1969,21 +1968,27 @@ def _lambert(
     """The solutions of `residual = 0` where Lambert W solves it, or None.
 
     That is an equation that comes to `(x + c)^p*#e^(d*x) = k`, for a nonzero integer
-    `p` and nonzero `d` and `k` (see `_lambert_form`). In `y = x + c` it is
-    `y^q*#e^(r*y) = m` with `q` positive, which holds exactly where `y*#e^(r*y/q)` is
-    one of the `q`th roots `s` of `m`, so where `r*y/q` is `LAMBERTW(r*s/q, n)` for an
-    integer `n`: for a nonzero `z`, `w*#e^w = z` holds exactly at the values of W at
-    `z` on its branches (Corless et al., "On the Lambert W function", 1996). Each root
-    `s` gives a family of solutions, written with the branch as the answer's arbitrary
-    integer: `x*#e^x = -1` is `x = LAMBERTW(-1, @n1)`, and `2^x = x^6` has six
-    families. Where both polynomials of the equation vanish, it holds whatever its
-    exponentials are, so `x^2*#e^x = x` has 0 as a solution besides.
+    `p` and nonzero `d` and `k`, or to `(x + c)^p*#e^(d*(x + c)^n) = k` for a nonzero
+    integer `n` (see `_lambert_form`). In `y = x + c` it is `y^q*#e^(r*y^n) = m` with
+    `q` positive, which holds exactly where `y*#e^(r*y^n/q)` is one of the `q`th roots
+    `s` of `m`. The `n`th power of that is `u*#e^(n*r*u/q) = s^n` in `u = y^n`, so
+    `n*r*u/q` is `w = LAMBERTW(n*r*s^n/q, j)` for an integer `j`: for a nonzero `z`,
+    `w*#e^w = z` holds exactly at the values of W at `z` on its branches (Corless et
+    al., "On the Lambert W function", 1996). Of the `n`th roots of `u` the equation
+    itself picks the one that solves it, `y = s*#e^(-r*u/q) = s*#e^(-w/n)`. Each such
+    `y` is a solution: its `n`th power is `s^n*#e^(-w)`, which is `u` as `w*#e^w =
+    n*r*s^n/q`, and so `y*#e^(r*y^n/q)` is `s`. So the solutions are exactly a family
+    for each root `s`, written with the branch as the answer's arbitrary integer:
+    `x*#e^x = -1` is `x = LAMBERTW(-1, @n1)`, `2^x = x^6` has six families, and
+    `x*#e^(x^2) = 1` is `x = #e^(-LAMBERTW(2, @n1)/2)`. Where both polynomials of the
+    equation vanish, it holds whatever its exponentials are, so `x^2*#e^x = x` has 0 as
+    a solution besides.
 
     The real members of the families are listed beside them, though each is one of
     their members: W at a number on a branch named by an arbitrary integer is no number
     approX can give, while a real member is, so `x*#e^x = 1` is `x = LAMBERTW(1)` and
     `x = LAMBERTW(1, @n1)`, and approximated, `x = 0.5671432904` beside the family. A
-    real `y` makes `y*#e^(r*y/q)` a real root of `m`, and W at a real `z` is real on
+    real `y` makes `y*#e^(r*y^n/q)` a real root of `m`, and W at a real `z` is real on
     branch 0 where `z >= -#e^(-1)`, on branch -1 where `-#e^(-1) <= z < 0`, and on no
     other. That is decided exactly, and a real member is written as the rational
     number it is, where that is proved (see `_lambert_rational`): `2^x = x^2` has 2
@@ -1998,18 +2003,14 @@ def _lambert(
     the condition that it is real (see `_reality`), so `x*#e^x = a` has `LAMBERTW(a)`
     where `a >= -#e^(-1)`; within bounds such an equation gives None.
 
-    There the exponential may also be of a power of `y`, in an equation without
-    parameters but in `c`: `y^q*#e^(r*y^n) = m`, for a nonzero integer `n`. It holds
-    where `y*#e^(r*y^n/q)` is a real `q`th root `s` of `m`. That `y` has the sign of `s`,
-    and among the reals of one sign the `n`th power is one-to-one, for an even or a
-    negative `n` too, so nothing is lost or added by raising both sides to it: `u = y^n`
-    solves `u*#e^(n*r*u/q) = s^n`, and `y` is the `n`th root of `u` with the sign of `s`.
-    So `x^8*#e^(x^3) = 1/2` has three real solutions, one for the positive root `s` and
-    two for the negative. Over the complexes the `n`th power is not one-to-one, and such
-    an equation gives None.
+    A real `y` has the sign of `s`, and among the reals of one sign the `n`th power is
+    one-to-one, for an even or a negative `n` too, so a real member is written as the
+    `n`th root of `u` with that sign. `x^8*#e^(x^3) = 1/2` has three, one for the
+    positive root `s` and two for the negative. For an `n` other than 1 they are decided
+    only where `d` and `k` are numbers.
     """
     bounded = _WITHIN.get() is not None
-    form = _lambert_form(residual, variable, divisors, real or bounded)
+    form = _lambert_form(residual, variable, divisors)
     if form is None:
         return None
     try:
@@ -2025,28 +2026,61 @@ def _lambert(
         families = _lambert_families(form, variable)
     except Exception:
         return None
-    if families is None:
-        return None
     return list(dict.fromkeys([*form.points, *(members or []), *families]))
 
 
-def _lambert_families(form: _LambertForm, variable: sp.Symbol) -> list[sp.Basic] | None:
+def _lambert_families(form: _LambertForm, variable: sp.Symbol) -> list[sp.Basic]:
     """A family of solutions of `form` over the complexes for each root of its
-    constant, written with the answer's arbitrary integer. The roots are those `x^q =
-    m` is solved with, and each argument of W is multiplied out, so that those of the
-    families of one equation are written alike."""
-    root = sp.Dummy("s")
-    roots = _values(root**form.power - form.constant, root)
-    if not isinstance(roots, sp.FiniteSet) or len(roots) != form.power:
-        return None
-    scale = form.slope / form.power
-    families = [
-        sp.LambertW(sp.expand(scale * value, log=False), _FAMILY_INDEX) / scale
-        - form.shift
-        for value in roots.args
-    ]
+    constant, written with the answer's arbitrary integer (see `_lambert`). Each
+    argument of W is multiplied out, so that those of the families of one equation are
+    written alike. Where `y` or `1/y` is a multiple of W, it is written so."""
+    scale = form.degree * form.slope / form.power
+    roots = _complex_roots(form.constant, form.power, form.degree)
     integer = _integer_of(variable)
-    return [family.xreplace({_FAMILY_INDEX: integer}) for family in families]
+    families = []
+    for root, raised in roots:
+        lambert = sp.LambertW(sp.expand(scale * raised, log=False), integer)
+        if abs(form.degree) == 1:
+            member = (lambert / scale) ** form.degree
+        else:
+            member = root * sp.exp(-lambert / form.degree)
+        families.append(member - form.shift)
+    return families
+
+
+def _complex_roots(
+    constant: sp.Basic, power: int, degree: int
+) -> list[tuple[sp.Basic, sp.Basic]]:
+    """The `power`th roots of the nonzero `constant`, each with its `degree`th power,
+    which needs no multiplying out: the roots are one of them turned by fractions of a
+    full turn. That one is the product of `b^(e/power)` for each factor `b^e` of the
+    constant, so `a` for `a^2` and not `ABS(a)`. A number at a rational angle has the
+    turned root of its modulus instead, so `#i` has the cube root `(SQRT(3) + #i)/2`."""
+    factored = sp.factor(constant) if constant.free_symbols else constant
+    number, rest = factored.as_independent(*constant.free_symbols, as_Add=False)
+    start = _half_turns(number)
+    if start is None:
+        start = sp.S.Zero
+    else:
+        number = sp.Abs(number)
+    factors = [factor.as_base_exp() for factor in (number, *sp.Mul.make_args(rest))]
+
+    def turned(exponent: int, turn: int) -> sp.Basic:
+        angle = sp.pi * (exponent * (start + 2 * turn) / power % 2)
+        size = sp.Mul(*(base ** (own * exponent / power) for base, own in factors))
+        return size * (sp.cos(angle) + sp.I * sp.sin(angle))
+
+    return [(turned(1, turn), turned(degree, turn)) for turn in range(power)]
+
+
+def _half_turns(number: sp.Basic) -> sp.Rational | None:
+    """The angle of the nonzero `number` in the complex plane in half turns, where that is
+    a rational number: 1 for a negative number and 1/2 for `#i`. None for any other."""
+    sign = proved_sign(number)
+    if sign is not None:
+        return sp.Integer((1 - sign) // 2)
+    turns = sp.arg(number) / sp.pi
+    return turns if turns.is_Rational else None
 
 
 def _lambert_members(form: _LambertForm, conditional: bool) -> list[sp.Basic] | None:
@@ -2054,7 +2088,10 @@ def _lambert_members(form: _LambertForm, conditional: bool) -> list[sp.Basic] | 
     exactly (see `_lambert`). With `conditional`, for a solve over the reals without
     bounds, a member at an argument of W with parameters is offered on both real
     branches, for the condition under which it is real to be stated; otherwise there
-    is none such."""
+    is none such. Where the exponential isn't of `y` itself they are decided only for
+    a `slope` and a `constant` without parameters."""
+    if form.degree != 1 and (form.slope.free_symbols or form.constant.free_symbols):
+        return None
     if not (_real_valued(form.shift) and _real_valued(form.slope)):
         return None
     roots = _real_roots(form.constant, form.power)
@@ -2189,30 +2226,25 @@ def _lambert_form(
     residual: sp.Basic,
     variable: sp.Symbol,
     divisors: tuple[sp.Basic, ...],
-    real: bool,
 ) -> _LambertForm | None:
-    """`residual = 0` as the equation `_lambert` solves, over the reals with `real`, or
-    None if it isn't one.
+    """`residual = 0` as the equation `_lambert` solves, or None if it isn't one.
 
-    Over the reals an exponential of a negative power of `x` is one of a positive power
-    of `v = 1/x`: `x^2*#e^(1/x) = 5` is `v^2*#e^(-v) = 1/5`. The equation is undefined
-    at `x = 0`, and `v = 0` is no `x`.
+    An exponential of a negative power of `x` is one of a positive power of `v = 1/x`:
+    `x^2*#e^(1/x) = 5` is `v^2*#e^(-v) = 1/5`. The equation is undefined at `x = 0`, and
+    `v = 0` is no `x`.
     """
     if not _lambert_shaped(residual, variable):
         return None
-    form = _polynomial_lambert_form(residual, variable, divisors, real)
-    if form is not None or not real:
+    form = _polynomial_lambert_form(residual, variable, divisors)
+    if form is not None:
         return form
     reciprocal = {variable: 1 / variable}
     form = _polynomial_lambert_form(
         residual.xreplace(reciprocal),
         variable,
         tuple(_named_as(divisor, variable).xreplace(reciprocal) for divisor in divisors),
-        real,
     )
     if form is None or form.shift != 0:
-        return None
-    if form.slope.free_symbols or form.constant.free_symbols:
         return None
     return _LambertForm(
         form.shift,
@@ -2228,24 +2260,20 @@ def _polynomial_lambert_form(
     residual: sp.Basic,
     variable: sp.Symbol,
     divisors: tuple[sp.Basic, ...],
-    real: bool,
 ) -> _LambertForm | None:
     """`_lambert_form` for an equation whose exponents are polynomials in `x`.
 
     Its numerator, multiplied out, must be a sum of terms each a power of `x` times
     exponentials and factors free of `x`, of two kinds by the part of their exponents
-    in `x` (see `_exponential_classes`): `P*#e^(u + d*x) + Q*#e^u` for polynomials `P`
-    and `Q`, which is zero where `P*#e^(d*x) = -Q`. Where `-Q/P` is `a*(x + c)^p`, the
-    equation is that power times `a` equated to `#e^(d*x)`, except where `P` and `Q`
-    both vanish, where it holds besides, and the identity `Q + a*(x + c)^p*P = 0` is
+    in `x` (see `_exponential_classes`): `P*#e^(u + v) + Q*#e^u` for polynomials `P`
+    and `Q`, which is zero where `P*#e^v = -Q`. There `v` must be `d*x`, or `d*(x +
+    c)^n` and a constant for a positive integer `n`, and `-Q/P` must be `a*(x + c)^p`.
+    Then the equation is that power times `a` equated to `#e^v`, except where `P` and
+    `Q` both vanish, where it holds besides, and the identity `Q + a*(x + c)^p*P = 0` is
     checked exactly. Everything the equation divides by, its denominator and its
     `divisors`, must vanish at no solution (see `_poles_avoided`), and the slope `d`
     and the constant `k` must not be zero, which for a value with a parameter is taken
     to hold generically, as solving `#e^y = x` takes it.
-
-    With `real` the exponents may differ by `d*(x + c)^n` and a constant instead, for a
-    positive integer `n` and the `c` of the power, where `d` and `k` are numbers if `n`
-    isn't 1.
     """
     try:
         numerator, denominator = sp.fraction(sp.together(residual))
@@ -2255,7 +2283,7 @@ def _polynomial_lambert_form(
         (upper_part, upper), (lower_part, lower) = classes
         difference = sp.Poly(sp.expand(upper_part - lower_part), variable)
         degree = difference.degree()
-        if degree < 1 or degree != 1 and not real:
+        if degree < 1:
             return None
         slope = difference.LC()
         found = _linear_power(sp.cancel(-lower / upper), variable)
@@ -2276,8 +2304,6 @@ def _polynomial_lambert_form(
             power, rate, constant = exponent, -slope, sp.exp(-offset) / scale
         else:
             power, rate, constant = -exponent, slope, scale * sp.exp(offset)
-        if degree != 1 and (rate.free_symbols or constant.free_symbols):
-            return None
         if not (_nonzero(slope) and _nonzero(constant)):
             return None
         divided = [
@@ -6961,7 +6987,7 @@ def _triangular(
         }
         if (
             _in_periodic_function(residual, variable)
-            and _lambert_form(residual, variable, (), real) is None
+            and _lambert_form(residual, variable, ()) is None
             and (parameters != {variable} or _kernel_families(residual, variable) is None)
         ):
             # Its families of solutions aren't known, or it has parameters, and the

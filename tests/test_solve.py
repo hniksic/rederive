@@ -14,6 +14,7 @@ the last digit of a rounded root.
 
 from __future__ import annotations
 
+import cmath
 import itertools
 import re
 
@@ -1032,6 +1033,11 @@ LAMBERT_SYSTEMS = [
         "[x = LAMBERTW(1) AND y = LAMBERTW(1)]",
     ),
     ("SOLVE([x*EXP(x) = -1, y = x], [x, y], Real)", "[]"),
+    (
+        "SOLVE([x*EXP(x^2) = -1, y = 2*x], [x, y])",
+        "[x = -SQRT(2)*SQRT(LAMBERTW(2))/2 AND y = -SQRT(2)*SQRT(LAMBERTW(2)),"
+        " x = -#e^(-LAMBERTW(2, @n1)/2) AND y = -2*#e^(-LAMBERTW(2, @n1)/2)]",
+    ),
     # Both real branches, each where it is real, as `x*#e^x = a` alone has them.
     (
         "SOLVE([x*EXP(x) = a, y = x], [x, y], Real)",
@@ -1281,7 +1287,9 @@ def test_a_solution_angle_is_shown_in_whatever_unit_the_angle_setting_says():
 # An equation that comes to `(x + c)^p*#e^(d*x) = k` is `y^q*#e^(r*y) = m` in `y = x + c`,
 # which holds where `r*y/q` is W at `r*s/q` for a `q`th root `s` of `m`, on any branch:
 # a family of solutions for each root, written with the branch as the answer's arbitrary
-# integer (see `solving._lambert`). Sympy's solve gives W on the real branches only, and
+# integer (see `solving._lambert`). With `y^n` in the exponential, `n*r*y^n/q` is a value
+# `w` of W at `n*r*s^n/q`, and the equation gives `y = s*#e^(-w/n)`, one solution for
+# each value. Sympy's solve gives W on the real branches only, and
 # of the roots the principal one only. The real members of the families come first,
 # though each is one of their members, since they are numbers approX can give, and W on
 # the branch `@n1` is none; the solutions of `SOLVE(u, x, Real)` are those members alone.
@@ -1373,6 +1381,73 @@ LAMBERT = [
     ),
     # The double root 0 is the member of the family on the branches 0 and -1.
     ("#e^x = x + 1", ["x = 0", "x = -LAMBERTW(-#e^(-1), @n1) - 1"]),
+    # The roots of `#i`, and of the square of a parameter, are written out.
+    (
+        "x^3*#e^x = #i",
+        [
+            "x = 3*LAMBERTW(-#i/3, @n1)",
+            "x = 3*LAMBERTW(-SQRT(3)/6 + #i/6, @n1)",
+            "x = 3*LAMBERTW(SQRT(3)/6 + #i/6, @n1)",
+        ],
+    ),
+    (
+        "x^2*#e^x = a^2",
+        ["x = 2*LAMBERTW(-a/2, @n1)", "x = 2*LAMBERTW(a/2, @n1)"],
+    ),
+    # An exponential of a power.
+    (
+        "x*EXP(x^2) = 1",
+        ["x = SQRT(2)*SQRT(LAMBERTW(2))/2", "x = #e^(-LAMBERTW(2, @n1)/2)"],
+    ),
+    (
+        "x^2*EXP(x^2) = 1",
+        [
+            "x = -SQRT(LAMBERTW(1))",
+            "x = SQRT(LAMBERTW(1))",
+            "x = -#e^(-LAMBERTW(1, @n1)/2)",
+            "x = #e^(-LAMBERTW(1, @n1)/2)",
+        ],
+    ),
+    # Each root of the constant has its own argument of W.
+    (
+        "x^3*EXP(x^2) = -1",
+        [
+            "x = -SQRT(6)*SQRT(LAMBERTW(2/3))/2",
+            "x = (1 - SQRT(3)*#i)*#e^(-LAMBERTW(-1/3 - SQRT(3)*#i/3, @n1)/2)/2",
+            "x = (1 + SQRT(3)*#i)*#e^(-LAMBERTW(-1/3 + SQRT(3)*#i/3, @n1)/2)/2",
+            "x = -#e^(-LAMBERTW(2/3, @n1)/2)",
+        ],
+    ),
+    # No real member, a non-real constant and a parameter.
+    ("x*EXP(-x^2) = 1", ["x = #e^(-LAMBERTW(-2, @n1)/2)"]),
+    ("x*EXP(x^2) = #i", ["x = #i*#e^(-LAMBERTW(-2, @n1)/2)"]),
+    ("x*EXP(x^2) = a", ["x = a*#e^(-LAMBERTW(2*a^2, @n1)/2)"]),
+    (
+        "x^2*EXP(x^2) = (a + 1)^2*#i",
+        [
+            "x = -SQRT(2)*(1 + #i)*#e^(-LAMBERTW(#i*(a^2 + 2*a + 1), @n1)/2)*(a + 1)/2",
+            "x = SQRT(2)*(1 + #i)*#e^(-LAMBERTW(#i*(a^2 + 2*a + 1), @n1)/2)*(a + 1)/2",
+        ],
+    ),
+    # A negative power, whose reciprocal is a multiple of W for `1/x`.
+    ("x*EXP(1/x) = a", ["x = -1/LAMBERTW(-1/a, @n1)"]),
+    (
+        "x*EXP(1/x^2) = 3",
+        [
+            "x = SQRT(2)/SQRT(-LAMBERTW(-2/9, -1))",
+            "x = SQRT(2)/SQRT(-LAMBERTW(-2/9))",
+            "x = 3*#e^(LAMBERTW(-2/9, @n1)/2)",
+        ],
+    ),
+    # Both sides vanish at 0.
+    (
+        "x^3*EXP(x^2) = x^2",
+        [
+            "x = 0",
+            "x = SQRT(2)*SQRT(LAMBERTW(2))/2",
+            "x = #e^(-LAMBERTW(2, @n1)/2)",
+        ],
+    ),
 ]
 
 
@@ -1491,10 +1566,9 @@ LAMBERT_REAL_POWERS = [
         "SOLVE([x^3*#e^(x^3) = 2, y = x + 1], [x, y], Real)",
         "[x = LAMBERTW(2)^(1/3) AND y = LAMBERTW(2)^(1/3) + 1]",
     ),
-    # Powers of two different sums, a constant with a parameter, and the complexes.
+    # Powers of two different sums, and a constant with a parameter.
     ("SOLVE((x - 2)*#e^(x^2) = 1, x, Real)", "#e^(x^2)*(x - 2) = 1"),
     ("SOLVE(x^2*#e^(x^3) = a, x, Real)", "x^2*#e^(x^3) - a = 0"),
-    ("SOLVE(EXP(x^3)*x^8 = 1/2, x)", "2*x^8*#e^(x^3) = 1"),
 ]
 
 
@@ -1539,6 +1613,55 @@ def test_real_solutions_with_an_exponential_of_a_power_are_all_found():
         assert len({sp.N(value, 20) for value in values}) == len(values)
         for value in values:
             assert value.is_real and abs(sp.N(residual.subs(x, value), 40)) < 1e-30
+
+
+def test_complex_solutions_with_an_exponential_of_a_power_are_all_found():
+    """`x^p*#e^(d*x^n) = k` over the complexes: each member of the families solves it,
+    no two are the same, and in a disk around 0 there are as many as the argument
+    principle counts, by the turns of `x^p*#e^(d*x^n) - k` along its edge, where a
+    negative `p` makes a pole of order `-p` at 0. For a negative `n` the disk is one of
+    `v = 1/x`. A numeric check of what is exact by construction, here only."""
+
+    def count(p, n, d, k, radius):
+        angles = (2 * cmath.pi * step / 4000 for step in range(4001))
+        values = []
+        for angle in angles:
+            v = radius * cmath.exp(1j * angle)
+            values.append(v**p * cmath.exp(d * v**n) - k)
+        turns = [cmath.phase(b / a) for a, b in itertools.pairwise(values)]
+        assert max(map(abs, turns)) < 1
+        return round(sum(turns) / (2 * cmath.pi)) + max(-p, 0)
+
+    x = sp.Symbol("x", real=True)
+    slopes, constants = (1, -sp.I / 2), (-sp.I, sp.Rational(-1, 8), 2 + sp.I)
+    for p, n in itertools.product((-3, -2, -1, 1, 2, 3, 4), (-3, -2, -1, 2, 3, 4)):
+        for d, k in itertools.product(slopes, constants):
+            found = solving._lambert(x**p * sp.exp(d * x**n) - k, x, (), False)
+            assert found is not None
+            families = [value for value in found if value.free_symbols]
+            assert len(families) == abs(p)
+            members = []
+            for family in families:
+                (index,) = family.free_symbols
+                member = sp.lambdify(index, family, "mpmath")
+                members += [complex(member(branch)) for branch in range(-6, 7)]
+            slope, constant = complex(d), complex(k)
+            for member in members:
+                value = member**p * cmath.exp(slope * member**n)
+                assert abs(value - constant) < 1e-8
+            # W is above 30 in size on the branches past 6. The edge is where it is
+            # between 10 and 20, in the widest gap between two members.
+            sign = 1 if n > 0 else -1
+            low, high = (
+                abs(size * p / (n * slope)) ** (1 / abs(n)) for size in (10, 20)
+            )
+            sizes = sorted(abs(member) ** sign for member in members)
+            sizes = [low, *(size for size in sizes if low < size < high), high]
+            gaps = itertools.pairwise(sizes)
+            radius = sum(max(gaps, key=lambda gap: gap[1] - gap[0])) / 2
+            inside = [member for member in members if abs(member) ** sign < radius]
+            assert all(abs(a - b) > 1e-8 for a, b in itertools.combinations(inside, 2))
+            assert len(inside) == count(sign * p, abs(n), slope, constant, radius)
 
 
 LAMBERT_ANSWERS = [
