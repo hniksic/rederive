@@ -1722,7 +1722,7 @@ def test_a_polar_curve_traced_says_the_coordinate_its_expression_gives():
     assert (answer["x"], answer["y"]) == pytest.approx((0.0, 2.0), abs=1e-9)
 
 
-def test_an_implicit_curve_comes_back_as_a_contour_of_segments():
+def test_an_implicit_curve_comes_back_as_a_contour():
     answer = _answered(
         _sample("x^2 + y^2 = 4", kind=PlotKind.IMPLICIT, variables=("x", "y"))
     )

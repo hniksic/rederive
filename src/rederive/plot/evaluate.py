@@ -1567,7 +1567,7 @@ def grid_eval(
     """Evaluate `f` over a rectangle, for plots that are areas rather than lines.
 
     Returns the two axis vectors and the `nx` by `ny` value array indexed `[i, j]` for
-    x[i], y[j], as `isocurve`, `ImageItem` and the surface mesh expect. Non-real and
+    x[i], y[j], as `contour`, `ImageItem` and the surface mesh expect. Non-real and
     non-finite values are NaN, leaving holes in contours and meshes. For a `Located`,
     x and y are the parameters and each value is a point, with a last axis of three.
     """

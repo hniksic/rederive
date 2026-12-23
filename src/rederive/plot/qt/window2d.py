@@ -67,6 +67,7 @@ from rederive.plot.appearance import (
     STEP_FAST_SHARE,
     STEP_SHARE,
 )
+from rederive.plot.contour import contour
 from rederive.plot.model import (
     ANGLE,
     FIELDS,
@@ -1334,14 +1335,14 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
     def _shaded(self, plot: Drawn, answer: Any) -> None:
         """Draw an implicit contour or a region from the evaluated grids.
 
-        A contour is drawn as line segments separated by NaNs. A region is an image
+        A contour is drawn as a stroke with NaNs between its pieces. A region is an image
         behind the curves, one pixel per cell of its one grid, stretched over the
         evaluated rectangle.
         """
         plot.closure, grids = answer
         if plot.kind is PlotKind.IMPLICIT:
             # A contour per grid, which together are the curve (see `resample._field`).
-            pieces = [_contour(*grid) for grid in grids]
+            pieces = [contour(*grid) for grid in grids]
             plot.xs = np.concatenate([piece[0] for piece in pieces])
             plot.ys = np.concatenate([piece[1] for piece in pieces])
             plot.item.setData(plot.xs, plot.ys, connect="finite")
@@ -2604,62 +2605,6 @@ class Bounds(Sheet):
     def typed(self) -> tuple[str, ...]:
         """The texts of the four fields, in `ORDER`."""
         return self.said(self.ORDER)
-
-
-def _contour(
-    xs: np.ndarray, ys: np.ndarray, values: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """The zero contour of a grid, as one stroke with NaN gaps between pieces.
-
-    `isocurve` is pyqtgraph's marching squares, which returns array index coordinates,
-    converted here to x and y. Connected paths are requested rather than separate
-    segments, which would be much slower to draw.
-    """
-    if values.shape[0] < 2 or values.shape[1] < 2:
-        return np.empty(0), np.empty(0)
-    across = (float(xs[-1]) - float(xs[0])) / (len(xs) - 1)
-    up = (float(ys[-1]) - float(ys[0])) / (len(ys) - 1)
-    # Comparisons with NaN are false, so marching squares would treat a hole in the
-    # domain as a huge negative region. Replace NaN with a large finite value instead
-    # (infinity would make the interpolation NaN); the spurious contour around the
-    # hole is removed below.
-    real = np.isfinite(values)
-    if not real.any():
-        return np.empty(0), np.empty(0)
-    outside = 1e6 * max(float(np.max(np.abs(values[real]))), 1.0)
-    pieces = pg.functions.isocurve(np.where(real, values, outside), 0.0, connected=True)
-    drawn_x: list[np.ndarray] = []
-    drawn_y: list[np.ndarray] = []
-    for path in pieces:
-        if len(path) < 2:
-            continue
-        points = np.asarray(path, dtype=np.float64)
-        keep = _surrounded(points, real)
-        here = np.where(keep, float(xs[0]) + points[:, 0] * across, np.nan)
-        there = np.where(keep, float(ys[0]) + points[:, 1] * up, np.nan)
-        drawn_x.append(np.append(here, np.nan))
-        drawn_y.append(np.append(there, np.nan))
-    if not drawn_x:
-        return np.empty(0), np.empty(0)
-    return np.concatenate(drawn_x), np.concatenate(drawn_y)
-
-
-def _surrounded(points: np.ndarray, real: np.ndarray) -> np.ndarray:
-    """Which contour points have the function defined at all four surrounding nodes.
-
-    Points next to a hole are the hole's boundary, not real contour points, and are
-    dropped: `SQRT(x) = y` begins at the origin, rather than having a wall along the y
-    axis.
-    """
-    highest = (real.shape[0] - 1, real.shape[1] - 1)
-    low = [np.clip(np.floor(points[:, n]).astype(int), 0, highest[n]) for n in (0, 1)]
-    high = [np.clip(np.ceil(points[:, n]).astype(int), 0, highest[n]) for n in (0, 1)]
-    return (
-        real[low[0], low[1]]
-        & real[high[0], low[1]]
-        & real[low[0], high[1]]
-        & real[high[0], high[1]]
-    )
 
 
 def _shading(inside: np.ndarray, color: str) -> np.ndarray:

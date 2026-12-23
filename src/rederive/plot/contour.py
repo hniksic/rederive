@@ -1,10 +1,10 @@
 """Marching squares: where a grid of values crosses zero, cell by cell.
 
-Shared by the browser's implicit curves, whose zero contour is drawn as a stroke (the
-desktop gets that from pyqtgraph), and by implicit surfaces, whose mesh lines are the
-zero contours of slices of their grid (see `plot/surface.py`). A slice of the grid is
-a face of its cubes, so the lines found here lie on the edges of the surface's
-triangles, which marching cubes builds by the same rule.
+Shared by implicit curves, whose zero contour both the desktop and the browser draw as
+a stroke, and by implicit surfaces, whose mesh lines are the zero contours of slices of
+their grid (see `plot/surface.py`). A slice of the grid is a face of its cubes, so the
+lines found here lie on the edges of the surface's triangles, which marching cubes
+builds by the same rule.
 
 Pure numpy, so the browser's worker runs the same module.
 """
@@ -20,23 +20,24 @@ __all__ = ["BOTTOM", "CASES", "LEFT", "RIGHT", "TOP", "contour", "crossed"]
 #: at the higher y, and along y at the lower x. Marching squares crosses at most two.
 BOTTOM, RIGHT, TOP, LEFT = 0, 1, 2, 3
 
-#: Edge pairs the contour crosses for each of the sixteen corner sign combinations,
-#: bit k set where corner k is positive. In the two ambiguous saddle cases (opposite
-#: corners positive), the segments always cut off the negative corners, rather than
-#: following the center value, so contours don't flicker as the grid changes during a
-#: drag, and the faces of an implicit surface's cubes are cut the same way from both
-#: sides.
+#: Edge pairs the contour crosses for each of the sixteen corner sign combinations, bit k
+#: set where corner k is positive. Each pair runs with the positive side on its right, so
+#: that a segment ends on the edge where the next cell's begins. In the two ambiguous
+#: saddle cases (opposite corners positive), the segments always cut off the negative
+#: corners, rather than following the center value, so contours don't flicker as the grid
+#: changes during a drag, and the faces of an implicit surface's cubes are cut the same
+#: way from both sides.
 CASES: dict[int, tuple[tuple[int, int], ...]] = {
     1: ((LEFT, BOTTOM),),
     2: ((BOTTOM, RIGHT),),
     3: ((LEFT, RIGHT),),
     4: ((RIGHT, TOP),),
-    5: ((LEFT, TOP), (BOTTOM, RIGHT)),
+    5: ((LEFT, TOP), (RIGHT, BOTTOM)),
     6: ((BOTTOM, TOP),),
     7: ((LEFT, TOP),),
     8: ((TOP, LEFT),),
     9: ((TOP, BOTTOM),),
-    10: ((TOP, RIGHT), (LEFT, BOTTOM)),
+    10: ((TOP, RIGHT), (BOTTOM, LEFT)),
     11: ((TOP, RIGHT),),
     12: ((RIGHT, LEFT),),
     13: ((RIGHT, BOTTOM),),
@@ -87,11 +88,11 @@ def crossed(
 def contour(
     xs: np.ndarray, ys: np.ndarray, values: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Compute the zero contour of a grid as one stroke with gaps between segments.
+    """Compute the zero contour of a grid as one stroke, with a NaN after each piece.
 
     The segments are those `crossed` finds, each end placed on its edge by linear
-    interpolation. They are left unjoined, since joining them into paths would make
-    no visible difference.
+    interpolation. They are joined into paths, which Qt draws in half the time it takes
+    for as many separate segments.
     """
     values = np.asarray(values, dtype=np.float64)
     i, j, first, second = crossed(values)
@@ -99,16 +100,19 @@ def contour(
         return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
     across = (float(xs[-1]) - float(xs[0])) / (len(xs) - 1)
     up = (float(ys[-1]) - float(ys[0])) / (len(ys) - 1)
-    edges = _crossings(_corners(values), float(xs[0]), float(ys[0]), across, up)
-    gap = np.full(i.size, np.nan)
-    drawn = []
-    for along in (0, 1):
-        placed = np.stack([np.broadcast_to(edge[along], edge[0].shape) for edge in edges])
-        # Three entries per segment: the two ends and a NaN gap that keeps the next
-        # segment from being joined to it.
-        ends = (placed[first, i, j], placed[second, i, j], gap)
-        drawn.append(np.stack(ends, axis=1).ravel())
-    return drawn[0], drawn[1]
+    width = values.shape[1]
+    path = _joined(_numbered(i, j, first, width), _numbered(i, j, second, width))
+    gap = path < 0
+    node, rising = np.divmod(np.where(gap, 0, path), 2)
+    i, j = np.divmod(node, width)
+    # The two ends of a crossed edge are finite, and only one of them is above zero, so
+    # they differ. Where their difference overflows, the share is 0.
+    here, there = values[i, j], values[i + (rising == 0), j + rising]
+    with np.errstate(all="ignore"):
+        share = here / (here - there)
+    x = float(xs[0]) + (i + np.where(rising, 0.0, share)) * across
+    y = float(ys[0]) + (j + np.where(rising, share, 0.0)) * up
+    return np.where(gap, np.nan, x), np.where(gap, np.nan, y)
 
 
 def _corners(values: np.ndarray) -> tuple[np.ndarray, ...]:
@@ -117,28 +121,33 @@ def _corners(values: np.ndarray) -> tuple[np.ndarray, ...]:
     return (values[:-1, :-1], values[1:, :-1], values[1:, 1:], values[:-1, 1:])
 
 
-def _crossings(
-    corners: tuple[np.ndarray, ...], x0: float, y0: float, across: float, up: float
-) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Linearly interpolate where the contour meets each of a cell's four edges.
+def _numbered(i: np.ndarray, j: np.ndarray, edge: np.ndarray, width: int) -> np.ndarray:
+    """The numbers of the edges `edge` of cells `i`, `j` in the whole grid, `width`
+    nodes along y, where the two cells an edge lies between give it the same number.
 
-    All four are computed for every cell, which is simpler than computing only the
-    ones each case needs, and cheap for grids of at most a quarter million cells.
+    The edge along x from node `i, j` is `2*(i*width + j)`, and the one along y is one
+    more.
     """
-    shape = corners[0].shape
-    i = np.arange(shape[0], dtype=np.float64)[:, None] + np.zeros(shape[1])
-    j = np.arange(shape[1], dtype=np.float64)[None, :] + np.zeros((shape[0], 1))
-    left, bottom = x0 + i * across, y0 + j * up
+    i = i + (edge == RIGHT)
+    j = j + (edge == TOP)
+    return 2 * (i * width + j) + ((edge == LEFT) | (edge == RIGHT))
 
-    def between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-        with np.errstate(all="ignore"):
-            span = b - a
-            share = np.where(span == 0.0, 0.5, -a / np.where(span == 0.0, 1.0, span))
-        return np.clip(share, 0.0, 1.0)
 
-    return [
-        (left + between(corners[0], corners[1]) * across, bottom),
-        (left + across, bottom + between(corners[1], corners[2]) * up),
-        (left + between(corners[3], corners[2]) * across, bottom + up),
-        (left, bottom + between(corners[0], corners[3]) * up),
-    ]
+def _joined(starts: np.ndarray, ends: np.ndarray) -> np.ndarray:
+    """The segments from `starts` to `ends` as paths, with -1 after each.
+
+    At most one segment starts at an edge and at most one ends there (see `CASES`). A
+    path begins at an edge where no segment ends, or anywhere on a closed curve, whose
+    path returns to the edge it began at.
+    """
+    after = dict(zip(starts.tolist(), ends.tolist(), strict=True))
+    path: list[int] = []
+    for start in np.setdiff1d(starts, ends).tolist() + starts.tolist():
+        if start not in after:
+            continue
+        at: int | None = start
+        while at is not None:
+            path.append(at)
+            at = after.pop(at, None)
+        path.append(-1)
+    return np.array(path, dtype=np.int64)

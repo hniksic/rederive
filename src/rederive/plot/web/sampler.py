@@ -20,9 +20,9 @@ For everything in a 3D window, the answer is the geometry from `plot/surface.py`
 (triangles, wireframe and per-vertex colors) rather than the sampled grid; the page only
 displays and rotates it.
 
-Two things the desktop gets from pyqtgraph are done here: the zero contour of an
-implicit plot, by the marching squares in `plot/contour.py`, and region shading sent as
-the boolean grid itself, one byte per cell, for the page to render as an image.
+The zero contour of an implicit plot is found here, as the desktop finds it (see
+`plot/contour.py`). Region shading is sent as the boolean grid itself, one byte per
+cell, for the page to render as an image.
 """
 
 from __future__ import annotations
@@ -237,10 +237,9 @@ def _path(
 def _field(held: Closures, plot: Riding, answer: Any) -> dict[str, Any]:
     """Answer for an implicit contour or a region over the evaluated grids.
 
-    A contour is line segments separated by gaps, drawn like any other stroke, the
-    contours of all the grids together (see `resample._field`). A region is the boolean
-    grid, one byte per cell, in image order (rows from the top) so the page can shade
-    it directly.
+    A contour is paths separated by gaps, drawn like any other stroke, the contours of
+    all the grids together (see `resample._field`). A region is the boolean grid, one
+    byte per cell, in image order (rows from the top) so the page can shade it directly.
     """
     made, grids = answer
     _remember(held, plot, made)

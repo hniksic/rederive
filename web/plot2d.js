@@ -1158,7 +1158,7 @@ class Pane {
   }
 
   // One stroke, with a gap wherever the samples say there is one. A NaN is how
-  // the sampler marks a jump, a pole and the end of a contour segment, and a
+  // the sampler marks a jump, a pole and the end of a contour's path, and a
   // canvas that was handed one would quietly join the two sides of it - so the
   // path is broken here and started again on the far side.
   //

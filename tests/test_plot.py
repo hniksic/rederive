@@ -878,6 +878,37 @@ def test_a_polar_field_takes_its_angle_in_the_worksheets_unit():
     assert xs.size and np.allclose(xs, 0.0, atol=0.03)
 
 
+def test_a_contour_is_joined_into_as_few_paths_as_it_has_pieces():
+    from rederive.plot.contour import contour, crossed
+
+    xs, ys = np.linspace(-3.0, 3.0, 40), np.linspace(-2.0, 2.0, 30)
+    grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
+    # A circle is one closed path, with the gap that keeps it from the next piece.
+    drawn_x, drawn_y = contour(xs, ys, np.hypot(grid_x, grid_y) - 1.5)
+    assert np.flatnonzero(np.isnan(drawn_x)).tolist() == [drawn_x.size - 1]
+    assert (drawn_x[0], drawn_y[0]) == (drawn_x[-2], drawn_y[-2])
+    # A curve that leaves the grid is an open one, from edge to edge.
+    drawn_x, drawn_y = contour(xs, ys, grid_y - grid_x / 2)
+    assert np.isnan(drawn_x).sum() == 1
+    assert sorted((drawn_x[0], drawn_x[-2])) == pytest.approx([-3.0, 3.0])
+    # Noise has every pattern of signs, both saddles too, and holes; each segment is
+    # drawn once, across the one cell it was found in.
+    random = np.random.default_rng(1)
+    noise = random.normal(size=(40, 30))
+    noise[random.random(noise.shape) < 0.05] = np.nan
+    drawn_x, drawn_y = contour(xs, ys, noise)
+    middle_x = (drawn_x[:-1] + drawn_x[1:]) / 2
+    middle_y = (drawn_y[:-1] + drawn_y[1:]) / 2
+    real = np.isfinite(middle_x)
+    cells = zip(
+        np.floor((middle_x[real] - xs[0]) / (xs[1] - xs[0])).astype(int).tolist(),
+        np.floor((middle_y[real] - ys[0]) / (ys[1] - ys[0])).astype(int).tolist(),
+        strict=True,
+    )
+    i, j, _first, _second = crossed(noise)
+    assert sorted(cells) == sorted(zip(i.tolist(), j.tolist(), strict=True))
+
+
 def test_a_vector_of_matrices_is_a_line_per_matrix():
     # `ISOMETRICS` and direction fields give lines of points nested three deep; each
     # innermost matrix is drawn as its own line, with a gap before the next.
@@ -3516,6 +3547,37 @@ def test_the_toggle_reads_every_kind_in_polar_coordinates_and_back(flat):
     assert points.xs == pytest.approx([1.0, 2.0])
     assert float(np.nanmax(pair.xs)) == pytest.approx(np.pi)
     assert np.allclose(pair.xs[np.isfinite(pair.xs)], pair.ys[np.isfinite(pair.ys)])
+
+
+def test_an_implicit_curve_is_drawn_where_its_solutions_are(flat):
+    # Marching squares interpolates linearly, so a line is exact, whatever the grid.
+    line = flat.add(_plot("y = x/2 + 1", PlotKind.IMPLICIT, ("x", "y")))
+    real = np.isfinite(line.xs)
+    assert real.any()
+    assert np.allclose(line.ys[real], line.xs[real] / 2 + 1, rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("text", "square", "root"),
+    [
+        ("SQRT(x) = y", lambda x, y: x, lambda x, y: y),
+        ("SQRT(-x) = y", lambda x, y: -x, lambda x, y: y),
+        ("SQRT(y) = x", lambda x, y: y, lambda x, y: x),
+        ("SQRT(-y) = x", lambda x, y: -y, lambda x, y: x),
+    ],
+)
+def test_an_implicit_curve_has_no_wall_along_the_edge_of_its_domain(
+    flat, text, square, root
+):
+    # The difference of the sides is real on one side of an axis only, and the curve
+    # ends at the origin. The axis is not part of it.
+    plot = flat.add(_plot(text, PlotKind.IMPLICIT, ("x", "y")))
+    real = np.isfinite(plot.xs)
+    squares = square(plot.xs[real], plot.ys[real])
+    roots = root(plot.xs[real], plot.ys[real])
+    assert real.any()
+    assert float(roots.min()) >= 0.0
+    assert np.allclose(roots**2, squares, rtol=0, atol=0.02)
 
 
 def test_an_angle_is_read_in_polar_coordinates_as_a_function_of_r(flat):
