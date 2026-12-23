@@ -1433,6 +1433,114 @@ def test_the_real_solutions_of_a_lambert_equation_are_its_real_members(text, exp
     assert simp(text) == expected
 
 
+#: Over the reals an exponential of a power, `y^p*#e^(d*y^n) = k`, has the solutions of
+#: `u*#e^(n*d*u/p) = s^n` in `u = y^n`, for each real `p`th root `s` of `k`: the `n`th
+#: root of each `u` that has the sign of `s`, as `y` does.
+LAMBERT_REAL_POWERS = [
+    (
+        "SOLVE(EXP(x^3)*x^8 = 1/2, x, Real)",
+        "x = -2*3^(2/3)*(-LAMBERTW(-3*2^(5/8)/16, -1))^(1/3)/3"
+        " OR x = -2*3^(2/3)*(-LAMBERTW(-3*2^(5/8)/16))^(1/3)/3"
+        " OR x = 2*3^(2/3)*LAMBERTW(3*2^(5/8)/16)^(1/3)/3",
+    ),
+    (
+        "SOLUTIONS(EXP(x^3)*x^8 = 1/2, x, -10, 0)",
+        "[-2*3^(2/3)*(-LAMBERTW(-3*2^(5/8)/16, -1))^(1/3)/3,"
+        " -2*3^(2/3)*(-LAMBERTW(-3*2^(5/8)/16))^(1/3)/3]",
+    ),
+    ("SOLVE(x^3*#e^(x^3) = 2, x, Real)", "x = LAMBERTW(2)^(1/3)"),
+    # An even power in the exponential: with an odd power beside it the solutions have
+    # the sign of the constant, and with an even one they come in pairs.
+    (
+        "SOLVE(x*#e^(-x^2) = -1/4, x, Real)",
+        "x = -SQRT(2)*SQRT(-LAMBERTW(-1/8, -1))/2"
+        " OR x = -SQRT(2)*SQRT(-LAMBERTW(-1/8))/2",
+    ),
+    (
+        "SOLVE(x^2*#e^(x^2) = 1, x, Real)",
+        "x = -SQRT(LAMBERTW(1)) OR x = SQRT(LAMBERTW(1))",
+    ),
+    ("SOLVE(x*#e^(-x^2) = 1, x, Real)", "false"),
+    ("SOLVE(x^4*#e^(x^2) = -1, x, Real)", "false"),
+    ("SOLVE(x*#e^(x^2) = #i, x, Real)", "false"),
+    # A negative power, of either.
+    (
+        "SOLVE(x^2*#e^(1/x) = 5, x, Real)",
+        "x = -1/(2*LAMBERTW(SQRT(5)/10)) OR x = -1/(2*LAMBERTW(-SQRT(5)/10, -1))"
+        " OR x = -1/(2*LAMBERTW(-SQRT(5)/10))",
+    ),
+    ("SOLVE(x^(-3) = #e^(x^2), x, Real)", "x = SQRT(6)*SQRT(LAMBERTW(2/3))/2"),
+    # Solutions proved rational, one of them at `-#e^(-1)`, where the branches meet.
+    (
+        "SOLVE(2^(x^2) = 4*x^2, x, Real)",
+        "x = -2 OR x = -SQRT(-LAMBERTW(-LN(2)/4))/SQRT(LN(2))"
+        " OR x = SQRT(-LAMBERTW(-LN(2)/4))/SQRT(LN(2)) OR x = 2",
+    ),
+    ("SOLVE(x^2*#e^(-x^2) = #e^(-1), x, Real)", "x = -1 OR x = 1"),
+    # The power and the exponential of one `x + c`, with a parameter in it too.
+    ("SOLVE((x + 1)^2*#e^(x^2 + 2*x) = 1, x, Real)", "x = -2 OR x = 0"),
+    (
+        "SOLVE((x + a)^3*#e^((x + a)^3) = 2, x, Real)",
+        "x = LAMBERTW(2)^(1/3) - a",
+    ),
+    # Where both sides vanish the equation holds besides.
+    ("SOLVE(x^4*#e^(x^3) = 2*x, x, Real)", "x = 0 OR x = LAMBERTW(2)^(1/3)"),
+    # A zero of the divisor that is no zero of the numerator takes no solution away.
+    ("SOLVE((x^3*#e^(x^3) - 2)/(x - 1) = 0, x, Real)", "x = LAMBERTW(2)^(1/3)"),
+    (
+        "SOLVE([x^3*#e^(x^3) = 2, y = x + 1], [x, y], Real)",
+        "[x = LAMBERTW(2)^(1/3) AND y = LAMBERTW(2)^(1/3) + 1]",
+    ),
+    # Powers of two different sums, a constant with a parameter, and the complexes.
+    ("SOLVE((x - 2)*#e^(x^2) = 1, x, Real)", "#e^(x^2)*(x - 2) = 1"),
+    ("SOLVE(x^2*#e^(x^3) = a, x, Real)", "x^2*#e^(x^3) - a = 0"),
+    ("SOLVE(EXP(x^3)*x^8 = 1/2, x)", "2*x^8*#e^(x^3) = 1"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), LAMBERT_REAL_POWERS, ids=str)
+def test_an_exponential_of_a_power_is_solved_in_lambert_w_over_the_reals(
+    text, expected
+):
+    assert simp(text) == expected
+
+
+def test_real_solutions_with_an_exponential_of_a_power_are_all_found():
+    """`x^p*#e^(d*x^n) = k` for each sign and parity of `p` and `n`: every solution given
+    solves it, and there are as many as the shape of the curve says. On each side of 0,
+    `p*LN(t) + d*(s*t)^n` in `t = ABS(x)`, `s` the sign of `x`, is monotonic, or has one
+    extremum, where `t^n = -p/(d*s^n*n)`. A numeric check of what is exact by
+    construction, here only."""
+
+    def count(p, n, d, k):
+        total = 0
+        for sign in (1, -1):
+            constant = k * sign**p
+            slope = d * sign**n
+            if constant < 0:
+                continue
+            extremum = mpmath.mpf(-p) / (slope * n)
+            if extremum <= 0:
+                total += 1
+                continue
+            t = extremum ** (mpmath.mpf(1) / n)
+            height = p * mpmath.log(t) + slope * extremum - mpmath.log(constant)
+            curvature = -p * n
+            total += 2 if height * curvature < 0 else 0
+        return total
+
+    x = sp.Symbol("x", real=True)
+    powers = (-3, -2, -1, 1, 2, 3)
+    for p, n, d, k in itertools.product(powers, powers, (1, -1), (3, -3, 8, -8)):
+        residual = x**p * sp.exp(d * x**n) - sp.Rational(1, k)
+        found = solving._lambert(residual, x, (), True)
+        assert found is not None and len(found) == count(p, n, d, mpmath.mpf(1) / k)
+        values = [sp.N(value, 40) for value in found]
+        assert len({sp.N(value, 20) for value in values}) == len(values)
+        for value in values:
+            assert value.is_real and abs(sp.N(residual.subs(x, value), 40)) < 1e-30
+
+
 LAMBERT_ANSWERS = [
     ("SOLVE(x*EXP(x) = a, x)", "x = LAMBERTW(a, @n1)"),
     (

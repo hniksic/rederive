@@ -1941,14 +1941,16 @@ def _on_real_branch(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
 
 @dataclass(frozen=True)
 class _LambertForm:
-    """An equation written as `y^power*#e^(slope*y) = constant` in `y = x + shift`, for
-    a positive integer `power` and a nonzero `slope` and `constant`, and the `points`
-    where it holds besides, at which the polynomials multiplying its exponentials both
+    """An equation written as `y^power*#e^(slope*y^degree) = constant` in `y = x +
+    shift`, for a positive integer `power`, a nonzero integer `degree`, which is 1
+    except over the reals, and a nonzero `slope` and `constant`, and the `points` where
+    it holds besides, at which the polynomials multiplying its exponentials both
     vanish."""
 
     shift: sp.Basic
     power: int
     slope: sp.Basic
+    degree: int
     constant: sp.Basic
     points: tuple[sp.Basic, ...]
 
@@ -1995,11 +1997,21 @@ def _lambert(
     both real branches are offered, for the solve over the reals to write each under
     the condition that it is real (see `_reality`), so `x*#e^x = a` has `LAMBERTW(a)`
     where `a >= -#e^(-1)`; within bounds such an equation gives None.
+
+    There the exponential may also be of a power of `y`, in an equation without
+    parameters but in `c`: `y^q*#e^(r*y^n) = m`, for a nonzero integer `n`. It holds
+    where `y*#e^(r*y^n/q)` is a real `q`th root `s` of `m`. That `y` has the sign of `s`,
+    and among the reals of one sign the `n`th power is one-to-one, for an even or a
+    negative `n` too, so nothing is lost or added by raising both sides to it: `u = y^n`
+    solves `u*#e^(n*r*u/q) = s^n`, and `y` is the `n`th root of `u` with the sign of `s`.
+    So `x^8*#e^(x^3) = 1/2` has three real solutions, one for the positive root `s` and
+    two for the negative. Over the complexes the `n`th power is not one-to-one, and such
+    an equation gives None.
     """
-    form = _lambert_form(residual, variable, divisors)
+    bounded = _WITHIN.get() is not None
+    form = _lambert_form(residual, variable, divisors, real or bounded)
     if form is None:
         return None
-    bounded = _WITHIN.get() is not None
     try:
         members = _lambert_members(form, conditional=real and not bounded)
     except Exception:
@@ -2048,10 +2060,14 @@ def _lambert_members(form: _LambertForm, conditional: bool) -> list[sp.Basic] | 
     roots = _real_roots(form.constant, form.power)
     if roots is None:
         return None
-    scale = form.slope / form.power
+    scale = form.degree * form.slope / form.power
+    shift = form.shift if form.degree == 1 else sp.S.Zero
     members = []
     for value in roots:
-        argument = sp.expand(scale * value, log=False)
+        sign = 1 if form.degree == 1 else proved_sign(value)
+        if sign is None:
+            return None
+        argument = sp.expand(scale * value**form.degree, log=False)
         if argument.free_symbols:
             if not conditional or any(
                 symbol.is_extended_real is not True for symbol in argument.free_symbols
@@ -2063,11 +2079,15 @@ def _lambert_members(form: _LambertForm, conditional: bool) -> list[sp.Basic] | 
             if branches is None:
                 return None
         for branch, lambert in branches:
-            member = lambert / scale - form.shift
+            member = lambert / scale - shift
             if member.has(sp.LambertW) and not member.free_symbols:
-                rational = _lambert_rational(argument, branch, scale, form.shift)
+                rational = _lambert_rational(argument, branch, scale, shift)
                 if rational is not None:
                     member = rational
+            if form.degree != 1:
+                # This is `y^degree`, negative for a negative `y` and an odd degree.
+                size = -member if sign < 0 and form.degree % 2 else member
+                member = sign * size ** sp.Rational(1, form.degree) - form.shift
             members.append(member)
     return members
 
@@ -2166,9 +2186,51 @@ def _lambert_rational(
 
 
 def _lambert_form(
-    residual: sp.Basic, variable: sp.Symbol, divisors: tuple[sp.Basic, ...]
+    residual: sp.Basic,
+    variable: sp.Symbol,
+    divisors: tuple[sp.Basic, ...],
+    real: bool,
 ) -> _LambertForm | None:
-    """`residual = 0` as the equation `_lambert` solves, or None if it isn't one.
+    """`residual = 0` as the equation `_lambert` solves, over the reals with `real`, or
+    None if it isn't one.
+
+    Over the reals an exponential of a negative power of `x` is one of a positive power
+    of `v = 1/x`: `x^2*#e^(1/x) = 5` is `v^2*#e^(-v) = 1/5`. The equation is undefined
+    at `x = 0`, and `v = 0` is no `x`.
+    """
+    if not _lambert_shaped(residual, variable):
+        return None
+    form = _polynomial_lambert_form(residual, variable, divisors, real)
+    if form is not None or not real:
+        return form
+    reciprocal = {variable: 1 / variable}
+    form = _polynomial_lambert_form(
+        residual.xreplace(reciprocal),
+        variable,
+        tuple(_named_as(divisor, variable).xreplace(reciprocal) for divisor in divisors),
+        real,
+    )
+    if form is None or form.shift != 0:
+        return None
+    if form.slope.free_symbols or form.constant.free_symbols:
+        return None
+    return _LambertForm(
+        form.shift,
+        form.power,
+        -form.slope,
+        -form.degree,
+        1 / form.constant,
+        tuple(1 / value for value in form.points if vanishes(value) is not True),
+    )
+
+
+def _polynomial_lambert_form(
+    residual: sp.Basic,
+    variable: sp.Symbol,
+    divisors: tuple[sp.Basic, ...],
+    real: bool,
+) -> _LambertForm | None:
+    """`_lambert_form` for an equation whose exponents are polynomials in `x`.
 
     Its numerator, multiplied out, must be a sum of terms each a power of `x` times
     exponentials and factors free of `x`, of two kinds by the part of their exponents
@@ -2180,9 +2242,11 @@ def _lambert_form(
     `divisors`, must vanish at no solution (see `_poles_avoided`), and the slope `d`
     and the constant `k` must not be zero, which for a value with a parameter is taken
     to hold generically, as solving `#e^y = x` takes it.
+
+    With `real` the exponents may differ by `d*(x + c)^n` and a constant instead, for a
+    positive integer `n` and the `c` of the power, where `d` and `k` are numbers if `n`
+    isn't 1.
     """
-    if not _lambert_shaped(residual, variable):
-        return None
     try:
         numerator, denominator = sp.fraction(sp.together(residual))
         classes = _exponential_classes(sp.expand(numerator), variable)
@@ -2190,9 +2254,10 @@ def _lambert_form(
             return None
         (upper_part, upper), (lower_part, lower) = classes
         difference = sp.Poly(sp.expand(upper_part - lower_part), variable)
-        if difference.degree() != 1:
+        degree = difference.degree()
+        if degree < 1 or degree != 1 and not real:
             return None
-        slope = difference.coeff_monomial(variable)
+        slope = difference.LC()
         found = _linear_power(sp.cancel(-lower / upper), variable)
         if found is None:
             return None
@@ -2200,10 +2265,19 @@ def _lambert_form(
         identity = sp.cancel(lower + scale * (variable + shift) ** exponent * upper)
         if sp.expand(identity) != 0:
             return None
+        # The part of the exponents free of `x` is in `upper` and `lower`, so this
+        # vanishes at `x = 0`, as their difference does.
+        offset = slope * shift**degree
+        if degree != 1 and not _same_exponent(
+            difference.as_expr(), slope * (variable + shift) ** degree - offset, variable
+        ):
+            return None
         if exponent > 0:
-            power, rate, constant = exponent, -slope, sp.exp(-slope * shift) / scale
+            power, rate, constant = exponent, -slope, sp.exp(-offset) / scale
         else:
-            power, rate, constant = -exponent, slope, scale * sp.exp(slope * shift)
+            power, rate, constant = -exponent, slope, scale * sp.exp(offset)
+        if degree != 1 and (rate.free_symbols or constant.free_symbols):
+            return None
         if not (_nonzero(slope) and _nonzero(constant)):
             return None
         divided = [
@@ -2220,7 +2294,7 @@ def _lambert_form(
         return None
     if points is None:
         return None
-    return _LambertForm(shift, power, rate, constant, tuple(points))
+    return _LambertForm(shift, power, rate, degree, constant, tuple(points))
 
 
 def _lambert_shaped(residual: sp.Basic, variable: sp.Symbol) -> bool:
@@ -6887,7 +6961,7 @@ def _triangular(
         }
         if (
             _in_periodic_function(residual, variable)
-            and _lambert_form(residual, variable, ()) is None
+            and _lambert_form(residual, variable, (), real) is None
             and (parameters != {variable} or _kernel_families(residual, variable) is None)
         ):
             # Its families of solutions aren't known, or it has parameters, and the
