@@ -71,9 +71,8 @@ _CONNECTIVES = (sp.And, sp.Or, sp.Not, sp.Xor, sp.Implies, sp.Equivalent)
 def attempt(expression: sp.Expr, rewrite: Callable[[sp.Expr], sp.Basic]) -> sp.Expr:
     """Apply `rewrite`, or return the expression unchanged if it fails.
 
-    Unlike Simplify's gated rewrites this doesn't require the answer to be shorter,
-    since the rewrite was explicitly requested: `(x + 2)*(x - 2)` is Factor's answer
-    though it has more operations than `x^2 - 4`.
+    An explicit request determines the form. For instance, Factor writes
+    `x^2 - 4` as `(x + 2)*(x - 2)` even though it has more operations.
     """
     try:
         candidate = rewrite(expression)

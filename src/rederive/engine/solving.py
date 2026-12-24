@@ -63,15 +63,17 @@ from sympy.logic.boolalg import Boolean, BooleanAtom
 from sympy.polys import polyroots
 from sympy.simplify.fu import TR2
 
-from rederive.engine import budget, positivity
+from rederive.engine import budget, factored, positivity
 from rederive.engine.approximation import GUARD, simplest_rational
+from rederive.engine.branches import RealPower
 from rederive.engine.context import Branch, Context, DomainKind, Precision
 from rederive.engine.enclosure import bounds, proved_ceiling, proved_floor, proved_sign
-from rederive.engine.logarithms import logarithms_written
+from rederive.engine.generators import common_factors
+from rederive.engine.inversion import inverted
 from rederive.engine.matrix_factoring import Samples, somewhere_nonzero, vanishes
-from rederive.engine.normal import in_lowest_terms, normal_form_in
 from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, spelling, term_order
+from rederive.engine.scalars import scalar_form
 from rederive.engine.signs import polar_logarithms
 from rederive.engine.to_sympy import (
     within_an_octant,
@@ -84,7 +86,7 @@ from rederive.engine.to_sympy import (
     Modulo,
     PlusMinus,
     Vector,
-    arcs_off_the_line,
+    arc_off_the_line,
     arctangent,
     conjuncts_of,
     disjuncts_of,
@@ -1351,7 +1353,7 @@ def parameter_conditions(
         return [
             _relation(
                 sp.Eq,
-                normal_form_in(numerator_part / denominator_part, context),
+                scalar_form(numerator_part / denominator_part, context),
                 sp.Integer(0),
             )
         ]
@@ -1409,7 +1411,7 @@ def _factor_conditions(
     if len(parameters) > 1:
         if not _defined_at_zeros(factor, rest, samples):
             return []
-        return [_relation(sp.Eq, normal_form_in(factor, context), sp.Integer(0))]
+        return [_relation(sp.Eq, scalar_form(factor, context), sp.Integer(0))]
     (parameter,) = parameters
     values = parameter_values(factor, parameter, context)
     if values is not None:
@@ -1422,7 +1424,7 @@ def _factor_conditions(
         return [unsolved_equation(factor, context)]
     dividing = [divisor for divisor in over if divisor.has(parameter)]
     if dividing and periodic(factor, parameter):
-        quotient = normal_form_in(factor / sp.Mul(*dividing), context)
+        quotient = scalar_form(factor / sp.Mul(*dividing), context)
         return [_relation(sp.Eq, quotient, sp.Integer(0))]
     return []
 
@@ -1653,10 +1655,10 @@ def _equation(
     A solution written with a function the notation has no name for is no answer (see
     `solutions`), so under Approximate `SOLVE(ERF(x) = 0.3, x)` is searched for too.
 
-    A candidate is dropped only if provably not a solution: it zeros a divisor of the
-    original equation (`_divides_by_zero`), substituting it back fails (`_fails`), or,
-    with `real`, it is known to be non-real (`_imaginary`). If nothing remains, the
-    answer is "no solutions found".
+    Reject only provably invalid candidates. Undefined or infinite values, zeros
+    of original divisors (`_divides_by_zero`) and values that fail substitution
+    (`_fails`) are excluded. With `real`, so are known non-real values (`_imaginary`).
+    If nothing remains, the answer is "no solutions found".
     """
     if residual.is_zero or _cancels(residual, variable):
         if bounds is not None and bounds != (-sp.oo, sp.oo):
@@ -1685,15 +1687,13 @@ def _equation(
     lambert = _lambert(residual, variable, divisors, real)
     if lambert is not None:
         return _answers(variable, lambert, context)
-    residual = in_lowest_terms(residual, variable)
     found = None
-    if context.branch is Branch.REAL:
-        found = _on_real_branch(residual, variable)
-    # Solutions on the real branch hold by construction; substituting them would take
-    # the principal root.
-    checked = found is None
+    if residual.has(RealPower):
+        found = inverted(sp.Eq(residual, 0, evaluate=False), variable, context.branch)
+        if found is None:
+            found = _on_real_branch(residual, variable)
     if found is None:
-        found = _values(residual, variable, context.branch is Branch.PRINCIPAL)
+        found = _values(residual, variable, context.branch is not Branch.ANY)
     if found is None:
         split = _by_factors(residual, variable, context, divisors, constants, real)
         if split is not None:
@@ -1708,11 +1708,11 @@ def _equation(
         polynomial = _polynomial(residual, variable) is not None
 
         def admissible(value: sp.Basic) -> bool:
-            if _divides_by_zero(divisors, variable, value):
+            if _unbounded_side(value) or _divides_by_zero(divisors, variable, value):
                 return False
             if real and _imaginary(value):
                 return False
-            return polynomial or not checked or not _fails(residual, variable, value)
+            return polynomial or not _fails(residual, variable, value)
 
         if not polynomial:
             families = _families_written(
@@ -1747,7 +1747,7 @@ def _equation(
                     residual,
                     variable,
                     value,
-                    principal=context.branch is Branch.PRINCIPAL,
+                    principal=context.branch is not Branch.ANY,
                     real=real,
                 )
                 for value in found.args
@@ -1912,10 +1912,10 @@ def _on_real_branch(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     """
     powers = [
         part
-        for part in residual.atoms(sp.Pow)
-        if part.base == variable and part.exp.is_Rational and not part.exp.is_Integer
+        for part in residual.atoms(RealPower)
+        if part.base == variable and part.exp.is_Rational
     ]
-    if not powers or any(part.exp.q % 2 == 0 for part in powers):
+    if not powers:
         return None
     order = math.lcm(*(int(part.exp.q) for part in powers))
     root = sp.Dummy("u", real=True)
@@ -2714,6 +2714,13 @@ def _values(
         found = sp.solveset(residual, variable, sp.S.Complexes)
     except Exception:
         return None
+    if _is_everything(found):
+        # Inverting a function can discard its sheet. Exponentiating
+        # LN(x^2) = 2*LN(x) or cubing principal(x, 1/3) = real(x, 1/3)
+        # gives an identity, but the original equations fail at -1.
+        # Require a proof in the original coordinates.
+        if _residual_form(residual, Context(), (variable,)) != 0:
+            return None
     if found.has(sp.ConditionSet):
         found = _without_impossible_poles(found)
     if found.has(sp.ConditionSet):
@@ -3081,6 +3088,9 @@ def _over_reals(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None:
     Over the complexes `ABS(x) = 3` is a circle, so this is only for real variables.
     The answer can be a range: `ABS(x) = x` holds for `x >= 0`.
     """
+    found = inverted(sp.Eq(residual, 0, evaluate=False), variable, Branch.PRINCIPAL)
+    if found is not None:
+        return found
     try:
         found = sp.solveset(residual, variable, sp.S.Reals)
     except Exception:
@@ -3786,9 +3796,9 @@ def _guarded(
     signs the roots of the substituted equation depend on (`_sign_guard`, unless
     `signs` is off because the caller tried it), or by solving the substituted equation
     for a single real parameter, exactly; anything else leaves the candidate as it is.
-    `principal` is off where the branch isn't Principal, which leaves a root higher
-    than the square root unguarded: Real takes `(a^3)^(1/3)` as `a` for a negative `a`
-    too. `real` asks for a real candidate (see `_arc_guard`).
+    The principal guard applies to ordinary Pow, including powers
+    generated on the Real branch. Signed odd roots carry a distinct
+    head. Branch Any permits all phases.
     """
     arc = _arc_guard(residual, variable, value, real)
     if arc is not None:
@@ -5151,7 +5161,7 @@ def _families_written(
                 residual,
                 variable,
                 value,
-                principal=context.branch is Branch.PRINCIPAL,
+                principal=context.branch is not Branch.ANY,
                 real=real,
             )
             for value in points
@@ -5170,6 +5180,9 @@ def _families_written(
     kept: list[_Family] = []
     excluded: list[sp.Basic] = []
     for family in families:
+        # A pole of an inverse, e.g. ATAN(#i), gives no finite member.
+        if _unbounded_side(family.member()):
+            continue
         undefined = _undefined_along(family, variable, singular, divisors)
         if undefined is None:
             return None
@@ -5451,9 +5464,9 @@ def _principal_families(
     elif function is sp.exp and isinstance(value, sp.exp):
         principal = value.args[0]
     elif function is sp.sin:
-        principal = arcs_off_the_line(sp.asin(value))
+        principal = arc_off_the_line(sp.asin(value))
     elif function is sp.cos:
-        principal = arcs_off_the_line(sp.acos(value))
+        principal = arc_off_the_line(sp.acos(value))
     elif function is sp.tan:
         principal = arctangent(value)
         if principal.has(sp.oo, sp.zoo, sp.nan):
@@ -6050,9 +6063,9 @@ def _sampled_members(function: type, value: sp.Basic) -> list[sp.Basic]:
     `_members_from` the principal value: none where TAN is `#i` or `-#i`, at which it has
     no value, or the exponential 0."""
     if function is sp.sin:
-        principal = arcs_off_the_line(sp.asin(value))
+        principal = arc_off_the_line(sp.asin(value))
     elif function is sp.cos:
-        principal = arcs_off_the_line(sp.acos(value))
+        principal = arc_off_the_line(sp.acos(value))
     elif function is sp.tan:
         principal = arctangent(value)
         if principal.has(sp.oo, sp.zoo, sp.nan):
@@ -6188,6 +6201,25 @@ def _is_everything(found: sp.Set) -> bool:
     return found in (sp.S.Complexes, sp.S.Reals, sp.S.UniversalSet)
 
 
+def _residual_form(
+    value: sp.Basic, context: Context, unknowns: Sequence[sp.Symbol] | None = None
+) -> sp.Basic:
+    """Construct an equation still subject to complex search.
+
+    Principal logs must retain phase. The declaration that makes x real
+    on the worksheet does not license LN(x²) = 2*LN(ABS(x)) here. An
+    unsolved relation can have several unknowns. Keep their names and
+    ordering while calculating with complex variables.
+    """
+    if not value.has(sp.log):
+        return scalar_form(value, context)
+    if unknowns is None:
+        unknowns = [x for x in value.free_symbols if type(x) is sp.Symbol]
+    names = {x: sp.Symbol(x.name, complex=True) for x in unknowns}
+    result = scalar_form(value.xreplace(names), context)
+    return result.xreplace({y: x for x, y in names.items()})
+
+
 def _unsolved(expression: sp.Basic, context: Context) -> tuple[sp.Basic, ...]:
     """The relation, the answer for anything unsolved.
 
@@ -6200,7 +6232,7 @@ def _unsolved(expression: sp.Basic, context: Context) -> tuple[sp.Basic, ...]:
     try:
         if func is sp.Eq:
             return (_rearranged(_residual(expression), context),)
-        residual = normal_form_in(_residual(expression), context)
+        residual = _residual_form(_residual(expression), context)
     except Exception:
         return (expression,)
     return (_relation(func, residual, sp.Integer(0)),)
@@ -6224,14 +6256,18 @@ def _rearranged(residual: sp.Basic, context: Context) -> sp.Basic:
     1`. The denominator's zeros are no solutions, so leaving it out loses nothing.
     """
     numerator = sp.fraction(sp.together(residual))[0]
-    numerator = normal_form_in(numerator, context)
+    numerator = _residual_form(numerator, context)
     _, primitive = numerator.as_content_primitive()
     if _leads_negative(primitive, context):
         primitive = -primitive
     number = sp.Add(*(term for term in sp.Add.make_args(primitive) if term.is_number))
-    left = normal_form_in(primitive - number, context)
+    left = primitive - number
     if left == 0:
         return _relation(sp.Eq, primitive, sp.Integer(0))
+    # Moving the constant can expose a common bracket or exponential
+    # column. Use the same sum constructor as a worksheet expression.
+    if isinstance(left, sp.Expr) and left.is_commutative:
+        left = factored.layout(factored.read(left, make=factored.grouped))
     return _relation(sp.Eq, left, -number)
 
 
@@ -6285,12 +6321,15 @@ def _inequality(
     if evaluated is sp.false:
         return ()
     if evaluated.free_symbols == {variable}:
-        try:
-            found = sp.solve_univariate_inequality(
-                evaluated, variable, relational=False
-            )
-        except Exception:
-            found = None
+        ordered = evaluated.reversed if evaluated.rhs.has(variable) else evaluated
+        found = inverted(ordered, variable, context.branch)
+        if found is None:
+            try:
+                found = sp.solve_univariate_inequality(
+                    evaluated, variable, relational=False
+                )
+            except Exception:
+                found = None
         region = _WITHIN.get()
         if region is None and _period(evaluated, variable) is not None:
             if found is sp.S.EmptySet:
@@ -6489,19 +6528,30 @@ def _span(
     """One interval as a relation: a chain for two finite ends, a single relation for one,
     and an identity for none.
     """
-    low, high = interval.start, interval.end
-    below = sp.Lt if interval.right_open else sp.Le
-    above = sp.Lt if interval.left_open else sp.Le
-    if low is sp.S.NegativeInfinity and high is sp.S.Infinity:
+    if interval == sp.S.Reals:
         return _equated(variable, constants.fresh(), context)
-    if low is sp.S.NegativeInfinity:
-        return _relation(below, variable, normal_form_in(high, context))
-    if high is sp.S.Infinity:
-        return oriented(_relation(above, normal_form_in(low, context), variable))
-    return sp.And(
-        _relation(above, normal_form_in(low, context), variable),
-        _relation(below, variable, normal_form_in(high, context)),
-    )
+    return interval_relation(interval, variable, context)
+
+
+def interval_relation(
+    interval: sp.Interval, variable: sp.Symbol, context: Context, *, evaluate: bool = False
+) -> sp.Basic:
+    """Construct the endpoints of an answer in the same algebra as a point.
+
+    Simplify can discharge a bound from the variable's assumptions. Solve
+    must keep each bound it derived, even when the variable is declared.
+    """
+    parts = []
+    for endpoint, closed, opened, strict in (
+        (interval.start, sp.Ge, sp.Gt, interval.left_open),
+        (interval.end, sp.Le, sp.Lt, interval.right_open),
+    ):
+        if endpoint.is_infinite:
+            continue
+        value = scalar_form(endpoint, context)
+        relation = opened if strict else closed
+        parts.append(relation(variable, value, evaluate=evaluate))
+    return sp.And(*parts)
 
 
 def confined(
@@ -6682,8 +6732,29 @@ def _reduced(
             gathered.extend(entries)
         return tuple(gathered)
     if isinstance(reduced, sp.And):
-        parts = [oriented(_written(part, context)) for part in reduced.args]
-        return (sp.And(*parts),)
+        # Symbolic endpoints need not be comparable. A list of excluded
+        # points is more concise than the intervals between them.
+        if reduced.free_symbols != {variable} or all(
+            isinstance(part, sp.Unequality) for part in reduced.args
+        ):
+            if not all(isinstance(part, Relational) for part in reduced.args):
+                return None
+            parts = [oriented(_written(part, context)) for part in reduced.args]
+            return (sp.And(*parts),)
+        # Individual ranges may overlap, contradict one another or
+        # split into several pieces at a pole. For example, two bounds
+        # on -30/k give (k < 0 OR k >= 9) AND k > 0 AND k <= 30.
+        # Intersect the unions directly, without distributing the AND.
+        regions = []
+        for clause in reduced.args:
+            pieces = []
+            for entry in disjuncts_of(clause):
+                piece = _region(entry, variable)
+                if piece is None:
+                    return None
+                pieces.append(piece)
+            regions.append(pieces)
+        return _common_ranges(regions, variable, context, constants)
     if isinstance(reduced, Relational):
         return (oriented(_written(reduced, context)),)
     return None
@@ -6695,8 +6766,8 @@ def _written(relation: Relational, context: Context) -> Relational:
     """
     return _relation(
         relation.func,
-        normal_form_in(relation.lhs, context),
-        normal_form_in(relation.rhs, context),
+        scalar_form(relation.lhs, context),
+        scalar_form(relation.rhs, context),
     )
 
 
@@ -7175,6 +7246,16 @@ def _intersected(
                 return None
             pieces.append(piece)
         regions.append(pieces)
+    return _common_ranges(regions, variable, context, constants)
+
+
+def _common_ranges(
+    regions: list[list[sp.Set]],
+    variable: sp.Symbol,
+    context: Context,
+    constants: _Constants,
+) -> tuple[sp.Basic, ...] | None:
+    """Entries for the intersection of several unions of ranges and points."""
     try:
         found = _intersection(regions)
     except Exception:
@@ -7946,8 +8027,8 @@ def _nonreal_angle(cosine: sp.Basic, sine: sp.Basic) -> sp.Basic:
     2; otherwise the angle whose
     `#e^(#i*t)` is `c + #i*s`, with its real part in `(-pi, pi]`, which has both by
     construction."""
-    sine_arc = arcs_off_the_line(sp.asin(sine))
-    cosine_arc = arcs_off_the_line(sp.acos(cosine))
+    sine_arc = arc_off_the_line(sp.asin(sine))
+    cosine_arc = arc_off_the_line(sp.acos(cosine))
     candidates = [sine_arc, sp.pi - sine_arc, cosine_arc, -cosine_arc]
     if _imaginary(sine):
         # Those of the real cosine first, which are written with its logarithm.
@@ -9945,13 +10026,12 @@ def _explored(
     `_enclosing`, short of the reals strictly between an end of a piece whose sign is
     proved and the next double, which no enclosure looks at (see below).
 
-    On the real branch an odd root of a negative value is real (`_on_real_branch_form`),
+    On the real branch an odd root of a negative value is real (`RealPower`),
     and the residual is enclosed, bisected and refined in that form.
     """
-    principal = context.branch is Branch.PRINCIPAL
-    if context.branch is Branch.REAL:
-        residual = _on_real_branch_form(residual)
-        principal = True
+    principal = context.branch is not Branch.ANY
+    if residual.has(RealPower):
+        residual = residual.rewrite(RealPower, sp.Abs)
     enclose = _enclosing(residual, variable, principal)
     first, last = _outward(low, -math.inf), _outward(high, math.inf)
     if enclose is None or first is None or last is None:
@@ -10012,24 +10092,6 @@ def _outward(bound: sp.Basic, toward: float) -> float | None:
             return point
         point = math.nextafter(point, toward)
     return None
-
-
-def _on_real_branch_form(expression: sp.Basic) -> sp.Basic:
-    """`expression` with each odd root of a value taken as Branch Real takes it, real
-    for a negative value: `u^(p/q)` with `q` odd is `SIGN(u)^p*ABS(u)^(p/q)`."""
-    if not expression.args:
-        return expression
-    args = [_on_real_branch_form(arg) for arg in expression.args]
-    changed = args != list(expression.args)
-    if (
-        isinstance(expression, sp.Pow)
-        and expression.exp.is_Rational
-        and not expression.exp.is_Integer
-        and expression.exp.q % 2 == 1
-    ):
-        base = args[0]
-        return sp.sign(base) ** int(expression.exp.p) * sp.Abs(base) ** expression.exp
-    return expression.func(*args) if changed else expression
 
 
 def _cut(low: float, high: float) -> float | None:
@@ -10489,8 +10551,15 @@ def _reality(value: sp.Basic, defined: _Defined) -> tuple[sp.Basic, sp.Basic] | 
             ]
             if not unknown:
                 return sp.true, value
-            if len(unknown) != 1:
-                return None
+            # A common phase belongs to the whole coefficient.
+            # In particular the real and imaginary parts of a root
+            # multiplier can occupy distinct rational rows.
+            if len(unknown) > 1:
+                factors, rest = common_factors(value, lambda _: True)
+                if not factors:
+                    return None
+                product = sp.Mul(*factors, rest)
+                return _product_reality(product, defined) if product.is_Mul else None
             (term,) = unknown
             found = _reality(term, defined)
             if found is None:
@@ -11045,13 +11114,13 @@ def _decided_relations(
 def _equated(variable: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic:
     """`x = value`, with the value in normal form like every answer, and, as Simplify
     writes them, an arctangent that is a rational multiple of pi written as one and
-    sums of logarithms in their normal form (see `logarithms_written`): a root of
+    sums of logarithms in their normal form (see `scalars.scalar_form`): a root of
     `SIN(2*x) = COS(3*x)` is `pi/10`, not the arctangent of a nest of radicals, and
     `LN(72/53)/10` isn't split into the logarithms of primes. A family of solutions is
     its offset so written, plus its multiples of the step, each in normal form: `pi/4 +
     pi*@n1`, not `pi*(@n1 + 1/4)`, and `1 + pi*@n1/LN(2)`, not one quotient. A value with
     a complex number in it is written once it is an answer (see
-    `pipeline.complex_value_written`)."""
+    `complex_forms.complex_value_written`)."""
     return _relation(sp.Eq, variable, _value_written(value, context))
 
 
@@ -11084,7 +11153,7 @@ def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
     ):
         ((_, condition),) = value.args
         return sp.Piecewise(
-            (_value_written(inner, context), normal_form_in(condition, context))
+            (_value_written(inner, context), scalar_form(condition, context))
         )
     integers = [symbol for symbol in value.free_symbols if _is_integer_index(symbol)]
     if integers and isinstance(value, sp.Expr) and not isinstance(value, sp.Piecewise):
@@ -11093,13 +11162,13 @@ def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
             # A family that is no offset plus multiples of steps, as one of the
             # solutions Lambert W gives, with its integer for the branch, is written
             # whole.
-            return normal_form_in(value, context)
+            return scalar_form(value, context)
         offset = spread.xreplace({integer: sp.S.Zero for integer in integers})
         steps = spread - offset
         if not steps.has(*integers) or offset.has(*integers):
-            return normal_form_in(value, context)
+            return scalar_form(value, context)
         terms = [
-            normal_form_in(sp.Add(*parts), context)
+            scalar_form(sp.Add(*parts), context)
             for parts in _by_integer(steps, integers)
         ]
         if offset != 0:
@@ -11107,8 +11176,7 @@ def _value_written(value: sp.Basic, context: Context) -> sp.Basic:
         return sp.Add(*terms)
     if value.has(sp.atan):
         value = value.replace(sp.atan, arctangent)
-    value = logarithms_written(value, context)
-    return normal_form_in(value, context)
+    return scalar_form(value, context)
 
 
 def _linear_in(value: sp.Basic, integers: list[sp.Symbol]) -> bool:

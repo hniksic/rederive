@@ -10,11 +10,9 @@ three, and a question about it is answered no.
 The proofs, each where it applies:
 
 * A number, by an enclosure that shows it above or below zero (see
-  `enclosure.proved_sign`). One the enclosure doesn't bound, as `ERF(1)`, has the sign
-  sympy gives it, from an evaluation whose error bound excludes zero. This is an
-  exception to the project's rule that numeric evaluation never decides a symbolic fact.
-  Sympy decides such a sign so whenever it builds an expression, so that refusing it here
-  would not keep it out of an answer, only give one question two answers.
+  `enclosure.proved_sign`), or the range of the error function (see `_number_signs`).
+  Sympy may have decided a number's sign by numeric evaluation while building it.
+  A direct query here uses only the proof, even where that leaves the sign unknown.
 * A polynomial of degree two with rational coefficients, by completing squares (see
   `_quadratic_signs`): `x^2 + x*y + y^2 + 1` is positive, `x^2 + x*y + y^2` nonnegative.
 * One of higher degree, by its square-free factors (see `_factored_signs`): one of even
@@ -119,8 +117,7 @@ def signs(expression: sp.Basic) -> Signs:
     if not isinstance(expression, sp.Expr):
         return _ANY
     if expression.is_number:
-        found = _by(proved_sign, expression)
-        return _assumed_signs(expression) if found is None else frozenset({found})
+        return _by(_number_signs, expression) or _ANY
     known = _assumed_signs(expression)
     if len(known) == 1:
         return known
@@ -144,6 +141,34 @@ def _by(proof: Callable[[sp.Expr], Found | None], expression: sp.Expr) -> Found 
         return proof(expression)
     except Exception:
         return None
+
+
+def _number_signs(value: sp.Expr) -> Signs:
+    """A number's sign, independent of sympy's numeric assumptions."""
+    if value is sp.S.Zero:
+        return _ZERO
+    if value is sp.S.Infinity:
+        return _POSITIVE
+    if value is sp.S.NegativeInfinity:
+        return _NEGATIVE
+    found = proved_sign(value)
+    if found is not None:
+        return frozenset({found})
+
+    # ERF increases strictly from -1 to 1 and vanishes at zero. For finite u
+    # of known nonzero sign, a + b*ERF(u) lies strictly between a and
+    # a + b*SIGN(u) for rational a and nonzero rational b.
+    offset, rest = value.as_coeff_Add(rational=True)
+    scale, term = rest.as_coeff_Mul(rational=True)
+    if isinstance(term, sp.erf) and scale:
+        side = proved_sign(term.args[0])
+        if side is not None:
+            limit = offset + scale * side
+            if offset >= 0 and limit >= 0:
+                return _POSITIVE
+            if offset <= 0 and limit <= 0:
+                return _NEGATIVE
+    return _ANY
 
 
 def _assumed_signs(expression: sp.Expr) -> Signs:

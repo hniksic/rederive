@@ -1,85 +1,60 @@
-"""Simplify: the first command built on the engine.
+"""Simplify evaluates commands and constructs scalar answers.
 
-Derive's Simplify aims for a *sufficiently simple* form (no superfluous variables,
-roots, functions or reducible degrees) in a normal form, so that two ways of writing the
-same thing come back the same. It changes as little as possible, so this is a sequence
-of named rewrites rather than a call to `sympy.simplify`, which would pick its own idea
-of a nicer expression.
+See docs/ARCHITECTURE.md for the path from an authored
+tree through the worker and back. The two boundaries here matter because
+SymPy evaluates as it constructs. Once a real cube root has become a
+principal one, or a call has been expanded inside a coefficient, the
+writer may have too little information to recover the intended value.
 
-The steps:
+Evaluation owns names, conditionals, calculus, and explicit commands.
+Each relation side, vector element or ordinary value can then supply
+a scalar region. Command answers and powers past expansion
+reach are protected at the boundary (`sealing`).
 
-1. Evaluate the tree innermost first (`evaluate`): substitute names, apply defined
-   functions, and decide each `IF` test before choosing a branch. Sympy's automatic
-   evaluation does most of Simplify's basic work along the way.
-2. During evaluation, `_evaluate` works out calculus heads, and `_commanded` runs
-   `FACTOR`, `EXPAND`, `SOLVE` and `RATE`. A calculus head that won't evaluate is kept,
-   so `INT(#e^(x^2), x)` comes back as an integral rather than an error.
+`_Builder` constructs one region of sums, products and integer powers.
+A call starts a smaller region for each argument. Facts about a call
+that its definition would obscure, such as the sign of a hyperbolic
+sine, are read at that call site. A newly constructed head receives
+the same treatment as an authored one. Identities relating several
+calls operate on the visible arithmetic, with unrelated calls named
+for the duration of a calculation.
 
-An expression evaluated so then goes through the rest, in `_simplified_fully`; the sides
-of a relation, the parts of a logical expression and the elements of a vector each do. A
-polynomial with integer coefficients needs steps 8 and 12 only, and a number that
-Approximate approximates as it is, step 12 only.
+The earlier whole-expression rewrite order could make one identity
+visible only after its turn. For example, expanding a power of
+COS(x) + i*SIN(x) exposes an angle that might match an exponential
+processed earlier. Use the same frequency generator for both from the
+start. Sealing each call separately would prevent that cancellation.
 
-3. Seal what the steps below would undo or could not build (see `sealing`): the answer of
-   a command, until step 11, and each power whose expansion is past reach, except during
-   step 8.
-4. Settle what the rewrites are to see settled, in this order: factorials and gammas of
-   fractions, and signs of an `INTERVAL` (`_numeric`); a conditional in the else case of
-   another (`_spliced_cases`); every root, in the form `roots` writes, after even powers
-   of `ABS`; what the declared intervals decide (`settled`); the cases of a conditional,
-   by what their tests say (`_cases_under_their_tests`); series that diverge
-   (`_divergent`); and what an infinite term absorbs (`_absorbed_by_infinity`).
-5. Reduce the kernels (`_rewritten`): the identities, tried in every mode, then the
-   directions the mode settings ask for. The tables at the end of this module,
-   `_IDENTITIES` and `_DIRECTED`, list every rule in the order it runs, and whether it is
-   kept always or only if it pays (fewer operations or one variable fewer). A matrix
-   product is only distributed over sums, and an expression of more than `_REWRITTEN`
-   nodes skips the step. An integral still standing is tried again, since its integrand
-   may have changed (`_retried`).
-6. Write gammas and the functions defined by factorials as factorials (`_factorials`),
-   and take what multiplies a `+-` under it (`ambiguous_products`).
-7. Take the complex powers of numbers apart into real and imaginary part (`_PARTS`), for
-   the normal form to write.
-8. Put every sum and quotient in normal form (`normal_form_in`): a sum as a rational
-   function of its main generator, a product cancelled but not distributed. Each
-   kernel's arguments are finished first, taken through all of Simplify (see
-   `_finished`), and the kernel is then sealed, one opaque generator whose inside the
-   sum does not rewrite. This always applies; it is why `(x + 1)^9 + y` expands to a
-   polynomial while `(y + 1)^9 + x` does not, and why `(x^2 + 2*x*y + y^2)/(x^2 - y^2)`
-   becomes `(x + y)/(x - y)`. It also writes a complex value as its real part plus `#i`
-   times its imaginary part, every root as `roots` does, and every number built from
-   square roots as `surds` does.
-9. Follow Derive's spelling conventions (`_SPELLINGS`): `1/TAN(x)` as `COT(x)`, `n*x^n/x`
-   as `n*x^(n - 1)`, each reading the kernels of its own family, the others sealed.
-10. Take in what multiplies a `+-` once more, for the products of steps 8 and 9.
-11. Put the answers of commands back, in the command's form.
-12. Approximate, if the precision mode asks for it, and in a decimal notation write the
-    coefficients as decimals show them best (`_approximated_finally`).
+`scalar_form` owns the arithmetic of the region. Products and sums
+are collected with the logarithms still named. The angle calculation
+can use both those coefficients and their original factors. Only after
+choosing the basis can logarithm columns in each row be joined.
 
-Every rewrite runs inside a `try`, and one that raises is discarded, keeping the
-previous form. Nothing sympy does can turn a valid entry into an error. A rule that does
-more work than its budget allows is left out likewise (see `budget`).
+A completed scalar is a sum of rows or a single signed product
+(`factored`). Its factors include opaque calls and primitive brackets.
+The value reader forms arithmetic before exporting a computational view
+to SymPy. The builder imports the surviving generators through `join`,
+then emits inert arithmetic. This separation matters when removing a
+denominator exposes a new head, or extracting content makes two factors
+equal. There is no second worksheet evaluation to repair either case.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, replace
-from functools import partial, reduce
-from itertools import combinations
-from math import gcd, lcm, prod
-from typing import NamedTuple
+from math import prod
 
 import sympy as sp
 from sympy.core.function import AppliedUndef, Application
-from sympy.core.mul import _keep_coeff
 from sympy.core.relational import Relational
-from sympy.functions.elementary.hyperbolic import HyperbolicFunction
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.logic.boolalg import Boolean, BooleanAtom, BooleanFunction
-from sympy.simplify.fu import TR2, TR5, TR6, TR7, TR8, TR11
+from sympy.simplify.fu import TR8
 
+from rederive.engine.branches import RealPower, fixed_sheets
 from rederive.engine.approximation import approximated, noting_approximations
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount, Result
 from rederive.engine.context import (
@@ -90,13 +65,15 @@ from rederive.engine.context import (
     FileNeeded,
     Notation,
     Precision,
-    TrigPower,
+    StepLimitExceeded,
 )
 from rederive.engine.evaluate import (
     Commanded,
     Environment,
     Suspended,
     branched,
+    counted_total,
+    divisors,
     evaluate,
     exact_closed_form,
     exact_number,
@@ -107,28 +84,30 @@ from rederive.engine.evaluate import (
     released,
     released_held,
 )
-from rederive.engine.expanding import EXPAND_AMOUNTS, expanded_expression
+from rederive.engine.expanding import EXPAND_AMOUNTS, _BOUND, expanded_expression
 from rederive.engine.factoring import amount_named, factored_expression
 from rederive.engine.fresh import afresh
+from rederive.engine.inversion import finite_real, inverted
 from rederive.engine.matrix_factoring import MATRIX_AMOUNTS, matrix_product
 from rederive.engine.from_sympy import deep, from_sympy
+from rederive.engine.generators import is_kernel, kernel_names
 from rederive.engine.integration import agrees, integral, numerically
-from rederive.engine.intervals import covering, decided, settled
+from rederive.engine.intervals import covering, decided, settled_head
 from rederive.engine.laplace import inverse_transform, transform
-from rederive.engine.logarithms import logarithms_written
-from rederive.engine.normal import normal_form_in, over_one_denominator, rectangular_form
-from rederive.engine.ordering import main_order
+from rederive.engine.normal import normal_form_in, over_one_denominator, zero_product
 from rederive.engine.printer import is_written, shadowing_built_ins, term_order
-from rederive.engine import budget, positivity, sealing
+from rederive.engine import (
+    budget, complex_forms, factored, positivity, powers, sealing, trigonometry, wave_values,
+)
 from rederive.engine.budget import within
+from rederive.engine.value_syntax import ValueReader, value_syntax
+from rederive.engine.reach import expands_within_reach
 from rederive.engine.rewriting import (
-    Rewrite,
+    bounded,
     attempt,
     forced,
-    larger_than,
-    pays,
 )
-from rederive.engine.scopes import binding_parts, binds_values
+from rederive.engine.scopes import binding_parts, binds_values, replaced
 from rederive.engine.roots import (
     Roots,
     contents_joined,
@@ -136,19 +115,18 @@ from rederive.engine.roots import (
 )
 from rederive.engine.sets import SetOf, equal_sets, is_elided, is_set
 from rederive.engine.signs import (
-    folded_signs,
-    odd_functions_of_signs,
-    polar_logarithms,
+    polar_logarithm,
     real_where_defined,
+    sign_head,
 )
 from rederive.engine.solution_forms import (
-    complex_written,
     nsolve_head,
     solutions_head,
+    solutions_written,
     solve_head,
 )
-from rederive.engine.solving import minting, oriented, periodic, solutions
-from rederive.engine.surds import is_numeric_root, surds_written
+from rederive.engine.scalars import scalar_form
+from rederive.engine.solving import interval_relation, minting, oriented, periodic, solutions
 from rederive.engine.to_sympy import (
     CALCULUS_HEADS,
     DEGREE,
@@ -162,13 +140,11 @@ from rederive.engine.to_sympy import (
     FunDef,
     Logical,
     MAPPED_OVER_EQUATIONS,
-    MovingLimit,
     PlusMinus,
     StringLiteral,
     Subscript,
     Truth,
-    ambiguous_products,
-    arcs_off_the_line,
+    ambiguous_product,
     Vector,
     as_condition,
     authored_conditionals,
@@ -183,6 +159,7 @@ from rederive.engine.to_sympy import (
     is_simple,
     Dot,
     Power,
+    Taylor,
     Quotient,
     simple_constants,
     residues_as_floors,
@@ -191,13 +168,20 @@ from rederive.engine.to_sympy import (
 from rederive.engine.to_sympy import settled as vectors_settled
 from rederive.engine.transforms import InverseLaplace, Laplace
 from rederive.engine.vectors import Undifferentiated
-from rederive.engine.vocabulary import INVERSE_HYPERBOLIC, in_vocabulary
+from rederive.engine.vocabulary import INVERSE_HYPERBOLIC, POLAR, in_vocabulary, vocabulary_head
 from rederive.model.expr import Kind, Node
-from rederive.syntax import DeriveSyntaxError, parse_expression, write_expression
+from rederive.syntax import DeriveSyntaxError, parse_expression, write_expression, written
 from rederive.syntax.names import BINDING_FUNCTIONS, SETTING_VALUES
 from rederive.syntax.state import ParseState
 
-__all__ = ["approx", "approximated", "complex_value_written", "simplified", "simplify"]
+__all__ = [
+    "approx",
+    "approximated",
+    "for_solving",
+    "simplified",
+    "simplify",
+    "solution_form",
+]
 
 
 #: `combsimp` is tried only where one of these appears, because on an ordinary
@@ -264,16 +248,26 @@ def simplify(
     if _numerically_solved(node) and context.precision is not Precision.APPROXIMATE:
         return approx(node, context, None, state, top=top)
     with minting(context):
+        if context.precision is Precision.EXACT and value_syntax(node, context):
+            return _exact_value(node, context, top)
         try:
-            value = simplified(node, context, top=top)
+            with _computing(context, node if top else None) as environment:
+                expression = evaluate(node, environment)
+                # There is no effect-free source tree to retain if
+                # construction of a computed answer is interrupted.
+                # Abort as for a step limit. Never replay the command.
+                before = budget.exhaustions()
+                value = _completed(expression, environment, context, top)
+                if context.precision is Precision.EXACT and budget.exhaustions() != before:
+                    raise StepLimitExceeded("Work limit exceeded constructing the answer")
         except FileNeeded as needed:
             return _needing(node, state, needed.name)
         # The answer is written under the settings in force when the command ends,
         # which a program may have changed.
-        written = context.store.context or context
+        settings = context.store.context or context
         return from_sympy(
             value,
-            written,
+            settings,
             authored_conditionals(
                 node,
                 context,
@@ -281,6 +275,20 @@ def simplify(
                 context.store.retested,
             ),
         )
+
+
+def _exact_value(node: Node, context: Context, top: bool) -> Result:
+    """An ordinary worksheet value has no effects or command handlers."""
+    before = budget.exhaustions()
+    builder = _Builder(context)
+    with _simplified_already.set(_Simplified(builder)):
+        environment = Environment(context, simplify=_argument)
+        expression = ValueReader(environment, builder.zero, builder.build).convert(node)
+        answer = _transform(expression, context, True, top)
+        if budget.exhaustions() != before:
+            text, original = written(node)
+            return Result(original, text, digits=context.notation_digits)
+        return from_sympy(released(floors_as_residues(answer)), context)
 
 
 def _needing(node: Node, state: ParseState | None, name: str) -> Result:
@@ -410,17 +418,11 @@ def _numerically_solved(node: Node) -> bool:
     return any(_numerically_solved(child) for child in node.children)
 
 
-def simplified(
-    node: Node, context: Context | None = None, decide: bool = True, top: bool = False
-) -> sp.Basic:
+def simplified(node: Node, context: Context | None = None, top: bool = False) -> sp.Basic:
     """The simplified expression as sympy, before conversion back to a node.
 
-    `simplify` is this plus `from_sympy`; commands that keep computing can use this to
-    avoid printing and reparsing.
-
-    `decide` makes a relation that holds come back as `true`. soLve turns it off: it
-    only prepares the equation, and `x = x` decided to `true` would leave nothing to
-    solve, where the answer should be `x = @1`.
+    Internal calculations stay in the symbolic representation. Only a
+    worksheet answer must also be stable across printing and conversion.
 
     `top` keeps an equation that is the answer, or the value of an assignment that is
     the answer, as an equation with its sides simplified (see `top_level_equation`).
@@ -430,6 +432,88 @@ def simplified(
     `MOD`, `u - v*FLOOR(u/v)`, are collected into one.
     """
     context = context or Context()
+    with _computing(context, node if top else None) as environment:
+        return _completed(evaluate(node, environment), environment, context, top)
+
+
+def _completed(
+    expression: sp.Basic, environment: Environment, context: Context, top: bool,
+) -> sp.Basic:
+    """Finish an internal computation or an answer with its own presentation."""
+    if context.precision is Precision.APPROXIMATE:
+        # Approximating computes the value a held expression stands for.
+        expression = released_held(expression, environment)
+    if _is_content_form(expression):
+        return expression.args[0]
+    try:
+        settings = context.store.context or context
+        result = floors_as_residues(_transform(expression, settings, True, top))
+    except Exception:
+        # The evaluated input is still a correct answer.
+        result = expression
+    return released(result)
+
+
+def for_solving(node: Node, context: Context) -> tuple[sp.Basic, list[sp.Basic]]:
+    """Evaluate the equation and its original divisors, as for a SOLVE head."""
+    with _computing(context) as environment:
+        value = evaluate(node, environment)
+        divided = divisors(node, lambda part: evaluate(part, environment))
+        operand = _solver_operand(value, context.store.context or context)
+    return released(operand), divided
+
+
+#: The scalar sides of the equations being prepared for a solver.
+_for_solver: ContextVar[bool] = ContextVar("_for_solver", default=False)
+
+
+def _solver_operand(expression: sp.Basic, context: Context) -> sp.Basic:
+    """Split vector equations and reduce conditions, keeping x = x undecided."""
+    token = _for_solver.set(True)
+    try:
+        return _transform(expression, context, decide=False)
+    except Exception:
+        return expression
+    finally:
+        _for_solver.reset(token)
+
+
+def _solver_scalar(expression: sp.Basic, context: Context) -> sp.Basic:
+    """Export a scalar for search and substitution, before worksheet choices.
+
+    The solver works with absolute values, exponentials and powers of one
+    base. Reduce identities such as SIN(x)^2 + COS(x)^2 = 1 before search.
+    Preserve factors and divisors. Writing 1/(x + #i) in rectangular form
+    introduces a pole at #i, a possible solution over the complexes. Keep
+    reciprocal trigonometric functions visible to the solver's pole check.
+    Reducing SEC(x)*COS(x)^2 to COS(x) would turn every pole into a zero.
+    """
+    value, held = sealing.sealed(
+        expression, {sealing.ANSWER, sealing.CALCULUS, sealing.REACH}
+    )
+
+    def lower(node: sp.Basic) -> sp.Basic:
+        # Keep ABS and SIGN even where a real symmetry would eliminate
+        # them. Search may extend a real variable to the complexes.
+        if not isinstance(node, (sp.Add, sp.Mul, sp.Pow, sp.exp)):
+            # An unrelated call is opaque to power collection. Only
+            # translate definitions inside it, as required by the solver.
+            return _definitions(node, _SOLVER_DEFINITIONS)
+        args = tuple(map(lower, node.args))
+        if args != node.args:
+            node = node.func(*args)
+        return powers.solver_head(node, context)
+
+    value = bounded(value, lower)
+    # Preserve trigonometric poles for validation. A common-denominator
+    # reduction here could remove one before the solver sees it.
+    value = trigonometry.for_solving(value)
+    return _unwrapped(held.restored(value, "solving"))
+
+
+@contextmanager
+def _computing(context: Context, top: Node | None = None) -> Iterator[Environment]:
+    """One command's evaluator and cache, shared by Simplify and soLve."""
     environment = Environment(
         context,
         decide=lambda test: _decide_simplified(test, context),
@@ -437,26 +521,10 @@ def simplified(
         command=_commanded,
         simplify=_argument,
         running=True,
-        top=node if top else None,
+        top=top,
     )
-    token = _simplified_already.set(_Simplified())
-    try:
-        expression = evaluate(node, environment)
-        if context.precision is Precision.APPROXIMATE:
-            # Approximating computes the value a held expression stands for.
-            expression = released_held(expression, environment)
-        if _is_content_form(expression):
-            return expression.args[0]
-        try:
-            settings = context.store.context or context
-            result = _transform(expression, settings, decide, top)
-            result = floors_as_residues(result)
-        except Exception:
-            # The evaluated input is still a correct answer.
-            result = expression
-    finally:
-        _simplified_already.reset(token)
-    return released(result)
+    with _simplified_already.set(_Simplified()):
+        yield environment
 
 
 def _is_content_form(expression: sp.Basic) -> bool:
@@ -472,24 +540,28 @@ def _is_content_form(expression: sp.Basic) -> bool:
 
 
 class _Simplified:
-    """The expressions `_expression` has simplified during one `simplified` call, in
-    `answers`: each by the expression, `decide` and whether it is an argument, with
-    what else its answer depends on (see `conditions`).
+    """Scalar requests during one computation, indexed by operation and
+    expression. Each records its environment (see `conditions`). A pending
+    request has no answer yet.
 
     ODE.MTH's tests ask about the same long parameters again and again: `F21_SOL` tests
     `MOD` of each of three in two conditions. A program simplifies each value it stores
     (see `_Evaluator._settled` in evaluate.py), so a loop that extends a table stores
     its old elements again at every pass, and finds them here.
 
-    An answer is also its own answer: a part is finished once, and Simplify met with
-    what it made of something returns it as it is for the rest of the command, rather
-    than taking it through the steps again.
+    Only cache requests that were actually made. Two distinct inputs can
+    be each other's results. Seeing one cannot settle the other, even if
+    both occur in the same vector.
     """
 
-    __slots__ = ("answers", "_last")
+    __slots__ = ("answers", "recursions", "builder", "_last")
 
-    def __init__(self) -> None:
+    def __init__(self, builder: _Builder | None = None) -> None:
+        # Only pure input has a constant environment. Share the
+        # operands of divisor checks with its scalar construction.
+        self.builder = builder
         self.answers: dict = {}
+        self.recursions = 0
         self._last: tuple = (None, None, None, ())
 
     def conditions(self, context: Context) -> tuple:
@@ -541,11 +613,7 @@ def _argument(value: sp.Basic, context: Context, top: bool = False) -> sp.Basic:
     := 2*x + 3 = 5` finds `LHS(e)` to be `x`.
     """
     value, held = sealing.sealed(value, {sealing.CALCULUS})
-    token = _in_argument.set(True)
-    try:
-        simplified = _transform(value, context, True, top)
-    finally:
-        _in_argument.reset(token)
+    simplified = _transform(value, context, True, top)
     return held.restored(simplified, "an argument")
 
 
@@ -560,13 +628,6 @@ def _degrees_beside_pi(expression: sp.Basic) -> sp.Basic:
         lambda e: e.is_Add and e.has(DEGREE) and e.xreplace({DEGREE: 1}).has(sp.pi),
         lambda e: e.xreplace(radians),
     )
-
-
-#: Whether an argument is being simplified by `_argument`.
-_in_argument: ContextVar[bool] = ContextVar("_in_argument", default=False)
-
-#: The calculus heads that stand.
-_HELD = (sp.Integral, sp.Sum, sp.Product, sp.Limit, sp.Derivative, MovingLimit)
 
 
 # -- by shape ----------------------------------------------------------------
@@ -602,26 +663,26 @@ def _transformed(
     expression: sp.Basic, context: Context, decide: bool, top: bool = False
 ) -> sp.Basic:
     """`_transform` of anything but plain data."""
-    if isinstance(expression, Relational):
-        return _relation(expression, context, decide, top)
     if isinstance(expression, Declare):
         return expression
     if isinstance(expression, (Assign, FunDef)):
         return _definition(expression, context, decide, top)
-    if isinstance(expression, Logical):
-        return _logical(expression, context, decide)
     if isinstance(expression, sp.Symbol):
         return expression
     if isinstance(expression, Vector) or is_set(expression) or is_elided(expression):
-        # A set or ellipsis is rebuilt, so its elements are merged or counted anew.
-        return expression.func(
-            *(_transform(a, context, decide) for a in expression.args)
-        )
+        elements = {item: _transform(item, context, decide) for item in dict.fromkeys(expression.args)}
+        return expression.func(*(elements[item] for item in expression.args))
+    if isinstance(expression, Relational):
+        return _relation(expression, context, decide, top=top)
+    if isinstance(expression, Logical):
+        return _logical(expression, context, decide)
     if isinstance(expression, Boolean):
-        return _fixed_decided(_boolean(expression, context, decide), context, decide)
+        return _boolean(expression, context, decide)
     if isinstance(expression, sp.Basic) and expression.has(Truth, AppliedUndef):
         expression = _truths_decided(expression, context, decide)
-    return _expression(expression, context, decide)
+    if not decide and _for_solver.get():
+        return _solver_scalar(expression, context)
+    return _expression(expression, context)
 
 
 def _truths_decided(expression: sp.Basic, context: Context, decide: bool) -> sp.Basic:
@@ -680,22 +741,26 @@ def _logical(expression: Logical, context: Context, decide: bool) -> sp.Basic:
     """
     word, *operands = expression.args
     simplified = [_transform(operand, context, decide) for operand in operands]
-    if any(isinstance(operand, Commanded) for operand in operands) and all(
-        isinstance(operand, Boolean) and not isinstance(operand, sp.Expr)
-        for operand in simplified
+    # A conditional command can return a solution instead of a number.
+    # Join its clauses here, without executing the command a second time.
+    statements = any(isinstance(x, Commanded) for x in operands) and all(
+        isinstance(x, Boolean) and not isinstance(x, sp.Expr) for x in simplified
+    )
+    if (
+        statements
+        or any(isinstance(x, BooleanAtom) for x in simplified)
+        or all(isinstance(x, sp.Integer) for x in simplified)
     ):
-        # A solution combined with other statements is simplified with them, as the
-        # Boolean rules simplify any conjunction: `SOLVE(x^2 = 4, x) AND x > 0` is
-        # `x = 2`.
-        joined = connected(word.name, simplified)
-        if not isinstance(joined, Logical):
-            return _transform(joined, context, decide)
-    if any(isinstance(operand, BooleanAtom) for operand in simplified) or all(
-        isinstance(operand, sp.Integer) for operand in simplified
-    ):
-        joined = connected(word.name, simplified)
-        if not isinstance(joined, Logical):
-            return _transform(joined, context, decide)
+        if statements and word.name in ("AND", "OR"):
+            head = sp.And if word.name == "AND" else sp.Or
+            joined = in_written_order(head, simplified)
+        else:
+            joined = connected(word.name, simplified)
+        if isinstance(joined, (sp.And, sp.Or)):
+            return _junction(joined, context, decide)
+        if isinstance(joined, BooleanFunction):
+            return _boolean(joined, context, decide)
+        return joined
     return Logical(word, *simplified)
 
 
@@ -730,8 +795,8 @@ def _relation(
     {1}`, the equation stands. Two vectors, two strings, and a vector or string and a
     value of another kind are compared as `compared` says.
 
-    For soLve, two vectors of the same length are equated element by element, as section
-    8.5 uses to read off a solved system: `[[x], [y], [z]] = A^-1 . b` gives three
+    For soLve, two vectors of the same length are equated element by element.
+    For example, `[[x], [y], [z]] = A^-1 . b` gives three
     equations (see `_spread`). An ordering of two vectors of the same shape is the
     vector of its elements' orderings (see `_ordered_elementwise`).
     """
@@ -762,12 +827,10 @@ def _relation(
 
         found = compared(expression.func, left, right, element)
         if found is not None:
-            if not isinstance(found, BooleanAtom) and any(
-                isinstance(side, BooleanAtom) for side in (left, right)
-            ):
-                # The statement or its negation, simplified as a statement is: `(x AND
-                # y) = false` is `NOT x OR NOT y`, as in Derive 6.10.
-                return _transform(found, context, decide)
+            if isinstance(found, sp.Not):
+                return _boolean(found, context, decide)
+            if isinstance(found, (sp.And, sp.Or)):
+                return _junction(found, context, decide)
             return found
     spread = _spread(expression.func, left, right, context, decide)
     if spread is not None:
@@ -1040,7 +1103,7 @@ def _stated(
         return _rearranged(relation, context)
     held = _answered(relation, context)
     if held is None:
-        return _rearranged(_against_zero(relation), context)
+        return _rearranged(relation, context)
     return sp.true if held else sp.false
 
 
@@ -1086,7 +1149,7 @@ def _rearranged(relation: Relational, context: Context) -> sp.Basic:
     terms = sp.Add.make_args(left)
     numbers = [term for term in terms if not term.free_symbols]
     if not isinstance(relation, sp.Equality | sp.Unequality) and not all(
-        _real_number(number) for number in numbers
+        finite_real(number) for number in numbers
     ):
         # An ordering holds only between reals, so a number that isn't real stays where
         # it was written: at `x = 1 - #i`, `x + #i < 3` holds and `x < 3 - #i` doesn't.
@@ -1095,8 +1158,13 @@ def _rearranged(relation: Relational, context: Context) -> sp.Basic:
         moved = sp.Add(*numbers)
         left, right = left - moved, right - moved
     content, primitive = left.as_content_primitive()
-    leading = term_order(sp.Add.make_args(primitive), context.order)[0]
-    if leading.could_extract_minus_sign():
+    # The sign convention has to select the same term of u and -u.
+    # SymPy's order breaks ties between kernels and depends on signs.
+    # Order the unsigned terms instead, retaining their original signs.
+    terms = sp.Add.make_args(primitive)
+    unsigned = {(-t if t.could_extract_minus_sign() else t): t for t in terms}
+    leading = term_order(sorted(unsigned, key=sp.default_sort_key), context.order)[0]
+    if unsigned[leading] != leading:
         content, primitive = -content, -primitive
         func = _MIRRORED[func]
     if content != 1:
@@ -1104,8 +1172,17 @@ def _rearranged(relation: Relational, context: Context) -> sp.Basic:
     if left == relation.lhs and right == relation.rhs and func is type(relation):
         rearranged = relation
     else:
-        right = normal_form_in(right, context, over_numbers=False)
+        right = _finished(right, context)
         rearranged = func(left, right, evaluate=False)
+    # Only the translated sides reveal that the two coefficients in
+    # x + 2 < 2*x + 2 multiply the same expression. Compare them on
+    # the primitive left side, whose sign and scale are already fixed.
+    if _comparable(rearranged):
+        rearranged = _against_zero(rearranged)
+        if rearranged != relation:
+            held = _answered(rearranged, context)
+            if held is not None:
+                return sp.true if held else sp.false
     solved = _solved_alone(rearranged, context)
     return rearranged if solved is None else solved
 
@@ -1132,127 +1209,27 @@ def _arranged_side(side: sp.Basic) -> bool:
 
 
 def _solved_alone(relation: Relational, context: Context) -> sp.Basic | None:
-    """`relation`, whose left side holds one real variable once and whose right side is
-    a real number, solved for the variable, or None.
-
-    The variable may sit under sums and products with real numbers, numeric powers
-    (roots and `1/x` among them), ABS and LN, as `_undone` describes. An exponential is
-    not inverted: `2^x < 8` and `#e^x < 2` stay, as in Derive.
-
-    The relation is solved over the reals, an undeclared variable being real. Where a
-    side has no real value, as `SQRT(x)` for negative `x`, an ordering doesn't hold,
-    nor does an equation with a real number: `SQRT(x) < 2` is `0 <= x < 4`, and
-    `[x^2 = -4]` is `[false]`, as in Derive 6.10 and as `IF(x^2 = -4, 1, 2, 3)` is 2.
-    An inequation is the negation of the equation: `x^2 /= 4` is `x /= -2 AND x /= 2`.
-    """
-    left, right = relation.args
-    if right.free_symbols or right.is_extended_real is not True:
+    """Describe the real solution set of a relation in one variable."""
+    if len(relation.free_symbols) != 1:
         return None
-    if right.is_finite is not True or len(left.free_symbols) != 1:
+    (variable,) = relation.free_symbols
+    found = inverted(relation, variable, context.branch)
+    if found is None:
         return None
-    (variable,) = left.free_symbols
-    if left == variable:
-        return None
-    if not isinstance(variable, sp.Symbol) or variable.is_real is not True:
-        return None
-    if sum(1 for node in sp.preorder_traversal(left) if node == variable) != 1:
-        return None
-    conditions = _undone(left, variable, context.branch)
-    if conditions is None:
-        return None
-    func = sp.Eq if isinstance(relation, sp.Unequality) else type(relation)
-    domain: sp.Set = sp.S.Reals
-    branch = context.branch
     try:
-        for condition in conditions:
-            domain = domain.intersect(
-                _solved_set(type(condition), *condition.args, variable, branch)
-            )
-        found = _solved_set(func, left, right, variable, branch).intersect(domain)
-    except Exception:
-        return None
-    if not _plain_set(found):
-        return None
-    if isinstance(relation, sp.Unequality):
-        if not isinstance(found, sp.FiniteSet) and found is not sp.S.EmptySet:
-            return None
-        return sp.And(*(sp.Ne(variable, value, evaluate=False) for value in found))
-    try:
-        return _described(found, variable)
+        if isinstance(relation, sp.Unequality):
+            if not isinstance(found, sp.FiniteSet) and found is not sp.S.EmptySet:
+                return None
+            return sp.And(*(
+                sp.Ne(variable, scalar_form(value, context), evaluate=False)
+                for value in found
+            ))
+        return _described(found, variable, context)
     except Exception:
         return None
 
 
-def _solved_set(
-    func, left: sp.Expr, right: sp.Expr, variable: sp.Symbol, branch: Branch
-) -> sp.Set:
-    """The real values of `variable` at which `func(left, right)` holds, `left` holding
-    `variable` once and `right` a number (see `_solved_alone`).
-
-    Under Real a fractional power with an odd denominator is the real root, which is
-    real for every real base: `x^(1/3) < 2` is `x < 8` and `x^(1/3) = -2` is `x = -8`,
-    as in Derive 6.10. The outermost such power `u^(p/q)` is taken as `t^p` for the real
-    root `t` of `u`, and the relation is solved for `t`; since `t` runs once over the
-    reals as `u = t^q` does, the values of `u` are those of `t` raised to `q`, ends and
-    points alike, and `u` is solved for in turn.
-    """
-    # SymPy issue, still in 1.15.0rc3: for a real `x`, `solveset` reads `x**(1/3)` as
-    # the real cube root, but not `x**(-1/3)` (`x**(-1/3) < 2` is `Interval.open(1/8,
-    # oo)`, without the negative numbers) or `x**(5/3)` (`Eq(x**(5/3), -32)` is
-    # `EmptySet`), nor `Abs(x)**(2/3)` (`Abs(x)**(2/3) < 4` is all reals); and
-    # `imageset(Lambda(t, t**3), Interval.open(-oo, 0))` is closed at 0. The root is
-    # taken apart by hand, with only integer powers left to sympy.
-    root = None
-    if branch is Branch.REAL:
-        root = next(
-            (
-                node
-                for node in sp.preorder_traversal(left)
-                if isinstance(node, sp.Pow)
-                and node.base.has(variable)
-                and node.exp.is_Rational
-                and not node.exp.is_Integer
-                and node.exp.q % 2 == 1
-            ),
-            None,
-        )
-    if root is None:
-        return sp.solveset(func(left, right), variable, sp.S.Reals)
-    base, exponent = root.args
-    root_value = sp.Dummy("t", real=True)
-    outer = sp.solveset(
-        func(left.xreplace({root: root_value**exponent.p}), right),
-        root_value,
-        sp.S.Reals,
-    )
-    if not _plain_set(outer):
-        raise ValueError(f"no plain solution for {root_value}: {outer}")
-    q = exponent.q
-    found: sp.Set = sp.S.EmptySet
-    pieces = outer.args if isinstance(outer, sp.Union) else (outer,)
-    for piece in pieces:
-        if piece is sp.S.EmptySet:
-            continue
-        if isinstance(piece, sp.FiniteSet):
-            for value in piece:
-                found = found.union(_solved_set(sp.Eq, base, value**q, variable, branch))
-            continue
-        part: sp.Set = sp.S.Reals
-        if piece.start.is_finite:
-            above = sp.StrictGreaterThan if piece.left_open else sp.GreaterThan
-            part = part.intersect(
-                _solved_set(above, base, piece.start**q, variable, branch)
-            )
-        if piece.end.is_finite:
-            below = sp.StrictLessThan if piece.right_open else sp.LessThan
-            part = part.intersect(
-                _solved_set(below, base, piece.end**q, variable, branch)
-            )
-        found = found.union(part)
-    return found
-
-
-def _described(found: sp.Set, variable: sp.Symbol) -> sp.Basic:
+def _described(found: sp.Set, variable: sp.Symbol, context: Context) -> sp.Basic:
     """The relation saying that `variable` lies in `found`, its pieces from left to
     right: `x < -2 OR x > 2`, and `-2 < x < 2` for an interval."""
     if found is sp.S.EmptySet:
@@ -1264,101 +1241,13 @@ def _described(found: sp.Set, variable: sp.Symbol) -> sp.Basic:
     for piece in pieces:
         if isinstance(piece, sp.FiniteSet):
             parts.extend(
-                (value, sp.Eq(variable, value, evaluate=False)) for value in piece
+                (value, sp.Eq(variable, scalar_form(value, context), evaluate=False))
+                for value in piece
             )
         else:
-            parts.append((piece.inf, oriented(piece.as_relational(variable))))
+            parts.append((piece.inf, interval_relation(piece, variable, context, evaluate=True)))
     parts.sort(key=lambda part: part[0])
     return in_written_order(sp.Or, [relation for _, relation in parts])
-
-
-def _plain_set(found: sp.Basic) -> bool:
-    """Whether `found` is a set of reals written with intervals and finitely many
-    points, which a relation can describe."""
-    if isinstance(found, sp.Union):
-        return all(_plain_set(part) for part in found.args)
-    return isinstance(found, sp.Interval | sp.FiniteSet) or found in (
-        sp.S.EmptySet,
-        sp.S.Reals,
-    )
-
-
-def _undone(
-    expression: sp.Expr, variable: sp.Symbol, branch: Branch
-) -> list[Relational] | None:
-    """The conditions under which `expression`, which holds `variable` once, is real
-    where solving over the reals takes it to be (see `_solved_alone`), or None if it
-    can't be undone.
-
-    Each step from the outside in is a sum or product with a real number, a numeric
-    power, ABS or LN. A logarithm or fractional power of a negative number has no real
-    value, nor do the sums, products and logarithms of that value, so the relation
-    fails there whatever sympy reads into it; a power or ABS of a value that may not be
-    real might be real again (`ABS(LN(-1))` is pi), so the operand of each must be real
-    wherever it is defined.
-
-    A fractional power under Principal (and one with an even denominator under Real)
-    is real only where its base is not negative: that is a condition, since sympy
-    solves `x^(1/3) < 2` as `x < 8` and `x^(1/3) = -2` as `x = -8`, though the
-    principal `(-1)^(1/3)` is `1/2 + SQRT(3)*#i/2`. Under Real an odd root of a
-    negative number is real, so it is no condition (see `_solved_set`). Under Any a
-    fractional power is not undone.
-    """
-    # SymPy issue, still in 1.15.0rc3: for a real `x`, `solveset(x**(1/3) < 2, x,
-    # Reals)` is `Interval.open(-oo, 8)`, reading the power as the real cube root,
-    # while `(-1)**(1/3)` evaluates to the principal root `1/2 + sqrt(3)*I/2`. The
-    # condition on the base keeps the principal reading.
-    conditions: list[Relational] = []
-    node = expression
-    while node != variable:
-        if isinstance(node, sp.Add | sp.Mul):
-            inner = [arg for arg in node.args if arg.has(variable)]
-            constants = [arg for arg in node.args if not arg.has(variable)]
-            if len(inner) != 1 or not all(_real_number(arg) for arg in constants):
-                return None
-            node = inner[0]
-        elif isinstance(node, sp.Pow):
-            base, exponent = node.args
-            if not exponent.is_Rational or not _real_valued(base, variable):
-                return None
-            if not exponent.is_Integer:
-                if branch is Branch.ANY:
-                    return None
-                if branch is not Branch.REAL or exponent.q % 2 == 0:
-                    conditions.append(base >= 0 if exponent > 0 else base > 0)
-            node = base
-        elif isinstance(node, sp.Abs):
-            if not _real_valued(node.args[0], variable):
-                return None
-            node = node.args[0]
-        elif isinstance(node, sp.log) and len(node.args) == 1:
-            node = node.args[0]
-        else:
-            return None
-    return conditions
-
-
-def _real_number(value: sp.Basic) -> bool:
-    """Whether `value` is a finite real number."""
-    return (
-        isinstance(value, sp.Expr)
-        and not value.free_symbols
-        and value.is_extended_real is True
-        and value.is_finite is True
-    )
-
-
-def _real_valued(expression: sp.Basic, variable: sp.Symbol) -> bool:
-    """Whether `expression` is real wherever it is defined, for a real `variable`: made
-    of it and real numbers by sums, products, integer powers and ABS."""
-    if expression == variable or _real_number(expression):
-        return True
-    if isinstance(expression, sp.Pow):
-        base, exponent = expression.args
-        return exponent.is_Integer and _real_valued(base, variable)
-    if isinstance(expression, sp.Add | sp.Mul | sp.Abs):
-        return all(_real_valued(arg, variable) for arg in expression.args)
-    return False
 
 
 def _against_zero(relation: Relational) -> Relational:
@@ -1374,18 +1263,11 @@ def _against_zero(relation: Relational) -> Relational:
     left, right = relation.args
     if left.is_number or right.is_number:
         return relation
-    ratio = attempt(left / right, sp.cancel)
+    ratio = attempt(right / left, sp.cancel)
     if ratio is None or not ratio.is_Rational or ratio == 1:
         return relation
-    content, primitive = right.as_content_primitive()
-    sign, u = primitive.as_coeff_Mul()
-    if u.could_extract_minus_sign():
-        sign, u = -sign, -u
-    d = content * sign
-    c = ratio * d
-    if c > d:
-        return relation.func(u, 0, evaluate=False)
-    return relation.func(0, u, evaluate=False).reversed
+    func = relation.func if ratio < 1 else _MIRRORED[relation.func]
+    return func(left, 0, evaluate=False)
 
 
 def _answered(relation: Relational, context: Context) -> bool | None:
@@ -1443,9 +1325,7 @@ def _one_value(relation: Relational, context: Context) -> bool | None:
     """
     if relation.lhs == relation.rhs:
         return True
-    difference = attempt(relation, lambda r: _rewritten(r.lhs - r.rhs, context))
-    if difference is not None and not difference.is_number:
-        difference = normal_form_in(difference, context, over_numbers=False)
+    difference = attempt(relation, lambda r: _constructed(r.lhs - r.rhs, context))
     if difference is None or not difference.is_number:
         return None
     # A variable beside an infinity is absorbed by it, so `x = inf` leaves `x` free.
@@ -1489,61 +1369,184 @@ def _definition(
 
 
 def _boolean(expression: Boolean, context: Context, decide: bool) -> sp.Basic:
-    """Simplify relations joined by boolean operators.
+    """Construct a statement from its completed predicates.
 
-    `6 >= -2*x AND 3*x /= -9` involves one variable, so its simplest form is the range
-    it describes. Otherwise (several variables, or non-relation operands) boolean
-    algebra runs: `p XOR q` is rewritten in the other operators, `p OR NOT p` becomes
-    `true`, and a conjunct common to every disjunct is factored out. The result keeps
-    its shape, with its operands simplified.
-
-    The equations of a system's solution keep their order, that of its variables. A
-    statement the user wrote keeps the order of its operands where the algebra leaves
-    them standing; where it rewrites them, the result has sympy's order.
+    Plain propositional logic has a truth table. A comparison is different.
+    Simplifying its sides can turn one predicate into a range, an equation
+    or a truth value. Count inputs to implication, equivalence and exclusive
+    or only after that change. Build the resulting clauses directly from
+    the finished predicates, without simplifying their sides again.
     """
     if getattr(expression, "in_order", False):
+        # A system's solution follows the variables of the solve command.
         return expression.func(*(_transform(a, context, decide) for a in expression.args))
-    written = expression if getattr(expression, "keeps_order", False) else None
-    expression = unwritten(expression)
-    solved = _reduced(expression)
-    if solved is not None:
-        return solved
-    expression = _algebra(expression)
-    if not isinstance(expression, Boolean) or not expression.args:
-        # An atom (`p OR NOT p` -> `true`, `p AND (p OR q)` -> `p`) has nothing left
-        # to simplify, and passing it to `_transform` would just loop back here.
-        return expression
-    if written is not None and _standing(expression, written):
-        try:
-            return in_written_order(
-                type(expression),
-                [_transform(a, context, decide) for a in written.args],
-            )
-        except Exception:
-            return written
+    if not expression.has(Relational):
+        return _algebra(unwritten(expression))
+    args = [_transform(a, context, decide) for a in expression.args]
+    if isinstance(expression, (sp.And, sp.Or)):
+        # When a predicate disappears, the sole survivor is already
+        # complete, including the order of a disjunction. Rebuilding
+        # an AND over that disjunction and true would lose the order.
+        absorbing = sp.false if isinstance(expression, sp.And) else sp.true
+        if absorbing in args:
+            return absorbing
+        args = list(dict.fromkeys(a for a in args if a is not ~absorbing))
+        if not args:
+            return ~absorbing
+        if len(args) == 1:
+            return args[0]
     try:
-        return expression.func(
-            *(_transform(a, context, decide) for a in expression.args)
-        )
-    except Exception:
+        if getattr(expression, "keeps_order", False):
+            head = sp.And if isinstance(expression, sp.And) else sp.Or
+            combined = in_written_order(head, args)
+        else:
+            combined = expression.func(*args)
+    except (TypeError, ValueError):
         return expression
+    if isinstance(expression, (sp.And, sp.Or)):
+        return _junction(combined, context, decide)
+
+    def form(term: sp.Basic) -> sp.Basic:
+        if isinstance(term, (sp.And, sp.Or)):
+            return _junction(term.func(*map(form, term.args)), context, decide)
+        return term
+
+    return form(_algebra(unwritten(combined)))
 
 
-def _fixed_decided(expression: sp.Basic, context: Context, decide: bool) -> sp.Basic:
-    """A conjunction with each member decided that the values its equations fix decide.
+def _statement_key(term: sp.Basic) -> sp.Basic:
+    """Identify both orientations of a link, keeping its written form separately."""
+    return term.canonical if isinstance(term, Relational) and not term.has(sp.nan) else term
 
-    A conjunct `x = c`, `c` a number, fixes `x`, and the conjunction holds only where
-    the other members hold at `c`: `LN(x) = 1 AND SIN(x) = 0` is `x = #e AND SIN(#e) =
-    0`, which is false. A member that holds at `c` drops out; one that stays undecided
-    is kept at `c`, as in Derive 6.10: `x = 2 AND y > x` is `x = 2 AND y > 2`.
+
+def _junction(expression: sp.Basic, context: Context, decide: bool) -> sp.Basic:
+    """Join finished operands, including those of a vector comparison.
+
+    A conjunction applies its equations to dependent predicates. An OR
+    may discard a disjunct containing another, or omit its negation in
+    another disjunct. Both operations preserve the family of comparisons
+    up to the orientation of a link of a chain.
     """
-    if not decide or not isinstance(expression, sp.And):
+    if not isinstance(expression, (sp.And, sp.Or)) or not decide or _keeping_form.get():
         return expression
-    fixed: dict[sp.Basic, sp.Basic] = {}
-    fixing = set()
-    for member in expression.args:
+    if not expression.has(Relational):
+        return _algebra(unwritten(expression))
+    expression = _clauses(expression, context)
+    if isinstance(expression, sp.Or) and all(isinstance(a, sp.And) for a in expression.args):
+        # A common condition should be stated once. Every residual
+        # loses at least one conjunct and the factored form has fewer
+        # total literal occurrences. Keep the order of the alternatives.
+        first, *others = expression.args
+        shared = {_statement_key(a) for a in first.args}
+        for other in others:
+            shared.intersection_update(map(_statement_key, other.args))
+        if shared:
+            common = [a for a in first.args if _statement_key(a) in shared]
+            alternatives = []
+            for part in expression.args:
+                rest = [a for a in part.args if _statement_key(a) not in shared]
+                alternatives.append(_junction(in_written_order(sp.And, rest), context, True))
+            choice = _junction(in_written_order(sp.Or, alternatives), context, True)
+            return _junction(in_written_order(sp.And, [*common, choice]), context, True)
+    if isinstance(expression, sp.And):
+        solved = _reduced(unwritten(expression))
+        if solved is not None:
+            return solved
+    return expression
+
+
+def _clauses(expression: sp.And | sp.Or, context: Context) -> sp.Basic:
+    """Propagate the units of one conjunction or disjunction.
+
+    In A OR (NOT A AND B), only B matters if A is false. Dually for
+    AND. In a conjunction an equation x = c also fixes x in every
+    other predicate. A link x > y and the link y < x from a chain
+    must act as the same unit.
+
+    Each predicate registers its dependencies. A new constant binding
+    eliminates one variable from its users. A unit in a sibling clause
+    eliminates one of its literals, or the whole clause. A residual may
+    itself supply a unit, including an equation. Each distinct unit
+    and variable supplies its fact once. A cycle of equations without
+    a constant has nothing to propagate. Slots retain the source order.
+    """
+    head, clause = (sp.And, sp.Or) if isinstance(expression, sp.And) else (sp.Or, sp.And)
+    zero = sp.false if head is sp.And else sp.true
+    one = ~zero
+    converter = Converter(context)
+
+    type Slot = tuple[int, ...]
+    slots = {(index,): member for index, member in enumerate(expression.args)}
+    pending = list(slots)
+    predicates: dict[sp.Basic, set[Slot]] = {}
+    variables: dict[sp.Symbol, set[Slot]] = {}
+    units = set()
+    fixed: dict[sp.Symbol, tuple[Slot, sp.Expr]] = {}
+
+    def substituted(slot: Slot, member: sp.Basic) -> sp.Basic:
+        # A symbol used as a truth value isn't an arithmetic operand.
+        # Only substitute inside the predicates that depend on it.
+        links = member.atoms(Relational)
+        names = set().union(*(link.free_symbols for link in links))
+        changes = {}
+        for variable in sorted(names, key=sp.default_sort_key):
+            if variable not in fixed:
+                variables.setdefault(variable, set()).add(slot)
+                continue
+            source, value = fixed[variable]
+            if source == slot:
+                continue
+            for link in links:
+                if variable in link.free_symbols:
+                    old = changes.get(link, link)
+                    changed = _at(old, variable, value, converter)
+                    if changed is not None and changed != old:
+                        changes[link] = changed
+        return _transform(member.xreplace(changes), context, True) if changes else member
+
+    for slot in pending:
+        member = slots.get(slot, one)
+        if member is one:
+            continue
+        if head is sp.And and member.has(Relational):
+            member = substituted(slot, member)
+        if isinstance(member, clause):
+            kept = []
+            for part in member.args:
+                literal = _statement_key(part)
+                if literal in units:
+                    member = one
+                    break
+                if _statement_key(~literal) not in units:
+                    predicates.setdefault(literal, set()).add(slot)
+                    kept.append(part)
+            else:
+                if len(kept) != len(member.args):
+                    member = _junction(in_written_order(clause, kept), context, True)
+        if member is zero:
+            return zero
+        if member is one:
+            del slots[slot]
+            continue
+        if isinstance(member, head):
+            del slots[slot]
+            for index, part in enumerate(member.args):
+                child = (*slot, index)
+                slots[child] = part
+                pending.append(child)
+            continue
+        slots[slot] = member
+        if isinstance(member, (Relational, sp.Symbol, sp.Not)):
+            literal = _statement_key(member)
+            if literal not in units:
+                opposite = _statement_key(~literal)
+                if opposite in units:
+                    return zero
+                units.add(literal)
+                pending.extend(sorted(predicates.pop(literal, ())))
+                pending.extend(sorted(predicates.pop(opposite, ())))
         if (
-            isinstance(member, sp.Equality)
+            head is sp.And and isinstance(member, sp.Equality)
             and isinstance(member.lhs, sp.Symbol)
             and not isinstance(member.lhs, StringLiteral)
             and member.lhs not in fixed
@@ -1551,73 +1554,49 @@ def _fixed_decided(expression: sp.Basic, context: Context, decide: bool) -> sp.B
             and not member.rhs.free_symbols
             and not member.rhs.has(sp.nan)
         ):
-            fixed[member.lhs] = member.rhs
-            fixing.add(member)
-    if not fixed:
-        return expression
-    kept = []
-    for member in expression.args:
-        if member in fixing or not member.free_symbols & fixed.keys():
-            kept.append(member)
-            continue
-        try:
-            found = _transform(member.xreplace(fixed), context, decide)
-        except Exception:
-            found = None
-        if found is sp.false:
-            return sp.false
-        if found is None:
-            kept.append(member)
-        elif found is not sp.true:
-            kept.append(found)
-    if kept == list(expression.args):
-        return expression
-    if len(kept) == 1:
-        return kept[0]
-    return in_written_order(sp.And, kept)
-
-
-def _standing(expression: Boolean, written: Boolean) -> bool:
-    """Whether `expression`, what the algebra made of `written`, has the same operands,
-    so that they can keep the order they were written in."""
-    if type(expression) not in (sp.And, sp.Or):
-        return False
-    if not isinstance(written, type(expression)):
-        return False
-    return set(expression.args) == {unwritten(operand) for operand in written.args}
+            fixed[member.lhs] = slot, member.rhs
+            pending.extend(sorted(variables.pop(member.lhs, set()) - {slot}))
+    return in_written_order(head, [slots[slot] for slot in sorted(slots)])
 
 
 def _algebra(expression: Boolean) -> sp.Basic:
-    """`expression` in the shorter of its two boolean normal forms.
+    """Choose a Boolean form from the truth function on its essential inputs.
 
-    Both the sum of products and the product of sums are computed and the shorter wins,
-    as the manual prefers; this leaves `p AND (q OR r)` alone instead of multiplying it
-    out. Along the way `NOT` is pushed inward, `XOR` and `IMP` are rewritten, and a
-    conjunct common to every disjunct is factored out. Ties go to the earlier form, so
-    `p XOR q` comes back as a sum of products.
+    An inessential variable has identical columns for both of its
+    values. Drop it before minimizing. The same ordered variables and
+    table are then recovered from either spelling, even if a variable
+    present in the input disappears. Form both sums of products and
+    products of sums from that table. Factor shared conjuncts and
+    prefer the former on a tie, as for p XOR q.
 
-    Relations are treated as opaque variables; their insides are simplified separately.
-
-    Three forms are requested, not two, because sympy returns an expression already in
-    the named form unchanged (`p OR NOT p` as DNF comes back as is). The unnamed request
-    always does the algebra, and it comes first so it also wins ties.
-
-    Neither normal form factors out a conjunct common to disjuncts that are themselves
-    conjunctions, so each form has such conjuncts factored out, which never lengthens
-    it: `(-3 < x < -2 OR 2 < x < 3) AND a = b` stays as it is, as in Derive 6, rather
-    than repeat `a = b` in each disjunct.
+    A comparison counts as a single input. Its arithmetic symbols
+    count separately only if they also occur as propositions.
     """
-    if _predicates(expression) > _BOOLEAN_VARIABLES:
+    if not isinstance(expression, BooleanFunction):
         return expression
-    forms = []
-    for form in (None, "dnf", "cnf"):
-        try:
-            forms.append(sp.logic.boolalg.simplify_logic(expression, form, deep=False))
-        except Exception:
-            pass
-    if not forms:
+    pending = [expression]
+    predicates = set()
+    while pending:
+        term = pending.pop()
+        if isinstance(term, BooleanFunction):
+            pending.extend(term.args)
+        elif not isinstance(term, BooleanAtom):
+            predicates.add(term)
+            if len(predicates) > _BOOLEAN_VARIABLES:
+                return expression
+    if not predicates:
         return expression
-    forms = [_common_conjuncts_out(form) for form in forms]
+    variables = sorted(predicates, key=sp.default_sort_key)
+    table = list(sp.logic.boolalg.truth_table(expression, variables, input=False))
+    for index in reversed(range(len(variables))):
+        bit = 1 << (len(variables) - 1 - index)
+        if all(table[i] == table[i ^ bit] for i in range(len(table)) if not i & bit):
+            del variables[index]
+            table = [value for i, value in enumerate(table) if not i & bit]
+    if not variables:
+        return sp.true if table[0] else sp.false
+    rows = [i for i, value in enumerate(table) if value]
+    forms = (_common_conjuncts_out(form(variables, rows)) for form in (sp.SOPform, sp.POSform))
     return min(forms, key=sp.count_ops)
 
 
@@ -1632,17 +1611,6 @@ def _common_conjuncts_out(expression: sp.Basic) -> sp.Basic:
         return expression
     rest = [sp.And(*(conjunct - common)) for conjunct in conjuncts]
     return sp.And(*common, sp.Or(*rest))
-
-
-def _predicates(expression: Boolean) -> int:
-    """The number of independent truth values the expression depends on.
-
-    Each relation counts as one, however many variables it names, so `x > 1 AND x < 2`
-    counts as two.
-    """
-    relations = expression.atoms(Relational)
-    inside = {symbol for relation in relations for symbol in relation.free_symbols}
-    return len(relations) + len(expression.free_symbols - inside)
 
 
 def _reduced(expression: Boolean) -> sp.Basic | None:
@@ -1671,7 +1639,8 @@ def _reduced(expression: Boolean) -> sp.Basic | None:
     if prod(len(part.args) for part in parts if isinstance(part, sp.Or)) > 16:
         return None
     try:
-        disjuncts = sp.to_dnf(expression).args
+        expanded = sp.to_dnf(expression)
+        disjuncts = expanded.args if isinstance(expanded, sp.Or) else (expanded,)
     except Exception:
         return None
     reduced = []
@@ -1699,6 +1668,10 @@ def _range_of(expression: sp.And) -> sp.Basic | None:
     if len(variables) != 1:
         return None
     (variable,) = variables
+    # A finite set of excluded points is already a range description.
+    # Interval decomposition would repeat every excluded endpoint twice.
+    if all(isinstance(part, sp.Unequality) and part.lhs == variable for part in parts):
+        return None
     if periodic(expression, variable):
         return None
     # The relations were built unevaluated; `reduce_inequalities` needs them evaluated.
@@ -1715,49 +1688,56 @@ def _range_of(expression: sp.And) -> sp.Basic | None:
 # -- the pipeline proper -----------------------------------------------------
 
 
-def _expression(expression: sp.Basic, context: Context, decide: bool) -> sp.Basic:
+def _expression(expression: sp.Basic, context: Context) -> sp.Basic:
     """`_simplified_expression`, remembered for the rest of the command (see
     `_simplified_already`)."""
+    return _remembered(expression, context, _simplified_expression)
+
+
+def _remembered(
+    expression: sp.Basic, context: Context, compute: Callable,
+) -> sp.Basic:
+    """Each operation has its own entries in the command's scalar DAG.
+
+    Function arguments are smaller trees, but a new logarithm argument
+    can be constructed during collection. Reaching a pending request
+    keeps that operand intact and prevents caching a path-dependent
+    answer in any of its callers.
+    """
     memo = _simplified_already.get()
     if memo is None:
-        return _simplified_expression(expression, context, decide)
-    answers = memo.answers
+        with _simplified_already.set(_Simplified()):
+            return _remembered(expression, context, compute)
+    key = compute, expression
     try:
-        key = (expression, decide, _in_argument.get())
-        found = answers.get(key)
+        found = memo.answers.get(key)
     except TypeError:
-        return _simplified_expression(expression, context, decide)
+        return compute(expression, context)
     conditions = memo.conditions(context)
-    if found is not None and found[0] == conditions:
-        return found[1]
-    result = _simplified_expression(expression, context, decide)
-    answers[key] = (conditions, result)
-    # A part finished once is finished: its answer is its own answer for the rest of
-    # the command, so met again, as the argument of a kernel sealed once more or as a
-    # value a program simplifies again, it is not taken through the steps a second
-    # time (see `_Simplified`).
+    if found is not None:
+        if found[1] is None:
+            memo.recursions += 1
+            return expression
+        if found[0] == conditions:
+            return found[1]
+    before = budget.exhaustions(), memo.recursions
+    memo.answers[key] = conditions, None
     try:
-        again = (result, decide, key[2])
-        known = answers.get(again)
-        if known is None or known[0] != conditions:
-            answers[again] = (conditions, result)
-    except TypeError:
-        pass
+        result = compute(expression, context)
+    finally:
+        del memo.answers[key]
+    if before == (budget.exhaustions(), memo.recursions):
+        memo.answers[key] = conditions, result
     return result
 
 
-def _simplified_expression(expression: sp.Basic, context: Context, decide: bool) -> sp.Basic:
-    """Run an ordinary expression through the whole sequence, or, for a number that
-    Approximate precision approximates as it is, straight to its last steps (see
-    `_approximated_at_once`), and for a polynomial with integer coefficients, through
-    the normal form only (see `_plain_polynomial_form`)."""
+def _simplified_expression(expression: sp.Basic, context: Context) -> sp.Basic:
+    """Construct a scalar answer. Numbers needing only approximation
+    and plain polynomials can go straight to their own arithmetic."""
     expression = _summed(expression)
     if _approximated_at_once(expression, context):
         return _approximated_finally(expression, context)
-    normal = _plain_polynomial_form(expression, context)
-    if normal is not None:
-        return _approximated_finally(normal, context)
-    return _simplified_fully(expression, context, decide)
+    return _simplified_fully(expression, context)
 
 
 def _plain_polynomial_form(expression: sp.Basic, context: Context) -> sp.Basic | None:
@@ -1766,13 +1746,11 @@ def _plain_polynomial_form(expression: sp.Basic, context: Context) -> sp.Basic |
     other step changes. Values a program computes are often such polynomials, and
     the other steps of Simplify cost many times what the normal form does.
 
-    Coefficients that are fractions are left to the whole sequence, where a rewrite
-    may put the polynomial over one denominator before the normal form, which then
-    writes it otherwise: `(1 - x^2)*(105*x^2/2 - 15/2)` is `(1 - x^2)*(105*x^2 -
-    15)/2`."""
+    Its result still goes through the same arithmetic constructors
+    as every other scalar."""
     if not _plain_polynomial(expression):
         return None
-    return normal_form_in(expression, context, over_numbers=False)
+    return normal_form_in(expression, context)
 
 
 def _plain_polynomial(expression: sp.Basic) -> bool:
@@ -1847,72 +1825,29 @@ _AT_ONCE = frozenset(
 )
 
 
-def _simplified_fully(expression: sp.Basic, context: Context, decide: bool) -> sp.Basic:
-    """`_simplified_expression` through every step.
+def _simplified_fully(expression: sp.Basic, context: Context) -> sp.Basic:
+    """Construct an exact scalar, write it, then apply the requested precision.
 
     The answer of a `FACTOR`, `EXPAND` or `SOLVE` head is the form the author asked for,
-    and the steps here would undo it: gated rewrites prefer shorter forms (a
-    factorization is often longer), and the normal form would multiply a prime
-    decomposition back out. So each such answer is sealed during the steps (see
+    and arithmetic could undo it, for instance by multiplying a prime decomposition
+    back out. So each such answer is sealed during construction (see
     `sealing`) and put back before approximation.
 
     Inside a sum this applies only to numeric answers, since a sum is put in normal
     form regardless: `FACTOR(x^2 - 1) + x^3` is `x^3 + x^2 - 1`, while
     `FACTOR(12) + 1` keeps its `2^2*3`.
 
-    The steps around the normal form hand their operands to sympy routines that
-    multiply out what they are given (`trigsimp` factors, `sqrtdenest` builds
-    polynomials), and `(x + 1)^(10^400)` could not be built, so they run with each
+    SymPy routines such as `cancel` can multiply out their operands.
+    A polynomial such as `(x + 1)^(10^400)` could not be built, so they run with each
     power past reach sealed too (see `sealing.REACH`). The normal form, which keeps to
-    what it can build, sees the powers themselves. It seals the kernels instead, each
-    with its arguments finished first (see `_finished`).
+    what it can build, sees the powers themselves. The arithmetic view supplies
+    the relations it knows and keeps all other calls opaque.
     """
     expression, answers = sealing.sealed(expression, {sealing.ANSWER})
-    expression, beyond = sealing.sealed(expression, {sealing.REACH})
-    expression = _numeric(expression)
-    expression = _bounded(expression, _spliced_cases)
-    # The roots are written before the intervals, which then settle the absolute value a
-    # power leaves behind: `SQRT(x^2 + 2*x + 1)` is `-x - 1` below -1. Even powers of
-    # `ABS` go first, since the magnitude of a vector is a root of a sum of them.
-    roots = Roots(whatever=context.branch is Branch.ANY)
-    expression = _bounded(expression, lambda e: roots.written(_even_magnitudes(e)))
-    # Before the rewrites, so they see what the intervals settle: `ABS(x) + ABS(x - 1)`
-    # over `(0, 1)` cancels only once both bars are removed.
-    expression = _bounded(expression, lambda e: settled(e, context))
-    expression = _bounded(expression, _cases_under_their_tests)
-    expression = _divergent(expression, context)
-    expression = _bounded(expression, _absorbed_by_infinity)
-    expression = _rewritten_beside_standing(expression, context)
-    expression = _factorials(expression)
-    expression = forced(expression, ambiguous_products)
-    expression = _applied(expression, _PARTS, context)
-    expression = beyond.restored(expression, "the rewrites")
-    # The normal form is not gated on getting shorter.
-    #
-    # `over_numbers` is off so numeric denominators stay with their terms instead of
-    # becoming a common denominator: `x^2/6 + x/2` comes back as authored.
-    #
-    # Derive 6.10 keeps a sum divided by a number as one quotient: `(x + 1)/2` and
-    # `(a + b + c)/3` stay, `(x + 1)/2 - 1` is `(x - 1)/2`, while `x/2 + 1/2` and `a/3 +
-    # b/3 + c/3` also stay as typed. Rederive writes the first two `x/2 + 1/2` and `a/3 +
-    # b/3 + c/3`. Sympy multiplies a number into a sum as it builds the product, so `(x +
-    # 1)/2` and `x/2 + 1/2` are one expression by the time anything here sees it, and the
-    # printer can't tell them apart. Telling them apart would mean holding the quotient
-    # unevaluated through every step of evaluation and simplification, each of which
-    # rebuilds it with sympy's evaluation. The departure follows the maintainer's standing
-    # instruction to drop a display-only change that means fighting sympy's canonical
-    # forms; the difficulty is the rationale. Don't change it to follow Derive without
-    # asking.
-    expression = normal_form_in(
-        expression,
-        context,
-        over_numbers=False,
-        finish=lambda argument: _finished(argument, context),
-    )
-    expression, beyond = sealing.sealed(expression, {sealing.REACH})
-    expression = _spelled(expression, context)
-    expression = forced(expression, ambiguous_products)
-    expression = beyond.restored(expression, "the spellings")
+    # A rational multiplies the rows of a lone sum. In a product
+    # with other factors it belongs to the monomial, so (x+1)/2
+    # and x/2+1/2 agree while y*(x+1)/2 retains its bracket.
+    expression = _constructed(expression, context)
     expression = answers.restored(expression, "simplify")
     expression = _unwrapped(expression)
     return _approximated_finally(expression, context)
@@ -1927,14 +1862,12 @@ def _unwrapped(expression: sp.Basic) -> sp.Basic:
 
 
 def _finished(value: sp.Basic, context: Context) -> sp.Basic:
-    """`value`, the argument of a kernel, through the whole of Simplify: the one entry
+    """Construct the exact value of a kernel argument. This is the one entry
     by which an argument is finished before the kernel around it is built.
 
-    Simplify finishes a subexpression once, innermost first, and from then on the part
-    is sealed (see `sealing`): the normal form and the spellings around it see the
-    kernel as one opaque thing. An argument finished already is found again (see
-    `_expression`). A value being finished higher up is taken as it is, so that a rule
-    that builds an argument of its own argument does not go round.
+    Finishing an operand can start a smaller arithmetic region. An argument
+    finished already is found again. The same table guards against
+    requests still in progress (see `_remembered`).
 
     An argument is finished exactly, whatever the precision, so that it is written
     alike in every mode, and the answer is approximated as a whole at the end:
@@ -1949,52 +1882,10 @@ def _finished(value: sp.Basic, context: Context) -> sp.Basic:
         return value
     if context.precision is not Precision.EXACT:
         context = context.with_precision(Precision.EXACT)
-    finishing = _finishing.get()
-    if value in finishing:
-        return value
-    token = _finishing.set(finishing | {value})
     try:
-        hidden, held = sealing.sealed(value, {sealing.CALCULUS})
-        return held.restored(_transform(hidden, context, True), "an argument")
+        return _argument(value, context)
     except Exception:
         return value
-    finally:
-        _finishing.reset(token)
-
-
-def complex_value_written(value: sp.Basic, context: Context) -> sp.Basic:
-    """A solution that holds a complex number, as Simplify writes a complex value: its
-    roots of complex numbers taken apart into their real and imaginary parts, and the
-    whole then in the normal form, which writes it about `#i` and every root in it.
-
-    The identities for functions are not tried. The solver has written the functions of
-    a solution as it does in a real one, `#i*TANH(a)`, and trying the trigonometric
-    identities on each of the many roots of a high degree costs far more than writing it.
-
-    A root with a root of a complex number under it stays whole. With the inner one taken
-    apart, the outer is in general a root of a complex number still, in a longer form:
-    in the solutions of a system that hold cube roots, several times as long.
-    """
-    exact = context.with_precision(Precision.EXACT)
-    whole = {
-        power: sealing.Sealed(power)
-        for power in value.atoms(sp.Pow)
-        if is_numeric_root(power)
-        and any(
-            _is_complex_power(inner) or _is_off_the_line(inner)
-            for inner in power.base.atoms(sp.Pow)
-        )
-    }
-    value = _applied(value.xreplace(whole), _PARTS, exact)
-    value = _bounded(value, _symbolic_roots_in_rectangular)
-    value = value.xreplace({sealed: power for power, sealed in whole.items()})
-    return normal_form_in(value, exact, over_numbers=False)
-
-
-#: The arguments being finished by `_finished`.
-_finishing: ContextVar[frozenset[sp.Basic]] = ContextVar(
-    "_finishing", default=frozenset()
-)
 
 
 def _approximated_finally(expression: sp.Basic, context: Context) -> sp.Basic:
@@ -2007,12 +1898,12 @@ def _approximated_finally(expression: sp.Basic, context: Context) -> sp.Basic:
     if context.precision == Precision.APPROXIMATE:
         expression = forced(expression, _one_exponential)
     if decimal:
-        expression = _within_budget(expression, forced, contents_joined)
+        expression = bounded(expression, contents_joined)
     expression = approximated(expression, context)
     if decimal:
         # After the numbers are rounded, so that spreading a coefficient changes only
         # the form, never how a number is approximated.
-        expression = _within_budget(expression, forced, _decimal_coefficients)
+        expression = bounded(expression, _decimal_coefficients)
     return expression
 
 
@@ -2020,10 +1911,9 @@ def _one_exponential(expression: sp.Basic) -> sp.Basic:
     """Powers of numbers over multiples of one exponent as one exponential, and the
     constant part of an exponential's exponent as a factor.
 
-    Under Approximate, Derive approximates the logarithms in `#e^(t*(LN(5) - LN(2))/3)`
-    as it goes, so the answer is `#e^(0.305430*t)`. The exact rewrites turn it into
-    `2^(-t/3)*5^(t/3)` first, which this puts back before approximation. A single power
-    stays: `5^(t/3)` is `5^(0.333333*t)`.
+    Under Approximate, powers like `2^(-t/3)*5^(t/3)` can share an exponential.
+    A single power stays. In particular collecting LN(5) - LN(2) exactly
+    before approximation gives one base 5/2, written as 2.5.
 
     Likewise `#e^1.15479*#e^(-0.701797*t)` stays two factors, the first a number:
     CURV_FIT.DOC's exponential fit is `3.17338*#e^(-0.701797*t)`. Sympy joins the two,
@@ -2064,29 +1954,9 @@ def _one_exponential(expression: sp.Basic) -> sp.Basic:
     )
 
 
-def _spliced_cases(expression: sp.Basic) -> sp.Basic:
-    """Merge each conditional whose else case is a conditional into one.
-
-    A conditional closed form has the head itself as its else case, and evaluating that
-    head again yields the same condition: the sum of `y*x^k` is `y` times a conditional
-    on `ABS(x) < 1` whose else case is the sum of `x^k`, which is again conditional on
-    `ABS(x) < 1`. The inner case is unreachable, so only its else case is kept.
-    """
-
-    def spliced(cases: sp.Piecewise) -> sp.Basic:
-        last, condition = cases.args[-1]
-        if condition is not sp.true or not isinstance(last, sp.Piecewise):
-            return cases
-        return sp.Piecewise(*cases.args[:-1], *last.args)
-
-    if not expression.has(sp.Piecewise):
-        return expression
-    return expression.replace(lambda e: isinstance(e, sp.Piecewise), spliced)
-
-
-def _cases_under_their_tests(expression: sp.Basic) -> sp.Basic:
+def _cases_under_their_tests(cases: sp.Piecewise, context: Context) -> sp.Basic:
     """Each case of a conditional simplified knowing that its test holds and the tests
-    before it fail, where that makes it simpler; each test in the shorter of its boolean
+    before it fail; each test in the shorter of its boolean
     normal forms, with its orderings `_against_zero`, and simplified knowing that the
     tests before it fail.
 
@@ -2102,63 +1972,66 @@ def _cases_under_their_tests(expression: sp.Basic) -> sp.Basic:
     the geometric sum times `1 - x`, is `1 - x^(n + 1)`.
     """
 
-    def known(cases: sp.Piecewise) -> sp.Basic:
-        failed: list[Relational] = []
-        rebuilt = []
-        known_facts = []
-        for value, test in cases.args:
-            if isinstance(test, Boolean) and not isinstance(test, BooleanAtom):
-                test = _algebra(test)
-                against = attempt(
-                    test,
-                    lambda t: t.replace(
-                        lambda e: isinstance(e, Relational) and _comparable(e),
-                        _against_zero,
-                    ),
-                )
-                if against is not None:
-                    test = against
-                asked = test
-                for fact in failed:
-                    asked = _with_fact(asked, fact)
-                if isinstance(asked, BooleanAtom) or pays(asked, test):
-                    test = asked
-            candidate = value
-            facts = _facts(test) + failed
-            for fact in facts:
-                candidate = _with_fact(candidate, fact)
-            rebuilt.append((candidate if pays(candidate, value) else value, test))
-            known_facts.append(facts)
-            if test is not sp.true:
-                failed += _facts(sp.to_nnf(sp.Not(test)))
-        return sp.Piecewise(*_absorbed_cases(rebuilt, known_facts))
+    # A conditional closed form can recur in its own else case. Merge
+    # adjacent alternatives so unreachable cases disappear.
+    last, condition = cases.args[-1]
+    if condition is sp.true and isinstance(last, sp.Piecewise):
+        cases = sp.Piecewise(*cases.args[:-1], *last.args)
+        if not isinstance(cases, sp.Piecewise):
+            return cases
+    converter = Converter(context)
+    failed: list[Relational] = []
+    rebuilt = []
+    known_facts = []
+    for value, test in cases.args:
+        if isinstance(test, Boolean) and not isinstance(test, BooleanAtom):
+            test = _algebra(test)
+            against = attempt(
+                test,
+                lambda t: t.replace(
+                    lambda e: isinstance(e, Relational) and _comparable(e),
+                    _against_zero,
+                ),
+            )
+            if against is not None:
+                test = against
+            for fact in failed:
+                test = _with_fact(test, fact, converter)
+        if test is sp.false:
+            continue
+        facts = _facts(test) + failed
+        for fact in facts:
+            value = _with_fact(value, fact, converter)
+        rebuilt.append((value, test))
+        known_facts.append(facts)
+        if test is sp.true:
+            break
+        failed += _facts(sp.to_nnf(sp.Not(test)))
+    return sp.Piecewise(*_absorbed_cases(rebuilt, known_facts, converter))
 
-    def multiplied(product: sp.Mul) -> sp.Basic:
-        pieces = [factor for factor in product.args if isinstance(factor, sp.Piecewise)]
-        if len(pieces) != 1:
-            return product
-        rest = sp.Mul(*(factor for factor in product.args if factor is not pieces[0]))
-        if rest.has(sp.Piecewise):
-            return product
-        pushed = [
-            (_cancelled_product(rest, value), test) for value, test in pieces[0].args
-        ]
-        candidate = known(sp.Piecewise(*pushed))
-        if isinstance(candidate, sp.Piecewise) and len(candidate.args) == len(pushed):
-            return product
-        return candidate
 
-    if not expression.has(sp.Piecewise):
-        return expression
-    expression = expression.replace(
-        lambda e: e.is_Mul and any(isinstance(a, sp.Piecewise) for a in e.args),
-        multiplied,
-    )
-    return expression.replace(lambda e: isinstance(e, sp.Piecewise), known)
+def _conditional_product(product: sp.Mul, context: Context) -> sp.Basic:
+    pieces = [factor for factor in product.args if isinstance(factor, sp.Piecewise)]
+    if len(pieces) != 1:
+        return product
+    rest = sp.Mul(*(factor for factor in product.args if factor is not pieces[0]))
+    if rest.has(sp.Piecewise):
+        return product
+    converter = Converter(context)
+    pushed = [
+        (scalar_form(converter.product([rest, value]), context), test)
+        for value, test in pieces[0].args
+    ]
+    candidate = sp.Piecewise(*pushed)
+    if isinstance(candidate, sp.Piecewise):
+        candidate = _cases_under_their_tests(candidate, context)
+    if isinstance(candidate, sp.Piecewise) and len(candidate.args) == len(pushed):
+        return product
+    return candidate
 
 
 def _absorbed_cases(
-    cases: list[tuple[sp.Basic, sp.Basic]], facts: list[list[Relational]]
+    cases: list[tuple[sp.Basic, sp.Basic]], facts: list[list[Relational]], converter: Converter
 ) -> list[tuple[sp.Basic, sp.Basic]]:
     """`cases` without each case before the else case whose value is what the else case
     is where that case applies: `IF(x = 1, 0, 1 - x^(n + 1))` is `1 - x^(n + 1)`.
@@ -2172,24 +2045,15 @@ def _absorbed_cases(
         value = cases[-2][0]
         there = cases[-1][0]
         for fact in facts[len(cases) - 2]:
-            there = _with_fact(there, fact)
+            there = _with_fact(there, fact, converter)
         try:
-            same = value == there or sp.expand(value - there) == 0
+            same = value == there or scalar_form(value - there, converter.context) == 0
         except Exception:
             same = False
         if not same:
             break
         del cases[-2]
     return cases
-
-
-def _cancelled_product(factor: sp.Basic, value: sp.Basic) -> sp.Basic:
-    """`factor*value` with common factors cancelled, where that is shorter."""
-    product = factor * value
-    cancelled = attempt(product, sp.cancel)
-    if cancelled is None or sp.count_ops(cancelled) >= sp.count_ops(product):
-        return product
-    return cancelled
 
 
 def _facts(test: sp.Basic) -> list[Relational]:
@@ -2202,7 +2066,7 @@ def _facts(test: sp.Basic) -> list[Relational]:
     return []
 
 
-def _with_fact(value: sp.Basic, fact: Relational) -> sp.Basic:
+def _with_fact(value: sp.Basic, fact: Relational, converter: Converter) -> sp.Basic:
     """`value` as it is where `fact` holds, or `value` itself if it can't tell.
 
     A relation of a polynomial in one real variable is solved for its range. A single
@@ -2217,24 +2081,26 @@ def _with_fact(value: sp.Basic, fact: Relational) -> sp.Basic:
         difference = fact.lhs - fact.rhs
         if variable.is_real and difference.is_polynomial(variable):
             values = sp.solveset(fact, variable, sp.Reals)
-            restricted = _restricted(value, variable, values)
+            restricted = _restricted(value, variable, values, converter)
             if restricted != value:
                 return restricted
     if not isinstance(fact, sp.Eq):
         return value
-    candidates = [
-        _at(value, old, new)
-        for old, new in ((fact.lhs, fact.rhs), (fact.rhs, fact.lhs))
-        if not old.is_number and not new.has(old)
-    ]
-    candidates = [found for found in candidates if found is not None]
-    return min(candidates, key=sp.count_ops, default=value)
+    # Orient an equality once. A substitution cannot introduce an
+    # unrelated parameter, or exchange x and y back and forth.
+    new, old = sorted(fact.args, key=sp.default_sort_key)
+    if old.is_number or new.has(old) or not new.free_symbols <= value.free_symbols:
+        return value
+    found = _at(value, old, new, converter)
+    return value if found is None else found
 
 
-def _restricted(value: sp.Basic, variable: sp.Symbol, values: sp.Set) -> sp.Basic:
+def _restricted(
+    value: sp.Basic, variable: sp.Symbol, values: sp.Set, converter: Converter
+) -> sp.Basic:
     """`value` where `variable` is restricted to the real `values` (see `_with_fact`)."""
     if isinstance(values, sp.FiniteSet) and len(values) == 1:
-        found = _at(value, variable, values.args[0])
+        found = _at(value, variable, values.args[0], converter)
         return value if found is None else found
     if isinstance(values, sp.Union) and len(values.args) == 2:
         left, right = sorted(values.args, key=lambda part: part.inf)
@@ -2245,47 +2111,78 @@ def _restricted(value: sp.Basic, variable: sp.Symbol, values: sp.Set) -> sp.Basi
             and left.right_open
             and right.left_open
         ):
-            return _from_an_end(value, variable, left.sup, 1, "nonzero")
+            return _from_an_end(converter, value, variable, left.sup, 1, "nonzero")
         return value
     if not isinstance(values, sp.Interval):
         return value
     if values.sup is sp.oo and values.inf.is_finite:
         sign = "positive" if values.left_open else "nonnegative"
-        return _from_an_end(value, variable, values.inf, 1, sign)
+        return _from_an_end(converter, value, variable, values.inf, 1, sign)
     if values.inf is sp.S.NegativeInfinity and values.sup.is_finite:
         sign = "positive" if values.right_open else "nonnegative"
-        return _from_an_end(value, variable, values.sup, -1, sign)
+        return _from_an_end(converter, value, variable, values.sup, -1, sign)
     return value
 
 
 def _from_an_end(
-    value: sp.Basic, variable: sp.Symbol, end: sp.Basic, side: int, sign: str
+    converter: Converter, value: sp.Basic, variable: sp.Symbol, end: sp.Basic,
+    side: int, sign: str,
 ) -> sp.Basic:
-    """`value` with `variable` written as `end + side*t`, for a real unknown `t` that is
-    `sign` ("positive", "nonnegative" or "nonzero"), and back."""
+    """Settle signs and tests on a ray or a punctured line.
+
+    Translation by an endpoint is a proof device. Use it to discharge
+    a conditional or orient a denominator by a known sign. Leave the
+    remaining arithmetic in its original variable.
+    """
     unknown = sp.Dummy("t", real=True, **{sign: True})
-    return value.subs(variable, end + side * unknown).subs(
-        unknown, side * (variable - end)
-    )
+    shifted = end + side * unknown
+
+    def decide(part: sp.Basic) -> sp.Basic:
+        if part.is_Atom or not part.has(variable) or _binds(part):
+            return part
+        if part.is_Pow and part.exp.is_negative and part.exp.is_odd and part.base.is_Add:
+            base = _at(part.base, variable, shifted, converter)
+            if base is not None and base.is_negative:
+                return -converter.raised(-decide(part.base), part.exp)
+        if isinstance(part, (Relational, sp.sign, sp.Abs, sp.Heaviside, sp.Min, sp.Max)) or (
+            part.is_Pow and part.base == 0
+        ):
+            found = _at(part, variable, shifted, converter)
+            if found is not None and found.func != part.func:
+                result = _at(found, unknown, side * (variable - end), converter)
+                if result is not None:
+                    return result
+        args = tuple(map(decide, part.args))
+        return part if args == part.args else converter.rebuilt(part, args)
+
+    return decide(value)
+
+
+def _binds(part: sp.Basic) -> bool:
+    return isinstance(part, (*_BOUND, Antidifference, sp.Lambda)) or binds_values(part)
 
 
 #: Values that show a substitution met something undefined.
 _UNDEFINED = (sp.nan, sp.zoo, sp.oo, sp.S.NegativeInfinity, sp.AccumBounds)
 
 
-def _at(value: sp.Basic, old: sp.Basic, new: sp.Basic) -> sp.Basic | None:
+def _at(
+    value: sp.Basic, old: sp.Basic, new: sp.Basic, converter: Converter
+) -> sp.Basic | None:
     """`value` with `old` replaced by `new`, or None if a part of it becomes undefined
-    or infinite there or binds a variable of `old`."""
-    bound = old.free_symbols
+    or infinite there or a variable would be captured."""
+    touched = old.free_symbols | new.free_symbols
 
     def put(part: sp.Basic) -> sp.Basic:
         if part == old:
             return new
         if part.is_Atom or not part.has(old):
             return part
-        if bound & set(getattr(part, "variables", ())):
-            raise ValueError("bound")
-        rebuilt = part.func(*(put(argument) for argument in part.args))
+        if _binds(part):
+            bound = getattr(part, "variables", None)
+            if bound is None or touched.intersection(bound):
+                raise ValueError("bound")
+        rebuilt = converter.rebuilt(part, tuple(map(put, part.args)))
         if rebuilt.has(*_UNDEFINED) and not part.has(*_UNDEFINED):
             raise ValueError("undefined")
         return rebuilt
@@ -2296,7 +2193,7 @@ def _at(value: sp.Basic, old: sp.Basic, new: sp.Basic) -> sp.Basic | None:
         return None
 
 
-def _divergent(expression: sp.Basic, context: Context) -> sp.Basic:
+def _divergent(series: sp.Sum, context: Context) -> sp.Basic:
     """Replace each unevaluated divergent series over a declared variable with its
     infinity.
 
@@ -2307,39 +2204,32 @@ def _divergent(expression: sp.Basic, context: Context) -> sp.Basic:
     declared above one, the else case of the closed form's conditional.
     """
 
-    def diverged(series: sp.Sum) -> sp.Basic:
-        if len(series.limits) != 1:
+    if len(series.limits) != 1:
+        return series
+    term, (index, low, high) = series.function, series.limits[0]
+    if high is not sp.oo or not low.is_finite:
+        return series
+    parameters = term.free_symbols - {index}
+    if len(parameters) != 1:
+        return series
+    (parameter,) = parameters
+    values = covering(parameter, context)
+    if values is None:
+        return series
+    ends = set()
+    for value in values:
+        limit = attempt(
+            term, lambda t: sp.limit(t.subs(parameter, value), index, sp.oo)
+        )
+        if limit is None:
             return series
-        term, (index, low, high) = series.function, series.limits[0]
-        if high is not sp.oo or not low.is_finite:
-            return series
-        parameters = term.free_symbols - {index}
-        if len(parameters) != 1:
-            return series
-        (parameter,) = parameters
-        values = covering(parameter, context)
-        if values is None:
-            return series
-        ends = set()
-        for value in values:
-            limit = attempt(
-                term, lambda t: sp.limit(t.subs(parameter, value), index, sp.oo)
-            )
-            if limit is None:
-                return series
-            ends.add(_infinity_of(limit))
-        if len(ends) != 1 or None in ends:
-            return series
-        return ends.pop()
-
-    if not expression.has(sp.Sum):
-        return expression
-    return forced(
-        expression, lambda e: e.replace(lambda h: isinstance(h, sp.Sum), diverged)
-    )
+        ends.add(_infinity_of(limit))
+    if len(ends) != 1 or None in ends:
+        return series
+    return ends.pop()
 
 
-def _absorbed_by_infinity(expression: sp.Basic) -> sp.Basic:
+def _absorbed_by_infinity(total: sp.Add) -> sp.Basic:
     """Drop the terms with variables from each sum with a real infinite term.
 
     Derive takes a variable for a finite value, so `inf - 1/x` is `inf`, like
@@ -2348,21 +2238,13 @@ def _absorbed_by_infinity(expression: sp.Basic) -> sp.Basic:
     """
     infinities = (sp.oo, sp.S.NegativeInfinity, sp.zoo, sp.nan)
 
-    def absorbed(total: sp.Basic) -> sp.Basic:
-        kept = [
-            term
-            for term in total.args
-            if not term.free_symbols or term.has(*infinities) or not term.is_Atom
-            and term.has(sp.Integral, sp.Sum, sp.Product, sp.Limit, sp.Derivative)
-        ]
-        return total if len(kept) == len(total.args) else sp.Add(*kept)
-
-    if not expression.has(sp.oo, sp.S.NegativeInfinity):
-        return expression
-    return expression.replace(
-        lambda e: e.is_Add and (sp.oo in e.args or sp.S.NegativeInfinity in e.args),
-        absorbed,
-    )
+    kept = [
+        term
+        for term in total.args
+        if not term.free_symbols or term.has(*infinities) or not term.is_Atom
+        and term.has(sp.Integral, sp.Sum, sp.Product, sp.Limit, sp.Derivative)
+    ]
+    return total if len(kept) == len(total.args) else sp.Add(*kept)
 
 
 def _infinity_of(limit: sp.Basic) -> sp.Basic | None:
@@ -2652,7 +2534,7 @@ def _truths(test: sp.Basic, context: Context) -> list[sp.Basic]:
         # A difference of vector variables is a matrix expression, which sympy takes
         # for unequal to zero.
         return [reading for reading in readings if reading is not None]
-    difference = attempt(test, lambda t: _rewritten(t.lhs - t.rhs, context))
+    difference = attempt(test, lambda t: _constructed(t.lhs - t.rhs, context))
     if difference is not None:
         readings.append(attempt(test, lambda t: t.func(difference, 0)))
         if difference.is_number and not difference.is_Number:
@@ -2687,12 +2569,35 @@ def _evaluate(head: sp.Basic, context: Context) -> sp.Basic:
     if value is not None:
         return floors_as_residues(value)
     spelled = attempt(head, _by_definition)
-    if spelled is None or spelled == head:
-        return written
-    # A second try, which may not end where the first ended at once: within its budget
-    # (see `budget.RESPELLED`), else the head stands.
-    again = within(budget.RESPELLED, lambda: _answer_in_words(spelled, context))
-    return written if again is None else floors_as_residues(again)
+    if spelled is not None and spelled != head:
+        again = within(budget.RESPELLED, lambda: _answer_in_words(spelled, context))
+        if again is not None:
+            return floors_as_residues(again)
+    if isinstance(head, (sp.Integral, Antidifference)):
+        return forced(written, lambda h: _integral_of_operand(h, context))
+    return written
+
+
+def _integral_of_operand(head: sp.Basic, context: Context) -> sp.Basic:
+    """Try a remaining integral or antidifference with its operand simplified.
+
+    The original factors are often essential for integration, so try them
+    first. Conversely, SQRT(1 - SIN(t)^2) becomes ABS(COS(t)), whose
+    integral over [0, pi/2] is immediate. Do this at the binder itself.
+    Newly returned integrals and unevaluated alternatives are values.
+    """
+    function, *rest = head.args
+    normal = _finished(function, context)
+    if normal == function:
+        return head
+    roots = Roots(whatever=context.branch is Branch.ANY)
+    if roots.written(normal) == roots.written(function):
+        return head
+    candidate = head.func(roots_joined(normal), *rest)
+    answer = _answer_in_words(candidate, context)
+    if answer is None or answer.has(head, candidate):
+        return head
+    return floors_as_residues(answer)
 
 
 def _answer_in_words(head: sp.Basic, context: Context) -> sp.Basic | None:
@@ -2733,6 +2638,11 @@ def _worked_out(head: sp.Basic, context: Context) -> sp.Basic:
         return _approximation(head, context)
     if _at_undefined(head):
         return sp.nan
+    if isinstance(head, (sp.Limit, Taylor)):
+        expression, variable, point = head.args[:3]
+        direction = str(head.args[3]) if isinstance(head, sp.Limit) else "+-"
+        if not fixed_sheets(expression, {variable: point}, direction):
+            return head
     if isinstance(head, sp.Integral):
         pieces = _integral_by_branches(head, context)
         if pieces is None:
@@ -2751,7 +2661,7 @@ def _worked_out(head: sp.Basic, context: Context) -> sp.Basic:
             # Under Branch Any a logarithm of a power is split with no absolute value:
             # `INT((TAN(t)^2 + 1)/TAN(t), t)`, found as `LN(TAN(t)^2)/2`, is
             # `LN(TAN(t))`, and its exponential is not `ABS(TAN(t))`.
-            return forced(integral(head), lambda e: logarithms_written(e, context))
+            return forced(integral(head), lambda e: scalar_form(e, context))
         return integral(head)
     if isinstance(head, (sp.Sum, sp.Product)):
         closed = _closed_by_rule(head, context)
@@ -2760,7 +2670,7 @@ def _worked_out(head: sp.Basic, context: Context) -> sp.Basic:
     if isinstance(head, (sp.Sum, sp.Product)) and not _searchable(head):
         return head
     if isinstance(head, sp.Product):
-        return _product(head)
+        return _closed_product(head, context)
     if isinstance(head, sp.Sum):
         return _summation(head)
     if isinstance(head, sp.Limit):
@@ -2861,7 +2771,7 @@ def _without_chain_rule(part: sp.Basic) -> bool:
 def _of_numbers(part: sp.Basic) -> bool:
     """Whether `part` is a power or a call of a function of sympy's or of an unknown one,
     which are differentiated by the chain rule."""
-    return isinstance(part, (AppliedUndef, sp.Pow, Power)) or (
+    return isinstance(part, (AppliedUndef, sp.Pow, Power, RealPower)) or (
         isinstance(part, Application) and type(part).__module__.startswith("sympy.")
     )
 
@@ -3452,7 +3362,7 @@ def _summation(head: sp.Sum) -> sp.Basic:
 
     Only ranges of unknown length get a formula. A range of known length is added up
     term by term like any other sum: `SOLVE.MTH`'s three-term Lagrange expansion is
-    `3*y^3/2 - y^2 + y` in the manual (9.1, p.230), not factored.
+    `3*y^3/2 - y^2 + y` in expanded form.
     """
     if not _counted(head):
         split = _split_over_sequence(head)
@@ -4087,8 +3997,8 @@ def _sum_of_waves(head: sp.Sum, context: Context) -> sp.Basic | None:
     `SIN(n + 1) - SIN(1)`, shorter than this formula.
 
     Terms with equal step and phase are combined, and non-trigonometric terms are summed
-    separately. Products of waves, or waves with index-dependent amplitude, are left to
-    `_searchable`, since sympy can't sum them and may never return.
+    separately. A polynomial in waves can itself be a short linear combination.
+    Find that combination before handing any terms to sympy's search.
     """
     index, low, high = head.limits[0]
     if low.has(sp.oo, -sp.oo) or high.has(sp.oo, -sp.oo):
@@ -4096,6 +4006,26 @@ def _sum_of_waves(head: sp.Sum, context: Context) -> sp.Basic | None:
     expanded = attempt(head.function, sp.expand)
     if expanded is None:
         return None
+    calls = {f for f in expanded.atoms(TrigonometricFunction) if f.has(index)}
+    if not calls or _telescoping(expanded, index):
+        return None
+    terms = [t for t in sp.Add.make_args(expanded) if t.has(*calls)]
+    if any(t.as_independent(index, as_Add=False)[1] not in calls for t in terms):
+        # A finite Fourier series has constant amplitudes. Keep poles and
+        # index-dependent coefficients out of the wave calculation.
+        polynomial = sp.Add(*terms)
+        if not all(isinstance(f, (sp.sin, sp.cos)) for f in calls):
+            return None
+        axes = {call: sp.Dummy() for call in calls}
+        named = polynomial.xreplace(axes)
+        if named.has(index) or not named.is_polynomial(*axes.values()):
+            return None
+        series = bounded(polynomial, lambda p: trigonometry.region(p, context))
+        # Each frequency costs one geometric sum and possibly a condition
+        # on its step. Do not generate more of them than there were terms.
+        if sum(f.has(index) for f in series.atoms(TrigonometricFunction)) > len(terms):
+            return None
+        expanded = expanded - polynomial + series
     waves: dict[tuple[type, sp.Basic, sp.Basic], sp.Basic] = {}
     rest = []
     for term in sp.Add.make_args(expanded):
@@ -4109,8 +4039,6 @@ def _sum_of_waves(head: sp.Sum, context: Context) -> sp.Basic | None:
             return None
         else:
             rest.append(term)
-    if not waves or _telescoping(expanded, index):
-        return None
     total = sp.S.Zero
     if rest:
         total = _worked_out(sp.Sum(sp.Add(*rest), head.limits[0]), context)
@@ -4220,13 +4148,29 @@ def _polynomial(value: sp.Basic) -> bool:
         return False
 
 
-def _product(head: sp.Product) -> sp.Basic:
+def _closed_product(head: sp.Product, context: Context) -> sp.Basic:
     """A product, by sympy first and then by definition.
 
     Sympy can't do infinite products like `PRODUCT(1 - 1/k^2, k, 2, inf)` directly, but
     it can take the limit of the partial products, which is the definition. So an
     infinite product sympy leaves standing goes to `_partial_products`.
     """
+    # SymPy issue, still in 1.15.x: Product._eval_product assumes
+    # prod(f(k)^r) = prod(f(k))^r even for fractional r and signed f.
+    # This loses phases on any branch. Count such products directly.
+    if any(
+        p.base.has(*head.variables) and not p.exp.has(*head.variables)
+        and not p.exp.is_integer and not positivity.nonnegative(p.base)
+        for p in head.function.atoms(sp.Pow)
+    ):
+        if len(head.limits) != 1 or not _counted(head):
+            return head
+        index, low, high = head.limits[0]
+        total = counted_total(
+            "PRODUCT", [low, high],
+            lambda k: replaced(head.function, {index: k}), context, lambda: False,
+        )
+        return head if total is None else total
     value = attempt(head, lambda p: p.doit(deep=False))
     if value is None:
         return head
@@ -4749,7 +4693,7 @@ def _nowhere_defined(expression: sp.Basic) -> bool:
     denominator = attempt(expression, lambda e: sp.fraction(sp.together(e))[1])
     if denominator is None or not denominator.has(TrigonometricFunction):
         return False
-    vanished = attempt(denominator, lambda d: _pythagorean(sp.expand(d)))
+    vanished = attempt(denominator, lambda d: trigonometry.pythagorean(sp.expand(d)))
     return vanished is not None and vanished.is_zero is True
 
 
@@ -4943,7 +4887,9 @@ def _split_on_a_sign(value: sp.Basic, head: sp.Limit) -> sp.Basic | None:
     (`a = 1`, or where the logarithm isn't real) keep the unevaluated limit. The sign of
     a bare parameter is left alone, since `inf*SIGN(a)` is as clear as a conditional.
     """
-    value = _signs_of_reciprocals(value)
+    value = value.xreplace(
+        {s: sign_head(s) for s in value.atoms(sp.sign) if s.args[0].is_Pow}
+    )
     signs = [
         found
         for found in value.atoms(sp.sign)
@@ -5082,34 +5028,24 @@ def _bounds_settled(expression: sp.Basic) -> sp.Basic:
     which works out to `INTERVAL(-inf, inf)`. Non-numeric bounds are left alone.
     """
 
-    def numeric(bounds: sp.Basic) -> bool:
-        return isinstance(bounds, sp.AccumBounds) and all(
-            end.is_extended_real for end in bounds.args
-        )
+    return expression.replace(
+        lambda c: isinstance(c, (sp.sign, sp.Abs)) and isinstance(c.args[0], sp.AccumBounds),
+        _bounds_head,
+    )
 
-    def sign(bounds: sp.Basic) -> sp.Basic:
-        low, high = bounds.args
+
+def _bounds_head(node: sp.Basic) -> sp.Basic:
+    bounds = node.args[0]
+    low, high = bounds.args
+    if not (low.is_extended_real and high.is_extended_real):
+        return node
+    if isinstance(node, sp.sign):
         return sp.AccumBounds(sp.sign(low), sp.sign(high))
-
-    def size(bounds: sp.Basic) -> sp.Basic:
-        low, high = bounds.args
-        if low.is_extended_nonnegative:
-            return bounds
-        if high.is_extended_nonpositive:
-            return sp.AccumBounds(-high, -low)
-        return sp.AccumBounds(0, sp.Max(-low, high))
-
-    if not expression.has(sp.AccumBounds):
-        return expression
-    for head, rule in ((sp.sign, sign), (sp.Abs, size)):
-        expression = forced(
-            expression,
-            lambda e, h=head, r=rule: e.replace(
-                lambda c: isinstance(c, h) and numeric(c.args[0]),
-                lambda c: r(c.args[0]),
-            ),
-        )
-    return expression
+    if low.is_extended_nonnegative:
+        return bounds
+    if high.is_extended_nonpositive:
+        return sp.AccumBounds(-high, -low)
+    return sp.AccumBounds(0, sp.Max(-low, high))
 
 
 def _unsigned_infinity(asked: sp.Limit) -> sp.Basic:
@@ -5187,6 +5123,11 @@ def _undecided(head: sp.Basic) -> sp.Basic:
 # -- the FACTOR, EXPAND and SOLVE heads ---------------------------------------
 
 
+def solution_form(answer: sp.Basic | None, context: Context) -> sp.Basic | None:
+    """Publish a solution through the same arithmetic constructor as a scalar."""
+    return solutions_written(answer, context, _Builder(context).spell)
+
+
 def _commanded(
     name: str, values: list, divisors: list, context: Context
 ) -> sp.Basic:
@@ -5197,9 +5138,9 @@ def _commanded(
     are the in-expression forms of those commands, so simplifying them runs the
     command, as in the original.
 
-    The operand is simplified at exact precision, as the command itself would do;
-    rounding comes only at the end. An equation in it is not decided, so that it is
-    left to solve, or factored or expanded as it is. The result is wrapped in
+    The operand is prepared at exact precision, as the command itself would do.
+    Solving uses `_solver_operand` to retain the equation and its denominators.
+    Factoring and expansion also leave an equation undecided. The result is wrapped in
     `Commanded` so later steps don't rewrite it, while an enclosing call like
     `RHS(SOLVE(x^2 = 4, x))` sees its value.
 
@@ -5212,25 +5153,25 @@ def _commanded(
     operand may no longer show.
     """
     exact = context.with_precision(Precision.EXACT)
-    args = [
-        _transform(value, exact, decide=False) if not place or name == "RATE" else value
-        for place, value in enumerate(values)
-    ]
+    if name in _SOLVING_HEADS and values:
+        args = [_solver_operand(values[0], exact), *values[1:]]
+    else:
+        args = [
+            _transform(value, exact, decide=False) if not place or name == "RATE" else value
+            for place, value in enumerate(values)
+        ]
 
     def decide(value: sp.Basic) -> sp.Basic:
         return _transform(value, exact, decide=True)
-
-    def write(value: sp.Basic) -> sp.Basic:
-        return complex_value_written(value, context)
 
     match name:
         case "SOLVE":
             vector = isinstance(values[0], Vector) if values else False
             answer = solve_head(args, divisors, context, decide, vector)
-            answer = complex_written(answer, write)
+            answer = solution_form(answer, exact)
         case "SOLUTIONS":
             answer = solutions_head(args, divisors, context, decide)
-            answer = complex_written(answer, write)
+            answer = solution_form(answer, exact)
         case "NSOLVE" | "NSOLUTIONS":
             answer = nsolve_head(args, context, name == "NSOLUTIONS")
         case "RATE":
@@ -5381,40 +5322,6 @@ def _command_head(name: str, args: list) -> sp.Basic:
 # -- evaluating what is only a number ----------------------------------------
 
 
-def _numeric(expression: sp.Basic) -> sp.Basic:
-    """Evaluate constants sympy leaves unevaluated.
-
-    A factorial or gamma of a fraction is reduced (see `_reduction`) and written as a
-    gamma, which sympy evaluates where the fraction is a half: `(3/2)!` is
-    `3*SQRT(pi)/4`. Reduced here, before the rewrites, the gamma is one `combsimp`
-    handles at no cost. The sign or absolute value of an `INTERVAL` is evaluated too.
-    Neither is gated on length, since evaluating a constant always counts as
-    simplifying.
-    """
-    expression = _bounds_settled(expression)
-    try:
-        return expression.replace(_is_fractional_gamma, _as_gamma, simultaneous=False)
-    except Exception:
-        return expression
-
-
-def _is_fractional_gamma(expression: sp.Basic) -> bool:
-    if not isinstance(expression, (sp.factorial, sp.gamma)):
-        return False
-    argument = expression.args[0]
-    return bool(argument.is_Rational) and not argument.is_integer
-
-
-def _as_gamma(expression: sp.Basic) -> sp.Basic:
-    argument = expression.args[0]
-    operand = argument if isinstance(expression, sp.factorial) else argument - 1
-    reduced = _reduction(operand)
-    if reduced is None:
-        return sp.gamma(operand + 1)
-    fraction, coefficient = reduced
-    return coefficient * sp.gamma(fraction + 1)
-
-
 #: Most factors `_reduction` multiplies out. Sympy's `rf` multiplies them one at a time,
 #: so its time grows with the square of the count: 10000 factors take a fraction of a
 #: second and give a coefficient of some 40000 digits, 100000 take tens of seconds.
@@ -5468,7 +5375,7 @@ def _as_falling(whole: sp.Basic, part: sp.Basic) -> sp.Basic:
     return sp.factorial(whole) / sp.factorial(whole - part)
 
 
-#: Heads section 6.9 defines as factorial ratios: `COMB(z, w)` is `z!/(w!*(z - w)!)`
+#: Express both functions as factorial ratios. `COMB(z, w)` is `z!/(w!*(z - w)!)`
 #: and `PERM(z, w)` is `z!/(z - w)!`.
 _AS_FACTORIALS: dict[type, Callable[..., sp.Basic]] = {
     sp.binomial: _as_binomial,
@@ -5479,46 +5386,7 @@ _AS_FACTORIALS: dict[type, Callable[..., sp.Basic]] = {
 # SymPy issue, still in 1.15.0rc3: the hypergeometric search doesn't return on
 # `Sum(factorial(n)/(factorial(k)*factorial(n - k)), (k, 0, n))`, which it sums at once
 # written as `binomial(n, k)`. The same cause as at `_searchable`.
-def _ratios(expression: sp.Basic) -> sp.Basic:
-    """Expand `_AS_FACTORIALS`, except under a calculus head.
-
-    A `COMB` in an unevaluated sum is left alone: written out, it would give a new
-    summand that the next Simplify would hand to sympy, and that search over a ratio of
-    factorials of the index never returns. For example, `SUM(COMB(n, k), k, 0, n)` is
-    `2^n` above zero and the unevaluated sum elsewhere. Compare `_searchable`.
-    """
-    written = _AS_FACTORIALS.get(type(expression))
-    if written is not None:
-        return written(*expression.args)
-    if isinstance(expression, CALCULUS_HEADS) or not expression.args:
-        return expression
-    arguments = [_ratios(argument) for argument in expression.args]
-    if all(written is argument for written, argument in zip(arguments, expression.args)):
-        # Return the original rather than a rebuild: rebuilding normalizes (a matrix
-        # inverse becomes a matrix power), so unaffected subtrees are not rebuilt.
-        return expression
-    return expression.func(*arguments)
-
-
-def _factorials(expression: sp.Basic) -> sp.Basic:
-    """Write the heads section 6.9 defines by factorials as factorials.
-
-    `GAMMA(z)` becomes `(z - 1)!`, of a number in (0, 1) where `z` is a fraction (see
-    `_as_factorial`), and the `_AS_FACTORIALS` heads become ratios.
-    Factorials are Derive's preferred spelling, so this isn't gated on length even
-    though all three get longer.
-
-    This runs after the rewrites because `combsimp` produces most gammas and turns
-    ratios of three factorials back into binomials. The ratios are also written out
-    before `combsimp`, in `_by_definition`, so it can shorten them: `COMB(x, 2)` becomes
-    `x*(x - 1)/2` rather than a ratio only the next Simplify would reduce.
-    """
-    try:
-        if expression.has(*_AS_FACTORIALS):
-            expression = _ratios(expression)
-        return expression.replace(sp.gamma, _as_factorial, simultaneous=False)
-    except Exception:
-        return expression
+# Leave COMB under a calculus head alone. See _Builder.build.
 
 
 def _as_factorial(argument: sp.Basic) -> sp.Basic:
@@ -5532,26 +5400,24 @@ def _as_factorial(argument: sp.Basic) -> sp.Basic:
     if reduced is None:
         return sp.factorial(operand)
     fraction, coefficient = reduced
+    if fraction is sp.S.Half:
+        return coefficient * sp.sqrt(sp.pi) / 2
     return coefficient * sp.factorial(fraction)
 
 
-# -- the kernel rules --------------------------------------------------------
-#
-# Each rewrite below is one kernel rule. The tables at the end of the module decide which
-# are tried, in which mode, and whether they must pay.
+# -- operations on finished operands ------------------------------------------
 
 
 def _distributed(expression: sp.Basic) -> sp.Basic:
     """Distribute every matrix product over the sums inside it.
 
     `a . (b + c)` becomes `a . b + a . c`, and `(b + c) . a` becomes `b . a + c . a`.
-    Section 8.8 states these as rules, so they are forced even though they add an
-    operation (like `_complementary_arcs`).
+    Distribute even when doing so adds an operation.
 
     This is deliberately the only rewrite applied to expressions containing a matrix.
     The others are written for scalars and mangle matrices (`radsimp` returns a plain
-    product of two matrices sympy can't work with), and sympy's construction already
-    applies the other rules of section 8.8.
+    product of two matrices sympy can't work with). Sympy handles the remaining
+    simplifications during matrix construction.
 
     A sum that gains a sum as a term is rebuilt with sympy's evaluation, which
     flattens it and collects like terms, so `p . (q + r) - p . q` is `p . r`. That
@@ -5573,12 +5439,11 @@ def _is_matrix_product(expression: sp.Basic) -> bool:
     )
 
 
-#: The hyperbolic functions, defined by exponentials in 6.5 (their inverses by
-#: logarithms in 6.6).
+#: Rewrite hyperbolic functions using exponentials and their inverses using logarithms.
 _HYPERBOLIC = (sp.sinh, sp.cosh, sp.tanh, sp.coth, sp.sech, sp.csch)
 
 def _as_arc_cosh(argument: sp.Basic) -> sp.Basic:
-    """`ACOSH(z)` as `2*LN(SQRT(z + 1) + SQRT(z - 1)) - LN(2)`, per section 6.6.
+    """`ACOSH(z)` as `2*LN(SQRT(z + 1) + SQRT(z - 1)) - LN(2)`.
 
     Sympy's rewrite gives `LN(SQRT(z - 1)*SQRT(z + 1) + z)`, the same value in a form
     nothing downstream collects. They agree on the whole plane:
@@ -5603,7 +5468,7 @@ def _as_arc_cosh(argument: sp.Basic) -> sp.Basic:
 
 
 def _as_arc_coth(argument: sp.Basic) -> sp.Basic:
-    """`ACOTH(z)` as `LN((z + 1)/(z - 1))/2`, per section 6.6.
+    """`ACOTH(z)` as `LN((z + 1)/(z - 1))/2`.
 
     Sympy's rewrite gives `LN(1 + 1/z)/2 - LN(1 - 1/z)/2`, which nothing downstream
     collects into one logarithm. The two agree wherever either is defined.
@@ -5618,13 +5483,18 @@ _WRITTEN_AS: dict[type, Callable[..., sp.Basic]] = {
     sp.acoth: _as_arc_coth,
 }
 
-#: For each function Derive never leaves in an answer, the function it is rewritten
-#: in. `SEC`, `CSC`, `ASEC` and `ACSC` are reciprocals and their arcs (6.4), the
-#: hyperbolics and their inverses are exponentials and logarithms (6.5, 6.6), and
-#: `ERFC` is the complement of `ERF` (6.11). `STEP`, `MIN` and `MAX` use the closed
-#: forms of 6.7: a step is a half plus half a sign, and min and max are the midpoint
-#: minus or plus half the distance. `COT` is worked with as the reciprocal of `TAN`,
-#: and spelled back at the end (`_cotangents`).
+#: The definitions that put equations in the solver's vocabulary.
+_SOLVER_DEFINITIONS = {
+    sp.Min: sp.Abs,
+    sp.Max: sp.Abs,
+    **{head: sp.exp for head in _HYPERBOLIC},
+}
+
+#: Map each function to the one used to express it. `SEC`, `CSC`, `ASEC` and `ACSC`
+#: are reciprocals and their arcs. Hyperbolic functions and their inverses use
+#: exponentials and logarithms. `ERFC` is the complement of `ERF`. `STEP` is a half
+#: plus half a sign. `MIN` and `MAX` are the midpoint minus or plus half the distance.
+#: A reciprocal tangent is a signed multiplicity in `factored`. Both exports use COT.
 _DEFINED_OVER: dict[type, type] = {
     sp.cot: sp.tan,
     sp.sec: sp.cos,
@@ -5633,1632 +5503,40 @@ _DEFINED_OVER: dict[type, type] = {
     sp.acsc: sp.asin,
     sp.erfc: sp.erf,
     sp.Heaviside: sp.sign,
-    sp.Min: sp.Abs,
-    sp.Max: sp.Abs,
-    **{head: sp.exp for head in _HYPERBOLIC},
+    **_SOLVER_DEFINITIONS,
     **{head: sp.log for head in INVERSE_HYPERBOLIC},
 }
 
 
 def _by_definition(expression: sp.Basic) -> sp.Basic:
-    """Expand functions that are just alternative spellings by their definitions.
+    """The vocabulary of a calculus search. Leave factorial ratios
+    intact under the binder (see _searchable)."""
+    return _definitions(in_vocabulary(expression), _DEFINED_OVER)
 
-    These are not optional rewrites, so none is gated or offered as a setting: Derive
-    never writes an answer with `SECH`, `ERFC` or `MAX`. Several make the expression
-    longer (`MIN(x, y)` goes from two operations to seven), which the gate would reject.
 
-    Sympy's rewrite is used where its form matches the manual's (`TANH(z)` is
-    `(#e^(2*z) - 1)/(#e^(2*z) + 1)` in both), and `_WRITTEN_AS` otherwise. The factorial
-    ratios are also written out here, before `combsimp`, so it can shorten them.
-
-    Sympy heads Derive has no name for are first rewritten by `in_vocabulary`, so their
-    replacements get expanded with the rest.
-    """
-    expression = forced(expression, in_vocabulary)
-    for head, written in _WRITTEN_AS.items():
-        if not expression.has(head):
-            continue
-        expression = forced(expression, lambda e, h=head, w=written: e.replace(h, w))
-    if expression.has(*_AS_FACTORIALS):
-        expression = forced(expression, _ratios)
-    for head, over in _DEFINED_OVER.items():
-        if not expression.has(head):
-            continue
-        expression = forced(expression, lambda e, h=head, o=over: _defined(e, h, o))
-    return expression
-
-
-def _defined(expression: sp.Basic, head: type, over: type) -> sp.Basic:
-    """Rewrite every `head` in `expression` in terms of `over`, and nothing else.
-
-    `rewrite` on the whole expression would also convert other functions: a `SIN` next
-    to a `SINH` would become exponentials too. Nor are the arguments rewritten, which
-    are written already: `COSH(1/COS(x))` keeps its cosine.
-    """
-
-    def defined(*args: sp.Basic) -> sp.Basic:
-        standing = [sp.Dummy(**_known(arg)) for arg in args]
-        written = head(*standing).rewrite(over)
-        return written.xreplace(dict(zip(standing, args)))
-
-    return expression.replace(head, defined)
-
-
-#: The largest expression, in operations, that the rules on exponentials cancel.
-_CANCELLED_SIZE = 200
-
-
-def _lowered(before: sp.Basic, after: sp.Basic) -> bool:
-    """Whether denominator `after` has lower degree than `before`: whether cancelling
-    removed a factor, rather than only multiplying the factors out."""
-    symbols = sorted(before.free_symbols, key=str)
-    return sp.Poly(after, *symbols).total_degree() < sp.Poly(before, *symbols).total_degree()
-
-
-def _over_exponentials(expression: sp.Basic) -> sp.Basic:
-    """A quotient with exponentials of fractional multiples of one exponent cancelled.
-
-    The normal form takes `#e^x` and `#e^(x/2)` for unrelated, so `(#e^x - 1)/(#e^(x/2)
-    + 1)` stays. Writing every `#e^(c*u)` as `t^(c/g)`, with `t = #e^(g*u)` and `g` the
-    greatest common measure of the `c`, makes the quotient rational in `t`, and
-    cancelled it is `#e^(x/2) - 1`. Likewise for powers `b^(c*u)` of a positive number
-    `b`, so `(4^x - 1)/(2^x + 1)` is `2^x - 1`. As `c/g` is an integer, `#e^(c*u)` is
-    `t^(c/g)` whatever `u` is. A sum is left to the normal form.
-    """
-    if not isinstance(expression, sp.Expr) or expression.is_Add:
-        return expression
-    groups: dict[tuple[sp.Basic, sp.Basic], list[sp.Rational]] = {}
-    for found in expression.atoms(sp.exp, sp.Pow):
-        key = _exponential_key(found)
-        if key is not None:
-            groups.setdefault(key[:2], []).append(key[2])
-    measures = {}
-    for (base, exponent), coefficients in groups.items():
-        measure = sp.Rational(
-            gcd(*(c.p for c in coefficients)), lcm(*(c.q for c in coefficients))
-        )
-        if all(c == measure for c in coefficients):
-            continue
-        measures[base, exponent] = measure
-    # Exponentials to cancel, which are rare, before the costlier tests.
-    if not measures:
-        return expression
-    if sp.count_ops(expression) > _CANCELLED_SIZE or not sp.fraction(
-        sp.together(expression)
-    )[1].free_symbols:
-        return expression
-    standing = {key: (sp.Dummy("t"), measure) for key, measure in measures.items()}
-
-    def written(found: sp.Basic) -> sp.Basic:
-        key = _exponential_key(found)
-        if key is None or key[:2] not in standing:
-            return found
-        dummy, measure = standing[key[:2]]
-        return dummy ** int(key[2] / measure)
-
-    rational = expression.replace(
-        lambda e: _exponential_key(e) is not None, written, simultaneous=False
-    )
-    if any(
-        _exponential_key(found) is not None and _exponential_key(found)[:2] in standing
-        for found in rational.atoms(sp.exp, sp.Pow)
-    ):
-        return expression
-    cancelled = sp.cancel(rational)
-    if not _lowered(sp.fraction(sp.together(rational))[1], sp.fraction(cancelled)[1]):
-        return expression
-    return cancelled.xreplace(
-        {
-            dummy: sp.Pow(base, measure * exponent)
-            for (base, exponent), (dummy, measure) in standing.items()
-        }
-    )
-
-
-def _exponential_key(found: sp.Basic) -> tuple[sp.Basic, sp.Basic, sp.Rational] | None:
-    """`(b, u, c)` for an exponential `b^(c*u)` with `c` rational, `u` not a number and
-    `b` `#e` or a positive number, or None. A perfect power `b` is taken over its root:
-    `4^x` is `(2, x, 2)`."""
-    if isinstance(found, sp.exp):
-        base, exponent = sp.E, found.args[0]
-    elif (
-        isinstance(found, sp.Pow)
-        and found.base.is_number
-        and found.base.is_positive is True
-        and not found.exp.is_number
-    ):
-        base, exponent = found.base, found.exp
-    else:
-        return None
-    coefficient, rest = exponent.as_coeff_Mul()
-    if not coefficient.is_Rational or rest.is_number:
-        return None
-    if base.is_Integer:
-        perfect = sp.perfect_power(int(base))
-        if perfect:
-            base, coefficient = sp.Integer(perfect[0]), coefficient * perfect[1]
-    return base, rest, coefficient
-
-
-def _over_sines(expression: sp.Basic) -> sp.Basic:
-    """Exponentials of imaginary multiples of real arguments written as cosines and
-    sines, by Euler's formula `#e^(#i*t) = COS(t) + #i*SIN(t)`.
-
-    The numerator and the denominator are each first written about the mean of their
-    terms' imaginary exponents, so conjugate exponentials meet as `#e^(#i*t)` and
-    `#e^(-#i*t)`: `(#e^(2*#i*x) + 1)/#e^(#i*x)` is `2*COS(x)`, and a quotient whose
-    imaginary units cancel is real, as in `(#e^(#i*x) - #e^(-#i*x))/(2*#i)`, which is
-    `SIN(x)`. Kept by `_realized`.
-    """
-    if not isinstance(expression, sp.Expr) or not expression.has(sp.I):
-        return expression
-    if not any(_imaginary_angle(found) is not None for found in expression.atoms(sp.exp)):
-        return expression
-    if sp.count_ops(expression) > _CANCELLED_SIZE:
-        return expression
-    numerator, denominator = sp.fraction(sp.together(expression))
-    numerator, above = _about_mean_angle(numerator)
-    denominator, below = _about_mean_angle(denominator)
-    return numerator / denominator * sp.exp(sp.I * (above - below))
-
-
-def _imaginary_angle(found: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
-    """`(a, t)` for an exponential `#e^(a + #i*t)` with `a` and `t` real and `t` not
-    zero, or None."""
-    if not isinstance(found, sp.exp):
-        return None
-    real, imaginary = [], []
-    for term in sp.Add.make_args(sp.expand(found.args[0])):
-        if term.is_real:
-            real.append(term)
-            continue
-        angle = term.as_coefficient(sp.I)
-        if angle is None or angle.is_real is not True:
-            return None
-        imaginary.append(angle)
-    if not imaginary:
-        return None
-    return sp.Add(*real), sp.Add(*imaginary)
-
-
-def _about_mean_angle(total: sp.Basic) -> tuple[sp.Basic, sp.Basic]:
-    """`(s, m)` with `total = s*#e^(#i*m)`, `m` the mean imaginary exponent of the terms
-    of `total` and `s` written over cosines and sines."""
-
-    def angle(term: sp.Basic) -> sp.Basic:
-        found = [_imaginary_angle(factor) for factor in sp.Mul.make_args(term)]
-        return sp.Add(*(parts[1] for parts in found if parts is not None))
-
-    def euler(found: sp.Basic) -> sp.Basic:
-        real, imaginary = _imaginary_angle(found)
-        return sp.exp(real) * (sp.cos(imaginary) + sp.I * sp.sin(imaginary))
-
-    terms = sp.Add.make_args(sp.expand(total))
-    mean = sp.Add(*(angle(term) for term in terms)) / len(terms)
-    shifted = sp.expand(total * sp.exp(-sp.I * mean))
-    written = shifted.replace(lambda e: _imaginary_angle(e) is not None, euler)
-    return sp.expand(written), mean
-
-
-def _unchanged(candidate: sp.Basic, expression: sp.Basic) -> bool:
-    """Whether a rewrite left `expression` as it was, which no gate keeps differently
-    (and the gates below would measure at length)."""
-    try:
-        return candidate is expression or candidate == expression
-    except Exception:
-        return False
-
-
-def _realized(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
-    """`rewrite`, if the result is simpler, or free of the imaginary unit and at most
-    twice as long: a real quantity written as one."""
-    candidate = attempt(expression, rewrite)
-    if candidate is None or candidate is expression:
-        return expression
-    if pays(candidate, expression):
-        return candidate
-    if not expression.has(sp.I) or candidate.has(sp.I):
-        return expression
-    try:
-        short = sp.count_ops(candidate) <= 2 * sp.count_ops(expression)
-    except Exception:
-        return expression
-    return candidate if short else expression
-
-
-def _gated(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
-    """`rewrite`, if the result is simpler than what went in."""
-    candidate = attempt(expression, rewrite)
-    if candidate is None:
-        return expression
-    return candidate if pays(candidate, expression) else expression
-
-
-def _vanished(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
-    """`rewrite`, if the result is 0: a test applied only for that outcome."""
-    if not isinstance(expression, sp.Add):
-        return expression
-    candidate = attempt(expression, rewrite)
-    return candidate if candidate is not None and candidate == 0 else expression
-
-
-def _cancelled(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
-    """`rewrite`, if the result is simpler or clears calls from the denominator.
-
-    A quotient of calls that cancels to a polynomial in them counts as simpler even if
-    it isn't shorter, just like `(x^3 - 1)/(x - 1)`: `SIN(3*x)/SIN(x)` becomes
-    `2*COS(2*x) + 1`. Not if the result more than doubles in length.
-    """
-    candidate = attempt(expression, rewrite)
-    if candidate is None or _unchanged(candidate, expression):
-        return expression
-    if pays(candidate, expression):
-        return candidate
-    try:
-        cancelled = _called_denominator(expression) and not _called_denominator(
-            candidate
-        )
-        short = sp.count_ops(candidate) <= 2 * sp.count_ops(expression)
-    except Exception:
-        return expression
-    return candidate if cancelled and short else expression
-
-
-def _fewer_terms(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
-    """`rewrite`, if the result is simpler, or no longer and with fewer terms once
-    multiplied out: a cancellation, which Section 6.3's Auto applies, as in
-    `r*(COS(t)^2 - 1)` becoming `-r*SIN(t)^2`. Powers of sums beyond squares aren't
-    multiplied out to count."""
-    candidate = attempt(expression, rewrite)
-    if candidate is None or _unchanged(candidate, expression):
-        return expression
-    if pays(candidate, expression):
-        return candidate
-    return _with_fewer_terms(candidate, expression)
-
-
-def _cancelling(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
-    """`rewrite`, if the result has fewer terms once multiplied out and is no longer:
-    `_fewer_terms` without its test of simplicity, which would also take a rewrite
-    that only cancels a quotient sympy leaves standing, as in `(3*SIN(x) -
-    4*SIN(x)^3)/SIN(x)`, and so pick a form in which nothing cancelled.
-
-    Also taken if, no longer, it is shorter than `expression` with its numerator and
-    denominator multiplied out, which is what `rewrite` gives where it reduces nothing:
-    a product of expanded calls is judged by what the identity does to its terms, not
-    by the multiplying out, so `(SQRT(2)*COS(t)/2 - SQRT(2)*SIN(t)/2)*(SQRT(2)*COS(t)/2
-    + SQRT(2)*SIN(t)/2)` is `COS(t)^2 - 1/2`."""
-    candidate = attempt(expression, rewrite)
-    if candidate is None or _unchanged(candidate, expression):
-        return expression
-    kept = _with_fewer_terms(candidate, expression)
-    if kept is candidate:
-        return candidate
-    try:
-        numerator, denominator = sp.fraction(sp.together(expression))
-        multiplied = sp.expand(numerator) / sp.expand(denominator)
-        shorter = sp.count_ops(candidate) < sp.count_ops(multiplied)
-        short = sp.count_ops(candidate) <= sp.count_ops(expression)
-    except Exception:
-        return expression
-    return candidate if shorter and short else expression
-
-
-def _with_fewer_terms(candidate: sp.Basic, expression: sp.Basic) -> sp.Basic:
-    """`candidate` if it has fewer terms than `expression` once multiplied out and is
-    no longer, otherwise `expression`."""
-    try:
-        if any(
-            power.base.is_Add and power.exp.is_Integer and abs(power.exp) > 2
-            for power in (*expression.atoms(sp.Pow), *candidate.atoms(sp.Pow))
-        ):
-            return expression
-        fewer = len(sp.Add.make_args(sp.expand(candidate))) < len(
-            sp.Add.make_args(sp.expand(expression))
-        )
-        short = sp.count_ops(candidate) <= sp.count_ops(expression)
-    except Exception:
-        return expression
-    return candidate if fewer and short else expression
-
-
-def _called_denominator(expression: sp.Basic) -> bool:
-    """Whether a trigonometric call stands in a denominator of `expression`."""
-    return any(
-        power.exp.is_negative and power.base.has(TrigonometricFunction)
-        for power in expression.atoms(sp.Pow)
-    )
-
-
-def _signs_of_reciprocals(expression: sp.Basic) -> sp.Basic:
-    """Remove the division from every `SIGN` of a negative power.
-
-    For real `u`, `SIGN(1/u)` is `SIGN(u)` and `SIGN(1/u^2)` is 1; `SIGN(1/ABS(u))` is 1
-    for any `u` (at zero the reciprocal is undefined anyway). A limit growing like
-    `x^2/a` comes back as `inf*SIGN(1/a)`, which becomes `inf*SIGN(a)`.
-    """
-
-    def unsigned(head: sp.sign) -> sp.Basic:
-        power = head.args[0]
-        base, exponent = power.args
-        if base.is_nonnegative:
-            return sp.S.One
-        if not (base.is_extended_real and exponent.is_integer):
-            return head
-        return sp.S.One if exponent.is_even else sp.sign(base)
-
-    return expression.replace(
-        lambda e: isinstance(e, sp.sign)
-        and isinstance(e.args[0], sp.Pow)
-        and e.args[0].exp.is_extended_negative,
-        unsigned,
-    )
-
-
-#: Odd functions increasing on the whole real line, so `SIGN(f(u))` is `SIGN(u)` for
-#: real `u`.
-_SIGN_KEEPING = (sp.atan, sp.asinh, sp.sinh, sp.tanh, sp.erf)
-
-#: Even functions, so `f(ABS(u))` is `f(u)` for real `u`.
-_EVEN = (sp.cos, sp.sec, sp.cosh, sp.sech)
-
-
-def _symmetries(expression: sp.Basic) -> sp.Basic:
-    """Simplify `SIGN` of odd functions and logarithms, even functions of `ABS`, and
-    `ABS` of products whose signs cancel.
-
-    For real `u`, `SIGN(ATAN(u))` and `SIGN(u^3)` are `SIGN(u)`, and `COS(ABS(u))` is
-    `COS(u)`. This must run before the definitions turn hyperbolics into exponentials,
-    hiding the symmetry. Arguments not known to be real are left alone, except that a
-    rational function of real variables is real wherever it is defined, so
-    `ABS(x/y)^2` is `x^2/y^2`.
-    """
-
-    def signed(head: sp.sign) -> sp.Basic:
-        simpler = _same_sign(head.args[0])
-        return head if simpler is None else sp.sign(simpler)
-
-    def even(call: sp.Basic) -> sp.Basic:
-        inner = call.args[0]
-        if isinstance(inner, sp.Abs) and inner.args[0].is_extended_real:
-            return call.func(inner.args[0])
-        return call
-
-    # Repeat until stable, since one unwrapping can expose another:
-    # `SIGN(ATAN(x)^3)` -> `SIGN(ATAN(x))` -> `SIGN(x)`.
-    for _ in range(8):
-        rewritten = expression.replace(lambda e: isinstance(e, sp.sign), signed)
-        rewritten = rewritten.replace(lambda e: isinstance(e, _EVEN), even)
-        rewritten = _even_magnitudes(rewritten)
-        if rewritten == expression:
-            break
-        expression = rewritten
-    return _paired_signs(expression)
-
-
-def _even_magnitudes(expression: sp.Basic) -> sp.Basic:
-    """Even powers of `ABS(u)` as powers of `u`, for `u` real wherever it is defined:
-    `ABS(x/y)^2` is `x^2/y^2`."""
-
-    def is_even_power(e: sp.Basic) -> bool:
-        return (
-            isinstance(e, sp.Pow)
-            and isinstance(e.base, sp.Abs)
-            and e.exp.is_integer is True
-            and e.exp.is_even is True
-            and real_where_defined(e.base.args[0])
-        )
-
-    return expression.replace(is_even_power, lambda e: e.base.args[0] ** e.exp)
-
-
-def _same_sign(inner: sp.Basic) -> sp.Basic | None:
-    """A simpler expression that has the sign of `inner` everywhere, or None.
-
-    An odd increasing function has the sign of its argument, as does an odd positive
-    power of its base. A logarithm is increasing and crosses zero at 1, so `LN(u)` has
-    the sign of `u - 1` where `u` can't be negative: `SIGN(LN(1 + COS(x)))` is
-    `SIGN(COS(x))`. A logarithm of a negative number is complex, so `SIGN(LN(x))`
-    stays. Likewise an exponential crosses 1 at zero, so `#e^u - 1` has the sign of
-    `u` and `1 - #e^u` that of `-u`.
-    """
-    if isinstance(inner, _SIGN_KEEPING) and inner.args[0].is_extended_real:
-        return inner.args[0]
-    if isinstance(inner, sp.log) and positivity.nonnegative(inner.args[0]):
-        return inner.args[0] - 1
-    # Negative exponents are handled by `_signs_of_reciprocals`.
-    if isinstance(inner, sp.Pow) and inner.exp.is_positive:
-        base, exponent = inner.args
-        if base.is_extended_real and exponent.is_integer and exponent.is_odd:
-            return base
-    if isinstance(inner, sp.Add) and len(inner.args) == 2:
-        for constant, other, sign in (
-            (sp.S.NegativeOne, inner - sp.S.NegativeOne, 1),
-            (sp.S.One, sp.S.One - inner, -1),
-        ):
-            if constant not in inner.args:
-                continue
-            if isinstance(other, sp.exp) and other.args[0].is_extended_real:
-                return sign * other.args[0]
-    return None
-
-
-def _sign_kernel(factor: sp.Basic) -> tuple[sp.Basic, int]:
-    """The simplest expression known to have the sign of `factor` or the opposite one,
-    and 1 or -1 to say which.
-
-    `ATAN(x)`, `SINH(2*x^3)` and `1/x` all reduce to `x`, and `1 - #e^x` to `x` with
-    the opposite sign, so factors with the same kernel differ in sign by a constant.
-    """
-    sign = 1
-    for _ in range(8):
-        coefficient, factor = factor.as_coeff_Mul()
-        if coefficient.is_negative:
-            sign = -sign
-        if isinstance(factor, sp.Add) and factor.could_extract_minus_sign():
-            factor, sign = -factor, -sign
-        if isinstance(factor, sp.Pow) and factor.exp.is_Integer and factor.exp.is_odd:
-            simpler = factor.base
-        else:
-            simpler = _same_sign(factor)
-        if simpler is None:
-            break
-        factor = simpler
-    return factor, sign
-
-
-def _paired_signs(expression: sp.Basic) -> sp.Basic:
-    """Take out of each `ABS` the factors whose signs cancel or can't be negative.
-
-    `ABS(x*ATAN(x))` is `x*ATAN(x)`, since both factors have the sign of `x`, and
-    likewise `ABS(x)*ABS(SINH(x))` and `ABS(ATAN(x)/x)`. Factors are paired by their
-    sign kernel; the odd one out of a group stays inside, as does anything unpaired:
-    `ABS(x*y*ATAN(x))` is `x*ATAN(x)*ABS(y)`. A factor that can't be negative where it
-    is defined comes out too, whatever the other factors are: `ABS(x*(COS(x) + 1))` is
-    `(COS(x) + 1)*ABS(x)`, and `ABS(z/ABS(w))` is `ABS(z)/ABS(w)` for complex `z`.
-    """
-
-    def paired(product: sp.Basic) -> sp.Basic:
-        inside: list[sp.Basic] = []
-        outside: list[sp.Basic] = []
-        for factor in sp.Mul.make_args(product):
-            base, exponent = factor.as_base_exp()
-            if isinstance(base, sp.Abs) and exponent in (1, -1):
-                inside.extend(
-                    part**exponent for part in sp.Mul.make_args(base.args[0])
-                )
-            else:
-                outside.append(factor)
-        if any(part.has(sp.AccumBounds) for part in inside):
-            return product
-        # A factor that can't be negative wherever it is defined comes out whatever the
-        # others are: `ABS(z/ABS(w)^3)` is `ABS(z)/ABS(w)^3`.
-        freed, inside = sp.sift(inside, _never_negative_where_defined, binary=True)
-        # A reciprocal isn't known real, being undefined at zero, but its base is.
-        if not all(
-            part.as_base_exp()[0].is_extended_real
-            and (part.is_extended_real or part.as_base_exp()[1].is_Integer)
-            for part in inside
-        ):
-            if not freed:
-                return product
-            return sp.Mul(*outside, *freed, sp.Abs(sp.Mul(*inside)))
-        groups: dict[sp.Basic, list[tuple[sp.Basic, int]]] = {}
-        for part in inside:
-            kernel, sign = _sign_kernel(part)
-            groups.setdefault(kernel, []).append((part, sign))
-        staying: list[sp.Basic] = []
-        for members in groups.values():
-            if len(members) % 2:
-                # The odd one out; the simplest, so the bars enclose the least.
-                odd = min(members, key=lambda member: sp.count_ops(member[0]))
-                members.remove(odd)
-                staying.append(odd[0])
-            freed.extend(sign * part for part, sign in members)
-        if not freed:
-            return product
-        return sp.Mul(*outside, *freed, sp.Abs(sp.Mul(*staying)))
-
-    if not expression.has(sp.Abs):
+def _definitions(expression: sp.Basic, definitions: dict[type, type]) -> sp.Basic:
+    """Translate a solver or calculus input without worksheet simplifications."""
+    if not expression.has(*definitions):
         return expression
     return expression.replace(
-        lambda e: isinstance(e, (sp.Abs, sp.Mul)) and e.has(sp.Abs), paired
+        lambda node: type(node) in definitions,
+        lambda node: forced(node, lambda n: _defined_head(n, definitions)),
     )
 
 
-def _never_negative_where_defined(factor: sp.Basic) -> bool:
-    """Whether `factor` is never negative where it is defined: an integer power of
-    something that can't be negative, or an even one of something real, as `1/ABS(x)`
-    and `1/x^2` are for real `x`."""
-    if positivity.nonnegative(factor):
-        return True
-    base, exponent = factor.as_base_exp()
-    if not exponent.is_Integer:
-        return False
-    return positivity.nonnegative(base) or (
-        exponent.is_even and base.is_extended_real is True
-    )
-
-
-def _conjugate_pairs(expression: sp.Basic) -> sp.Basic:
-    """Replace each product of a quantity and its conjugate with its squared modulus.
-
-    `CONJ(z)*z` is `ABS(z)^2`, and likewise for each pair in integer powers of the same
-    sign: `z^2*CONJ(z)` is `z*ABS(z)^2`, and `1/(z*CONJ(z))` is `1/ABS(z)^2`.
-    """
-
-    def paired(product: sp.Mul) -> sp.Basic:
-        powers: dict[sp.Basic, sp.Basic] = {}
-        for factor in product.args:
-            base, exponent = factor.as_base_exp()
-            powers[base] = powers.get(base, 0) + exponent
-        changed = False
-        for base in list(powers):
-            if not isinstance(base, sp.conjugate):
-                continue
-            plain = base.args[0]
-            ours, theirs = powers.get(plain), powers[base]
-            if ours is None or not (ours.is_integer and theirs.is_integer):
-                continue
-            if (ours > 0) != (theirs > 0):
-                continue
-            common = min(ours, theirs) if ours > 0 else max(ours, theirs)
-            powers[plain] = ours - common
-            powers[base] = theirs - common
-            modulus = sp.Abs(plain)
-            powers[modulus] = powers.get(modulus, 0) + 2 * common
-            changed = True
-        if not changed:
-            return product
-        return sp.Mul(*(base**exponent for base, exponent in powers.items()))
-
-    if not expression.has(sp.conjugate):
-        return expression
-    return expression.replace(lambda e: isinstance(e, sp.Mul), paired)
-
-
-def _is_root(expression: sp.Basic) -> bool:
-    """Whether `expression` is a power with a fractional exponent."""
-    return (
-        isinstance(expression, sp.Pow)
-        and bool(expression.exp.is_Rational)
-        and expression.exp.q > 1
-    )
-
-
-#: The variable minimal polynomials are written in.
-_ROOT = sp.Dummy("root")
-
-#: Maximum field degree for evaluating trigonometric constants: the degree of the
-#: cyclotomic field of their angles times the orders of accompanying roots, which
-#: bounds the minimal polynomial's cost. Sympy writes a cosine past a quarter turn as a
-#: sine with twice the denominator, so pi/11 becomes pi/22, needing degree 20.
-_TRIGONOMETRIC_DEGREE = 24
-_TRIGONOMETRIC_SIZE = 10**12
-
-
-def _trigonometric_constants(expression: sp.Basic) -> sp.Basic:
-    """Write sums and products of trigonometric values at rational multiples of pi as
-    rationals or quadratic surds, where they are.
-
-    `COS(pi/7) - COS(2*pi/7) + COS(3*pi/7)` is 1/2 and
-    `SIN(pi/7)*SIN(2*pi/7)*SIN(3*pi/7)` is `SQRT(7)/8`, though no single call
-    simplifies. Each value is algebraic; if its minimal polynomial has degree one or
-    two, it is solved. `_quadratic_minimal` finds that polynomial exactly, and when
-    there are two roots of different sign, the one with the sign of the constant is kept.
-
-    Single calls are skipped: sympy already evaluates those it can, and the rest have no
-    degree-two form.
-    """
-    return expression.replace(
-        lambda part: isinstance(part, sp.Add | sp.Mul),
-        _trigonometric_part,
-        simultaneous=False,
-    )
-
-
-def _trigonometric_part(part: sp.Add | sp.Mul) -> sp.Basic:
-    """`part` with its trigonometric constant evaluated, gathering it from a product
-    as `_flat_part` does."""
-    if part.is_number:
-        return _trigonometric_value(part)
-    if not isinstance(part, sp.Mul):
-        return part
-    constants = [factor for factor in part.args if factor.is_number]
-    if len(constants) < 2:
-        return part
-    value = sp.Mul(*constants)
-    written = _trigonometric_value(value)
-    if written is value:
-        return part
-    return written * sp.Mul(*[factor for factor in part.args if not factor.is_number])
-
-
-def _trigonometric_value(part: sp.Basic) -> sp.Basic:
-    calls = part.atoms(TrigonometricFunction)
-    if not calls or (len(calls) == 1 and not part.has(sp.Pow)):
-        return part
-    degree = _cyclotomic_degree(part)
-    if degree is None or degree > _TRIGONOMETRIC_DEGREE:
-        return part
-    try:
-        minimal = _quadratic_minimal(part)
-    except Exception:
-        return part
-    # An answer with coefficients this large is no simpler.
-    if minimal is None or max(map(abs, minimal.coeffs())) > _TRIGONOMETRIC_SIZE:
-        return part
-    candidates = list(dict.fromkeys(sp.roots(minimal, multiple=True)))
-    if len(candidates) > 1:
-        sign = positivity.sign(part)
-        signs = [positivity.sign(candidate) for candidate in candidates]
-        if sign is None or None in signs or signs.count(sign) != 1:
-            return part
-        candidates = [candidates[signs.index(sign)]]
-    (candidate,) = candidates
-    return candidate if candidate.count_ops() < part.count_ops() else part
-
-
-# SymPy limitation, still in 1.15.0rc3: `minimal_polynomial((sin(4*pi/25) +
-# cos(4*pi/25))/2)` takes about 10 seconds.
-def _quadratic_minimal(part: sp.Basic) -> sp.Poly | None:
-    """The minimal polynomial of a constant of trigonometric values at rational
-    multiples of pi, in `_ROOT`, if it has degree one or two, else None.
-
-    With `z` a primitive `M`-th root of unity, `#e^(#i*pi*p/q)` is a power of `z` when
-    `M` is a multiple of `2*q`, and so is `#i` when `M` is a multiple of 4. Each
-    trigonometric value is then a rational function of `z`, and so is the constant: an
-    element of the cyclotomic field, written exactly as a polynomial in `z` reduced
-    modulo the order-`M` cyclotomic polynomial. The constant is rational when that
-    polynomial is, and satisfies `x^2 + b*x + c` when its square minus `b` times it is
-    the rational `-c`, which is linear algebra on the coefficients. Constants with
-    anything else in them, including roots of rationals, give None.
-
-    Sympy's `minimal_polynomial` finds the same answer by composing the minimal
-    polynomials of the terms, whose product degree can run into the hundreds, and
-    factoring that, which takes seconds for `(SIN(4*pi/25) + COS(4*pi/25))/2`.
-    """
-    calls = part.atoms(TrigonometricFunction)
-    turns = [call.args[0] / sp.pi for call in calls]
-    if not turns or not all(turn.is_Rational for turn in turns):
-        return None
-    order = sp.ilcm(4, *(2 * turn.q for turn in turns))
-    z = sp.Dummy("z")
-
-    def power(turn: sp.Rational) -> sp.Basic:
-        # `#e^(#i*pi*turn)` as a power of `z`, which is `#e^(2*#i*pi/order)`.
-        return z ** int(turn * order / 2)
-
-    written = {}
-    for call, turn in zip(calls, turns):
-        rising, falling = power(turn), power(-turn)
-        sine = (rising - falling) / (2 * power(sp.Rational(1, 2)))
-        cosine = (rising + falling) / 2
-        quotients = {
-            sp.sin: sine, sp.cos: cosine, sp.tan: sine / cosine, sp.cot: cosine / sine,
-            sp.sec: 1 / cosine, sp.csc: 1 / sine,
-        }
-        if call.func not in quotients:
-            return None
-        written[call] = quotients[call.func]
-    value = part.xreplace(written)
-    if value.free_symbols != {z} or any(
-        not power_.exp.is_Integer for power_ in value.atoms(sp.Pow) if power_.base != z
-    ) or value.has(sp.I):
-        return None
-    cyclotomic = sp.Poly(sp.cyclotomic_poly(order, z), z, domain=sp.QQ)
-    numerator, denominator = (
-        sp.Poly(side, z, domain=sp.QQ).rem(cyclotomic)
-        for side in sp.fraction(sp.together(value))
-    )
-    if denominator.is_zero:
-        return None
-    element = (numerator * denominator.invert(cyclotomic)).rem(cyclotomic)
-    if element.degree() <= 0:
-        return sp.Poly(_ROOT - element.as_expr(), _ROOT)
-    square = (element * element).rem(cyclotomic)
-    size = cyclotomic.degree()
-    first = [element.coeff_monomial(z**k) for k in range(size)]
-    second = [square.coeff_monomial(z**k) for k in range(size)]
-    leading = next(k for k in range(1, size) if first[k])
-    linear = -second[leading] / first[leading]
-    if any(second[k] + linear * first[k] for k in range(1, size)):
-        return None
-    constant = -(second[0] + linear * first[0])
-    return sp.Poly(_ROOT**2 + linear * _ROOT + constant, _ROOT)
-
-
-def _cyclotomic_degree(constant: sp.Basic) -> int | None:
-    """A bound on the degree of the field containing `constant`, or None if it isn't
-    rational arithmetic over trigonometric values at rational multiples of pi and roots
-    of positive rationals."""
-    denominator, orders = 1, 1
-    for part in sp.preorder_traversal(constant):
-        if isinstance(part, TrigonometricFunction):
-            turn = part.args[0] / sp.pi
-            if not turn.is_Rational:
-                return None
-            denominator = sp.ilcm(denominator, turn.q)
-        elif isinstance(part, sp.Pow):
-            if not part.exp.is_Rational:
-                return None
-            if part.exp.q > 1:
-                if not (part.base.is_Rational and part.base.is_positive):
-                    return None
-                orders *= part.exp.q
-        elif isinstance(part, sp.Function) or (
-            part.is_Atom and not part.is_Rational and part is not sp.pi
-        ):
-            return None
-    return int(sp.totient(2 * denominator)) * orders
-
-
-# -- the trigonometric, logarithmic and power rules --------------------------
-
-
-#: Each inverse function and its complement. `ASIN(u) + ACOS(u)` is a right angle
-#: wherever defined. `ASEC` and `ACSC` are covered because they are rewritten as `ACOS`
-#: and `ASIN` first, and `ACOT(u)` is `pi/2 - ATAN(u)` from the start. The complement of
-#: an arctangent is the arctangent of the reciprocal, `_RECIPROCAL` in the table: the
-#: pair is a right angle with the sign of its argument.
-_RECIPROCAL = "arctangent of the reciprocal"
-_COMPLEMENT: dict[type, type | str] = {
-    sp.asin: sp.acos,
-    sp.acos: sp.asin,
-    sp.atan: _RECIPROCAL,
-}
-
-
-def _complementary_arcs(expression: sp.Basic) -> sp.Basic:
-    """Combine pairs of complementary arcs of the same argument."""
-    return expression.replace(
-        lambda e: _right_angle(e) is not None,
-        lambda e: _right_angle(e),
-        simultaneous=False,
-    )
-
-
-def _right_angle(expression: sp.Basic) -> sp.Basic | None:
-    """This sum with a complementary pair of arcs replaced by its value, or None.
-
-    The pair must share both argument and coefficient.
-    """
-    if not isinstance(expression, sp.Add):
-        return None
-    arcs: dict[tuple, int] = {}
-    for index, term in enumerate(expression.args):
-        arc, coefficient = _arc(term)
-        if arc is None:
-            continue
-        arcs[(type(arc), coefficient, arc.args[0])] = index
-        if isinstance(arc, sp.atan) and not arc.args[0].is_number:
-            arcs.setdefault((_RECIPROCAL, coefficient, 1 / arc.args[0]), index)
-    for (func, coefficient, argument), index in arcs.items():
-        if func is _RECIPROCAL:
-            continue
-        other = arcs.get((_COMPLEMENT[func], coefficient, argument))
-        if other is None or other == index:
-            continue
-        if func is sp.atan:
-            # For `ATAN(u) + ATAN(1/u)`, either argument gives the sign; use the
-            # shorter.
-            argument = min(argument, 1 / argument, key=sp.count_ops)
-        angle = _quarter_turn(func, argument)
-        if angle is None:
-            continue
-        rest = [t for i, t in enumerate(expression.args) if i not in (index, other)]
-        return sp.Add(coefficient * angle, *rest)
-    return None
-
-
-def _arc(term: sp.Basic) -> tuple[sp.Basic | None, sp.Basic]:
-    """The complementable arc in `term`, and its coefficient."""
-    arc, others = None, []
-    for factor in sp.Mul.make_args(term):
-        if arc is None and type(factor) in _COMPLEMENT:
-            arc = factor
-        else:
-            others.append(factor)
-    return arc, sp.Mul(*others)
-
-
-def _quarter_turn(func: type, argument: sp.Basic) -> sp.Basic | None:
-    """What the pair adds up to, or None.
-
-    `ATAN(t) + ATAN(1/t)` is `pi/2` for positive `t` and `-pi/2` for negative, i.e.
-    `pi*SIGN(t)/2`; at zero the pair is undefined, so a nonnegative argument gets
-    `pi/2`. The identity fails for complex arguments (at `#i/2` the sum is `-pi/2`), so
-    a pair not known to be real is left as written.
-    """
-    if func is sp.atan:
-        if not real_where_defined(argument):
-            return None
-        if argument.is_nonnegative:
-            return sp.pi / 2
-        if argument.is_negative:
-            return -sp.pi / 2
-        return sp.pi * sp.sign(argument) / 2
-    return sp.pi / 2
-
-
-#: Limits for combining arctangents of numbers: the number of terms searched for
-#: subsets that add up to a multiple of pi (the whole sum is always tried), the integer
-#: multiple each may carry, and the bit size the Gaussian integer products may reach.
-_ARCTANGENTS = 8
-_ARCTANGENT_MULTIPLE = 12
-_ARCTANGENT_BITS = 4096
-
-
-def _arc_tangent_sums(expression: sp.Basic) -> sp.Basic:
-    """Combine sums of arctangents of rationals where the result is simpler."""
-    return expression.replace(
-        lambda e: isinstance(e, sp.Add) and e.has(sp.atan),
-        _arc_tangent_sum,
-        simultaneous=False,
-    )
-
-
-def _arc_tangent_sum(expression: sp.Add) -> sp.Basic:
-    """This sum with its arctangents of rationals combined.
-
-    `ATAN(p/q)` with `q > 0` is the argument of the Gaussian integer `q + p*#i`, so an
-    integer combination of them is the argument of a product of such integers, up to
-    whole turns. That argument is a rational multiple of pi exactly when the product
-    lies on an axis or diagonal, giving Machin's `4*ATAN(1/5) - ATAN(1/239) = pi/4` and
-    `ATAN(2) + ATAN(3) = 3*pi/4`. Whole turns are counted while building the product,
-    since each factor turns it by less than a right angle.
-
-    Otherwise, arctangents are merged into one only if they form a plain sum and the new
-    argument is no larger than the old ones: `ATAN(1/3) + ATAN(1/7)` becomes
-    `ATAN(1/2)`, but `ATAN(1/2) + ATAN(1/4)` doesn't become `ATAN(6/7)`.
-
-    Terms are grouped by their non-rational coefficient, so this works in degree mode
-    (where each arc has a factor of `180/pi`) and for `y*ATAN(1/2) + y*ATAN(1/3)`.
-    """
-    groups: dict[sp.Basic, list[tuple[sp.Rational, sp.Rational]]] = {}
-    rest = []
-    for term in expression.args:
-        arc = _rational_arc(term)
-        if arc is None:
-            rest.append(term)
-            continue
-        scale, coefficient, argument = arc
-        groups.setdefault(scale, []).append((coefficient, argument))
-    if not any(len(arcs) > 1 for arcs in groups.values()):
-        return expression
-    terms = list(rest)
-    for scale, arcs in groups.items():
-        # Divide out the common measure to get the integer multiples.
-        measure = reduce(sp.gcd, [coefficient for coefficient, _ in arcs])
-        multiples = [(int(coefficient / measure), r) for coefficient, r in arcs]
-        if any(abs(multiple) > _ARCTANGENT_MULTIPLE for multiple, _ in multiples):
-            terms.extend(coefficient * scale * sp.atan(r) for coefficient, r in arcs)
-            continue
-        terms.extend(measure * scale * term for term in _combined_arcs(multiples))
-    return sp.Add(*terms)
-
-
-def _rational_arc(
-    term: sp.Basic,
-) -> tuple[sp.Basic, sp.Rational, sp.Rational] | None:
-    """`(scale, c, r)` where `term` is `c*scale*ATAN(r)` for rationals `c` and `r`."""
-    arcs = [factor for factor in sp.Mul.make_args(term) if isinstance(factor, sp.atan)]
-    if len(arcs) != 1 or not arcs[0].args[0].is_Rational:
-        return None
-    coefficient, scale = (term / arcs[0]).as_coeff_Mul()
-    if not coefficient.is_Rational or scale.has(sp.atan):
-        return None
-    return scale, coefficient, arcs[0].args[0]
-
-
-def _combined_arcs(arcs: list[tuple[int, sp.Rational]]) -> list[sp.Basic]:
-    """Combine terms `k*ATAN(r)`, merging each subset that lands on an axis or
-    diagonal.
-
-    The number of subsets grows exponentially, so beyond `_ARCTANGENTS` terms only the
-    whole sum is tried.
-    """
-    bits = sum(
-        abs(multiple) * (max(abs(r.p), r.q).bit_length() + 1) for multiple, r in arcs
-    )
-    if bits > _ARCTANGENT_BITS:
-        return [multiple * sp.atan(r) for multiple, r in arcs]
-    terms = []
-    left = list(arcs)
-    smallest = 2 if len(left) <= _ARCTANGENTS else len(left)
-    for size in range(len(left), smallest - 1, -1):
-        found = True
-        while found and len(left) >= size:
-            found = False
-            for chosen in combinations(range(len(left)), size):
-                part = [left[index] for index in chosen]
-                angle = _straight_angle(part)
-                if angle is not None:
-                    terms.append(angle)
-                    left = [arc for index, arc in enumerate(left) if index not in chosen]
-                    found = True
-                    break
-    if len(left) > 1 and all(abs(multiple) == 1 for multiple, _ in left):
-        single = _single_arc(left)
-        if single is not None:
-            return [*terms, single]
-    return [*terms, *(multiple * sp.atan(r) for multiple, r in left)]
-
-
-def _gaussian(arcs: list[tuple[int, sp.Rational]]) -> tuple[int, int, int]:
-    """The Gaussian integer whose argument is `sum(k*ATAN(r))` modulo whole turns, and
-    the number of turns: the sum equals the principal argument in `(-pi, pi]` plus
-    `2*pi` times the turns.
-
-    A negative multiple uses the conjugate, which has the opposite argument. Each factor
-    turns the product by less than a right angle, so a full turn is detected when the
-    principal argument moves against the factor's direction, using only integer signs.
-    """
-    real, imaginary, turns = 1, 0, 0
-    for multiple, r in arcs:
-        a, b = r.q, r.p if multiple > 0 else -r.p
-        for _ in range(abs(multiple)):
-            before = (real, imaginary)
-            real, imaginary = real * a - imaginary * b, real * b + imaginary * a
-            if b > 0 and _argument_below((real, imaginary), before):
-                turns += 1
-            elif b < 0 and _argument_below(before, (real, imaginary)):
-                turns -= 1
-    return real, imaginary, turns
-
-
-def _argument_below(first: tuple[int, int], second: tuple[int, int]) -> bool:
-    """Whether the first nonzero Gaussian integer has a smaller principal argument than
-    the second: compare half planes (`(-pi, 0]` below `(0, pi]`), then the sign of the
-    cross product."""
-
-    def upper(z: tuple[int, int]) -> bool:
-        return z[1] > 0 or (z[1] == 0 and z[0] < 0)
-
-    if upper(first) != upper(second):
-        return upper(second)
-    return first[0] * second[1] - first[1] * second[0] > 0
-
-
-#: Principal argument, in eighths of a turn, of a Gaussian integer on an axis or
-#: diagonal, keyed by the signs of its real and imaginary parts.
-_DIRECTIONS = {
-    (1, 0): 0, (1, 1): 1, (0, 1): 2, (-1, 1): 3,
-    (-1, 0): 4, (-1, -1): -3, (0, -1): -2, (1, -1): -1,
-}
-
-
-def _sign(number: int) -> int:
-    return (number > 0) - (number < 0)
-
-
-def _straight_angle(arcs: list[tuple[int, sp.Rational]]) -> sp.Basic | None:
-    """The rational multiple of pi these arcs add up to, or None."""
-    real, imaginary, turns = _gaussian(arcs)
-    if real != 0 and imaginary != 0 and abs(real) != abs(imaginary):
-        return None
-    direction = _DIRECTIONS[_sign(real), _sign(imaginary)]
-    return sp.pi * sp.Rational(direction + 8 * turns, 4)
-
-
-def _single_arc(arcs: list[tuple[int, sp.Rational]]) -> sp.Basic | None:
-    """These arcs as one arctangent, if its argument is no larger than theirs and the
-    sum lies within the arctangent's range (the product is right of the imaginary
-    axis)."""
-    real, imaginary, turns = _gaussian(arcs)
-    if real <= 0 or turns != 0:
-        return None
-    argument = sp.Rational(imaginary, real)
-    if max(abs(argument.p), argument.q) > max(max(abs(r.p), r.q) for _, r in arcs):
-        return None
-    return sp.atan(argument)
-
-
-def _simpler_arcs(expression: sp.Basic, context: Context) -> sp.Basic:
-    """Rewrite arcs in terms of a shorter argument where possible."""
-    return expression.replace(
-        lambda e: _shorter_arc(e, context) is not None,
-        lambda e: _shorter_arc(e, context),
-        simultaneous=False,
-    )
-
-
-def _shorter_arc(expression: sp.Basic, context: Context) -> sp.Basic | None:
-    """This arc rewritten using a simpler side of its triangle, or None.
-
-    A right triangle with legs `u` and `1` has hypotenuse `SQRT(u^2 + 1)`, so
-    `ASIN(u/SQRT(u^2 + 1))` is `ATAN(u)`, and likewise `ATAN(u/SQRT(1 - u^2))` is
-    `ASIN(u)`.
-
-    Both need a real `u` (for complex `u` the root's branch cut makes them differ by a
-    period), so arguments not known to be real are left alone. The first then holds
-    for every `u`, its root being positive. The second needs `1 - u^2` not negative, as
-    the declared intervals may settle (where it is 0, `u` is 1 or -1 and the arc
-    tangent is undefined): at `u = 2` the arc tangent is `ATAN(-2*#i/SQRT(3))`, which
-    is `-pi/2 - #i*LN(SQRT(3) + 2)`, while `ASIN(2)` is `pi/2 - #i*LN(SQRT(3) + 2)`.
-    """
-    if isinstance(expression, sp.atan2):
-        return _arc_of_angle(*expression.args)
-    if not isinstance(expression, (sp.asin, sp.atan)):
-        return None
-    sides = _over_a_root(expression.args[0])
-    if sides is None:
-        return None
-    leg, square = sides
-    if not leg.is_real:
-        return None
-    if isinstance(expression, sp.asin) and _vanishes(square - leg**2 - 1):
-        return sp.atan(leg)
-    if isinstance(expression, sp.atan) and _vanishes(square + leg**2 - 1):
-        real = sp.Ge(square, 0)
-        if real is sp.true or decided(real, context) is True:
-            return sp.asin(leg)
-    return None
-
-
-def _arc_of_angle(ordinate: sp.Basic, abscissa: sp.Basic) -> sp.Basic | None:
-    """`ATAN(y, x)` as an arc sine or cosine where one coordinate is the root that puts
-    the point on the circle of radius `SQRT(c)`: `ATAN(y, SQRT(c - y^2))` is
-    `ASIN(y/SQRT(c))` and `ATAN(SQRT(c - x^2), x)` is `ACOS(x/SQRT(c))`, for a `c`
-    positive for every value of its variables and free of the other coordinate's.
-
-    Both hold for every complex value of the other coordinate, not only for real ones
-    inside the circle. `ATAN(y, x)` is `-#i*LN((x + #i*y)/SQRT(x^2 + y^2))`, which here is
-    `-#i*LN(SQRT(1 - w^2) + #i*w)` with `w = y/SQRT(c)`, the principal `ASIN(w)`, or
-    `-#i*LN(w + #i*SQRT(1 - w^2))` with `w = x/SQRT(c)`, the principal `ACOS(w)`: the
-    reciprocal of `v = #i*w + SQRT(1 - w^2)` is `SQRT(1 - w^2) - #i*w`, so `v` has a
-    nonnegative real part, and `LN(#i/v)` is `#i*pi/2 - LN(v)`, giving
-    `pi/2 - ASIN(w)`. So `ATAN(x, SQRT(1 - x^2))` is `ASIN(x)` also where `ABS(x) > 1`.
-    """
-    for root, other, arc in (
-        (abscissa, ordinate, sp.asin),
-        (ordinate, abscissa, sp.acos),
-    ):
-        root = roots_joined(root)
-        if not (isinstance(root, sp.Pow) and root.exp is sp.S.Half):
-            continue
-        square = sp.expand(root.base + other**2)
-        if other.free_symbols and square.has(*other.free_symbols):
-            continue
-        if positivity.positive(square):
-            return arc(other / sp.sqrt(square))
-    return None
-
-
-def _over_a_root(argument: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
-    """`u` and `v` where `argument` is `u/SQRT(v)`, a number before the root being in
-    `u`."""
-    numerator, denominator = sp.fraction(sp.together(argument))
-    number, root = roots_joined(denominator).as_independent(
-        *denominator.free_symbols, as_Add=False
-    )
-    if not (isinstance(root, sp.Pow) and root.exp is sp.S.Half):
-        return None
-    return numerator / number, root.base
-
-
-def _vanishes(difference: sp.Basic) -> bool:
-    """Whether this difference expands to zero.
-
-    Recognizing the triangle in `(x + 1)/SQRT(x^2 + 2*x + 2)` requires expanding rather
-    than comparing trees.
-    """
-    return bool(sp.expand(difference).is_zero)
-
-
-#: Arcs whose small multiples under a sine or cosine are expanded, and the largest
-#: multiple. `TAN` is expanded only over the arctangent, the one arc whose multiple
-#: tangent is a rational function.
-_ARCS = (sp.asin, sp.acos, sp.atan)
-_ARC_MULTIPLE = 4
-
-#: The largest multiple of an arc of a real rational number that is expanded. Its sine
-#: and cosine are a power of a number in a quadratic field, so the value stays small
-#: for multiples far above `_ARC_MULTIPLE`.
-_RATIONAL_ARC_MULTIPLE = 64
-
-
-def _arc_multiples(expression: sp.Basic) -> sp.Basic:
-    """Expand a sine, cosine or tangent of a multiple of an arc algebraically.
-
-    Sympy writes `SIN(ACOS(x))` as `SQRT(1 - x^2)`, and the multiple-angle formulas
-    extend that to `SIN(2*ACOS(x))` = `2*x*SQRT(1 - x^2)`. This holds on the whole
-    plane, since the formulas are identities. An arc of a real rational number is
-    expanded up to a larger multiple: `SIN(5*ATAN(3/2))` is `-597*SQRT(13)/2197`.
-    """
-    return expression.replace(_is_arc_multiple, sp.expand_trig, simultaneous=False)
-
-
-def _is_arc_multiple(expression: sp.Basic) -> bool:
-    if not isinstance(expression, (sp.sin, sp.cos, sp.tan)):
-        return False
-    multiple, arc = expression.args[0].as_coeff_Mul()
-    if not (multiple.is_Integer and multiple > 1):
-        return False
-    if isinstance(expression, sp.tan):
-        if not isinstance(arc, sp.atan):
-            return False
-    elif not isinstance(arc, _ARCS):
-        return False
-    if multiple <= _ARC_MULTIPLE:
-        return True
-    return multiple <= _RATIONAL_ARC_MULTIPLE and _is_real_rational_arc(arc)
-
-
-def _is_real_rational_arc(arc: sp.Basic) -> bool:
-    """Whether `arc` is a real arc of a rational number.
-
-    `ATAN(r)` is real for every rational `r`, `ACOS(r)` and `ASIN(r)` only for `r` in
-    `[-1, 1]`.
-    """
-    argument = arc.args[0]
-    if not argument.is_Rational:
-        return False
-    return isinstance(arc, sp.atan) or abs(argument) <= 1
-
-
-def _half_angles(expression: sp.Basic) -> sp.Basic:
-    """Rewrite every trigonometric call in terms of the angle they all share.
-
-    `1/(1 + TAN(a)*TAN(a/2))` is `COS(a)`, which no rule working on one call at a time
-    can see. Written over the half angle, the tangents cancel.
-
-    The angle used is the greatest common measure of the arguments, so nothing is
-    expanded more than necessary.
-    """
-    measure = _common_angle(expression)
-    if measure is None:
-        return expression
-    return sp.trigsimp(TR11(TR2(expression), base=measure))
-
-
-def _common_angle(expression: sp.Basic) -> sp.Basic | None:
-    """The greatest angle every trigonometric argument is a multiple of.
-
-    None if there is no such angle, or if every argument is an integer multiple of it;
-    that case is the multiple-angle expansion `trigsimp` already does. Only fractional
-    multiples are handled here.
-    """
-    calls = expression.atoms(TrigonometricFunction)
-    if not calls:
-        return None
-    measure, angles = None, set()
-    for call in calls:
-        coefficient, angle = call.args[0].as_coeff_Mul()
-        if not coefficient.is_Rational:
-            return None
-        angles.add(angle)
-        measure = coefficient if measure is None else sp.gcd(measure, coefficient)
-    if len(angles) != 1 or measure.is_Integer:
-        return None
-    return measure * angles.pop()
-
-
-def _half_angle_roots(expression: sp.Basic) -> sp.Basic:
-    """Write a root of `a*(1 + COS(u))` or `a*(1 - COS(u))` over the half angle.
-
-    The radicand is `2*a*COS(u/2)^2` or `2*a*SIN(u/2)^2`, whose root sympy then takes
-    as far as the sign of the half-angle call allows: `SQRT((1 + COS(6))/2)` is
-    `-COS(3)`, and `SQRT((1 + COS(y))/2)` is `ABS(COS(y/2))` for a real `y`.
-    """
-    return expression.replace(_is_half_angle_root, _half_angle_root, simultaneous=False)
-
-
-def _is_half_angle_root(expression: sp.Basic) -> bool:
-    return (
-        isinstance(expression, sp.Pow)
-        and bool(expression.exp.is_Rational)
-        and expression.exp.q == 2
-        and isinstance(expression.base, sp.Add)
-        and _half_angle_square(expression.base) is not None
-    )
-
-
-def _half_angle_root(power: sp.Pow) -> sp.Basic:
-    return _half_angle_square(power.base) ** power.exp
-
-
-def _half_angle_square(radicand: sp.Add) -> sp.Basic | None:
-    """`radicand`, `a + b*COS(u)` with `b = a` or `b = -a`, as a square over `u/2`."""
-    cosines = radicand.atoms(sp.cos)
-    if len(cosines) != 1:
-        return None
-    (cosine,) = cosines
-    constant, slope = sp.S.Zero, sp.S.Zero
-    for term in radicand.args:
-        if not term.has(cosine):
-            constant += term
-            continue
-        coefficient = sp.cancel(term / cosine)
-        if coefficient.has(cosine):
-            return None
-        slope += coefficient
-    half = cosine.args[0] / 2
-    if constant.is_zero is not False or slope.is_zero is not False:
-        return None
-    if sp.expand(constant - slope) == 0:
-        return 2 * constant * sp.cos(half) ** 2
-    if sp.expand(constant + slope) == 0:
-        return 2 * constant * sp.sin(half) ** 2
-    return None
-
-
-def _phases_of_positive_values(expression: sp.Basic) -> sp.Basic:
-    """`ATAN(0, u)`, the angle of `u`, as 0 where `u` is positive and as pi where it is
-    negative, for every real value of its variables (see `positivity`).
-    The angle of a square root's radicand, as `IM` of a product writes it, is such."""
-    if not expression.has(sp.atan2):
-        return expression
-
-    def angle(call: sp.atan2) -> sp.Basic:
-        ordinate, abscissa = call.args
-        if ordinate != 0:
-            return call
-        if positivity.positive(abscissa):
-            return sp.S.Zero
-        if positivity.positive(-abscissa):
-            return sp.pi
-        return call
-
-    return expression.replace(lambda e: isinstance(e, sp.atan2), angle)
-
-
-def _exponentials_as_waves(expression: sp.Basic) -> sp.Basic:
-    """Each sum with `#e^(#i*u)` or `#e^(-#i*u)` and a sine or cosine of `u` in it, the
-    exponential written as `COS(u) +- #i*SIN(u)` (Euler's formula, for every complex
-    `u`), so that the waves may combine: `#e^(-#i*u) + #i*SIN(u)` is `COS(u)`."""
-
-    def angles(total: sp.Add) -> set[sp.Basic]:
-        return {call.args[0] for call in total.atoms(sp.sin, sp.cos)}
-
-    def written(total: sp.Add) -> sp.Basic:
-        known = angles(total)
-
-        def wave(power: sp.exp) -> sp.Basic:
-            angle = power.args[0] / sp.I
-            if angle in known:
-                return sp.cos(angle) + sp.I * sp.sin(angle)
-            if -angle in known:
-                return sp.cos(-angle) - sp.I * sp.sin(-angle)
-            return power
-
-        terms = [
-            sp.expand(term.replace(lambda e: isinstance(e, sp.exp), wave), mul=True)
-            if term.has(sp.exp)
-            else term
-            for term in total.args
-        ]
-        return sp.Add(*terms)
-
-    return expression.replace(
-        lambda e: e.is_Add and e.has(sp.exp) and e.has(sp.sin, sp.cos), written
-    )
-
-
-def _phase_angles(expression: sp.Basic) -> sp.Basic:
-    """Rewrite `a*SIN(z) + b*COS(z)` as a single sine.
-
-    fu's `TR10i` does this only when the coefficients match, but the rule holds for any.
-    """
-    return expression.replace(
-        lambda e: _phase_angle(e) is not None,
-        lambda e: _phase_angle(e),
-        simultaneous=False,
-    )
-
-
-def _phase_angle(expression: sp.Basic) -> sp.Basic | None:
-    """`SQRT(a^2 + b^2)*SIN(z + ATAN(b, a))`, if that is what this is."""
-    if not isinstance(expression, sp.Add) or len(expression.args) != 2:
-        return None
-    parts: dict[type, tuple[sp.Basic, sp.Basic]] = {}
-    for term in expression.args:
-        coefficient, rest = term.as_independent(sp.sin, sp.cos)
-        if not isinstance(rest, (sp.sin, sp.cos)):
-            return None
-        parts[rest.func] = (coefficient, rest.args[0])
-    if set(parts) != {sp.sin, sp.cos}:
-        return None
-    (a, angle), (b, other) = parts[sp.sin], parts[sp.cos]
-    if angle != other:
-        return None
-    return sp.sqrt(a**2 + b**2) * sp.sin(angle + sp.atan2(b, a))
-
-
-#: Limits for `_multiple_angles`: the largest degree in the single angle (a call's
-#: multiple times its power) and the expression's operation count. Degree twelve covers
-#: any identity a worksheet states.
-_MULTIPLE_ANGLE = 12
-_MULTIPLE_OPERATIONS = 60
-_DEGREE = 4 * _MULTIPLE_ANGLE
-
-
-def _trigsimp(expression: sp.Basic) -> sp.Basic:
-    """`trigsimp`, unless the expression is too costly for it.
-
-    Sympy's `futrig` tries its identities on every trigonometric call and on every call
-    inside the angles, and the cost grows steeply with calls nested in angles: the
-    third Newton step for `COS(x) - x` from 1, a tower of 150 operations, takes
-    minutes, while its second step, of 35, takes a third of a second. Such a tower is
-    left as it is beyond `_NESTED_TRIGSIMP` operations.
-
-    Nor is it tried on the argument of a built-in that reads its form (see
-    `_argument`): which variables such an argument has, or its numerator, are told by
-    cancelling, and ODE.MTH's `FREE` asks that of equations in `TAN(x - y + 1)` dozens
-    of times.
-
-    A result that only takes a power of a call out of a sum is not kept: that is
-    factoring, Factor's job, and the normal form writes a polynomial in `SIN(a)`
-    multiplied out as it writes one in `x`. Sympy finds such a factor only in some
-    spellings of one polynomial: in `SIN(a)^3/3 + 2*SIN(a)^2 + 4*SIN(a)`, but not in
-    `(SIN(a) + 2)^3/3 - 8/3`, which the normal form multiplies out into the first.
-    """
-    if _in_argument.get():
-        return expression
-    if isinstance(expression, sp.Expr) and not expression.has(
-        TrigonometricFunction, HyperbolicFunction
-    ):
-        # `trigsimp` rewrites only these calls (hyperbolic ones as trigonometric), and
-        # rebuilds nothing else, but it would cancel over the whole expression first.
-        return expression
-    calls = expression.atoms(TrigonometricFunction)
-    nested = any(call.args[0].has(TrigonometricFunction) for call in calls)
-    if nested and sp.count_ops(expression) > _NESTED_TRIGSIMP:
-        return expression
-    try:
-        angle = _whole_angle(expression)
-        unchanged = angle is not None and _without_cancellation(
-            expression, sp.cancel(sp.expand_trig(expression)), angle
-        )
-    except Exception:
-        unchanged = False
-    if unchanged:
-        return expression
-    simplified = sp.trigsimp(expression)
-    if (
-        isinstance(expression, sp.Add)
-        and isinstance(simplified, sp.Mul)
-        and any(
-            isinstance(factor.as_base_exp()[0], TrigonometricFunction)
-            and factor.as_base_exp()[1].is_positive
-            for factor in simplified.args
-        )
-        and sp.expand(simplified) == sp.expand(expression)
-    ):
-        return expression
-    return simplified
-
-
-# SymPy limitation, still in 1.15.0rc3: futrig's cost explodes with trigonometric calls
-# nested in angles: the third Newton step for `cos(x) - x` from 1, of 146 operations,
-# takes more than two minutes, where the second, of 35, takes half a second.
-#: The largest expression with trigonometric calls nested in angles that `_trigsimp`
-#: takes on, in operations.
-_NESTED_TRIGSIMP = 60
-
-
-def _pythagorean(expression: sp.Basic) -> sp.Basic:
-    """A rational function of sines and cosines reduced by `SIN(z)^2 + COS(z)^2 = 1`.
-
-    The numerator and denominator are multiplied out, and every power of a sine beyond
-    the first is written over the cosine, or every power of a cosine over the sine,
-    whichever is shorter. That is a canonical form for polynomials in the sines and
-    cosines of distinct angles, so a sum that is zero by the identity becomes zero
-    however large, which `trigsimp` doesn't promise: the length of a vector, which
-    TENSOR1.DMO transforms to spherical coordinates and back, keeps `c^2*(COS(theta)^2 +
-    SIN(theta)^2 - 1)`.
-
-    Calls of other functions and roots are opaque coefficients, each with its own
-    arguments reduced where that pays (see `_fewer_terms`): a radicand is reduced as it
-    would be on its own, so `SQRT(4*COS(t)^6 + 4*SIN(t)^6 - 12*SIN(t)^4 + 9*SIN(t)^2 +
-    4)` is `SQRT(3*COS(t)^2 + 5)`.
-    An unevaluated integral, sum or limit is opaque too, but keeps its operand as
-    written, as the rest of Simplify does.
-    """
-    if not expression.has(sp.sin, sp.cos) or sp.count_ops(expression) > _PYTHAGOREAN:
-        return expression
-    opaque = {part: sp.Dummy() for part in sp.ordered(_opaque_parts(expression))}
-    if not opaque:
-        return _pythagorean_reduced(expression)
-    inside = {
-        part: part
-        if isinstance(part, (*_HELD, Antidifference))
-        else part.func(*(_fewer_terms(argument, _pythagorean) for argument in part.args))
-        for part in opaque
-    }
-    hidden = expression.xreplace(opaque)
-    reduced = _pythagorean_reduced(hidden)
-    return reduced.xreplace({dummy: inside[part] for part, dummy in opaque.items()})
-
-
-def _opaque_parts(expression: sp.Basic) -> set[sp.Basic]:
-    """The outermost parts of `expression` with a sine or cosine in them that aren't
-    sums, products, integer powers or sines and cosines: calls of other functions,
-    roots, symbolic powers."""
-    if isinstance(expression, (sp.sin, sp.cos)) or not expression.has(sp.sin, sp.cos):
-        return set()
-    if isinstance(expression, (sp.Add, sp.Mul)) or (
-        isinstance(expression, sp.Pow) and expression.exp.is_Integer
-    ):
-        return set().union(*(_opaque_parts(argument) for argument in expression.args))
-    return {expression}
-
-
-def _pythagorean_reduced(expression: sp.Basic) -> sp.Basic:
-    """`_pythagorean` of an expression whose sines and cosines all stand in its
-    arithmetic: its calls of other functions hold none."""
-    calls = expression.atoms(sp.sin, sp.cos)
-    angles = {call.args[0] for call in calls}
-    if not angles:
-        return expression
-    sines = {angle: sp.Dummy() for angle in sp.ordered(angles)}
-    cosines = {angle: sp.Dummy() for angle in sp.ordered(angles)}
-    standing = {sp.sin(a): s for a, s in sines.items()}
-    standing.update({sp.cos(a): c for a, c in cosines.items()})
-    bare = expression.xreplace(standing)
-    generators = [*sines.values(), *cosines.values()]
-    if bare.has(*calls) or not bare.is_rational_function(*generators):
-        return expression
-    back = {symbol: call for call, symbol in standing.items()}
-    numerator, denominator = sp.fraction(sp.together(bare))
-    candidates = []
-    for squared, other in ((sines, cosines), (cosines, sines)):
-        rules = [(squared[a], 1 - other[a] ** 2) for a in angles]
-        parts = [_squares_reduced(part, rules) for part in (numerator, denominator)]
-        if None in parts:
-            return expression
-        if parts != [sp.expand(numerator), sp.expand(denominator)]:
-            candidates.append((parts[0] / parts[1]).xreplace(back))
-    # Without a square to reduce, the result would only be multiplied out. Of two
-    # equally short, the one with fewer terms: `-r*SIN(t)^2`, not `r*COS(t)^2 - r`.
-    return (
-        min(candidates, key=lambda c: (sp.count_ops(c), len(sp.Add.make_args(c))))
-        if candidates
-        else expression
-    )
-
-
-def _squares_reduced(
-    polynomial: sp.Basic, rules: list[tuple[sp.Basic, sp.Basic]]
-) -> sp.Basic | None:
-    """`polynomial` multiplied out, with each `symbol^2` replaced by its value until
-    every symbol is at most linear in each term; None if too large."""
-    polynomial = sp.expand(polynomial)
-    if len(sp.Add.make_args(polynomial)) > _PYTHAGOREAN_TERMS:
-        return None
-    for symbol, square in rules:
-        if not polynomial.has(symbol):
-            continue
-        polynomial = sp.expand(
-            polynomial.replace(
-                lambda e, s=symbol: e.is_Pow and e.base == s and e.exp.is_Integer
-                and e.exp > 1,
-                lambda e, s=symbol, q=square: s ** (e.exp % 2) * q ** (e.exp // 2),
-            )
-        )
-        if len(sp.Add.make_args(polynomial)) > _PYTHAGOREAN_TERMS:
-            return None
-    return polynomial
-
-
-#: The largest expression `_pythagorean` multiplies out, in operations, and the most
-#: terms it lets the product reach.
-_PYTHAGOREAN = 400
-_PYTHAGOREAN_TERMS = 2000
-
-
-def _multiple_angles(expression: sp.Basic) -> sp.Basic:
-    """Reduce sines and cosines of integer multiples of one angle together.
-
-    `trigsimp` rewrites each term of a sum separately, so terms that cancel only
-    together are left half done: `SIN(x)^6 + COS(x)^6 + 3*SIN(x)^2*COS(x)^2` is 1, but
-    `trigsimp` stops at rewriting the last term as `3/8 - 3*COS(4*x)/8`. Nor does it
-    cancel `SIN(3*x)/SIN(x)`, which needs both calls over the same angle.
-
-    Over the single angle, a polynomial in sine and cosine has unique forms: a sum of
-    sines and cosines of multiples (as `trigsimp` writes `SIN(x)^2*COS(x)^2`), or a
-    polynomial in just one of the two functions. The shortest is chosen, preferring the
-    sum of multiples on ties, so `SIN(3*x)/SIN(x)` is `2*COS(2*x) + 1`.
-    """
-    angle = _whole_angle(expression)
-    if angle is None:
-        return expression
-    single = sp.cancel(sp.expand_trig(expression))
-    sine, cosine = sp.sin(angle), sp.cos(angle)
-    if _without_cancellation(expression, single, angle):
-        return expression
-    candidates = []
-    # A quotient may cancel further after rewriting squares of one function in the
-    # other: `SIN(x)^3/(COS(x)^2 - 1)` is `-SIN(x)`.
-    for form in (
-        single,
-        sp.cancel(sp.expand(TR5(single, max=_DEGREE))),
-        sp.cancel(sp.expand(TR6(single, max=_DEGREE))),
-    ):
-        if not _trigonometric_polynomial(form, sine, cosine):
-            candidates.append(form)
-            continue
-        squares = sp.expand(form)
-        candidates += [
-            _sum_of_multiples(squares),
-            sp.expand(TR5(squares, max=_DEGREE)),
-            sp.expand(TR6(squares, max=_DEGREE)),
-        ]
-    return min(candidates, key=sp.count_ops)
-
-
-def _without_cancellation(
-    expression: sp.Basic, single: sp.Basic, angle: sp.Basic
-) -> bool:
-    """Whether `expression`, a sum of sines and cosines of multiples of `angle` with
-    `single` its form over the single angle, has nothing that cancels.
-
-    Section 6.3's Auto applies only the transformations that clearly yield a
-    cancellation. A polynomial in the calls is taken to cancel only if its sum of
-    multiples, which is unique, has fewer terms than it: `COS(2*x) + COS(4*x)/4` and
-    `SIN(2*x) + SIN(4*x)/2` stay as written, rather than becoming `2*COS(x)^4 - 3/4`
-    and `4*SIN(x)*COS(x)^3`, while `SIN(x)^6 + COS(x)^6 + 3*SIN(x)^2*COS(x)^2` is 1.
-    A quotient with calls in its denominator is left to `_cancelled`.
-    """
-    if _called_denominator(expression):
-        return False
-    if not _trigonometric_polynomial(single, sp.sin(angle), sp.cos(angle)):
-        return False
-    multiples = _sum_of_multiples(sp.expand(single))
-    terms = sp.Add.make_args(sp.expand(expression))
-    return len(sp.Add.make_args(multiples)) >= len(terms)
-
-
-def _whole_angle(expression: sp.Basic) -> sp.Basic | None:
-    """The angle every sine and cosine in `expression` is an integer multiple of.
-
-    None unless at least two different multiples occur (otherwise `trigsimp` suffices),
-    if other trigonometric functions appear, or if the expression is too large.
-    """
-    calls = expression.atoms(TrigonometricFunction)
-    if not calls or any(not isinstance(call, (sp.sin, sp.cos)) for call in calls):
-        return None
-    angles, multiples = set(), set()
-    for call in calls:
-        multiple, angle = call.args[0].as_coeff_Mul()
-        if not multiple.is_Integer or abs(multiple) > _MULTIPLE_ANGLE:
-            return None
-        angles.add(angle)
-        multiples.add(abs(multiple))
-    # A power of a call multiplies its degree in the single angle.
-    for power in expression.atoms(sp.Pow):
-        if isinstance(power.base, (sp.sin, sp.cos)):
-            multiple = power.base.args[0].as_coeff_Mul()[0]
-            if abs(power.exp * multiple) > _MULTIPLE_ANGLE:
-                return None
-    if len(angles) != 1 or len(multiples) < 2:
-        return None
-    if sp.count_ops(expression) > _MULTIPLE_OPERATIONS:
-        return None
-    return angles.pop()
-
-
-def _trigonometric_polynomial(
-    expression: sp.Basic, sine: sp.Basic, cosine: sp.Basic
-) -> bool:
-    """Whether `expression` is a polynomial in this sine and cosine."""
-    s, c = sp.Dummy(), sp.Dummy()
-    bare = expression.xreplace({sine: s, cosine: c})
-    return bool(bare.is_polynomial(s, c)) and not bare.has(TrigonometricFunction)
-
-
-def _sum_of_multiples(polynomial: sp.Basic) -> sp.Basic:
-    """A polynomial in sines and cosines as a sum of calls of multiple angles.
-
-    Each `TR8` round turns products into sums but may leave new squares, so it repeats
-    until stable; the degree bounds the number of rounds.
-    """
-    for _ in range(2 * _MULTIPLE_ANGLE):
-        written = sp.expand(TR8(polynomial))
-        if written == polynomial:
-            break
-        polynomial = written
-    return polynomial
+def _defined_head(node: sp.Basic, definitions: dict[type, type]) -> sp.Basic:
+    """Translate just this head. Rewriting the arguments could turn a
+    cosine inside a hyperbolic function into exponentials too."""
+    over = definitions.get(type(node))
+    if over is None:
+        return node
+    if definitions is _DEFINED_OVER and type(node) in _WRITTEN_AS:
+        written = _WRITTEN_AS[type(node)](*node.args)
+        if written != node:
+            return written
+    standing = [sp.Dummy(**_known(arg)) for arg in node.args]
+    written = node.func(*standing).rewrite(over)
+    return written.xreplace(dict(zip(standing, node.args)))
 
 
 def _known(expression: sp.Basic) -> dict[str, bool]:
@@ -7275,950 +5553,301 @@ def _known(expression: sp.Basic) -> dict[str, bool]:
     return known
 
 
-def _logarithmic_powers(expression: sp.Basic) -> sp.Basic:
-    """Rewrite `b^LN(a)` as `a^LN(b)` for positive rationals `a < b`.
-
-    Both equal `#e^(LN(a)*LN(b))`, so `2^LN(3) - 3^LN(2)` is 0, but that is only visible
-    with a common base. The smaller base is used, also for an exponential of a product
-    of two logarithms: `#e^(LN(2)*LN(3))` becomes `2^LN(3)`.
-    """
-    return expression.replace(
-        lambda e: _over_the_smaller_base(e) is not None,
-        lambda e: _over_the_smaller_base(e),
-        simultaneous=False,
-    )
+# -- scalar construction ----------------------------------------------------
 
 
-def _over_the_smaller_base(expression: sp.Basic) -> sp.Basic | None:
-    if isinstance(expression, sp.exp):
-        base, exponent = sp.E, expression.args[0]
-    elif isinstance(expression, sp.Pow):
-        base, exponent = expression.args
-    else:
-        return None
-    logarithms = [
-        factor
-        for factor in sp.Mul.make_args(exponent)
-        if isinstance(factor, sp.log) and _positive_rational(factor.args[0])
-    ]
-    if base is sp.E:
-        for factor in sp.Mul.make_args(exponent):
-            inner, power = factor.as_base_exp()
-            if isinstance(inner, sp.log) and _positive_rational(inner.args[0]):
-                if power.is_Integer and power > 1:
-                    logarithms.extend([inner, inner])
-        if len(logarithms) < 2:
-            return None
-        logarithms = sorted(logarithms, key=lambda log: log.args[0])[:2]
-        smaller, larger = logarithms[0].args[0], logarithms[1].args[0]
-        rest = exponent / (logarithms[0] * logarithms[1])
-        return sp.Pow(smaller, rest * sp.log(larger))
-    if not (_positive_rational(base) and logarithms):
-        return None
-    argument = min(log.args[0] for log in logarithms)
-    if argument >= base:
-        return None
-    rest = exponent / sp.log(argument)
-    return sp.Pow(argument, rest * sp.log(base))
+class _Builder:
+    """Construct one connected region, sharing repeated expressions.
 
-
-def _positive_rational(number: sp.Basic) -> bool:
-    return bool(number.is_Rational and number.is_positive and number != 1)
-
-
-def _powers_of_logarithms(expression: sp.Basic, context: Context) -> sp.Basic:
-    """Rewrite `#e^(u*LN(b))` as `b^u`, which is what the power means.
-
-    Each term of the exponent with a logarithm among its factors becomes a power, and
-    the terms without one stay over `#e`: `#e^(3*x*LN(y) + 2)` is `#e^2*y^(3*x)` and
-    `#e^(x*LN(y) + x*LN(z))` is `y^x*z^x`. A power of a logarithm is not such a factor,
-    so `#e^(LN(y)^2)` stands, and so does a complex number: `#e^(#i*LN(2))` is how a
-    principal value is written.
-
-    Of several logarithms in one term, the one whose argument has the most main variable
-    gives the base, and the others stay in the exponent: `#e^(LN(x)*LN(y))` is
-    `x^LN(y)`, and `#e^(x*LN(2)*LN(y))` is `y^(x*LN(2))`.
-    """
-    return expression.replace(
-        lambda e: isinstance(e, sp.exp) and e.args[0].has(sp.log),
-        lambda e: _power_of_logarithms(e, context.order),
-        simultaneous=False,
-    )
-
-
-def _power_of_logarithms(exponential: sp.Basic, order: Sequence[str]) -> sp.Basic:
-    powers, standing = [], []
-    for term in sp.Add.make_args(sp.expand_mul(exponential.args[0])):
-        logarithms = [
-            factor for factor in sp.Mul.make_args(term) if isinstance(factor, sp.log)
-        ]
-        if not logarithms or (term.is_number and term.is_real is not True):
-            standing.append(term)
-            continue
-        base = min(logarithms, key=lambda log: _mainness(log.args[0], order))
-        powers.append(sp.Pow(base.args[0], term / base))
-    if not powers:
-        return exponential
-    return sp.Mul(*powers) * sp.exp(sp.Add(*standing))
-
-
-def _mainness(argument: sp.Basic, order: Sequence[str]) -> tuple[int, int]:
-    """A sort key that puts the argument with the most main variable first, and numbers
-    last."""
-    names = {symbol.name for symbol in argument.free_symbols}
-    if not names:
-        return (1, 0)
-    return (0, main_order({*names, *order}, order).index(main_order(names, order)[0]))
-
-
-def _sums_of_logarithms(expression: sp.Basic, context: Context) -> sp.Basic:
-    """Each sum of logarithms in its normal form (see `logarithms_written`), every
-    argument finished by the one entry for it, `_finished`."""
-    return logarithms_written(expression, context, lambda a: _finished(a, context))
-
-
-def _collected_powers(expression: sp.Basic, context: Context) -> sp.Basic:
-    """Combine powers of the same base in a product, and nothing else.
-
-    This follows Derive's spelling rather than saving length: sympy gives `DIF(x^n, x)`
-    as `n*x^n/x` and the original as `n*x^(n - 1)`, the same length, so a gate would
-    keep sympy's. Under Exponential Expand, Derive does answer `n*x^n/x`.
-
-    `combine="exp"` applies only the exponent rule, leaving different bases under one
-    exponent alone, since that part of `powsimp` is a rewriting direction rather than a
-    normal form.
-
-    The exponent of a power this combines is a new sum, which is written in normal
-    form under the settings of `context`, as the normal form writes any exponent, so
-    that simplifying the answer again leaves it as it is. Sympy keeps
-    `#e^(3*t)*#e^(-4*#i*t)` apart, so the normal form leaves the two to this step, and
-    combined they are `#e^((3 - 4*#i)*t)`, not `#e^(3*t - 4*#i*t)`.
+    A kernel's operands go to `_finished`, which handles their arithmetic.
+    Sums, products and integer powers share the enclosing region.
+    Source recursion descends into proper subtrees. Definitions,
+    such as SEC in terms of COS, generate operations in a smaller
+    vocabulary. They share completed subtrees with the input.
     """
 
-    def joined(value: sp.Basic) -> sp.Basic:
-        return sp.powsimp(value, combine="exp")
+    def __init__(self, context: Context):
+        self.converter = Converter(context)
+        self.beyond = sealing.Seal({sealing.REACH})
+        self.context = context
+        self.memo: dict[sp.Basic, sp.Basic] = {}
 
-    # Sympy doesn't look into a denominator.
-    collected = joined(
-        expression.replace(
-            lambda e: e.is_Pow and e.exp.is_Integer and e.base.is_Add,
-            lambda e: joined(e.base) ** e.exp,
+    def finish(self, argument: sp.Basic) -> sp.Basic:
+        return _finished(argument, self.context)
+
+    def zero(self, expression: sp.Expr) -> bool:
+        """Check a potential zero before inversion or a sign decision.
+
+        Equal rows have already met. Arithmetic can expose cancellation
+        inside a bracket or between logarithms with shared coordinates.
+        For a wave identity only the Laurent numerator matters. Choosing
+        a frequency basis belongs to the whole quotient.
+        """
+        value = self.operands(expression)
+        if value.is_Mul:
+            return zero_product(value)
+        if value.is_Add and (
+            any(term.has(sp.Add) for term in value.args)
+            or len(value.atoms(sp.log)) > 1
+        ):
+            value = scalar_form(value, self.context, finish=self.finish)
+        return value == 0 or (
+            value.is_Add and trigonometry.involves_waves(value) and wave_values.vanishes(value)
         )
-    )
-    if collected == expression:
-        return expression
-    before = expression.atoms(sp.Pow, sp.exp)
-    combined = {}
-    for power in collected.atoms(sp.Pow, sp.exp):
-        if power in before:
-            continue
-        base, exponent = power.as_base_exp()
-        if not exponent.is_Add:
-            continue
-        written = normal_form_in(exponent, context, over_numbers=False)
-        if written != exponent:
-            combined[power] = sp.exp(written) if base is sp.E else sp.Pow(base, written)
-    return collected.xreplace(combined) if combined else collected
 
-
-def _any_powsimp(expression: sp.Basic) -> sp.Basic:
-    """Powers over one exponent as one power, whatever the bases, as Branch Any takes
-    them: `SQRT(x)*SQRT(y)` is `SQRT(x*y)`.
-
-    Sympy writes a power with a multiple exponent as a power of a power, `(x - r)^(2*k)`
-    as `((x - r)^2)^k`, which for real `x` is `ABS(x - r)^(2*k)`. The integer part of
-    such an exponent goes back into it.
-    """
-
-    def joined(power: sp.Pow) -> sp.Basic:
-        base, exponent = power.args
-        if base.is_Pow and base.exp.is_Integer:
-            return base.base ** (base.exp * exponent)
-        powers = [factor.as_base_exp() for factor in base.args]
-        if not all(power.is_Integer for _, power in powers):
-            return power
-        common = gcd(*(int(power) for _, power in powers))
-        if common < 2:
-            return power
-        inner = sp.Mul(*(factor ** (power // common) for factor, power in powers))
-        return inner ** (common * exponent)
-
-    # Without assumptions, so that sympy keeps a power of a power for this to join.
-    plain = {
-        symbol: sp.Dummy(symbol.name) for symbol in sp.ordered(expression.free_symbols)
-    }
-    combined = sp.powsimp(expression.xreplace(plain), force=True)
-    back = {dummy: symbol for symbol, dummy in plain.items()}
-    if combined.xreplace(back) == expression:
-        return expression
-    combined = combined.replace(
-        lambda e: (
-            e.is_Pow
-            and not e.exp.is_Number
-            and (
-                (e.base.is_Pow and e.base.exp.is_Integer)
-                or e.base.is_Mul
-            )
-        ),
-        joined,
-    )
-    return combined.xreplace(back)
-
-
-def _real_roots(expression: sp.Basic) -> sp.Basic:
-    """Take odd roots of negative numbers as real.
-
-    Sympy has already pulled out the sign (`(-8)^(1/3)` is `2*(-1)^(1/3)`), so this acts
-    on the leftover `(-1)^(p/q)`, which has a real root exactly when `q` is odd.
-    """
-    return expression.replace(_is_odd_root_of_minus_one, _real_sign, simultaneous=False)
-
-
-def _is_odd_root_of_minus_one(expression: sp.Basic) -> bool:
-    return (
-        isinstance(expression, sp.Pow)
-        and expression.base is sp.S.NegativeOne
-        and bool(expression.exp.is_Rational)
-        and expression.exp.q % 2 == 1
-    )
-
-
-def _real_sign(expression: sp.Basic) -> sp.Basic:
-    return sp.Integer(-1) ** expression.exp.p
-
-
-def _rectangular(expression: sp.Basic) -> sp.Basic:
-    """Write a non-real numeric power in rectangular form.
-
-    Section 4.5 says complex results come out in rectangular form: `(1 + #i)^3` is
-    `-2 + 2*#i` and the principal `(-8)^(1/3)` is `1 + SQRT(3)*#i`. Sympy reaches
-    neither on its own.
-
-    A numeric power qualifies when both parts come out plainly written: the seventh
-    root of -1 would be `COS(pi/7) + #i*SIN(pi/7)`, polar form in disguise, and the
-    fifth root needs nested radicals, so both are left alone. A half-integer power of
-    `a + b*#i` with parts made of rationals and their roots is the exception: its parts
-    are square roots of sums of square roots (see `_root_parts`), which is how Derive 6
-    writes them, `SQRT(1 + 2*#i)` being `SQRT(2*SQRT(5) + 2)/2 + #i*SQRT(2*SQRT(5) -
-    2)/2`. Only numeric powers qualify here, since `(-x)^(1/3)` depends on `x`; a square
-    root with a variable in it is taken apart where that holds for every value of the
-    variables, by `_symbolic_roots_in_rectangular`.
-
-    Powers multiplied together are taken as one number first (see
-    `_product_in_rectangular`), since their product can be plainly written where none
-    of them is.
-    """
-    expression = expression.replace(
-        lambda e: e.is_Mul, _product_in_rectangular, simultaneous=False
-    )
-    expression = expression.replace(
-        lambda e: e.is_Add or e.is_Mul, _one_part_cancelled, simultaneous=False
-    )
-    held = _beside_complex_powers(expression)
-    return expression.replace(
-        lambda e: _is_complex_power(e) or (_is_off_the_line(e) and e.exp.q == 2),
-        lambda e: _in_rectangular(e, nested=e not in held),
-        simultaneous=False,
-    )
-
-
-def _beside_complex_powers(expression: sp.Basic) -> set[sp.Basic]:
-    """The non-real numeric powers that are factors of a product with another one,
-    which `_product_in_rectangular` has left: `(-1)^(13/40)*SQRT(1 + #i)` is no
-    clearer with the root's parts written out, the product being polar form anyway."""
-    held: set[sp.Basic] = set()
-    for product in expression.atoms(sp.Mul):
-        powers = [
-            factor
-            for factor in product.args
-            if _is_complex_power(factor) or _is_turn(factor) or _is_off_the_line(factor)
-        ]
-        if len(powers) > 1:
-            held.update(powers)
-    return held
-
-
-def _one_part_cancelled(expression: sp.Basic) -> sp.Basic:
-    """Write a product of non-real numeric powers, or two terms of a sum with such
-    powers, over real radicals where the real or the imaginary part cancels.
-
-    A power whose rectangular form is not plainly written may still have real radicals
-    for its parts, and what is left when one of them cancels is no longer polar form in
-    disguise: a term added to its conjugate is twice its real part, so
-    `SQRT(1 + #i) + SQRT(1 - #i)` is `SQRT(2*SQRT(2) + 2)`, and a term less its
-    conjugate is twice its imaginary part, `#i*SQRT(2*SQRT(2) - 2)`. Likewise
-    `SQRT(1 + 2*#i)*SQRT(1 - 2*#i)` is `SQRT(5)`. The cancellation is the exact one of
-    like terms, and the result is taken where it is plainly written or a single term:
-    a difference of two nested roots is no clearer than the powers it would replace.
-    """
-    if expression.is_Mul:
-        parts = _parts(expression)
-        if parts is None:
+    def scalar(self, expression: sp.Basic) -> sp.Basic:
+        if isinstance(expression, (sp.Symbol, sp.Rational)):
             return expression
-        found = _surviving_part(*parts)
-        return expression if found is None else found
-    terms = list(expression.args)
-    parts = {
-        index: found
-        for index, term in enumerate(terms)
-        if (found := _parts(term)) is not None
-    }
-    pending = list(parts)
-    while pending:
-        first = pending.pop(0)
-        for second in pending:
-            if any(not parts[first][k] and not parts[second][k] for k in (0, 1)):
-                # Each is real, or each imaginary, on its own.
-                continue
-            joined = _surviving_part(
-                parts[first][0] + parts[second][0],
-                parts[first][1] + parts[second][1],
-            )
-            if joined is not None:
-                terms[first], terms[second] = joined, sp.S.Zero
-                pending.remove(second)
-                break
-    return sp.Add(*terms) if sp.S.Zero in terms else expression
+        polynomial = _plain_polynomial_form(expression, self.context)
+        if polynomial is not None:
+            return self.spell(polynomial)
+        if expression.has(sp.MatrixExpr, Vector):
+            return self.collect(forced(expression, _distributed))
+        return self.region(self.operands(expression))
 
+    def collect(self, value: sp.Basic) -> sp.Basic:
+        """Bounded arithmetic on input that bypassed construction."""
+        return self.spell(scalar_form(value, self.context, finish=self.finish))
 
-def _surviving_part(real: sp.Basic, imaginary: sp.Basic) -> sp.Basic | None:
-    """`real + #i*imaginary` if one of the two is 0 and the other is plainly written or
-    a single term, else None."""
-    real, imaginary = sp.expand(real), sp.expand(imaginary)
-    if real != 0 and imaginary != 0:
-        return None
-    value = _roots_folded(real + imaginary)
-    if value.is_Add and not _plainly_written(value):
-        return None
-    if real != 0:
-        return value
-    return sp.I * value
+    def operands(self, expression: sp.Basic) -> sp.Basic:
+        expression = self.beyond.sealed(expression)
+        if expression.has(*POLAR):
+            expression = forced(expression, sp.unpolarify)
+        operands = self.build(expression)
+        return self.beyond.restored(operands, "constructing operands")
 
-
-def _parts(term: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
-    """The real and imaginary parts of a term that is a real coefficient times non-real
-    numeric powers (and possibly `#i`), written with real radicals, or None if it is
-    not such a term or they can't be so written.
-
-    The powers whose base has a rational part of a turn for its argument are taken
-    together in polar form, as modulus times cosine and sine of the summed angle. A
-    half-integer power of any other `a + b*#i` with rational parts has the parts of
-    its square root (see `_root_parts`).
-    """
-    coefficient = sp.S.One
-    value = (sp.S.One, sp.S.Zero)
-    modulus, turn = sp.S.One, sp.S.Zero
-    powers = False
-    for factor in sp.Mul.make_args(term):
-        if factor is sp.I:
-            value = _times(value, (sp.S.Zero, sp.S.One))
-        elif _is_complex_power(factor) or _is_turn(factor) or _is_off_the_line(factor):
-            powers = True
-            polar = _polar_form(factor)
-            if polar is not None:
-                modulus, turn = modulus * polar[0], turn + polar[1]
-                continue
-            root = _root_parts(factor)
-            if root is None:
-                return None
-            value = _times(value, root)
-        elif factor.is_real:
-            coefficient *= factor
-        else:
-            return None
-    if not powers:
-        return None
-    if turn:
-        cosine, sine = sp.cos(sp.pi * turn), sp.sin(sp.pi * turn)
-        if cosine.atoms(sp.Function) or sine.atoms(sp.Function):
-            return None
-        value = _times(value, (cosine, sine))
-    scale = coefficient * modulus
-    return scale * value[0], scale * value[1]
-
-
-def _is_off_the_line(expression: sp.Basic) -> bool:
-    """Whether `expression` is a fractional power of a non-real number, which is a
-    complex power even where sympy can't tell that its value is not real."""
-    return (
-        isinstance(expression, sp.Pow)
-        and bool(expression.exp.is_Rational)
-        and not expression.exp.is_Integer
-        and bool(expression.base.is_number)
-        and expression.base.is_real is False
-    )
-
-
-def _times(
-    first: tuple[sp.Basic, sp.Basic], second: tuple[sp.Basic, sp.Basic]
-) -> tuple[sp.Basic, sp.Basic]:
-    """The product of two complex numbers given by their parts."""
-    (a, b), (c, d) = first, second
-    return sp.expand(a * c - b * d), sp.expand(a * d + b * c)
-
-
-def _root_parts(power: sp.Pow) -> tuple[sp.Basic, sp.Basic] | None:
-    """The parts of `(a + b*#i)^(k/2)` for odd `k` and real `a` and `b` made of
-    rationals and their roots, `b` of a sign that is proved, or None for another
-    power.
-
-    The principal `SQRT(a + b*#i)` has the real part `SQRT((m + a)/2)` and the imaginary
-    part `SIGN(b)*SQRT((m - a)/2)`, where `m` is the modulus `SQRT(a^2 + b^2)`. For a
-    positive `k` the power is that root times the integer power
-    `(a + b*#i)^((k - 1)/2)`, and for a negative one it is the conjugate of the
-    power for `-k` over `m^(-k)`, the square of its modulus.
-    """
-    if power.exp.q != 2:
-        return None
-    if power.exp < 0:
-        found = _root_parts(1 / power)
-        if found is None:
-            return None
-        real, imaginary = found
-        square = sp.Abs(power.base) ** (-power.exp.p)
-        return sp.expand(real / square), sp.expand(-imaginary / square)
-    real, imaginary = power.base.as_real_imag()
-    if not (_algebraic_part(real) and _algebraic_part(imaginary)):
-        return None
-    sign = positivity.sign(imaginary)
-    if not sign:
-        return None
-    modulus = sp.sqrt(sp.expand(real**2 + imaginary**2))
-    root = (sp.sqrt((modulus + real) / 2), sign * sp.sqrt((modulus - real) / 2))
-    whole = sp.expand((real + sp.I * imaginary) ** ((power.exp.p - 1) // 2))
-    return _times(whole.as_real_imag(), root)
-
-
-def _algebraic_part(part: sp.Basic) -> bool:
-    """Whether `part` is a real number made of rationals and their real roots."""
-    return bool(part.is_number) and all(
-        atom.is_Rational for atom in part.atoms(sp.Atom)
-    ) and not part.has(sp.I, sp.Function)
-
-
-def _roots_folded(value: sp.Basic) -> sp.Basic:
-    """`value` with the numeric coefficient of each term that has one square root of a
-    sum taken under that root, and the largest rational square taken back out of the
-    radicand: `2*SQRT(SQRT(2)/2 + 1/2)` is `SQRT(2*SQRT(2) + 2)`, and three times it
-    is `3*SQRT(2*SQRT(2) + 2)`. The radicand is written the same way.
-
-    Only rationals and square and fourth roots of positive rationals go in, whose
-    squares leave the radicand a sum of square roots.
-    """
-
-    def folded(term: sp.Basic) -> sp.Basic:
-        factors = sp.Mul.make_args(term)
-        roots = [
-            factor
-            for factor in factors
-            if factor.is_Pow and factor.exp is sp.S.Half and factor.base.is_Add
-        ]
-        if len(roots) != 1 or not roots[0].base.is_number:
-            return term
-        (root,) = roots
-        inside = [
-            factor
-            for factor in factors
-            if factor.is_Rational
-            or (factor.is_Pow and factor.base.is_Rational and factor.base > 0
-                and factor.exp.is_Rational and factor.exp.q in (2, 4))
-        ]
-        outside = [factor for factor in factors if factor not in (*inside, root)]
-        scale = sp.Mul(*inside)
-        sign = -1 if scale < 0 else 1
-        radicand = _roots_folded(scale**2 * root.base)
-        content, primitive = radicand.primitive()
-        # `content` is `square^2*free/q^2` with `free` square-free.
-        free = prod(
-            prime
-            for prime, power in sp.factorint(content.p * content.q).items()
-            if power % 2
+    def region(self, operands: sp.Basic) -> sp.Basic:
+        collected = scalar_form(
+            operands, self.context, finish=self.finish,
+            constructed=True,
         )
-        square = sp.sqrt(content / free)
-        return sign * square * sp.Mul(*outside) * sp.sqrt(sp.expand(free * primitive))
+        return self.spell(collected)
 
-    return sp.Add(*[folded(term) for term in sp.Add.make_args(sp.expand(value))])
+    def spell(self, value: sp.Basic) -> sp.Basic:
+        if not isinstance(value, sp.Expr) or not value.is_commutative or value.has(Vector):
+            return value
+        arithmetic = factored.read(self.beyond.sealed(value), self.beyond.kernels, make=self.join)
+        return floors_as_residues(factored.layout(
+            arithmetic, apart=self.context.exponential is Direction.EXPAND,
+        ))
 
+    def join(self, value: factored.Value) -> factored.Value:
+        """A new coefficient is an operand, irrespective of how it arose.
 
-def _product_in_rectangular(product: sp.Mul) -> sp.Basic:
-    """Write the non-real numeric powers in a product as one number in rectangular
-    form, if their arguments add up to an angle whose cosine and sine are plainly
-    written.
+        A zero row can leave one product, a canceled denominator can
+        leave one sum, and a perfect square can leave one absolute
+        value. Dispatch on the surviving rows and powers. No constructor
+        here enters the collector or makes another frequency choice.
+        """
+        if isinstance(value, factored.Sum):
+            if any(
+                isinstance(base, (sp.atan, sp.arg))
+                for row in value.terms for base, _ in row.powers
+            ):
+                node = factored.expression(value, inert=True)
+                result = self.sum(node)
+                if result != node:
+                    value = factored.read(result)
+            value = factored.grouped(value)
+        if isinstance(value, factored.Sum) or not value.powers:
+            return value
+        heads = {type(b) for b, _ in value.powers}
+        signed = heads.intersection((sp.Abs, sp.sign, sp.conjugate))
+        if not signed and not heads.intersection((PlusMinus, sp.Pow, sp.exp, RealPower)):
+            return value
+        node = factored.expression(value, inert=True)
+        result = sign_head(node) if signed else node
+        if result.is_Mul:
+            result = self.product(result)
+        if isinstance(result, (sp.Abs, sp.sign)):
+            result = settled_head(result, self.context)
+        return value if result == node else factored.read(result)
 
-    The principal `z^r` is `ABS(z)^r*#e^(#i*r*PHASE(z))` for every real `r`, so a
-    product of such powers has the product of the moduli and the sum of the angles.
-    `(-1)^(1/8)*SQRT(1 + #i)` is `2^(1/4)*#e^(#i*pi/4)`, i.e. `2^(3/4)*(1 + #i)/2`,
-    though each factor is an eighth of a turn, whose rectangular form needs nested
-    radicals. The roots of rationals beside the powers are multiplied in, so that
-    `2^(1/4)*(1 + #i)/2^(3/4)` comes out as `1/2 + #i/2`.
-    """
-    polar = {
-        factor: _polar_form(factor)
-        for factor in product.args
-        if _is_complex_power(factor) or _is_turn(factor)
-    }
-    if len(polar) < 2 or None in polar.values():
-        return product
-    angle = _plain_angle(sp.pi * sp.Add(*[turn for _, turn in polar.values()]))
-    if angle is None:
-        return product
-    cosine, sine = angle
-    surds = [
-        factor
-        for factor in product.args
-        if factor.is_Rational
-        or (factor.is_Pow and factor.exp.is_Rational and factor.base.is_Rational
-            and factor.base > 0)
-    ]
-    rest = [factor for factor in product.args if factor not in polar and factor not in surds]
-    modulus = sp.Mul(*surds, *[modulus for modulus, _ in polar.values()])
-    return sp.Mul(*rest) * sp.expand(modulus * (cosine + sp.I * sine))
+    def build(self, node: sp.Basic) -> sp.Basic:
+        if node.is_Atom:
+            return node
+        if node not in self.memo:
+            construct = self.held if isinstance(node, (*_BOUND, Antidifference)) else self.construct
+            self.memo[node] = forced(node, construct)
+        return self.memo[node]
 
-
-def _is_turn(expression: sp.Basic) -> bool:
-    """Whether `expression` is `#e^(#i*pi*r)` for a rational `r`."""
-    return isinstance(expression, sp.exp) and bool(
-        (expression.args[0] / (sp.I * sp.pi)).is_Rational
-    )
-
-
-def _polar_form(power: sp.Basic) -> tuple[sp.Basic, sp.Rational] | None:
-    """The modulus of a numeric power `z^r` and its principal argument as a multiple of
-    pi, or None unless the argument of `z` is a rational multiple of pi that is found
-    exactly: the signs of the parts of `z` by `positivity`, the angle from the
-    arctangent of their ratio. `#e^(#i*pi*r)` is its own polar form."""
-    if _is_turn(power):
-        return sp.Integer(1), power.args[0] / (sp.I * sp.pi)
-    real, imaginary = power.base.as_real_imag()
-    across, up = positivity.sign(real), positivity.sign(imaginary)
-    if across is None or up is None or not (across or up):
-        return None
-    if not up:
-        modulus, turn = across * real, sp.Integer(0 if across > 0 else 1)
-    elif not across:
-        modulus, turn = up * imaginary, sp.Rational(up, 2)
-    else:
-        acute = sp.atan((up * imaginary) / (across * real)) / sp.pi
-        if not acute.is_Rational:
-            return None
-        modulus = sp.sqrt(sp.expand(real**2 + imaginary**2))
-        turn = up * (acute if across > 0 else 1 - acute)
-    return modulus**power.exp, turn * power.exp
-
-
-def _is_complex_power(expression: sp.Basic) -> bool:
-    return (
-        isinstance(expression, sp.Pow)
-        and bool(expression.base.is_number)
-        and bool(expression.exp.is_Rational)
-        and expression.is_real is False
-    )
-
-
-def _in_rectangular(expression: sp.Basic, nested: bool = True) -> sp.Basic:
-    """A numeric power in rectangular form where its parts are plainly written, or, if
-    `nested`, a half-integer power of `a + b*#i` in its parts as `_root_parts` gives
-    them."""
-    parts = sp.expand_complex(expression)
-    if parts != expression and _plainly_written(parts):
-        return parts
-    if not nested or expression.exp.q != 2:
-        return expression
-    found = _root_parts(expression)
-    if found is None:
-        return expression
-    real, imaginary = found
-    # Term by term, so that the parts of conjugates added together cancel.
-    return _roots_folded(real) + sp.Add(
-        *(sp.I * term for term in sp.Add.make_args(_roots_folded(imaginary)))
-    )
-
-
-def _symbolic_roots_in_rectangular(expression: sp.Basic) -> sp.Basic:
-    """Each square root of a complex sum with a variable in it in rectangular form where
-    that holds for every value of the variables (see `_symbolic_root_in_rectangular`).
-
-    Unlike a number's, it is an identity rather than a spelling, so that the normal
-    form takes the factor `SQRT(2)` into the root or leaves it out as it does elsewhere:
-    `SQRT(x + #i) + SQRT(x - #i)` is `SQRT(2*SQRT(x^2 + 1) + 2*x)`.
-    """
-    return expression.replace(
-        _is_symbolic_complex_root, _symbolic_root_in_rectangular, simultaneous=False
-    )
-
-
-def _is_symbolic_complex_root(expression: sp.Basic) -> bool:
-    return (
-        isinstance(expression, sp.Pow)
-        and expression.exp is sp.S.Half
-        and expression.base.is_Add
-        and not expression.base.is_number
-        and expression.base.has(sp.I)
-    )
-
-
-def _symbolic_root_in_rectangular(power: sp.Pow) -> sp.Basic:
-    """`SQRT(a + b*#i)` for real `a` and `b` with a variable in them, in rectangular
-    form where that holds for every value of the variables, else as it is.
-
-    The principal root is `SQRT(2)*SQRT(r + a)/2 + SQRT(2)*#i*SQRT(r - a)*SIGN(b)/2`,
-    with `r = SQRT(a^2 + b^2)`, wherever `b` is not 0, and also where `b` is 0 and `a`
-    is not negative. Derive 6 writes it so for any `a` and `b`, but with `SIGN(0) = 0`
-    it is wrong at `b = 0` for a negative `a`: `SQRT(-4)` is `2*#i`, and the formula
-    gives 0. So it is applied where `b` is proved nonzero, with its sign where that is
-    known, or where `a` is proved nonnegative. A `b` proved nonnegative takes the sign
-    1 also where it may be 0: there the form is `#i*SQRT(-a)` for a negative `a`, and
-    `SQRT(a)` for another, both right. A `b` proved nonpositive doesn't: -1 would give
-    `-#i*SQRT(-a)`. The parts must be real as written, each term of the sum real or
-    `#i` times a real, so that taking them apart introduces no `RE` or `IM`.
-    """
-    parts = _plain_parts(power.base)
-    if parts is None:
-        return power
-    real, imaginary = parts
-    if imaginary.is_extended_nonnegative:
-        sign = sp.S.One
-    elif imaginary.is_extended_negative:
-        sign = sp.S.NegativeOne
-    elif imaginary.is_zero is False or real.is_extended_nonnegative:
-        sign = sp.sign(imaginary)
-    else:
-        return power
-    modulus = sp.sqrt(sp.expand(real**2 + imaginary**2))
-    half = sp.sqrt(2) / 2
-    return half * sp.sqrt(modulus + real) + sp.I * sign * half * sp.sqrt(modulus - real)
-
-
-def _plain_parts(total: sp.Add) -> tuple[sp.Basic, sp.Basic] | None:
-    """The real and imaginary parts of a sum whose every term is real or `#i` times a
-    real, both present, or None."""
-    real: list[sp.Basic] = []
-    imaginary: list[sp.Basic] = []
-    for term in total.args:
-        coefficient = term.as_coefficient(sp.I)
-        if coefficient is not None and coefficient.is_extended_real is True:
-            imaginary.append(coefficient)
-        elif term.is_extended_real is True:
-            real.append(term)
+    def held(self, node: sp.Basic) -> sp.Basic:
+        """A binder is opaque to its surroundings. Its body can have
+        identities of its own. Never reopen the calculus search here."""
+        if isinstance(node, sp.Sum):
+            answer = _divergent(node, self.context)
+            if answer != node:
+                return answer
+            # The summation rule already considered the wave coordinates.
+            # Changing them after declining the sum could turn a held
+            # product into a new geometric sum on the next read.
+            if any(f.has(*node.variables) for f in node.function.atoms(TrigonometricFunction)):
+                return node
+        if isinstance(node, sp.Subs):
+            # Keep the substituted names bound, including any integral
+            # whose free parameter is awaiting this substitution.
+            return sp.Subs(self.build(node.expr), node.variables, node.point)
+        if not isinstance(node, (sp.Integral, sp.Sum, sp.Product, Antidifference)):
+            return node
+        body, *rest = node.args
+        # The summation search terminates on COMB but can hang on its
+        # definition as a factorial quotient. Leave that form intact.
+        if body.has(*_AS_FACTORIALS):
+            return node
+        if isinstance(node, sp.Integral):
+            # A failed search leaves the integrand in its original
+            # coordinates. In particular splitting a denominator here can
+            # conceal an integrable singularity or create a new search.
+            written = _by_definition(body)
+            if written.has(sp.gamma):
+                written = written.replace(sp.gamma, _as_factorial)
         else:
-            return None
-    if not (real and imaginary):
-        return None
-    return sp.Add(*real), sp.Add(*imaginary)
+            written = self.finish(body)
+        return node if written == body else node.func(written, *rest)
 
+    def construct(self, node: sp.Basic) -> sp.Basic:
+        """Consume information that lowering an operand would destroy."""
+        if isinstance(node, sp.Piecewise):
+            return self.cases(node)
+        if node.is_Mul and node.has(sp.sign):
+            node = self.sign_factors(node)
+        node = sign_head(node, self.finish)
+        if (node.is_Add or node.is_Mul) and node.has(sp.I, sp.S.NegativeOne):
+            node = bounded(node, complex_forms.siblings)
+        if node.is_Atom:
+            return node
+        if node.is_Add or node.is_Mul:
+            args = complex_forms.factors(node, self.build)
+        else:
+            operand = self.finish if is_kernel(node, rational=True) else self.build
+            args = tuple(map(operand, node.args))
+        if args != node.args:
+            rebuilt = self.converter.rebuilt(node, args)
+            if isinstance(node, Application) and rebuilt.func != node.func:
+                # A call can evaluate as soon as its argument is known.
+                # In particular an odd function of -u produces a product
+                # whose inner call still needs its definition.
+                return self.build(rebuilt)
+            node = rebuilt
+        return self.apply(node)
 
-def _plainly_written(value: sp.Basic) -> bool:
-    """Whether `value` uses only arithmetic and roots of rationals."""
-    return not value.atoms(sp.Function) and all(
-        bool(power.base.is_Rational)
-        for power in value.atoms(sp.Pow)
-        if not power.exp.is_Integer
-    )
+    def apply(self, node: sp.Basic) -> sp.Basic:
+        """The constructor is determined by the surviving operation."""
+        if (node.is_Add or node.is_Mul) and any(
+            isinstance(a.base if a.is_Pow else a, _COMBINATORIAL) for a in node.args
+        ):
+            node = bounded(node, _combinatorial)
+        if node.is_Add:
+            return self.sum(node)
+        if node.is_Mul:
+            return self.product(node)
+        if isinstance(node, (sp.Pow, sp.exp)):
+            return self.power(node)
+        return node if node.is_Atom else self.call(node)
 
-
-# SymPy limitation, still in 1.15.0rc3: for real `x` and `y`, `im(2**(x + I*y))` stays
-# `2**x*im(2**(I*y))`, and for real `n`, `re(I**n)` and `re((1 + I)**n)` stay as they are.
-def _parts_of_powers(expression: sp.Basic) -> sp.Basic:
-    """Evaluate `RE(a^z)` and `IM(a^z)` for a constant `a` whose power sympy doesn't
-    split: positive with `z` not known to be real, or not real with `z` not a number.
-
-    Sympy splits an exponential (`IM(#e^(#i*y))` is `SIN(y)`) but not a power, giving
-    `IM(2^(x + #i*y))` as `2^x*IM(2^(#i*y))` and leaving `RE(#i^n)` as it is. So under
-    `RE` and `IM`, such a power is rewritten as `#e^(z*LN(a))`, which is its value on
-    the principal branch for every `z`, and which sympy then splits into
-    `2^x*SIN(y*LN(2))` and `COS(pi*n/2)`. The spelling rules turn real exponentials
-    back into powers. A negative base is left alone, since its power is another under
-    the Real branch: `(-8)^(1/3)` is -2 there.
-    """
-    return expression.replace(
-        lambda e: isinstance(e, (sp.re, sp.im)) and _has_complex_power(e.args[0]),
-        lambda e: type(e)(e.args[0].replace(_is_split_power, _as_exponential)),
-        simultaneous=False,
-    )
-
-
-def _has_complex_power(expression: sp.Basic) -> bool:
-    return any(_is_split_power(power) for power in expression.atoms(sp.Pow))
-
-
-def _is_split_power(expression: sp.Basic) -> bool:
-    if not isinstance(expression, sp.Pow):
-        return False
-    base, exponent = expression.args
-    if base.is_positive is True:
-        return exponent.is_extended_real is not True
-    return bool(base.is_number) and base.is_extended_real is False and not exponent.is_number
-
-
-def _as_exponential(power: sp.Pow) -> sp.Basic:
-    return sp.exp(sp.expand(power.exp * sp.log(power.base)))
-
-
-def _imaginary_phases(expression: sp.Basic) -> sp.Basic:
-    """Rewrite `PHASE(#i*u)` as `pi*SIGN(u)/2` for real `u`.
-
-    At zero, where `PHASE` is undefined, this gives 0.
-    """
-    return expression.replace(
-        lambda e: _imaginary_phase(e) is not None,
-        lambda e: _imaginary_phase(e),
-        simultaneous=False,
-    )
-
-
-def _imaginary_phase(expression: sp.Basic) -> sp.Basic | None:
-    if not isinstance(expression, sp.arg):
-        return None
-    coefficient, rest = expression.args[0].as_coeff_Mul()
-    imaginary = [factor for factor in sp.Mul.make_args(rest) if factor is sp.I]
-    if len(imaginary) != 1:
-        return None
-    real = coefficient * rest / sp.I
-    if not real_where_defined(real):
-        return None
-    return sp.pi * sp.sign(real) / 2
-
-
-def _complex_constants(expression: sp.Basic) -> sp.Basic:
-    """Write numeric powers with complex exponents as their principal values.
-
-    `b^z` is `#e^(z*LN(b))` with the principal logarithm, so `#i^#i` is `#e^(-pi/2)`,
-    `(-1)^#i` is `#e^(-pi)` and `(2*#i)^#i` is `#e^(#i*LN(2) - pi/2)`. A positive base
-    keeps its shorter power form: `2^#i` stands. An exponential whose imaginary part is a
-    rational multiple of pi becomes rectangular when cosine and sine are plainly written,
-    as in `_rectangular`: `#e^(#i*pi/3)` is `1/2 + SQRT(3)*#i/2`, while `#e^(#i*pi/5)`
-    stands. Sine and cosine of complex numbers are split likewise: `COS(pi/3 + #i)` is
-    `COS(pi/3)*COSH(1) - #i*SIN(pi/3)*SINH(1)`.
-
-    This works bottom up, so enclosing expressions are rebuilt around the value:
-    `LN(#i^#i)` is `-pi/2`.
-    """
-    return expression.replace(_is_complex_constant, _principal_value, simultaneous=False)
-
-
-def _is_complex_constant(expression: sp.Basic) -> bool:
-    if isinstance(expression, sp.Pow):
-        return bool(
-            expression.base.is_number
-            and expression.exp.is_number
-            and expression.exp.is_real is False
+    def sign_factors(self, product: sp.Mul) -> sp.Basic:
+        """A sum can supply or consume a sign in a product. Keep the
+        parity of a hyperbolic factor until the sign is available, before
+        its definition replaces it with exponentials.
+        """
+        if not any(a.is_Add for a in product.args):
+            return product
+        hidden = sealing.Seal({sealing.HYPERBOLIC}, self.finish)
+        args = tuple(
+            hidden.restored(self.finish(hidden.sealed(a)), "product coefficient")
+            if a.is_Add else a for a in product.args
         )
-    if isinstance(expression, (sp.exp, sp.sin, sp.cos)):
-        argument = expression.args[0]
-        return bool(argument.is_number and argument.is_real is False)
-    return False
+        return product if args == product.args else self.converter.rebuilt(product, args)
+
+    def cases(self, node: sp.Piecewise) -> sp.Basic:
+        cases = settled_head(node, self.context)
+        if cases == node:
+            cases = bounded(node, lambda c: _cases_under_their_tests(c, self.context))
+        if not isinstance(cases, sp.Piecewise):
+            return self.build(cases)
+        return sp.Piecewise(*(sealing.finished_operand(pair, self.finish) for pair in cases.args))
+
+    def power(self, node: sp.Pow | sp.exp) -> sp.Basic:
+        branch = powers.on_branch(node, self.context.branch)
+        if branch != node:
+            return branch
+        value = complex_forms.head(node)
+        if value != node:
+            return value
+        if node.is_Pow:
+            root = trigonometry.half_angle_root(node)
+            if root != node:
+                return root
+        return self.generated(powers.power(node, self.context), node)
+
+    def sum(self, node: sp.Add) -> sp.Basic:
+        if sp.oo in node.args or sp.S.NegativeInfinity in node.args:
+            return _absorbed_by_infinity(node)
+        if node.has(sp.atan):
+            reduced = trigonometry.arc_tangent_sum(node)
+            if reduced != node:
+                return reduced
+        return polar_logarithm(node) if node.has(sp.arg) else node
+
+    def product(self, node: sp.Mul) -> sp.Basic:
+        if any(isinstance(a, PlusMinus) for a in node.args):
+            return ambiguous_product(node)
+        if any(isinstance(a, sp.Piecewise) for a in node.args):
+            reduced = bounded(node, lambda p: _conditional_product(p, self.context))
+            if reduced != node:
+                return reduced
+        return self.generated(powers.product(node, self.context), node)
+
+    @staticmethod
+    def generated(joined: sp.Expr, node: sp.Expr) -> sp.Expr:
+        if joined == node:
+            return node
+        # Splitting an exponent or joining powers can expose a
+        # root of unity. The generated power already has a sheet.
+        # Only the rectangular constructor applies to it.
+        return sp.Mul(*(
+            complex_forms.head(f) if f not in node.args and isinstance(f, (sp.Pow, sp.exp))
+            else f for f in sp.Mul.make_args(joined)
+        ))
+
+    def call(self, node: sp.Basic) -> sp.Basic:
+        if isinstance(node, (sp.Abs, sp.sign)) and isinstance(node.args[0], sp.AccumBounds):
+            return _bounds_head(node)
+        settled = settled_head(node, self.context)
+        if settled != node:
+            return settled
+        if isinstance(node, (sp.re, sp.im, sp.arg, sp.sin, sp.cos)):
+            value = complex_forms.head(node)
+            if value != node:
+                # The real components of a complex angle can contain
+                # hyperbolic functions. Lower these with their real arguments.
+                return self.build(value)
+        if isinstance(node, (sp.sin, sp.cos, sp.tan, sp.asin, sp.acos, sp.atan, sp.atan2)):
+            return trigonometry.call(node, self.context)
+        if isinstance(node, sp.gamma):
+            return _as_factorial(node.args[0])
+        if isinstance(node, sp.factorial):
+            argument = node.args[0]
+            if argument.is_Rational and not argument.is_integer:
+                return _as_factorial(argument + 1)
+        written = _AS_FACTORIALS.get(type(node))
+        if written is not None:
+            quotient = written(*node.args)
+            return node if quotient == node else self.apply(quotient)
+        if type(node) in _DEFINED_OVER:
+            # Edges of _DEFINED_OVER point to the lower vocabulary.
+            # Build the generated operations, sharing their arguments.
+            definition = _defined_head(node, _DEFINED_OVER)
+            return node if definition == node else self.build(definition)
+        return vocabulary_head(node)
 
 
-def _principal_value(expression: sp.Basic) -> sp.Basic:
-    if isinstance(expression, sp.Pow):
-        base, exponent = expression.args
-        if base.is_positive:
-            return expression
-        real, imaginary = sp.log(base).as_real_imag()
-        logarithm = real + sp.I * imaginary
-        return _rectangular_exponential(sp.exp(sp.expand(exponent * logarithm)))
-    if isinstance(expression, sp.exp):
-        return _rectangular_exponential(expression)
-    real, imaginary = expression.args[0].as_real_imag()
-    if real == 0:
-        return expression
-    angle = _plain_angle(real)
-    if angle is None:
-        return expression
-    cosine, sine = angle
-    if isinstance(expression, sp.cos):
-        return cosine * sp.cosh(imaginary) - sp.I * sine * sp.sinh(imaginary)
-    return sine * sp.cosh(imaginary) + sp.I * cosine * sp.sinh(imaginary)
-
-
-def _rectangular_exponential(power: sp.Basic) -> sp.Basic:
-    """`#e^(a + b*#i)` as `#e^a*(COS(b) + #i*SIN(b))`, if those are plainly written."""
-    if not isinstance(power, sp.exp):
-        return power
-    real, imaginary = power.args[0].as_real_imag()
-    angle = _plain_angle(imaginary)
-    if angle is None:
-        return power
-    cosine, sine = angle
-    return sp.exp(real) * (cosine + sp.I * sine)
-
-
-def _plain_angle(angle: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
-    """The cosine and sine of a rational multiple of pi if both are plainly written,
-    else None."""
-    if not (angle / sp.pi).is_Rational:
-        return None
-    cosine, sine = sp.cos(angle), sp.sin(angle)
-    if not (_plainly_written(cosine) and _plainly_written(sine)):
-        return None
-    return cosine, sine
-
-
-# -- the kernel layer --------------------------------------------------------
-#
-# Every rewrite above is a rule about kernels: the trigonometric, logarithmic,
-# exponential, sign, arc and radical calls an expression is a rational function of.
-# Four tables, applied by one driver, `_applied`, decide where each is used: identities
-# tried in every mode; directions requested by mode settings; numeric powers taken apart
-# for the normal form; and spelling conventions applied after it.
-
-
-class _Rule(NamedTuple):
-    """One kernel-layer rewrite, with its name and the reason for it.
-
-    `kept` decides whether to take the result: `_gated` keeps it if it pays, `forced`
-    always. `yields_to` names a mode setting for which this rule is the Auto behavior,
-    so it is skipped when that setting isn't Auto: `n*x^n/x` becomes `n*x^(n - 1)` only
-    while Exponential is Auto, not under Expand.
-
-    `opens` is the set of kinds of kernel the rule reads (see `sealing.KINDS`). Every
-    other kernel is sealed while it runs, one opaque thing it does not rewrite inside:
-    an empty set seals every kind. A rule without the set, `opens` None, reads every
-    kind, and nothing is sealed for it.
-
-    `in_context` says that the rewrite takes the context after the expression, for the
-    order list, the declared intervals or the settings it writes by.
-    """
-
-    name: str
-    rewrite: Rewrite | Callable[[sp.Basic, Context], sp.Basic]
-    kept: Callable[[sp.Basic, Rewrite], sp.Basic]
-    reason: str
-    yields_to: str | None = None
-    #: A rule for the form of exact answers only: under Approximate the numbers it
-    #: would rewrite are approximations, which another form would round again.
-    exact_only: bool = False
-    #: The work the rule may do (see `budget.REWRITING`), or None for a rule that always
-    #: runs to its end, as the definitions must: later steps count on them.
-    work: int | None = budget.REWRITING
-    opens: frozenset[str] | None = None
-    in_context: bool = False
-
-
-def _rewritten(expression: sp.Basic, context: Context) -> sp.Basic:
-    """Reduce the kernels: apply the identities, then every requested direction.
-
-    Runs before the normal form, which tidies up the sums the rules leave. An expression
-    that holds a matrix has its matrix products distributed over sums and nothing else
-    (see `_distributed`).
-
-    A lone variable or rational number is returned at once. It is no kernel and holds
-    none: every rule here rewrites a call, a power, a sum or a product, or a constant
-    such as `#i` or `pi`, and leaves anything else as it is. A test whose sides differ
-    by a variable, as `x = 0` does, asks for just that, and a program asks it at each
-    pass of a loop.
-    """
-    if isinstance(expression, sp.Symbol) or expression.is_Rational:
-        return expression
-    if expression.has(sp.MatrixExpr, Vector):
-        return forced(expression, _distributed)
-    expression = _applied(expression, _IDENTITIES, context)
-    for setting, directions in _DIRECTED.items():
-        rules = directions.get(getattr(context, setting), ())
-        expression = _applied(expression, rules, context)
-    return expression
-
-
-#: Heads that remain in an answer as unevaluated integrals, sums and products.
-_STANDING = (sp.Integral, sp.Sum, sp.Product)
-
-
-def _rewritten_beside_standing(expression: sp.Basic, context: Context) -> sp.Basic:
-    """`_rewritten`, but rewriting unevaluated integrals, sums and products in a sum
-    separately from the other terms.
-
-    An unevaluated integral is a separate term, as in `INT(x/SIN(a*x), x)` plus an
-    antiderivative. Rewritten together, the sum may be put over a common denominator,
-    pulling the integral under it and printing it twice.
-
-    An expression larger than `_REWRITTEN` nodes is left to the normal form: on it,
-    each of the dozens of rules walks it all, and Derive too does bounded work on a
-    large value.
-    """
-    if larger_than(expression, _REWRITTEN):
-        return expression
-    if not isinstance(expression, sp.Add):
-        return _retried(_rewritten(expression, context), context)
-    standing = [term for term in expression.args if term.has(*_STANDING)]
-    if not standing or len(standing) == len(expression.args):
-        return _retried(_rewritten(expression, context), context)
-    rest = sp.Add(*(term for term in expression.args if not term.has(*_STANDING)))
-    return _rewritten(rest, context) + sp.Add(
-        *(_retried(_rewritten(term, context), context) for term in standing)
-    )
-
-
-#: The size, in nodes (see `rewriting.larger_than`), above which Simplify leaves out
-#: the kernel rewrites. In the test suite no expression larger than 2,000 nodes is
-#: changed by them, and in the recorded worksheets that compute none larger than
-#: 25,497; those that ran out of time rewrote expressions of 50,000 to 200,000 nodes
-#: again and again, in programs that grow a value at each step.
-_REWRITTEN = 30_000
-
-#: Heads `_retried` tries again after the rewrites.
-_RETRIED = (sp.Integral, Antidifference)
-
-
-def _retried(expression: sp.Basic, context: Context) -> sp.Basic:
-    """The rewritten expression with each unevaluated integral or antidifference tried
-    again, since the rewrites may have changed its integrand into one that integrates.
-    RECUREQN.MTH's `LIN2_CCF` sums a quotient over `SIN(t)^2 + COS(t)^2`, which the
-    rewrites reduce to a sum of cosines.
-
-    `INT(SQRT(1 - SIN(t)^2), t, 0, pi/2)` is 1 once its integrand is `ABS(COS(t))`, and
-    `INT(SQRT(SIN(x)^2 + COS(x)^2), x)` is `x` once it is 1. The normal form doesn't
-    reach into an integral, so an integral still left is tried with its integrand in
-    normal form, but kept as it was unless that answers it. An integral the rewrites
-    left alone is answered from the cache, and one whose answer contains it again, as
-    the else case of a conditional, stays. An answer is rewritten in turn, but its own
-    unevaluated integrals are not tried again.
-
-    A limit around an integral is taken again too, innermost first, if the integral
-    changed: SURFACE_AREA in INT_APPS.MTH integrates a `LIM` of an inner integral.
-    """
-
-    def retried(e: sp.Basic) -> sp.Basic:
-        if not e.has(*_RETRIED):
-            return e
-        arguments = [retried(argument) for argument in e.args]
-        changed = any(new is not old for new, old in zip(arguments, e.args))
-        rebuilt = e.func(*arguments) if changed else e
-        if isinstance(e, _RETRIED) or (isinstance(e, sp.Limit) and changed):
-            return tried(rebuilt)
-        return rebuilt
-
-    def tried(head: sp.Basic) -> sp.Basic:
-        answer = _evaluate(head, context)
-        if answer == head and isinstance(head, _RETRIED):
-            answer = normalized(head)
-        return head if answer.has(head) else answer
-
-    def normalized(head: sp.Basic) -> sp.Basic:
-        function, *rest = head.args
-        normal = normal_form_in(function, context, over_numbers=False)
-        # Written with its roots split, it is no other integrand, and trying it takes many
-        # times longer: the integrator knows a root by its whole radicand.
-        if roots.written(normal) == roots.written(function):
-            return head
-        answer = _evaluate(head.func(roots_joined(normal), *rest), context)
-        return head if answer.has(type(head)) else answer
-
-    if not expression.has(*_RETRIED):
-        return expression
-    roots = Roots(whatever=context.branch is Branch.ANY)
-    again = forced(expression, retried)
-    return expression if again == expression else _rewritten(again, context)
-
-
-def _spelled(expression: sp.Basic, context: Context) -> sp.Basic:
-    """Apply Derive's spelling conventions after the normal form.
-
-    Running last means nothing rewrites them afterwards. Each is the form Derive prints,
-    shorter or not: `n*x^n/x` is `n*x^(n - 1)`, and `1/TAN(x)` is `COT(x)`.
-    """
-    if expression.has(sp.MatrixExpr, Vector):
-        return expression
-    return _applied(expression, _SPELLINGS, context)
+def _constructed(expression: sp.Basic, context: Context) -> sp.Basic:
+    local = _simplified_already.get()
+    builder = local.builder if local else None
+    if builder is None or builder.context is not context:
+        builder = _Builder(context)
+    return builder.scalar(_degrees_beside_pi(expression))
 
 
 def _decimal_coefficients(expression: sp.Basic) -> sp.Basic:
@@ -8270,242 +5899,21 @@ def _decimal_coefficients(expression: sp.Basic) -> sp.Basic:
     return expression.replace(lambda e: isinstance(e, sp.Mul), spelled)
 
 
-def _applied(
-    expression: sp.Basic, rules: tuple[_Rule, ...], context: Context
-) -> sp.Basic:
-    for rule in rules:
-        if rule.yields_to is not None and getattr(context, rule.yields_to) != "Auto":
-            continue
-        if rule.exact_only and context.precision is Precision.APPROXIMATE:
-            continue
-        rewrite = rule.rewrite
-        if rule.in_context:
-            rewrite = partial(rewrite, context=context)
-        if rule.opens is None:
-            expression = _within_budget(expression, rule.kept, rewrite, rule.work)
-            continue
-        hidden, seal = sealing.sealed(expression, sealing.KINDS - rule.opens)
-        found = _within_budget(hidden, rule.kept, rewrite, rule.work)
-        if found is not hidden:
-            expression = seal.restored(found, rule.name)
-    return expression
-
-
-def _bounded(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
-    """`rewrite` applied regardless of cost, but within the work one rewrite may do
-    (see `budget.REWRITING`): one of Simplify's own steps, each an identity, so leaving
-    it out leaves the expression as correct as it was."""
-    return _within_budget(expression, forced, rewrite)
-
-
-def _within_budget(
-    expression: sp.Basic,
-    kept: Callable[[sp.Basic, Rewrite], sp.Basic],
-    rewrite: Rewrite,
-    work: int | None = budget.REWRITING,
-) -> sp.Basic:
-    """`kept(expression, rewrite)`, or `expression` if the rule runs out of `work`, the
-    work one rewrite may do (see `budget.REWRITING`); None sets no limit."""
-    if work is None:
-        return kept(expression, rewrite)
-    found = within(work, lambda: kept(expression, rewrite))
-    return expression if found is None else found
-
-
-def _powers_of_e(expression: sp.Basic) -> sp.Basic:
-    """Each sum of rational multiples of integer powers of `#e`, one of them negative,
-    written as the lowest power times a polynomial in `#e`, unless it is part of a
-    larger sum, which the normal form would multiply out again. The real part and the
-    imaginary part of a value are sums of their own, as they are to the normal form.
-
-    Exponentials of variables stay separate terms (see `normal`), but
-    `#e` to a number is a constant that Derive collects like a variable over its
-    denominator: `COS(pi + #i)` is `-#e^(-1)*(#e^2 + 1)/2`, and `INT(x*#e^(-x), x, 0,
-    1)` is `#e^(-1)*(#e - 2)`. In a logarithm's argument, so written, the power is a
-    positive factor, which the split of the logarithm takes out as a term (see
-    `logarithms_written`): `LN(1 - #e^(-1))` is `LN(#e - 1) - 1`.
-    """
-
-    def power(term: sp.Basic) -> tuple[sp.Rational, int] | None:
-        coefficient, rest = term.as_coeff_Mul()
-        if not coefficient.is_Rational:
-            return None
-        if rest == 1:
-            return coefficient, 0
-        base, exponent = rest.as_base_exp()
-        if base is not sp.E or not exponent.is_Integer:
-            return None
-        return coefficient, int(exponent)
-
-    def laurent(total: sp.Basic) -> bool:
-        if not total.is_Add:
-            return False
-        powers = [power(term) for term in total.args]
-        return None not in powers and min(k for _, k in powers) < 0
-
-    def collected(total: sp.Basic) -> sp.Basic:
-        powers = [power(term) for term in total.args]
-        lowest = min(k for _, k in powers)
-        inner = sp.Add(*(c * sp.E ** (k - lowest) for c, k in powers))
-        content, primitive = inner.primitive()
-        if max(powers, key=lambda p: p[1])[0] < 0:
-            content, primitive = -content, -primitive
-        factors = (content, sp.exp(lowest), primitive) if content != 1 else (
-            sp.exp(lowest), primitive
-        )
-        return sp.Mul(*factors, evaluate=False)
-
-    def walked(node: sp.Basic, in_sum: bool) -> sp.Basic:
-        if node.is_Atom:
-            return node
-        if node.is_Add and not in_sum and laurent(node):
-            return collected(node)
-        if node.is_Add and not in_sum:
-            imaginary, real = sp.sift(
-                node.args, lambda term: sp.I in sp.Mul.make_args(term), binary=True
-            )
-            if imaginary and real:
-                return sp.Add(walked(sp.Add(*real), False), walked(sp.Add(*imaginary), False))
-        inner = node.is_Add or (in_sum and node.is_Mul)
-        args = [walked(arg, inner) for arg in node.args]
-        return node.func(*args) if args != list(node.args) else node
-
-    if not expression.has(sp.E, sp.exp):
-        return expression
-    return walked(expression, False)
-
-
-def _collected_by_pieces(expression: sp.Basic, context: Context) -> sp.Basic:
-    """Collect the terms of a sum by their piecewise factors: one polynomial beside each
-    `SIGN(u)`, `ABS(u)` or standing `CHI` call, as a spline is written.
-
-    `5*x^3*SIGN(x)/76 + 33*ABS(x)/76 + SIGN(x)/2` is `(5*x^3 + 33*x + 38)*SIGN(x)/76`:
-    `ABS(u)` is `u*SIGN(u)` where `SIGN(u)` stands beside it. A sum without two terms
-    over the same piecewise factor is left alone, and so is one where such a factor's
-    terms are no polynomial, as an antiderivative counting arches with `FLOOR` is.
-
-    Each collected product is written in normal form, which Simplify would otherwise
-    give it the next time: `x^3*SIGN(3 - x)/3 - 9*SIGN(3 - x)` is `(x^3/3 - 9)*SIGN(3 -
-    x)`, as `(x^3 - 27)*SIGN(3 - x)/3` is.
-    """
-    if not expression.has(sp.sign, sp.Abs, AppliedUndef):
-        return expression
-
-    def piece(factor: sp.Basic) -> bool:
-        base = factor.base if factor.is_Pow and factor.exp.is_Integer else factor
-        if isinstance(base, (sp.sign, sp.Abs)):
-            return not base.args[0].is_number
-        return isinstance(base, AppliedUndef) and base.func.__name__ == "CHI"
-
-    def collected(total: sp.Add) -> sp.Basic:
-        signs = {
-            factor.args[0]
-            for term in total.args
-            for factor in sp.Mul.make_args(term)
-            if isinstance(factor, sp.sign)
-        }
-        groups: dict[sp.Basic, list[sp.Basic]] = {}
-        for term in total.args:
-            if signs:
-                term = term.xreplace(
-                    {
-                        bars: bars.args[0] * sp.sign(bars.args[0])
-                        for bars in sp.Mul.make_args(term)
-                        if isinstance(bars, sp.Abs) and bars.args[0] in signs
-                    }
-                )
-            kernel, rest = [], []
-            for factor in sp.Mul.make_args(term):
-                (kernel if piece(factor) else rest).append(factor)
-            groups.setdefault(sp.Mul(*kernel), []).append(sp.Mul(*rest))
-        collected = []
-        for kernel, parts in groups.items():
-            together = sp.Add(*parts)
-            if kernel == 1 or len(parts) < 2:
-                collected.extend(part * kernel for part in parts)
-            elif not _polynomial_in_variables(together):
-                return total
-            else:
-                content, rest = together.as_content_primitive()
-                product = _keep_coeff(content, rest) * kernel
-                collected.append(normal_form_in(product, context, over_numbers=False))
-        if all(len(parts) < 2 for kernel, parts in groups.items() if kernel != 1):
-            return total
-        return sp.Add(*collected)
-
-    return expression.replace(
-        lambda e: e.is_Add
-        and any(piece(f) for t in e.args for f in sp.Mul.make_args(t)),
-        collected,
-    )
-
-
-def _polynomial_in_variables(expression: sp.Basic) -> bool:
-    """Whether `expression` is a polynomial in its variables, a sealed kernel holding
-    one being no polynomial in it (see `sealing`)."""
-    symbols = expression.free_symbols
-    if any(
-        isinstance(symbol, sealing.Sealed) and sealing.variables(symbol)
-        for symbol in symbols
-    ):
-        return False
-    return expression.is_polynomial(*symbols)
-
-
-def _cotangents(expression: sp.Basic) -> sp.Basic:
-    """Each reciprocal power of a tangent written as a power of the cotangent, which
-    Derive prints: `1/TAN(x)` is `COT(x)`. Not where the same tangent stands elsewhere
-    in the product, as in `(TAN(x)^2 - 1)/TAN(x)`, which would mix the two."""
-
-    def reciprocal(factor: sp.Basic) -> bool:
-        return (
-            factor.is_Pow
-            and isinstance(factor.base, sp.tan)
-            and factor.exp.is_Integer
-            and factor.exp < 0
-        )
-
-    def written(node: sp.Basic) -> sp.Basic:
-        if node.is_Atom:
-            return node
-        if reciprocal(node):
-            return sp.cot(node.base.args[0]) ** -node.exp
-        if not node.is_Mul:
-            args = [written(arg) for arg in node.args]
-            return node.func(*args) if args != list(node.args) else node
-        factors = []
-        for factor in node.args:
-            others = [other for other in node.args if other is not factor]
-            if reciprocal(factor) and not any(o.has(factor.base) for o in others):
-                factors.append(sp.cot(factor.base.args[0]) ** -factor.exp)
-            elif reciprocal(factor):
-                factors.append(factor)
-            else:
-                factors.append(written(factor))
-        return sp.Mul(*factors)
-
-    if not expression.has(sp.tan):
-        return expression
-    return written(expression)
-
-
 def _combinatorial(expression: sp.Basic) -> sp.Basic:
     """`combsimp`, if the expression is combinatorial and small enough.
 
     Not where a binomial `COMB(n, k)` has `n - k` a negative integer and `k` may be 0:
     `combsimp` makes it 0, but `COMB(k - 1, k)` is 1 at `k = 0`.
 
-    Factorials are also tried with the powers of one base beside them combined, which
-    the power rules do only after this one: in `(1 - x)^(-k - 1)*(k + 1)*k!/(1 - x) -
-    (1 - x)^(-k - 2)*(k + 1)!` the two factorials multiply one power and cancel, which
-    `combsimp` sees only once that power is written once. The shorter result is kept.
+    The operands have their individual definitions, including the
+    factorial quotients of the binomial and permutation functions.
     """
-    if not expression.has(*_COMBINATORIAL) or sp.count_ops(expression) > _COMBSIMP:
+    if sp.count_ops(expression) > _COMBSIMP:
         return expression
     # SymPy issue, in 1.14 (1.15 not checked): `gammasimp` reduces every gamma of a
     # fraction to one of a number in (0, 1) with `expand_func`, which multiplies the
     # factors out as a polynomial in a dummy variable, so `combsimp((10^6/3)!)` doesn't
-    # return in minutes. `_numeric` reduces the nearer ones first, at no such cost.
+    # return in minutes. `_as_factorial` reduces the nearer ones first, at no such cost.
     if _has_far_factorial(expression):
         return expression
     for binomial in expression.atoms(sp.binomial):
@@ -8513,324 +5921,27 @@ def _combinatorial(expression: sp.Basic) -> sp.Basic:
         below = top - bottom
         if below.is_integer and below.is_negative and bottom.is_zero is not False:
             return expression
-    simplified = sp.combsimp(expression)
-    combined = sp.powsimp(expression, combine="exp")
-    if combined == expression:
-        return simplified
-    candidate = sp.combsimp(combined)
-    return candidate if pays(candidate, simplified) else simplified
-
-
-def _powers_joined(expression: sp.Basic) -> sp.Basic:
-    """Powers of one base, and powers of positive bases to one exponent, each joined into
-    one, by `powsimp`: `2^x*3^x` is `6^x`. Roots of different bases stay apart, as the
-    root of their product is split into them (see `roots`)."""
-
-    def joined(product: sp.Mul) -> sp.Basic:
-        roots, others = sp.sift(product.args, _is_root, binary=True)
-        bases = sp.Mul(*others)
-        # The product of two numbers is a new number: `(-1)^n*(SQRT(2) + 1)^(-n)` is
-        # `(1 - SQRT(2))^n`.
-        combined = surds_written(sp.powsimp(bases, combine="base"))
-        return product if combined == bases else combined * sp.Mul(*roots)
-
-    collected = sp.powsimp(expression, combine="exp")
-    return collected.replace(lambda e: isinstance(e, sp.Mul), joined)
-
-
-def _on_powers(rewrite: Rewrite) -> Rewrite:
-    """`rewrite`, but only if it changed some power.
-
-    The power rules rebuild every product, and sympy distributes numbers over sums on
-    construction: `powsimp` turns `3*x^2*(2*y + 1)` into `x^2*(6*y + 3)` without
-    collecting anything. Derive keeps the original, so if the powers are unchanged, so
-    is the expression.
-    """
-
-    def run(expression: sp.Basic) -> sp.Basic:
-        candidate = rewrite(expression)
-        if candidate.atoms(sp.Pow, sp.exp) == expression.atoms(sp.Pow, sp.exp):
-            return expression
-        return candidate
-
-    return run
-
-
-def _powers_expanded(expression: sp.Basic, head: type) -> sp.Basic:
-    """`expression` with each integer power of a sum of calls of `head` expanded, as
-    `Trigpower` writes its result as a polynomial: `(1 - COS(x)^2)^2` is
-    `COS(x)^4 - 2*COS(x)^2 + 1`."""
-    return expression.replace(
-        lambda e: e.is_Pow
-        and e.exp.is_Integer
-        and e.exp > 1
-        and e.base.is_Add
-        and e.base.has(head),
-        sp.expand,
-    )
-
-
-def _powers_into_exponentials(expression: sp.Basic) -> sp.Basic:
-    """Under `Exponential := Collect`, a power `u^a` with a symbolic exponent standing
-    in a product with an exponential is drawn into it as `#e^(a*LN(u))`, where `u` is
-    known to be positive: `x^a*#e^(b + c)` is `#e^(a*LN(x) + b + c)` for positive `x`.
-    For other `u` the identity fails (at 0, or for a negative `u`), so it stays."""
-
-    def drawn(product: sp.Basic) -> sp.Basic:
-        exponents = [
-            factor.args[0] for factor in product.args if isinstance(factor, sp.exp)
-        ]
-        drawn_in = [
-            factor
-            for factor in product.args
-            if factor.is_Pow
-            and not factor.exp.is_number
-            and factor.base.is_positive
-            and factor.base is not sp.E
-        ]
-        if not exponents or not drawn_in:
-            return product
-        exponents += [power.exp * sp.log(power.base) for power in drawn_in]
-        rest = [
-            factor
-            for factor in product.args
-            if not isinstance(factor, sp.exp) and factor not in drawn_in
-        ]
-        return sp.Mul(*rest) * sp.exp(sp.Add(*exponents))
-
-    return expression.replace(lambda e: e.is_Mul and e.has(sp.exp), drawn)
-
-
-#: The kinds of kernel the normal form reads (see `normal`), and so doesn't finish: what
-#: takes `#i` out for it reads them too.
-_UNSEALED = frozenset({sealing.ROOT, sealing.EXPONENTIAL, sealing.SIGN})
-
-#: Identities tried in every mode. Gated ones are kept when `pays` says the result is
-#: simpler; forced ones always apply, since gating would keep a side that is merely no
-#: longer.
-#:
-#: The definitions come before the identities stated in the words they leave: `TANH(z)`
-#: becomes `(#e^(2*z) - 1)/(#e^(2*z) + 1)` only if written as exponentials before
-#: denominators are cleared. The two rules before them read or leave hyperbolic
-#: functions, which the definitions turn into exponentials.
-_IDENTITIES = (
-    _Rule("complex constants", _complex_constants, forced,
-          "#i^#i is #e^(-pi/2): a power of a number to a complex exponent is its "
-          "principal value", work=None),
-    _Rule("symmetries", _symmetries, forced,
-          "SIGN(SINH(u)) is SIGN(u) and COSH(ABS(u)) is COSH(u), for a real u: odd "
-          "increasing functions and even ones", work=None),
-    _Rule("definitions", _by_definition, forced,
-          "SEC(x) is 1/COS(x): a function that is another spelling, written out",
-          work=None),
-    _Rule("arcs off the line", arcs_off_the_line, forced,
-          "ASIN(2) is pi/2 - #i*LN(SQRT(3) + 2): a complex value in rectangular form"),
-    _Rule("parts of powers", _parts_of_powers, forced,
-          "IM(2^(x + #i*y)) is 2^x*SIN(y*LN(2)): a power of a positive base splits"),
-    _Rule("imaginary phases", _imaginary_phases, forced,
-          "PHASE(#i*x) is pi*SIGN(x)/2 for a real x"),
-    _Rule("rectangular roots", _symbolic_roots_in_rectangular, forced,
-          "SQRT(x + #i) is SQRT(2*SQRT(x^2 + 1) + 2*x)/2 + "
-          "#i*SQRT(2*SQRT(x^2 + 1) - 2*x)/2 for a real x"),
-    _Rule("imaginary unit", rectangular_form, forced,
-          "(COS(x) + #i*SIN(x))*(COS(x) - #i*SIN(x)) is COS(x)^2 + SIN(x)^2: the "
-          "products and denominators with #i multiplied out before the rules that read "
-          "the real and imaginary parts",
-          opens=_UNSEALED, in_context=True),
-    _Rule("signs", folded_signs, forced,
-          "ABS(u)*SIGN(u) is u and u/ABS(u) is SIGN(u), for a real u"),
-    _Rule("signs of reciprocals", _signs_of_reciprocals, forced,
-          "SIGN(1/u) is SIGN(u), and SIGN(1/ABS(u)) is 1 wherever it is defined"),
-    _Rule("odd functions of signs", odd_functions_of_signs, forced,
-          "ATAN(x)*SIGN(x) is ATAN(ABS(x)) for a real x: the function is odd"),
-    _Rule("paired signs", _paired_signs, forced,
-          "ABS(x*ATAN(x)) is x*ATAN(x): factors whose signs cancel need no bars"),
-    _Rule("conjugate pairs", _conjugate_pairs, forced,
-          "CONJ(z)*z is ABS(z)^2"),
-    _Rule("phases of positive values", _phases_of_positive_values, forced,
-          "ATAN(0, 4 - 3*COS(t)^2) is 0: the angle of a value positive for every "
-          "value of its variables"),
-    _Rule("exponentials beside waves", _exponentials_as_waves, _gated,
-          "#e^(-#i*u) + #i*SIN(u) is COS(u): an exponential of an imaginary angle "
-          "written as waves where a sine or cosine of the angle stands beside it"),
-    _Rule("polar logarithms", polar_logarithms, forced,
-          "LN(ABS(z)) + #i*PHASE(z) is LN(z): a logarithm's parts joined"),
-    _Rule("combinatorial", _combinatorial, _gated,
-          "a ratio of factorials is a binomial or a polynomial when it is shorter"),
-    # The arc and angle rules are our own: sympy doesn't collect these arcs, shorten
-    # their arguments, or have rules spanning two angles.
-    _Rule("simpler arcs", _simpler_arcs, _gated,
-          "ASIN(u/SQRT(u^2 + 1)) is ATAN(u): an arc about the shorter argument",
-          in_context=True),
-    _Rule("complementary arcs", _complementary_arcs, forced,
-          "ASIN(u) + ACOS(u) is pi/2 and ATAN(u) + ATAN(1/u) is pi*SIGN(u)/2"),
-    _Rule("arctangent sums", _arc_tangent_sums, forced,
-          "ATAN(2) + ATAN(3) is 3*pi/4: arctangents of numbers added up"),
-    _Rule("arc multiples", _arc_multiples, forced,
-          "SIN(2*ACOS(x)) is 2*x*SQRT(1 - x^2): a call of a multiple of an arc"),
-    _Rule("logarithmic powers", _logarithmic_powers, forced,
-          "3^LN(2) is 2^LN(3): a power to a logarithm written over the smaller base"),
-    _Rule("half-angle roots", _half_angle_roots, _gated,
-          "SQRT((1 + COS(6))/2) is -COS(3): a root of 1 + COS(u) over the half angle"),
-    _Rule("half angles", _half_angles, _gated,
-          "calls of fractional multiples of one angle cancel written about it",
-          work=budget.TRIGONOMETRIC),
-    _Rule("trigonometric constants", _trigonometric_constants, _gated,
-          "COS(pi/9)*COS(2*pi/9)*COS(4*pi/9) is 1/8: values of rational angles"),
-    _Rule("over sines", _over_sines, _realized,
-          "(#e^(#i*x) + #e^(-#i*x))/2 is COS(x): imaginary exponentials of real angles"),
-    _Rule("over exponentials", _over_exponentials, _gated,
-          "(#e^x - 1)/(#e^(x/2) + 1) is #e^(x/2) - 1: exponentials over one measure"),
-)
-
-#: Directions, keyed by mode setting and value. Auto rules mean "only where it
-#: cancels" and are gated, but for those that write one form of their own (logarithms,
-#: and powers of them); Collect and Expand are instructions and forced. No rule
-#: ignores domains: the logarithm rules take out only factors proved positive, and the
-#: power rules keep sympy's validity check for `(#e^z)^k -> #e^(k*z)`. Only the
-#: direction is chosen here.
-_DIRECTED: dict[str, dict[str, tuple[_Rule, ...]]] = {
-    # Principal is sympy's convention; Real makes `(-8)^(1/3)` -2, and Any drops the
-    # domain checks from the power rules, so `SQRT(x^2)` is `x`.
-    "branch": {
-        Branch.REAL: (
-            _Rule("real roots", _real_roots, forced,
-                  "an odd root of a negative number is its real root"),
-        ),
-        Branch.ANY: (
-            _Rule("any powdenest", lambda e: sp.powdenest(e, force=True), forced,
-                  "a power of a power is one power, whatever the base"),
-            _Rule("any powsimp", _any_powsimp, forced,
-                  "powers over one exponent are one power, whatever the bases"),
-        ),
-    },
-    "trigonometry": {
-        Direction.AUTO: (
-            _Rule("pythagorean", _pythagorean, _fewer_terms,
-                  "SIN(z)^2 + COS(z)^2 is 1, in sums of any size"),
-            _Rule("trigsimp", _trigsimp, _gated,
-                  "trigonometric identities, where they cancel something",
-                  work=budget.TRIGONOMETRIC),
-            _Rule("multiple angles", _multiple_angles, _cancelled,
-                  "SIN(3*x)/SIN(x) is 2*COS(2*x) + 1: multiples of one angle reduced"),
-        ),
-        Direction.COLLECT: (
-            _Rule("vanishing sums", _trigsimp, _vanished,
-                  "a sum that identities make 0 is 0, before it is written over "
-                  "multiple angles", work=budget.TRIGONOMETRIC),
-            _Rule("phase angles", _phase_angles, forced,
-                  "a*SIN(z) + b*COS(z) is one sine, which fu's TR10i has only for a = b"),
-            _Rule("TR8", TR8, forced, "products of calls written as sums"),
-            _Rule("TR7", TR7, forced, "powers of cosines reduced to multiple angles"),
-        ),
-        # The identity runs on both sides of the expansion: before it, so that a call
-        # of `SIN(x)^2 + COS(x)^2` is a call of 1 rather than of a sum to expand, and
-        # after it, so that `COS(2*x) - COS(x)^2 + SIN(x)^2` cancels once written over
-        # the single angle.
-        Direction.EXPAND: (
-            _Rule("pythagorean", _pythagorean, _fewer_terms,
-                  "SIN(z)^2 + COS(z)^2 is 1, in sums of any size"),
-            _Rule("expand_trig", sp.expand_trig, forced,
-                  "calls of sums and multiples written over single angles"),
-            _Rule("special angles", lambda e: e.rewrite(sp.sqrt), _gated,
-                  "the algebraic values of the special angles that come with it"),
-            _Rule("expanded pythagorean", _pythagorean, _cancelling,
-                  "the expansion reduced by SIN(z)^2 + COS(z)^2 = 1"),
-        ),
-    },
-    "trigpower": {
-        TrigPower.SINES: (
-            _Rule("TR6", lambda e: _powers_expanded(TR6(e), sp.sin), forced,
-                  "even powers of cosines written over sines, expanded"),
-        ),
-        TrigPower.COSINES: (
-            _Rule("TR5", lambda e: _powers_expanded(TR5(e), sp.cos), forced,
-                  "even powers of sines written over cosines, expanded"),
-        ),
-    },
-    # Auto is the mixed direction of 6.2: the sum rule combines, so `3*LN(2) + LN(5)`
-    # is `LN(40)`, and the power rule extracts, so `LN(256)` is `8*LN(2)`, like
-    # `SQRT(12)` is `2*SQRT(3)`. `LN(x^2 - x) - LN(x)` combines only if `x` is declared
-    # to exclude values where that is false. The direction is the policy of one normal
-    # form (see `logarithms_written`).
-    "logarithm": {
-        Direction.AUTO: (
-            _Rule("sums of logarithms", _sums_of_logarithms, forced,
-                  "LN(x^2 + 1) - LN(x) is -LN(x/(x^2 + 1)): positive factors split "
-                  "out, collected and joined again", in_context=True),
-        ),
-        Direction.COLLECT: (
-            _Rule("collected logarithms", _sums_of_logarithms, forced,
-                  "LN(x)/2 + LN(y^2 + 1) is LN(SQRT(x)*(y^2 + 1)) where 6.2 allows it",
-                  in_context=True),
-        ),
-        Direction.EXPAND: (
-            _Rule("expanded logarithms", _sums_of_logarithms, forced,
-                  "LN(x*(y^2 + 1)) is LN(x) + LN(y^2 + 1), and LN(x^2) is "
-                  "2*LN(ABS(x)): positive factors and powers split out",
-                  in_context=True),
-        ),
-    },
-    # Under Collect a power stays the exponential it is written as, as in Derive.
-    "exponential": {
-        Direction.AUTO: (
-            _Rule("powers joined", _on_powers(_powers_joined), _gated,
-                  "powers collected, where it is shorter"),
-            _Rule("expand_power_exp", _on_powers(sp.expand_power_exp), _gated,
-                  "a power of a sum split, where it is shorter"),
-            _Rule("expand_power_base", _on_powers(sp.expand_power_base), _gated,
-                  "a power of a product split, where it is shorter"),
-            _Rule("powers of logarithms", _powers_of_logarithms, forced,
-                  "#e^(u*LN(b)) is b^u, which is what the power means",
-                  work=None, in_context=True),
-        ),
-        Direction.COLLECT: (
-            _Rule("powers joined", _on_powers(_powers_joined), forced,
-                  "powers collected"),
-            _Rule("powers into exponentials", _powers_into_exponentials, forced,
-                  "x^a*#e^b is #e^(a*LN(x) + b) for positive x"),
-        ),
-        Direction.EXPAND: (
-            _Rule("expand_power_exp", _on_powers(sp.expand_power_exp), forced,
-                  "a power of a sum split"),
-            _Rule("expand_power_base", _on_powers(sp.expand_power_base), forced,
-                  "a power of a product split"),
-            _Rule("powers of logarithms", _powers_of_logarithms, forced,
-                  "#e^(u*LN(b)) is b^u, which is what the power means",
-                  work=None, in_context=True),
-        ),
-    },
-}
-
-#: Powers that are complex numbers taken apart into real part and imaginary part, for the
-#: normal form to write, which reads `#i` only under sums, products and integer powers.
-#: After the branch rules, which decide a root's value: under Real, `(-8)^(1/3)` is
-#: already `-2`.
-_PARTS = (
-    _Rule("rectangular", _rectangular, forced,
-          "a numeric complex power is real part plus imaginary part",
-          opens=frozenset()),
-)
-
-#: Spelling conventions, applied after the normal form. None is gated: several make the
-#: expression longer, but they are how Derive writes the answer. Each reads only the
-#: kernels of its own family, and to it every other kernel is a sealed generator, as it
-#: is to the normal form.
-_SPELLINGS = (
-    _Rule("collected powers", _collected_powers, forced,
-          "powers of one base are one power: n*x^n/x is n*x^(n - 1)",
-          yields_to="exponential", opens=frozenset({sealing.EXPONENTIAL}),
-          in_context=True),
-    _Rule("powers of #e", _powers_of_e, forced,
-          "#e/2 + #e^(-1)/2 is #e^(-1)*(#e^2 + 1)/2: #e collected like a variable",
-          opens=frozenset()),
-    _Rule("cotangents", _cotangents, forced, "1/TAN(x) is COT(x)",
-          opens=frozenset({sealing.TRIGONOMETRIC})),
-    _Rule("collected by pieces", _collected_by_pieces, forced,
-          "x*SIGN(x) + SIGN(x) is (x + 1)*SIGN(x): one polynomial beside each "
-          "piecewise factor, as a spline is written", exact_only=True,
-          opens=frozenset({sealing.SIGN, sealing.CALL}), in_context=True),
-    _Rule("signs", folded_signs, forced,
-          "a^2*SIGN(a) is a*ABS(a), for the products the normal form multiplied out",
-          exact_only=True, opens=frozenset({sealing.SIGN})),
-)
+    # combsimp searches below arbitrary calls. Let it see factorials and
+    # shifts of their arguments, with the same name for a non-arithmetic
+    # operand inside a shift and beside the factorial.
+    leaves = kernel_names([expression], rational=True)
+    visible = [leaf for leaf in leaves if isinstance(leaf, _COMBINATORIAL)]
+    if not visible:
+        return expression
+    names = kernel_names([arg for leaf in visible for arg in leaf.args], rational=True)
+    names.update({k: v for k, v in leaves.items() if k not in visible})
+    names = {k: v for k, v in names.items() if not k.is_Atom}
+    lowered = expression.xreplace(names)
+    # A shift can consume k + 1 beside k!, but has no say in how
+    # (1 - x)**(-k - 1)/(1 - x) is multiplied. Include only factors
+    # or terms depending on a factorial or one of its arguments.
+    variables = set().union(*(f.free_symbols for f in lowered.atoms(*_COMBINATORIAL)))
+    separate, related = lowered.as_independent(*_COMBINATORIAL, *variables)
+    answer = sp.combsimp(related)
+    if answer.has(sp.gamma):
+        answer = answer.replace(sp.gamma, _as_factorial)
+    # A shorter way of writing an unrelated polynomial is not a
+    # factorial identity. Leave its content to the arithmetic writer.
+    if answer.atoms(*_COMBINATORIAL) == related.atoms(*_COMBINATORIAL):
+        return expression
+    return lowered.func(separate, answer).xreplace({name: leaf for leaf, name in names.items()})

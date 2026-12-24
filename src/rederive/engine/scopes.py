@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TypeVar
 
 import sympy as sp
@@ -52,6 +52,7 @@ __all__ = [
 ]
 
 Values = Mapping[sp.Basic, sp.Basic]
+Rebuild = Callable[[sp.Basic, Sequence[sp.Basic]], sp.Basic]
 
 #: The types of the symbols a call can bind.
 SYMBOL_TYPES = frozenset({sp.Symbol, sp.Dummy})
@@ -242,7 +243,9 @@ def _fresh(name: str, taken: set[str]) -> str:
 # -- substituting ----------------------------------------------------------------------
 
 
-def replaced(value: sp.Basic, mapping: Values) -> sp.Basic:
+def replaced(
+    value: sp.Basic, mapping: Values, *, rebuild: Rebuild | None = None
+) -> sp.Basic:
     """`value` with each subexpression that is a key of `mapping` replaced by its value,
     all at once, its bound variables left alone and renamed where a value mentions one
     of the same name.
@@ -250,11 +253,15 @@ def replaced(value: sp.Basic, mapping: Values) -> sp.Basic:
     An indefinite integral or the like that can't take a value inside it is then a `Subs`
     (see the module docstring), as a derivative is.
 
+    The caller may supply the constructors for changed operands. In
+    particular SUBST must choose a root's branch before evaluating any
+    function of that root.
+
     A relation is rebuilt unevaluated, as conversion builds one, so that simplifying
     the result decides it as it decides the relation written out (see
     `pipeline._relation`): sympy would decide `x = #i` false for a real `x`, where
     `[x = #i]` stands, and fail on `x < #i`, where `[x < #i]` stands."""
-    return _Substituting().of(value, mapping, {})
+    return _Substituting(rebuild=rebuild).of(value, mapping, {})
 
 
 def substituted_apart(value: sp.Basic, mapping: Values) -> sp.Basic | None:
@@ -345,7 +352,8 @@ class _Substituting:
     variables are renamed and nothing else is done.
     """
 
-    def __init__(self, substitutes: bool = True) -> None:
+    def __init__(self, substitutes: bool = True, rebuild: Rebuild | None = None) -> None:
+        self.rebuild = rebuild
         self.substitutes = substitutes
         #: Whether a variable was renamed, or is a function's own and was given a value.
         self.captured = False
@@ -374,6 +382,8 @@ class _Substituting:
         try:
             if isinstance(value, Relational):
                 return value.func(*parts, evaluate=False)
+            if self.rebuild is not None:
+                return self.rebuild(value, parts)
             return value.func(*parts)
         except Exception:
             return value.xreplace(dict(zip(value.args, parts, strict=True)))

@@ -35,7 +35,7 @@ A point where the answer is defined and the input was not is a removable singula
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from itertools import combinations
 from math import gcd, lcm, prod
 from typing import NamedTuple
@@ -43,9 +43,11 @@ from typing import NamedTuple
 import sympy as sp
 
 from rederive.engine import budget, positivity
+from rederive.engine.branches import RealPower
 from rederive.engine.budget import within
 from rederive.engine.expanding import _BOUND
-from rederive.engine.reach import expanded_terms
+from rederive.engine.generators import multiplied_out, operands, with_kernel_symbols
+from rederive.engine.reach import expanded_terms, expands_within_reach
 from rederive.engine.signs import real_where_defined
 from rederive.engine.surds import power_of_unit
 from rederive.engine.to_sympy import replaced_in
@@ -58,6 +60,8 @@ __all__ = [
     "radicals",
     "root_order",
     "roots_joined",
+    "joined_product",
+    "with_generators",
     "with_root_symbols",
 ]
 
@@ -349,23 +353,29 @@ def roots_joined(expression: sp.Basic) -> sp.Basic:
     one root for every value of the variables written so, as a rule needs it that compares
     a root with its radicand: `SQRT(x^2 + 1)*SQRT(x^2 - 1)`, which the split makes of
     `SQRT(x^4 - 1)`."""
+    return expression.replace(lambda e: isinstance(e, sp.Mul), joined_product)
 
-    def joined(product: sp.Mul) -> sp.Basic:
-        for sign in (1, -1):
-            roots = [
-                factor
-                for factor in product.args
-                if _is_square_root(factor) and factor.exp == sign * sp.S.Half
-            ]
-            unknown = [root for root in roots if not _comes_out(root.base)]
-            if len(roots) < 2 or len(unknown) > 1:
-                continue
-            radicand = sp.expand(sp.Mul(*(root.base for root in roots)))
-            rest = [factor for factor in product.args if factor not in roots]
-            product = sp.Mul(*rest, sp.Pow(radicand, sign * sp.S.Half))
+
+def joined_product(product: sp.Basic) -> sp.Basic:
+    """Join compatible square roots at this product, leaving calls opaque."""
+    if not product.is_Mul:
         return product
-
-    return expression.replace(lambda e: isinstance(e, sp.Mul), joined)
+    for sign in (1, -1):
+        roots = [
+            factor
+            for factor in product.args
+            if _is_square_root(factor) and factor.exp == sign * sp.S.Half
+        ]
+        unknown = [root for root in roots if not _comes_out(root.base)]
+        if len(roots) < 2 or len(unknown) > 1:
+            continue
+        joined = sp.Mul(*(root.base for root in roots))
+        if not expands_within_reach(joined):
+            continue
+        radicand = multiplied_out(joined)
+        rest = [factor for factor in product.args if factor not in roots]
+        product = sp.Mul(*rest, sp.Pow(radicand, sign * sp.S.Half))
+    return product
 
 
 def contents_joined(expression: sp.Basic) -> sp.Basic:
@@ -487,20 +497,12 @@ def _sum_factors(
         return whole
     if _is_algebraic(total):
         return _signed(sp.expand(total))
-    # A call is a variable of the polynomial, whatever it holds.
-    calls = {call: sp.Dummy("call") for call in sp.ordered(total.atoms(sp.Function))}
-    (written,), roots = with_root_symbols([total.xreplace(calls)])
-    if not roots:
-        found = within(budget.EXTENDED, lambda: _polynomial_factors(total, order))
-        return whole if found is None else found
+    (written,), back = with_generators([total])
     found = within(budget.EXTENDED, lambda: _polynomial_factors(written, order))
     if found is None:
         return whole
-    shown = {symbol: call for call, symbol in calls.items()}
     number, factors = found
-    return number, [
-        (factor.xreplace(roots).xreplace(shown), times) for factor, times in factors
-    ]
+    return number, [(factor.xreplace(back), times) for factor, times in factors]
 
 
 def _signed(number: sp.Expr) -> tuple[sp.Expr, list[tuple[sp.Expr, int]]]:
@@ -622,17 +624,31 @@ def _is_surd(number: sp.Expr) -> bool:
 _ROOT_SYMBOL_DEGREE = 24
 
 
+def with_generators(
+    parts: Sequence[sp.Expr],
+) -> tuple[list[sp.Expr], dict[sp.Symbol, sp.Expr]]:
+    """The polynomials for a factorization, gcd or division, and the map back.
+
+    Relate powers of the same base first, while the base is still recognizable
+    (including ABS). Give the remaining calls and symbolic powers one symbol each
+    across all the operands, so polynomial arithmetic cannot change their arguments.
+    """
+    written, roots = with_root_symbols(parts)
+    written, calls = with_kernel_symbols(written)
+    return written, roots | calls
+
+
 def with_root_symbols(
     parts: Sequence[sp.Expr], variables: bool = False
 ) -> tuple[list[sp.Expr], dict[sp.Symbol, sp.Expr]]:
     """`parts` with each base that stands under a root in them written over one symbol,
     and the root each symbol stands for.
 
-    The symbol stands for the principal root `t = u^(1/n)`, `n` the least common
+    Each sheet has its own symbol for the root t = u^(1/n), n the least common
     denominator of the exponents of `u`. Then `u^(k/n)` is `t^k` and `u` itself `t^n`,
     whatever `u` is, and what is made of the powers of `u` is a rational function of `t`:
     `x + SQRT(x)` is `t^2 + t`. Nothing is assumed of the symbol, since the root of a
-    negative number is not real. A call that holds the base, `ABS(x)`, is left as it is,
+    negative number can be complex. A call that holds the base, `ABS(x)`, is left as it is,
     and algebraic numbers are not written so. Nor is a base in whose root a sum in `parts`
     would have a degree above `_ROOT_SYMBOL_DEGREE`.
 
@@ -643,13 +659,19 @@ def with_root_symbols(
 
     With `variables`, only the bases that are variables are written so."""
     orders = _root_orders(parts)
-    symbols = {
-        base: (sp.Dummy(getattr(base, "name", "root")), order)
-        for base, order in orders.items()
+    axes = {
+        (base, sheet): (sp.Dummy(getattr(base, "name", "root")), order)
+        for (base, sheet), order in orders.items()
         if base.is_Symbol or not variables
     }
-    if not symbols:
+    if not axes:
         return list(parts), {}
+    # An integer power can be written on either sheet. Prefer the
+    # principal one if both are present. Fractional powers may never
+    # be moved from one sheet to the other.
+    symbols = {
+        base: axes.get((base, sp.Pow), axis) for (base, _), axis in axes.items()
+    }
     magnitudes = {
         base.args[0]: symbols[base]
         for base in symbols
@@ -657,9 +679,12 @@ def with_root_symbols(
     }
 
     def written(node: sp.Expr) -> sp.Expr:
-        base, exponent = node.args if isinstance(node, sp.Pow) else (node, sp.S.One)
+        base, exponent = node.args if isinstance(node, (sp.Pow, RealPower)) else (node, sp.S.One)
         if exponent.is_Rational:
-            found = symbols.get(base) or magnitudes.get(base)
+            if exponent.is_Integer:
+                found = symbols.get(base) or magnitudes.get(base)
+            else:
+                found = axes.get((base, node.func))
             if found is not None:
                 symbol, order = found
                 return symbol ** int(exponent * order)
@@ -693,8 +718,8 @@ def with_root_symbols(
         return sp.Add(*terms)
 
     return [written(part) for part in parts], {
-        symbol: base ** sp.Rational(1, order)
-        for base, (symbol, order) in symbols.items()
+        symbol: sheet(base, sp.Rational(1, order))
+        for (base, sheet), (symbol, order) in axes.items()
     }
 
 
@@ -702,22 +727,24 @@ def root_order(total: sp.Expr, base: sp.Expr) -> int:
     """The least common denominator of the exponents of `base` in `total`, a sum to be
     divided out in its root, or 1 where that would have a degree above
     `_ROOT_SYMBOL_DEGREE`."""
-    order = _root_orders([total]).get(base, 1)
+    order = _root_orders([total]).get((base, sp.Pow), 1)
     return order if order * _degree_in(total, base) <= _ROOT_SYMBOL_DEGREE else 1
 
 
-def _root_orders(parts: Sequence[sp.Expr]) -> dict[sp.Expr, int]:
+def _root_orders(parts: Sequence[sp.Expr]) -> dict[tuple[sp.Expr, type], int]:
     """Each base that `with_root_symbols` writes over its root in `parts`, with the least
     common denominator of the exponents of its powers."""
-    orders: dict[sp.Expr, int] = {}
-    for node in _operands(parts):
-        if is_root(node) and node.exp.is_Rational:
-            if not node.base.is_number or node.base.is_algebraic is False:
-                orders[node.base] = lcm(orders.get(node.base, 1), int(node.exp.q))
+    orders: dict[tuple[sp.Expr, type], int] = {}
+    for node in operands(parts):
+        if not (is_root(node) or isinstance(node, RealPower)) or not node.exp.is_Rational:
+            continue
+        if not node.base.is_number or node.base.is_algebraic is False:
+            key = node.base, node.func
+            orders[key] = lcm(orders.get(key, 1), int(node.exp.q))
     return {
-        base: order
-        for base, order in orders.items()
-        if order * max(_sum_degree(part, base) for part in parts) <= _ROOT_SYMBOL_DEGREE
+        key: order
+        for key, order in orders.items()
+        if order * max(_sum_degree(part, key[0]) for part in parts) <= _ROOT_SYMBOL_DEGREE
     }
 
 
@@ -764,7 +791,7 @@ def _degrees(part: sp.Expr, base: sp.Expr) -> tuple[sp.Rational, _Below]:
             for inner, (power, degree) in factors.items():
                 below[inner] = below.get(inner, (0, degree))[0] + power, degree
         return above, below
-    if isinstance(part, sp.Pow) and part.exp.is_Rational:
+    if isinstance(part, (sp.Pow, RealPower)) and part.exp.is_Rational:
         above, below = _degrees(part.base, base)
         times = abs(part.exp)
         if part.exp < 0:
@@ -782,25 +809,12 @@ def _total(below: _Below) -> sp.Rational:
 def _only_squared(parts: Sequence[sp.Expr], base: sp.Expr) -> bool:
     """Whether the real `base` stands in `parts`, outside their calls, in even powers
     only."""
-    alone = sum(node == base for node in _operands(parts))
+    alone = sum(node == base for node in operands(parts))
     squared = sum(
         isinstance(node, sp.Pow) and node.base == base and bool(node.exp.is_even)
-        for node in _operands(parts)
+        for node in operands(parts)
     )
     return bool(base.is_extended_real) and alone == squared
-
-
-def _operands(parts: Sequence[sp.Expr]) -> Iterator[sp.Expr]:
-    """What `parts` are made of by sums, products and powers to rational numbers: each
-    of these, and each operand."""
-    pending = list(parts)
-    while pending:
-        node = pending.pop()
-        if isinstance(node, (sp.Add, sp.Mul)):
-            pending.extend(node.args)
-        elif isinstance(node, sp.Pow) and node.exp.is_Rational:
-            pending.append(node.base)
-        yield node
 
 
 def _multiplied_out(factors: list[tuple[sp.Expr, int]]) -> sp.Expr:
@@ -814,7 +828,7 @@ def _multiplied_out(factors: list[tuple[sp.Expr, int]]) -> sp.Expr:
         for side in (1, -1)
     )
     sides = [
-        sp.expand(side) if expanded_terms(side) <= _TERMS else side
+        multiplied_out(side) if expanded_terms(side) <= _TERMS else side
         for side in (above, below)
     ]
     if minus and sides[0].is_Mul:

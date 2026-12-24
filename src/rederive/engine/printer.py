@@ -51,7 +51,9 @@ from sympy.printing.printer import Printer
 from rederive import library
 from rederive.engine import notation
 from rederive.engine.approximation import approximation_digits, is_approximation
-from rederive.engine.context import Angle, Context, Notation, Precision
+from rederive.engine.branches import RealPower, needs_real_choice
+from rederive.engine.context import Angle, Branch, Context, Notation, Precision
+from rederive.engine.exponentials import is_call, is_exponential
 from rederive.engine.ordering import main_order
 from rederive.engine.reach import expands_within_reach
 from rederive.model.expr import FOLDING_LEFT, VARIADIC, Kind, Node
@@ -78,6 +80,7 @@ PRECEDENCE_VALUES.setdefault("Dot", PRECEDENCE["Add"] - 1)
 PRECEDENCE_VALUES.setdefault("MatMul", PRECEDENCE["Add"])
 PRECEDENCE_VALUES.setdefault("Subscript", PRECEDENCE["Atom"] - 1)
 PRECEDENCE_VALUES.setdefault("Power", PRECEDENCE["Pow"])
+PRECEDENCE_VALUES.setdefault("RealPower", PRECEDENCE["Pow"])
 PRECEDENCE_VALUES.setdefault("Added", PRECEDENCE["Add"])
 PRECEDENCE_VALUES.setdefault("Quotient", PRECEDENCE["Mul"])
 # A vector is bracketed already, and a set braced.
@@ -501,12 +504,19 @@ _FACTORED = 10**20
 _ORDER = 1000
 
 
-def _raised(base: sp.Basic, power: sp.Basic) -> sp.Basic:
-    """`base^power`, unevaluated where evaluation would split an integer root that
-    `_merged_roots` combined."""
+def _denominator(factor: sp.Basic) -> sp.Basic | None:
+    """Move a negative numeric exponent under the bar on the same sheet.
+
+    Leave a symbolic exponent in place and preserve merged integer roots.
+    """
+    if not isinstance(factor, (sp.Pow, RealPower)) or not _under_the_bar(factor.exp):
+        return None
+    base, power = factor.base, -factor.exp
+    if power == 1:
+        return base
     if base.is_Integer and power.is_Rational and not power.is_Integer:
-        return sp.Pow(base, power, evaluate=False)
-    return base**power
+        return factor.func(base, power, evaluate=False)
+    return factor.func(base, power)
 
 
 def factor_order(factors: Sequence[sp.Basic], order: Sequence[str]) -> list[sp.Basic]:
@@ -556,7 +566,7 @@ def _factor_key(factor: sp.Basic, order: Sequence[str]) -> tuple:
         held = factor.as_base_exp()[0]
         return (_A_CONSTANT, isinstance(held, HeldBase) and type(held).variable)
     place, within = _factor_variable_key(base, order)
-    if _is_exponential(factor):
+    if is_exponential(factor, finite=False) and not factor.as_base_exp()[0].free_symbols:
         # Derive 6.10 writes an exponential before the other factors but variables:
         # `#e^x*(x + 1)*SIN(x)`, `2^x*(x + 1)`.
         return (_A_EXPONENTIAL, (place, within), _head_key(head))
@@ -634,6 +644,8 @@ def _kernel_parts(factor: sp.Basic) -> tuple[str, sp.Basic, sp.Basic, str]:
     base, exponent = (
         (factor, sp.S.One) if isinstance(factor, sp.exp) else factor.as_base_exp()
     )
+    if isinstance(factor, RealPower):
+        base, exponent = factor.args
     if not base.free_symbols:
         base, exponent = factor, sp.S.One
     if not base.free_symbols:
@@ -1008,25 +1020,49 @@ def _bounds(relation: sp.Basic) -> list[_Bound]:
         return []
     left, right = relation.lhs, relation.rhs
     readings = []
+    # In a chain, both operators point to the right. Reversing
+    # x > 2*y would put 2*y on the left, where the worksheet moves
+    # its scale to the other side. Only reverse a link whose new
+    # left side stays put, or is a constant moved straight back.
     if isinstance(left, sp.Symbol) and not right.has(left):
-        readings.append((left, relation.rel_op, right))
+        if (
+            relation.rel_op not in _FROM_BELOW
+            or not right.free_symbols
+            or isinstance(right, sp.Symbol)
+        ):
+            readings.append((left, relation.rel_op, right))
     if isinstance(right, sp.Symbol) and not left.has(right):
         readings.append((right, relation.reversed.rel_op, left))
     return readings
 
 
-def _bracket(
-    first: list[_Bound], second: list[_Bound]
-) -> tuple[sp.Basic, tuple[str, sp.Basic], tuple[str, sp.Basic]] | None:
-    """The variable two relations bound from both sides, with each bound, or None."""
-    for subject, one, value in first:
-        for other, two, bound in second:
-            if other != subject or (one in _FROM_BELOW) == (two in _FROM_BELOW):
-                continue
-            if one in _FROM_BELOW:
-                return subject, (one, value), (two, bound)
-            return subject, (two, bound), (one, value)
-    return None
+def _chains(operands: list[sp.Basic]) -> tuple[dict[int, tuple], set[int]]:
+    """Pair lower and upper bounds by their values, independent of order.
+
+    Writing a chain moves the second link next to the first. Neighbor
+    preference can consequently pair different bounds on a fresh read.
+    The subject and the two oriented endpoints are recoverable from a
+    chain. A comparison between two variables can serve either subject,
+    so consider subjects by name before pairing their endpoints.
+    """
+    bounds = {}
+    for index, operand in enumerate(operands):
+        for subject, op, endpoint in _bounds(operand):
+            lower, upper = bounds.setdefault(subject, ([], []))
+            side = lower if op in _FROM_BELOW else upper
+            side.append((sp.default_sort_key(endpoint), op, index, endpoint))
+    chains = {}
+    used = set()
+    for subject in sorted(bounds, key=sp.default_sort_key):
+        lower, upper = bounds[subject]
+        if not lower or not upper:
+            continue
+        below = (link for link in sorted(lower) if link[2] not in used)
+        above = (link for link in sorted(upper) if link[2] not in used)
+        for (_, low, i, start), (_, high, j, end) in zip(below, above):
+            chains[min(i, j)] = subject, (low, start), (high, end)
+            used.update((i, j))
+    return chains, used
 
 
 def _plain(name: str) -> str:
@@ -1091,42 +1127,22 @@ def _negated(total: sp.Add) -> sp.Basic:
     nonscalar variable in it, `-(-a - 4)`, it is a product of -1 and the same sum, whose
     sign would be moved out again without end.
     """
-    return sp.Add(*(-term for term in total.args))
+    def opposite(term: sp.Basic) -> sp.Basic:
+        # A collected coefficient changes sign with the numerator.
+        # In particular -(a + #i*(b-c)) has linear coefficient c-b.
+        # Do this only when moving a sign, so an unrelated real term
+        # never decides how to write an imaginary polynomial.
+        factors = sp.Mul.make_args(term)
+        sums = [f for f in factors if f.is_Add]
+        if len(sums) == 1 and term.is_commutative and not term.could_extract_minus_sign():
+            # _divided would immediately take the sign back out of an
+            # all-negative bracket. Keep it outside when sorting terms too.
+            coefficient = -sums[0]
+            if not _all_negated(coefficient):
+                return sp.Mul(*(coefficient if f.is_Add else f for f in factors))
+        return -term
 
-
-def _contents_in_front(
-    above: list[sp.Basic], below: list[sp.Basic]
-) -> tuple[list[sp.Basic], list[sp.Basic]]:
-    """A quotient's factors, with the integer content of a lone sum above or below a
-    denominator with a variable written in front, as the normal form writes it.
-
-    The reader multiplies a number into a sum it stands alone beside, so `2*(x + 1)/y`
-    reads back as `(2*x + 2)/y`, and `1/(2*(x + 1))` as `1/(2*x + 2)`. Writing such a
-    sum with its content in front again keeps the text a fixed point. The numbers
-    above and below are combined into one ratio.
-    """
-    if all(factor.is_Number for factor in below):
-        return above, below
-    tops = [factor for factor in above if not factor.is_Number]
-    bottoms = [factor for factor in below if not factor.is_Number]
-    number = sp.Mul(*(f for f in above if f.is_Number)) / sp.Mul(
-        *(f for f in below if f.is_Number)
-    )
-    taken = False
-    for factors, power in ((tops, 1), (bottoms, -1)):
-        if len(factors) == 1 and factors[0].is_Add:
-            content, primitive = factors[0].as_content_primitive()
-            if content.is_Integer and content > 1 and _integral(primitive):
-                number *= content**power
-                factors[0] = primitive
-                taken = True
-    if not taken:
-        return above, below
-    if number.p != 1:
-        tops.insert(0, sp.Integer(number.p))
-    if number.q != 1:
-        bottoms.insert(0, sp.Integer(number.q))
-    return tops, bottoms
+    return sp.Add(*(opposite(term) for term in total.args))
 
 
 #: The heads whose operands are written in degrees where they are, under `Angle :=
@@ -1160,137 +1176,6 @@ def _passes_degrees(expr: object) -> bool:
         or type(expr).__name__ in _DEGREES_PASS
         or _is_suspended(expr)
     )
-
-
-def _is_exponential(factor: sp.Basic) -> bool:
-    """Whether `factor` is an exponential, `#e^u` or a positive constant to a power with
-    a variable, `2^x`."""
-    if isinstance(factor, sp.exp):
-        return bool(factor.free_symbols)
-    return (
-        isinstance(factor, sp.Pow)
-        and not factor.base.free_symbols
-        and bool(factor.base.is_positive)
-        and bool(factor.exp.free_symbols)
-    )
-
-
-def _is_polynomial(total: sp.Expr) -> bool:
-    """Whether a sum is a polynomial in its variables."""
-    try:
-        return bool(total.is_polynomial(*total.free_symbols))
-    except Exception:
-        return False
-
-
-def _exponentials_taken_out(total: sp.Add) -> sp.Basic:
-    """A sum with each exponential factor shared by two or more terms taken out of them,
-    as Derive 6.10 writes it: `x*#e^x + #e^x` is `#e^x*(x + 1)`, `#e^x*SIN(x)/2 -
-    #e^x*COS(x)/2` is `#e^x*(SIN(x)/2 - COS(x)/2)`, and `x*#e^x + #e^(2*x) + #e^x` is
-    `#e^(2*x) + #e^x*(x + 1)`. A numeric factor common to a polynomial left in the bracket
-    stays in front, as in a product (see `_spread_beside_exponential`): `#e^x*(x + 1)/2`.
-
-    The value is unchanged: what is returned is a sum built unevaluated, for writing
-    only, and the sum itself if no factor is shared.
-    """
-    if not isinstance(total, sp.Add):
-        return total
-    groups: dict[sp.Basic, list[sp.Basic]] = {}
-    for term in total.args:
-        shared = [f for f in sp.Mul.make_args(term) if _is_exponential(f)]
-        if shared:
-            groups.setdefault(sp.Mul(*shared), []).append(term)
-    taken = {key: terms for key, terms in groups.items() if len(terms) > 1}
-    if not taken:
-        return total
-    terms = []
-    done = set()
-    for term in total.args:
-        for key, members in taken.items():
-            if term in members:
-                if key not in done:
-                    done.add(key)
-                    terms.append(_taken_out(key, members))
-                break
-        else:
-            terms.append(term)
-    if len(terms) == 1:
-        return terms[0]
-    return sp.Add(*terms, evaluate=False)
-
-
-# SymPy behavior, still in 1.15.0rc3: `2**(n + 1)/2**(n + 1)` is left as `2**(-n -
-# 1)*2**(n + 1)`, so a term isn't divided by a factor to leave its cofactor: the quotients
-# would share an exponential factor again, without end.
-def _taken_out(factor: sp.Basic, terms: list[sp.Basic]) -> sp.Basic:
-    """The sum of `terms` as `factor`, the product of the exponential factors of each,
-    times the sum of their cofactors, the products of their other factors."""
-    cofactors = sp.Add(
-        *(
-            sp.Mul(*(f for f in sp.Mul.make_args(term) if not _is_exponential(f)))
-            for term in terms
-        )
-    )
-    # The sign of a bracket of negated terms goes in front: `-#e^x*(x + 1)`.
-    sign = -1 if _all_negated(cofactors) else 1
-    cofactors *= sign
-    if isinstance(cofactors, sp.Add) and _is_polynomial(cofactors):
-        content, primitive = cofactors.as_content_primitive()
-        if content.is_Rational and content != 1:
-            return sp.Mul(sign * content, factor, primitive)
-    return sp.Mul(sign, factor, cofactors)
-
-
-def _spread_beside_exponential(product: sp.Mul) -> sp.Basic | None:
-    """A product of a number, an exponential and a sum of terms that each hold a call,
-    with the number multiplied into the sum, or None for any other product.
-
-    Derive 6.10 writes `INT(#e^x*SIN(x), x)` as `#e^x*(SIN(x)/2 - COS(x)/2)` and
-    `(x*SIN(x) - COS(x))*#e^x/2` as `#e^x*(x*SIN(x)/2 - COS(x)/2)`, but `(x^2 +
-    1)*#e^x/2` as it is, and `(x + 1)*SIN(x)/2` too.
-    """
-    coefficient, rest = product.as_coeff_Mul()
-    if not coefficient.is_Rational or coefficient in (1, -1):
-        return None
-    factors = sp.Mul.make_args(rest)
-    sums = [factor for factor in factors if isinstance(factor, sp.Add)]
-    if (
-        len(sums) != 1
-        or not any(map(_is_exponential, factors))
-        or not all(map(_of_calls, sums[0].args))
-    ):
-        return None
-    others = [factor for factor in factors if factor is not sums[0]]
-    spread = sp.Add(*(abs(coefficient) * term for term in sums[0].args))
-    sign = -1 if coefficient < 0 else 1
-    return sp.Mul(sign, *others, spread)
-
-
-def _is_call(factor: sp.Basic) -> bool:
-    """Whether `factor` is a call of a function of a variable or a power of one."""
-    base = factor.as_base_exp()[0] if not isinstance(factor, sp.exp) else factor
-    return isinstance(base, sp.Function) and bool(factor.free_symbols)
-
-
-def _of_calls(term: sp.Basic) -> bool:
-    """Whether `term` is a number times calls and their powers, and perhaps powers of
-    variables, as `SIN(x)^2*COS(x)/2` and `x*SIN(x)` are and `x^2` and `#e^x/(a + b)`
-    aren't."""
-    factors = [factor for factor in sp.Mul.make_args(term) if not factor.is_Number]
-    calls = [factor for factor in factors if _is_call(factor)]
-    return bool(calls) and all(
-        factor in calls
-        or (
-            isinstance(factor.as_base_exp()[0], sp.Symbol)
-            and factor.as_base_exp()[1].is_Integer
-            and factor.as_base_exp()[1] > 0
-        )
-        for factor in factors
-    )
-
-
-def _integral(total: sp.Add) -> bool:
-    return all(term.as_coeff_Mul()[0].is_Integer for term in total.args)
 
 
 def _unevaluated(expr: sp.Basic) -> bool:
@@ -1459,7 +1344,8 @@ def tree(
     `authored` maps subexpressions to trees to stand for them; `pipeline.simplify` fills
     it with author-written conditionals, whose arms are shown as written.
     """
-    return TreePrinter(context, authored).doprint(named(expression))
+    expression = named(expression)
+    return TreePrinter(context, authored).doprint(expression)
 
 
 def author_text(
@@ -1646,12 +1532,7 @@ class TreePrinter(Printer):
         return _leads_with_minus(self._print(term))
 
     def _print_Add(self, expr) -> Node:
-        """A sum, its terms in order, each later one's minus sign its sign in the run.
-
-        Terms that share an exponential factor are written as one, the factor taken
-        out (see `_exponentials_taken_out`).
-        """
-        expr = _exponentials_taken_out(expr)
+        """A sum, its terms in order, each later one's minus sign its sign in the run."""
         level = precedence(expr)
         terms = [
             (*self._fenced(term, level, strict=True), term.is_Add)
@@ -1721,9 +1602,6 @@ class TreePrinter(Printer):
         """
         if _unevaluated(expr):
             return self._as_written(expr)
-        spread = _spread_beside_exponential(expr)
-        if spread is not None:
-            return self._divided(spread)
         coefficient, rest = expr.as_coeff_Mul()
         if isinstance(coefficient, sp.Rational) and coefficient.q != 1:
             value = Fraction(coefficient.p, coefficient.q)
@@ -1826,12 +1704,10 @@ class TreePrinter(Printer):
                     above.append(sp.Integer(factor.p))
                 if factor.q != 1:
                     below.append(sp.Integer(factor.q))
-            elif isinstance(factor, sp.Pow) and _under_the_bar(factor.exp):
-                power = -factor.exp
-                below.append(factor.base if power == 1 else _raised(factor.base, power))
+            elif (denominator := _denominator(factor)) is not None:
+                below.append(denominator)
             else:
                 above.append(factor)
-        above, below = _contents_in_front(above, below)
         if below:
             for index, factor in enumerate(above):
                 if self._leads_negative(factor):
@@ -1841,7 +1717,7 @@ class TreePrinter(Printer):
         parts = [self._fenced(part, level) for part in above]
         if last is not None:
             place = next(
-                (index for index, part in enumerate(above) if _is_call(part)),
+                (index for index, part in enumerate(above) if is_call(part)),
                 len(above),
             )
             parts.insert(place, (last, False))
@@ -1877,9 +1753,8 @@ class TreePrinter(Printer):
         above, below = [], []
         factors = _merged_roots(rest.as_ordered_factors())
         for factor in factor_order(factors, self.context.order):
-            base, power = factor.as_base_exp()
-            if power.is_Rational and power.is_negative:
-                below.append(base if power == -1 else _raised(base, -power))
+            if (denominator := _denominator(factor)) is not None:
+                below.append(denominator)
             else:
                 above.append(factor)
         level = PRECEDENCE["Mul"]
@@ -1974,6 +1849,11 @@ class TreePrinter(Printer):
 
     def _print_Pow(self, expr, rational=False) -> Node:
         level = PRECEDENCE["Pow"]
+        if (
+            self.context.branch is Branch.REAL and isinstance(expr, sp.Pow)
+            and needs_real_choice(expr.base, expr.exp)
+        ):
+            return self._power(sp.E, expr.exp * sp.log(expr.base))
         if expr.exp is sp.S.Half and not rational:
             return _call("SQRT", [self._print(expr.base)])
         if expr.is_commutative and not rational:
@@ -1987,12 +1867,11 @@ class TreePrinter(Printer):
                         return self._divided(expr)
                 below = self._fenced(expr.base, level)
                 return _run([("", _numeral("1"), False), ("/", *below)])
-            if expr.exp.is_Number and expr.exp.is_negative:
-                # A denominator, as `_divided` writes one in a product: `1/k^2` rather
-                # than `k^(-2)`.
-                denominator = self._print(sp.Pow(expr.base, -expr.exp))
-                return _binop("/", _numeral("1"), denominator)
+            if (denominator := _denominator(expr)) is not None:
+                return _binop("/", _numeral("1"), self._print(denominator))
         return self._power(expr.base, expr.exp)
+
+    _print_RealPower = _print_Pow
 
     def _power(self, base, exponent) -> Node:
         return _binop("^", self._print(base), self._print(exponent))
@@ -2313,30 +2192,14 @@ class TreePrinter(Printer):
     def _print_And(self, expr) -> Node:
         """A conjunction, with each pair of bounds on one variable written as the chain
         `-2 < x < 2`, as the original writes a range, also among other conjuncts: `a = b
-        AND 1 <= x <= 3`. A chain stands where the first of its pair would. Neighbors
-        pair first, so that `x > a AND 0 <= x AND x <= 5` keeps the range it lists."""
+        AND 1 <= x <= 3`. A chain stands where the first of its pair would."""
         order = _ordering(expr)
         operands = list(expr.args)
         if order is not None:
             operands = order(operands, self.context.order)
-        bounds = [_bounds(operand) for operand in operands]
-        chains: dict[int, Node] = {}
-        paired: set[int] = set()
-        count = len(operands)
-        candidates = [(first, first + 1) for first in range(count - 1)] + [
-            (first, second)
-            for first in range(count)
-            for second in range(first + 2, count)
-        ]
-        for first, second in candidates:
-            if first in paired or second in paired:
-                continue
-            found = _bracket(bounds[first], bounds[second])
-            if found is not None:
-                chains[first] = self._chain(*found)
-                paired |= {first, second}
+        chains, paired = _chains(operands)
         written = [
-            chains[index] if index in chains else self._print(operand)
+            self._chain(*chains[index]) if index in chains else self._print(operand)
             for index, operand in enumerate(operands)
             if index in chains or index not in paired
         ]
@@ -2407,6 +2270,9 @@ class TreePrinter(Printer):
             self._unspelling = False
 
     def _print_Power(self, expr) -> Node:
+        base, exponent = expr.args
+        if exponent is sp.S.Half and type(base).__name__ != "Vector":
+            return _call("SQRT", [self._print(base)])
         return self._power(*expr.args)
 
     def _print_Transposed(self, expr) -> Node:

@@ -58,6 +58,7 @@ from rederive.engine.computing import (
     simplify,
     to_sympy,
 )
+from rederive.engine.conjugates import conjugates
 from rederive.engine.context import (
     Angle,
     Branch,
@@ -67,6 +68,7 @@ from rederive.engine.context import (
     Precision,
     TrigPower,
 )
+from rederive.engine.generators import squares_reduced
 from rederive.engine.normal import normal_form
 from rederive.engine.reach import expands_within_reach, explodes
 from rederive.model.expr import Kind
@@ -205,7 +207,7 @@ SURDS = [
     # In a product with anything else the numbers are one factor, over one denominator.
     ("x*(1 + SQRT(2))*(1 + SQRT(3))", "(SQRT(6) + SQRT(3) + SQRT(2) + 1)*x"),
     ("x/(SQRT(5) - 1)", "(SQRT(5) + 1)*x/4"),
-    ("2*(SQRT(2) + 1)*x", "(2*SQRT(2) + 2)*x"),
+    ("2*(SQRT(2) + 1)*x", "2*(SQRT(2) + 1)*x"),
     ("pi/(SQRT(5) - 1)", "pi*(SQRT(5) + 1)/4"),
     ("(1 + SQRT(2))^5*x", "(29*SQRT(2) + 41)*x"),
     ("x*SQRT(2 + SQRT(3))", "(SQRT(6) + SQRT(2))*x/2"),
@@ -246,7 +248,7 @@ COMBINATORIAL = [
     ("(n + 2)!/(n - 1)!", "n*(n + 1)*(n + 2)"),
     ("COMB(5, 2)", "10"),
     ("PERM(5, 2)", "20"),
-    # Section 6.9 defines both as ratios of factorials, which are reduced:
+    # Both functions reduce to ratios of factorials.
     # `COMB(x, 2)` is `x!/(2*(x - 2)!)`, which cancels to `x*(x - 1)/2`.
     ("COMB(x, 2)", "x*(x - 1)/2"),
     ("PERM(x, 2)", "x*(x - 1)"),
@@ -336,7 +338,7 @@ def test_a_polynomial_with_integer_coefficients_needs_only_its_normal_form(
 
 
 def test_a_polynomial_with_fractions_may_go_over_one_denominator():
-    assert simp("(1 - x^2)*(105*x^2/2 - 15/2)") == "(1 - x^2)*(105*x^2 - 15)/2"
+    assert simp("(1 - x^2)*(105*x^2/2 - 15/2)") == "15*(1 - x^2)*(7*x^2 - 1)/2"
 
 
 def test_a_high_power_of_a_sum_is_not_multiplied_out_to_be_thrown_away():
@@ -389,16 +391,13 @@ NORMAL_FORM = [
     # `y`, its own primary variable.
     ("(x + 2*y + 1)^3 + z", "x^3 + 3*x^2*(2*y + 1) + 3*x*(2*y + 1)^2 "
                             "+ 8*y^3 + 12*y^2 + 6*y + z + 1"),
-    # The `x^2` coefficient keeps its numeric content, where the original writes
-    # `2*x^2*(y + 3)`. The original is inconsistent here; this follows the
-    # manual's LAPLACIAN example.
-    ("((x + 1)^2 + y)^2 + z", "x^4 + 4*x^3 + x^2*(2*y + 6) + 4*x*(y + 1) "
+    # The coefficients of x and x^2 both have primitive brackets.
+    ("((x + 1)^2 + y)^2 + z", "x^4 + 4*x^3 + 2*x^2*(y + 3) + 4*x*(y + 1) "
                               "+ y^2 + 2*y + z + 1"),
     ("x*((y + 1)^2 + z) + w", "x*(y^2 + 2*y + z + 1) + w"),
     # Off the order list, variables order among themselves alphabetically.
     ("(a + 1)^2 + b", "a^2 + 2*a + b + 1"),
     ("(b + 1)^2 + a", "a + (b + 1)^2"),
-    # The manual's 4.2 exercise.
     ("(5x - 3x + 1)^7 - x", "128*x^7 + 448*x^6 + 672*x^5 + 560*x^4 "
                             "+ 280*x^3 + 84*x^2 + 13*x + 1"),
 ]
@@ -444,12 +443,12 @@ def test_a_shared_denominator_is_the_least_common_one():
     # Denominators that share a factor are not just multiplied together.
     assert (
         simp("x/(a^2 + 2*a + 1) + y/(a^2 + 2*a + 1) + 1/(a + 1)")
-        == "(x + y + a + 1)/(a^2 + 2*a + 1)"
+        == "(x + y + a + 1)/(a + 1)^2"
     )
     assert simp("x/(b^2 - 1) + y/(b^2 - 1) + z/(b + 1)") == "(x + y + z*(b - 1))/(b^2 - 1)"
     assert simp("TAYLOR(ATAN(x), x, a, 2)") == (
         "(a^4*ATAN(a) + 2*a^2*ATAN(a) + ATAN(a) - a*x^2 + x*(3*a^2 + 1) - 2*a^3 - a)"
-        "/(a^4 + 2*a^2 + 1)"
+        "/(a^2 + 1)^2"
     )
 
 
@@ -536,11 +535,10 @@ def test_a_number_common_to_numerator_and_denominator_cancels(text, expected):
     assert simp(text) == expected
 
 
-#: The same rule from the other side: a polynomial's coefficients are rational, so a
-#: number that divides into them goes among them rather than in front. One that
-#: doesn't divide in is a denominator the whole sum shares, and stays in front.
+#: A lone sum has rational rows. A bracket beside another factor
+#: is primitive, with a single scale for the entire product.
 COEFFICIENTS = [
-    ("(m^2 + m + 2)*(m - 1)!/2", "(m^2/2 + m/2 + 1)*(m - 1)!"),
+    ("(m^2 + m + 2)*(m - 1)!/2", "(m^2 + m + 2)*(m - 1)!/2"),
     ("(n^2 + n)/2", "n^2/2 + n/2"),
     ("x*(x - 1)/2", "x*(x - 1)/2"),
     ("z*(x + y)/2", "z*(x + y)/2"),
@@ -555,7 +553,7 @@ COEFFICIENTS = [
 
 
 @pytest.mark.parametrize(("text", "expected"), COEFFICIENTS, ids=str)
-def test_a_number_that_divides_a_sum_is_written_into_it(text, expected):
+def test_a_product_carries_the_content_of_its_brackets(text, expected):
     assert simp(text) == expected
 
 
@@ -566,9 +564,9 @@ def test_a_sum_over_two_powers_of_one_thing_is_written_over_the_higher():
     a quotient into a sum over two powers of the denominator, where the original
     writes one ratio, whose numerator (`1` in the first case) is often the point.
 
-    It applies only where it shortens the sum: `x/SQRT(x + 1) + 1/(x + 1)` over
-    `(x + 1)^(3/2)` is longer. `1/SQRT(x + 1) + 1/(x + 1)` stays too: a sum is written
-    over a root only where the base is its generator, here `x`. The original also leaves
+    Fractional powers of a composite base share a column when the exponents
+    differ by integers. A square root and an integer power occupy separate
+    columns in the last two examples. The original also leaves
     the first case's sum alone if typed directly - the expression has two fixed points,
     and this test follows the original's answer for the question asked.
     """
@@ -591,8 +589,8 @@ def test_no_denominator_carries_a_denominator_of_its_own():
 
 
 def test_the_order_list_decides_what_gets_multiplied_out():
-    """The manual's 4.3 exercise: the same entry expands under one order list and
-    stays as written under another, because the list picks the primary variable."""
+    """The order list picks the primary variable, so the same entry expands
+    under one order and stays as written under another."""
     assert simp("(x + 1)^9 + y", Context(order=("x", "y", "z"))).startswith("x^9")
     assert simp("(x + 1)^9 + y", Context(order=("y", "x", "z"))) == "y + (x + 1)^9"
 
@@ -622,7 +620,8 @@ OVER_ROOTS = [
     ("1 - 1/(SQRT(x) + 1)", "1 - 1/(SQRT(x) + 1)"),
     # A product stays one, as `x*(1 - x^2)` does.
     ("x^(1/3)*(1 - x^(2/3))", "x^(1/3)*(1 - x^(2/3))"),
-    ("(r^2 - (r*y)^(4/3))*(r*y)^(2/3)/r^2", "(r^2 - (r*y)^(4/3))*(r*y)^(2/3)/r^2"),
+    # The cube of the root is r*y. One r cancels on the input domain.
+    ("(r^2 - (r*y)^(4/3))*(r*y)^(2/3)/r^2", "(r - y*(r*y)^(1/3))*(r*y)^(2/3)/r"),
     ("SQRT(x)*(y + 1)", "SQRT(x)*(y + 1)"),
     # DUG newsletter 60, ROSETTE.DFW: the deltoid's `x = t*(r^2 - t^2)/r^2` at
     # `t = (y^2*r^2/x)^(1/3)`. Derive 6 gives `SIGN(x^(2/3))*ABS(r*y)^(2/3)/x^(1/3) -
@@ -688,7 +687,19 @@ CONJUGATES = [
     ("1/(SQRT(q^2 + 1) - q)^2", "(SQRT(q^2 + 1) + q)^2"),
     ("#i/(SQRT(q^2 + 4) - q)", "#i*(SQRT(q^2 + 4) + q)/4"),
     ("t^2 - 4/(SQRT(a^2 + 1) + a)", "-4*SQRT(a^2 + 1) + 4*a + t^2"),
-    # The norm is cancelled by what stands above.
+    # The norm is cancelled by what stands above. The same generator
+    # occurs outside and under a root, even when it contains a product.
+    (
+        "SIN((a+1)*(t+1))/(SQRT(x+SIN((a+1)*(t+1)))+SQRT(x))",
+        "SQRT(SIN((a + 1)*(t + 1)) + x) - SQRT(x)",
+    ),
+    ("2^y/(SQRT(x+2^y)+SQRT(x))", "SQRT(2^y + x) - SQRT(x)"),
+    ("(x^3-y^2)/(x^(3/2)+y)", "x^(3/2) - y"),
+    # The norm uses ABS(x+1)^2 = (x+1)^2 before collecting.
+    (
+        "1/(ABS(x+1)+1+SQRT(x^2+2*x+3+2*ABS(x+1)))",
+        "-ABS(x + 1) + SQRT(2*ABS(x + 1) + x^2 + 2*x + 3) - 1",
+    ),
     ("(q^2 + 1)/(SQRT(q^2 + 2) - 1)", "SQRT(q^2 + 2) + 1"),
     ("(x + 1)/(SQRT(x + 2) + 1)", "SQRT(x + 2) - 1"),
     ("(x^2 - 1)/(x - SQRT(2*x^2 - 1))", "-SQRT(2*x^2 - 1) - x"),
@@ -704,7 +715,7 @@ CONJUGATES = [
         "-(a*SQRT(-3*x^2 + 6*a*x + 9*a^2) + x*SQRT(-x^2 + 2*a*x + 3*a^2) + a*SQRT(-x^2"
         " + 2*a*x + 3*a^2) - SQRT(3)*x^2 - (1 - 4*SQRT(3))*a*x - (SQRT(3) - 5)*a^2)"
         "/(SQRT(3)*SQRT(-x^2 + 2*a*x + 3*a^2) - x + 5*a)",
-        "-SQRT(-x^2 + 2*a*x + 3*a^2)/2 - SQRT(3)*x/2 + (SQRT(3)/2 - 1)*a",
+        "-SQRT(-x^2 + 2*a*x + 3*a^2)/2 - SQRT(3)*x/2 + (SQRT(3) - 2)*a/2",
     ),
     # Conjugates on one side, as often as both occur, and a cube root's cofactor.
     ("(SQRT(a^2 + 1) + a)*(SQRT(a^2 + 1) - a)", "1"),
@@ -731,7 +742,7 @@ CONJUGATES = [
     ),
     (
         "(SQRT(y) + 1)*(SQRT(y) + 2)/((y^(3/2) + SQRT(y))*(y^2 + y))",
-        "(SQRT(y) + 1)*(SQRT(y) + 2)/((y^(3/2) + SQRT(y))*(y^2 + y))",
+        "(SQRT(y) + 1)*(SQRT(y) + 2)/(y^(3/2)*(y + 1)^2)",
     ),
     ("1/(SQRT(x) + 1)", "1/(SQRT(x) + 1)"),
     ("(1 - x)/(SQRT(x + 2) + 1)", "(1 - x)/(SQRT(x + 2) + 1)"),
@@ -743,6 +754,8 @@ CONJUGATES = [
 #: a sum above cancels one in it. A reciprocal exponential is such a denominator; `x^(-n)`
 #: is none, as `x^n` may be undefined where it is 0.
 OVER_ONE_LINE = [
+    ("2^(-b*t)/(a-b)-2^(-a*t)/(a-b)", "(2^(-b*t) - 2^(-a*t))/(a - b)"),
+    ("#e^(-b*t)/(a-b)-#e^(-a*t)/(a-b)", "(#e^(-b*t) - #e^(-a*t))/(a - b)"),
     ("1/(1 + 1/x)", "x/(x + 1)"),
     ("(1/x + 1)/(1/y + 1)", "y*(x + 1)/(x*(y + 1))"),
     ("1/(1 + 1/x)^2", "x^2/(x + 1)^2"),
@@ -890,6 +903,40 @@ def test_a_root_of_a_power_is_not_the_power_of_the_root():
     )
     positive = declared("v :epsilon Real (0, inf)")
     assert simp(f"({numerator})/({denominator})", positive) == "1"
+
+
+def test_square_reduction_agrees_with_polynomial_remainders():
+    x, y, t, u = sp.symbols("x y t u")
+    rules = [(t, (u + x)**2), (u, 1 - y**2)]
+    for n in range(9):
+        polynomial = (t**n + u**n) * (t + x) + 1
+        expected = polynomial
+        for symbol, square in rules:
+            expected = sp.rem(expected, symbol**2 - square, symbol)
+        assert squares_reduced(polynomial.expand(), rules) == expected.expand()
+    # Decline before expanding or building an enormous integer.
+    assert squares_reduced(t**(10**10), rules) is None
+    assert squares_reduced(t**(10**10), [(t, sp.Integer(2))]) is None
+
+
+def test_conjugation_is_a_polynomial_identity():
+    """Check the norm independently by multiplication, including at a
+    vanishing root. A call in a coefficient keeps its argument."""
+    x, y = sp.symbols("x y", real=True)
+    call = sp.sin((x + 1) * (y + 1))
+    root = sp.sqrt(x)
+    for total in (root + call, x * (root + y) + 1, root + sp.sqrt(y), root**3 + y):
+        pairs = conjugates(total)
+        assert pairs
+        for other, norm in pairs:
+            assert sp.expand(total * other - norm) == 0
+            assert (total * other - norm).subs(x, 0).expand() == 0
+    assert conjugates(root + call) == [(root - call, x - call**2)]
+    # No real assumption on z. The norm must keep the modulus.
+    bars = sp.Abs(sp.Symbol("z"))
+    assert conjugates(root + bars) == [(root - bars, x - bars**2)]
+    # Flipping a root inside a reciprocal could introduce a pole at x=1.
+    assert not conjugates(1 / (root + 1) + root / (root + 1))
 
 
 def test_conjugates_in_a_logarithm_are_multiplied():
@@ -1074,6 +1121,17 @@ def test_the_rewrites_hold_a_power_past_reach_as_a_symbol():
 #: sees one generator and does not multiply out its argument, which is written as it is
 #: alone.
 SEALED_KERNELS = [
+    *(
+        (f"a + {head}((a+1)*(t+1))", f"{head}((a + 1)*(t + 1)) + a")
+        for head in ("#e^", "2^", "ABS", "SIGN")
+    ),
+    ("x+(x+ABS(x+1))^2", "2*x*ABS(x + 1) + 2*x^2 + 3*x + 1"),
+    ("y+(1+ABS(x+1))^2", "2*ABS(x + 1) + x^2 + 2*x + y + 2"),
+    (
+        "y+(1+ABS(x+1))^4",
+        "4*(x^2 + 2*x + 2)*ABS(x + 1) + x^4 + 4*x^3 + 12*x^2 + 16*x + y + 8",
+    ),
+    ("SQRT(SIN((a+1)*(t+1))^2+2*SIN((a+1)*(t+1))+1)", "SIN((a + 1)*(t + 1)) + 1"),
     ("a + SIN((a^2 + 1)*(t^2 - 4))", "SIN((a^2 + 1)*(t^2 - 4)) + a"),
 ]
 
@@ -1124,48 +1182,16 @@ def test_a_seal_records_a_step_whose_result_changes_as_its_kernels_go_back(
     assert [entry.split(":")[:2] for entry in record] == [["expanding", " exponential"]]
 
 
-def _rule_tables():
-    directed = pipeline._DIRECTED.values()
-    return [
-        pipeline._IDENTITIES,
-        *(rules for directions in directed for rules in directions.values()),
-    ]
-
-
-def test_no_rewrite_changes_a_lone_variable_or_a_rational_number():
-    """Every rule of the kernel layer rewrites a call, a power, a sum or a product, or a
-    constant such as `#i`: each returns a lone variable or a rational number as it is,
-    under any setting. `_rewritten` relies on this to return one without the rules."""
-    lone = [
-        sp.Symbol("x", real=True),
-        sp.Symbol("z"),
-        sp.Symbol("n", integer=True, positive=True),
-        sp.Dummy("answer"),
-        sp.Integer(0),
-        sp.Integer(-7),
-        sp.Rational(22, 7),
-    ]
-    contexts = [
-        Context(),
-        Context(precision=Precision.APPROXIMATE),
-        Context(branch=Branch.ANY),
-    ]
-    for value in lone:
-        for context in contexts:
-            for table in _rule_tables():
-                assert pipeline._applied(value, table, context) is value
-
-
 def test_a_lone_variable_or_a_rational_number_goes_through_no_rewrite(monkeypatch):
-    def applied(expression, rules, context):
+    def applied(self, expression):
         raise AssertionError(f"a rule was applied to {expression}")
 
-    monkeypatch.setattr(pipeline, "_applied", applied)
+    monkeypatch.setattr(pipeline._Builder, "region", applied)
     for value in (sp.Symbol("x", real=True), sp.Dummy("answer"), sp.Rational(-3, 2)):
         for context in (Context(), Context(logarithm=Direction.EXPAND)):
-            assert pipeline._rewritten(value, context) is value
+            assert pipeline._constructed(value, context) is value
     with pytest.raises(AssertionError, match="a rule was applied"):
-        pipeline._rewritten(sp.I, Context())
+        pipeline._constructed(sp.I, Context())
 
 
 def test_a_definition_is_written_out_however_much_work_it_is(monkeypatch):
@@ -1180,7 +1206,7 @@ def test_a_definition_is_written_out_however_much_work_it_is(monkeypatch):
         (sp.sign(sp.sinh(x)), sp.sign(x)),
         (sp.exp(x * sp.log(y)), y**x),
     ):
-        assert pipeline._rewritten(value, Context()) == written
+        assert pipeline._constructed(value, Context()) == written
 
 
 def test_numbers_over_roots_are_looked_for_before_a_walk_that_rewrites_only_them():
@@ -1262,7 +1288,7 @@ DOMAINS = [
     # arguments the identity doesn't hold (`SIGN` is no longer `±1`), so the pair stays.
     ("ATAN(1/t) + ATAN(t)", "pi*SIGN(t)/2", None),
     ("ATAN(1/x) + ATAN(x)", "ATAN(1/x) + ATAN(x)", COMPLEX_X),
-    # `ACOT(z)` is `pi/2 - ATAN(z)` by definition (section 6.4), for every `z`.
+    # `ACOT(z)` is `pi/2 - ATAN(z)` by definition for every `z`.
     ("ACOT(x) + ATAN(x)", "pi/2", COMPLEX_X),
 ]
 
@@ -1283,7 +1309,7 @@ INTERVALS = [
     ("ABS(x - 1)", "1 - x", "x :epsilon Real (0, 1]"),
     ("MAX(x, 1)", "1", "x :epsilon Real (0, 1)"),
     ("MIN(x, 1)", "x", "x :epsilon Real (0, 1)"),
-    # Bounds are checked before `MAX` is rewritten as the closed form of 6.7, so a
+    # Bounds are checked before `MAX` is rewritten in closed form, so a
     # bound that decides the larger argument returns it. Otherwise the formula is
     # left, its absolute value undecidable for the same reason.
     ("MAX(x, 1)", "ABS(x - 1)/2 + x/2 + 1/2", "x :epsilon Real (0, 2)"),
@@ -1656,8 +1682,8 @@ SIGNED = [
     ("SIGN(1/ABS(x))", "1", None),
     ("SIGN(1/(x + y))", "SIGN(x + y)", None),
     ("SIGN(1/z)", "SIGN(1/z)", declared("z :epsilon Complex")),
-    # At zero the identities above are only conventions (`SIGN(0)` is zero, so one
-    # side is undefined there); a declaration excluding zero makes them exact.
+    # A quotient with a zero denominator is undefined, even though SIGN(0)
+    # is ±1. A declaration excluding zero makes these identities exact.
     ("ABS(x)*SIGN(x)", "x", POSITIVE_X),
     ("SIGN(x)^2", "1", POSITIVE_X),
     ("x/ABS(x)", "1", POSITIVE_X),
@@ -1752,7 +1778,7 @@ TRIGONOMETRY = [
     ("SQRT((1 + COS(y))/2)", "ABS(COS(y/2))", None),
     ("ATAN(1, 1)", "pi/4", None),
     # Complementary arcs of one argument sum to a right angle. `ACOT(t)` is
-    # `pi/2 - ATAN(t)` (section 6.4), with values from 0 to `pi`, so the tangent pair
+    # `pi/2 - ATAN(t)`, with values from 0 to `pi`, so the tangent pair
     # is a right angle whatever the sign of `t`, as in TRIG.DMO.
     ("ASIN(x) + ACOS(x)", "pi/2", None),
     ("ASEC(x) + ACSC(x)", "pi/2", None),
@@ -1811,7 +1837,7 @@ TRIGONOMETRY = [
     # Not where the radius may be 0 or depend on the coordinate.
     ("ATAN(x, SQRT(a^2 - x^2))", "ATAN(x, SQRT(a^2 - x^2))", None),
     ("ATAN(x, SQRT(x^2 - 1))", "ATAN(x, SQRT(x^2 - 1))", None),
-    # The reciprocal arcs are defined (6.4) as `ASEC(z) = ACOS(1/z)` and
+    # The reciprocal arcs are defined as `ASEC(z) = ACOS(1/z)` and
     # `ACSC(z) = ASIN(1/z)` for any `z`, so need no domain. Neither appears in
     # answers.
     ("ASEC(1/x)", "ACOS(x)", None),
@@ -1867,9 +1893,9 @@ TRIGONOMETRY = [
      Context(trigonometry=Direction.EXPAND)),
     ("SIN(a + b)*SIN(a - b)", "COS(b)^2 - COS(a)^2",
      Context(trigonometry=Direction.EXPAND)),
-    # Multiplied out, nothing reduces, so the product stays.
-    ("COS(x + 1)*SIN(x + 1)", "(COS(1)*COS(x) - SIN(1)*SIN(x))*(SIN(1)*COS(x) + "
-     "COS(1)*SIN(x))", Context(trigonometry=Direction.EXPAND)),
+    # The two circle relations also apply to a constant and a variable.
+    ("COS(x + 1)*SIN(x + 1)", "2*SIN(1)*COS(1)*COS(x)^2 + (2*COS(1)^2 - 1)*SIN(x)*COS(x)"
+     " - SIN(1)*COS(1)", Context(trigonometry=Direction.EXPAND)),
     ("SIN(3*x)/SIN(x)", "3 - 4*SIN(x)^2", Context(trigonometry=Direction.EXPAND)),
     ("SIN(x)*COS(x)", "SIN(2*x)/2", Context(trigonometry=Direction.COLLECT)),
     ("COS(x)^2", "1 - SIN(x)^2", Context(trigpower=TrigPower.SINES)),
@@ -1928,8 +1954,10 @@ def test_a_tower_of_nested_trigonometric_calls_comes_back_in_seconds():
     cosines. Trigonometric identities and multiplying out are not tried on the third
     step, which took them minutes; it comes back as it stands."""
     steps = simp("ITERATES(x - (COS(x) - x)/DIF(COS(x) - x, x), x, 1, 3)")
-    assert steps.startswith("[1, (COS(1) - 1)/(SIN(1) + 1) + 1, ")
-    assert "COS(1 - (COS(1) - 1)/(-SIN(1) - 1))" in steps
+    first = simp("1 - (COS(1) - 1)/(-SIN(1) - 1)")
+    assert steps.startswith(f"[1, {first}, ")
+    # The first iterate has the same form inside the next cosine.
+    assert f"COS({first})" in steps
 
 
 def test_a_hyperbolic_function_of_a_trigonometric_one_keeps_the_latter():
@@ -2037,8 +2065,7 @@ def test_arctangents_of_numbers_add_up(text, expected, context):
 
 
 #: Sines and cosines of integer multiples of one angle are reduced together and
-#: written in the shorter of two canonical forms: a sum of functions of multiples, or
-#: a polynomial in one of the two functions.
+#: compared in frequency and polynomial coordinates.
 MULTIPLE_ANGLES = [
     # `trigsimp` rewrites only the last term and leaves the sum half done.
     ("SIN(x)^6 + COS(x)^6 + 3*SIN(x)^2*COS(x)^2", "1"),
@@ -2053,8 +2080,8 @@ MULTIPLE_ANGLES = [
     ("SIN(5*x)/SIN(x)", "2*COS(2*x) + 2*COS(4*x) + 1"),
     ("(COS(x) + COS(3*x))/COS(2*x)", "2*COS(x)"),
     ("SIN(3*x)/SIN(x) + 1", "4*COS(x)^2"),
-    # Nothing cancels in these, and there is no shorter form.
-    ("SIN(x)^4 + COS(x)^4", "COS(x)^4 + SIN(x)^4"),
+    # One nonconstant column in the series instead of two fourth powers.
+    ("SIN(x)^4 + COS(x)^4", "COS(4*x)/4 + 3/4"),
     ("SIN(x)*COS(2*x)", "SIN(x)*COS(2*x)"),
     ("SIN(3*x)/SIN(y)", "SIN(3*x)/SIN(y)"),
 ]
@@ -2332,6 +2359,8 @@ def test_a_root_shown_in_decimals_keeps_its_content(text, expected):
 #: A radicand, or any argument, is reduced by `SIN(z)^2 + COS(z)^2 = 1` as it would be
 #: on its own: the speed along a curve of VIVPROJ.dfw (Derive User Group Newsletter 28).
 REDUCED_ARGUMENTS = [
+    ("SIN((x^2-1)/(x-1))^2+COS(x+1)^2", "1"),
+    ("SIN(SQRT(3+2*SQRT(2)))^2+COS(1+SQRT(2))^2", "1"),
     (
         "SQRT(1024*COS(t)^6 + 1024*SIN(t)^6 - 3072*SIN(t)^4 + 2304*SIN(t)^2 + 1024)",
         "16*SQRT(3*COS(t)^2 + 5)",
@@ -2421,6 +2450,7 @@ def test_a_call_of_a_complex_angle_keeps_its_value(text, expected):
     answer = simplify(parse(text), Context())
     if expected is not None:
         assert answer.text == expected
+        assert simp(answer.text) == expected
     typed, written = (
         complex(to_sympy(node, Context()).evalf(30))
         for node in (parse(text), answer.node)
@@ -2449,8 +2479,8 @@ LOGARITHMS = [
     # `e` and `i` are ordinary variables; only `#e` and `#i` are the constants.
     ("LN(e)", "LN(e)", None),
     ("i^2", "i^2", None),
-    # Auto is 6.2's mixed direction: a sum of logarithms collects into one, and a
-    # logarithm of a power comes apart. The latter is done even though it is
+    # Auto collects a sum of logarithms into one and splits a logarithm of a
+    # power. The latter is done even though it is
     # longer, just as `SQRT(12)` becomes `2*SQRT(3)`. Collect keeps the power.
     ("LN(256)", "8*LN(2)", None),
     ("8*LN(2)", "8*LN(2)", None),
@@ -2596,8 +2626,8 @@ def test_a_long_rational_coefficient_of_a_logarithm_stays_outside():
 @pytest.mark.parametrize(
     ("text", "expected", "branch"),
     [
-        # The principal cube root, in 4.5's rectangular form: Derive answers
-        # `1 + SQRT(3)*#i` and approximates it as `1 + 1.73205*#i`.
+        # Derive gives the principal cube root in rectangular form,
+        # `1 + SQRT(3)*#i`, and approximates it as `1 + 1.73205*#i`.
         ("(-8)^(1/3)", "1 + SQRT(3)*#i", Branch.PRINCIPAL),
         ("(-8)^(1/3)", "-2", Branch.REAL),
         ("SQRT(x^2)", "ABS(x)", Branch.PRINCIPAL),
@@ -2724,12 +2754,19 @@ def test_a_logarithm_of_a_number_keeps_a_rational_argument(text, expected):
 _COLLECT = Context(logarithm=Direction.COLLECT)
 _EXPAND = Context(logarithm=Direction.EXPAND)
 
-#: Sums of logarithms in normal form (see `logarithms.logarithms_written`): every
+#: Sums of logarithms in normal form (see `logarithms.LogView`): every
 #: positive factor split out of its argument, the coefficients of one base collected, a
 #: conjugate counted as the reciprocal of its partner, and the positive bases joined
 #: again into a logarithm whose coefficient they are whole multiples of. One case per
 #: mechanism and direction, and the inputs that took Simplify more than one pass before.
 LOGARITHM_SUMS = [
+    # Collect coefficients before joining. The two logs first meet
+    # in the constant term or in the coefficient of x.
+    ("(x+1)*LN(2)-x*LN(2)+LN(3)", "LN(6)", None),
+    ("(x+1)*LN(2)+x*LN(3)", "LN(6)*x + LN(2)", None),
+    ("(x+y)*LN(3)+(x-y)*LN(2)", "LN(6)*x + LN(3/2)*y", None),
+    ("x*LN(2)+(y+1)^5*LN(3)", "LN(2)*x + LN(3)*(y + 1)^5", None),
+    ("(x+1)^3*LN(2)+(x+1)^2*LN(3)", "(LN(2)*x + LN(6))*(x + 1)^2", None),
     # A positive factor comes out; a whole multiple goes back in, a fraction stays out,
     # and one argument takes it to the lowest power, the one of highest degree first.
     ("LN(x^2 + 1) - LN(x)", "-LN(x/(x^2 + 1))", None),
@@ -2807,8 +2844,8 @@ LOGARITHM_SUMS = [
     # sees the joined logarithm as one sealed kernel and does not multiply out its
     # argument, from which the next split would take a different factor out.
     ("a + LN(t^2 - 4) + LN(a^2 + 1)", "LN((a^2 + 1)*(t^2 - 4)) + a", None),
-    # A number times a sum that a rule left is one sum with the rest: trigsimp writes
-    # `3*LN(COS(t)*#e^a)` as `3*(a + LN(COS(t)))`.
+    # Splitting LN(COS(t)*#e^a) contributes to both the LN(COS(t)) row
+    # and the ordinary terms. Both receive the coefficient 3.
     (
         "3*LN(COS(t)*#e^a) + 3*LN(a^2 + 1) + LN(t)",
         "3*LN((a^2 + 1)*COS(t)) + LN(t) + 3*a",
@@ -2816,7 +2853,7 @@ LOGARITHM_SUMS = [
     ),
     # Collect joins fractions in as roots, also of numbers; Expand joins nothing.
     ("LN(x)/2 + LN(y^2 + 1)", "LN(SQRT(x)*(y^2 + 1))", _COLLECT),
-    ("LN(x)/(LN(y)/2 + LN(2)/3)", "LN(x)/LN(2^(1/3)*SQRT(y))", _COLLECT),
+    ("LN(x)/(LN(y)/2 + LN(2)/3)", "2*LN(x)/LN(2^(2/3)*y)", _COLLECT),
     ("LN(x^2 + 1) - LN(x)", "-LN(x/(x^2 + 1))", _COLLECT),
     ("3/2*LN(9) - LN(x)", "-LN(x/27)", _COLLECT),
     ("LN(x*(SQRT(q^2 + 1) + q))/2 + LN(SQRT(q^2 + 1) - q)/2", "LN(SQRT(x))", _COLLECT),
@@ -2923,9 +2960,9 @@ def test_a_sum_of_logarithms_beyond_the_bounds_is_joined_without_search():
     assert time.perf_counter() - start < 2
 
 
-#: Section 4.5's rectangular form, and three cases it doesn't cover: a symbolic base;
-#: a fifth root, which would need nested radicals; and a seventh, which would need a
-#: cosine, i.e. the polar form the rule avoids.
+#: Three cases stay as powers. The base can be symbolic, a fifth root would
+#: need nested radicals, and a seventh root would need a cosine, bringing
+#: back the polar form the rule avoids.
 RECTANGULAR = [
     ("(1 + #i)^3", "-2 + 2*#i"),
     ("(-8)^(2/3)", "-2 + 2*SQRT(3)*#i"),
@@ -3021,6 +3058,12 @@ def test_complex_powers_are_real_radicals_where_a_part_cancels(text, expected):
 #: as `-#i*SQRT(-a)` would be wrong there. A part that isn't plainly real, as `LN(x)`
 #: isn't, leaves the root as it is.
 RECTANGULAR_ROOTS = [
+    (
+        "SQRT(1+#i)+x*(-1)^(13/40)*SQRT(1+#i)",
+        "(-1)^(13/40)*SQRT(1 + #i)*x + SQRT(2)*SQRT(SQRT(2) + 1)/2"
+        " + SQRT(2)*#i*SQRT(SQRT(2) - 1)/2",
+        None,
+    ),
     (
         "SQRT(1 + 2*#i)",
         "SQRT(2)*SQRT(SQRT(5) + 1)/2 + SQRT(2)*#i*SQRT(SQRT(5) - 1)/2",
@@ -3155,8 +3198,7 @@ def test_a_complex_number_is_its_real_part_plus_its_imaginary_part(text, expecte
     assert simp(text) == expected
 
 
-#: A value with a variable is its real part plus its imaginary part too, each in normal
-#: form, `#i` being the most main generator of a sum.
+#: The coefficients of 1 and #i each have their own normal form.
 RECTANGULAR_VALUES = [
     ("(a + #i*b)^2", "a^2 - b^2 + 2*#i*a*b"),
     ("#i*(a + #i*b)", "-b + #i*a"),
@@ -3182,13 +3224,13 @@ RECTANGULAR_VALUES = [
     # The identities see the two parts.
     ("1/(COS(x) + #i*SIN(x))", "COS(x) - #i*SIN(x)"),
     # A power or product is multiplied out while its length can still be read.
-    ("(x + #i)^4", "x^4 - 6*x^2 + 1 + #i*(4*x^3 - 4*x)"),
+    ("(x + #i)^4", "x^4 - 6*x^2 + 1 + 4*#i*(x^3 - x)"),
     ("1/(x + #i)^300", "1/(x + #i)^300"),
     ("(x + #i)^2000", "(x + #i)^2000"),
     ("(2 + #i)^3000*x", "(2 + #i)^3000*x"),
     ("(a + b*#i + c + d*#i + x)^12", "(x + a + c + #i*(b + d))^12"),
-    # A sign the printer takes out of a sum leaves the imaginary part as it is.
-    ("y*(#i*(COS(x) - 1) - SQRT(2))/2", "-y*(SQRT(2) - #i*(COS(x) - 1))/2"),
+    # A minus taken out of a sum negates both rectangular coefficients.
+    ("y*(#i*(COS(x) - 1) - SQRT(2))/2", "-y*(SQRT(2) + #i*(1 - COS(x)))/2"),
     # A number is proved real like any kernel, and a power of a negative one is not.
     ("1/((-8)^(1/3) - 1 + SQRT(3)*#i)", "-SQRT(3)*#i/6"),
     ("1/((-1)^(1/4) - SQRT(2)/2 + SQRT(2)*#i/2)", "-SQRT(2)*#i/2"),
@@ -4071,14 +4113,14 @@ def test_a_heading_heads_its_column_only_while_it_is_a_heading():
 #: multiplied out, the content of a numerator taken out of the sums inside its terms,
 #: and a logarithm split off where a coefficient multiplied it.
 SETTLED_AT_ONCE = [
-    ("(-6144*t*#e^(3*t) + 1536*#e^(3*t))*#e^(-4*t)", "#e^(-t)*(1536 - 6144*t)"),
+    ("(-6144*t*#e^(3*t) + 1536*#e^(3*t))*#e^(-4*t)", "1536*#e^(-t)*(1 - 4*t)"),
     ("1536*(1 - 4*t)*#e^(-t)", "1536*#e^(-t)*(1 - 4*t)"),
-    ("6*t*#e^(-t) + 3*#e^(-t)", "#e^(-t)*(6*t + 3)"),
-    ("x^3*SIGN(3 - x)/3 - 9*SIGN(3 - x)", "(x^3/3 - 9)*SIGN(3 - x)"),
-    ("INT(x^2*SIGN(3 - x), x)", "(x^3/3 - 9)*SIGN(3 - x)"),
+    ("6*t*#e^(-t) + 3*#e^(-t)", "3*#e^(-t)*(2*t + 1)"),
+    ("x^3*SIGN(3 - x)/3 - 9*SIGN(3 - x)", "(x^3 - 27)*SIGN(3 - x)/3"),
+    ("INT(x^2*SIGN(3 - x), x)", "(x^3 - 27)*SIGN(3 - x)/3"),
     ("(SIN(a) + 2)^3/3 - 8/3", "SIN(a)^3/3 + 2*SIN(a)^2 + 4*SIN(a)"),
-    ("(8*x^2*y + 12*x^2 + 2*x + 2)/(z + 1)", "2*(x^2*(4*y + 6) + x + 1)/(z + 1)"),
-    ("-2*(x^2*(8*y + 12) + x + 1)/(z + 1)", "-2*(x^2*(8*y + 12) + x + 1)/(z + 1)"),
+    ("(8*x^2*y + 12*x^2 + 2*x + 2)/(z + 1)", "2*(2*x^2*(2*y + 3) + x + 1)/(z + 1)"),
+    ("-2*(x^2*(8*y + 12) + x + 1)/(z + 1)", "-2*(4*x^2*(2*y + 3) + x + 1)/(z + 1)"),
     ("x + LN(2/(#e^x + 1))/a", "LN(2/(#e^x + 1))/a + x"),
 ]
 
@@ -4129,8 +4171,8 @@ def test_an_equation_with_an_infinite_side_and_a_variable_stands():
 def test_multiple_angles_are_transformed_under_auto_only_where_that_cancels(
     text, expected
 ):
-    """Section 6.3: Auto applies only the transformations that clearly yield a
-    cancellation. INT_APPS.MTH's FOURIER series keep their harmonics."""
+    """Auto requires a clear cancellation, so the FOURIER series in INT_APPS.MTH
+    keep their harmonics."""
     assert simp(text) == expected
 
 
@@ -4271,16 +4313,16 @@ DERIVE_FORMS = [
     ("x*#e^x + #e^x", "#e^x*(x + 1)", None),
     ("x*2^x + 2^x", "2^x*(x + 1)", None),
     ("SIN(x)*#e^x + #e^x", "#e^x*(SIN(x) + 1)", None),
-    ("#e^x*SIN(x)/2 - #e^x*COS(x)/2", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
-    ("(SIN(x) - COS(x))*#e^x/2", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
-    ("(x*SIN(x) - COS(x))*#e^x/2", "#e^x*(x*SIN(x)/2 - COS(x)/2)", None),
+    ("#e^x*SIN(x)/2 - #e^x*COS(x)/2", "#e^x*(SIN(x) - COS(x))/2", None),
+    ("(SIN(x) - COS(x))*#e^x/2", "#e^x*(SIN(x) - COS(x))/2", None),
+    ("(x*SIN(x) - COS(x))*#e^x/2", "#e^x*(x*SIN(x) - COS(x))/2", None),
     (
         "-a*#e^(a*x)/(2*x) - #e^(a*x)/(2*x^2)",
         "-#e^(a*x)*(a*x + 1)/(2*x^2)",
         None,
     ),
-    ("INT(#e^x*SIN(x), x)", "#e^x*(SIN(x)/2 - COS(x)/2)", None),
-    ("INT(#e^x*COS(x), x)", "#e^x*(COS(x)/2 + SIN(x)/2)", None),
+    ("INT(#e^x*SIN(x), x)", "#e^x*(SIN(x) - COS(x))/2", None),
+    ("INT(#e^x*COS(x), x)", "#e^x*(COS(x) + SIN(x))/2", None),
     ("(x^2 + 1)*#e^x/2", "#e^x*(x^2 + 1)/2", None),
     ("x*#e^x/2 + #e^x/2", "#e^x*(x + 1)/2", None),
     ("y - x*#e^(-y) - #e^(-y)", "y - #e^(-y)*(x + 1)", None),

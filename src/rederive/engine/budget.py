@@ -63,10 +63,10 @@ __all__ = [
     "SUMMED",
     "TABLED",
     "TRANSFORMED",
-    "TRIGONOMETRIC",
     "OutOfWork",
     "budgeted",
     "counted",
+    "exhaustions",
     "uncounted",
     "within",
 ]
@@ -84,12 +84,6 @@ _T = TypeVar("_T")
 #: that ends is 1.3 million units in the suite and 4.0 million in the worksheets (a
 #: difference of two answers simplified); a fold, 43,000.
 REWRITING = 5_000_000
-
-#: One rule of Simplify that rewrites trigonometric calls through sympy's `trigsimp`
-#: (directly, or over a common half angle). The most such a rule needs where its result
-#: is kept is 1.3 million units in the suite and 1.4 million in the worksheets; where it
-#: changes nothing, it runs up to 4.9 million units first, a dozen seconds.
-TRIGONOMETRIC = 2_000_000
 
 #: A limit that judges whether a definite integral converges at an end. None that ends
 #: needs as much as 0.2 million units, in the suite or the worksheets.
@@ -144,10 +138,11 @@ class _Meter:
     """The work of one thread: the units of work done while a budget runs, and the
     count at which each running budget is spent, outermost first."""
 
-    __slots__ = ("count", "ends", "end", "calls")
+    __slots__ = ("count", "ends", "end", "calls", "exhaustions")
 
     def __init__(self) -> None:
         self.count = 0
+        self.exhaustions = 0
         self.ends: list[int] = []
         #: The count at which the innermost budget is spent (the least of `ends`).
         self.end = 0
@@ -186,6 +181,7 @@ def within(limit: int, compute: Callable[[], _T]) -> _T | None:
         _restore(globals_before)
         if level and meter.count >= meter.ends[level - 1]:
             raise
+        meter.exhaustions += 1
         return None
     finally:
         del meter.ends[level:]
@@ -223,6 +219,16 @@ def uncounted(compute: Callable[[], _T]) -> _T:
         return compute()
     finally:
         meter.count, meter.ends, meter.end, meter.calls = saved
+
+
+def exhaustions() -> int:
+    """Number of optional operations interrupted in this thread.
+
+    A missed optimization inside a calculation can invalidate a containing
+    projection. The count survives the context copy made by each budget.
+    """
+    meter = getattr(_threads, "meter", None)
+    return 0 if meter is None else meter.exhaustions
 
 
 def budgeted() -> bool:

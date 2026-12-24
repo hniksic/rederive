@@ -1422,13 +1422,13 @@ VECTOR_CALCULUS = [
     # A vector of variables gives custom Cartesian coordinates, any number of them.
     ("GRAD(c*w + x^2 + y^3 + z^4, [w, x, y, z])", "[c, 2*x, 3*y^2, 4*z^3]"),
     ("GRAD(x*y, [x, y])", "[y, x]"),
-    ("DIV([y^2*z^3, 2*x*y*z^3, 3*x*y^2*z^2])", "x*(6*y^2*z + 2*z^3)"),
-    # Degree one in the main variable, so the normal form writes `x` times its
-    # coefficient, keeping the numeric content, as the manual's answer does. Derive is
+    ("DIV([y^2*z^3, 2*x*y*z^3, 3*x*y^2*z^2])", "2*x*(3*y^2*z + z^3)"),
+    # The numeric content of a bracket belongs to the whole product.
+    # This applies to every power of the main variable. Derive is
     # inconsistent here: it gives `x*(2*y + 6)` for `2*x*y + 6*x` but `2*x^2*(y + 3)`
     # when expanding `((x + 1)^2 + y)^2`, so no single form matches everything.
     # LAPLACIAN is DIV of GRAD, so the two agree.
-    ("LAPLACIAN(x*y^2*z^3)", "x*(6*y^2*z + 2*z^3)"),
+    ("LAPLACIAN(x*y^2*z^3)", "2*x*(3*y^2*z + z^3)"),
     ("CURL([y^2, 2*x*z, 0])", "[-2*x, 0, 2*z - 2*y]"),
     # The curl of a plane field is a number, not the vector `[0, 0, w]`.
     ("CURL([v^2, u], [[u, v], [1, 1]])", "1 - 2*v"),
@@ -1964,11 +1964,11 @@ STRUCTURE = [
     ("TERMS(x*(a + b)^2 + c, Trivial)", "[a^2*x, 2*a*b*x, b^2*x, c]"),
     ("DIM(TERMS(EXPAND((x + 1)^3)))", "4"),
     # The argument is taken apart as Simplify gives it, its like terms collected, while
-    # an expansion asked for stays expanded: a sum built with `SUM` has one term per
-    # power.
+    # an expansion asked for stays expanded. The three powers in the sums
+    # below share the bracket y + z, so they form a single product.
     ("TERMS(x*(2*y + z) + x*(3*y + z) + x^2*z)", "[x^2*z, x*(5*y + 2*z)]"),
     ("TERMS(EXPAND(x*(2*y + z) + x*(3*y + z) + x^2*z))", "[x^2*z, 5*x*y, 2*x*z]"),
-    ("DIM(TERMS(SUM(x^k*(k*y + z), k, 1, 3) + SUM(x^k*(y + k*z), k, 1, 3)))", "3"),
+    ("DIM(TERMS(SUM(x^k*(k*y + z), k, 1, 3) + SUM(x^k*(y + k*z), k, 1, 3)))", "1"),
     ("TERMS(FACTOR(x^2 - 1))", "[(x + 1)*(x - 1)]"),
     # A logical formula's terms are the disjuncts of its disjunctive normal form; a
     # relation is one term.

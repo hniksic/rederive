@@ -1,5 +1,8 @@
 """The math engine: expression trees in, expression trees out.
 
+See docs/ARCHITECTURE.md for the history of the
+simplifier, the worker protocol and the contracts between layers.
+
 This file is documentation only and exports no names. The package has two halves, and
 nothing outside it may import from inside except through one of them (nothing inside may
 import from the UI):
@@ -27,10 +30,17 @@ Both directions are total. Anything the engine has no mathematics for, including
 constructs sympy rejects (a call with unusable arguments, a product of incompatible
 shapes), becomes an inert head that keeps its operands and prints back as written.
 
-`simplify(node, context)` implements Derive's Simplify: a sufficiently simple form (no
-superfluous variables, roots, functions or reducible degrees) with every sum in normal
-form, transforming as little else as necessary. It depends only on its `Context` and has
-no side effects, so the same input always gives the same answer.
+`simplify(node, context)` evaluates a command and constructs its answer.
+The evaluator resolves names and executes commands, recording effects in
+the request's store for the session to apply. Scalar arithmetic runs on
+the resulting values.
+
+A connected region of sums, products and integer powers shares a table
+of operand identities. A logarithm of a positive product can contribute
+several additive coordinates. A sine and an exponential can be different
+expressions in one frequency. This lets ordinary polynomial arithmetic
+cancel them before choosing a worksheet form. A call outside the active
+algebra is opaque. Its arguments have regions of their own.
 
 The normal form writes a sum as a rational function of its most main variable, as given
 by the order list. So `(x + 1)^9 + y` becomes a ninth-degree polynomial in `x`, `(y +
@@ -59,7 +69,8 @@ which is how `(x + 2*y + 1)^3` expands about `x` in powers of `2*y + 1`. A ratio
 denominator holds an expansion variable becomes partial fractions, and `amount` says how
 far the denominator is factored; `Complex` is Factor-only.
 
-`solve(node, context, variables, bounds)` is Derive's soLve: Simplify followed by solving.
+`solve(node, context, variables, bounds)` is Derive's soLve. It uses
+`pipeline.for_solving` to retain the original divisors when preparing the equations.
 It returns a *tuple* of results, one per solution, each a relation with the variable
 alone on the left. `x^2 - 5*x + 6 = 0` gives two, a system gives one per solution, the
 conjunction `x = 2 AND y = 1`, and an inequality gives a chained relation such as `-2 < x
@@ -87,10 +98,10 @@ differs from the evaluation other commands start with, which substitutes assigne
 `relation_of(node, context)` gives the relation operator an expression evaluates to, if
 any, so Plot can draw `IM(u = v)` as an equation.
 
-Every command works on any subtree, so the session can act on a highlighted selection.
+The session can pass a selected subtree to commands that return a replacement expression.
 
 None of this bounds cost. `1000000!` simplifies eventually, `10^10^10` never does, and
-sympy offers no cooperative cancellation. `remote.RemoteEngine` therefore runs the six
+sympy offers no cooperative cancellation. `remote.RemoteEngine` therefore runs the
 heavy calls, with the same signatures, in a killable child process, which makes Esc
 abort and a memory cap enforceable. A session without one computes in-process, which is
 what tests and direct callers want.

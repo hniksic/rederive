@@ -1,8 +1,7 @@
-"""Applying rewrites and deciding whether to keep them.
+"""Optional, count-bounded calculations used in scalar construction.
 
-Simplify tries every rewrite with `attempt`, which treats a rewrite that raises as not
-applicable. `forced` keeps a rewrite's result regardless of cost, and `pays` decides
-whether an optional rewrite is worth keeping.
+A missing candidate leaves the input intact. Each calculation owns the
+choice of form in its own algebra.
 """
 
 from __future__ import annotations
@@ -13,7 +12,17 @@ from importlib import import_module
 import sympy as sp
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
-__all__ = ["Rewrite", "attempt", "forced", "larger_than", "pays", "rationalized"]
+from rederive.engine import budget
+from rederive.engine.budget import within
+
+__all__ = [
+    "Rewrite",
+    "attempt",
+    "bounded",
+    "forced",
+    "larger_than",
+    "rationalized",
+]
 
 
 Rewrite = Callable[[sp.Basic], sp.Basic]
@@ -51,25 +60,6 @@ def attempt(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic | None:
     except Exception:
         return None
     return candidate if isinstance(candidate, sp.Basic) else None
-
-
-def pays(candidate: sp.Basic, previous: sp.Basic) -> bool:
-    """Whether a rewrite is worth keeping.
-
-    Losing a variable always pays, however long the result, since the manual says a
-    simplified expression has no superfluous variables. Likewise for removing a nested
-    denominator. Otherwise the rewrite must be shorter.
-    """
-    try:
-        if candidate == previous:
-            return False
-        if len(candidate.free_symbols) < len(previous.free_symbols):
-            return True
-        if _compound(candidate) != _compound(previous):
-            return _compound(previous)
-        return sp.count_ops(candidate) < sp.count_ops(previous)
-    except Exception:
-        return False
 
 
 # SymPy issue, still in 1.15.0rc3: `radsimp` rewrites the denominator with `powdenest(...,
@@ -175,25 +165,6 @@ def _power_of_root(power: sp.Pow) -> bool:
     )
 
 
-def _compound(expression: sp.Basic) -> bool:
-    """Whether a denominator in `expression` has a denominator of its own.
-
-    Derive always removes these: `DIF(ATAN(x/a), x)` is `1/(a + x^2/a)` to sympy and
-    `a/(a^2 + x^2)` to Derive. Both have the same length, so counting operations can't
-    tell them apart.
-
-    Numeric inner denominators don't count: `x + 1/2` is shorter than putting it over
-    two.
-    """
-    for power in expression.atoms(sp.Pow):
-        if not power.exp.is_negative:
-            continue
-        for inner in power.base.atoms(sp.Pow):
-            if inner.exp.is_negative and not inner.base.is_number:
-                return True
-    return False
-
-
 # SymPy issue, still in 1.15.0rc3: `trigsimp(cos(pi/3 - I*log(3)/3))` is `cosh(log(3)/3 +
 # pi/3)`, a different number. `trigsimp` rewrites hyperbolic functions as trigonometric
 # ones of `d` times the argument, for a dummy `d` that stands for `-I`, and back. On the
@@ -222,3 +193,11 @@ def _hyperbolic_again(expression: sp.Basic, unit: sp.Dummy) -> sp.Basic:
 _fu = import_module("sympy.simplify.fu")
 _sympy_osbornei = _fu._osbornei
 _fu._osbornei = _hyperbolic_again
+
+
+def bounded(
+    expression: sp.Basic, rewrite: Rewrite, work: int = budget.REWRITING
+) -> sp.Basic:
+    """Apply a local identity within its work allowance."""
+    found = within(work, lambda: forced(expression, rewrite))
+    return expression if found is None else found

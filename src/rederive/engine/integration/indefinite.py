@@ -36,6 +36,7 @@ from sympy.simplify.fu import TR8
 
 from rederive.engine import budget
 from rederive.engine.approximation import by_quadrature
+from rederive.engine.branches import RealPower
 from rederive.engine.budget import within
 from rederive.engine.fresh import forgotten, remembered
 from rederive.engine.integration.definite import (
@@ -82,7 +83,7 @@ from rederive.engine.printer import shadowed_names
 from rederive.engine.radical import radical_antiderivative
 from rederive.engine.rational import rational_antiderivative
 from rederive.engine.rewriting import attempt, forced, rationalized
-from rederive.engine.signs import folded_signs
+from rederive.engine.signs import folded_signs, real_where_defined
 from rederive.engine.trigonometric import trigonometric_antiderivative
 
 __all__ = [
@@ -865,7 +866,7 @@ def _of_a_power_times_its_derivative(head: sp.Basic) -> Candidate | None:
     rational and trigonometric integrators expand the power or take minutes. Candidates
     for `f` are the bases of factors that are powers with a rational exponent `n` other
     than -1, so an integrand without one is rejected without work, and each costs one
-    cancellation of `g/f'`. A power of the variable itself is left to the other
+    cancellation of `g/f'`. A principal power of the variable itself is left to the other
     methods, as is a logarithm, and a base whose derivative vanishes, such as
     `SIN(x)^2 + COS(x)^2`, is a constant in disguise.
 
@@ -883,10 +884,16 @@ def _of_a_power_times_its_derivative(head: sp.Basic) -> Candidate | None:
     coefficient, rest = integrand.as_independent(variable, as_Add=False)
     factors = sp.Mul.make_args(rest)
     for index, factor in enumerate(factors):
-        if not factor.is_Pow or factor.base == variable:
+        # Both signed and principal powers obey the integer shift
+        # law. A signed power must keep its constructor across that
+        # shift, even when its exponent will be specialized later.
+        if isinstance(factor, RealPower):
+            if factor.exp.has(variable) or not real_where_defined(factor.base):
+                continue
+        elif not factor.is_Pow or factor.base == variable or not factor.exp.is_Rational:
             continue
         f, n = factor.args
-        if not n.is_Rational or n == -1 or not f.has(variable):
+        if n == -1 or not f.has(variable):
             continue
         outside = sp.Mul(*factors[:index], *factors[index + 1 :])
         derivative = attempt(sp.diff(f, variable), sp.cancel)
@@ -895,9 +902,12 @@ def _of_a_power_times_its_derivative(head: sp.Basic) -> Candidate | None:
         k = attempt(outside / derivative, sp.cancel)
         if k is None or k.has(variable, sp.zoo, sp.nan):
             continue
-        if n < 0 and sp.denom(k).free_symbols:
+        if not n.is_nonnegative and sp.denom(k).free_symbols:
             continue
-        return Candidate(coefficient * k * f ** (n + 1) / (n + 1), formed=True)
+        value = factor.func(f, n + 1) / (n + 1)
+        if not n.is_Rational:
+            value = sp.Piecewise((sp.log(f), sp.Eq(n, -1)), (value, True))
+        return Candidate(coefficient * k * value, formed=True)
     return None
 
 

@@ -1,16 +1,20 @@
 """Sealing: a finished part of an expression, seen from outside as one opaque thing.
 
-Simplify finishes a subexpression once, innermost first, and from then on the part is
-sealed: a step working on what stands around it does not rewrite inside it. The steps
+When a step seals a finished subexpression, it can work on what stands around
+it without rewriting inside it. The steps
 hand their operands to sympy routines that go into the arguments of every function they
 meet (`expand` multiplies out the argument of a sine, `factor_terms` takes a content out
 of it), so a flag would not do. Each kernel is replaced by a placeholder for the step,
 and put back afterwards. `a + SIN((a^2 + 1)*(t^2 - 4))` is then a sum of two terms to
 the normal form, and the sine keeps the argument it has alone.
 
-A kernel is a function call, a root of a sum or a held answer (see `kind`). Each step
-names the kinds of kernel it reads, which it sees as they are; the others are sealed. A
-kernel's arguments are finished before it is sealed, where the caller says how.
+A kernel here is a function call, a root of a sum or a held answer (see `kind`).
+A step can name the kinds of kernel it reads, leaving the others sealed. The
+caller says how to finish arguments before sealing them.
+
+Inside such a step, polynomial operations have a narrower view (see
+`generators`). Even a call the step reads can be a single indeterminate for
+an expansion or a gcd. Its value need only be put back after the operation.
 
 A placeholder knows what is known of its kernel alone: asked whether it is positive or
 real, it answers as the kernel does. `SQRT(q^2 + 1)` is positive, and so is its
@@ -21,8 +25,8 @@ Putting the kernels back rebuilds the expression, and sympy's constructors, know
 more, may then evaluate what they could not while it was sealed. In a session the
 rebuilt expression stands, with the same value. Under the test suite (see `CHECKED`) the
 seal also checks that sealing the result again gives what the step returned, and records
-in `BROKEN` each step and kind of kernel for which it does not: the fix is for the step
-to read that kind.
+in `BROKEN` each step and kind of kernel for which it does not. A step may
+need to read the kernel, or use an equation it satisfies during the calculation.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ from sympy.functions.elementary.trigonometric import (
 from sympy.logic.boolalg import Boolean, BooleanFunction
 
 from rederive.engine import budget
+from rederive.engine.branches import RealPower
 from rederive.engine.evaluate import Commanded
 from rederive.engine.expanding import _BOUND
 from rederive.engine.reach import expands_within_reach
@@ -71,6 +76,7 @@ __all__ = [
     "TRIGONOMETRIC",
     "Seal",
     "Sealed",
+    "finished_operand",
     "kernel_of",
     "sealed",
     "variables",
@@ -204,6 +210,8 @@ def kind(node: sp.Basic) -> str | None:
         return ANSWER
     if isinstance(node, _CALCULUS):
         return CALCULUS
+    if isinstance(node, RealPower) and node.exp.is_Rational:
+        return ROOT
     if isinstance(node, sp.Pow):
         if _is_root(node) and node.free_symbols:
             return ROOT
@@ -343,7 +351,7 @@ class Seal:
         power past reach is no call: their arguments are left as they are."""
         if finish is None or kind(node) in (ANSWER, CALCULUS, None):
             return self.placeholder(node)
-        arguments = [_finished(argument, finish) for argument in node.args]
+        arguments = [finished_operand(argument, finish) for argument in node.args]
         if all(new is old for new, old in zip(arguments, node.args)):
             return self.placeholder(node)
         rebuilt = node.func(*arguments)
@@ -419,12 +427,12 @@ def _rebuilt(node: sp.Basic, arguments: list[sp.Basic]) -> sp.Basic:
     return node.func(*arguments)
 
 
-def _finished(argument: sp.Basic, finish: Callable[[sp.Basic], sp.Basic]) -> sp.Basic:
+def finished_operand(argument: sp.Basic, finish: Callable[[sp.Basic], sp.Basic]) -> sp.Basic:
     """A kernel's argument finished by `finish`. The cases of a conditional, and its
     tests, are finished part by part, each side of a relation, and the test is not
     decided: it stands as the conditional has it."""
     if isinstance(argument, (Relational, BooleanFunction, ExprCondPair)):
-        parts = [_finished(part, finish) for part in argument.args]
+        parts = [finished_operand(part, finish) for part in argument.args]
         if all(new is old for new, old in zip(parts, argument.args)):
             return argument
         with sp.evaluate(False):

@@ -78,6 +78,7 @@ from sympy.logic.boolalg import BooleanAtom
 from rederive import library
 from rederive.engine import budget
 from rederive.engine.approximation import approximated, carried, carried_out
+from rederive.engine.branches import RealPower, fixed_sheets
 from rederive.engine.budget import within
 from rederive.engine.context import (
     CLEARED,
@@ -159,7 +160,6 @@ from rederive.engine.to_sympy import (
     pending_vector,
     simple_constants,
     iterated,
-    multiplied,
     negated,
     numeral,
     as_written,
@@ -219,6 +219,7 @@ __all__ = [
     "Suspended",
     "assigned_names",
     "branched",
+    "counted_total",
     "divisors",
     "evaluate",
     "evaluated",
@@ -1783,7 +1784,7 @@ class _Evaluator(Converter):
         if type(value) is not NativeVector:
             value = _assigned_value(_value_of(value))
             if operator != ":=":
-                value = _updated(operator, self.convert(target), value)
+                value = _updated(self, operator, self.convert(target), value)
         settled = self._settled(value, top=node is self.env.top)
         return self._given(name, symbol, settled, local)
 
@@ -2009,7 +2010,7 @@ class _Evaluator(Converter):
             element = _element_at_path(current, indices)
             if element is None:
                 return Assign(written, sp.Symbol(":="), value)
-            value = _updated(operator, element, value)
+            value = _updated(self, operator, element, value)
         value = self._settled(value)
         replaced = _replaced_at(current, indices, value)
         if replaced is None:
@@ -2633,13 +2634,7 @@ class _Evaluator(Converter):
         here."""
         if name not in ("SOLVE", "SOLUTIONS") or not arguments:
             return []
-        found = []
-        for divisor in divisors(arguments[0]):
-            try:
-                found.append(_value_of(self.convert(divisor)))
-            except Exception:
-                continue
-        return found
+        return divisors(arguments[0], self.convert)
 
     def _worked(self, made: sp.Basic, values: Sequence[sp.Basic]) -> sp.Basic:
         """`made` with every calculus head this call created worked out.
@@ -3443,7 +3438,7 @@ class _Evaluator(Converter):
             if type(index) is not sp.Symbol:
                 return None
             if name in ("SUM", "PRODUCT"):
-                return _total(
+                return counted_total(
                     name,
                     limits,
                     at,
@@ -5145,7 +5140,7 @@ def _assignment_closure(node: Node) -> Native | None:
             updated = _updated_natively(operator_, now, value)
             if updated is None:
                 updated = _as_native(
-                    evaluator, _updated(operator_, sympy_of(now), sympy_of(value))
+                    evaluator, _updated(evaluator, operator_, sympy_of(now), sympy_of(value))
                 )
             value = updated
         if type(value) not in SCALARS:
@@ -5318,7 +5313,7 @@ def _written_in_place(
         updated = _updated_natively(operator_, container, value)
         if updated is None:
             updated = native_of(
-                _updated(operator_, sympy_of(container), sympy_of(value))
+                _updated(evaluator, operator_, sympy_of(container), sympy_of(value))
             )
         value = updated
     if type(value) not in SCALARS:
@@ -6295,7 +6290,7 @@ _WRITTEN_OUT = 1000
 _WRITTEN_OUT_OPAQUE = 20000
 
 
-def _total(
+def counted_total(
     name: str,
     limits: list[sp.Basic],
     at: Callable[[sp.Basic], sp.Basic],
@@ -6340,7 +6335,7 @@ def _total(
     def combine(*parts: sp.Basic) -> sp.Basic:
         if name == "SUM":
             return added(list(parts))
-        return multiplied(list(parts)) if parts else sp.Integer(1)
+        return Converter(context).product(list(parts))
 
     if context.precision is Precision.APPROXIMATE:
         total = combine()
@@ -6419,9 +6414,9 @@ class Commanded(sp.Function):
     """The answer of a `FACTOR`, `EXPAND` or `SOLVE` head, in the command's form.
 
     A factorization is a form, not just a value: `FACTOR(12)` is `2^2*3`, which
-    Simplify's normal form would multiply back out. A solution is written as soLve
-    writes it, `x >= (3*y - 7)/2`, not as Simplify would. So the answer is wrapped
-    through the rest of the pipeline and unwrapped only at the end. A call taking it
+    Simplify's normal form would multiply back out. The solver writes its scalar
+    values before wrapping the result. Its solution order and conditions
+    survive until the command is unwrapped at the end of the pipeline. A call taking it
     as an argument gets the unwrapped value: `RHS(SOLVE(x^2 - 5*x + 6 = 0, x))` is
     `[2, 3]`.
     """
@@ -6466,8 +6461,8 @@ _ARITHMETIC = frozenset(
 )
 
 
-def divisors(node: Node) -> list[Node]:
-    """The subtrees `node` divides by as written, including nested ones.
+def divisors(node: Node, convert: Callable[[Node], sp.Basic]) -> list[sp.Basic]:
+    """Evaluate the divisors of `node` as written, including nested ones.
 
     An equation is undefined where one is zero, which only the written form shows:
     `x^2/x = 0` and `(x^2 - 1)/(x - 1) = 2` simplify to `x = 0` and `x + 1 = 2`, whose
@@ -6476,7 +6471,13 @@ def divisors(node: Node) -> list[Node]:
     `SUM`, `INT` and other binding functions are skipped, as their divisions are in
     their own variable.
     """
-    found: list[Node] = []
+    found = []
+
+    def remember(divisor: Node) -> None:
+        try:
+            found.append(_value_of(convert(divisor)))
+        except Exception:
+            pass
 
     def walk(part: Node) -> None:
         if part.kind not in _ARITHMETIC:
@@ -6484,10 +6485,10 @@ def divisors(node: Node) -> list[Node]:
         if part.kind is Kind.CALL and str(part.children[0].value) in BINDING_FUNCTIONS:
             return
         if part.kind is Kind.BINOP and part.value == "/":
-            found.append(part.children[1])
+            remember(part.children[1])
         elif part.kind is Kind.BINOP and part.value == "^":
             if _negative(part.children[1]):
-                found.append(part.children[0])
+                remember(part.children[0])
         for child in part.children:
             walk(child)
 
@@ -6716,7 +6717,7 @@ def substitutable(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> bool
         points = list(written.values())
         if any(isinstance(point, Vector) for point in points):
             return True
-        if not _divisors_nonzero(value, written):
+        if not fixed_sheets(value, written) or not _divisors_nonzero(value, written):
             return False
         return all(
             _away(jump.subs(written), integer)
@@ -6733,7 +6734,7 @@ def _divisors_nonzero(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> 
     limit must then be taken. A divisor that stays symbolic is taken to be away from
     zero, as for the jumps (see `substitutable`)."""
     variables = set(written)
-    for power in value.atoms(sp.Pow):
+    for power in value.atoms(sp.Pow, RealPower):
         base, exponent = power.args
         if not (exponent.is_negative and base.has(*variables)):
             continue
@@ -7247,7 +7248,9 @@ _ORDERED_BY_SIGN: dict[type, Callable[[int], bool]] = {
 }
 
 
-def _updated(operator: str, current: sp.Basic, value: sp.Basic) -> sp.Basic:
+def _updated(
+    conv: Converter, operator: str, current: sp.Basic, value: sp.Basic
+) -> sp.Basic:
     """The new value an update `x :+ u` (or `:-`, `:*`, `:/`) gives `x`, `u` taken
     whole: `x :* 1 + 0*#i` multiplies by `1 + 0*#i`."""
     match operator:
@@ -7256,8 +7259,8 @@ def _updated(operator: str, current: sp.Basic, value: sp.Basic) -> sp.Basic:
         case ":-":
             return added([current, negated(value)])
         case ":*":
-            return multiplied([current, value])
-    return divided(current, value)
+            return conv.product([current, value])
+    return conv.binary("/", [current, value])
 
 
 def _element_links(target: Node) -> tuple[list[tuple[Node, Node]], Node]:

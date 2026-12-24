@@ -14,7 +14,7 @@ from rederive.engine.enclosure import proved_sign
 from rederive.engine.integration.proof import differentiates_back, holds, proved_zero
 from rederive.engine.printer import is_written
 from rederive.engine.rational import over_a_parametric_quadratic
-from rederive.engine.rewriting import attempt, forced, pays
+from rederive.engine.rewriting import attempt, forced
 from rederive.engine.vocabulary import INVERSE_HYPERBOLIC, POLAR, in_vocabulary
 
 __all__ = [
@@ -385,7 +385,7 @@ def _shorter_by_the_manual_rules(
     if manual is None:
         return value
     manual = single_case(manual, integrand, variable)
-    if manual.has(sp.Piecewise) or not pays(manual, value):
+    if manual.has(sp.Piecewise) or not _preferred(manual, value):
         return value
     return manual if holds(manual, integrand, variable) else value
 
@@ -686,6 +686,40 @@ def _full_turns(angle: sp.Basic) -> bool:
     return bool(turns is not None and turns.is_integer)
 
 
+def _preferred(candidate: sp.Basic, previous: sp.Basic) -> bool:
+    """Prefer an antiderivative with fewer parameters, then one
+    without nested fractions, then the smaller expression."""
+    try:
+        if candidate == previous:
+            return False
+        if len(candidate.free_symbols) < len(previous.free_symbols):
+            return True
+        if _compound(candidate) != _compound(previous):
+            return _compound(previous)
+        return sp.count_ops(candidate) < sp.count_ops(previous)
+    except Exception:
+        return False
+
+
+def _compound(expression: sp.Basic) -> bool:
+    """Whether a denominator in `expression` has a denominator of its own.
+
+    Derive always removes these: `DIF(ATAN(x/a), x)` is `1/(a + x^2/a)` to sympy and
+    `a/(a^2 + x^2)` to Derive. Both have the same length, so counting operations can't
+    tell them apart.
+
+    Numeric inner denominators don't count: `x + 1/2` is shorter than putting it over
+    two.
+    """
+    for power in expression.atoms(sp.Pow):
+        if not power.exp.is_negative:
+            continue
+        for inner in power.base.atoms(sp.Pow):
+            if inner.exp.is_negative and not inner.base.is_number:
+                return True
+    return False
+
+
 def _by_the_manual_rules(
     head: sp.Basic, integrand: sp.Basic, variable: sp.Basic
 ) -> sp.Basic | None:
@@ -719,7 +753,7 @@ def single_case(value: sp.Basic, integrand: sp.Basic, variable: sp.Basic) -> sp.
     for case, _ in folded.args[:-1]:
         if case.has(*INVERSE_HYPERBOLIC) and not best.has(*INVERSE_HYPERBOLIC):
             continue
-        if pays(case, best) and holds(case, integrand, variable):
+        if _preferred(case, best) and holds(case, integrand, variable):
             best = case
     return best
 

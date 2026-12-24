@@ -196,6 +196,16 @@ def test_the_sign_of_a_sum_not_known_to_be_commutative_moves_out_once(operand):
     assert written((y - operand - z) / 5) == f"-({name} - y + z)/5"
 
 
+@pytest.mark.parametrize("call", [sp.cos, sp.log])
+def test_moving_a_numerator_sign_keeps_the_order_of_collected_terms(call):
+    # The coefficients decide the order of two calls with the same head.
+    # Sorting by (-y - 1) but printing -(y + 1) would reverse them on rereading.
+    value = ((y + 1)*call(2*x) - (y + 2)*call(x) + y) / z
+    result = reread(value)
+    assert sp.expand(result - value) == 0
+    assert written(result) == written(value)
+
+
 def test_the_operands_of_a_commutative_operator_are_put_in_order():
     """`AND` and `OR` operands are ordered as the original does: by leading variable,
     negated first on a tie. `IMP` is not commutative and keeps its order."""

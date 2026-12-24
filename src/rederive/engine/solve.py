@@ -1,12 +1,7 @@
 """soLve: the command, on top of `solving` and the Simplify pipeline.
 
-Like Factor, Derive's soLve is Simplify followed by solving. The pipeline runs at Exact
-precision regardless of the session, solving runs next, and rounding last; rounding
-first would leave a float equation with nothing exact to solve.
-
-Simplify is told not to decide the relation. On its own it answers `x = x` with `true`,
-as Derive does, but that leaves no unknown; soLve must answer `x = @1` (any value),
-which is only reachable from the equation as written.
+The equation and its divisors are evaluated at Exact precision, as for the SOLVE
+head. Only the solutions are written for the worksheet and rounded.
 
 Unlike other commands, soLve returns *any number* of results, one per solution, and
 the session appends them all. Hence a tuple of `Result`; the empty tuple means no
@@ -29,9 +24,7 @@ from rederive.engine.fresh import afresh
 from rederive.engine.from_sympy import deep, from_sympy
 from rederive.engine.printer import shadowing_built_ins
 from rederive.engine.approximation import approximated, noting_approximations
-from rederive.engine.evaluate import divisors
-from rederive.engine.pipeline import complex_value_written, simplified
-from rederive.engine.solution_forms import complex_written
+from rederive.engine.pipeline import for_solving, solution_form
 from rederive.engine.solving import minting, solutions
 from rederive.engine.to_sympy import InOrder, Vector, in_degrees, to_sympy
 from rederive.model.expr import Node
@@ -78,23 +71,14 @@ def solved(
     context = context or Context()
     with minting(context):
         exact = context.with_precision(Precision.EXACT)
-        expression = simplified(node, exact, decide=False)
-        divided = []
-        for divisor in divisors(node):
-            try:
-                divided.append(simplified(divisor, exact, decide=False))
-            except Exception:
-                continue
+        expression, divided = for_solving(node, exact)
         interval = (
             None
             if bounds is None
             else (to_sympy(bounds[0], exact), to_sympy(bounds[1], exact))
         )
         answers = solutions(expression, context, variables, interval, divided)
-        answers = dict.fromkeys(
-            complex_written(answer, lambda value: complex_value_written(value, context))
-            for answer in answers
-        )
+        answers = dict.fromkeys(solution_form(answer, exact) for answer in answers)
     if context.angle is Angle.DEGREE and expression.has(TrigonometricFunction):
         answers = [_in_degrees(answer) for answer in answers]
     return tuple(approximated(_entry(answer), context) for answer in answers)

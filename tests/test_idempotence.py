@@ -277,10 +277,6 @@ _TRUTH_TABLE = "TRUTH_TABLE(p, q, p AND q, p OR q, p XOR q, p IMP q)"
 
 #: Inputs whose answer changes on a second Simplify, mapped to the reason.
 SETTLES_LATER = {
-    "SOLVE(-2*x + 3*y <= 7, x)": (
-        "the bound's quotient distributes on a second pass, where the original keeps "
-        "(3*y - 7)/2 as read; sympy distributes a number over a sum as it builds one"
-    ),
     _TRUTH_TABLE: (
         "a heading is simplified once the table is a matrix on the worksheet, which "
         "the original does too: p XOR q reads back as NOT p AND q OR p AND NOT q"
@@ -401,3 +397,17 @@ def test_simplifying_an_unheld_answer_again_changes_nothing(text, expected, func
 )
 def test_an_expected_answer_simplifies_to_itself(expected, functions):
     assert simp(expected, functions) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "functions"),
+    [answer for answer, inputs in EVERY_ANSWER.items() if _reason(answer, inputs)],
+    ids=str,
+)
+def test_a_presentation_entered_as_a_value_reaches_a_fixed_point(text, functions):
+    """The manual, a form command or a decimal display can supply text
+    that Simplify would change. Once entered as an ordinary expression,
+    every such spelling has the same obligation as any other input.
+    """
+    value = simp(text, functions)
+    assert simp(value, functions) == value

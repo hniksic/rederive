@@ -82,13 +82,10 @@ _FUNCTION_HEAD = re.compile(r"([^\W\d]\w*\??)\s*\(([^()]*)\)\s*:=")
 #:
 #: - The approximated arguments of a function the line does not define (its file comes
 #:   with the demonstration) are exact again when simplified once more.
-#: - A definition calling functions the line does not define is printed with `2^(n+1)`
-#:   as `2*2^n`.
 #: - A quote's held value is an ordinary expression once it is the answer.
 UNSETTLED: tuple[str, ...] = (
     "APPROX(CALL_PRICE(",
     "APPROX(STD_DEV(",
-    "EULER_POLY(",
     "'(2+3)",
 )
 
@@ -166,17 +163,27 @@ def _settles(once: Result, context: Context, state: ParseState) -> bool:
     """Whether the answer `once`, computed under `context` in a session of `state`, is
     a stable form.
 
-    Checks both invariants: the answer's printed form round-trips, and simplifying it
-    again changes nothing. The state that parsed the line reads the reprinted answer,
-    as in one session.
-
-    Printing passes the answer's authored conditionals along: an undecidable `IF` is
-    shown as written, not as converted, and its original spelling can't be recovered
-    from the converted form.
+    The answer must simplify to itself. Conversion through an evaluated
+    SymPy object can distribute the scale of a bracket, as in 2*(x+1)/y.
+    Require that conversion to have its own stable spelling and that
+    simplifying either spelling give the original worksheet result.
+    The separate answer_reads_back check compares the actual worksheet
+    text with the stored tree, including authored conditionals.
     """
-    authored = authored_conditionals(once.node, context)
-    printed = from_sympy(to_sympy(once.node, context), context, authored).text
-    return printed == once.text == simplify(once.node, context, state).text
+    if simplify(once.node, context, state).text != once.text:
+        return False
+
+    def raw(node: Node) -> Result:
+        authored = authored_conditionals(node, context)
+        return from_sympy(to_sympy(node, context), context, authored)
+
+    printed = raw(once.node)
+    if printed.text == once.text:
+        return True
+    return (
+        raw(printed.node).text == printed.text
+        and simplify(printed.node, context, state).text == once.text
+    )
 
 
 Case = tuple[str, str, ParseState]

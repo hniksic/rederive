@@ -805,7 +805,7 @@ async def test_an_underdetermined_system_is_asked_about_once_per_equation(app):
         # The next default is the next variable not yet chosen.
         assert prompt(app) == ("SOLVE variable:", "y")
         await pilot.press("enter")
-        assert entries(app)[-1] == "x = (1 - z)/2 AND y = (1 - z)/2"
+        assert entries(app)[-1] == "x = 1/2 - z/2 AND y = 1/2 - z/2"
 
 
 async def test_a_square_system_is_asked_nothing(app):

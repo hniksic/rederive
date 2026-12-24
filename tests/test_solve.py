@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import cmath
 import itertools
-import re
 
 import mpmath
 import pytest
@@ -190,15 +189,15 @@ EXTRANEOUS = [
     (
         "ATAN(x)^2 - 3*ATAN(x) + 2 = a",
         [
-            "x = IF(a < (pi - 3)^2/4 - 1/4, TAN((SQRT(4*a + 1) + 3)/2))",
-            "x = IF(a < (pi + 3)^2/4 - 1/4, -TAN((SQRT(4*a + 1) - 3)/2))",
+            "x = IF(a < (pi - 3)^2/4 - 1/4, TAN(SQRT(4*a + 1)/2 + 3/2))",
+            "x = IF(a < (pi + 3)^2/4 - 1/4, -TAN(SQRT(4*a + 1)/2 - 3/2))",
         ],
     ),
     (
         "ASIN(x)^2 - ASIN(x) = a",
         [
-            "x = IF(a <= pi^2/4 - pi/2, SIN((SQRT(4*a + 1) + 1)/2))",
-            "x = IF(a <= pi^2/4 + pi/2, -SIN((SQRT(4*a + 1) - 1)/2))",
+            "x = IF(a <= pi^2/4 - pi/2, SIN(SQRT(4*a + 1)/2 + 1/2))",
+            "x = IF(a <= pi^2/4 + pi/2, -SIN(SQRT(4*a + 1)/2 - 1/2))",
         ],
     ),
     ("ATAN(x)^2 = 4", []),
@@ -214,14 +213,14 @@ EXTRANEOUS = [
         "ATAN(x)^3 = a",
         [
             "x = IF(-pi^3 <= a < pi^3/8, TAN(a^(1/3)))",
-            "x = IF(-pi^3 < a <= pi^3, -TAN((1 + SQRT(3)*#i)*a^(1/3)/2))",
-            "x = IF(-pi^3/8 < a < pi^3, -TAN((1 - SQRT(3)*#i)*a^(1/3)/2))",
+            "x = IF(-pi^3 < a <= pi^3, -TAN(a^(1/3)/2 + SQRT(3)*#i*a^(1/3)/2))",
+            "x = IF(-pi^3/8 < a < pi^3, -TAN(a^(1/3)/2 - SQRT(3)*#i*a^(1/3)/2))",
         ],
     ),
     (
         "ACOS(x)^3 = a",
         [
-            "x = IF(-8*pi^3 <= a <= 0, COS((1 + SQRT(3)*#i)*a^(1/3)/2))",
+            "x = IF(-8*pi^3 <= a <= 0, COS(a^(1/3)/2 + SQRT(3)*#i*a^(1/3)/2))",
             "x = IF(-8*pi^3 < a <= pi^3, COS(a^(1/3)))",
         ],
     ),
@@ -379,7 +378,7 @@ EXPONENTIALS = [
     # `2^x = -2` holds where `x*LN(2)` is `LN(2) + pi*#i`.
     (
         "4^x - 2^(x + 1) - 8 = 0",
-        ["x = 2 + 2*#i*pi*@n1/LN(2)", "x = 1 + #i*(2*pi*@n1/LN(2) + pi/LN(2))"],
+        ["x = 2 + 2*#i*pi*@n1/LN(2)", "x = 1 + #i*pi*(2*@n1 + 1)/LN(2)"],
     ),
     (
         "#e^(2*x) - 2*#e^x - 8 = 0",
@@ -582,12 +581,8 @@ def test_a_cubic_factor_is_written_as_the_cubic_is():
 
 
 def _solves(text, answers, samples=({},)):
-    """Each answer satisfies the equation, at each sample of the parameters, and is a
-    fixed point of Simplify; the answers are as many as the degree.
-
-    The one exception is a real answer that is a sum divided by a number: solving keeps
-    the quotient, `(1 - a)/2`, and Simplify of it gives `1/2 - a/2`, since sympy
-    multiplies a number into a sum as it builds the product."""
+    """Each answer satisfies the equation at each sample of the parameters
+    and is a fixed point of Simplify. There are as many answers as the degree."""
     equation = to_sympy(parse(text), EXACT)
     residual = equation.lhs - equation.rhs
     x = next(symbol for symbol in residual.free_symbols if symbol.name == "x")
@@ -603,8 +598,7 @@ def _solves(text, answers, samples=({},)):
             }
             value = complex(residual.subs(x, root).subs(named).evalf(30))
             assert abs(value) < 1e-20
-        if "#i" in answer.text or not re.fullmatch(r"x = -?\(.*\)/\d+", answer.text):
-            assert simplify(answer.node, EXACT).text == answer.text
+        assert simplify(answer.node, EXACT).text == answer.text
 
 
 #: Samples of a parameter on both sides of 0, for checking a symbolic root.
@@ -1579,6 +1573,13 @@ def test_an_exponential_of_a_power_is_solved_in_lambert_w_over_the_reals(
     assert simp(text) == expected
 
 
+def test_an_unsolved_exponential_keeps_its_coefficient_after_moving_constants():
+    given = parse("SOLVE(x*#e^(x^2) - 2*#e^(x^2) - 1 = 0, x, Real)")
+    result = simplify(given, Context())
+    assert result.text == "#e^(x^2)*(x - 2) = 1"
+    assert simplify(result.exact, Context()).exact == result.exact
+
+
 def test_real_solutions_with_an_exponential_of_a_power_are_all_found():
     """`x^p*#e^(d*x^n) = k` for each sign and parity of `p` and `n`: every solution given
     solves it, and there are as many as the shape of the curve says. On each side of 0,
@@ -1972,7 +1973,7 @@ def test_an_inequality_solves_to_the_range_it_describes(text, expected):
 
 
 def test_a_symbolic_inequality_turns_under_a_negative_coefficient():
-    assert sol("-2*x + 3*y <= 7", ("x",)) == ["x >= (3*y - 7)/2"]
+    assert sol("-2*x + 3*y <= 7", ("x",)) == ["x >= 3*y/2 - 7/2"]
 
 
 def test_an_unequality_is_solved_too():
@@ -2120,11 +2121,11 @@ SYSTEMS = [
     ),
     # A singular consistent system is parametrized, with the free variable replaced by
     # an arbitrary value.
-    ("[x + 3*y = 1, 2*x + 6*y = 2]", (), ["x = @1 AND y = (1 - @1)/3"]),
+    ("[x + 3*y = 1, 2*x + 6*y = 2]", (), ["x = @1 AND y = 1/3 - @1/3"]),
     # An inconsistent system has no solutions.
     ("[x + 3*y = 1, 2*x + 6*y = 3]", (), []),
     # Variables not solved for remain on the right side.
-    ("[x + y + z = 1, x - y = 0]", ("x", "y"), ["x = (1 - z)/2 AND y = (1 - z)/2"]),
+    ("[x + y + z = 1, x - y = 0]", ("x", "y"), ["x = 1/2 - z/2 AND y = 1/2 - z/2"]),
     ("[x + y + z = 1, x - y = 0]", ("x", "z"), ["x = y AND z = 1 - 2*y"]),
     # An expression in a system means `u = 0`, as on its own.
     ("[a - 1, b - 2]", ("a", "b"), ["a = 1 AND b = 2"]),
@@ -2768,9 +2769,9 @@ def test_a_solution_of_a_trigonometric_system_is_rationalized():
         " + a*SIN(t) - a, [y, t])"
     )
     assert disjuncts(text) == {
-        "y = -(SQRT(-x^2 + 2*a*x + 3*a^2) + SQRT(3)*x - (SQRT(3) - 2)*a)/2 AND t ="
+        "y = -SQRT(-x^2 + 2*a*x + 3*a^2)/2 - SQRT(3)*x/2 + (SQRT(3) - 2)*a/2 AND t ="
         " 2*ATAN((SQRT(-x^2 + 2*a*x + 3*a^2) + SQRT(3)*a)/(2*a - x))",
-        "y = (SQRT(-x^2 + 2*a*x + 3*a^2) - SQRT(3)*x + (SQRT(3) - 2)*a)/2 AND t ="
+        "y = SQRT(-x^2 + 2*a*x + 3*a^2)/2 - SQRT(3)*x/2 + (SQRT(3) - 2)*a/2 AND t ="
         " 2*ATAN((SQRT(3)*a - SQRT(-x^2 + 2*a*x + 3*a^2))/(2*a - x))",
     }
 
@@ -2778,7 +2779,7 @@ def test_a_solution_of_a_trigonometric_system_is_rationalized():
 def test_a_solution_of_a_system_follows_the_order_of_the_variables():
     assert simp("SOLVE([x + y = 3, x - y = 1], [y, x])") == "[y = 1 AND x = 2]"
     assert simp("SOLVE([a*x + b*y = 3, a*y + c*z = 4, c*y + a*z = 0], [z, x, y])") == (
-        "[z = -4*c/(a^2 - c^2) AND x = (3*a^2 - 4*a*b - 3*c^2)/(a^3 - a*c^2)"
+        "[z = -4*c/(a^2 - c^2) AND x = (3*a^2 - 4*a*b - 3*c^2)/(a*(a^2 - c^2))"
         " AND y = 4*a/(a^2 - c^2)]"
     )
 
@@ -3695,7 +3696,7 @@ ORDERED_SOLUTIONS = [
     ("SOLUTIONS((x^2 - a)*(x^2 - b), x)", "[-SQRT(a), SQRT(a), -SQRT(b), SQRT(b)]"),
     (
         "SOLUTIONS(x^2 + b*x + c, x)",
-        "[-(SQRT(b^2 - 4*c) + b)/2, (SQRT(b^2 - 4*c) - b)/2]",
+        "[-SQRT(b^2 - 4*c)/2 - b/2, SQRT(b^2 - 4*c)/2 - b/2]",
     ),
     ("SOLUTIONS(COS(x) = a, x)", "[2*pi*@n1 - ACOS(a), ACOS(a) + 2*pi*@n1]"),
     # SOLVE lists its solutions in the same order.
@@ -3711,7 +3712,7 @@ ORDERED_SOLUTIONS = [
     ),
     (
         "SOLVE(x + 2*x = c + x*x, x)",
-        "x = (3 - SQRT(9 - 4*c))/2 OR x = (SQRT(9 - 4*c) + 3)/2",
+        "x = 3/2 - SQRT(9 - 4*c)/2 OR x = SQRT(9 - 4*c)/2 + 3/2",
     ),
     ("LHS(SOLVE(x^2 - 4*x + 5, x))", "x = 2 + #i"),
     ("RHS(SOLVE(x^2 - 4*x + 5, x))", "x = 2 - #i"),
@@ -3719,7 +3720,7 @@ ORDERED_SOLUTIONS = [
     # A system's solutions in the order of their values, variable by variable.
     (
         "SOLUTIONS((x - m)^2 + y^2 = (r + d)^2 AND x = d, [x, y])",
-        "[[d, -SQRT(d*(2*m + 2*r) - m^2 + r^2)], [d, SQRT(d*(2*m + 2*r) - m^2 + r^2)]]",
+        "[[d, -SQRT(2*d*(m + r) - m^2 + r^2)], [d, SQRT(2*d*(m + r) - m^2 + r^2)]]",
     ),
     (
         "SOLUTIONS(x^2 + y^2 = 5 AND x*y = 2, [x, y])",
@@ -3784,7 +3785,7 @@ INEQUALITY_ANSWERS = [
     ("SOLVE(-10/3 <= -30/k <= -3/2, k)", {"9 <= k <= 20"}),
     ("SOLVE(3*x + 5 > 29, x)", {"x > 8"}),
     ("SOLVE(2*x + 1 < 5 OR 2*x + 3 > 8, x)", {"x < 2", "x > 5/2"}),
-    ("SOLVE(-2*x + 3*y <= 7, x)", {"x >= (3*y - 7)/2"}),
+    ("SOLVE(-2*x + 3*y <= 7, x)", {"x >= 3*y/2 - 7/2"}),
     ("SOLVE(x > 1 AND x < 3, x)", {"1 < x < 3"}),
     ("SOLVE(x^2 <= 0, x)", {"x = 0"}),
     ("SOLVE(x^2 < 0, x)", {"false"}),
@@ -3878,8 +3879,8 @@ REAL_WHERE = [
     ("SOLVE(x^2 = -a, x, Real)", "x = IF(a <= 0, -SQRT(-a)) OR x = IF(a <= 0, SQRT(-a))"),
     (
         "SOLVE(x^2 + a*x + 1 = 0, x, Real)",
-        "x = IF(a <= -2 OR a >= 2, -(SQRT(a^2 - 4) + a)/2)"
-        " OR x = IF(a <= -2 OR a >= 2, (SQRT(a^2 - 4) - a)/2)",
+        "x = IF(a <= -2 OR a >= 2, -SQRT(a^2 - 4)/2 - a/2)"
+        " OR x = IF(a <= -2 OR a >= 2, SQRT(a^2 - 4)/2 - a/2)",
     ),
     (
         "SOLVE(x^2 = LN(a), x, Real)",
@@ -3969,8 +3970,8 @@ REAL_WHERE = [
     ),
     (
         "SOLVE(x^2 + b*x + c = 0, x, Real)",
-        "x = IF(b^2 - 4*c >= 0, -(SQRT(b^2 - 4*c) + b)/2)"
-        " OR x = IF(b^2 - 4*c >= 0, (SQRT(b^2 - 4*c) - b)/2)",
+        "x = IF(b^2 - 4*c >= 0, -SQRT(b^2 - 4*c)/2 - b/2)"
+        " OR x = IF(b^2 - 4*c >= 0, SQRT(b^2 - 4*c)/2 - b/2)",
     ),
     # `SQRT(a)*b` is real where `a >= 0`, and where `b = 0`, whatever `a` is.
     (
@@ -4101,7 +4102,7 @@ REAL_WHERE = [
     (
         "SOLVE(ATAN(x)^3 = a, x, Real)",
         "x = IF(0 <= a < pi^3/8, TAN(a^(1/3)))"
-        " OR x = IF(-pi^3/8 < a <= 0, -TAN((1 - SQRT(3)*#i)*a^(1/3)/2))",
+        " OR x = IF(-pi^3/8 < a <= 0, -TAN(a^(1/3)/2 - SQRT(3)*#i*a^(1/3)/2))",
     ),
     ("SOLVE(ACOS(x)^2 = a, x, Real)", "x = IF(a <= pi^2, COS(SQRT(a)))"),
     ("SOLVE(ASIN(x) = pi/2 - #i*a, x, Real)", "x = IF(a >= 0, COSH(a))"),
@@ -4248,8 +4249,8 @@ REAL_WHERE_DECLARED = [
     (
         "a :epsilon Real (0, inf)",
         "SOLVE(x^2 + a*x + 1 = 0, x, Real)",
-        "x = IF(a >= 2, -(SQRT(a + 2)*SQRT(a - 2) + a)/2)"
-        " OR x = IF(a >= 2, (SQRT(a + 2)*SQRT(a - 2) - a)/2)",
+        "x = IF(a >= 2, -SQRT(a + 2)*SQRT(a - 2)/2 - a/2)"
+        " OR x = IF(a >= 2, SQRT(a + 2)*SQRT(a - 2)/2 - a/2)",
     ),
     # `#i*SQRT(a)` is real only where `a = 0`, where both solutions are 0.
     ("a :epsilon Real [0, inf)", "SOLVE(x^2 + a = 0, x, Real)", "x = IF(a = 0, 0)"),
@@ -4724,7 +4725,7 @@ LINEAR = [
     (
         "SOLVE([6*a/(5*COS(t)^2 + 4)^(3/2) + 1, 6*a/(9 - 5*SIN(t)^2)^(3/2) + 1] = [0, 0],"
         " a)",
-        "a = 5*SQRT(9 - 5*SIN(t)^2)*SIN(t)^2/6 - 3*SQRT(9 - 5*SIN(t)^2)/2",
+        "a = SQRT(9 - 5*SIN(t)^2)*(5*SIN(t)^2 - 9)/6",
     ),
 ]
 
@@ -4748,8 +4749,8 @@ def test_an_underdetermined_system_reduces_to_the_rows_of_its_echelon_form():
         " AND l + 2*t/5 = 37/5 AND n - t/5 = 29/5 AND r + 8*t/5 = 93/5 AND z = 1]"
     )
     assert simp(f"SOLVE({TWISTER}, [a, b, e, f, l, n, r, z])") == (
-        "[a = (t + 4)/5 AND b = 2*t - 9 AND e = (58 - 3*t)/5 AND f = (t + 14)/5"
-        " AND l = (37 - 2*t)/5 AND n = (t + 29)/5 AND r = (93 - 8*t)/5 AND z = 1]"
+        "[a = t/5 + 4/5 AND b = 2*t - 9 AND e = 58/5 - 3*t/5 AND f = t/5 + 14/5"
+        " AND l = 37/5 - 2*t/5 AND n = t/5 + 29/5 AND r = 93/5 - 8*t/5 AND z = 1]"
     )
     # `z` is not solved for, and the system holds for no `z` but 1.
     assert simp(f"SOLVE({TWISTER}, [a, b, e, f, l, n, r, t])") == (
@@ -4894,12 +4895,12 @@ def test_a_system_in_an_angle_may_have_parameters():
     text = (
         "SOLVE([3*t = COS(u)*COS(v), 3*s = COS(u)*SIN(v), -t - 2*s = SIN(u)], [s, t, u])"
     )
-    radicand = "-3*COS(v)^2 + 2*SIN(2*v) + 13"
+    radicand = "-3*COS(2*v) + 4*SIN(2*v) + 23"
     assert elements(text) == {
-        f"s = SIN(v)/SQRT({radicand}) AND t = COS(v)/SQRT({radicand})"
-        " AND u = 2*pi*@n1 - ATAN((COS(v) + 2*SIN(v))/3)",
-        f"s = -SIN(v)/SQRT({radicand}) AND t = -COS(v)/SQRT({radicand})"
-        " AND u = -ATAN((COS(v) + 2*SIN(v))/3) + 2*pi*@n1 + pi",
+        f"s = SQRT(2)*SIN(v)/SQRT({radicand}) AND t = SQRT(2)*COS(v)/SQRT({radicand})"
+        " AND u = 2*pi*@n1 - ATAN(COS(v)/3 + 2*SIN(v)/3)",
+        f"s = -SQRT(2)*SIN(v)/SQRT({radicand}) AND t = -SQRT(2)*COS(v)/SQRT({radicand})"
+        " AND u = -ATAN(COS(v)/3 + 2*SIN(v)/3) + 2*pi*@n1 + pi",
     }
 
 
@@ -4952,11 +4953,11 @@ def test_solutions_without_solutions_or_with_every_value():
 
 def test_solutions_of_an_underdetermined_system_is_a_parametric_row():
     assert simp("SOLUTIONS(2*x + 6*y = 2 AND 3*x = 3 - 9*y, [x, y])") == (
-        "[[@1, (1 - @1)/3]]"
+        "[[@1, 1/3 - @1/3]]"
     )
     assert simp("SOLUTIONS([x + y = 1], [x, y])") == "[[@1, 1 - @1]]"
     assert simp("SOLUTIONS([x - y + 3*z = 10 AND 2*x + 4*y + 3*z = 2], [x, y, z])") == (
-        "[[@1, -(@1 + 8)/5, (14 - 2*@1)/5]]"
+        "[[@1, -@1/5 - 8/5, 14/5 - 2*@1/5]]"
     )
 
 
@@ -5606,10 +5607,10 @@ def test_a_candidate_holds_on_the_side_of_zero_where_its_root_is_written():
     # cube root of unity times `ABS(x)^(2/3)`, for `x <= 0`.
     assert simp("SOLUTIONS((v^2 + 1)^(3/2) = x, v)") == (
         "[IF(x >= 0, -SQRT(x^(2/3) - 1)), IF(x >= 0, SQRT(x^(2/3) - 1)), "
-        "IF(x <= 0, -SQRT(2)*SQRT(-(1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
-        "IF(x <= 0, SQRT(2)*SQRT(-(1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
-        "IF(x <= 0, -SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2), "
-        "IF(x <= 0, SQRT(2)*SQRT((-1 + SQRT(3)*#i)*(-x)^(2/3) - 2)/2)]"
+        "IF(x <= 0, -SQRT(2)*SQRT(-(-x)^(2/3) - 2 - SQRT(3)*#i*(-x)^(2/3))/2), "
+        "IF(x <= 0, SQRT(2)*SQRT(-(-x)^(2/3) - 2 - SQRT(3)*#i*(-x)^(2/3))/2), "
+        "IF(x <= 0, -SQRT(2)*SQRT(-(-x)^(2/3) - 2 + SQRT(3)*#i*(-x)^(2/3))/2), "
+        "IF(x <= 0, SQRT(2)*SQRT(-(-x)^(2/3) - 2 + SQRT(3)*#i*(-x)^(2/3))/2)]"
     )
     # At `x = 0` the candidates are undefined, though the equation evaluates to 0.
     assert simp("SOLUTIONS(x - 2/(v^2 + 1)^(3/2) = 0, v)") == (
@@ -5720,10 +5721,10 @@ def test_a_higher_root_is_solved_where_the_side_is_principal():
     assert sol("x^(1/3) + y = a", ("x",)) == ["x = IF(a - y >= 0, -(y - a)^3)"]
     # A complex side is there in a sector, open below and closed above.
     assert sol("x^(1/3) = 1 + #i*y", ("x",)) == [
-        "x = IF(-SQRT(3) < y <= SQRT(3), -3*y^2 + 1 - #i*(y^3 - 3*y))"
+        "x = IF(-SQRT(3) < y <= SQRT(3), -3*y^2 + 1 + #i*(3*y - y^3))"
     ]
     assert sol("x^(1/4) = y + #i", ("x",)) == [
-        "x = IF(y >= 1, y^4 - 6*y^2 + 1 + #i*(4*y^3 - 4*y))"
+        "x = IF(y >= 1, y^4 - 6*y^2 + 1 + 4*#i*(y^3 - y))"
     ]
     assert sol("x^(1/3) = -1 + #i*y", ("x",)) == []
     assert sol("x^(1/3) = #i*y", ("x",)) == ["x = IF(y = 0, 0)"]
@@ -5754,7 +5755,7 @@ def test_two_square_roots_are_solved_where_both_sides_are_principal():
     ]
     # Of the two roots of the square, one is a solution for some a and one for none.
     assert sol("2*SQRT(x + a) - 3*SQRT(x - a) = 1", ("x",)) == [
-        "x = IF(a >= 1/8, -(12*SQRT(10*a + 1) - 65*a - 13)/25)"
+        "x = IF(a >= 1/8, -12*SQRT(10*a + 1)/25 + 13*a/5 + 13/25)"
     ]
     assert sol("SQRT(x + a) + SQRT(x) = b", ("x",)) == [
         "x = IF((a + b^2)/b >= 0 AND (a - b^2)/b <= 0, (a - b^2)^2/(4*b^2))"
@@ -5765,8 +5766,8 @@ def test_two_square_roots_with_a_complex_side_are_solved_by_its_parts():
     # At y = 1 the answer is `-1/2 + 3*#i/8`, whose roots are `1/4 + 3*#i/4` and `3/4 +
     # #i/4`.
     assert sol("SQRT(x + 1) + SQRT(x) = 1 + #i*y", ("x",)) == [
-        "x = -y^2*(y^4 + 3*y^2 + 4 - #i*y*(2*y^2 + 4))/(4*(y^2 + 1)^2)"
+        "x = -y^2*(y^4 + 3*y^2 + 4 - 2*#i*(y^3 + 2*y))/(4*(y^2 + 1)^2)"
     ]
     assert sol("SQRT(x + a) + SQRT(x) = 1 + #i", ("x",)) == [
-        "x = IF(-2 <= a <= 2, -a/2 - #i*(a^2 - 4)/8)"
+        "x = IF(-2 <= a <= 2, -a/2 + #i*(4 - a^2)/8)"
     ]

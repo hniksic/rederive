@@ -14,11 +14,18 @@ from __future__ import annotations
 
 import sympy as sp
 
-from rederive.engine import positivity
+from rederive.engine.enclosure import proved_sign
+from rederive.engine.generators import (
+    Quadratic,
+    expanded_form,
+    multiplied_out,
+    operands,
+    powers_of,
+    with_kernel_symbols,
+)
 from rederive.engine.reach import expanded_terms
-from rederive.engine.roots import radicals, with_root_symbols
 
-__all__ = ["conjugates", "free_product", "minuses", "multiplied_out"]
+__all__ = ["conjugates", "free_product", "minuses"]
 
 #: The most terms a sum may have, multiplied out, for its conjugates to be sought: its
 #: norm has the square of that many, before terms are collected.
@@ -39,24 +46,38 @@ def conjugates(total: sp.Expr) -> list[tuple[sp.Expr, sp.Expr]]:
     SQRT(y) - SQRT(x*y)`, is left out. So is one that still holds the root, which then
     stands under another root as well.
     """
-    if not (total.is_Add and radicals(total)) or expanded_terms(total) > _TERMS:
+    if not (total.is_Add and _radicands(total)) or expanded_terms(total) > _TERMS:
         return []
     if total.is_number:
         return _of_number(total)
-    (written,), roots = with_root_symbols([total])
+    # Read each occurrence of u^(p/2) as the p-th power of the same
+    # principal root. A root inside a reciprocal or a call is no factor.
+    roots: dict[sp.Expr, dict[sp.Expr, int]] = {}
+    (written,), back = with_kernel_symbols([total])
+    expanded = expanded_form(written, back)
+    for term in sp.Add.make_args(expanded):
+        for factor in sp.Mul.make_args(term):
+            if (
+                factor.is_Pow
+                and factor.exp.is_Rational
+                and factor.exp.q == 2
+                and not factor.base.xreplace(back).is_number
+            ):
+                roots.setdefault(factor.base, {})[factor] = factor.exp.p
     found = []
-    for symbol, root in roots.items():
-        if root.exp != sp.S.Half:
+    for base, powers in roots.items():
+        value = Quadratic.reduced(powers_of(expanded, powers), base, _TERMS)
+        if value is None or value.linear == 0:
             continue
-        flipped = written.xreplace({symbol: -symbol})
-        if flipped == written:
+        norm = value.norm(base)
+        if expanded_terms(norm) > _PRODUCT_TERMS:
             continue
-        norm = multiplied_out(multiplied_out(written * flipped).xreplace(roots))
-        if norm == 0 or root.base in _radicands(norm):
+        norm = expanded_form(norm, back).xreplace(back)
+        if norm == 0 or base.xreplace(back) in _radicands(norm):
             continue
-        conjugate = flipped.xreplace(roots)
+        conjugate = value.conjugate().at(sp.sqrt(base)).xreplace(back)
         if norm.is_number:
-            turned = positivity.negative(norm)
+            turned = proved_sign(norm) == -1
         else:
             turned = minuses(-conjugate) <= minuses(conjugate)
         found.append((-conjugate, -norm) if turned else (conjugate, norm))
@@ -70,9 +91,10 @@ def _of_number(total: sp.Add) -> list[tuple[sp.Expr, sp.Expr]]:
         return []
     first, second = total.args
     norm = multiplied_out(first**2 - second**2)
-    if positivity.negative(norm):
+    sign = proved_sign(norm)
+    if sign == -1:
         return [(second - first, -norm)]
-    return [(first - second, norm)] if positivity.positive(norm) else []
+    return [(first - second, norm)] if sign == 1 else []
 
 
 def minuses(total: sp.Expr) -> int:
@@ -91,13 +113,10 @@ def free_product(first: sp.Expr, second: sp.Expr) -> sp.Expr | None:
     return None if shared <= _radicands(product) else product
 
 
-def multiplied_out(expression: sp.Expr) -> sp.Expr:
-    """`expression` multiplied out, without splitting powers or logarithms: Derive keeps
-    `x^(a + b)` and `(x*y)^n` as they are, and a logarithm, of a number too, is written by
-    the logarithm rules (see `logarithms`)."""
-    return sp.expand(expression, power_exp=False, power_base=False, log=False)
-
-
 def _radicands(expression: sp.Expr) -> set[sp.Expr]:
     """What stands under the roots in `expression`."""
-    return {root.base for root in radicals(expression)}
+    return {
+        root.base
+        for root in operands([expression])
+        if root.is_Pow and root.exp.is_Rational and not root.exp.is_Integer
+    }

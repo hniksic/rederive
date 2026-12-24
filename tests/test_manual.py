@@ -1061,8 +1061,8 @@ def test_the_algebra_of_declared_nonscalars(text, expected):
 VECTOR_CALCULUS = [
     ("GRAD(x*y^2*z^3)", "[y^2*z^3, 2*x*y*z^3, 3*x*y^2*z^2]"),
     ("GRAD(c*w + x^2 + y^3 + z^4, [w, x, y, z])", "[c, 2*x, 3*y^2, 4*z^3]"),
-    ("DIV([y^2*z^3, 2*x*y*z^3, 3*x*y^2*z^2])", "x*(6*y^2*z + 2*z^3)"),
-    ("LAPLACIAN(x*y^2*z^3)", "x*(6*y^2*z + 2*z^3)"),
+    ("DIV([y^2*z^3, 2*x*y*z^3, 3*x*y^2*z^2])", "2*x*(3*y^2*z + z^3)"),
+    ("LAPLACIAN(x*y^2*z^3)", "2*x*(3*y^2*z + z^3)"),
     ("CURL([y^2, 2*x*z, 0])", "[-2*x, 0, 2*z - 2*y]"),
     # 8.9 p.216: a planar field's curl is a scalar.
     ("CURL([v^2, u], [[u, v], [1, 1]])", "1 - 2*v"),
@@ -1619,7 +1619,7 @@ def test_an_equation_factors_as_a_whole():
 
 def test_the_solve_function_answers_with_the_relation_it_solves_to():
     # 4.14 p.113 brackets the function's answer; Derive 6 answers with the relation.
-    assert simp("SOLVE(-2*x + 3*y <= 7, x)") == "x >= (3*y - 7)/2"
+    assert simp("SOLVE(-2*x + 3*y <= 7, x)") == "x >= 3*y/2 - 7/2"
 
 
 def test_the_manuals_quadratic_is_solved_as_two_equations():
@@ -1671,7 +1671,7 @@ def test_the_pair_of_the_manuals_nonlinear_system_that_solve_can_take():
     # 4.15 p.124: the first two equations, solved for z and w.
     system = "[x^2 - z + w + 1 = 0, y^2 - z - w + 3 = 0]"
     assert solutions(system, "z", "w") == [
-        "z = (x^2 + y^2 + 4)/2 AND w = -(x^2 - y^2 - 2)/2"
+        "z = x^2/2 + y^2/2 + 2 AND w = -x^2/2 + y^2/2 + 1"
     ]
 
 
@@ -2034,7 +2034,7 @@ async def test_the_difference_equation_the_manual_solves(loaded):
     # 9.9 p.264, and the check of its initial condition.
     session = loaded("RECUREQN.MTH")
     assert (await session.simplify("LIN1_DIFFERENCE(m, (m+1)!, m, 1, 2)")).text == (
-        "(m^2/2 + m/2 + 1)*(m - 1)!"
+        "(m^2 + m + 2)*(m - 1)!/2"
     )
     assert (await session.simplify("(1^2/2 + 1/2 + 1)*(1 - 1)!")).text == "2"
 

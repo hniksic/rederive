@@ -991,9 +991,9 @@ def test_an_integral_over_an_infinite_range_of_a_vanishing_integrand():
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # Derive approximates the logarithms before the exponential is split into
-        # powers of 2 and 5 (CURV_FIT's G_1).
-        ("#e^(t*(LN(5) - LN(2))/3)", "#e^(0.3054302439*t)"),
+        # Derive approximates the logarithms in CURV_FIT's G_1 separately.
+        # Collecting LN(5/2) exactly first gives a single power of 5/2.
+        ("#e^(t*(LN(5) - LN(2))/3)", "2.5^(0.3333333333*t)"),
         ("5^(t/3)", "5^(0.3333333333*t)"),
         ("2^x*3^y", "2^x*3^y"),
         # The constant part of an exponent is a factor: CURV_FIT.DOC's exponential fit

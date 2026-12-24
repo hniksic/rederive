@@ -47,9 +47,8 @@ from rederive.syntax import ParseState, parse_expression
         ("INT(1/(x^2 + x + a), x)", "2*ATAN((2*x + 1)/SQRT(4*a - 1))/SQRT(4*a - 1)"),
         (
             "INT(1/((x^2 + 1)*(x^2 + x + a)), x)",
-            "-(2*a - 3)*ATAN((2*x + 1)/SQRT(4*a - 1))/(SQRT(4*a - 1)*(a^2 - 2*a + 2)) "
-            "+ (a - 1)*ATAN(x)/(a^2 - 2*a + 2) + LN((x^2 + x + a)/(x^2 + 1))/(2*(a^2 "
-            "- 2*a + 2))",
+            "(2*(a - 1)*ATAN(x) + LN((x^2 + x + a)/(x^2 + 1)))/(2*(a^2 - 2*a + 2)) "
+            "- (2*a - 3)*ATAN((2*x + 1)/SQRT(4*a - 1))/(SQRT(4*a - 1)*(a^2 - 2*a + 2))",
         ),
         # Two logarithms with the same coefficient are combined.
         ("INT(x^2/(a^3 + x^3), x)", "LN(x^3 + a^3)/3"),
@@ -71,12 +70,12 @@ def test_a_quadratic_with_parametric_coefficients_is_integrated_by_its_square(
     [
         (
             "INT(1/((SIN(a*x) + 1)*SIN(a*x)), x)",
-            "(LN(TAN(a*x/2)) + COS(a*x)/(SIN(a*x) + 1))/a",
+            "(LN(TAN(a*x/2)) + COT(a*x/2 + pi/4))/a",
         ),
         # No case for `a = 0`: the pole at `a^2` is only in the constant.
         (
             "INT(x/(SIN(a*x) + 1), x)",
-            "((2*LN(TAN(a*x/2) + 1) - LN(2/(COS(a*x) + 1)))/a - x*COT(a*x/2 + pi/4))/a",
+            "(2*LN(TAN(a*x/2) + 1) - LN(TAN(a*x/2)^2 + 1) - a*x*COT(a*x/2 + pi/4))/a^2",
         ),
     ],
 )
@@ -108,7 +107,7 @@ def test_a_rational_function_of_a_parametric_sine_is_integrated(text, expected):
         # Multiples of one angle are written in its functions.
         (
             "INT(1/(SIN(2*x) + COS(x)), x)",
-            "-LN(1 - SIN(x))/6 - LN(SIN(x) + 1)/2 + 2*LN(2*SIN(x) + 1)/3",
+            "2*LN(2*SIN(x) + 1)/3 - LN((1 - SIN(x))*(SIN(x) + 1)^3)/6",
         ),
     ],
 )
@@ -195,7 +194,7 @@ def test_roots_of_linear_quotients_are_integrated_by_substitution(text, expected
             "(ATAN(SQRT(b)*#e^(a*x)/SQRT(c)) - ATAN(SQRT(b)/SQRT(c)))/"
             "(a*SQRT(b)*SQRT(c))",
         ),
-        ("INT(COTH(a*x)^2, x)", "x - 2/(a*#e^(2*a*x) - a)"),
+        ("INT(COTH(a*x)^2, x)", "x - 2/(a*(#e^(2*a*x) - 1))"),
     ],
 )
 def test_a_rational_function_of_exponentials_is_integrated_over_one(text, expected):
@@ -282,7 +281,7 @@ def test_a_power_of_a_binomial_is_integrated_as_a_power_of_the_binomial(text, ex
         # under a negative power, whose answer is written continuous in it.
         ("INT(COS(a*x)*(SIN(a*x) + 2)^3, x)", "(SIN(a*x) + 2)^4/(4*a)"),
         ("INT((x + 1)*(a*x^2 + 2*a*x + c)^3, x)", "(a*x^2 + 2*a*x + c)^4/(8*a)"),
-        ("INT(SIN(a*x)/COS(a*x)^4, x)", "(1/COS(a*x)^3 - 1)/(3*a)"),
+        ("INT(SIN(a*x)/COS(a*x)^4, x)", "1/(3*a*COS(a*x)^3) - 1/(3*a)"),
         # A logarithm is left to the other methods.
         ("INT((2*x + 1)/(x^2 + x + 1), x)", "LN(x^2 + x + 1)"),
     ],
@@ -327,7 +326,7 @@ def test_a_power_without_its_bases_derivative_is_not_integrated_as_a_power(
         ),
         (
             "INT(ACOSH(x), x)",
-            "2*x*LN(SQRT(x - 1) + SQRT(x + 1)) - SQRT(x + 1)*SQRT(x - 1) - LN(2)*x",
+            "x*(2*LN(SQRT(x - 1) + SQRT(x + 1)) - LN(2)) - SQRT(x + 1)*SQRT(x - 1)",
         ),
         # An arc function of a multiple of `x`, divided by `x`, has no elementary
         # antiderivative, and the integral is returned immediately.
@@ -368,10 +367,14 @@ def test_an_arc_whose_derivative_has_a_sign_is_integrated_by_parts():
     radicand being a square, so the integral left by parts is of a sign times a rational
     function. The answer is continuous: its sign multiplies `LN((x^2 + 1)/2)`, which
     vanishes where the sign jumps."""
-    assert simp("INT(ASIN(2*x/(x^2 + 1)), x)") == (
-        "SIGN(x - 1)*SIGN(x + 1)*LN(x^2 + 1) - LN(2)*SIGN(x - 1)*SIGN(x + 1)"
+    answer = simp("INT(ASIN(2*x/(x^2 + 1)), x)")
+    assert answer == (
+        "(LN(x^2 + 1) - LN(2))*SIGN(x - 1)*SIGN(x + 1)"
         " + x*ASIN(2*x/(x^2 + 1))"
     )
+    assert simp(answer) == answer
+    for point in (-1, 1):
+        assert simp(f"SUBST({answer}, x, {point})") == "pi/2"
 
 
 def test_a_quotient_of_undefined_functions_integrates_to_logarithms():
@@ -419,8 +422,8 @@ def test_an_integral_a_rewrite_leaves_behind_is_evaluated_too():
 def test_partial_fractions_over_a_sine_leave_only_the_nonelementary_part_standing():
     # The unevaluated integral is a separate term, not put over the common denominator.
     assert simp("INT(x/((SIN(a*x) + 1)*SIN(a*x)), x)") == (
-        "INT(x/SIN(a*x), x) + (x*COT(a*x/2 + pi/4) + (LN(2/(COS(a*x) + 1)) -"
-        " 2*LN(TAN(a*x/2) + 1))/a)/a"
+        "INT(x/SIN(a*x), x) - (2*LN(TAN(a*x/2) + 1) - LN(TAN(a*x/2)^2 + 1)"
+        " - a*x*COT(a*x/2 + pi/4))/a^2"
     )
 
 
@@ -440,7 +443,7 @@ def test_partial_fractions_over_a_sine_leave_only_the_nonelementary_part_standin
         (
             "INT(SQRT(x^2/(1 - x^2 - y^2) + y^2/(1 - x^2 - y^2) + 1), y,"
             " -SQRT(1 - x^2), SQRT(1 - x^2))",
-            "IF(-1 < x < 1, pi, -#i*LN(-SQRT(1 - x^2)) + #i*LN(1 - x^2)/2)",
+            "IF(-1 < x < 1, pi, #i*(LN(1 - x^2) - 2*LN(-SQRT(1 - x^2)))/2)",
         ),
     ],
 )
@@ -454,7 +457,7 @@ def test_an_integral_is_tried_again_once_its_integrand_simplifies(text, expected
         # Products of exponentials are combined, as LAPLACE in INT_APPS.MTH needs.
         (
             "INT(#e^(-a*t)*#e^(-s*t)*SIN(t), t)",
-            "-#e^(-t*(a + s))*(COS(t) + a*SIN(t) + s*SIN(t))/(a^2 + 2*a*s + s^2 + 1)",
+            "-#e^(-a*t - s*t)*(COS(t) + a*SIN(t) + s*SIN(t))/(a^2 + 2*a*s + s^2 + 1)",
         ),
         # The tables' rule for an exponential times a wave, with irrational slopes.
         (
@@ -465,8 +468,8 @@ def test_an_integral_is_tried_again_once_its_integrand_simplifies(text, expected
         # A transcendental factor times a sum is integrated term by term.
         (
             "INT((2*x^2 - COS(x))*#e^((1 - SQRT(13))*x/2), x)",
-            "#e^((1 - SQRT(13))*x/2)*((108*SQRT(13) + 54)*COS(x) - (27*SQRT(13)"
-            " + 243)*SIN(x) - (306*SQRT(13) + 306)*x^2 - (204*SQRT(13) + 1428)*x"
+            "#e^((1 - SQRT(13))*x/2)*(54*(2*SQRT(13) + 1)*COS(x) - 27*(SQRT(13)"
+            " + 9)*SIN(x) - 306*(SQRT(13) + 1)*x^2 - 204*(SQRT(13) + 7)*x"
             " - 272*SQRT(13) - 680)/918",
         ),
         # A root of a reciprocal is the reciprocal of the root where it is real.
@@ -492,7 +495,7 @@ def test_an_integral_is_tried_again_once_its_integrand_simplifies(text, expected
         # Each case of a split is simplified for the sign its condition gives.
         (
             "INT(1/SQRT(a - y^2), y, -SQRT(a), SQRT(a))",
-            "IF(a > 0, pi, -#i*LN(-SQRT(a)) + #i*LN(a)/2)",
+            "IF(a > 0, pi, #i*(LN(a) - 2*LN(-SQRT(a)))/2)",
         ),
     ],
 )
@@ -576,7 +579,7 @@ def test_a_hemisphere_of_positive_radius():
         # At a jump the steps are read on either side of the end.
         (
             "INT(ABS(SIN(t)), t, 0, b)",
-            "2*FLOOR(b/pi) + (-1)^(FLOOR(b/pi) + 1)*COS(b) + 1",
+            "2*FLOOR(b/pi) - (-1)^FLOOR(b/pi)*COS(b) + 1",
         ),
         # `ELLIPTIC_F(phi, 1)` diverges past `pi/2`, and the steps can't be crossed.
         ("INT(1/ABS(COS(t)), t, 0, phi)", "INT(1/ABS(COS(t)), t, 0, phi)"),
@@ -912,7 +915,7 @@ def test_no_constant_is_added_for_a_pole_the_domain_excludes(
     [
         ("INT(1/(1 - a*z), a)", "-LN(1 - a*z)/z"),
         ("INT(1/(z^2*x^4 - 1), z)", "(LN(1/x^2 - z) - LN(1/x^2 + z))/(2*x^2)"),
-        ("INT(1/COS(a*x), x)", "(LN(SIN(a*x) + 1) - LN(1 - SIN(a*x)))/(2*a)"),
+        ("INT(1/COS(a*x), x)", "LN((SIN(a*x) + 1)/(1 - SIN(a*x)))/(2*a)"),
     ],
 )
 def test_a_logarithm_is_made_continuous_without_an_imaginary_constant(text, expected):
@@ -1042,15 +1045,16 @@ def test_an_antiderivative_is_written_in_radicals_where_the_roots_are_known():
         "SQRT(5 - SQRT(5))*2^(3/10)*ATAN(SQRT(SQRT(5) + 5)*400000^(1/10)*x/10"
         " - SQRT(5)*SQRT(2*SQRT(5) + 5)/5)/80 + SQRT(SQRT(5)"
         " + 5)*2^(3/10)*ATAN(SQRT(5 - SQRT(5))*400000^(1/10)*x/10 + SQRT(5)*SQRT(5"
-        " - 2*SQRT(5))/5)/80 + (SQRT(5)*2^(4/5) - 2^(4/5))*LN(x^2"
-        " + (SQRT(5)*2^(4/5) - 2^(4/5))*x/2 + 2*2^(3/5))/320 - (SQRT(5)*2^(4/5)"
-        " + 2^(4/5))*LN(x^2 - (SQRT(5)*2^(4/5) + 2^(4/5))*x/2 + 2*2^(3/5))/320"
-        " + 2^(4/5)*LN(x + 2^(4/5))/80"
+        " - 2*SQRT(5))/5)/80 + 2^(4/5)*(SQRT(5) - 1)*LN(2*x^2"
+        " + 2^(4/5)*(SQRT(5) - 1)*x + 4*2^(3/5))/320 - 2^(4/5)*(SQRT(5) + 1)"
+        "*LN(2*x^2 - 2^(4/5)*(SQRT(5) + 1)*x + 4*2^(3/5))/320"
+        " + 2^(4/5)*(2*LN(x + 2^(4/5)) + LN(2))/160"
     )
     assert simp("INT(1/(x^7 + 1), x)") == (
-        "2*COS(pi/14)*ATAN(x/COS(pi/14) - TAN(pi/14))/7 "
-        "+ 4*SIN(pi/7)*COS(pi/7)*ATAN(x/COS(3*pi/14) + TAN(3*pi/14))/7 "
-        "+ 2*SIN(pi/7)*ATAN(x/SIN(pi/7) - COT(pi/7))/7 "
+        # 2*SIN(pi/7)*COS(pi/7) is COS(3*pi/14).
+        "2*COS(3*pi/14)*ATAN((x + SIN(3*pi/14))/COS(3*pi/14))/7 "
+        "+ 2*COS(pi/14)*ATAN((x - SIN(pi/14))/COS(pi/14))/7 "
+        "+ 2*SIN(pi/7)*ATAN((x - COS(pi/7))/SIN(pi/7))/7 "
         "- COS(pi/7)*LN(x^2 - 2*COS(pi/7)*x + 1)/7 "
         "+ SIN(3*pi/14)*LN(x^2 + 2*SIN(3*pi/14)*x + 1)/7 "
         "- SIN(pi/14)*LN(x^2 - 2*SIN(pi/14)*x + 1)/7 + LN(x + 1)/7"
@@ -1315,8 +1319,8 @@ def test_an_integral_left_standing_over_a_positive_variable_is_not_asked_its_par
         # A quadratic of real roots has a logarithm for each, as it has by itself.
         (
             "INT(1/((x - a)*(x^2 - 2)), x)",
-            "LN(x - a)/(a^2 - 2) - (2*LN(x^2 - 2) + SQRT(2)*a*LN(x - SQRT(2)) "
-            "- SQRT(2)*a*LN(x + SQRT(2)))/(4*(a^2 - 2))",
+            "-(2*LN(x^2 - 2) + SQRT(2)*a*LN(x - SQRT(2)) - SQRT(2)*a*LN(x + SQRT(2)) "
+            "- 4*LN(x - a))/(4*(a^2 - 2))",
         ),
     ],
 )
@@ -1336,16 +1340,16 @@ def test_a_quadratic_of_real_roots_beside_a_parametric_factor_is_written_by_them
     is a rational, another number, or positive by a declared domain. A parameter under
     a root in the denominator is no factor to count."""
     assert simp("INT(1/((x - a)*(x^2 - pi)), x)") == (
-        "LN(x - a)/(a^2 - pi) - (LN(x^2 - pi) + a*LN(x - SQRT(pi))/SQRT(pi) "
-        "- a*LN(x + SQRT(pi))/SQRT(pi))/(2*(a^2 - pi))"
+        "-(SQRT(pi)*LN(x^2 - pi) + a*LN(x - SQRT(pi)) - a*LN(x + SQRT(pi)) "
+        "- 2*SQRT(pi)*LN(x - a))/(2*SQRT(pi)*(a^2 - pi))"
     )
     positive = declared("a :epsilon Real (0, inf)")
     assert simp("INT(1/(x^2 - a), x)", positive) == (
         "(LN(x - SQRT(a)) - LN(x + SQRT(a)))/(2*SQRT(a))"
     )
     assert simp("INT(1/((x - b)*(x^2 - a)), x)", positive) == (
-        "LN(x^2 - a)/(2*(a - b^2)) - LN(x - b)/(a - b^2) "
-        "+ b*(LN(x - SQRT(a)) - LN(x + SQRT(a)))/(2*SQRT(a)*(a - b^2))"
+        "(SQRT(a)*LN(x^2 - a) - 2*SQRT(a)*LN(x - b) + b*LN(x - SQRT(a)) "
+        "- b*LN(x + SQRT(a)))/(2*SQRT(a)*(a - b^2))"
     )
     # `SQRT(a)` beside `x^2 - a` is no second factor: the quadratic is the whole
     # denominator, and is integrated as it is by itself, without `SQRT(-a)`.
@@ -1456,7 +1460,7 @@ def test_an_integral_of_a_rational_function_converging_at_infinity_is_finite(n):
 @pytest.mark.parametrize(
     "text, expected",
     [
-        ("INT(x/(x^7 + 1), x, 0, inf)", "pi/(7*SIN(2*pi/7))"),
+        ("INT(x/(x^7 + 1), x, 0, inf)", "pi/(7*COS(3*pi/14))"),
         ("INT(x^2/(2*x^4 + 8), x, 0, inf)", "pi/8"),
         ("INT(1/(-x^3 - 8), x, 0, inf)", "-SQRT(3)*pi/18"),
         # Divergent at infinity, so not by the rule.
@@ -1518,7 +1522,7 @@ def _summed_over_numeric_roots(answer: str) -> complex:
         (
             "INT(1/(x^4 + x + 1), x, 0, inf)",
             "-ROOT_SUM(229*t^4 + 18*t^2 + 8*t + 1, t, "
-            "t*LN(2061*t^3 - 687*t^2 + 391*t + 27) - 6*LN(2)*t)",
+            "t*LN(2061*t^3/64 - 687*t^2/64 + 391*t/64 + 27/64))",
             0.835877591843161,
         ),
         # At `-inf` each logarithm tends to `LN(-1)` from one side of the cut or the
@@ -1597,13 +1601,13 @@ def test_a_sum_over_the_roots_of_a_polynomial_is_an_expression_and_not_a_string(
     [
         # `LN(SIN(x) - 1)` is complex for every real `x`; `LN(1 - SIN(x))` differs by a
         # constant and is real wherever the integral is.
-        ("INT(SEC(x), x)", "LN(SIN(x) + 1)/2 - LN(1 - SIN(x))/2"),
-        ("INT(CSC(x), x)", "LN(1 - COS(x))/2 - LN(COS(x) + 1)/2"),
+        ("INT(SEC(x), x)", "LN((SIN(x) + 1)/(1 - SIN(x)))/2"),
+        ("INT(CSC(x), x)", "LN((1 - COS(x))/(COS(x) + 1))/2"),
         (
             "INT(SEC(x)^3, x)",
-            "-LN(1 - SIN(x))/4 + LN(SIN(x) + 1)/4 + SIN(x)/(2*COS(x)^2)",
+            "LN((SIN(x) + 1)/(1 - SIN(x)))/4 + SIN(x)/(2*COS(x)^2)",
         ),
-        ("INT(SEC(2*x), x)", "LN(SIN(2*x) + 1)/4 - LN(1 - SIN(2*x))/4"),
+        ("INT(SEC(2*x), x)", "LN((SIN(2*x) + 1)/(1 - SIN(2*x)))/4"),
     ],
 )
 def test_an_antiderivative_takes_no_logarithm_of_a_negative_quantity(text, expected):
@@ -1791,7 +1795,7 @@ def test_a_pole_is_placed_within_the_declared_domain():
     between -1 and 2 for `n <= 2`, so the stretch below is `0 < n < 2`."""
     context = declared("n :epsilon Real (0, inf)")
     assert simp("INT(1/(x - n)^2, x, -1, 2)", context) == (
-        "IF(n <= 2, inf, -3/((n + 1)*(2 - n)))"
+        "IF(n <= 2, inf, 3/((n + 1)*(n - 2)))"
     )
 
 
@@ -2077,7 +2081,7 @@ def test_only_finite_pieces_are_taken_out_of_a_definite_integral(text, expected)
             "+ 3168*SIN(a)^8 + 8448*SIN(a)^7 + 16896*SIN(a)^6 + 25344*SIN(a)^5 "
             "+ 28160*SIN(a)^4 + 22528*SIN(a)^3 + 12288*SIN(a)^2 + 4096*SIN(a)",
         ),
-        ("INT(COS(x)/(SIN(x) + 2)^2, x, 0, a)", "1/2 - 1/(SIN(a) + 2)"),
+        ("INT(COS(x)/(SIN(x) + 2)^2, x, 0, a)", "SIN(a)/(2*(SIN(a) + 2))"),
         # A singularity inside the interval is still found first.
         ("INT(2*x/(x^2 - 1)^2, x, 0, 2)", "inf"),
     ],
@@ -2180,8 +2184,8 @@ def test_an_antiderivative_that_jumps_is_taken_between_its_jumps():
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("INT(x*SQRT((s + x)/s)/SQRT((s - x)/s), x, 0, -s)", "(1 - pi/4)*s^2"),
-        ("INT(x*SQRT((s + x)/s)/SQRT((s - x)/s), x, -s, 0)", "(pi/4 - 1)*s^2"),
+        ("INT(x*SQRT((s + x)/s)/SQRT((s - x)/s), x, 0, -s)", "(4 - pi)*s^2/4"),
+        ("INT(x*SQRT((s + x)/s)/SQRT((s - x)/s), x, -s, 0)", "(pi - 4)*s^2/4"),
         ("INT(x*SQRT(1 + x)/SQRT(1 - x), x, 0, -1)", "1 - pi/4"),
         ("INT(x*SQRT(1 - x)/SQRT(1 + x), x, 1, -1)", "pi/2"),
         ("INT(x^2*SQRT(1 - x)/SQRT(1 + x), x, 1/2, -1)", "-SQRT(3)/4 - pi/3"),
@@ -2369,7 +2373,7 @@ def test_the_sum_over_the_periods_does_not_search_a_composition(monkeypatch):
     )
     indefinite._integral.forget()
     text = "INT(#e^(-(ABS(SIN(t)) + t)), t, 0, inf)"
-    assert simp(text) == text
+    assert simp(text) == "INT(#e^(-ABS(SIN(t)) - t), t, 0, inf)"
     assert not searched
 
 
@@ -2451,20 +2455,20 @@ STEP_ANTIDERIVATIVES = [
     # with a floor: each arch of `ABS(SIN(x))` adds 2.
     ("INT(ABS(SIN(x)), x)", "2*FLOOR(x/pi) - SIGN(SIN(x))*COS(x)"),
     ("INT(ABS(COS(x)), x)", "SIGN(COS(x))*SIN(x) + 2*FLOOR(x/pi + 1/2)"),
-    ("INT(SIGN(SIN(x)), x)", "(MOD(x, pi) - pi/2)*SIGN(SIN(x))"),
+    ("INT(SIGN(SIN(x)), x)", "(2*MOD(x, pi) - pi)*SIGN(SIN(x))/2"),
     ("INT(ABS(SIN(2*x)), x)", "FLOOR(2*x/pi) - SIGN(SIN(2*x))*COS(2*x)/2"),
     (
         "INT(STEP(COS(x)), x)",
-        "-pi*SIGN(COS(x))*FLOOR(x/pi + 1/2)/2 + x*SIGN(COS(x))/2 + x/2",
+        "(x - pi*FLOOR(x/pi + 1/2))*SIGN(COS(x))/2 + x/2",
     ),
     (
         "INT(ABS(SIN(x))^3, x)",
-        "SIGN(SIN(x))*COS(x)^3/3 - SIGN(SIN(x))*COS(x) + 4*FLOOR(x/pi)/3",
+        "(COS(x)^3 - 3*COS(x))*SIGN(SIN(x))/3 + 4*FLOOR(x/pi)/3",
     ),
     # Each arch's contribution grows polynomially with the arch's number.
     (
         "INT(x*ABS(SIN(x)), x)",
-        "pi*FLOOR(x/pi)^2 + ABS(SIN(x)) - x*SIGN(SIN(x))*COS(x) + pi*FLOOR(x/pi)",
+        "pi*FLOOR(x/pi)^2 + (SIN(x) - x*COS(x))*SIGN(SIN(x)) + pi*FLOOR(x/pi)",
     ),
     # A floor is constant between integers, and the constants add up.
     ("INT(FLOOR(x), x)", "-FLOOR(x)^2/2 + x*FLOOR(x) - FLOOR(x)/2"),
@@ -2504,7 +2508,7 @@ KINKED_ANTIDERIVATIVES = [
     ("INT(COS(x)*SIGN(x - a), x)", "(SIN(x) - SIN(a))*SIGN(x - a)"),
     (
         "INT(SIN(x)*CHI(5, x, inf), x)",
-        "COS(5)*SIGN(x - 5)/2 - (SIGN(x - 5) + 1)*COS(x)/2",
+        "(COS(5) - COS(x))*SIGN(x - 5)/2 - COS(x)/2",
     ),
     ("INT(ABS(x)*#e^(-x^2), x)", "(1 - #e^(-x^2))*SIGN(x)/2"),
     ("INT(SIGN(x)/(x^2 + 1), x)", "ATAN(ABS(x))"),
@@ -2554,6 +2558,7 @@ def test_a_function_in_pieces_is_integrated_with_its_own_arguments(integrand):
     answer = simp(f"INT({integrand}, x)")
     assert "INT" not in answer
     assert not re.search(r"(SIN|COS)\([^()]*ABS", answer)
+    assert simp(answer) == answer
     for low, high in (("-1", "1"), ("1", "3"), ("3", "6")):
         assert _agrees_with_the_integral(integrand, answer, low, high), (low, high)
 
@@ -2565,14 +2570,14 @@ POLYNOMIAL_KINKS = [
     ("INT(ABS(x^2 - 1), x)", "((x^2 + x - 2)*ABS(x - 1) + 4)*SIGN(x + 1)/3"),
     (
         "INT(ABS(x^2 - 2), x)",
-        "(x^3/3 - 2*x - 4*SQRT(2)/3)*SIGN(x^2 - 2) + 8*SQRT(2)*SIGN(x - SQRT(2))/3",
+        "(x^3 - 6*x - 4*SQRT(2))*SIGN(x^2 - 2)/3 + 8*SQRT(2)*SIGN(x - SQRT(2))/3",
     ),
-    ("INT(SIGN(x^2 - 1), x)", "SIGN(x + 1)*ABS(x - 1) - 2*SIGN(x + 1)"),
+    ("INT(SIGN(x^2 - 1), x)", "(ABS(x - 1) - 2)*SIGN(x + 1)"),
     ("INT(x*ABS(x^2 - 1), x)", "(x + 1)*(x - 1)*ABS(x - 1)*ABS(x + 1)/4"),
     # The zeros meet at `a = 0`, where `x^2` has no kink.
     (
         "INT(ABS(x^2 - a^2), x)",
-        "((x^2 + a*x - 2*a^2)*ABS(a - x) + 4*a^3*SIGN(a))*SIGN(x + a)/3",
+        "((x - a)*(x + 2*a)*ABS(a - x) + 4*a^3*SIGN(a))*SIGN(x + a)/3",
     ),
     # The zeros can't be written exactly.
     ("INT(ABS(x^5 - x - 1), x)", "INT(ABS(-x^5 + x + 1), x)"),
@@ -2784,8 +2789,8 @@ def test_a_definite_integral_is_taken_of_the_integrand_and_its_reflection(
         ("INT(LN(COS(x)), x, 0, pi/2)", "-pi*LN(2)/2"),
         ("INT(LN(SIN(x)), x, 0, pi)", "-pi*LN(2)"),
         # `x = r*u` takes the parameter out, for either sign of `r`.
-        ("INT(x*SQRT((r - x)/r)/SQRT((x + r)/r), x, 0, r)", "(1 - pi/4)*r^2"),
-        ("INT(x*SQRT((r - x)/r)/SQRT((x + r)/r), x, -r, 0)", "-(pi/4 + 1)*r^2"),
+        ("INT(x*SQRT((r - x)/r)/SQRT((x + r)/r), x, 0, r)", "(4 - pi)*r^2/4"),
+        ("INT(x*SQRT((r - x)/r)/SQRT((x + r)/r), x, -r, 0)", "-(pi + 4)*r^2/4"),
         ("INT(1/SQRT(a^2 - x^2), x, 0, a)", "pi*SIGN(a)/2"),
     ],
 )

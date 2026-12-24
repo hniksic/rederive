@@ -59,7 +59,7 @@ from rederive.model.expr import Node
 
 Answer = TypeVar("Answer")
 
-__all__ = ["covering", "decided", "settled"]
+__all__ = ["covering", "decided", "settled_head"]
 
 #: Heads settled by knowing the sign of an argument.
 _SIGNED = (sp.Abs, sp.sign, sp.Max, sp.Min)
@@ -71,20 +71,14 @@ _RANGED = (sp.floor, sp.ceiling, sp.asin, sp.acos, sp.atan, sp.Piecewise)
 _SETTLED = _SIGNED + _RANGED
 
 
-def settled(expression: sp.Basic, context: Context) -> sp.Basic:
-    """`expression` with every absolute value, sign, extremum, step, inverse and
-    conditional that the declared intervals settle resolved."""
-    if not expression.has(*_SETTLED):
-        return expression
-    box = _box(expression, context) or _UNDECLARED
+def settled_head(head: sp.Basic, context: Context) -> sp.Basic:
+    """Resolve this operation from the declared ranges of its operands."""
+    if not isinstance(head, _SETTLED):
+        return head
     try:
-        return expression.replace(
-            lambda e: isinstance(e, _SETTLED),
-            lambda e: _resolve(e, box, context),
-            simultaneous=False,
-        )
+        return _resolve(head, _box(head, context) or _UNDECLARED, context)
     except Exception:
-        return expression
+        return head
 
 
 def decided(test: sp.Basic, context: Context) -> bool | None:

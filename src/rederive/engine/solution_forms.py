@@ -30,16 +30,10 @@ found, `[]` when there are none.
 A call of none of these forms stays as it is written. The answers are built from the
 first argument as simplified, with equations not decided (see `pipeline._commanded`).
 
-An exact solution that holds a complex number, `#i` or a root of a negative number, is
-written by the code that writes a complex value in Simplify, so that Simplify leaves it
-as it is: the solver finds a value and composes no form for it. So the solutions of `x^2
-+ x + a^2 + 1 = 0` are `-1/2 + #i*SQRT(4*a^2 + 3)/2` and its conjugate, and those of `x^2
-= 1 + 2*#i` have the root in rectangular form (see `pipeline.complex_value_written`).
-What Simplify does further, in its rules for functions and in roots of complex numbers
-under other roots, is not done: it may still rewrite `#i*TANH(a)`, over the exponential,
-or `COS(pi/16)`, in radicals. Every other solution is written in normal form as a
-quotient, `(1 - a)/2`, for which Simplify gives `1/2 - a/2`, since sympy multiplies a
-number into a sum as it builds the product.
+The solver determines the values, their order, and any restrictions
+on them. The scalar constructor supplies the same arithmetic layout
+as for an ordinary worksheet value. Complex numbers first receive
+the rectangular treatment in `complex_forms.complex_value_written`.
 """
 
 from __future__ import annotations
@@ -54,10 +48,11 @@ from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.logic.boolalg import Boolean, BooleanAtom
 
+from rederive.engine.complex_forms import complex_value_written
 from rederive.engine.context import Angle, Context, Precision
 from rederive.engine.matrix_factoring import reduced_echelon
-from rederive.engine.normal import normal_form_in
 from rederive.engine.ordering import main_order
+from rederive.engine.scalars import scalar_form
 from rederive.engine.sets import is_set
 from rederive.engine.solving import (
     Outcome,
@@ -96,7 +91,7 @@ from rederive.engine.to_sympy import (
     in_degrees,
 )
 
-__all__ = ["complex_written", "nsolve_head", "solutions_head", "solve_head"]
+__all__ = ["solutions_written", "nsolve_head", "solutions_head", "solve_head"]
 
 #: The solution domains the third argument may name.
 _DOMAIN_WORDS = ("Real", "Complex")
@@ -850,7 +845,7 @@ def _equated(symbol: sp.Symbol, value: sp.Basic, context: Context) -> sp.Basic:
     family = family_written(value, context)
     if family is not None:
         return sp.Eq(symbol, family, evaluate=False)
-    value = normal_form_in(value, context)
+    # The solver has constructed the value. Only its decimal spelling remains.
     coefficient, rest = value.as_coeff_Mul()
     if context.precision is not Precision.EXACT and coefficient != 1 and rest.is_Add:
         # Shown in digits, a number is distributed over a sum rather than kept as a
@@ -895,28 +890,24 @@ def _restored(
     return answer.xreplace(strings)
 
 
-# -- complex values -------------------------------------------------------------
-
-
-def complex_written(
-    answer: sp.Basic | None, write: Callable[[sp.Basic], sp.Basic]
+def solutions_written(
+    answer: sp.Basic | None, context: Context, write: Callable[[sp.Basic], sp.Basic]
 ) -> sp.Basic | None:
-    """`answer` of soLve, `SOLVE` or `SOLUTIONS` with each value in it that holds a
-    complex number written by `write` (see the module's docstring). A value under a
-    condition is written with its condition."""
-    if isinstance(answer, Vector | sp.And | sp.Or):
-        parts = [complex_written(part, write) for part in answer.args]
-        if all(new is old for new, old in zip(parts, answer.args, strict=True)):
-            return answer
-        return answer.func(*parts)
-    if isinstance(answer, sp.Equality) and isinstance(answer.lhs, sp.Symbol):
-        value = complex_written(answer.rhs, write)
-        if value is answer.rhs:
-            return answer
-        return sp.Eq(answer.lhs, value, evaluate=False)
-    if isinstance(answer, sp.Expr) and _holds_complex_number(answer):
-        return write(answer)
-    return answer
+    """Write scalar solutions without reconsidering the relations or their order."""
+    def visit(part: sp.Basic) -> sp.Basic:
+        if isinstance(part, Vector | sp.And | sp.Or):
+            return part.func(*(visit(p) for p in part.args))
+        if isinstance(part, sp.Equality) and isinstance(part.lhs, sp.Symbol):
+            return sp.Eq(part.lhs, visit(part.rhs), evaluate=False)
+        if isinstance(part, sp.Expr):
+            if _holds_complex_number(part):
+                part = complex_value_written(part, context)
+            if isinstance(part, sp.Piecewise):
+                return sp.Piecewise(*((write(v), c) for v, c in part.args), evaluate=False)
+            return write(part)
+        return part
+
+    return None if answer is None else visit(answer)
 
 
 def _holds_complex_number(value: sp.Expr) -> bool:
@@ -1516,8 +1507,8 @@ def _echelon(
             sp.S.Zero,
         )
         value = echelon[index, len(symbols)]
-        left = normal_form_in(sp.cancel(left), context)
-        value = normal_form_in(value, context)
+        left = scalar_form(left, context)
+        value = scalar_form(value, context)
         rows.append(sp.Eq(left, value, evaluate=False))
     return InOrder(*rows)
 

@@ -1196,7 +1196,7 @@ RECORDED = {
     ],
     "read elsewhere": [
         ("PROG(lastvar := [x, y] SUB 2, DIF(x^2*y, lastvar))", "x^2", 3),
-        ("PROG(d1 := (a1 - b1)/2, SOLVE(2*d1 = a1 - b1, d1))", "d1 = (a - b)/2", 3),
+        ("PROG(d1 := (a1 - b1)/2, SOLVE(2*d1 = a1 - b1, d1))", "d1 = a/2 - b/2", 3),
         (
             "PROG(ec := 2, [APPROX(SQRT(ec) + 1), ec := ec + 1, APPROX(SQRT(ec))])",
             "[2.414213562, ec := 3, 1.732050807]",

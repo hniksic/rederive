@@ -813,12 +813,12 @@ LIBRARY_CASES = [
     (
         "OCTAHEDRAL",
         ("VECTOR(OCTAHEDRAL(n), n, 1, 6)", "[1, 6, 19, 44, 85, 146]"),
-        ("OCTAHEDRAL(n)", "n*(2*n^2 + 1)/3"),
+        ("OCTAHEDRAL(n)", "2*n^3/3 + n/3"),
     ),
     (
         "CENTERED_PYRAMID",
         ("CENTERED_PYRAMID(n, 6, 2)", "3*n^2 - 3*n + 1"),
-        ("CENTERED_PYRAMID(n, 4, 3)", "n*(2*n^2 + 1)/3"),
+        ("CENTERED_PYRAMID(n, 4, 3)", "2*n^3/3 + n/3"),
         ("VECTOR(CENTERED_PYRAMID(n, 6, 3), n, 1, 5)", "[1, 8, 27, 64, 125]"),
         ("CENTERED_PYRAMID(3, 6, 2)", "19"),
     ),
@@ -1897,7 +1897,7 @@ LIBRARY_CASES = [
         # The place of the step may be of either sign.
         (
             "LAPLACE(STEP(t - a), t, s)",
-            "-(SIGN(a) - #e^(-a*s)*(SIGN(a) + 1) - 1)/(2*s)",
+            "((#e^(-a*s) - 1)*SIGN(a) + #e^(-a*s) + 1)/(2*s)",
         ),
         ("LAPLACE([t, 1; SIN(t), 0], t, s)", "[[1/s^2, 1/s], [1/(s^2 + 1), 0]]"),
     ),
@@ -1917,15 +1917,16 @@ LIBRARY_CASES = [
         ("LAPLACE(#e^t*BESSEL_I(0, t), t, s)", "1/SQRT(s^2 - 2*s)"),
         (
             "LAPLACE(#e^(-t)*SIN(t^2), t, s)",
-            "-4*(1/4)!*(3/4)!*(2*FRESNEL_COS(SQRT(2)*(s + 1)/(2*SQRT(pi)))*COS(s^2/4 + "
-            "s/2 + 1/4) + 2*FRESNEL_SIN(SQRT(2)*(s + 1)/(2*SQRT(pi)))*SIN(s^2/4 + s/2 + "
-            "1/4) - SQRT(2)*SIN(s^2/4 + s/2 + pi/4 + 1/4))/(3*SQRT(pi))",
+            "-SQRT(2)*SQRT(pi)*FRESNEL_COS(SQRT(2)*(s + 1)/(2*SQRT(pi)))"
+            "*COS(s^2/4 + s/2 + 1/4)/2 + SQRT(2)*SQRT(pi)*COS(s^2/4 + s/2 + 1/4)/4"
+            " - SQRT(2)*SQRT(pi)*FRESNEL_SIN(SQRT(2)*(s + 1)/(2*SQRT(pi)))"
+            "*SIN(s^2/4 + s/2 + 1/4)/2 + SQRT(2)*SQRT(pi)*SIN(s^2/4 + s/2 + 1/4)/4",
         ),
         (
             "LAPLACE(COSH(t)*ERF(SQRT(t)), t, s)",
             "1/(2*(s + 1)*SQRT(s + 2)) + 1/(2*SQRT(s)*(s - 1))",
         ),
-        ("LAPLACE(1 + t^n, t, s)", "IF(n > -1, (s^(-n)*n! + 1)/s, inf)"),
+        ("LAPLACE(1 + t^n, t, s)", "IF(n > -1, s^(-n - 1)*n! + 1/s, inf)"),
     ),
     (
         "LAPLACE",
@@ -1978,8 +1979,8 @@ LIBRARY_CASES = [
         ),
         (
             "INVERSE_LAPLACE(1/(s^4 + 1), s, t)",
-            "#e^(-SQRT(2)*t/2)*SIN(SQRT(2)*t/2 + pi/4)/2 - "
-            "#e^(SQRT(2)*t/2)*COS(SQRT(2)*t/2 + pi/4)/2",
+            "SQRT(2)*#e^(SQRT(2)*t/2)*(SIN(SQRT(2)*t/2) - COS(SQRT(2)*t/2))/4"
+            " + SQRT(2)*#e^(-SQRT(2)*t/2)*(COS(SQRT(2)*t/2) + SIN(SQRT(2)*t/2))/4",
         ),
         ("INVERSE_LAPLACE(1/s^2, s, 3)", "3"),
         ("INVERSE_LAPLACE([1/s, 1/s^2], s, t)", "[1, t]"),
@@ -2204,7 +2205,7 @@ LIBRARY_CASES = [
         "SEPARABLE",
         (
             "SEPARABLE(-1/x, (1 + y^2)/y, x, y, 3, 2)",
-            "LN(y^2 + 1) = LN(5) - 2*LN(x/3)",
+            "LN(y^2 + 1) = LN(45) - 2*LN(x)",
         ),
         (
             "SEPARABLE(p*p*t*α*#e^(-p*t), 1, t, c, 0, 0)",
@@ -2221,7 +2222,7 @@ LIBRARY_CASES = [
         ("LINEAR1(-4/x, -(2*x^2 + 4)/x, x, y, 1, -3)", "y = -5*x^4 + x^2 + 1"),
         (
             "LINEAR1(TAN(x), SIN(x)/COS(x)^2, x, y, pi/6, 1)",
-            "y = SQRT(3)*((12 - 4*SQRT(3))*COS(x)^2 + 3*SQRT(3))/(18*COS(x))",
+            "y = SQRT(3)*(4*(3 - SQRT(3))*COS(x)^2 + 3*SQRT(3))/(18*COS(x))",
         ),
     ),
     (
@@ -2236,7 +2237,7 @@ LIBRARY_CASES = [
         "HOMOGENEOUS",
         (
             "HOMOGENEOUS((y + x)/(y - x))",
-            "LN(y*(y - 2*x)/x^2 - 1) - LN(-(x0^2 + 2*x0*y0 - y0^2)/x0^2) = "
+            "LN(y*(y - 2*x)/x^2 - 1) - LN(y0*(y0 - 2*x0)/x0^2 - 1) = "
             "2*LN(x0) - 2*LN(x)",
         ),
         (
@@ -2249,7 +2250,7 @@ LIBRARY_CASES = [
         ),
         (
             "HOMOGENEOUS((y^2 - x^2)/(2*x*y), x, y, 2, -1)",
-            "LN(y^2/x^2 + 1) = LN(5/4) - LN(x/2)",
+            "LN(5*x^2/(4*(x^2 + y^2))) = LN(x/2)",
         ),
         (
             "HOMOGENEOUS(2*x*y/(y^2 - x^2), x, y, 2, -1)",
@@ -2257,7 +2258,7 @@ LIBRARY_CASES = [
         ),
         (
             "HOMOGENEOUS((3*x^2*y - y^3)/(x^3 - 3*x*y^2), x, y, -3, -2)",
-            "2*LN(y^2/x^2 + 1) - LN(169*y/(54*x)) = -2*LN(-x/3)",
+            "LN(169*y/(54*x)) + 2*LN(x^2/(x^2 + y^2)) = 2*LN(-x/3)",
         ),
         ("HOMOGENEOUS(1 + y/x, x, y, 1, 0)", "y/x = LN(x)"),
         ("HOMOGENEOUS(x*y, x, y, 1, 1)", "\"inapplicable\""),
@@ -2354,7 +2355,7 @@ LIBRARY_CASES = [
             "LIN_FRAC((-3*x + 2*y - 10)/(2*x - 3*y - 5), -3, 2, -10, 2, -3, -5, x, "
             "y, 0, 3)",
             "LN(-(x - y + 1)/(x + 8)) + 5*LN((x + y + 15)/(x + 8)) = "
-            "2*LN(243/64) - 6*LN(x/8 + 1)",
+            "2*LN(1944) - 6*LN(x + 8)",
         ),
     ),
     (
@@ -2386,7 +2387,8 @@ LIBRARY_CASES = [
     # -- SecondOrderODEs ---------------------------------------------------------------
     (
         "DSOLVE2",
-        ("DSOLVE2(0, 1, 0, x, c1, c2)", "c*(COS(x) + 2*SIN(x))"),
+        # In Character mode c1 and c2 supply the coefficients c and 2*c.
+        ("DSOLVE2(0, 1, 0, x, c1, c2)", "c*COS(x) + 2*c*SIN(x)"),
         ("DSOLVE2(0, -9, 0)", "c1*#e^(3*x) + c2*#e^(-3*x)"),
         ("DSOLVE2(-1/x, 0, x*SIN(x))", "\"inapplicable\""),
         ("DSOLVE2(-3/x, 8/x^2, (x^2 + 2*x)/x^2)", "\"inapplicable\""),
@@ -2397,11 +2399,11 @@ LIBRARY_CASES = [
         ("DSOLVE2_IV(2/x, -2/x^2, 0, x, 2, 10, 15)", "\"inapplicable\""),
         (
             "DSOLVE2_IV(-4, 8, 0, x, pi/2, 1, -1)",
-            "#e^(2*x - pi)*(3*SIN(2*x)/2 - COS(2*x))",
+            "#e^(2*x - pi)*(3*SIN(2*x) - 2*COS(2*x))/2",
         ),
         (
             "DSOLVE2_IV(0.25, 6.7, 0, x, 0, 1, 0)",
-            "#e^(-x/8)*(COS(SQRT(10695)*x/40) + SQRT(10695)*SIN(SQRT(10695)*x/40)/2139)",
+            "#e^(-x/8)*(2139*COS(SQRT(10695)*x/40) + SQRT(10695)*SIN(SQRT(10695)*x/40))/2139",
         ),
     ),
     (
@@ -2413,10 +2415,10 @@ LIBRARY_CASES = [
         "AUTONOMOUS_CONSERVATIVE",
         (
             "AUTONOMOUS_CONSERVATIVE(1/(4*SQRT(y)))",
-            "x = 8*v0^2*IF(v0 = 0, 1, SIGN(v0))*ABS(v0)/3 - 4*SQRT(y0)*IF(v0 = 0, "
-            "1, SIGN(v0))*ABS(v0) + 4*SQRT(y)*SQRT(SQRT(y) + v0^2 - "
-            "SQRT(y0))*IF(v0 = 0, 1, SIGN(v0))/3 + (8*SQRT(y0) - "
-            "8*v0^2)*SQRT(SQRT(y) + v0^2 - SQRT(y0))*IF(v0 = 0, 1, SIGN(v0))/3 + x0",
+            "x = 4*(2*v0^2*IF(v0 = 0, 1, SIGN(v0)) - 3*SQRT(y0)*IF(v0 = 0, "
+            "1, SIGN(v0)))*ABS(v0)/3 + 4*SQRT(y)*SQRT(SQRT(y) + v0^2 - "
+            "SQRT(y0))*IF(v0 = 0, 1, SIGN(v0))/3 + 8*(SQRT(y0) - "
+            "v0^2)*SQRT(SQRT(y) + v0^2 - SQRT(y0))*IF(v0 = 0, 1, SIGN(v0))/3 + x0",
         ),
         ("AUTONOMOUS_CONSERVATIVE(0, x, y, 0, 0, 1)", "x = y"),
         (
@@ -2531,7 +2533,7 @@ LIBRARY_CASES = [
     # -- RecurrenceEquations -----------------------------------------------------------
     (
         "LIN1_DIFFERENCE",
-        ("LIN1_DIFFERENCE(m, (m + 1)!, m, 1, 2)", "(m^2/2 + m/2 + 1)*(m - 1)!"),
+        ("LIN1_DIFFERENCE(m, (m + 1)!, m, 1, 2)", "(m^2 + m + 2)*(m - 1)!/2"),
         ("LIN1_DIFFERENCE(2, 0, x, 0, 1)", "2^x"),
         ("LIN1_DIFFERENCE(1, x, x, 0, 0)", "x*(x - 1)/2"),
     ),
@@ -2556,7 +2558,7 @@ LIBRARY_CASES = [
             "LIN2_CCF(-8, 16, 4*(n + 1)^2, n)",
             "2^(2*n)*(c1 + c2*n) + 4*n^2/9 + 40*n/27 + 44/27",
         ),
-        ("LIN2_CCF(-6, 9, 3^(n + 2), n)", "3^n*(c1 + n*(c2 + n/2 - 1/2))"),
+        ("LIN2_CCF(-6, 9, 3^(n + 2), n)", "3^n*(2*c1 + n*(2*c2 + n - 1))/2"),
         ("LIN2_CCF(6, 9, 10, x, c1, c2)", "2*c*x*(-3)^x + c*(-3)^x + 5/8"),
         ("LIN2_CCF(-3, 2, 0, x, c1, c2)", "c*2^x + 2*c"),
         ("LIN2_CCF(-2, 1, 0, x, c1, c2)", "2*c*x + c"),
@@ -2844,7 +2846,7 @@ LIBRARY_CASES = [
         "BESSEL_Y_SERIES",
         (
             "BESSEL_Y_SERIES(0, z, 1)",
-            "-(z^2*LN(z/2) - 4*LN(z/2) - (1 - euler_gamma)*z^2 - 4*euler_gamma)/(2*pi)",
+            "-(z^2*LN(z/2) - 4*LN(z/2) + (euler_gamma - 1)*z^2 - 4*euler_gamma)/(2*pi)",
         ),
         ("BESSEL_Y_SERIES(0, z, 0)", "2*(LN(z/2) + euler_gamma)/pi"),
     ),
@@ -3206,13 +3208,13 @@ LIBRARY_CASES = [
     ),
     (
         "ASSOCIATED_LEGENDRE_P",
-        ("ASSOCIATED_LEGENDRE_P(4, 2, x)", "(1 - x^2)*(105*x^2 - 15)/2"),
+        ("ASSOCIATED_LEGENDRE_P(4, 2, x)", "15*(1 - x^2)*(7*x^2 - 1)/2"),
         ("ASSOCIATED_LEGENDRE_P(1, 1, x)", "-SQRT(1 - x^2)"),
         # A negative order, with the Condon-Shortley phase of the positive one.
         ("ASSOCIATED_LEGENDRE_P(3, -1, x)", "SQRT(1 - x^2)*(5*x^2 - 1)/8"),
         ("ASSOCIATED_LEGENDRE_P(3, -3, x)", "(1 - x^2)^(3/2)/48"),
         ("ASSOCIATED_LEGENDRE_P(-4, -2, x)", "x*(1 - x^2)/8"),
-        ("ASSOCIATED_LEGENDRE_P(-4, 1, x)", "-SQRT(1 - x^2)*(15*x^2 - 3)/2"),
+        ("ASSOCIATED_LEGENDRE_P(-4, 1, x)", "-3*SQRT(1 - x^2)*(5*x^2 - 1)/2"),
         ("ASSOCIATED_LEGENDRE_P(2, 3, x)", "0"),
         # The Ferrers function there is nonzero and not of this form.
         ("ASSOCIATED_LEGENDRE_P(2, -3, x)", "ASSOCIATED_LEGENDRE_P(2, -3, x)"),
@@ -3283,7 +3285,7 @@ LIBRARY_CASES = [
     (
         "JACOBI_P",
         ("JACOBI_P(4, 2, 1, x)", "165*x^4/8 + 15*x^3/2 - 45*x^2/4 - 5*x/2 + 5/8"),
-        ("JACOBI_P(1, a, b, x)", "x*(a/2 + b/2 + 1) + a/2 - b/2"),
+        ("JACOBI_P(1, a, b, x)", "x*(a + b + 2)/2 + a/2 - b/2"),
     ),
     (
         "JACOBI_P_LIST",
@@ -3421,7 +3423,7 @@ LIBRARY_CASES = [
     ),
     (
         "INCOMPLETE_GAMMA_SERIES",
-        ("INCOMPLETE_GAMMA_SERIES(1, w, 2)", "w*#e^(-w)*(w^2/6 + w/2 + 1)"),
+        ("INCOMPLETE_GAMMA_SERIES(1, w, 2)", "w*#e^(-w)*(w^2 + 3*w + 6)/6"),
         ("INCOMPLETE_GAMMA_SERIES(1, w, 0)", "w*#e^(-w)"),
     ),
     (
@@ -3444,7 +3446,7 @@ LIBRARY_CASES = [
     ),
     (
         "POISSON_DISTRIBUTION",
-        ("POISSON_DISTRIBUTION(2, t)", "#e^(-t)*(t^2/2 + t + 1)"),
+        ("POISSON_DISTRIBUTION(2, t)", "#e^(-t)*(t^2 + 2*t + 2)/2"),
         ("POISSON_DISTRIBUTION(0, t)", "#e^(-t)"),
     ),
     (

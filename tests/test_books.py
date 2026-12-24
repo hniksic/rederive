@@ -334,7 +334,7 @@ CALCULUS_CONCEPTS = [
     (
         "lab 2.3",
         "p := x^3 + b x^2 + c x; S SOLVE(DIF(p, x), x)",
-        "x = -(SQRT(b^2 - 3*c) + b)/3 OR x = (SQRT(b^2 - 3*c) - b)/3",
+        "x = -SQRT(b^2 - 3*c)/3 - b/3 OR x = SQRT(b^2 - 3*c)/3 - b/3",
     ),
     ("lab 2.3", "S DIF(2 pi r (42/(pi r^2)) + 2 pi r^2, r)", "4*(pi*r^3 - 21)/r^2"),
     ("lab 2.3", "S SUBST(V/(pi r^2), r, (V/(2 pi))^(1/3))/(V/(2 pi))^(1/3)", "2"),
@@ -502,7 +502,7 @@ CALCULUS_CONCEPTS = [
     (
         "Fig. 8.3",
         "SET Trigonometry Expand; S (r*COS(t+pi/4))*(r*SIN(t+pi/4)) = 1",
-        "r^2*(COS(t)^2 - 1/2) = 1",
+        "r^2*(2*COS(t)^2 - 1)/2 = 1",
     ),
     (
         "Fig. 8.3",
@@ -518,7 +518,7 @@ CALCULUS_CONCEPTS = [
     ),
     ("8.3", "S ATAN(1, -1)", "3*pi/4"),
     ("8.4", "S ABS(DIF([4*cos(t), sin(t)], t))", "SQRT(16 - 15*COS(t)^2)"),
-    ("lab 8.5", "S ABS(DIF([t - SIN(t), 1 - COS(t)], t))", "SQRT(2)*SQRT(1 - COS(t))"),
+    ("lab 8.5", "S ABS(DIF([t - SIN(t), 1 - COS(t)], t))", "2*ABS(SIN(t/2))"),
     (
         "lab 8.5",
         "L [(x/2)^2 + (y/(-3))^2 = 1, 3*x/2 + y = 3] | x, y",
@@ -595,7 +595,7 @@ CALCULUS_CONCEPTS = [
     (
         "lab 10.8",
         "S TAYLOR(#e^(#i*x), x, 0, 6)",
-        "-x^6/720 + x^4/24 - x^2/2 + 1 + #i*(x^5/120 - x^3/6 + x)",
+        "-x^6/720 + x^4/24 - x^2/2 + 1 + #i*(x^5 - 20*x^3 + 120*x)/120",
     ),
     (
         "lab 10.8",
@@ -699,8 +699,8 @@ CALCULUS_CONCEPTS_WITH_ADD_UTIL = [
     (
         "Fig. 4.3",
         "data := [[0,0],[1,1],[2,0],[3,1]]; S SPLINE(x, data, 2)",
-        "(-3*x^2/2 + 7*x - 8)*SIGN(x - 3) + 2*(x^2 - 4*x + 4)*SIGN(x - 2) "
-        "+ (x - x^2/2)*SIGN(x)",
+        "(2 - x)*ABS(x)/2 - (3*x^2 - 14*x + 16)*SIGN(x - 3)/2 + 2*(x^2 - 4*x + 4)*SIGN(x - "
+        "2)",
     ),
     (
         "Fig. 4.3",
@@ -810,7 +810,7 @@ CALCULUS_CONCEPTS_WITH_ADD_UTIL = [
     (
         "lab 7.6",
         "S DE(1,SIN(x),x,y,-1,-1)",
-        "y = (SQRT(2)*SIN(pi/4 + 1)/2 - 1)*#e^(-x - 1) - SQRT(2)*COS(x + pi/4)/2",
+        "y = (SIN(1) + COS(1) - 2)*#e^(-x - 1)/2 - COS(x)/2 + SIN(x)/2",
     ),
     ("lab 7.6", "S DE(k/m,g,t,v,0,0)", "v = g*m*(1 - #e^(-k*t/m))/k"),
     ("lab 7.6", "S DE(0.05,0.05/10,t,r,0,1/2)", "r = 2*#e^(-t/20)/5 + 1/10"),
@@ -825,7 +825,7 @@ CALCULUS_CONCEPTS_WITH_ADD_UTIL = [
     (
         "12.2",
         "S DE2(1, 4, t, 0, 2, 0)",
-        "#e^(-t/2)*(2*COS(SQRT(15)*t/2) + 2*SQRT(15)*SIN(SQRT(15)*t/2)/15)",
+        "2*#e^(-t/2)*(15*COS(SQRT(15)*t/2) + SQRT(15)*SIN(SQRT(15)*t/2))/15",
     ),
     # The book writes the phase as 2*ATAN(SQRT(15)/5), the same angle.
     (
@@ -1287,7 +1287,7 @@ EXPLORING_MATH = [
     (
         "p. 18",
         "SET Trigonometry Expand; SET Trigpower Sines; S sin(6x)",
-        "(32*SIN(x)^5 - 32*SIN(x)^3 + 6*SIN(x))*COS(x)",
+        "32*SIN(x)^5*COS(x) - 32*SIN(x)^3*COS(x) + 6*SIN(x)*COS(x)",
     ),
     ("p. 19", "phi(x):=1+1/x; S phi(phi(phi(phi(1))))", "8/5"),
     # The book's Derive leaves LN(x^n) alone; x may be negative.

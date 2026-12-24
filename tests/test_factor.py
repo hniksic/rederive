@@ -476,8 +476,7 @@ def test_a_factor_head_in_a_sum_is_the_sum_s_to_write():
 
 
 def test_nothing_later_undoes_a_factor_head():
-    """Everything that reshapes a sum (gated rewrites and the normal form) runs before
-    `FACTOR`, so nothing multiplies it back out."""
+    """A top-level FACTOR command owns the form of its answer."""
     assert simplify(parse("FACTOR(x^2 - 4)"), Context()).text == "(x + 2)*(x - 2)"
 
 

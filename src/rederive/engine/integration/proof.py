@@ -12,6 +12,7 @@ from collections.abc import Callable
 import sympy as sp
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
+from rederive.engine.branches import RealPower
 from rederive.engine.integration.waves import waving, zeros_between, zeros_in_a_period
 from rederive.engine.rewriting import Rewrite, attempt, rationalized
 
@@ -140,8 +141,15 @@ class Stretch:
             return True
         if isinstance(expression, (sp.Add, sp.Mul)):
             return all(self.continuous(term) for term in expression.args)
-        if isinstance(expression, sp.Pow):
+        if isinstance(expression, (sp.Pow, RealPower)):
             base, exponent = expression.args
+            # Odd powers are continuous along the real axis for
+            # fixed exponent. Varying the exponent above a negative
+            # operand can change sheet arbitrarily close to a point.
+            if isinstance(expression, RealPower) and (
+                exponent.has(self.variable) or not self.real(base)
+            ):
+                return False
             if not self.continuous(base):
                 return False
             if exponent.has(self.variable):

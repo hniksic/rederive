@@ -56,6 +56,7 @@ from rederive.engine.approximation import (
     simplest_rational,
 )
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
+from rederive.engine.branches import RealPower, entire
 from rederive.engine.context import (
     Angle,
     Branch,
@@ -107,6 +108,9 @@ from rederive.engine.sets import (
     power_set,
     size,
 )
+from rederive.engine.signs import (
+    PlusMinus, ambiguous_product, scalar_sign, scalar_step,
+)
 from rederive.engine.special import Gauss, Kummer, bessel
 from rederive.engine.transforms import InverseLaplace, Laplace
 from rederive.engine.vectors import (
@@ -136,6 +140,7 @@ from rederive.syntax.writer import write_expression
 
 __all__ = [
     "CALCULUS_HEADS",
+    "SCALAR_FUNCTIONS",
     "SIMPLE",
     "COMMAND_HEADS",
     "DIMENSION",
@@ -153,6 +158,7 @@ __all__ = [
     "PendingDot",
     "InOrder",
     "InOrderOr",
+    "Heading",
     "Logical",
     "MovingLimit",
     "AnyMovingLimit",
@@ -160,6 +166,7 @@ __all__ = [
     "DECOMPOSING",
     "PREDICATES",
     "PlusMinus",
+    "ambiguous_product",
     "Factorial",
     "Power",
     "Quotient",
@@ -169,7 +176,7 @@ __all__ = [
     "Transposed",
     "Vector",
     "added",
-    "arcs_off_the_line",
+    "arc_off_the_line",
     "pending_vector",
     "arctangent",
     "as_condition",
@@ -235,62 +242,6 @@ DIMENSION = sp.Dummy("n", positive=True, integer=True)
 #
 # Constructs sympy has no object for. Sympy carries these heads around without
 # rewriting them, and the printer turns them back into the original notation.
-
-
-class PlusMinus(sp.Function):
-    """`+-u`, kept ambiguous.
-
-    Its argument simplifies, but sums don't see through it, so `+-1 + 1` stays a sum
-    rather than becoming `0` or `2`. Section 4.9 makes `+-u` a value of known magnitude
-    and unknown sign, `s*u` for `s` one of 1 and -1, so the arithmetic that only
-    multiplies the sign is done: `+-(-u)` is `+-u`, an odd power `(+-u)^n` is
-    `+-(u^n)` (so `1/(+-1)` is `+-1`) and an even one is `u^n`. Products are taken in
-    by `ambiguous_products`.
-    """
-
-    nargs = 1
-
-    @classmethod
-    def eval(cls, operand: sp.Basic) -> sp.Basic | None:
-        if operand.is_zero:
-            return sp.S.Zero
-        if isinstance(operand, PlusMinus):
-            return operand
-        if operand.could_extract_minus_sign():
-            return cls(-operand)
-        return None
-
-    def _eval_power(self, exponent: sp.Basic) -> sp.Basic | None:
-        if not exponent.is_integer:
-            return None
-        if exponent.is_even:
-            return self.args[0] ** exponent
-        if exponent.is_odd:
-            return PlusMinus(self.args[0] ** exponent)
-        return None
-
-    def _eval_derivative(self, symbol: sp.Basic) -> sp.Basic:
-        # The unknown sign is a constant factor.
-        return PlusMinus(sp.diff(self.args[0], symbol))
-
-
-def ambiguous_products(expression: sp.Basic) -> sp.Basic:
-    """Each product with a factor `+-u` written as `+-` the product, since the unknown
-    sign stays unknown when multiplied: `-COS(phi)*(+-1)` is `+-COS(phi)`, and so is a
-    product of several ambiguous factors."""
-
-    def taken_in(product: sp.Basic) -> sp.Basic:
-        rest = [
-            factor.args[0] if isinstance(factor, PlusMinus) else factor
-            for factor in product.args
-        ]
-        return PlusMinus(sp.Mul(*rest))
-
-    if not expression.has(PlusMinus):
-        return expression
-    return expression.replace(
-        lambda e: e.is_Mul and any(isinstance(f, PlusMinus) for f in e.args), taken_in
-    )
 
 
 class Gcd(sp.Function):
@@ -629,8 +580,7 @@ def _scalar_variable(value: sp.Basic) -> bool:
 
 
 class Power(sp.Function):
-    """`u^v` whose value is or holds a number too big to build, such as `(2*x)^(10^20)`,
-    or a power of a vector that stands.
+    """`u^v` held because evaluating would build too large a number or consume a vector.
 
     A separate head rather than an unevaluated `Pow`, because `together` and
     `as_numer_denom` rebuild powers from their parts, which would trigger the
@@ -662,12 +612,24 @@ class Power(sp.Function):
             matrix = _square_matrix(exponent)
             if matrix is not None:
                 return _scalar_to_matrix_of(base, matrix)
+        if exponent in (0, 1) and _scalar(base):
+            return sp.S.One if exponent == 0 else base
+        if base is sp.E and _scalar(exponent):
+            for term in sp.Add.make_args(exponent):
+                k, f = term.as_coeff_Mul(rational=True)
+                if not isinstance(f, sp.log):
+                    continue
+                if explodes(f.args[0], k):
+                    return None
+            return sp.exp(exponent)
         return None
 
     def _eval_derivative(self, symbol: sp.Symbol) -> sp.Expr | None:
         # The derivative of a power of or to a vector or set that stands stands too: the
         # chain rule would take it for a number.
         base, exponent = self.args
+        if base is sp.E and _scalar(exponent):
+            return self * sp.diff(exponent, symbol)
         if exponent.has(symbol) or any(
             isinstance(each, Vector) or is_set(each) for each in self.args
         ):
@@ -2123,8 +2085,11 @@ class Converter:
 
     def multiplied_out(self, factors: list[sp.Basic]) -> sp.Basic:
         """The product of the operands `factors`."""
-        mapped = self.over_equations(multiplied, factors)
-        return multiplied(factors) if mapped is None else mapped
+        mapped = self.over_equations(self.product, factors)
+        return self.product(factors) if mapped is None else mapped
+
+    def product(self, factors: list[sp.Basic]) -> sp.Basic:
+        return multiplied(factors) if factors else sp.S.One
 
     def _binop(self, node: Node) -> sp.Basic:
         return self.binary(str(node.value), self._operands(node))
@@ -2147,9 +2112,39 @@ class Converter:
                 return self.raised(left, right)
         return dotted(left, right)
 
+    def rebuilt(self, node: sp.Basic, args: Sequence[sp.Basic]) -> sp.Basic:
+        """A scalar operation whose operands have changed.
+
+        Sympy can evaluate the surrounding operation immediately. Apply
+        the worksheet conventions for roots and the sign of zero here,
+        while they are still visible. No command is executed here.
+        """
+        if isinstance(node, RealPower):
+            return power(*args, branch=Branch.REAL)
+        if isinstance(node, sp.Pow) and self.context.branch is Branch.REAL:
+            # A generated power keeps its principal branch. Only a
+            # worksheet power can still be awaiting a branch choice.
+            return power(*args)
+        if isinstance(node, (Power, sp.Pow)):
+            return self.raised(*args)
+        if isinstance(node, sp.sign):
+            return scalar_sign(args[0])
+        if isinstance(node, sp.Heaviside) and tuple(args[1:]) == (sp.S.Half,):
+            return scalar_step(args[0])
+        if node.is_Mul and any(a.has(PlusMinus) for a in args):
+            return self.product(list(args))
+        if node.is_Add and any(a.has(PlusMinus) for a in args):
+            return added(list(args))
+        return node.func(*args)
+
     def raised(self, base: sp.Basic, exponent: sp.Basic) -> sp.Basic:
-        """`base^exponent`, a root of a power taken whatever its base's sign under
-        Branch Any (see `any_root`)."""
+        """Choose the branch before another operation consumes this power.
+
+        For example, RE((-8)^(1/3)) would already be 1 if Sympy constructed
+        the principal cube root on the real branch.
+        """
+        if self.context.branch is Branch.REAL:
+            return power(base, exponent, branch=Branch.REAL)
         if self.context.branch is Branch.ANY:
             root = any_root(base, exponent)
             if root is not None:
@@ -2344,7 +2339,9 @@ class Converter:
         """`(SIN^n)(x)`: apply, then raise. The parser has ruled out arcsine."""
         name, exponent, operand = node.children
         applied = self.call(str(name.value), [self.convert(operand)])
-        return applied ** self.convert(exponent)
+        # SIN^n(x) and SIN(x)^n choose the same branch and act on the
+        # same operands, including an equation or a vector of values.
+        return self.binary("^", self.operands_of([applied, self.convert(exponent)]))
 
     def _vector(self, node: Node) -> sp.Basic:
         """The vector of the elements' values, whatever they are (see `vectors`)."""
@@ -2480,10 +2477,9 @@ class Converter:
                     return found
                 return (ColumnsOf if word == "COL" else RowsOf)(left, right)
             case "DOTPRODUCT":
-                found = _dot_product(left, right)
-                return DotProduct(left, right) if found is None else found
+                return _dot_product(left, right)
             case "CROSSPRODUCT":
-                found = _cross_product(left, right)
+                found = _cross_product(self, left, right)
                 return CrossProduct(left, right) if found is None else found
             case "SUBSET":
                 left, right = self.sets_simplified([left, right])
@@ -3225,7 +3221,7 @@ def _scalar(value: sp.Basic) -> bool:
     for part in sp.preorder_traversal(value):
         if isinstance(part, StringLiteral):
             return False
-        if isinstance(part, sp.Symbol | sp.Add | sp.Mul | sp.Pow):
+        if isinstance(part, sp.Symbol | sp.Add | sp.Mul | sp.Pow | RealPower):
             continue
         if _transposed_variable(part):
             continue
@@ -3282,13 +3278,19 @@ def divided(left: sp.Basic, right: sp.Basic) -> sp.Basic:
         return _times(left, power(right, sp.Integer(-1)))
     if isinstance(left, SetOf) and not isinstance(right, SetOf):
         return _times(left, power(right, sp.Integer(-1)))
+    if left.has(PlusMinus) and right.has(PlusMinus):
+        # A quotient has two independent choices of sign just as a
+        # product does. Let the product combine them before cancellation.
+        return multiplied([left, power(right, sp.S.NegativeOne)])
     try:
         return left / right
     except Exception:
         return sp.Mul(left, sp.Pow(right, -1, evaluate=False))
 
 
-def power(base: sp.Basic, exponent: sp.Basic) -> sp.Basic:
+def power(
+    base: sp.Basic, exponent: sp.Basic, *, branch: Branch = Branch.PRINCIPAL
+) -> sp.Basic:
     """`u^v`, where for a square matrix that is the matrix power.
 
     `[[1, 1], [0, 1]]^n` is `[[1, n], [0, 1]]`, and `^-1` is the inverse. A singular
@@ -3328,7 +3330,7 @@ def power(base: sp.Basic, exponent: sp.Basic) -> sp.Basic:
         return _set_power(base, exponent)
     if isinstance(exponent, Vector) and isinstance(base, sp.Expr):
         if not isinstance(base, (Vector, sp.MatrixExpr)):
-            return _scalar_to_vector(base, exponent)
+            return _scalar_to_vector(base, exponent, branch)
     if _symbolic_matrix(base):
         return _matrix_power(base, exponent)
     if isinstance(base, Vector):
@@ -3341,15 +3343,24 @@ def power(base: sp.Basic, exponent: sp.Basic) -> sp.Basic:
             if exponent % 2 == 0:
                 return power(square, exponent // 2)
             return multiplied([power(square, (exponent - 1) // 2), base])
-        raised = _matrix_power_of(base, exponent)
+        raised = _matrix_power_of(base, exponent, branch)
         return Power(base, exponent) if raised is None else raised
+    # Vector and set heads are commutative SymPy expressions too.
+    # Only after dispatching by shape do we have a scalar power.
+    if (
+        branch is Branch.REAL and isinstance(base, sp.Expr) and base.is_commutative
+        and isinstance(exponent, sp.Expr) and exponent.is_commutative
+    ):
+        return RealPower(base, exponent)
     try:
         return base**exponent
     except Exception:
         return sp.Pow(base, exponent, evaluate=False)
 
 
-def _matrix_power_of(base: Vector, exponent: sp.Basic) -> sp.Basic | None:
+def _matrix_power_of(
+    base: Vector, exponent: sp.Basic, branch: Branch = Branch.PRINCIPAL
+) -> sp.Basic | None:
     """The power of a square matrix, as `power` describes, or None where it stands.
 
     To an exponent other than an integer, a matrix stands unless sympy's closed form
@@ -3364,8 +3375,13 @@ def _matrix_power_of(base: Vector, exponent: sp.Basic) -> sp.Basic | None:
     matrix = matrix_of(base)
     if matrix is None or not matrix.is_square:
         return None
-    if not isinstance(exponent, sp.Integer) and not _closed_form_holds(matrix):
-        return None
+    if not isinstance(exponent, sp.Integer):
+        if matrix.is_diagonal():
+            return from_matrix(sp.diag(*(
+                power(entry, exponent, branch=branch) for entry in matrix.diagonal()
+            )))
+        if not _closed_form_holds(matrix):
+            return None
     try:
         raised = matrix**exponent
     except Exception:
@@ -3421,7 +3437,7 @@ def _integer_product(left: list[list[int]], right: list[list[int]]) -> list[list
     return [[sum(map(operator.mul, row, column)) for column in columns] for row in left]
 
 
-def _scalar_to_vector(base: sp.Expr, exponent: Vector) -> sp.Basic:
+def _scalar_to_vector(base: sp.Expr, exponent: Vector, branch: Branch) -> sp.Basic:
     """`c^v` for a scalar `c`: for a square matrix `v`, the matrix exponential of
     `LN(c)*v` (standing where `_scalar_to_matrix_of` gives none), otherwise the power to
     each element: `x^[0, 1, 2]` is `[1, x, x^2]`.
@@ -3437,7 +3453,7 @@ def _scalar_to_vector(base: sp.Expr, exponent: Vector) -> sp.Basic:
     """
     matrix = _square_matrix(exponent)
     if matrix is None:
-        return Vector(*(power(base, element) for element in exponent.args))
+        return Vector(*(power(base, element, branch=branch) for element in exponent.args))
     raised = _scalar_to_matrix_of(base, matrix)
     return Power(base, exponent) if raised is None else raised
 
@@ -3448,7 +3464,7 @@ def _scalar_to_matrix_of(base: sp.Expr, matrix: sp.MatrixBase) -> Vector | None:
     closed form might not hold for every value of the variables.
 
     Where `_closed_form_holds` doesn't vouch for sympy's closed form, it is taken only
-    if it is an entire function of the variables (`_entire`). Sympy finds it through a
+    if it is an entire function of the variables (`entire`). Sympy finds it through a
     Jordan form for generic values of the variables, so it equals the exponential on a
     dense set of values; the exponential is continuous in the matrix's entries, as is an
     entire function, so the two agree everywhere. `EXP([[0, x], [-x, 0]])` is
@@ -3475,35 +3491,11 @@ def _scalar_to_matrix_of(base: sp.Expr, matrix: sp.MatrixBase) -> Vector | None:
     if exponential.has(sp.I) and not matrix.has(sp.I):
         exponential = exponential.applyfunc(lambda entry: entry.rewrite(sp.cos))
     if not _closed_form_holds(matrix):
-        if not all(_entire(entry, variables) for entry in exponential):
+        if not all(entire(entry, variables) for entry in exponential):
             return None
         if general is not None:
             exponential = exponential.subs(general, logarithm)
     return from_matrix(exponential)
-
-
-def _entire(value: sp.Basic, variables: set[sp.Basic]) -> bool:
-    """Whether `value` is an entire function of `variables`, by its form: built from
-    them and finite numbers by sums, products, powers to nonnegative integers, powers of
-    nonzero rationals and `#e`, and EXP, SIN, COS, SINH and COSH. Anything else, a
-    variable in a denominator, under a root or in a logarithm, isn't recognized."""
-    if not value.free_symbols:
-        return bool(value.is_number) and not value.has(
-            sp.oo, sp.S.NegativeInfinity, sp.zoo, sp.nan
-        )
-    if isinstance(value, sp.Symbol):
-        return value in variables
-    if isinstance(value, (sp.Add, sp.Mul)):
-        return all(_entire(term, variables) for term in value.args)
-    if isinstance(value, sp.Pow):
-        base, exponent = value.args
-        if isinstance(exponent, sp.Integer) and exponent >= 0:
-            return _entire(base, variables)
-        constant = base is sp.E or (isinstance(base, sp.Rational) and not base.is_zero)
-        return constant and _entire(exponent, variables)
-    if isinstance(value, (sp.exp, sp.sin, sp.cos, sp.sinh, sp.cosh)):
-        return _entire(value.args[0], variables)
-    return False
 
 
 def _set_power(base: SetOf, exponent: sp.Basic) -> sp.Basic:
@@ -3562,6 +3554,8 @@ def settled(value: sp.Basic) -> sp.Basic:
         return added(args)
     if isinstance(value, sp.Mul):
         return multiplied(args)
+    if isinstance(value, RealPower):
+        return power(*args, branch=Branch.REAL)
     if isinstance(value, sp.Pow):
         return power(*args)
     if isinstance(value, Transposed) and isinstance(args[0], Vector):
@@ -3678,6 +3672,11 @@ def _direct(func: Callable[..., sp.Basic]) -> Handler:
             for argument in args
         ):
             raise TypeError("not a scalar")
+        if func is sp.conjugate and args:
+            # Derive ignores any arguments after the first in CONJ.
+            return func(args[0])
+        if func is sp.sqrt:
+            return conv.raised(args[0], sp.S.Half)
         return func(*args)
 
     return handler
@@ -3888,15 +3887,10 @@ def _sqrt(conv: Converter, args: list) -> sp.Basic:
     argument = _one(args)
     if isinstance(argument, Vector):
         return power(argument, sp.S.Half)
-    if conv.context.branch is Branch.ANY:
-        root = any_root(argument, sp.S.Half)
-        if root is not None:
-            return root
-    if conv.context.precision is Precision.APPROXIMATE:
-        root = approximate_root(argument, sp.S.Half)
-        if root is not None:
-            return root
-    if isinstance(argument, sp.Integer) and argument.p >= 0:
+    if (
+        isinstance(argument, sp.Integer) and argument.p >= 0
+        and conv.context.precision is not Precision.APPROXIMATE
+    ):
         return integer_root(argument.p)
     return _direct(sp.sqrt)(conv, args)
 
@@ -4141,12 +4135,6 @@ def _ln(value: sp.Basic) -> sp.Basic:
     return sp.log(value)
 
 
-def _conjugate(value: sp.Basic, *ignored: sp.Basic) -> sp.Basic:
-    """`CONJ(z)`, the complex conjugate. Arguments after the first are ignored, as Derive
-    6.10 ignores them: `CONJ(2 + 3*#i, 0)` and `CONJ(2 + 3*#i, 1)` are `2 - 3*#i`."""
-    return sp.conjugate(value)
-
-
 #: Functions that map directly to a sympy function.
 _DIRECT: dict[str, Callable[..., sp.Basic]] = {
     "SQRT": sp.sqrt,
@@ -4160,7 +4148,7 @@ _DIRECT: dict[str, Callable[..., sp.Basic]] = {
     "PERM": sp.ff,
     "RE": sp.re,
     "IM": sp.im,
-    "CONJ": _conjugate,
+    "CONJ": sp.conjugate,
     "ERFC": sp.erfc,
     "ZETA": lambda *args: hurwitz_zeta(*args),
     "SINH": sp.sinh,
@@ -4196,10 +4184,6 @@ _DIRECT: dict[str, Callable[..., sp.Basic]] = {
 def _sign(conv: Converter, args: list) -> sp.Basic:
     """`SIGN(0)` is `+-1`, overriding sympy's `0`.
 
-    Section 6.8 defines the sign of a complex number as `z/|z|`, so `SIGN(3 + 4*#i)` is
-    `3/5 + 4*#i/5`. Sympy only does this for pure imaginaries, so other complex numbers
-    are divided by their magnitude here. Symbolic arguments stay unevaluated.
-
     A vector's sign is the unit vector in its direction, the vector divided by its
     magnitude (`ABS`): `SIGN([3, 4])` is `[3/5, 4/5]`. The zero vector has no
     direction, and its sign stands.
@@ -4210,27 +4194,11 @@ def _sign(conv: Converter, args: list) -> sp.Basic:
         if magnitude.is_zero:
             return conv.opaque("SIGN", [value])
         return divided(value, magnitude)
-    if value.is_zero:
-        return PlusMinus(sp.Integer(1))
-    if value.is_number and value.is_extended_real is False:
-        magnitude = sp.Abs(value)
-        # An unevaluated magnitude is no improvement over `SIGN`.
-        if not magnitude.has(sp.Abs):
-            return value / magnitude
-    return sp.sign(value)
+    return scalar_sign(value)
 
 
 def _step(conv: Converter, args: list) -> sp.Basic:
-    """`STEP(x)` is `SIGN(x)/2 + 1/2`.
-
-    The 6.1 help gives this when the sign of `x` is unknown, and the sign of zero is
-    indeterminate: `STEP(0)` is `SIGN(0)/2 + 1/2`, undecided at the jump, just as `CHI`
-    is at the edge of its interval.
-    """
-    value = _one(args)
-    if value.is_zero:
-        return (_sign(conv, [value]) + 1) / 2
-    return sp.Heaviside(value, sp.Rational(1, 2))
+    return scalar_step(_one(args))
 
 
 def _chi(conv: Converter, args: list) -> sp.Basic:
@@ -4654,7 +4622,7 @@ def arctangent(value: sp.Basic) -> sp.Basic:
     return angle
 
 
-def arcs_off_the_line(expression: sp.Basic) -> sp.Basic:
+def arc_off_the_line(expression: sp.Basic) -> sp.Basic:
     """Write the arcsine or arccosine of a real number beyond [-1, 1] in rectangular
     form.
 
@@ -4662,7 +4630,7 @@ def arcs_off_the_line(expression: sp.Basic) -> sp.Basic:
     (`LN(3)/2 - #i*pi/2`), `ASIN(2)` becomes `pi/2 - #i*LN(SQRT(3) + 2)`. Principal
     values follow `-#i*LN(#i*z + SQRT(1 - z^2))` and `pi/2 - ASIN(z)`.
     """
-    return expression.replace(_is_arc_off_the_line, _arc_rectangle, simultaneous=False)
+    return _arc_rectangle(expression) if _is_arc_off_the_line(expression) else expression
 
 
 def _is_arc_off_the_line(expression: sp.Basic) -> bool:
@@ -6090,7 +6058,7 @@ def _substituted_exactly(conv: Converter, args: list) -> sp.Basic:
             mapping = dict(zip(target.args, replacement.args, strict=False))
         else:
             mapping = {target: replacement}
-        value = settled(replaced(value, mapping))
+        value = settled(replaced(value, mapping, rebuild=conv.rebuilt))
         if number + 2 < len(pairs):
             (value,) = conv.simplified_values([value])
     return value
@@ -7060,27 +7028,22 @@ def _product(conv: Converter, args: list) -> sp.Basic:
     `u`.
     """
     if len(args) == 1 and isinstance(args[0], (Vector, SetOf)):
-        return _multiplied_out(list(args[0].args))
+        return conv.product(list(args[0].args))
     if len(args) not in (2, 3, 4, 5):
         raise TypeError("not a product")
     _variable(args[1])
     if len(args) == 2:
         return Antiquotient(*args)
     if len(args) == 3 and isinstance(args[2], (Vector, SetOf)):
-        return _multiplied_out(_over_values(conv, args))
+        return conv.product(_over_values(conv, args))
     if len(args) == 5:
-        return _stepped(conv, _product, args, _multiplied_out, _reciprocal)
+        return _stepped(conv, _product, args, conv.product, _reciprocal)
     args = _from_one(args)
     distributed = _over_vector_limits(conv, _product, args)
     if distributed is not None:
         return distributed
     expression, index, low, high = args
     return sp.Product(_indexed(expression, index), (index, low, high))
-
-
-def _multiplied_out(factors: list[sp.Basic]) -> sp.Basic:
-    """The product of `factors`, 1 if there are none."""
-    return multiplied(factors) if factors else sp.Integer(1)
 
 
 def _reciprocal(value: sp.Basic) -> sp.Basic:
@@ -7707,6 +7670,10 @@ _HEADINGS = {
 }
 
 
+class Heading(Logical):
+    """An inert operator requested as a label, released by _logical."""
+
+
 def _as_written(expression: sp.Basic) -> sp.Basic:
     """A column heading: the expression as written, made inert.
 
@@ -7718,7 +7685,7 @@ def _as_written(expression: sp.Basic) -> sp.Basic:
     if word is None:
         return expression
     operands = [_as_written(operand) for operand in expression.args]
-    return Logical(sp.Symbol(word), *operands)
+    return Heading(sp.Symbol(word), *operands)
 
 
 def _decided(expression: sp.Basic, assignment: dict) -> sp.Basic:
@@ -8311,12 +8278,12 @@ def _rows(value: sp.Basic, index: sp.Basic, columns: bool) -> sp.Basic | None:
     return _deeper(value, index, 1) if columns else _picked(value, index)
 
 
-def _dot_product(left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
+def _dot_product(left: sp.Basic, right: sp.Basic) -> sp.Basic:
     """`u DOTPRODUCT v`, the sum of each element of `u` times the conjugate of `v`'s, for
     two vectors of one length whose elements aren't vectors. With a matrix on either
     side it is the matrix product `u . v` (see `dotted`), as in Derive 6.10:
     `[[1, 2], [3, 4]] DOTPRODUCT [1, 1]` is `[3, 7]` and `[1, 1] DOTPRODUCT [[1, 2],
-    [3, 4]]` is `[4, 6]`. None where the shapes don't conform.
+    [3, 4]]` is `[4, 6]`. Other shapes keep the operator unevaluated.
 
     With a certain scalar (see `_scalar`) on one side and a vector or matrix on the
     other it is the scalar multiple `u . v` with `v` conjugated, as two vectors conjugate
@@ -8328,13 +8295,14 @@ def _dot_product(left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
     ):
         return dotted(left, _conjugated(right))
     if not (isinstance(left, Vector) and isinstance(right, Vector)):
-        return None
+        return DotProduct(left, right)
     if any(
         isinstance(element, Vector) for side in (left, right) for element in side.args
     ):
-        return _vector_product(left, right)
+        value = _vector_product(left, right)
+        return DotProduct(left, right) if value is None else value
     if len(left.args) != len(right.args):
-        return None
+        return DotProduct(left, right)
     pairs = list(zip(left.args, right.args, strict=True))
     return sp.Add(*(sp.expand(u * sp.conjugate(v)) for u, v in pairs))
 
@@ -8346,13 +8314,13 @@ def _conjugated(value: sp.Basic) -> sp.Basic:
     return sp.conjugate(value)
 
 
-def _cross_product(left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
+def _cross_product(conv: Converter, left: sp.Basic, right: sp.Basic) -> sp.Basic | None:
     """`u CROSSPRODUCT v`: the cross product of two vectors of three elements, or the
     scalar `u1*v2 - u2*v1` of two of two."""
     if not (isinstance(left, Vector) and isinstance(right, Vector)):
         return None
     try:
-        return _cross(None, [left, right])  # type: ignore[arg-type]
+        return _cross(conv, [left, right])
     except (TypeError, ValueError):
         return None
 
@@ -9645,7 +9613,11 @@ def _cross(conv: Converter, args: list) -> sp.Basic:
     In the plane, the result is the scalar third component of the spatial cross
     product (the other two being zero).
     """
-    left, right = (_field(argument) for argument in args)
+    return _cross_components(*args)
+
+
+def _cross_components(u: sp.Basic, v: sp.Basic) -> sp.Basic:
+    left, right = _field(u), _field(v)
     if len(left) == len(right) == 2:
         return left[0] * right[1] - left[1] * right[0]
     if len(left) != 3 or len(right) != 3:
@@ -10756,6 +10728,18 @@ FUNCTIONS: dict[str, Handler] = {
 FUNCTIONS |= {old: FUNCTIONS[new] for old, new in KEPT_ALIASES.items()}
 
 
+#: The scalar operations shared by worksheet value construction and
+#: equation mapping. An extra series order on EI or POLYLOG requests a
+#: computation instead (see value_syntax).
+SCALAR_FUNCTIONS: frozenset[str] = (
+    frozenset(_TRIGONOMETRIC)
+    | frozenset(_INVERSE_TRIGONOMETRIC)
+    | frozenset(_DIRECT)
+    | {"ATAN", "ACOT", "ERF", "LOG", "SIGN", "STEP", "FLOOR", "CEILING", "ROUND"}
+    | {"MOD", "MODS", "PHASE", "DILOG"}
+)
+
+
 #: Functions that map over an equation argument (section 4.13 p.111):
 #: `EXP(LN(x) = 5)` is `x = #e^5`. These are all functions of numbers, for which
 #: applying to both sides is the only sensible meaning.
@@ -10763,13 +10747,7 @@ FUNCTIONS |= {old: FUNCTIONS[new] for old, new in KEPT_ALIASES.items()}
 #: Functions that take an equation as such are excluded: `LHS` and `RHS` take a side,
 #: `SOLVE` solves it, and `IF` tests it. Unknown names are excluded too, since a user
 #: function isn't known to be a function of numbers.
-MAPPED_OVER_EQUATIONS: frozenset[str] = (
-    frozenset(_TRIGONOMETRIC)
-    | frozenset(_INVERSE_TRIGONOMETRIC)
-    | frozenset(_DIRECT)
-    | {"ATAN", "ACOT", "ERF", "LOG", "SIGN", "STEP", "FLOOR", "CEILING", "ROUND"}
-    | {"MOD", "MODS"}
-)
+MAPPED_OVER_EQUATIONS = SCALAR_FUNCTIONS - {"PHASE", "DILOG"}
 
 #: Functions applied to each element of a vector (so of a matrix, at every depth) or of
 #: an explicit set, as Derive 6 applies its elementary, special and integer functions to

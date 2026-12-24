@@ -18,6 +18,7 @@ __all__ = [
     "POLAR",
     "exponential_integral_at_zero",
     "in_vocabulary",
+    "vocabulary_head",
 ]
 
 
@@ -87,8 +88,8 @@ def _as_gamma_ratio(base: sp.Basic, count: sp.Basic) -> sp.Basic:
 
 
 #: Sympy functions Derive lacks, mapped to rewrites in functions it has. For example
-#: `INT(1/LN(x), x)` gives `li(x)`, which is `EI(LN(x))`. `Li` is rewritten via `li`,
-#: so it comes first. `ceiling(x)` is `-floor(-x)`, `beta` and the rising factorial
+#: `INT(1/LN(x), x)` gives `li(x)`, which is `EI(LN(x))`.
+#: `ceiling(x)` is `-floor(-x)`, `beta` and the rising factorial
 #: are gamma ratios, and `loggamma` is the log of gamma. The exponential integral and
 #: `loggamma` are exact only on part of their domain, so their rewrites ask sympy
 #: whether the argument lies there. `sinc` becomes `SIN(x)/x`, as Derive writes it;
@@ -135,11 +136,7 @@ def _as_error_functions(expression: sp.Basic) -> sp.Basic:
     imaginary argument then becomes `ERFI` by `ERF(#i*u) = #i*ERFI(u)`, giving
     `SQRT(pi)*(ERF(x) + ERFI(x))/4`.
     """
-    for head in _FRESNEL:
-        expression = expression.replace(
-            lambda e, h=head: isinstance(e, h) and not _named(h, e.args[0]),
-            lambda e: e.rewrite(sp.erf),
-        )
+    expression = expression.rewrite(sp.erf, deep=False)
     expression = expression.replace(
         lambda e: isinstance(e, sp.exp) and e.args[0].is_number,
         sp.expand_complex,
@@ -183,9 +180,17 @@ def in_vocabulary(expression: sp.Basic) -> sp.Basic:
     """
     if expression.has(*POLAR):
         expression = sp.unpolarify(expression)
-    if expression.has(*_FRESNEL):
-        expression = _as_error_functions(expression)
-    for head, written in _SPELLED_OVER.items():
-        if expression.has(head):
-            expression = expression.replace(head, written)
-    return expression
+    if not expression.has(*_FRESNEL, *_SPELLED_OVER):
+        return expression
+    return expression.replace(
+        lambda node: type(node) in _SPELLED_OVER or type(node) in _FRESNEL,
+        vocabulary_head,
+    )
+
+
+def vocabulary_head(node: sp.Basic) -> sp.Basic:
+    """Import one SymPy operation with its operands already in our vocabulary."""
+    if type(node) in _FRESNEL and not _named(type(node), node.args[0]):
+        return _as_error_functions(node)
+    written = _SPELLED_OVER.get(type(node))
+    return node if written is None else written(*node.args)

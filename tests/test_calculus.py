@@ -561,9 +561,10 @@ def test_complex_poles_do_not_keep_the_real_ones_from_a_case():
     # `x^3 + x - 1` and `x^3 + x + 1` have a real root each.
     closed = simp("SUM(k*(x^3 + x)^(2*k), k, 1, n)")
     root = (
-        "12^(1/3)*(SQRT(93) - 9)^(1/3)/6 - (SQRT(93) - 9)^(1/3)*(SQRT(93) + 9)^(2/3)/6"
+        "(SQRT(93) - 9)^(1/3)*(12^(1/3) - (SQRT(93) + 9)^(2/3))/6"
     )
     assert f"x = {root}" in closed
+    assert closed.count("x = ") == 2 and "#i" not in closed
 
 
 def test_a_complex_parameter_has_cases_for_complex_poles():
@@ -915,7 +916,7 @@ def test_a_function_of_several_arguments_keeps_the_derivative_it_is_written_as()
         ("DIF(SUM(x^k/k, k), x)", "x^(k - 1)/(x - 1)"),
         (
             "DIF(SUM(SIN(k*x)/k, k), x)",
-            "IF(SIN(x/2) = 0, k, SIN(x*(k - 1/2))/(2*SIN(x/2)))",
+            "IF(SIN(x/2) = 0, k, SIN(x*(2*k - 1)/2)/(2*SIN(x/2)))",
         ),
         (
             "DIF(SUM(GAMMA(k*x + 1/3), k), x)",
@@ -1070,32 +1071,24 @@ def test_a_prime_differentiates_a_function_that_has_a_body():
 
 
 @pytest.mark.parametrize(
-    "text, expected",
+    "text",
     [
-        (
-            "SUM(SIN(k)*COS(2*k) - SIN(3*k)*COS(5*k), k, 1, n)",
-            "SUM(SIN(k)*COS(2*k) - SIN(3*k)*COS(5*k), k, 1, n)",
-        ),
-        (
-            "SUM(SIN(a*k)*COS(k*x) - SIN(b*k)*COS(k*x), k, 1, n)",
-            "SUM((SIN(a*k) - SIN(b*k))*COS(k*x), k, 1, n)",
-        ),
-        (
-            "SUM(SIN(k)*COS(2*k) - SIN(3*k)*COS(5*k) + k, k, 1, n)",
-            "SUM(SIN(k)*COS(2*k) - SIN(3*k)*COS(5*k) + k, k, 1, n)",
-        ),
+        "SUM(SIN(k)*COS(2*k) - SIN(3*k)*COS(5*k), k, 1, n)",
+        "SUM(SIN(a*k)*COS(k*x) - SIN(b*k)*COS(k*x), k, 1, n)",
+        "SUM(SIN(k)*COS(2*k) - SIN(3*k)*COS(5*k) + k, k, 1, n)",
+        "SUM(SIN(k)/COS(k) - SIN(3*k)/COS(5*k), k, 1, n)",
+        "SUM(SIN(k)^25 - COS(k)^25, k, 1, n)",
     ],
 )
-def test_trigonometric_terms_are_not_searched_for_a_telescope(text, expected):
+def test_trigonometric_terms_are_not_searched_for_a_telescope(text):
     """Sympy checks whether a two-term summand telescopes by solving for the shift,
     which is slow or never returns for trigonometric functions.
 
-    All three cases ran for an hour; they must return the sum unevaluated at once. A
-    sum of single waves, such as the Fourier series in Derive's `INTEGRAL.MTH` after
-    its coefficients are integrated, has a closed form and never reaches the search
-    (see `test_a_sum_of_waves_has_a_closed_form`).
+    Keep the summand intact if a finite Fourier series would be longer
+    or is unavailable. Writing the first sum as four sines would make
+    its next simplification return a new geometric sum for each sine.
     """
-    assert simp(text) == expected
+    assert simp(text) == text
 
 
 def test_a_shifted_index_is_not_searched_for_a_telescope():
@@ -1112,7 +1105,7 @@ def test_a_shifted_index_is_not_searched_for_a_telescope():
 @pytest.mark.parametrize(
     "text, expected",
     [
-        ("SUM(SIN(k + 1)*COS(k + 1) - SIN(k)*COS(k), k, 1, n)", "SIN(n)*COS(n + 2)"),
+        ("SUM(SIN(k + 1)*COS(k + 1) - SIN(k)*COS(k), k, 1, n)", "SIN(2*n + 2)/2 - SIN(2)/2"),
         ("SUM(SIN(k + 1) - SIN(k) + k, k, 1, n)", "SIN(n + 1) + n^2/2 + n/2 - SIN(1)"),
     ],
 )
@@ -1125,7 +1118,7 @@ def test_a_shifted_pair_of_trigonometric_terms_still_telescopes(text, expected):
     "text, expected",
     [
         ("SUM(SIN(k), k, 1, n)", "SIN(n/2)*SIN(n/2 + 1/2)/SIN(1/2)"),
-        ("SUM(COS(k), k, 0, n)", "SIN(n/2 + 1/2)*COS(n/2)/SIN(1/2)"),
+        ("SUM(COS(k), k, 0, n)", "(SIN(n + 1/2) + SIN(1/2))/(2*SIN(1/2))"),
         # If the step is a multiple of `2*pi`, every term is the same and the formula's
         # denominator is zero.
         (
@@ -1139,7 +1132,7 @@ def test_a_shifted_pair_of_trigonometric_terms_still_telescopes(text, expected):
         (
             "SUM(COS(k*x + 1), k, 2, n + 3)",
             "IF(SIN(x/2) = 0, COS(1)*(n + 2), "
-            "SIN(x*(n/2 + 1))*COS(x*(n + 5)/2 + 1)/SIN(x/2))",
+            "SIN(x*(n + 2)/2)*COS(x*(n + 5)/2 + 1)/SIN(x/2))",
         ),
         # A step known to be such a multiple is decided.
         ("SUM(COS(2*pi*k), k, 1, n)", "n"),
@@ -1171,6 +1164,27 @@ def test_a_sum_of_waves_has_a_closed_form(text, expected):
     `x = 1`.
     """
     assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("SUM(SIN(k)^2 + COS(k)^2, k, 1, n)", "n"),
+        ("SUM(SIN(k)*COS(k), k, 1, n)", "SIN(n)*SIN(n + 1)/(2*SIN(1))"),
+        (
+            "SUM(SIN(2*k)*COS(k) - SIN(k)*COS(2*k), k, 1, n)",
+            "SIN(n/2)*SIN(n/2 + 1/2)/SIN(1/2)",
+        ),
+        (
+            "SUM(SIN(k*x)*COS(k*x), k, 1, n)",
+            "IF(SIN(x) = 0, 0, SIN(n*x)*SIN(x*(n + 1))/SIN(x))/2",
+        ),
+        ("SUM(k*SIN(k)*COS(k), k, 1, n)", "SUM(k*SIN(k)*COS(k), k, 1, n)"),
+    ],
+)
+def test_a_short_series_of_waves_is_summed_at_the_binder(text, expected):
+    assert simp(text) == expected
+    assert simp(expected) == expected
 
 
 @pytest.mark.parametrize(
@@ -1243,7 +1257,7 @@ INFINITE_PRODUCTS = [
     ("PRODUCT(1 - 1/k^2, k, 2, inf)", "1/2"),
     ("PRODUCT(4*k^2/(4*k^2 - 1), k, 1, inf)", "pi/2"),
     # `SINH(pi)/pi`, written as Simplify writes any hyperbolic of a constant.
-    ("PRODUCT(1 + 1/k^2, k, 1, inf)", "(#e^pi/2 - #e^(-pi)/2)/pi"),
+    ("PRODUCT(1 + 1/k^2, k, 1, inf)", "(#e^pi - #e^(-pi))/(2*pi)"),
     # A divergent product can still have a value.
     ("PRODUCT((k + 1)/k, k, 1, inf)", "inf"),
     # A variable lower end also telescopes.
@@ -1425,7 +1439,7 @@ LIMITS_OF_SUMS_AND_PRODUCTS = [
     ("LIM(SUM(1/k^2, k, 1, n), n, inf, -1)", "pi^2/6"),
     # The partial products are ratios of factorials of complex arguments, and their
     # limit is `SINH(pi)/pi`.
-    ("LIM(PRODUCT(1 + 1/k^2, k, 1, n), n, inf)", "(#e^pi/2 - #e^(-pi)/2)/pi"),
+    ("LIM(PRODUCT(1 + 1/k^2, k, 1, n), n, inf)", "(#e^pi - #e^(-pi))/(2*pi)"),
     # `INT` and `LIM` write this constant the same way.
     ("INT(#e^(-x)*LN(x), x, 0, inf)", "-euler_gamma"),
     # An unevaluated limit is written as given; the side sympy records for an infinite
@@ -1529,8 +1543,7 @@ LIMITS_BY_SUBSTITUTION = [
     ("LIM(y + (1 + x^2/y^2)/(-x^2/y^3 - 1/y), y, 1)", "0"),
     (
         "LIM(DIF((z^2 - 1)^2*LN((z + 1)/(1 - z)), z, 2), z, COS(1/5))",
-        "12*LN((COS(1/5) + 1)/(1 - COS(1/5)))*COS(1/5)^2 - 12*COS(1/5)"
-        " + 4*LN((1 - COS(1/5))/(COS(1/5) + 1))",
+        "4*(1 - 3*COS(1/5)^2)*LN((1 - COS(1/5))/(COS(1/5) + 1)) - 12*COS(1/5)",
     ),
     # At a jump, or where the value is undefined, the limit is taken.
     ("LIM(SIGN(x), x, 0)", "±1"),
@@ -1588,8 +1601,7 @@ def test_a_limit_substitutes_into_the_value_where_a_call_binds_its_variable():
     body = parse("DIF((z^2-1)^2*LN((z+1)/(1-z)),z,2)")
     context = Context(functions={"G": Definition(("z",), body)})
     assert simp("LIM(G(k), k, COS(1/5))", context) == (
-        "12*LN((COS(1/5) + 1)/(1 - COS(1/5)))*COS(1/5)^2 - 12*COS(1/5)"
-        " + 4*LN((1 - COS(1/5))/(COS(1/5) + 1))"
+        "4*(1 - 3*COS(1/5)^2)*LN((1 - COS(1/5))/(COS(1/5) + 1)) - 12*COS(1/5)"
     )
 
 

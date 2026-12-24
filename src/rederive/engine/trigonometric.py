@@ -522,7 +522,7 @@ def _direction(k: sp.Basic) -> sp.Basic | None:
     """
     odd = []
     roots = 0
-    for factor in sp.Mul.make_args(sp.factor(k)):
+    for factor in sp.Mul.make_args(sp.together(k)):
         base, exponent = factor.as_base_exp()
         if base.is_extended_real is not True or not exponent.is_Rational:
             return None
@@ -541,10 +541,15 @@ def _direction(k: sp.Basic) -> sp.Basic | None:
                 odd.append(base)
         else:
             return None
-    constant, factors = sp.factor_list(sp.Mul(*odd))
+    # Factor to cancel squares across the coefficient and radicand,
+    # keeping their original polynomials when nothing cancels.
+    argument = sp.Mul(*(f for f in odd if f.is_nonnegative is not True))
+    constant, factors = sp.factor_list(argument)
     signs = [
         factor
         for factor, multiplicity in factors
         if multiplicity % 2 and factor.is_nonnegative is not True
     ]
+    if len(signs) == sum(m for _, m in factors):
+        return sp.sign(argument)
     return sp.sign(constant) * sp.sign(sp.Mul(*signs))

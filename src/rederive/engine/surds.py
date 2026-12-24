@@ -130,33 +130,21 @@ def _terms_with_surds(total: sp.Add) -> Sequence[sp.Expr]:
     return total.args if number is None else (number, *others)
 
 
-def factors_with_surds(
-    factors: Sequence[sp.Expr], content_out: bool = False
-) -> Sequence[sp.Expr]:
-    """`factors` with the numbers built from square roots taken together as one, which
-    is a rational and a sum with whole coefficients: `(SQRT(5) + 1)*x/4`, two factors,
-    since sympy multiplies a number into a sum that stands alone beside it. The rational
-    is one over the common denominator, `(2*SQRT(2) + 2)*x/3`, or with `content_out` all
-    of the content, `2*(SQRT(2) + 1)*x/(3*y)`. A minus before the sum stays there, and one
-    that all its terms have goes there: `-(SQRT(2) + 1)*x`."""
+def factors_with_surds(factors: Sequence[sp.Expr]) -> Sequence[sp.Expr]:
+    """Collect all numeric radicals as one field element. A rational
+    multiplier and the primitive sum are distinct factors so a parent
+    quotient can cancel the multiplier without expanding the sum.
+    """
     flat = [part for factor in factors for part in sp.Mul.make_args(factor)]
     surds, others = sp.sift(flat, is_surd_number, binary=True)
     if all(surd.is_Rational for surd in surds):
         return factors
-    rationals, roots = sp.sift(surds, lambda surd: surd.is_Rational, binary=True)
-    scale = sp.Mul(*rationals)
-    number = _number(sp.Mul(abs(scale), *roots))
+    number = _number(sp.Mul(*surds))
     if number is None:
         return factors
-    sign = sp.sign(scale)
     if not number.is_Add:
-        return sign * number, *others
-    content, _ = number.primitive()
-    outside = content if content_out else sp.Rational(1, content.q)
-    if all(term.could_extract_minus_sign() for term in number.args):
-        sign, outside = -sign, -outside
-    whole = sp.Add(*(term / outside for term in number.args))
-    return sign * abs(outside), whole, *others
+        return number, *others
+    return *number.primitive(), *others
 
 
 def is_surd_number(expression: sp.Basic) -> bool:

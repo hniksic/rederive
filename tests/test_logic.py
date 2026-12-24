@@ -217,7 +217,7 @@ def test_an_ordering_of_multiples_of_one_expression_is_a_comparison_with_zero():
         ("LN(SQRT(2) + SQRT(3) - SQRT(5 + 2*SQRT(6)) + 1) > 0", "false"),
         ("IF(ACOS(SQRT(2) + SQRT(3) - SQRT(5 + 2*SQRT(6)) + 1) > 0, 1, 2)", "2"),
         ("IF(ASEC(SQRT(2) + SQRT(3) - SQRT(5 + 2*SQRT(6)) + 1) > 0, 1, 2)", "2"),
-        ("SIGN(ASIN(SIN(1)*COS(2) + COS(1)*SIN(2) - SIN(3)))", "0"),
+        ("SIGN(ASIN(SIN(1)*COS(2) + COS(1)*SIN(2) - SIN(3)))", "±1"),
         ("IF(ASIN(4*ATAN(1/5) - ATAN(1/239) - pi/4) > 0, 1, 2)", "2"),
     ],
 )
@@ -443,6 +443,10 @@ def test_a_quadratic_whose_discriminant_turns_negative_is_answered_in_roots():
     assert simp(formula, context) == (
         "x = -13333/200000 + SQRT(119822231111)*#i/200000"
     )
+
+
+def test_a_new_interval_endpoint_is_simplified_like_any_other_number():
+    assert simp("x/(SQRT(5)-1) < 1") == "x < SQRT(5) - 1"
 
 
 def test_relations_joined_over_one_variable_are_solved():
@@ -841,7 +845,7 @@ async def test_a_bitwise_test_waits_for_its_operands_in_a_function():
     for call, expected in [("F(6, 3)", "2"), ("F(4, 3)", "1")]:
         assert (await session.simplify(call)).text == expected
     session.author("G(a) := IF(a = 0, 1, 2)")
-    assert (await session.simplify("G(n AND d)")).text == "IF(0 = (d AND n), 1, 2)"
+    assert (await session.simplify("G(n AND d)")).text == "IF((d AND n) = 0, 1, 2)"
 
 
 def test_variables_declared_vector_may_be_equal():
@@ -1287,7 +1291,7 @@ def test_each_case_of_a_conditional_answer_is_simplified_where_it_applies():
     # Past `n = 0`, `pi*n/p /= 0` holds, so the case after it is never reached. The
     # first test was `n = 0 OR n = 0 AND pi*n/p /= 0`.
     assert simp("INT(x*SIN(n*pi*x/p), x, -p, p)") == (
-        "IF(n = 0, 0, 2*p^2*(SIN(pi*n)/(pi*n) - COS(pi*n))/(pi*n))"
+        "IF(n = 0, 0, 2*p^2*SIN(pi*n)/(pi^2*n^2) - 2*p^2*COS(pi*n)/(pi*n))"
     )
     # The case for `a = 0`, over no length, is 0.
     assert simp("INT(1/SQRT(a^2 - x^2), x, 0, ABS(a))") == "IF(a = 0, 0, pi/2)"

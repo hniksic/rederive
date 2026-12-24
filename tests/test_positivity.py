@@ -13,9 +13,15 @@ w = sp.Symbol("w", complex=True)
 
 #: An expression with the signs its values take, or all three where that is not proved.
 SIGNS = [
-    # A number, by its enclosure, and one that has none.
+    # A number by its enclosure, or by the strict range of the error function.
+    (sp.S.Zero, {0}),
+    (sp.oo, {1}),
     (sp.sqrt(2) + sp.sqrt(3) - 3, {1}),
     (sp.erf(1) - 2, {-1}),
+    (3 - 3 * sp.erf(2), {1}),
+    # Numeric evaluation would decide these, but neither proof does.
+    (sp.erf(1) - sp.S.Half, {-1, 0, 1}),
+    (sp.besselj(0, 1), {-1, 0, 1}),
     # A polynomial in one variable, by its real roots and their multiplicities.
     (3 * q**2 - 2 * q + 3, {1}),
     (-(x**4) - x - 1, {-1}),
@@ -112,7 +118,7 @@ WRITTEN = [
     ("SIGN(1 + SIN(x))", "SIGN(SIN(x) + 1)"),
     ("SIGN(LN(x^2 + 1))", "SIGN(x^2)"),
     ("LN(x^3 - 1) - LN(x - 1)", "LN(x^2 + x + 1)"),
-    ("LN(ERF(1)*x)", "LN(x) + LN(ERF(1))"),
+    ("LN(ERF(1)*x) - LN(x)", "LN(ERF(1))"),
     (
         "LN((q - 1)*(ERF(q)^2 + SQRT(5) - 2)) - LN(q - 1)",
         "LN(ERF(q)^2 + SQRT(5) - 2)",
