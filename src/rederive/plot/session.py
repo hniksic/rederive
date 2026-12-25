@@ -327,11 +327,16 @@ class PlotSession:
             window.note(sorted(slid - names))
         return trouble
 
-    def allows(
+    def extra_sliders(
         self, number: int, change: Callable[[Roles], set[str]], first: str
-    ) -> bool:
-        """Whether `settle` would make that change."""
-        return self._tried(self.windows[number], change, first)[-1] is None
+    ) -> frozenset[str] | None:
+        """The extra sliders settling the change would create, or None if refused.
+
+        A variable made a slider by the change itself isn't counted here. These
+        are the ones that follow when expressions sharing a name are read again.
+        """
+        _, _, _, slid, trouble = self._tried(self.windows[number], change, first)
+        return frozenset(slid) if trouble is None else None
 
     def _tried(
         self, window: WindowHandle, change: Callable[[Roles], set[str]], first: str

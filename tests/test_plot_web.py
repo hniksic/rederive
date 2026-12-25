@@ -476,6 +476,7 @@ async def test_a_dragged_view_costs_one_sampling_per_curve_and_not_one_per_frame
 #: letters since e.g. Ctrl+W closes a tab). Unsupported commands are left off the
 #: browser's menu.
 FLAT_CONTROLS = (
+    ("variables.open", "Variables...", "", "", True),
     ("range.set", "Set range...", "", "", True),
     ("view.all", "View all", "A", "a", True),
     ("view.home", "Home framing", "Home", "Home", True),
@@ -494,6 +495,7 @@ FLAT_CONTROLS = (
 
 #: The same for the 3D window.
 SOLID_CONTROLS = (
+    ("variables.open", "Variables...", "", "", True),
     ("camera.home", "Home view", "Home", "Home", True),
     ("camera.xy", "Face the xy plane", "1", "1", True),
     ("camera.xz", "Face the xz plane", "2", "2", True),
@@ -657,6 +659,7 @@ async def test_a_pane_renders_the_menu_the_desktop_renders(session, page):
     session.add(_landing("SIN(x)"))
     entries = page.panes[1].say["menu"](_flat())
     assert [(entry["name"], entry["label"]) for entry in entries] == [
+        ("variables.open", "Variables..."),
         ("range.set", "Set range..."),
         ("view.all", "View all"),
         ("view.home", "Home framing"),
@@ -669,7 +672,7 @@ async def test_a_pane_renders_the_menu_the_desktop_renders(session, page):
         ("clear", "Clear"),
         ("close", "Close"),
     ]
-    formats = entries[8]["items"]
+    formats = next(entry["items"] for entry in entries if entry["name"] == "image.export")
     assert [item["label"] for item in formats] == ["PNG", "SVG"]
     assert formats[0]["keys"] == ["Ctrl+S"]
     # Nothing from the desktop's menu is missing.
@@ -678,7 +681,7 @@ async def test_a_pane_renders_the_menu_the_desktop_renders(session, page):
     ]
     # Keys use the page's spelling, and separators fall where the description says.
     assert [entry["keys"][0] if entry["keys"] else "" for entry in entries] == [
-        "", "a", "Home", "Backspace", "t", "g", "l", "Ctrl+C", "", "Delete", "q",
+        "", "", "a", "Home", "Backspace", "t", "g", "l", "Ctrl+C", "", "Delete", "q",
     ]
     assert [entry["name"] for entry in entries if entry["separated"]] == [
         "trace",
@@ -709,8 +712,8 @@ async def test_a_menu_raised_over_nothing_is_a_menu_about_the_view(
     session.add(_landing("SIN(x)"))
     session.add(_plotted("SIN(x y)", window=plots.WindowKind.THREE_D))
     flat, deep = page.panes[1], solids.panes[2]
-    assert _labels(flat.say["menu"](_flat()))[0] == "Set range..."
-    assert _labels(deep.say["menu"](_deep()))[0] == "Home view"
+    assert _labels(flat.say["menu"](_flat()))[:2] == ["Variables...", "Set range..."]
+    assert _labels(deep.say["menu"](_deep()))[:2] == ["Variables...", "Home view"]
     # The per-plot entries are absent.
     assert "Remove #1  SIN(x)" not in _labels(flat.say["menu"](_flat()))
     assert _labels(flat.say["card"](_flat())) == []
@@ -766,6 +769,7 @@ async def test_a_solid_pane_offers_every_control_and_what_it_holds(session, soli
     pane = solids.panes[1]
     entries = pane.say["menu"](_deep())
     assert _labels(entries) == [
+        "Variables...",
         "Home view",
         "Face the xy plane",
         "Face the xz plane",
@@ -1375,7 +1379,7 @@ async def test_a_parametric_plot_in_degree_mode_opens_on_one_turn_of_degrees(
         )
     )
     await drain(page, engine)
-    assert page.panes[1].parameters == (1, "t:", "-180", "180")
+    assert page.panes[1].parameters == (1, "Parameter t ▾", "-180", "180")
 
 
 async def test_a_zoomed_in_view_is_offered_as_bounds_that_read_back(
@@ -1502,6 +1506,25 @@ async def test_equal_scales_is_a_control_and_the_page_is_the_side_that_holds_it(
     assert pane.done[-1] == "equalize"
 
 
+async def test_variables_is_a_2d_toolbar_button_between_polar_and_clear(
+    session, page, solids
+):
+    session.add(_landing("SIN(x)"))
+    session.add(_plotted("x*y", window=plots.WindowKind.THREE_D))
+    flat = page.panes[1]
+    buttons = [
+        one["bar"]
+        for one in sorted(flat.commands, key=lambda one: one["order"])
+        if one["bar"]
+    ]
+    assert buttons == ["1:1", "polar", "variables...", "clear"]
+    flat.say["command"]("variables.open", None)
+    assert flat.editor
+    assert next(
+        one for one in solids.panes[2].commands if one["name"] == "variables.open"
+    )["bar"] == ""
+
+
 async def test_a_picture_that_left_the_pane_says_so_and_a_refused_one_says_why(
     session, page
 ):
@@ -1545,7 +1568,7 @@ async def test_the_parameter_range_is_a_strip_the_engine_reads(session, page, en
         _landing("[COS(t), SIN(t)]", "#2", kind=PlotKind.PARAMETRIC, variables=("t",))
     )
     # One turn, written as the exact values it is.
-    assert pane.parameters == (2, "t:", "-π", "π")
+    assert pane.parameters == (2, "Parameter t ▾", "-π", "π")
     await drain(page, engine)
     engine.sent.clear()
     # Typed bounds are expressions, and the plot is resampled over them.
@@ -1556,13 +1579,13 @@ async def test_the_parameter_range_is_a_strip_the_engine_reads(session, page, en
     # fields revert to the actual range.
     pane.say["ranged"](2, "(", "2π")
     assert pane.message == "The t bounds are expressions, like -π or 2π"
-    assert pane.parameters == (2, "t:", "-π", "π")
+    assert pane.parameters == (2, "Parameter t ▾", "-π", "π")
     # The fields show the range the sampling returned, formatted by Python, with the
     # exact values the worker found for its ends.
     pane.say["spanned"](2, 0.0, 2 * np.pi, ["0", "2π"])
-    assert pane.parameters == (2, "t:", "0", "2π")
+    assert pane.parameters == (2, "Parameter t ▾", "0", "2π")
     pane.say["spanned"](2, 0.0, 6.28318)
-    assert pane.parameters == (2, "t:", "0", "6.28318")
+    assert pane.parameters == (2, "Parameter t ▾", "0", "6.28318")
 
 
 async def test_copy_image_is_heard_as_an_event_rather_than_as_a_key(session, page):
@@ -2942,7 +2965,7 @@ async def test_a_shapes_parameter_fields_show_its_names_and_one_turn(session, so
     assert pane.parametric == (2, ("s ▾", "t ▾"), TURN + TURN)
     assert pane.axes == ("x", "y", "z")
     session.add(_shaped(HELIX, "#3", PlotKind.SPACE_CURVE, ("s",)))
-    assert pane.parametric == (3, ("s:",), TURN)
+    assert pane.parametric == (3, ("s ▾",), TURN)
     # A space curve is lines, whatever the pane's mesh setting.
     assert pane.plots[3]["wire"] is True
     session.add(_plotted("x^2 - y^2", "#1"))
@@ -3150,6 +3173,24 @@ def _shape_grid(text, kind=PlotKind.PARAMETRIC_SURFACE, variables=("s", "t"), **
         ydomain=(-5.0, 5.0),
         grid=(16, 16),
     )
+
+
+def test_worker_reuses_geometry_closure_after_promoting_a_slider():
+    grid = sampler.methods(lambda _partial: None)[asking.GRID]
+    surface = _shape_grid("[a*COS(t), a*SIN(t), t]", variables=("a", "t"))
+    curve = dataclasses.replace(
+        surface,
+        model=dataclasses.replace(
+            surface.model,
+            kind=PlotKind.SPACE_CURVE,
+            options=plots.Options(variables=("a",), sliders=("t",)),
+            slider_values=(1.0,),
+        ),
+    )
+    assert grid(curve)["wire"].size > 0
+    answer = grid(surface)
+    assert not answer["trouble"]
+    assert answer["faces"].size > 0
 
 
 def test_a_parametric_surface_crosses_as_plot_surface_builds_it():

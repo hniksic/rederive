@@ -353,7 +353,7 @@
     font: inherit;
   }
   /* The names of an axis or a parameter, which drop a menu where they have one. */
-  .plot-naming, .plot-swap {
+  .plot-naming {
     padding: 1px 2px;
     background: transparent;
     border: 1px solid transparent;
@@ -363,13 +363,20 @@
     font: inherit;
     white-space: nowrap;
   }
-  .plot-naming:hover, .plot-swap:hover { border-color: #3a3a46; }
+  .plot-naming:hover { border-color: #3a3a46; }
   .plot-naming:disabled {
     padding: 1px 0;
     border-color: transparent;
     color: #8d93a0;
     cursor: default;
   }
+  .plot-axis-arrow { color: #82aaca; }
+  .plot-axis-control:enabled:hover,
+  .plot-axis-control:enabled:focus-visible {
+    background: #1c2a38;
+    border-color: transparent;
+  }
+  .plot-axis-control:focus-visible { outline: 1px solid #82aaca; outline-offset: -1px; }
   /* Those of a flat picture stand along its edges, the vertical one's read upward. */
   .plot-axis { position: absolute; z-index: 3; padding: 0 4px; line-height: 16px; }
   .plot-axis:disabled { padding: 0 4px; }
@@ -421,10 +428,12 @@
     justify-content: center;
     background: rgba(6, 6, 9, 0.55);
   }
-  .plot-form.floating { pointer-events: none; background: transparent; }
+  /* Menus opened while editing must still stand above the floating sheet. */
+  .plot-form.floating { z-index: 4; pointer-events: none; background: transparent; }
   .floating .plot-sheet { pointer-events: auto; }
   .floating .plot-form-head { cursor: move; touch-action: none; }
   .plot-toggle.danger { margin-left: 8px; color: #ef9999; }
+  .plot-divider + .plot-toggle.danger { margin-left: 0; }
   .plot-sheet {
     min-width: 240px;
     padding: 12px 14px;
@@ -432,6 +441,34 @@
     border: 1px solid #2b2b34;
     border-radius: 8px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+  .plot-variables {
+    position: absolute;
+    right: 8px;
+    top: min(calc(var(--picture-top) + 8px), 30%);
+    width: min(390px, 94%);
+    /* A very short picture still needs room for editable rows and Done. */
+    max-height: min(68%, max(210px, calc(var(--picture-height) - 16px)));
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+  }
+  .plot-variable-body { overflow: auto; }
+  .plot-variables fieldset {
+    display: grid;
+    grid-template-columns: minmax(90px, max-content) minmax(0, 1fr);
+    gap: 6px 10px;
+    margin: 0 0 8px;
+    padding: 6px 8px;
+    border: 1px solid #3a3a46;
+  }
+  .plot-variables legend { color: #b6bcc7; }
+  .plot-variable-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
+  .plot-variable-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; min-width: 0; }
+  .plot-variable-row label { display: grid; gap: 2px; color: #a7adba; }
+  .plot-variable-row select { width: 100%; color: #dde3ec; background: #191920; }
+  @media (max-width: 420px) {
+    .plot-variables fieldset { grid-template-columns: minmax(0, 1fr); }
   }
   .plot-form-head { margin-bottom: 10px; }
   .plot-form-title { color: #dde3ec; font-weight: 600; }
@@ -592,6 +629,11 @@
   }
   .plot-item.off { color: #5c606b; cursor: default; }
   .plot-item.off:hover { background: transparent; color: #5c606b; }
+  .plot-item.off.heading { color: #a7adba; }
+  .plot-menu.with-details { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; }
+  .plot-menu.with-details .plot-item { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+  .plot-menu.with-details .plot-item:not(:has(.plot-detail)) .plot-text { grid-column: span 2; }
+  .plot-detail { color: #a7adba; white-space: normal; overflow-wrap: anywhere; }
   .plot-tick { flex: none; width: 9px; }
   .plot-text { flex: 1; }
   .plot-keys { color: #7d8595; }

@@ -163,17 +163,26 @@ A name that is a number in the window has a slider under the picture, and moving
 slider redraws the plots with that name. The view, or the box of a 3D window, stays as it
 is while a slider moves.
 
-To draw over such a name, put it on an axis. The name it displaces gets a slider in turn:
+To see how a graph changes as a slider variable varies, choose its name for an axis or
+parameter. The previous variable in that position gets a slider.
 
-- The name on an axis, marked ▾, is a menu of the names that can stand there. With several
-  names on the axis, the chosen one takes the place of those that share an expression with
-  it. A name from the other axis exchanges places. In a 3D window the menus are the names
-  before the fields of the box.
-- The ⇄ button on a slider's row puts its name on the horizontal axis, and so does V for
-  the selected slider. Pressed again and again, V shows `s = v*t + a*t^2/2` over v, t and
-  a in turn.
-- The name of a parameter, before the fields for its range, is a menu too. With t in the
-  place of b, `[a*COS(t), a*SIN(t), b*t]` is a helix with sliders a and b.
+- Axis labels marked ▾ open menus that show what each choice changes. For `a*x + b`,
+  open **x ▾** and choose a to vary a and give x a slider. With several names on an
+  axis, the chosen one replaces those that share an expression with it. A name from
+  another axis exchanges places. In polar coordinates use the angle and distance menus
+  beside the polar toggle. In 3D use the axis menus beside the box fields.
+- A parameter's name beside its range fields opens a menu of the sliders that can
+  replace it. In 3D, **+ Add parameter** promotes another slider to draw a surface
+  instead of a space curve. To return to a curve, open the menu of either parameter
+  and choose the action that gives it a slider. **+ Add parameter** can also turn a
+  single point with slider coordinates into a curve when its coordinates can vary.
+
+Choose **variables...** on the 2D toolbar, or **Variables...** from the plot menu or a
+variable menu, to see the axes, sliders, and each plot's parameters together.
+Use the editor to change which names vary, edit slider values and limits, and set a
+plot's parameter ranges. Changes apply immediately to this plot window, including
+any plots that share the same variable. You can drag the editor by its title and
+pan or zoom the graph while you edit.
 
 A name that comes back to a slider finds the value and range it had. A window remembers
 those, and which names are variables, also for plots that are removed, until it is
@@ -183,14 +192,17 @@ cleared. Another window can show the same expression over other variables.
 |---|---|
 | comma and period | move the selected slider a step down or up; ten steps with Shift |
 | S | select the next slider |
-| V | draw over the name of the selected slider |
+| V | use the selected slider as an axis variable or parameter |
 
-The slider last moved or clicked is the selected one, its name in color. The fields of a
-slider hold its value and the two ends of its range, and take expressions, such as π/2; a
-value outside the range widens it. A slider runs from -5 to 5 and starts at 1. Where the
-variable is declared on an interval, the slider runs over that, or over ten units from the
-end it has, and never leaves it. There are a hundred steps from end to end, but an Integer
-variable moves in whole numbers. An assigned variable has no slider, since it has a value.
+Press V repeatedly to cycle through eligible names on a horizontal axis. If the selected
+slider can take more than one place among the displayed parameters, V opens a menu of
+those choices. The slider last moved or clicked is the selected one, its name in color.
+The fields of a slider hold its value and the two ends of its range. They take expressions
+such as π/2. A value outside the range widens it. A slider runs from -5 to 5 and starts
+at 1. Where the variable is declared on an interval, the slider runs over that, or over
+ten units from the end it has, and never leaves it. There are a hundred steps from end
+to end, but an Integer variable moves in whole numbers. An assigned variable has no
+slider, since it has a value.
 
 Tracing, and the points Tab finds, are those of the curve as it is drawn. Copies and saved
 files list the values of the sliders after the legend.

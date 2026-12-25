@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from typing import Any
 
 from rederive.engine.context import Context
@@ -66,9 +67,10 @@ from rederive.plot.session import said
 from rederive.plot import box as boxes
 from rederive.plot.sliders import FIELDS as SLIDER_FIELDS
 from rederive.plot.sliders import (
+    ADD_PARAMETER,
     POLAR_NAMES,
-    SWAP,
-    SWAP_HINT,
+    VARIABLES,
+    VARIABLES_SCOPE,
     Choice,
     Sliders,
     Sliding,
@@ -176,13 +178,33 @@ class SlidingPane(Sliding):
         for the menus of its names: what one offers, as it is raised, and what was
         chosen there."""
         return {
-            "swap": lambda name: self.swap_slider(str(name)),
-            "axis": lambda at: _choosing(self.axis_choices(int(at))),
-            "put": lambda at, name: self.put(str(name), int(at)),
+            "axis": lambda at: _choosing(self.axis_menu(int(at))),
+            "put": lambda at, name: self._choose_role(str(name), self.put, int(at)),
             "parameter": lambda which: _choosing(
-                self.parameter_choices(self._ranged_plot(), int(which))
+                self.parameter_menu(self._ranged_plot(), int(which))
             ),
-            "parametrize": lambda which, name: self._parametrize(int(which), str(name)),
+            "parametrize": lambda which, name: self._choose_role(
+                str(name),
+                lambda chosen: self.choose_parameter(
+                    self._ranged_plot(), int(which), chosen
+                ),
+            ),
+            "addParameterChoices": lambda: _choosing(
+                self.add_parameter_menu(self._ranged_plot())
+            ),
+            "addParameter": lambda name: self._choose_role(
+                str(name), lambda chosen: self.add_parameter(self._ranged_plot(), chosen)
+            ),
+            "variableChoice": lambda action, at, which, name: self.edit_variable_choice(
+                str(action), int(at), int(which), str(name)
+            ),
+            "variableRanges": lambda at, texts: self.edit_variable_ranges(
+                int(at), tuple(str(text) for text in texts)
+            ),
+            "variablesClosed": self._close_variables,
+            "varyParameter": lambda name, other: self._vary_parameter(
+                str(name), str(other)
+            ),
             "slid": lambda name, position: self.slide(str(name), int(position)),
             "selected": lambda name: self.select_slider(str(name)),
             "slider": lambda name, field, text: self.type_slider(
@@ -190,10 +212,38 @@ class SlidingPane(Sliding):
             ),
         }
 
+    _variables_open = False
+
+    def _choose_role(self, name: str, picked: Callable[..., None], *args: Any) -> None:
+        """Handle the common editor entry or pass a name to its own menu."""
+        if name == VARIABLES:
+            self.open_variables()
+        else:
+            picked(name, *args)
+
+    def open_variables(self) -> None:
+        """Open the editor and keep it in sync with the pane."""
+        self._variables_open = True
+        self._show_variables()
+
+    def _close_variables(self) -> None:
+        """Stop sending updates when the page dismisses the editor."""
+        self._variables_open = False
+
+    def _show_variables(self) -> None:
+        """Send the editor the roles and current values once a change is complete."""
+        if self._variables_open and not self._together:
+            sections = [
+                (title, [asdict(row) for row in rows])
+                for title, rows in self.variables_sections()
+            ]
+            self.page.variables(_js(sections), VARIABLES_SCOPE, self._message)
+
     def say(self, message: str) -> None:
         """Show a message on the pane's status line."""
         self._message = message
         self.page.said(message)
+        self._show_variables()
 
     def _show_sliders(self) -> None:
         """Have the page draw the sliders, and know what a picture says of them."""
@@ -204,8 +254,6 @@ class SlidingPane(Sliding):
                 "steps": slider.steps,
                 "position": slider.position,
                 "selected": slider.name == self.sliders.selected,
-                "swap": SWAP,
-                "hint": SWAP_HINT.format(name=slider.name),
             }
             for slider in self.sliders
         ]
@@ -231,29 +279,23 @@ class SlidingPane(Sliding):
         """The plot the parameter range fields are about, or None."""
         raise NotImplementedError
 
-    def _parametrize(self, which: int, name: str) -> None:
-        """Put a name in the place of a parameter of the plot the fields are about."""
-        plot = self._ranged_plot()
-        if plot is not None and which < len(plot.parameters):
-            self.put_parameter(name, plot.parameters[which])
-
-    def _axis_tags(self, names: Sequence[str], end: str) -> Any:
-        """The names of the axes as the page shows them: the words, and whether they
-        drop a menu."""
+    def _parameter_tags(self, plot: Any, names: Sequence[str], lead: str = "") -> Any:
+        """Names beside the parameter range fields, and whether they drop a menu."""
         return _js(
             [
-                _tag(name, bool(self.axis_choices(at)), end)
-                for at, name in enumerate(names)
+                _tag(
+                    lead + name,
+                    bool(self.parameter_menu(plot, which)),
+                    ":",
+                )
+                for which, name in enumerate(names)
             ]
         )
 
-    def _parameter_tags(self, plot: Any, names: Sequence[str]) -> Any:
-        """The same for the names of a plot's parameters."""
+    def _add_parameter_tag(self, plot: Any) -> Any:
+        """The Add parameter menu button, when there are candidates."""
         return _js(
-            [
-                _tag(name, bool(self.parameter_choices(plot, which)), ":")
-                for which, name in enumerate(names)
-            ]
+            _tag(ADD_PARAMETER, True, "") if self.add_parameter_choices(plot) else None
         )
 
 
@@ -708,6 +750,7 @@ class Pane(FlatWindow, SlidingPane):
         plot.bounds = None
         if plot is self._ranged_plot():
             self._parameter()
+        self._show_variables()
 
     def copied(self, text: Any, trouble: Any) -> None:
         """Report the result of copying the picture to the clipboard."""
@@ -780,6 +823,7 @@ class Pane(FlatWindow, SlidingPane):
         page (which owns the view) or act on the plot list here.
         """
         return {
+            "variables.open": lambda _value: self.open_variables(),
             "range.set": lambda _value: self._ask_range(),
             "view.all": lambda _value: self._framed_all(),
             "view.home": lambda _value: self._homed(),
@@ -965,8 +1009,11 @@ class Pane(FlatWindow, SlidingPane):
         labels = ["", ""] if self.polar else list(names)
         if not labels[1] and not self.polar and single and single.kind in FUNCTIONS:
             labels[1] = single.label
-        tags = _js([]) if self.polar else self._axis_tags(labels, "")
-        self.page.named(*labels, tags)
+        tags = [] if self.polar else [
+            _tag(label or self.axis_label(at), bool(self.axis_menu(at)), "")
+            for at, label in enumerate(labels)
+        ]
+        self.page.named(*labels, _js(tags))
         polar: list[dict[str, Any]] = []
         if self.polar and any(plot.on_axes for plot in self.plots):
             polar = [
@@ -986,13 +1033,17 @@ class Pane(FlatWindow, SlidingPane):
         formatted here with `ends`, like all fields.
         """
         plot = self._ranged_plot()
+        add = self._add_parameter_tag(plot)
         if plot is None:
-            self.page.parametrized(None, _js([]), "", "")
+            self.page.parametrized(None, _js([]), "", "", add)
             return
         self.page.parametrized(
             plot.serial,
-            self._parameter_tags(plot, [plot.parameter]),
+            self._parameter_tags(
+                plot, [plot.parameter], "Parameter " if plot.parameters else ""
+            ),
             *ends(*plot.trange, plot.spelled),
+            add,
         )
 
     def _ranged_plot(self) -> Shown | None:
@@ -1424,6 +1475,7 @@ class Solid(SolidWindow, SlidingPane):
             plot.ranges, plot.bounds = ranges, None
             plot.spelled = _spelled([end for span in ranges for end in span], spelled)
             self._parameters()
+            self._show_variables()
         self._rebox()
 
     def ranged(self, serial: Any, *typed: Any) -> None:
@@ -1497,6 +1549,7 @@ class Solid(SolidWindow, SlidingPane):
             "box.double": lambda _value: self.scale_box(2.0),
             "box.halve": lambda _value: self.scale_box(0.5),
             "view.inspect": lambda _value: self._inspect(),
+            "variables.open": lambda _value: self.open_variables(),
             "grid.set": lambda _value: self._ask_grid(),
             "image.copy": lambda _value: self.page.copy(),
             "image.export": lambda _value: self.page.export(),
@@ -1913,8 +1966,16 @@ class Solid(SolidWindow, SlidingPane):
         """Write the names on the axes at the box and before its fields, and those of
         the parameters before theirs."""
         names = [", ".join(each) for each in self.names_on_axes()]
-        self.page.named(*names, self._axis_tags(names, ":"))
+        tags = [
+            _tag(self.axis_title(at, name), bool(self.axis_choices(at)), "")
+            for at, name in enumerate(names)
+        ]
+        self.page.named(*names, _js(tags))
         self._parameters()
+
+    def _show_parameter_destinations(self, name: str, choices: Sequence[Choice]) -> None:
+        """Show the choices for V beside the parameter fields."""
+        self.page.varyParameter(name, _choosing(choices))
 
     def _parameters(self) -> None:
         """Tell the page which plot the parameter fields describe, if any.
@@ -1924,8 +1985,9 @@ class Solid(SolidWindow, SlidingPane):
         names and bounds are sent, bounds formatted here with `ends`.
         """
         plot = self._ranged_plot()
+        add = self._add_parameter_tag(plot)
         if plot is None:
-            self.page.parametrized(None, _js([]), _js([]))
+            self.page.parametrized(None, _js([]), _js([]), add)
             return
         self.page.parametrized(
             plot.serial,
@@ -1937,6 +1999,7 @@ class Solid(SolidWindow, SlidingPane):
                     for text in ends(*pair, plot.spelled[2 * at : 2 * at + 2])
                 ]
             ),
+            add,
         )
 
     def _ranged_plot(self) -> Standing | None:
@@ -2269,7 +2332,10 @@ def _choosing(choices: Sequence[Choice]) -> Any:
     """The menu of an axis or a parameter, for the page to draw as it does any other."""
     return _entries(
         tuple(
-            controls.Entry(name=one.name, label=one.label, checked=one.checked)
+            controls.Entry(
+                name=one.name, label=one.label, checked=one.checked, enabled=one.enabled,
+                detail=one.detail, separated=one.separated,
+            )
             for one in choices
         )
     )
@@ -2296,6 +2362,7 @@ def _entry(entry: controls.Entry) -> dict[str, Any]:
         "separated": entry.separated,
         "value": entry.value,
         "items": [_entry(item) for item in entry.items],
+        **({"detail": entry.detail} if entry.detail else {}),
     }
 
 

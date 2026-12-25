@@ -69,6 +69,24 @@ def check(page):
     page.locator(".plot-row").first.click()
     assert read("flat.tracePoint === null && document.activeElement === flat.element")
     press("Enter")
+    # A menu clamped to the right edge still has room for its widest label.
+    over = page.locator(".u-over")
+    over.click(button="right", position={"x": over.bounding_box()["width"] - 8, "y": 45})
+    assert page.locator(".plot-menu .plot-text").evaluate_all("""labels =>
+        labels.every(label => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            return range.getClientRects().length === 1;
+        })""")
+    page.get_by_text("Variables...", exact=True).click()
+    editor = page.locator(".plot-variables")
+    assert editor.is_visible()
+    box = editor.bounding_box()
+    assert box["y"] + box["height"] <= page.locator(".plot-status").bounding_box()["y"]
+    over.click(position={"x": 80, "y": 140}, button="middle")
+    assert editor.is_visible() and read("document.activeElement === flat.element")
+    press("Escape")
+    assert not editor.is_visible()
     # Open a keyboard-accessible submenu and check the actual download.
     page.locator(".u-over").click(button="right")
     page.get_by_text("Export", exact=True).hover()

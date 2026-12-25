@@ -150,9 +150,10 @@ export function enable(buttons, name, on) {
 // Python's to say, with `show`; without a menu they are mere words. The menu stands
 // inside `where`, what it offers is asked for as it is raised, and `picked` is told
 // the name chosen.
-export function naming(where, offered, picked) {
+export function naming(where, offered, picked, axis = false) {
   const element = document.createElement('button');
   element.className = 'plot-naming';
+  if (axis) element.classList.add('plot-axis-control');
   element.tabIndex = -1;
   element.addEventListener('click', () => {
     unfold(where, element, offered, (name) => picked(name));
@@ -162,10 +163,29 @@ export function naming(where, offered, picked) {
     show(tag) {
       const { text, opens } = tag || { text: '', opens: false };
       element.textContent = text;
+      if (axis && opens) {
+        const arrow = document.createElement('span');
+        arrow.className = 'plot-axis-arrow';
+        arrow.textContent = text.slice(-1);
+        arrow.setAttribute('aria-hidden', 'true');
+        element.replaceChildren(text.slice(0, -1), arrow);
+        element.setAttribute('aria-haspopup', 'menu');
+      } else {
+        element.removeAttribute('aria-haspopup');
+      }
+      element.tabIndex = axis && opens ? 0 : -1;
       element.disabled = !opens;
       element.style.display = text ? '' : 'none';
     },
   };
+}
+
+// A menu beside the range fields, also available for a point with no range yet.
+export function parameterAdder(tools, where, say) {
+  const button = naming(where, () => say.addParameterChoices(), (name) => say.addParameter(name));
+  tools.appendChild(button.element);
+  button.show(null);
+  return button;
 }
 
 // The menu a right click raises, where the click was and inside the element it
@@ -180,6 +200,13 @@ export function menu(where, event, entries, run) {
     left: event.clientX,
     top: event.clientY,
   }));
+}
+
+// A key can ask for a menu beside a field. The anchor isn't a toggle, so a
+// press anywhere outside the menu, even on the field itself, dismisses it.
+export function below(where, anchor, entries, run) {
+  const { left, bottom } = anchor.getBoundingClientRect();
+  return raised(where, entries, run, null, () => ({ left, top: bottom }));
 }
 
 // Every menu a tool row button has dropped and that is still up, by button, as
@@ -293,8 +320,11 @@ function raised(where, entries, run, button, at) {
         rows[(index + delta + rows.length) % rows.length].focus();
       }
     });
+    if (items.some((entry) => entry.detail)) list.classList.add('with-details');
     where.appendChild(list);
-    const wide = list.offsetWidth;
+    // Keep fractional pixels when clamping a menu to the right edge. Losing a
+    // fraction of the widest line can push its last word to a second line.
+    const wide = list.getBoundingClientRect().width;
     const anchor = parent?.getBoundingClientRect();
     const point = anchor ? {
       left: anchor.right + wide <= box.right ? anchor.right : anchor.left - wide,
@@ -317,6 +347,7 @@ function line(entry) {
   item.className = 'plot-item';
   if (entry.separated) item.classList.add('ruled');
   if (!entry.enabled) item.classList.add('off');
+  if (!entry.enabled && !entry.name) item.classList.add('heading');
   const tick = document.createElement('span');
   tick.className = 'plot-tick';
   tick.textContent = entry.checked ? TICK : '';
@@ -326,7 +357,14 @@ function line(entry) {
   const keys = document.createElement('span');
   keys.className = 'plot-keys';
   keys.textContent = entry.items.length ? DEEPER : entry.keys[0] || '';
-  item.append(tick, label, keys);
+  item.append(tick, label);
+  if (entry.detail) {
+    const detail = document.createElement('span');
+    detail.className = 'plot-detail';
+    detail.textContent = entry.detail;
+    item.appendChild(detail);
+  }
+  item.appendChild(keys);
   item.role = 'menuitem';
   if (!entry.enabled) item.setAttribute('aria-disabled', 'true');
   if (entry.items.length) item.setAttribute('aria-haspopup', 'menu');

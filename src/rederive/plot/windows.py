@@ -115,7 +115,11 @@ class SolidWindow(Window):
             plot.ranges, plot.spelled = kept_ranges(existing, plot, again)
             if existing.implicit and plot.implicit:
                 plot.reach = existing.reach
-        return self._replace(plot, existing, again)
+        selected = existing is not None and existing is self._selected
+        at = self._replace(plot, existing, again)
+        if again and selected:
+            self._selected = plot
+        return at
 
     def _detach(self, plot: Any) -> None:
         super()._detach(plot)

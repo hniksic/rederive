@@ -296,15 +296,16 @@ class Slid:
 
 
 def slid(made: Any, values: Sequence[float]) -> Any:
-    """A closure, or a tuple of them, with its sliders at `values`, whatever values it
-    was given before. Without sliders it is itself."""
-    if made is None or not values:
-        return made
+    """Bind the current slider values, replacing any bindings on a cached closure."""
+    if made is None:
+        return None
     if isinstance(made, tuple):
         return tuple(slid(one, values) for one in made)
     if isinstance(made, Located):
         return Located([slid(one, values) for one in made.closures])
-    return Slid(made.closure if isinstance(made, Slid) else made, values)
+    if isinstance(made, Slid):
+        made = made.closure
+    return Slid(made, values) if values else made
 
 
 class Located:

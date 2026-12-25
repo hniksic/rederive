@@ -401,6 +401,13 @@ class Pane {
       this.element.focus();
       this.say.command(name, null);
     });
+    const clearing = document.createElement('span');
+    clearing.className = 'plot-run';
+    const divider = document.createElement('span');
+    divider.className = 'plot-divider';
+    const clear = this.buttons.get('clear');
+    clear.before(clearing);
+    clearing.append(divider, clear);
     // The names of the angle and the distance, which have no axes to stand on, beside
     // the button that makes the coordinates polar: the distance first.
     this.coordinateNames = [0, 1].map((at) => this._naming(at));
@@ -426,6 +433,7 @@ class Pane {
       ),
     );
     this.range.show(false);
+    this.addParameter = controls.parameterAdder(this.tools, this.canvas, this.say);
     surface().appendChild(pane);
     pane.querySelector('.plot-close').addEventListener('click', () => {
       this.dismiss();
@@ -447,6 +455,7 @@ class Pane {
       this.canvas,
       () => this.say.axis(at),
       (name) => this.say.put(at, name),
+      true,
     );
   }
 
@@ -720,7 +729,8 @@ class Pane {
   // Which plot the parameter range fields are about, under what name, and the
   // two bounds as Python spells them. Nothing on this side writes a number into
   // a field: what stands there is what the range came back as.
-  parametrized(serial, tags, low, high) {
+  parametrized(serial, tags, low, high, add) {
+    this.addParameter.show(add);
     this.ranged = serial === null || serial === undefined ? null : serial;
     this.range.show(this.ranged !== null);
     if (this.ranged === null) return;
@@ -756,6 +766,16 @@ class Pane {
   // One form, put up over the pane and filled with the values it opens on.
   // What is asked for and in what words is Python's; what comes back is the
   // text, in the order the description lists the fields.
+  variables(sections, scope, message) {
+    if (!this.variableEditor) {
+      this.variableEditor = sheets.variables(this.element, this.say, scope, () => {
+        this.variableEditor = null;
+        this.say.variablesClosed();
+      });
+    }
+    this.variableEditor.present(sections, message);
+  }
+
   ask(form, values) {
     if (this.sheet !== null) this.sheet.close();
     this.sheet = sheets.ask(
@@ -967,6 +987,7 @@ class Pane {
   }
 
   dismiss() {
+    this.variableEditor?.close();
     controls.dismiss(this.element);
     if (this.animation) cancelAnimationFrame(this.animation);
     if (this.sheet !== null) this.sheet.close();
@@ -1974,6 +1995,7 @@ class Pane {
     // from having to remember to.
     if (controls.editable(event.target)) return;
     const key = event.key;
+    if (key === 'Enter' && event.target instanceof HTMLButtonElement) return;
     if (key === 'Tab' && this.tracing !== null) {
       event.preventDefault();
       this.snap(event.shiftKey);
@@ -1985,6 +2007,7 @@ class Pane {
       event.preventDefault();
       if (key === 'Enter') this.sendHome();
       else if (this.tracing !== null) this._traceOff();
+      else if (this.variableEditor) this.variableEditor.close();
       else this.say.command('close', null);
       return;
     }

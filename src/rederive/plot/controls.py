@@ -138,6 +138,7 @@ class Entry:
     keys: tuple[str, ...] = ()
     checked: bool = False
     enabled: bool = True
+    detail: str = ""
     #: Whether a separator precedes this entry, starting a new menu group.
     separated: bool = False
     #: The lines of a submenu: a choice's alternatives, a list's items, or the entries of
@@ -217,7 +218,7 @@ SLIDING: tuple[Control, ...] = (
     ),
     Control(
         name="slider.swap",
-        label="Slider's name on the horizontal axis",
+        label="Use selected slider as a variable",
         keys=("V",),
         menu=False,
     ),
@@ -253,6 +254,12 @@ SLIDING: tuple[Control, ...] = (
 #: The 2D window's controls, in menu order. Entries with `menu=False` are toolbar
 #: toggles and key-only commands.
 FLAT: tuple[Control, ...] = (
+    Control(
+        name="variables.open",
+        label="Variables...",
+        bar="variables...",
+        group=0,
+    ),
     Control(
         name="range.set",
         label="Set range...",
@@ -318,6 +325,7 @@ FLAT: tuple[Control, ...] = (
         web=("Delete",),
         group=2,
         bar="clear",
+        order=1,
         danger=True,
         hint="Remove all plots (Del)",
     ),
@@ -398,6 +406,7 @@ FLAT: tuple[Control, ...] = (
 #: that double and halve the box, `mesh`, `clear`, which is the one that destroys
 #: something, and the menu, drawn as three lines, which leads to the rest.
 SOLID: tuple[Control, ...] = (
+    Control(name="variables.open", label="Variables...", group=0),
     Control(
         name="camera.home",
         label="Home view",

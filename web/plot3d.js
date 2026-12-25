@@ -392,6 +392,7 @@ class Solid {
         this.canvas,
         () => this.say.axis(at),
         (name) => this.say.put(at, name),
+        true,
       ),
     );
     const split = document.createElement('span');
@@ -402,6 +403,10 @@ class Solid {
     // filling them again leaves alone one that is being typed into.
     this.written = new Map();
     this.sent = new Map();
+    this.parameterLabel = document.createElement('span');
+    this.parameterLabel.className = 'plot-label';
+    this.parameterLabel.style.display = 'none';
+    this.tools.appendChild(this.parameterLabel);
     this.ranges = sheets.strip(
       this.tools, this.rangeDescription, () => this._reranged(),
       (which) => controls.naming(
@@ -411,6 +416,7 @@ class Solid {
       ),
     );
     this.ranges.show(false);
+    this.addParameter = controls.parameterAdder(this.tools, this.canvas, this.say);
     // The keyboard is taken back from the button before the command runs rather
     // than after it, so that a command that raises a dialog keeps the focus it
     // gives to the dialog's first field.
@@ -724,13 +730,22 @@ class Solid {
     this.note = note;
   }
 
+  varyParameter(name, entries) {
+    controls.below(this.canvas, this.ranges.names[0].element, entries, (other) => {
+      this.say.varyParameter(name, other);
+    });
+  }
+
   // Which plot the parameter fields are about, the `tags` of its parameters and
   // their bounds as Python spells them, two to a parameter; no plot at all hides
   // the fields. A space curve has one parameter, and the second group of fields,
   // with the hairline in front of it, stands down for it.
-  parametrized(serial, tags, bounds) {
+  parametrized(serial, tags, bounds, add) {
+    this.addParameter.show(add);
     this.parametric = serial === null || serial === undefined ? null : serial;
     this.ranges.show(this.parametric !== null);
+    this.parameterLabel.textContent = tags.length === 1 ? 'Parameter' : 'Parameters';
+    this.parameterLabel.style.display = this.parametric !== null ? '' : 'none';
     if (this.parametric === null) return;
     const fields = this.ranges.fields;
     const one = tags.length < 2;
@@ -763,6 +778,16 @@ class Solid {
   // One form, put up over the pane and filled with the values it opens on, as a flat
   // pane puts one up: the grid, or the variables a plot is drawn over. A camera
   // dialog that is open gives way to it.
+  variables(sections, scope, message) {
+    if (!this.variableEditor) {
+      this.variableEditor = sheets.variables(this.element, this.say, scope, () => {
+        this.variableEditor = null;
+        this.say.variablesClosed();
+      });
+    }
+    this.variableEditor.present(sections, message);
+  }
+
   ask(form, values) {
     if (this.sheet !== null) this.sheet.close();
     this.sheet = sheets.ask(
@@ -811,6 +836,7 @@ class Solid {
   }
 
   dismiss() {
+    this.variableEditor?.close();
     controls.dismiss(this.element);
     if (this.sheet !== null) this.sheet.close();
     // Where the keys go next. A pane that had them - the close button it was
@@ -1565,10 +1591,11 @@ class Solid {
       this.orbit(turn[0], turn[1]);
       return;
     }
-    // Escape closes the pane, as Q does.
+    // Dismiss a floating editor before closing the pane.
     if (event.key === 'Escape') {
       event.preventDefault();
-      this.say.command('close', null);
+      if (this.variableEditor) this.variableEditor.close();
+      else this.say.command('close', null);
       return;
     }
     const command = controls.pressed(this.commands, event);

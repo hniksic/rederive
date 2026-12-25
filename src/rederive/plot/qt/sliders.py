@@ -12,17 +12,18 @@ from functools import partial
 from typing import Any
 
 import pyqtgraph as pg
-from pyqtgraph.Qt import QtCore, QtWidgets
+from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
 from rederive.plot import evaluate
 from rederive.plot.model import offset_ticks
 from rederive.plot.qt import theme
-from rederive.plot.qt.sheets import pressed
+from rederive.plot.qt.sheets import Variables, pressed
 from rederive.plot.sliders import (
+    ADD_PARAMETER,
+    ARROW,
     FAST,
     FIELDS,
-    SWAP,
-    SWAP_HINT,
+    VARIABLES,
     Choice,
     Slider,
     Sliders,
@@ -30,7 +31,7 @@ from rederive.plot.sliders import (
     tagged,
 )
 
-__all__ = ["NamedAxis", "NameButton", "Panel", "SlidingWindow"]
+__all__ = ["NameButton", "NamedAxis", "Panel", "SlidingWindow"]
 
 #: The height of a row, and how many the panel shows before it scrolls, so that a
 #: formula with many coefficients leaves room for its picture.
@@ -41,15 +42,74 @@ MOST_ROWS = 5
 FIELD_WIDTH = 72
 
 
+def _consequence_column(metrics: QtGui.QFontMetrics, names: Sequence[str]) -> int:
+    """Place consequences after the widest name in a two-column row."""
+    widest = max((metrics.horizontalAdvance(name) for name in names), default=0)
+    return widest + round(metrics.horizontalAdvance("M") * 1.5)
+
+
+class _RoleMenu(QtWidgets.QMenu):
+    """Keep the native menu interaction, with a quieter consequence column."""
+
+    def paintEvent(self, event: Any) -> None:
+        """Align explanations independently of the heading and single-column rows."""
+        super().paintEvent(event)
+        painter = QtWidgets.QStylePainter(self)
+        names = [action.data()[0] for action in self.actions() if action.data()]
+        column = _consequence_column(self.fontMetrics(), names)
+        for action in self.actions():
+            rect = self.actionGeometry(action)
+            if not rect.intersects(event.rect()) or action.isSeparator():
+                continue
+            row = action.data()
+            heading = not action.isEnabled() and not action.isCheckable()
+            if not row and not heading:
+                continue
+            option = QtWidgets.QStyleOptionMenuItem()
+            self.initStyleOption(option, action)
+            option.rect = rect
+            if row:
+                option.text = row[0]
+            else:
+                # The heading is brighter only when drawn. It remains disabled.
+                option.state |= QtWidgets.QStyle.StateFlag.State_Enabled
+            painter.fillRect(rect, QtGui.QColor(theme.CHROME))
+            painter.drawControl(QtWidgets.QStyle.ControlElement.CE_MenuItem, option)
+            if row:
+                # The native menu has a checkmark gutter and 14 px of item padding.
+                consequence = rect.adjusted(27 + column, 0, 0, 0)
+                painter.setFont(option.font)
+                painter.setPen(QtGui.QColor(theme.TEXT))
+                painter.drawText(
+                    consequence, QtCore.Qt.AlignmentFlag.AlignVCenter, row[1]
+                )
+        painter.end()
+
+
 def _filled(
     menu: Any, choices: Sequence[Choice], picked: Callable[[str], None]
 ) -> None:
     """Fill a menu of names, calling `picked` with the one chosen."""
     menu.clear()
+    metrics = menu.fontMetrics()
+    names = [choice.label for choice in choices if choice.detail]
+    column = _consequence_column(metrics, names)
     for choice in choices:
-        action = menu.addAction(choice.label, partial(picked, choice.name))
+        if choice.separated:
+            menu.addSeparator()
+        text = choice.label
+        if choice.detail:
+            # Give Qt the full row for sizing and accessibility, without using its
+            # shortcut column, which reserves space against every row's title.
+            space = metrics.horizontalAdvance(" ")
+            needed = column - metrics.horizontalAdvance(choice.label)
+            text += " " * ((needed + space - 1) // space) + choice.detail
+        action = menu.addAction(text, partial(picked, choice.name))
+        if choice.detail:
+            action.setData((choice.label, choice.detail))
         action.setCheckable(choice.checked)
         action.setChecked(choice.checked)
+        action.setEnabled(choice.enabled)
 
 
 class NameButton(QtWidgets.QToolButton):
@@ -65,15 +125,29 @@ class NameButton(QtWidgets.QToolButton):
         offered: Callable[[], Sequence[Choice]],
         picked: Callable[[str], None],
         lead: str = "",
+        axis: bool = False,
     ) -> None:
         super().__init__()
         self.setObjectName(theme.NAMING)
+        self.setProperty("axisMenu", axis)
+        self._axis = axis
         self.setAutoRaise(True)
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         self.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        self._menu = QtWidgets.QMenu(self)
+        self._menu = _RoleMenu(self)
         self._menu.aboutToShow.connect(lambda: _filled(self._menu, offered(), picked))
         self._offered, self._lead = offered, lead
+
+    def set_lead(self, lead: str) -> None:
+        """Set the words before the next name shown."""
+        self._lead = lead
+
+    def offer(self, choices: Sequence[Choice], picked: Callable[[str], None]) -> None:
+        """Pop up a keyboard command's choices just below this name."""
+        menu = QtWidgets.QMenu(self)
+        _filled(menu, choices, picked)
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.mapToGlobal(QtCore.QPoint(0, self.height())))
 
     def show_names(self, names: str, end: str = ":") -> None:
         """Show `names`, followed by `end` where they have no menu."""
@@ -81,6 +155,58 @@ class NameButton(QtWidgets.QToolButton):
         self.setMenu(self._menu if choosing else None)
         self.setEnabled(choosing)
         self.setText(self._lead + tagged(names, choosing, end))
+
+    def paintEvent(self, event: Any) -> None:
+        """Draw the arrow in its own color while retaining the native button."""
+        if not self._axis or not self.isEnabled():
+            super().paintEvent(event)
+            return
+        painter = QtWidgets.QStylePainter(self)
+        option = QtWidgets.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        label = option.text.removesuffix(ARROW)
+        option.text = ""
+        painter.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ToolButton, option)
+        metrics = self.fontMetrics()
+        left = (self.width() - metrics.horizontalAdvance(label + ARROW)) // 2
+        baseline = (self.height() + metrics.ascent() - metrics.descent()) // 2
+        ink = theme.TEXT_OVER if self.underMouse() else theme.FIELD_TEXT
+        painter.setPen(QtGui.QColor(ink))
+        painter.drawText(left, baseline, label)
+        painter.setPen(QtGui.QColor(theme.AXIS_ARROW))
+        painter.drawText(left + metrics.horizontalAdvance(label), baseline, ARROW)
+
+
+class _AxisLabel(QtWidgets.QGraphicsTextItem):
+    """The axis text with a quiet highlight while the pointer is over its menu."""
+
+    _hovered = False
+
+    def choose(self, choosing: bool) -> None:
+        """Highlight the label on hover only while it opens a menu."""
+        self.setAcceptHoverEvents(choosing)
+        if not choosing:
+            self._hovered = False
+        self.update()
+
+    def hoverEnterEvent(self, event: Any) -> None:
+        self._hovered = True
+        self.update()
+        super().hoverEnterEvent(event)
+
+    def hoverLeaveEvent(self, event: Any) -> None:
+        self._hovered = False
+        self.update()
+        super().hoverLeaveEvent(event)
+
+    def paint(self, painter: Any, option: Any, widget: Any = None) -> None:
+        if self._hovered:
+            painter.save()
+            painter.setBrush(QtGui.QColor(theme.AXIS_HOVER))
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(self.boundingRect().adjusted(1, 1, -1, -1), 3, 3)
+            painter.restore()
+        super().paint(painter, option, widget)
 
 
 class NamedAxis(pg.AxisItem):
@@ -92,10 +218,17 @@ class NamedAxis(pg.AxisItem):
         offered: Callable[[], Sequence[Choice]],
         picked: Callable[[str], None],
     ) -> None:
+        self._choosing = False
         super().__init__(edge)
+        original = self.label
+        self.label = _AxisLabel(self)
+        self.label.setRotation(original.rotation())
+        self.label.setVisible(original.isVisible())
+        original.setParentItem(None)
+        original.deleteLater()
         self.enableAutoSIPrefix(False)
         self._offered, self._picked = offered, picked
-        self.menu = QtWidgets.QMenu()
+        self.menu = _RoleMenu()
 
     def tickStrings(self, values: Any, scale: float, spacing: float) -> list[str]:
         # AxisItem omits both endpoint labels if they extend outside its
@@ -108,17 +241,30 @@ class NamedAxis(pg.AxisItem):
     def show_names(self, names: str, bare: bool = False) -> None:
         """Label the axis with `names`, and with the sign of a menu if they have one,
         but not where the picture leaves the window, `bare`."""
-        choosing = not bare and bool(self._offered())
-        self.setLabel(tagged(names, choosing, ""))
+        self._choosing = not bare and bool(self._offered())
+        self.setLabel(tagged(names, self._choosing, ""))
+        self.label.choose(self._choosing)
         cursor = QtCore.Qt.CursorShape.PointingHandCursor
-        self.label.setCursor(cursor) if choosing else self.label.unsetCursor()
+        self.label.setCursor(cursor) if self._choosing else self.label.unsetCursor()
+
+    def labelString(self) -> str:
+        """Give just the menu arrow its accent color."""
+        text = super().labelString()
+        if self._choosing:
+            arrow = f'<span style="color: {theme.AXIS_ARROW}">{ARROW}</span>'
+            return text.replace(ARROW, arrow)
+        return text
 
     def mouseClickEvent(self, event: Any) -> None:
         """Drop the menu on a click on the label. Any other click is the view's."""
         on = self.label.isVisible() and self.label.mapRectToParent(
             self.label.boundingRect()
         ).contains(event.pos())
-        if not on or event.button() != QtCore.Qt.MouseButton.LeftButton:
+        if (
+            not self._choosing
+            or not on
+            or event.button() != QtCore.Qt.MouseButton.LeftButton
+        ):
             super().mouseClickEvent(event)
             return
         choices = self._offered()
@@ -140,7 +286,7 @@ class _Name(QtWidgets.QLabel):
 
 class _Row:
     """The widgets of one slider: its name, its value, its track between the ends of
-    its range, and the button that puts its name on the horizontal axis."""
+    its range."""
 
     def __init__(self, owner: Any, name: str) -> None:
         self.name = _Name(f"{name} :=")
@@ -164,18 +310,12 @@ class _Row:
         self.track.setPageStep(FAST)
         self.track.valueChanged.connect(partial(owner.slide, name))
         self.track.sliderPressed.connect(partial(owner.select_slider, name))
-        self.swap = QtWidgets.QToolButton()
-        self.swap.setText(SWAP)
-        self.swap.setToolTip(SWAP_HINT.format(name=name))
-        self.swap.setAutoRaise(True)
-        self.swap.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
-        self.swap.clicked.connect(lambda: owner.swap_slider(name))
 
     @property
     def widgets(self) -> tuple[Any, ...]:
         """The widgets in the order they stand."""
         value, low, high = (self.fields[field] for field in FIELDS)
-        return (self.name, value, low, self.track, high, self.swap)
+        return (self.name, value, low, self.track, high)
 
     def _edited(self, owner: Any, name: str, field: str) -> None:
         """Hand over what was typed, if anything was, and once: leaving a field
@@ -295,14 +435,59 @@ class SlidingWindow(Sliding):
 
     def _axis_menu(self, at: int) -> tuple[Any, Any]:
         """What the menu of axis `at` offers, and what choosing from it does."""
-        return partial(self.axis_choices, at), lambda name: self.put(name, at)
+        return (
+            partial(self.axis_menu, at),
+            lambda name: self._choose_role(name, self.put, at),
+        )
 
     def _parameter_menu(self, ranged: Callable[[], Any], which: int) -> tuple[Any, Any]:
         """The same for a parameter of the plot that the range fields are about."""
 
-        def picked(name: str) -> None:
-            plot = ranged()
-            if plot is not None and which < len(plot.parameters):
-                self.put_parameter(name, plot.parameters[which])
+        return (
+            lambda: self.parameter_menu(ranged(), which),
+            lambda name: self._choose_role(
+                name, partial(self.choose_parameter, ranged(), which)
+            ),
+        )
 
-        return lambda: self.parameter_choices(ranged(), which), picked
+    def _add_parameter_button(self, ranged: Callable[[], Any]) -> NameButton:
+        """Build the menu for promoting a slider to an additional parameter."""
+        return NameButton(
+            lambda: self.add_parameter_menu(ranged()),
+            lambda name: self._choose_role(name, partial(self.add_parameter, ranged())),
+        )
+
+    def _show_add_parameter(self, button: NameButton) -> None:
+        """Show the button only when there is a parameter to add."""
+        button.show_names(ADD_PARAMETER, "")
+        button.setVisible(button.isEnabled())
+
+    def _choose_role(self, name: str, picked: Callable[..., None], *args: Any) -> None:
+        """Handle the common editor entry or pass a name to its own menu."""
+        if name == VARIABLES:
+            self.open_variables()
+        else:
+            picked(name, *args)
+
+    _variables_dialog: Variables | None = None
+
+    def open_variables(self) -> None:
+        """Bring the window's live Variables editor to the front."""
+        if self._variables_dialog is None:
+            self._variables_dialog = Variables(self)
+            self._variables_dialog.finished.connect(self._variables_closed)
+        self._show_variables()
+        self._variables_dialog.show()
+        self._variables_dialog.raise_()
+        self._variables_dialog.activateWindow()
+
+    def _variables_closed(self, _result: int) -> None:
+        """Stop sending updates to a dismissed editor."""
+        dialog, self._variables_dialog = self._variables_dialog, None
+        if dialog is not None:
+            dialog.deleteLater()
+
+    def _show_variables(self) -> None:
+        """Refresh the editor once the whole window has its new roles."""
+        if self._variables_dialog is not None and not self._together:
+            self._variables_dialog.present(self.variables_sections(), self._message)

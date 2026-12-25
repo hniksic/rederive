@@ -3257,8 +3257,8 @@ class InlineSession:
     def touched(self, number):
         pass
 
-    def allows(self, number, change, first):
-        return True
+    def extra_sliders(self, number, change, first):
+        return frozenset()
 
     def closed(self, number):
         pass
@@ -3453,7 +3453,7 @@ def test_a_parametric_plot_draws_at_once_over_one_turn(flat):
     assert np.isfinite(plot.ys).any()
     # The toolbar shows the range, labeled with the parameter.
     assert not any(widget.isHidden() for widget in flat._range_widgets)
-    assert flat.range_name.text().strip() == "t:"
+    assert flat.range_name.text().strip() == "Parameter t ▾"
     assert (flat.range_low.text(), flat.range_high.text()) == ("-π", "π")
 
 
@@ -4038,6 +4038,7 @@ def test_the_export_pens_carry_the_same_weight(flat):
 def test_a_menu_is_described_off_a_snapshot_and_needs_no_window():
     # The full 2D menu for a click over nothing, so it has no item-specific tail.
     assert offered(controls.Flat()) == [
+        ("Variables...", ""),
         ("Set range...", ""),
         ("View all", "A"),
         ("Home framing", "Home"),
@@ -4053,6 +4054,7 @@ def test_a_menu_is_described_off_a_snapshot_and_needs_no_window():
     # The 3D menu lists every control with an entry, the toolbar's included, so it is
     # where all of them can be found. What is shown around the surfaces is a submenu.
     assert offered(controls.Solid()) == [
+        ("Variables...", ""),
         ("Home view", "Home"),
         ("Face the xy plane", "1"),
         ("Face the xz plane", "2"),
@@ -4077,9 +4079,9 @@ def test_the_tail_of_a_menu_is_about_whatever_the_click_was_over():
     curve = controls.Pointed(named="#1: SIN(x)", kind=PlotKind.CURVE)
     points = controls.Pointed(named="#2", kind=PlotKind.DATA)
     # A curve only offers Remove; the two point options appear only for a data plot.
-    tail = [label for label, _ in offered(controls.Flat(pointed=curve))[11:]]
+    tail = [label for label, _ in offered(controls.Flat(pointed=curve))[12:]]
     assert tail == ["Remove #1: SIN(x)"]
-    tail = [label for label, _ in offered(controls.Flat(pointed=points))[11:]]
+    tail = [label for label, _ in offered(controls.Flat(pointed=points))[12:]]
     assert tail == ["Remove #2", "Connect points", "Point size"]
     # The connect entry offers the opposite of the current state.
     connected = dataclasses.replace(points, connected=True)
@@ -4163,7 +4165,8 @@ def test_a_page_has_its_own_spelling_of_a_key_and_says_where_it_has_none():
     assert (close.keys, close.web) == (("Q", "Ctrl+W"), ("q",))
     trace = controls.control("trace", controls.FLAT)
     assert (trace.keys, controls.keys(trace, page=True)) == (("T", "F3"), ("t", "F3"))
-    assert [entry.keys for entry in controls.menu(controls.Flat(), page=True)][:4] == [
+    assert [entry.keys for entry in controls.menu(controls.Flat(), page=True)][:5] == [
+        (),
         (),
         ("a",),
         ("Home", "0", "h"),
@@ -4205,6 +4208,7 @@ def test_the_canvas_menu_is_the_windows_own_and_not_pyqtgraphs(flat):
     # Every entry is ours, in the agreed order, with its key. The item-specific tail
     # comes last.
     assert _entries(flat.menu) == [
+        ("Variables...", ""),
         ("Set range...", ""),
         ("View all", "A"),
         ("Home framing", "Home"),
@@ -4783,7 +4787,7 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
     curve = _shape("[2*COS(w), 2*SIN(w), w/2]", PlotKind.SPACE_CURVE, ("w",), label="#2")
     deep.add(curve)
     assert shown() == (True, False)
-    assert deep._parameter_names[0].text() == "w:"
+    assert deep._parameter_names[0].text() == "w ▾"
     # The plot whose legend row was right-clicked is the one the fields are about.
     deep._selected = sphere
     deep._show_parameters()
@@ -5611,6 +5615,7 @@ def test_the_3d_menu_lists_every_control_with_its_keys(deep):
     # The 3D menu lists the toolbar's controls too, and the toggles of what is shown
     # around the surfaces in a submenu, so every control can be found there.
     assert _entries(deep.menu) == [
+        ("Variables...", ""),
         ("Home view", "Home"),
         ("Face the xy plane", "1"),
         ("Face the xz plane", "2"),

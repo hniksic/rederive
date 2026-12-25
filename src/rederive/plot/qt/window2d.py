@@ -95,7 +95,11 @@ from rederive.plot.protocol import PlotKind
 from rederive.plot.windows import FlatWindow
 from rederive.plot.qt import theme
 from rederive.plot.qt.sheets import Sheet
-from rederive.plot.qt.sliders import NameButton, NamedAxis, SlidingWindow
+from rederive.plot.qt.sliders import (
+    NameButton,
+    NamedAxis,
+    SlidingWindow,
+)
 from rederive.plot.sliders import POLAR_NAMES
 from rederive.syntax import ParseState
 
@@ -185,6 +189,7 @@ def buttoned(owner: Any, one: controls.Control, handler: Callable[..., None]) ->
     bar, `Clear` in the menu).
     """
     action = QtGui.QAction(one.bar, owner)
+    action.setIconText(one.bar)
     action.setCheckable(one.kind is controls.Kind.TOGGLE)
     if one.hint:
         action.setToolTip(one.hint)
@@ -789,7 +794,7 @@ class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
 
         The toolbar holds window-wide controls: the equal-scales and polar toggles,
         where their state is visible, the names of the distance and the angle in polar
-        coordinates, and Clear.
+        coordinates, the Variables editor, and Clear.
         """
         holder = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(holder)
@@ -801,7 +806,7 @@ class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
         #: The names of the angle and the distance, which have no axes to stand on,
         #: shown in polar coordinates.
         self.polar_names = tuple(
-            NameButton(*self._axis_menu(at), lead=lead)
+            NameButton(*self._axis_menu(at), lead=lead, axis=True)
             for at, lead in enumerate(POLAR_NAMES)
         )
         commands = {}
@@ -822,6 +827,9 @@ class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
         # The parameter range of the selected parametric or polar plot, hidden
         # (along with its divider) while there is no such plot.
         self._range_widgets = self._range_strip(bar)
+        self.add_parameter_button = self._add_parameter_button(self._ranged_plot)
+        self.add_parameter_button.hide()
+        bar.layout().addWidget(self.add_parameter_button)
         bar.layout().addStretch(1)
         layout.addWidget(bar)
         layout.addWidget(self.plot, 1)
@@ -1027,6 +1035,7 @@ class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
             "points.connect": self._toggle_connected,
             "scales.equal": self._equal_scales,
             "view.polar": self._polar_mode,
+            "variables.open": self.open_variables,
             **self.slider_handlers(),
         }
 
@@ -1224,8 +1233,10 @@ class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
         labels = ["", ""] if self.polar else list(names)
         if not labels[1] and not self.polar and single and single.kind in FUNCTIONS:
             labels[1] = single.label
-        for axis, label in zip(self._edges, labels):
-            axis.show_names(label, bare=paper or self.polar)
+        for at, (axis, label) in enumerate(zip(self._edges, labels)):
+            if not paper and not self.polar:
+                label = label or self.axis_label(at)
+            axis.show_names(label, bare=paper or self.polar or not label)
         axial = self.polar and any(plot.on_axes for plot in self.plots)
         for button, said, own in zip(self.polar_names, names, (ANGLE, RADIUS)):
             button.show_names(said or own, "")
@@ -1426,7 +1437,10 @@ class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
 
         A field being typed into is left alone, so a resample doesn't overwrite typing.
         """
+        self._show_variables()
         plot = self._ranged_plot()
+        self._show_add_parameter(self.add_parameter_button)
+        self.range_name.set_lead("" if plot and not plot.parameters else "Parameter ")
         for widget in self._range_widgets:
             widget.setVisible(plot is not None)
         if plot is None:
@@ -2376,6 +2390,7 @@ class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
     def say(self, message: str) -> None:
         """Show a message on the status bar."""
         self._message = message
+        self._show_variables()
         self.status.setText(message)
 
     def describe(self) -> protocol.WindowInfo:

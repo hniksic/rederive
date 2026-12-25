@@ -75,6 +75,7 @@ from rederive.plot.model import (
     entered,
     written,
 )
+from rederive.plot.sliders import Choice
 from rederive.plot.windows import SolidWindow
 from rederive.plot.qt import theme
 from rederive.plot.qt.sheets import Sheet
@@ -414,8 +415,8 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
         self._furnish()
         self._reshape()
         self.setCentralWidget(self._laid_out())
-        for button, name in zip(self.axis_buttons, self.axis_names):
-            button.show_names(name)
+        for at, (button, name) in enumerate(zip(self.axis_buttons, self.axis_names)):
+            button.show_names(self.axis_title(at, name), end="")
         self._spin = QtCore.QTimer(self)
         self._spin.setInterval(actions.SPIN_MS)
         self._elapsed = QtCore.QElapsedTimer()
@@ -468,7 +469,7 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
                 layout.addWidget(self._field(forms.BOX.field(piece.entry)))
             elif piece.name:
                 at = AXES.index(piece.name)
-                self.axis_buttons.append(NameButton(*self._axis_menu(at)))
+                self.axis_buttons.append(NameButton(*self._axis_menu(at), axis=True))
                 layout.addWidget(self.axis_buttons[at])
             else:
                 layout.addWidget(theme.word(piece.word))
@@ -492,6 +493,9 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
         bar = theme.row()
         layout = bar.layout()
         self.parameter_fields: dict[str, QtWidgets.QLineEdit] = {}
+        self.parameter_label = theme.word("Parameters")
+        self.parameter_label.hide()
+        layout.addWidget(self.parameter_label)
         self._parameter_names: list[NameButton] = []
         self._parameter_groups: tuple[list[Any], list[Any]] = ([], [])
         group = 0
@@ -513,6 +517,9 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
             widget.setVisible(False)
             layout.addWidget(widget)
             self._parameter_groups[group].append(widget)
+        self.add_parameter_button = self._add_parameter_button(self._ranged)
+        self.add_parameter_button.hide()
+        layout.addWidget(self.add_parameter_button)
         layout.addStretch(1)
         # The `mesh` button is what toggles; its key and its menu entry trigger the
         # button.
@@ -696,6 +703,7 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
             "legend": self._toggle_legend,
             "surface.wire": self._wire_pointed,
             "plot.remove": self._remove_pointed,
+            "variables.open": self.open_variables,
             **self.slider_handlers(),
         }
 
@@ -853,8 +861,8 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
         """Write the names on the axes at the box and before its fields, and those of
         the parameters before theirs."""
         self.axis_names = tuple(", ".join(names) for names in self.names_on_axes())
-        for button, name in zip(self.axis_buttons, self.axis_names):
-            button.show_names(name)
+        for at, (button, name) in enumerate(zip(self.axis_buttons, self.axis_names)):
+            button.show_names(self.axis_title(at, name), end="")
         self._show_parameters()
         self._anchor()
 
@@ -1401,14 +1409,28 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
 
     # -- the parameter ranges ----------------------------------------------
 
+    def _ranged_plot(self) -> Drawn | None:
+        return self._ranged()
+
+    def _show_parameter_destinations(self, name: str, choices: Sequence[Choice]) -> None:
+        """Anchor V's menu to the first parameter of the space curve or surface."""
+        self._parameter_names[0].offer(
+            choices, lambda other: self._vary_parameter(name, other)
+        )
+
     def _show_parameters(self) -> None:
         """Show the selected plot's parameter ranges, or hide their fields if none.
 
         A space curve has one parameter, so only the first group shows. A field being
         edited is left alone, so a resample doesn't overwrite typing.
         """
+        self._show_variables()
         plot = self._ranged()
         names = plot.parameters if plot is not None else ()
+        if len(names) == 2:
+            self.add_parameter_button.hide()
+        self.parameter_label.setText("Parameter" if len(names) == 1 else "Parameters")
+        self.parameter_label.setVisible(bool(names))
         # The names go in before the fields show: the window widens to fit the row as
         # it is when they show, and the labels' templates are wider than the names.
         for button, parameter in zip(self._parameter_names, names):
@@ -1416,6 +1438,7 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
         for group, widgets in enumerate(self._parameter_groups):
             for widget in widgets:
                 widget.setVisible(len(names) > group)
+        self._show_add_parameter(self.add_parameter_button)
         if plot is None:
             return
         for at, ((low, high), (first, second)) in enumerate(
@@ -1743,6 +1766,7 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
     def say(self, message: str) -> None:
         """Show a message on the status bar."""
         self._message = message
+        self._show_variables()
         self.status.setText(message)
 
     def _quiet(self) -> None:

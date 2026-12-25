@@ -96,8 +96,12 @@ class FakePane:
     def coordinates(self, tags):
         self.polar_names = said(tags)
 
-    def parametrized(self, serial, tags, low, high):
+    def variables(self, sections, scope, message):
+        self.editor = (sections, scope, message)
+
+    def parametrized(self, serial, tags, low, high, add):
         self.parameters = (serial, *said(tags), low, high)
+        self.add_parameter = add
 
     def ask(self, form, values):
         self.form = form
@@ -328,7 +332,14 @@ class FakeSolid:
     def bounds(self, *fields):
         self.fields = fields
 
-    def parametrized(self, serial, tags, bounds):
+    def varyParameter(self, name, entries):
+        self.vary_parameter = (name, tuple(entries))
+
+    def variables(self, sections, scope, message):
+        self.editor = (sections, scope, message)
+
+    def parametrized(self, serial, tags, bounds, add):
+        self.add_parameter = add
         self.parametric = (
             None if serial is None else (serial, said(tags), tuple(bounds))
         )

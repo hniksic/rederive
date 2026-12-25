@@ -231,10 +231,13 @@ async def test_a_number_draws_as_it_would_assigned(registry):
 
 async def test_the_menu_of_an_axis_swaps_names(registry):
     window = await shown(registry, "s = v*t + a*t^2/2", kind=FLAT)
-    assert offered(window.axis_choices(0)) == ["*v", "s", "a := 1", "t := 1"]
+    assert [(one.label, one.detail) for one in window.axis_choices(0)] == [
+        ("v", ""), ("s", "Swap axes"),
+        ("a", "Use a slider for v"), ("t", "Use a slider for v"),
+    ]
     window.put("t", 0)
     assert read(window) == [(PlotKind.CURVE, "t", "av")]
-    assert offered(window.axis_choices(0)) == ["*t", "s", "a := 1", "v := 1"]
+    assert offered(window.axis_choices(0)) == ["*t", "s", "a", "v"]
     # On the vertical axis, v gives s a slider.
     window.put("v", 1)
     assert window.names_on_axes() == (("t",), ("v",))
@@ -254,6 +257,35 @@ async def test_a_name_takes_the_place_of_those_it_shares_an_expression_with(regi
     window.put("a", 0)
     assert window.names_on_axes()[0] == ("a", "x")
     assert read(window) == [(PlotKind.CURVE, "a", "t"), (PlotKind.CURVE, "x", "")]
+
+
+async def test_the_axis_menu_names_every_displaced_variable(registry):
+    window = await shown(registry, "a*t^2", "a*x^2", kind=FLAT)
+    menu = window.axis_menu(0)
+    assert offered(menu) == ["Horizontal axis", "*t", "*x", "a", "Variables..."]
+    assert [choice.enabled for choice in menu] == [False, False, False, True, True]
+    assert menu[-2].detail == "Use sliders for t and x"
+    assert [one.label for one in menu if one.separated] == ["t", "a", "Variables..."]
+
+
+@pytest.mark.parametrize(
+    ("kind", "expression", "parametric", "name", "displaced"),
+    [
+        (FLAT, "a*x", "[a*COS(t), a*SIN(t)]", "a", "t"),
+        (SOLID, "SIN(m*x)", "[m*COS(t), m*SIN(t), t*s]", "m", "s"),
+    ],
+)
+async def test_axis_choice_names_a_parameter_displaced_in_another_plot(
+    registry, kind, expression, parametric, name, displaced
+):
+    window = await shown(registry, expression, parametric, kind=kind)
+    menu = window.axis_menu(0)
+    editor = window.variables_sections()[0][1][0].choices
+    for choices in (menu, editor):
+        choice = next(one for one in choices if one.name == name)
+        assert choice.detail == f"Use sliders for {displaced} and x"
+    window.put(name, 0)
+    assert {slider.name for slider in window.sliders} == {displaced, "x"}
 
 
 async def test_a_clash_gives_the_earlier_name_a_slider_and_says_so(registry):
@@ -310,7 +342,7 @@ async def test_a_surface_gets_other_axes_from_its_menus(registry):
     window.put("m", 1)
     assert read(window) == [(PlotKind.SURFACE, "xm", "")]
     # The axis's own name turns m back into a number.
-    assert offered(window.axis_choices(1)) == ["*m", "x", "y"]
+    assert offered(window.axis_choices(1)) == ["*m", "x", "Reset axis"]
     window.put("y", 1)
     assert read(window) == [(PlotKind.SURFACE, "xy", "m")]
 
@@ -345,10 +377,21 @@ async def test_the_menu_of_a_parameter_chooses_among_the_names_of_the_shape(regi
     window = await shown(registry, "[a*COS(t), a*SIN(t), b*t]", kind=SOLID)
     assert read(window) == [(PlotKind.PARAMETRIC_SURFACE, "bt", "a")]
     (plot,) = window.plots
-    assert offered(window.parameter_choices(plot, 0)) == ["*b", "a := 1", "t"]
-    # The other parameter in b's place leaves one, and a helix.
-    window.put_parameter("t", "b")
+    assert offered(window.parameter_choices(plot, 0)) == [
+        "*b", "a", "Draw a curve with a slider for b",
+    ]
+    window.choose_parameter(plot, 0, "")
     assert read(window) == [(PlotKind.SPACE_CURVE, "t", "ab")]
+
+
+async def test_axis_menu_distinguishes_adding_from_replacing_a_name(registry):
+    window = await shown(registry, "a*x", "a", "t^2", kind=FLAT)
+    window.remove(window.plots[0])
+    assert window.names_on_axes()[0] == ("t",)
+    assert offered(window.axis_choices(0)) == ["*t", "a"]
+    assert window.axis_choices(0)[-1].detail == "Add to this axis"
+    window.put("a", 0)
+    assert window.names_on_axes()[0] == ("a", "t")
 
 
 @pytest.mark.parametrize("assigned", [False, True])
@@ -962,7 +1005,8 @@ def test_a_plot_with_nothing_to_draw_says_so_until_a_slider_gives_it_something(f
 async def fill(window, *texts, session=None):
     """Plot `texts` into a real window through a session that has only that window."""
     registry = PlotSession(FakeBackend(), InlineExecutor())
-    window.session.settle, window.session.allows = registry.settle, registry.allows
+    window.session.settle = registry.settle
+    window.session.extra_sliders = registry.extra_sliders
     registry.windows[window.number] = window
     registry._active = [window.number]
     session = session or Session()
@@ -972,23 +1016,49 @@ async def fill(window, *texts, session=None):
     return registry
 
 
-async def test_the_names_on_the_axes_drop_menus_that_swap_them(flat):
-    await fill(flat, "a*x")
+async def test_the_axis_menu_and_variables_editor_in_qt(flat):
+    await fill(flat, "a*x + b")
     across = flat.item.getAxis("bottom")
     assert across.labelText == "x ▾"
+    assert 'color: #82aaca' in across.labelString()
+    assert not flat.item.getAxis("left").label.acceptHoverEvents()
     choices, picked = flat._axis_menu(0)
-    assert offered(choices()) == ["*x", "a := 1"]
-    picked("a")
-    assert across.labelText == "a ▾"
-    assert list(flat.panel.rows) == ["x"]
-    # The button on the slider's row puts it back, and so does the key.
-    flat.panel.rows["x"].swap.click()
-    assert across.labelText == "x ▾"
-    _key(flat, "V")
-    assert across.labelText == "a ▾"
-    # A picture that leaves the window has no menus.
+    assert offered(choices()) == ["Horizontal axis", "*x", "a", "b", "Variables..."]
+    assert [one.label for one in choices() if one.separated] == ["x", "Variables..."]
+    picked("variables.open")
+    dialog = flat._variables_dialog
+    assert dialog is not None and not dialog.isHidden()
+    assert not dialog.isModal()
+    flat.edit_variable_choice("axis", 0, 0, "a")
+    assert list(flat.panel.rows) == ["b", "x"]
     flat._show_names(paper=True)
     assert across.labelText == "a"
+    assert 'color: #82aaca' not in across.labelString()
+    assert not across.label.acceptHoverEvents()
+    dialog.close()
+    assert flat._variables_dialog is None
+
+
+async def test_flat_variables_button_is_after_polar_and_opens_the_editor(flat):
+    await fill(flat, "a*x")
+    assert [button.text() for button in flat.buttons.values()] == [
+        "1:1", "polar", "variables...", "clear",
+    ]
+    open_editor = flat.buttons["variables.open"]
+    toolbar = open_editor.parentWidget().layout()
+    assert toolbar.indexOf(open_editor) + 2 == toolbar.indexOf(flat.buttons["clear"])
+    open_editor.click()
+    assert flat._variables_dialog is not None
+    flat._variables_dialog.close()
+
+
+async def test_the_axis_label_keeps_its_menu_with_many_choices(flat):
+    await fill(flat, "a*x + b*x^2 + c*x^3")
+    assert flat.item.getAxis("bottom").labelText == "x ▾"
+    choices, picked = flat._axis_menu(0)
+    assert offered(choices()) == ["Horizontal axis", "*x", "a", "b", "c", "Variables..."]
+    picked("a")
+    assert flat.item.getAxis("bottom").labelText == "a ▾"
 
 
 @pytest.mark.parametrize("window", [FLAT, SOLID])
@@ -1030,13 +1100,27 @@ async def test_a_swap_keeps_another_curve_traced(flat):
 
 async def test_the_names_before_the_box_and_the_parameters_drop_menus(deep):
     await fill(deep, "SIN(m*x)")
-    assert [button.text() for button in deep.axis_buttons][:2] == ["x ▾", "y ▾"]
+    assert [button.text() for button in deep.axis_buttons][:2] == ["X ▾", "Y ▾"]
     assert deep.panel.rows["m"].name.text() == "m :="
     _key(deep, "V")
     assert deep.axis_names[0] == "m"
-    assert deep.axis_buttons[0].text() == "m ▾"
+    assert deep.axis_buttons[0].text() == "X: m ▾"
     await fill(deep, "[a*COS(t), a*SIN(t), t]")
     assert [button.text() for button in deep._parameter_names] == ["a ▾", "t ▾"]
+
+
+async def test_v_offers_its_choices_below_the_parameter_name(deep, monkeypatch):
+    from pyqtgraph.Qt import QtCore, QtWidgets
+
+    await fill(deep, "[a*COS(t), a*SIN(t), t]")
+    deep.choose_parameter(deep.plots[0], 0, "")
+    shown = []
+    monkeypatch.setattr(QtWidgets.QMenu, "popup", lambda menu, at: shown.append(at))
+    _key(deep, "V")
+    anchor = deep._parameter_names[0]
+    assert shown == [anchor.mapToGlobal(QtCore.QPoint(0, anchor.height()))]
+
+
 # -- the browser's panes --------------------------------------------------------------
 
 
@@ -1099,10 +1183,9 @@ async def test_a_pane_takes_typed_values_and_parameters(page):
     # The names of the parameters drop menus of the others, which take their place.
     assert pane.parametric[1] == ("b ▾", "t ▾")
     menu = pane.say["parameter"](0)
-    assert [(one["name"], one["label"], one["checked"]) for one in menu] == [
-        ("b", "b", True),
-        ("a", "a := 2.5", False),
-        ("t", "t", False),
+    assert [(one["label"], one.get("detail", "")) for one in menu] == [
+        ("First parameter", ""), ("b", ""), ("a", "Use a slider for b"),
+        ("Draw a curve with a slider for b", ""), ("Variables...", ""),
     ]
     pane.say["parametrize"](0, "a")
     (plot,) = page.session.windows[1].plots
@@ -1111,18 +1194,24 @@ async def test_a_pane_takes_typed_values_and_parameters(page):
     assert [row["name"] for row in pane.rows] == ["b"]
 
 
-async def test_the_menus_and_buttons_of_a_pane_swap_names(page):
+async def test_the_axis_menus_of_a_pane_swap_names(page):
     page.session.add(await classified("s = v*t + a*t^2/2"))
     pane = page.flat.panes[1]
     assert (pane.axes, pane.tags) == (("v", "s"), ("v ▾", "s ▾"))
     assert [row["name"] for row in pane.rows] == ["a", "t"]
     menu = pane.say["axis"](0)
-    offering = [one["label"] for one in menu if not one["checked"]]
-    assert offering[-2:] == ["a := 1", "t := 1"]
+    assert [one["label"] for one in menu if one["separated"]] == [
+        "v", "a", "Variables...",
+    ]
+    offering = [(one["label"], one.get("detail")) for one in menu if one["enabled"]]
+    assert offering == [
+        ("s", "Swap axes"), ("a", "Use a slider for v"),
+        ("t", "Use a slider for v"), ("Variables...", None),
+    ]
     pane.say["put"](0, "t")
     assert pane.axes == ("t", "s")
     assert [row["name"] for row in pane.rows] == ["a", "v"]
-    pane.say["swap"]("a")
+    pane.say["put"](0, "a")
     assert pane.axes == ("a", "s")
     # V goes on from there, through the names that have sliders.
     seen = []
@@ -1130,6 +1219,138 @@ async def test_the_menus_and_buttons_of_a_pane_swap_names(page):
         pane.say["command"]("slider.swap", None)
         seen.append(pane.axes[0])
     assert sorted(seen) == ["a", "t", "v"]
+
+
+async def test_pane_variables_editor_and_point_promotion(page):
+    session = Session()
+    for text in ("a*x + b", "[a, a^2]"):
+        page.session.add(await classified(text, session=session))
+    pane = page.flat.panes[1]
+    window = page.session.windows[1]
+    assert pane.tags[0] == "x ▾"
+    assert all("swap" not in row for row in pane.rows)
+    pane.say["put"](0, "variables.open")
+    assert [title for title, _ in pane.editor[0]] == ["Axes", "Sliders", "#2  [a, a^2]"]
+    pane.say["variableChoice"]("axis", 0, 0, "b")
+    assert pane.tags[0] == "b ▾"
+    window.remove(window.plots[0])
+    assert pane.add_parameter["opens"]
+    choices = pane.say["addParameterChoices"]()
+    assert [one["name"] for one in choices if one.get("detail")] == ["a"]
+    pane.say["variableChoice"]("add", 0, 0, "a")
+    (curve,) = window.plots
+    assert curve.kind is PlotKind.PARAMETRIC and curve.parameters == ("a",)
+
+
+async def test_variables_editor_changes_only_the_chosen_plots_ranges(page):
+    session = Session()
+    for text in ("[a*COS(t), a*SIN(t)]", "[b*COS(s), b*SIN(s)]"):
+        page.session.add(await classified(text, session=session))
+    pane = page.flat.panes[1]
+    window = page.session.windows[1]
+    pane.say["command"]("variables.open", None)
+    sections, scope, _ = pane.editor
+    assert "share a variable" in scope
+    assert [rows[-1]["fields"] for _, rows in sections[2:]] == [
+        ("t from", "t to"), ("s from", "s to"),
+    ]
+    pane.say["variableRanges"](0, ["0", "2*π"])
+    first, other = window.plots
+    assert first.bounds == (parsed("0"), parsed("2*π")) and other.bounds is None
+    pane.say["variableChoice"]("parameter", 1, 0, "b")
+    assert [plot.parameters for plot in window.plots] == [("t",), ("b",)]
+    pane.say["variablesClosed"]()
+    assert not window._variables_open
+
+
+async def test_parameter_add_and_demote_keeps_the_other_parameter_and_slider(page):
+    page.session.open(SOLID)
+    page.session.add(await classified("[a*COS(t), a*SIN(t), t]"))
+    window = page.session.windows[1]
+    (surface,) = window.plots
+    window.choose_parameter(surface, surface.parameters.index("a"), "")
+    (curve,) = window.plots
+    assert curve.parameters == ("t",)
+    curve.ranges = ((-2.0, 3.0),)
+    window.sliders["a"].typed("high", 9.0)
+    window.sliders["a"].typed("value", 8.0)
+
+    assert [(one.label, one.detail) for one in window.add_parameter_choices(curve)] == [
+        ("a", "Draw a surface"),
+    ]
+    window.add_parameter(curve, "a")
+    (surface,) = window.plots
+    assert surface.kind is PlotKind.PARAMETRIC_SURFACE
+    assert set(surface.parameters) == {"a", "t"}
+    assert surface.limits[surface.parameters.index("t")] == (-2.0, 3.0)
+    assert window.add_parameter_choices(surface) == ()
+
+    window.choose_parameter(surface, surface.parameters.index("a"), "")
+    (curve,) = window.plots
+    assert curve.kind is PlotKind.SPACE_CURVE and curve.parameters == ("t",)
+    assert curve.limits == ((-2.0, 3.0),)
+    assert (window.sliders["a"].value, window.sliders["a"].high) == (8.0, 9.0)
+
+    window.add_parameter(curve, "a")
+    (surface,) = window.plots
+    window.choose_parameter(surface, surface.parameters.index("t"), "")
+    (curve,) = window.plots
+    assert curve.kind is PlotKind.SPACE_CURVE and curve.parameters == ("a",)
+    assert [slider.name for slider in window.sliders] == ["t"]
+
+
+async def test_add_parameter_names_the_axis_variable_that_gets_a_slider(registry):
+    window = await shown(registry, "a*x", "[a, a^2]", kind=FLAT)
+    point = window.plots[1]
+    (choice,) = window.add_parameter_choices(point)
+    assert choice.detail == "Draw a curve and use a slider for x"
+    assert window.add_parameter_menu(None)[1].detail == choice.detail
+    assert window.variables_sections()[-1][1][-1].choices == (choice,)
+    assert window.names_on_axes()[0] == ("x",)
+    window.add_parameter(point, choice.name)
+    assert window.names_on_axes()[0] == ("a",)
+    assert window.plots[1].parameters == ("a",)
+    assert [slider.name for slider in window.sliders] == ["x"]
+
+
+async def test_add_parameter_does_not_replace_a_flat_parameter(page):
+    session = Session()
+    for text in ("[a*COS(t), a*SIN(t)]", "[a, a^2]"):
+        page.session.add(await classified(text, session=session))
+    pane = page.flat.panes[1]
+    window = page.session.windows[1]
+    assert window.plots[0].parameters == ("t",)
+    assert pane.say["addParameterChoices"]() == []
+    pane.say["command"]("slider.swap", None)
+    assert window.plots[0].parameters == ("a",)
+
+
+async def test_pane_v_offers_replace_or_add_for_a_space_curve(page):
+    page.session.open(SOLID)
+    page.session.add(await classified("[a*COS(t), a*SIN(t), t]"))
+    pane = page.solid.panes[1]
+    window = page.session.windows[1]
+    (surface,) = window.plots
+    pane.say["parametrize"](surface.parameters.index("a"), "")
+    (curve,) = window.plots
+    assert curve.parameters == ("t",)
+    assert pane.add_parameter["opens"]
+    assert pane.say["parameter"](0)[0]["label"] == "Parameter"
+    assert window.variables_sections()[-1][1][0].label == "Parameter"
+    pane.say["command"]("slider.swap", None)
+    name, menu = pane.vary_parameter
+    assert name == "a"
+    assert [one["label"] for one in menu] == ["Replace parameter t", "Add parameter"]
+    pane.say["varyParameter"]("a", "t")
+    (curve,) = window.plots
+    assert curve.kind is PlotKind.SPACE_CURVE and curve.parameters == ("a",)
+    pane.say["addParameter"]("t")
+    (surface,) = window.plots
+    assert surface.kind is PlotKind.PARAMETRIC_SURFACE
+    assert pane.add_parameter is None
+    pane.say["parametrize"](surface.parameters.index("a"), "")
+    (curve,) = window.plots
+    assert curve.kind is PlotKind.SPACE_CURVE and curve.parameters == ("t",)
 
 
 async def test_a_pane_names_the_polar_coordinates_beside_the_button(page):

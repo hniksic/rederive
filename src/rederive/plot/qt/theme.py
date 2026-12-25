@@ -52,6 +52,8 @@ ACCENT_TEXT = "#cfe6fb"
 ACCENT_FILL_OVER = "rgba(101, 178, 241, 0.22)"
 ACCENT_EDGE_OVER = "rgba(101, 178, 241, 0.75)"
 FIELD_EDGE_OVER = "#3b414e"
+AXIS_ARROW = "#82aaca"
+AXIS_HOVER = "#1c2a38"
 
 #: The status line: background, top border, text, and the brighter pointer readout.
 STATUS = "#101015"
@@ -139,6 +141,11 @@ QToolButton#{NAMING} {{
 }}
 QToolButton#{NAMING}::menu-indicator {{ image: none; width: 0px; }}
 QToolButton#{NAMING}:hover {{ color: {TEXT_OVER}; border-color: {FIELD_EDGE_OVER}; }}
+QToolButton#{NAMING}[axisMenu="true"]:enabled:hover,
+QToolButton#{NAMING}[axisMenu="true"]:enabled:focus {{
+    background: {AXIS_HOVER};
+    border-color: transparent;
+}}
 QToolButton#{NAMING}:disabled {{
     color: {MUTED};
     border-color: transparent;

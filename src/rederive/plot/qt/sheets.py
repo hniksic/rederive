@@ -4,14 +4,16 @@ window and their sliders build on."""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from pyqtgraph.Qt import QtCore, QtWidgets
 
 from rederive.plot import forms
 from rederive.plot.qt import theme
+from rederive.plot.sliders import VARIABLES_SCOPE, VariableRow
 
-__all__ = ["Sheet", "pressed"]
+__all__ = ["Sheet", "Variables", "pressed"]
 
 #: The modifiers used in key bindings. Others, such as the keypad flag of a `0` typed on
 #: the numeric pad, are masked off before looking up a key in the command table.
@@ -148,3 +150,147 @@ class Sheet(QtWidgets.QDialog):
         """Fill the named fields with texts."""
         for name, text in texts.items():
             self.fields[name].setText(text)
+
+
+class Variables(QtWidgets.QDialog):
+    """Live editor for the axes, sliders and per-plot parameter ranges."""
+
+    def __init__(self, owner: Any) -> None:
+        super().__init__(owner)
+        self.owner = owner
+        self.setWindowTitle(f"Plot {owner.number} — Variables")
+        self.resize(560, 500)
+        self._structure = ()
+        self._fields: dict[tuple[int, int], list[Any]] = {}
+        column = QtWidgets.QVBoxLayout(self)
+        scope = QtWidgets.QLabel(VARIABLES_SCOPE)
+        scope.setWordWrap(True)
+        column.addWidget(scope)
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        column.addWidget(self.scroll, 1)
+        self.status = QtWidgets.QLabel()
+        self.status.setWordWrap(True)
+        column.addWidget(self.status)
+        done = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+        close = done.button(QtWidgets.QDialogButtonBox.StandardButton.Close)
+        close.setAutoDefault(False)
+        close.setDefault(False)
+        done.rejected.connect(self.accept)
+        column.addWidget(done)
+
+    def present(self, sections: Any, message: str) -> None:
+        """Rebuild only when the roles change, preserving unfinished field edits."""
+        self.status.setText(message)
+        structure = tuple(
+            (title, tuple(replace(row, values=()) for row in rows))
+            for title, rows in sections
+        )
+        if structure != self._structure:
+            self._structure = structure
+            self._fields.clear()
+            holder = QtWidgets.QWidget()
+            column = QtWidgets.QVBoxLayout(holder)
+            for section, (title, rows) in enumerate(sections):
+                group = QtWidgets.QGroupBox(title)
+                grid = QtWidgets.QGridLayout(group)
+                for at, row in enumerate(rows):
+                    self._row(grid, section, at, row, slider_head=at == 0)
+                if not rows:
+                    grid.addWidget(QtWidgets.QLabel("None"))
+                column.addWidget(group)
+            column.addStretch(1)
+            previous = self.scroll.takeWidget()
+            if previous is not None:
+                previous.hide()
+                previous.deleteLater()
+            self.scroll.setWidget(holder)
+        for section, (_, rows) in enumerate(sections):
+            for at, row in enumerate(rows):
+                for edit, value in zip(self._fields.get((section, at), ()), row.values):
+                    if not edit.isModified() and edit.text() != value:
+                        edit.setText(value)
+
+    def _row(
+        self, grid: Any, section: int, at: int, row: VariableRow, slider_head: bool
+    ) -> None:
+        """Show a choice of roles, numeric fields or an unassigned axis."""
+        grid.addWidget(QtWidgets.QLabel(row.label), at, 0)
+        if row.choices:
+            pick = QtWidgets.QComboBox()
+            current = ", ".join(one.label for one in row.choices if one.checked)
+            pick.addItem(current or "Choose…")
+            for one in row.choices:
+                if one.enabled:
+                    detail = f" — {one.detail}" if one.detail else ""
+                    pick.addItem(one.label + detail, one.name)
+            pick.setEnabled(pick.count() > 1)
+            pick.setAccessibleName(row.label)
+            policy = QtWidgets.QComboBox.SizeAdjustPolicy
+            pick.setSizeAdjustPolicy(policy.AdjustToMinimumContentsLengthWithIcon)
+            pick.setMinimumContentsLength(12)
+            pick.activated.connect(
+                lambda index: index and self.owner.edit_variable_choice(
+                    *row.action, pick.itemData(index)
+                )
+            )
+            grid.addWidget(pick, at, 1)
+        elif row.fields:
+            fields = []
+            group = QtWidgets.QWidget()
+            across = QtWidgets.QGridLayout(group)
+            across.setContentsMargins(0, 0, 0, 0)
+            across.setColumnStretch(3, 1)
+            for index, field in enumerate(row.fields):
+                cell = QtWidgets.QVBoxLayout()
+                edit = QtWidgets.QLineEdit()
+                edit.setFixedWidth(78)
+                edit.setAccessibleName(f"{row.label} {field}")
+                if not row.slider or slider_head:
+                    cell.addWidget(QtWidgets.QLabel(field))
+                cell.addWidget(edit)
+                line, column = (0, index) if row.slider else divmod(index, 2)
+                across.addLayout(cell, line, column)
+                fields.append(edit)
+            self._fields[section, at] = fields
+            if row.slider:
+                for field, edit in zip(("value", "low", "high"), fields):
+                    edit.editingFinished.connect(
+                        lambda edit=edit, field=field: self._edit_slider(
+                            row.slider, field, edit
+                        )
+                    )
+            else:
+                apply = QtWidgets.QPushButton("Set ranges")
+                apply.setAutoDefault(False)
+                for edit in fields:
+                    edit.returnPressed.connect(
+                        lambda: self._edit_ranges(row.action[1], fields)
+                    )
+                apply.clicked.connect(lambda: self._edit_ranges(row.action[1], fields))
+                across.addWidget(
+                    apply, (len(fields) - 1) // 2, 2, QtCore.Qt.AlignmentFlag.AlignBottom
+                )
+            grid.addWidget(group, at, 1)
+        else:
+            grid.addWidget(QtWidgets.QLabel("—"), at, 1)
+
+    def keyPressEvent(self, event: Any) -> None:
+        """Enter applies a field without also closing the dialog."""
+        if event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _edit_slider(self, name: str, field: str, edit: Any) -> None:
+        """Submit a changed field once, on Enter or loss of focus."""
+        if edit.isModified():
+            edit.setModified(False)
+            self.owner.type_slider(name, field, edit.text())
+
+    def _edit_ranges(self, index: int, fields: list[Any]) -> None:
+        """Submit all bounds of a plot together and accept the next update."""
+        texts = tuple(edit.text() for edit in fields)
+        for edit in fields:
+            edit.setModified(False)
+        self.owner.edit_variable_ranges(index, texts)

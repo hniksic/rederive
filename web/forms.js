@@ -28,6 +28,32 @@ const STANDARD = [
   { label: 'Cancel', role: CLOSE, primary: false },
 ];
 
+// Leave the graph interactive behind a live editor. Drag its heading to move
+// it within the pane. Express the position as a fraction of the free space
+// so the sheet stays inside even when the pane or the sheet changes size.
+function floating(overlay, sheet) {
+  overlay.classList.add('floating');
+  const header = sheet.querySelector('.plot-form-head');
+  const percent = (offset, room) => room > 0 ? Math.max(0, Math.min(100, 100 * offset / room)) : 0;
+  header.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const start = sheet.getBoundingClientRect();
+    const bounds = overlay.getBoundingClientRect();
+    header.setPointerCapture(event.pointerId);
+    header.onpointermove = (move) => {
+      const x = start.left + move.clientX - event.clientX - bounds.left;
+      const y = start.top + move.clientY - event.clientY - bounds.top;
+      const left = percent(x, bounds.width - start.width);
+      const top = percent(y, bounds.height - start.height);
+      sheet.style.position = 'absolute';
+      sheet.style.inset = top + '% auto auto ' + left + '%';
+      sheet.style.transform = 'translate(-' + left + '%, -' + top + '%)';
+    };
+    header.onlostpointercapture = () => { header.onpointermove = null; };
+  });
+}
+
 // Put one form up over an element, filled with the values it opens on.
 //
 // `done` is handed what the fields say, in the order the description lists
@@ -63,24 +89,10 @@ export function ask(where, form, values, done, gone) {
   const sticky = form.buttons.length > 0;
   const dirty = new Set();
   if (sticky) {
-    overlay.classList.add('floating');
+    floating(overlay, sheet);
     for (const field of fields.values()) {
       field.addEventListener('input', () => dirty.add(field));
     }
-    const header = sheet.querySelector('.plot-form-head');
-    header.addEventListener('pointerdown', (event) => {
-      const start = sheet.getBoundingClientRect();
-      const bounds = overlay.getBoundingClientRect();
-      header.setPointerCapture(event.pointerId);
-      header.onpointermove = (move) => {
-        const x = start.left + move.clientX - event.clientX - bounds.left;
-        const y = start.top + move.clientY - event.clientY - bounds.top;
-        sheet.style.position = 'absolute';
-        sheet.style.left = Math.max(0, Math.min(x, bounds.width - start.width)) + 'px';
-        sheet.style.top = Math.max(0, Math.min(y, bounds.height - start.height)) + 'px';
-      };
-      header.onlostpointercapture = () => { header.onpointermove = null; };
-    });
   }
   const away = () => {
     if (!up) return;
@@ -325,6 +337,161 @@ export function strip(where, description, edited, naming) {
     // to: a control about no plot is not a control.
     show(on) {
       for (const element of pieces) element.style.display = on ? '' : 'none';
+    },
+  };
+}
+
+// Live variable arrangement. Role changes rebuild the rows. Value updates only
+// fill idle fields, so results from sampling don't interrupt an edit.
+export function variables(where, say, scope, gone) {
+  const overlay = document.createElement('div');
+  overlay.className = 'plot-form';
+  const sheet = document.createElement('div');
+  sheet.className = 'plot-sheet plot-variables';
+  sheet.role = 'dialog';
+  sheet.setAttribute('aria-label', 'Variables');
+  const body = document.createElement('div');
+  body.className = 'plot-variable-body';
+  const status = document.createElement('div');
+  status.className = 'plot-form-sub';
+  status.role = 'status';
+  const done = document.createElement('button');
+  done.className = 'plot-toggle';
+  done.textContent = 'Done';
+  const answers = document.createElement('div');
+  answers.className = 'plot-answers';
+  answers.appendChild(done);
+  sheet.append(headed({ title: 'Variables', subtitle: scope }), body, status, answers);
+  floating(overlay, sheet);
+  // Start at the top right of the picture, clear of the slider tracks and
+  // pointer readout. Keep the whole pane available for dragging the editor.
+  const canvas = where.querySelector('.plot-canvas');
+  const placement = new ResizeObserver(() => {
+    sheet.style.setProperty('--picture-top', canvas.offsetTop + 'px');
+    sheet.style.setProperty('--picture-height', canvas.offsetHeight + 'px');
+  });
+  placement.observe(canvas);
+  overlay.appendChild(sheet);
+  where.appendChild(overlay);
+
+  const close = () => {
+    placement.disconnect();
+    overlay.remove();
+    where.focus();
+    gone();
+  };
+  done.addEventListener('click', close);
+  overlay.addEventListener('pointerdown', (event) => {
+    event.stopPropagation();
+  });
+  overlay.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.key === 'Escape') close();
+  });
+
+  function role(row) {
+    const pick = document.createElement('select');
+    pick.setAttribute('aria-label', row.label);
+    const current = row.choices.filter((choice) => choice.checked).map((choice) => choice.label);
+    pick.add(new Option(current.join(', ') || 'Choose…'));
+    for (const choice of row.choices.filter((one) => one.enabled)) {
+      pick.add(new Option(choice.detail ? `${choice.label} — ${choice.detail}` : choice.label, choice.name));
+    }
+    pick.disabled = pick.options.length < 2;
+    pick.addEventListener('change', () => {
+      if (pick.selectedIndex) say.variableChoice(...row.action, pick.value);
+    });
+    return pick;
+  }
+
+  const dirty = new WeakSet();
+  function numberFields(line, row, sliderHead) {
+    const fields = row.fields.map((field, at) => {
+      const label = document.createElement('label');
+      if (!row.slider || sliderHead) label.textContent = field;
+      const edit = document.createElement('input');
+      edit.className = 'plot-field';
+      edit.setAttribute('aria-label', `${row.label} ${field}`);
+      edit.addEventListener('input', () => dirty.add(edit));
+      if (row.slider) {
+        const submit = () => {
+          if (!dirty.has(edit)) return;
+          dirty.delete(edit);
+          say.slider(row.slider, ['value', 'low', 'high'][at], edit.value.trim());
+        };
+        edit.addEventListener('change', submit);
+        edit.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            submit();
+          }
+        });
+      }
+      label.appendChild(edit);
+      line.appendChild(label);
+      return edit;
+    });
+    if (!row.slider) {
+      const apply = document.createElement('button');
+      apply.className = 'plot-toggle';
+      apply.textContent = 'Set ranges';
+      const submit = () => {
+        fields.forEach((edit) => dirty.delete(edit));
+        say.variableRanges(row.action[1], fields.map((edit) => edit.value.trim()));
+      };
+      apply.addEventListener('click', submit);
+      fields.forEach((edit) => edit.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') submit();
+      }));
+      line.appendChild(apply);
+    }
+    return fields;
+  }
+
+  let structure = '';
+  let edits = [];
+  return {
+    close,
+    present(sections, message) {
+      const next = JSON.stringify(sections.map(([title, rows]) => [
+        title, rows.map(({ values, ...row }) => row),
+      ]));
+      if (next !== structure) {
+        const focusEditor = !structure || body.contains(document.activeElement);
+        structure = next;
+        edits = [];
+        body.replaceChildren(...sections.map(([title, rows]) => {
+          const group = document.createElement('fieldset');
+          const legend = document.createElement('legend');
+          legend.textContent = title;
+          group.appendChild(legend);
+          if (!rows.length) group.append('None');
+          for (const [at, row] of rows.entries()) {
+            const line = document.createElement('div');
+            line.className = 'plot-variable-row';
+            const name = document.createElement('span');
+            name.textContent = row.label;
+            line.appendChild(name);
+            if (row.choices.length) line.appendChild(role(row));
+            else if (row.fields.length) {
+              const fields = document.createElement('div');
+              fields.className = 'plot-variable-fields';
+              edits.push(numberFields(fields, row, at === 0));
+              line.appendChild(fields);
+            }
+            else line.append('—');
+            group.appendChild(line);
+          }
+          return group;
+        }));
+        if (focusEditor) done.focus({ preventScroll: true });
+      }
+      sections.flatMap(([, rows]) => rows).filter((row) => row.fields.length).forEach((row, at) => {
+        edits[at].forEach((edit, field) => {
+          if (!dirty.has(edit)) edit.value = row.values[field];
+        });
+      });
+      status.textContent = message;
     },
   };
 }

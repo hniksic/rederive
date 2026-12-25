@@ -33,16 +33,8 @@ export function panel(where, say, settle, grown) {
     track.addEventListener('pointerdown', () => say.selected(name));
     track.addEventListener('input', () => say.slid(name, track.valueAsNumber));
     track.addEventListener('change', settle);
-    const swap = document.createElement('button');
-    swap.className = 'plot-swap';
-    swap.addEventListener('click', () => {
-      settle();
-      say.swap(name);
-    });
-    line.append(
-      label, fields.get('value'), fields.get('low'), track, fields.get('high'), swap,
-    );
-    return { line, label, fields, track, swap };
+    line.append(label, fields.get('value'), fields.get('low'), track, fields.get('high'));
+    return { line, label, fields, track };
   }
 
   function edit(name, field) {
@@ -77,9 +69,7 @@ export function panel(where, say, settle, grown) {
     where.style.display = names.length ? '' : 'none';
     if (where.offsetHeight !== before) grown(where.offsetHeight - before);
     for (const one of sliders) {
-      const { label, fields, track, swap } = rows.get(one.name);
-      swap.textContent = one.swap;
-      swap.title = one.hint;
+      const { label, fields, track } = rows.get(one.name);
       label.classList.toggle('on', Boolean(one.selected));
       track.max = one.steps;
       track.value = one.position;
