@@ -89,7 +89,14 @@ from rederive.model.demonstration import (
     Pick,
     Recomputed,
 )
-from rederive.model.expr import VARIADIC, Kind, Node, parameter_names, variable_key
+from rederive.model.expr import (
+    VARIADIC,
+    Kind,
+    Node,
+    parameter_names,
+    power_of_call,
+    variable_key,
+)
 from rederive.model.prose import Paragraph, Prose, trimmed, typed, typed_paragraphs
 from rederive.model.settings import DEFAULTS, FIELDS, PLOT_PREFERENCES, Settings
 from rederive.model.undo import Snapshot
@@ -117,7 +124,7 @@ from rederive.syntax import (
 )
 from rederive.syntax.layout import laid_out
 from rederive.syntax.names import PRIME_MARK, SETTINGS, YIELDING_FUNCTIONS
-from rederive.syntax.state import NameBinding, fold
+from rederive.syntax.state import NameBinding
 
 #: A route into an entry's selection tree: indices into `Region.children`,
 #: empty for the whole expression.
@@ -2835,13 +2842,12 @@ class Session:
 
         The notice says how many hidden definitions were written, if any.
         """
-        records = self._records(first, last)
+        records, hidden = self._records(first, last)
         platform.current().storage().write(path, self._file_text(records))
         self.file = path
         self.owned.add(worksheet.absolute(path))
         block = list(self._block(first, last))
         notices = []
-        hidden = sum(record.annotation == worksheet.HIDDEN for record in records)
         if hidden:
             expressions = sum(isinstance(entry, Entry) for entry in block)
             saved = [_counted(hidden, "hidden definition")]
@@ -2861,37 +2867,80 @@ class Session:
         A browser puts the same text in a shared link, so a worksheet reads identically
         from either.
         """
-        return self._file_text(self._records(first, last))
+        records, _ = self._records(first, last)
+        return self._file_text(records)
 
-    def _records(self, first: int | None, last: int | None) -> list[worksheet.Record]:
-        """The history as a file's records: an expression each, with its note, and a
-        paragraph of prose each; and after the whole history, a hidden definition each.
-
-        A block of the history is written without hidden definitions, as it is not the
-        worksheet the definitions are hidden from.
-        """
-        # A cleared function can still be defined on the page. It will
-        # be in force again when the next expression is read back, and
-        # in insensitive mode F can take the name of the variable f.
-        functions = {fold(name) for name in self.state.functions}
+    def _records(
+        self, first: int | None, last: int | None
+    ) -> tuple[list[worksheet.Record], int]:
+        """The records to save and the number of hidden definitions. A range
+        carries only its entries. A whole worksheet also carries the definitions
+        still in force, with declarations where reading a call requires one."""
         records: list[worksheet.Record] = []
+        trees: dict[int, Node] = {}
         for entry in self._block(first, last):
             if isinstance(entry, Note):
                 records.extend(worksheet.text_records(entry.prose))
             else:
-                functions.update(
-                    fold(str(node.value))
-                    for node in _defining(entry.node)
-                    if node.kind is Kind.FUNDEF
+                trees[len(records)] = entry.node
+                records.append(
+                    worksheet.Record(write_expression(entry.node), self._noted(entry))
                 )
-                text = _saved_expression(entry.node, functions)
-                records.append(worksheet.Record(text, self._noted(entry)))
-        if first is None and last is None:
-            records += [
-                worksheet.hidden_record(_saved_expression(tree, functions))
-                for tree in self.hidden()
-            ]
-        return records
+        if first is not None or last is not None:
+            return records, 0
+        hidden = self.hidden()
+        for tree in hidden:
+            trees[len(records)] = tree
+            records.append(worksheet.hidden_record(write_expression(tree)))
+
+        before = self._declarations_before(trees)
+        if before:
+            expanded = []
+            for index, record in enumerate(records):
+                expanded.extend(before.get(index, ()))
+                expanded.append(record)
+            records = expanded
+        return records, len(hidden)
+
+    def _declarations_before(
+        self, trees: dict[int, Node]
+    ) -> dict[int, list[worksheet.Record]]:
+        """Declarations to insert before a record, indexed by its place in
+        the file. Remember the first call of each undeclared function. Only
+        when its definition turns up do we know it needs a declaration, and
+        what its parameters are. Earlier uses as a variable stay undisturbed."""
+        before: dict[int, list[worksheet.Record]] = {}
+        first_call: dict[str, int] = {}
+        declared = set(library.FUNCTIONS)
+        for index, tree in trees.items():
+            for node in _defining(tree):
+                if node.kind is Kind.VECTOR:
+                    continue
+                if node.kind is Kind.FUNDEF:
+                    # The head declares the function for its own body.
+                    name = str(node.value)
+                    declared.add(name)
+                    if name in first_call:
+                        at = first_call.pop(name)
+                        definition = engine.Definition.of(node)
+                        head = replace(definition, body=None, defaults=()).tree(name)
+                        before.setdefault(at, []).append(
+                            worksheet.hidden_record(write_expression(head))
+                        )
+                elif (name := _defined_by(node)) is not None:
+                    # An assignment or domain makes it a variable again.
+                    declared.discard(name)
+                    first_call.pop(name, None)
+                for part in _subtrees(node):
+                    if part.kind in (Kind.CALL, Kind.APPLY, Kind.FUNCPOW):
+                        called = str(part.children[0].value).rstrip(PRIME_MARK)
+                        if called not in declared:
+                            first_call.setdefault(called, index)
+            for call in _load_calls(tree):
+                loaded = self.loaded.get(str(call.children[1].value))
+                if loaded is not None:
+                    declared.update(loaded.functions)
+        return before
 
     def hidden(self) -> list[Node]:
         """The trees of the hidden definitions: those in force that no entry of the
@@ -3259,8 +3308,7 @@ class Session:
         it would have defined. Its settings apply, and a `LOAD` line in it loads its file
         in turn; other expressions, such as a string serving as a caption, are left out.
 
-        The file is read in Word input mode (see `reading_file`), and a line may call a
-        function defined further down (see `_defining_ahead`).
+        The file is read in order in Word input mode (see `reading_file`).
 
         Of a Derive for Windows worksheet, the definitions taken are those its session
         had when it was saved, and its settings are left alone.
@@ -3280,9 +3328,9 @@ class Session:
             report.ignored = restored.ignored
             return report
         source = Source.from_file(contents, str(path))
-        lines = [source.text[start:stop].strip() for start, stop in source_lines(source)]
-        with self.reading_file(path), self._defining_ahead(lines):
-            for line in lines:
+        with self.reading_file(path):
+            for start, stop in source_lines(source):
+                line = source.text[start:stop].strip()
                 try:
                     result = parse_expression(line, self.state)
                 except UNREADABLE:
@@ -3414,32 +3462,6 @@ class Session:
                 setting = str(self.settings["InputMode"])
                 self.state.declare(SettingDeclaration("InputMode", setting))
 
-    @contextmanager
-    def _defining_ahead(self, lines: Iterable[str]) -> Iterator[None]:
-        """Declare the functions `lines` define while they are read.
-
-        A line may then call a function defined further down the file, which Derive
-        would read as a product. A function whose definition is not read is declared no
-        longer afterwards.
-        """
-        functions = dict(self.functions)
-        bindings = self._predeclared(
-            line for line in lines if (head := _head(line)) and head[1] is not None
-        )
-        # A forward declaration lets f(x) parse as a call, but must not
-        # turn an earlier f - 1 into f(-1). The actual declaration replaces
-        # this temporary FunctionInfo and permits signed bare arguments.
-        for name, binding in bindings.items():
-            if binding.function is None:
-                info = self.state.functions[name]
-                self.state.functions[name] = replace(info, forward=True)
-        try:
-            yield
-        finally:
-            for name, binding in bindings.items():
-                if self.functions.get(name) is functions.get(name):
-                    self.state.rebind(binding)
-
     def load_data(self, path: Path) -> int:
         """Append the matrices in `path`, and say how many blocks would not read.
 
@@ -3474,16 +3496,11 @@ class Session:
 
         The history is not cleared: the steps are appended to it. A worksheet's state
         block is restored here, before any step, as loading it restores it, and saving
-        afterwards is as after loading it (see `_read_from`). So are a script's hidden
-        definitions made before any step, which are no steps.
+        afterwards is as after loading it (see `_read_from`).
         """
         report = LoadReport()
         if not isinstance(contents, dfw.Worksheet):
             moves = demonstration.script(contents, action)
-            hidden = demonstration.hidden(contents)
-            with self.reading_file(path), self._defining_ahead(hidden):
-                for line in hidden:
-                    self._made_hidden(line, report)
             return Demonstration(path, moves, report, action, tuple(picks))
         with self._reading_worksheet():
             restored = self._restore(contents.state)
@@ -3530,7 +3547,11 @@ class Session:
                 self._note(move.prose)
                 continue
             if isinstance(move, Defined):
-                self._shown_definition(move.text)
+                if move.hidden:
+                    with self.reading_file(demo.path):
+                        self._made_hidden(move.text, demo.report)
+                else:
+                    self._shown_definition(move.text)
                 continue
             if isinstance(move, Recomputed):
                 source = demo.renamed.get(move.source)
@@ -3612,11 +3633,11 @@ class Session:
     def _read(self, path: Path, contents: str | dfw.Worksheet) -> LoadReport:
         """Append what `path` holds, and report what could not be taken as it was.
 
-        As in Derive, a line that doesn't parse is kept as a string, so that it can be
+        A line that doesn't parse is kept as a string, so that it can be
         corrected and entered again, and the rest of the file is read. It keeps its
         number, so the labels and annotations that refer to the lines after it still
-        mean what they meant. The file is read in Word input mode (see `reading_file`),
-        and a line may call a function defined further down (see `_defining_ahead`).
+        mean what they meant. As in Derive 6, f(3) multiplies until the line
+        declaring f as a function, after which even f - 2 calls f.
 
         The paragraphs of a text, strings annotated as `worksheet` describes, are one
         entry of prose, which takes no number. A string annotated otherwise, or not at
@@ -3632,13 +3653,11 @@ class Session:
         offset = self._next_number - 1
         rename = (lambda number: number + offset) if offset else None
         report = LoadReport()
-        lines = {
-            start: source.text[start:stop].strip() for start, stop in source_lines(source)
-        }
         #: The text being read, as the paragraphs of the entry that holds it.
         text: list[Paragraph] | None = None
-        with self.reading_file(path), self._defining_ahead(lines.values()):
-            for start, line in lines.items():
+        with self.reading_file(path):
+            for start, stop in source_lines(source):
+                line = source.text[start:stop].strip()
                 written = source.annotations.get(start, AUTHORED)
                 paragraph = (
                     worksheet.paragraph_in(line)
@@ -3917,8 +3936,8 @@ class Session:
     def _kept(self, text: str, annotation: str, rename: Rename | None = None) -> Entry:
         """Append a line of a file that can't be read as a string holding its text.
 
-        This is what Derive does, so that the line can be corrected and entered again.
-        A double quote in it becomes a single one, so that the text reads as one string.
+        This keeps the entry number and lets the user correct the line.
+        A double quote becomes a single one so the text reads as one string.
         """
         if rename is not None:
             annotation = _rewrite_annotation(annotation, rename)
@@ -3937,31 +3956,13 @@ class Session:
         """Append one line of a file as an entry, with the labels of its annotation
         renamed.
 
-        The line is redrawn like an authored line, normalizing hand-written files; files
-        this program wrote come back unchanged. With `loads`, a `LOAD` line loads its
+        The line is redrawn like an authored line. With `loads`, a `LOAD` line loads its
         file as it does when typed, so that the lines after it know what it defines.
         """
-        state = self.state
-        try:
-            result, exact = self._entering(text)
-        except DeriveSyntaxError:
-            if state.restoring or not state.functions:
-                raise
-            # A later answer to an earlier line can still mention y as a
-            # variable even after y(x) has been defined. Try the same
-            # rules as before the definition, preserving calls such as
-            # y^2(t) elsewhere on the line.
-            state = replace(
-                state,
-                functions={
-                    name: replace(info, forward=True)
-                    for name, info in state.functions.items()
-                },
-            )
-            result, exact = self._entering(text, state)
+        result, exact = self._entering(text)
         if rename is not None:
             annotation = _rewrite_annotation(annotation, rename)
-        result = self._redrawn(result, state)
+        result = self._redrawn(result)
         ignored = self._declared(_on_input(result.node, result.declarations))
         self._define(result.node if exact is None else exact, result.declarations)
         loaded = self._perform_loads(result.node) if loads else LoadReport()
@@ -4546,32 +4547,6 @@ def _commented(text: Prose, comment: str) -> str:
     return "\n".join(lines)
 
 
-def _saved_expression(node: Node, functions: set[str]) -> str:
-    """Protect variable names that could take the next sign as a function
-    argument. After y(x) is defined, write (y) - 1 and (y)^2 + 1, leaving
-    y(-1) and y^2(t) alone. Use the spans of the newly written expression,
-    since an answer need not have come from text at all."""
-    text, tree = written(node)
-    if not functions or (" + " not in text and " - " not in text):
-        return text
-    parts: list[str] = []
-    start = 0
-    pending = [tree]
-    while pending:
-        part = pending.pop()
-        if text.startswith((" + ", " - "), part.end):
-            name = part
-            if part.kind is Kind.BINOP and part.value == "^":
-                name = part.children[0]
-            if name.kind is Kind.NAME and fold(str(name.value)) in functions:
-                parts.append(text[start : name.start])
-                parts.append(f"({text[name.start : name.end]})")
-                start = name.end
-        pending.extend(reversed(part.children))
-    parts.append(text[start:])
-    return "".join(parts)
-
-
 def _rewrite_annotation(annotation: str, rename: Rename) -> str:
     """`annotation` with every label it refers to renamed by `rename`."""
 
@@ -4680,8 +4655,8 @@ class _Definitions:
 
         The order is that of the names alone, not of when they were defined, so that
         a session read back from these trees gives the same trees again. It doesn't
-        change what they define: a definition is looked up when it is called, and a
-        file's line may call a function defined further down.
+        change what they define: a save declares any function needed earlier,
+        and a definition is looked up when it is called.
         """
         trees = []
         names = {*self.assignments, *self.domains, *self.functions}
@@ -5160,10 +5135,12 @@ def _shape(node: Node) -> tuple[tuple, tuple[Node, ...]]:
     """What a node of `node`'s kind compares by, and its children, normalized as the
     writer normalizes them.
 
-    A bare application becomes a call and `|u|` becomes `ABS(u)`, as the writer
-    writes them. A numeral keeps its digits, the one surface spelling that carries
-    meaning beyond the value.
+    A bare application becomes a call, `f^n(t)` becomes `f(t)^n` and
+    `|u|` becomes `ABS(u)`. A numeral keeps its digits, the one surface
+    spelling that carries meaning beyond the value.
     """
+    if node.kind is Kind.FUNCPOW:
+        node = power_of_call(node)
     kind, children = node.kind, node.children
     if kind is Kind.APPLY:
         kind = Kind.CALL
@@ -5226,9 +5203,11 @@ def _subtrees(node: Node) -> Iterator[Node]:
 
     A definition need not be the whole line: `[x := 1, y := 2]` defines both.
     """
-    yield node
-    for child in node.children:
-        yield from _subtrees(child)
+    pending = [node]
+    while pending:
+        item = pending.pop()
+        yield item
+        pending.extend(reversed(item.children))
 
 
 def _on_input(node: Node, declarations: Iterable[Declaration]) -> list[Declaration]:

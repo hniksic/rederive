@@ -154,6 +154,13 @@ FOLDING_LEFT = frozenset((Kind.IMP, Kind.IFF))
 CHAIN_WORDS = frozenset(("ROW", "COL"))
 
 
+def power_of_call(node: Node) -> Node:
+    """The ordinary power f(t)^n written for a function power f^n(t)."""
+    name, exponent, argument = node.children
+    call = Node(Kind.CALL, node.start, node.end, (name, argument))
+    return Node(Kind.BINOP, node.start, node.end, (call, exponent), "^")
+
+
 def is_chain(node: Node) -> bool:
     """Whether `node` is a link of the subscript chain other than `SUB`: `A ROW i`, `A
     COL j`, `A SUB SUB j`."""

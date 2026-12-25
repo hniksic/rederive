@@ -452,16 +452,66 @@ async def test_a_demonstration_step_loads_beside_the_demonstration(session, tmp_
     assert (await session.simplify("#2")).text == "[[3, 4], [6, 8]]"
 
 
-# -- names read before their definitions --------------------------------------------
+# -- function declarations --------------------------------------------------
 
 
-async def test_a_greek_letter_called_before_its_definition_is_a_call(session, tmp_path):
-    """In a file a name directly followed by `(` is a call, a Greek letter's name too:
-    `alpha` and `beta` are defined each in terms of the other."""
+async def test_a_function_name_changes_meaning_at_its_declaration(session, tmp_path):
+    """Derive 6.10 saved these products and calls in both MTH and DFW.
+    A Simplify annotation has no effect on parsing."""
+    cases = [
+        ("f - 2", "f - 2"),
+        ("f(3)", "f*3"),
+        ("f^2(3)", "f^2*3"),
+        ("f(x) := 10 + x", "f(x) := 10 + x"),
+        ("f - 2", "f(-2)"),
+        (";Simp(#1)\r\nf - 2", "f(-2)"),
+        ("f + 2", "f(+2)"),
+        ("f 3", "f(3)"),
+        ("f^2(3)", "f(3)^2"),
+        ("f^2 - 2", "f(-2)^2"),
+        ("f^2(3) + f - 2", "f(3)^2 + f(-2)"),
+        ("y - 50 = c", "y - 50 = c"),
+        ("y(x) :=", "y(x) :="),
+        ("y - 50 = c", "y(-50) = c"),
+    ]
+    path = math_file(tmp_path / "names.mth", *(line for line, _ in cases))
+    assert not session.load(path)
+    assert texts(session) == [expected for _, expected in cases]
+    assert (await session.simplify("#11")).text == "177"
+
+
+def test_parentheses_do_not_make_a_function_a_variable(session, tmp_path):
+    """Derive 6.10 rejects the same six lines. Rederive keeps them as strings."""
+    path = math_file(
+        tmp_path / "parens.mth",
+        "f(x) := 10 + x",
+        "f(3)^2",
+        "f^2(3)",
+        "f^2(3) + (f) - 2",
+        "(f) - 2",
+        "(f)^2 + 1",
+        "2*f - 2",
+        "2*f",
+        "f^2",
+        "f",
+    )
+    assert session.load(path).strings == [4, 5, 6, 8, 9, 10]
+    assert session.entries[6].text == "2*f(-2)"
+
+
+async def test_a_utility_file_also_reads_definitions_in_order(session, tmp_path):
+    path = math_file(tmp_path / "product.mth", "g(t) := f(t)", "f(t) := t^2")
+    assert not session.load_utility(path)
+    assert (await session.simplify("g(3)")).text == "3*f"
+
+
+async def test_mutual_recursion_with_an_explicit_declaration(session, tmp_path):
+    """Declare beta before alpha calls it (Derive 6 Help, Mutual Recursion)."""
     math_file(
         tmp_path / "r.mth",
         "S(x):=x+1",
         "PRED(x):=IF(x=0,0,x-1)",
+        "beta(x):=",
         "alpha(x):=IF(x=0,0,IF(alpha(PRED(x))<beta(PRED(x)),beta(PRED(x)),"
         "IF(alpha(PRED(x))>beta(PRED(x)),S(beta(PRED(x))),0)))",
         "beta(x):=IF(x=0,0,IF(alpha(PRED(x))=beta(PRED(x)),S(alpha(PRED(x))),"

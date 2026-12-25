@@ -93,10 +93,10 @@ class Pick:
 
 @dataclass(frozen=True)
 class Defined:
-    """A definition from a worksheet's state block, shown to explain the expression after
-    it."""
+    """A definition shown from a worksheet's state block or hidden in a script."""
 
     text: str
+    hidden: bool = False
 
 
 @dataclass(frozen=True)
@@ -230,8 +230,7 @@ def script(text: str, action: Action = Action.SIMPLIFY) -> tuple[Move, ...]:
     In a gallery, a string line is the caption of the expression below it, and a step
     has the caption or, in its place, the `;` line just above the expression.
 
-    A hidden definition (see `worksheet`) is no move: the session makes it before the
-    first step (see `hidden`).
+    A hidden definition takes effect in file order without adding a step.
 
     Takes text rather than a path so a downloaded demonstration can run without being
     saved first.
@@ -241,9 +240,10 @@ def script(text: str, action: Action = Action.SIMPLIFY) -> tuple[Move, ...]:
     comments: list[str] = []
     caption = ""
     for start, stop in source_lines(source):
-        if source.annotations.get(start) == worksheet.HIDDEN:
-            continue
         line = source.text[start:stop].strip()
+        if source.annotations.get(start) == worksheet.HIDDEN:
+            moves.append(Defined(line, hidden=True))
+            continue
         if action is Action.PLOT:
             if worksheet.string_line(line):
                 caption = string_text(line[1:-1]).strip()
@@ -260,16 +260,6 @@ def script(text: str, action: Action = Action.SIMPLIFY) -> tuple[Move, ...]:
         moves.append(Computed(line, comment, action))
         comments = []
     return tuple(moves)
-
-
-def hidden(text: str) -> list[str]:
-    """The lines of a script that are hidden definitions, which are no moves of it."""
-    source = Source.from_file(text)
-    return [
-        source.text[start:stop].strip()
-        for start, stop in source_lines(source)
-        if source.annotations.get(start) == worksheet.HIDDEN
-    ]
 
 
 #: Derive's annotation of an answer computed from an expression of the worksheet, or

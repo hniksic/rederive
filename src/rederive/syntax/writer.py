@@ -5,10 +5,11 @@ symbol table's spelling, and a bare application becomes a call. `x (x + 1)` is w
 `x*(x + 1)` and `SIN x` is `SIN(x)`. The same text serves everywhere: answers on the
 worksheet, the text of an entry, and saved files.
 
-`parse_expression(write_expression(node))` rebuilds `node`, so a saved file reads back
-as the worksheet that wrote it, except for normalizations that preserve meaning: an
-`APPLY` comes back as a `CALL`, and `|u|` as the same `ABS`. Writing is therefore
-idempotent, which the corpus round-trip test checks.
+Reading the text with the same input settings and declarations rebuilds the tree
+up to a few normalizations. An `APPLY` comes back as a `CALL`, `f^n(t)` as `f(t)^n`,
+and `|u|` as `ABS(u)`. The text alone cannot preserve a variable whose name has
+since become a function. After `f(x) :=`, for example, `f - 2` means `f(-2)`.
+Writing is idempotent, which the corpus round-trip test checks.
 
 The text has blanks around sum signs, relations and assignments and after commas, `NOT`
 as a prefix operator, Greek letters by name, as `pi` is, and `±` for plus-or-minus.
@@ -37,6 +38,7 @@ from rederive.model.expr import (
     Node,
     is_chain,
     logical_run,
+    power_of_call,
 )
 from rederive.syntax.names import GREEK_NAMES
 from rederive.syntax.source import QUOTE_ESCAPE
@@ -140,6 +142,8 @@ def precedence(node: Node) -> int:
             return NEG
         case Kind.PRODUCT:
             return PRODUCT
+        case Kind.FUNCPOW:
+            return POW
         case Kind.BINOP:
             return _BINOP_PRECEDENCE[str(node.value)]
         case Kind.SUB:
@@ -163,7 +167,6 @@ _QUOTABLE = frozenset(
         Kind.SET,
         Kind.CALL,
         Kind.APPLY,
-        Kind.FUNCPOW,
         Kind.ABS,
         Kind.QUOTE,
     )
@@ -314,14 +317,7 @@ class _Writer:
                 head = self.leaf(Kind.NAME, name.value, str(name.value))
                 return self.called(start, head, node.children[1:])
             case Kind.FUNCPOW:
-                name, exponent, operand = node.children
-                head = self.leaf(Kind.NAME, name.value, str(name.value))
-                self.put("^")
-                power = self.operand(exponent, POSTFIX)
-                self.put("(")
-                argument = self.whole(operand)
-                self.put(")")
-                return self.node(Kind.FUNCPOW, start, (head, power, argument))
+                return self.binop(power_of_call(node))
             case Kind.VECTOR:
                 return self.listed(Kind.VECTOR, "[", node.children, "]")
             case Kind.SET:

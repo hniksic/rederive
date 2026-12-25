@@ -11,6 +11,8 @@ Rederive's own format, deliberately similar to the original's:
   `;Text` and each following one `;Text+`, whether or not the annotations are saved,
   so that a text reads back as the one entry it was. Derive reads such a file too,
   showing each paragraph as a string;
+* before the first call of a function defined later, a declaration without a
+  body, such as `f(x) :=`, annotated `;Hidden` so it takes no entry number;
 * after the entries, each definition in effect that no entry makes, annotated
   `;Hidden` whether or not the annotations are saved: one an entry since removed made,
   one a program made, or one a Derive for Windows worksheet's state held. Reading the

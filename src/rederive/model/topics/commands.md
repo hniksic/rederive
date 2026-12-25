@@ -93,9 +93,10 @@ loading: they are [already defined](help:functions/utility-library).
 A definition stays in effect when the expression that made it is removed, so a worksheet
 can rely on definitions no expression on it makes, as a Derive for Windows worksheet with
 hidden functions does. Transfer Save Derive writes these hidden definitions after the
-expressions, and Load and Merge make them again without showing them. Transfer Clear
-Hidden forgets them, and where one replaced a definition an expression still shows, that
-expression's definition is in effect again.
+expressions. If a call comes before its function definition, Save inserts a hidden
+declaration just before the call. Load and Merge read both in order without showing
+them. Transfer Clear Hidden forgets hidden definitions. If a hidden definition
+overrode a definition on the page, the one on the page takes effect again.
 
 Transfer Demo lists the demonstrations in four groups, each a menu of its own: Derive's
 own, plot galleries, and the scripts and the worksheets Derive's users contributed.

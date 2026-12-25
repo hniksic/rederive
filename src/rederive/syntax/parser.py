@@ -617,7 +617,7 @@ class Parser:
             if token.is_function:
                 if _is_op(following, "("):
                     return self.call(token)
-                if self._juxtaposed(token, following):
+                if self._juxtaposed(token):
                     self.advance()
                     written = token.surface or token.value
                     factor = Node(Kind.NAME, token.start, token.end, (), written)
@@ -647,25 +647,14 @@ class Parser:
         node = Node(Kind.QUOTE, token.start, operand.hi, (operand.node,))
         return _Parsed(node, token.start, operand.hi)
 
-    def _juxtaposed(self, token: Token, following: Token) -> bool:
-        """Whether a saved function name without parentheses is a variable.
-
-        Derive writes calls of user functions with parentheses. Its built-in
-        gamma, sum and product have dedicated glyphs, distinct from the Greek
-        letters which also spell them on the Author line.
-
-        A math file can use bare applications too. Before the function's
-        declaration, read a sign after y or y^2 as addition or subtraction.
-        """
+    def _juxtaposed(self, token: Token) -> bool:
+        """A binary worksheet spells calls with parentheses. A bare name
+        can still be a variable even when the saved state defines a function
+        of that name. Gamma, sum and product have dedicated function glyphs."""
         state = self.lexer.state
-        function = state.functions.get(token.value)
-        if state.restoring:
-            return function is not None or token.surface in ("Γ", "Σ", "Π")
-        if function is None or not function.forward:
-            return False
-        if _is_op(following, "^"):
-            return not self._applied_past(following, signed=False)
-        return not self.starts_operand(following) or _is_op(following, *_SIGNS)
+        return state.restoring and (
+            token.value in state.functions or token.surface in ("Γ", "Σ", "Π")
+        )
 
     def _folded_variable(self, token: Token, following: Token) -> bool:
         """Whether the function name `token` is a variable all the same: it names the
@@ -700,7 +689,7 @@ class Parser:
         lowered = ascii_lower(normalize(written))
         return not state.knows_exactly(lowered) or lowered in state.variables
 
-    def _applied_past(self, caret: Token, *, signed: bool = True) -> bool:
+    def _applied_past(self, caret: Token) -> bool:
         """Whether an operand follows the exponent after `caret`, for a function power
         to apply to. If the exponent doesn't read, the function power reports the error.
 
@@ -711,9 +700,7 @@ class Parser:
         known = self.scouted.get(caret.end)
         if known is None:
             known = self.scouted[caret.end] = self._scout(caret.end)
-        return known.applied and (
-            signed or not _is_op(self.lexer.token_at(known.end), *_SIGNS)
-        )
+        return known.applied
 
     def _scout(self, start: int) -> _Scouted:
         """The exponent at `start` read ahead, leaving the parser and the state alone."""

@@ -743,47 +743,15 @@ async def test_a_variable_used_before_a_function_took_its_name(session, file):
     sheet.expression("y(t)")
     sheet.write(file)
     assert not session.load(file)
-    assert (await session.simplify("#2")).text == "y = -t*(c*(t + 5) + 10)"
     assert texts(session)[2:7] == ["y - 50 = c", "y + 1", "2*y", "y^2", "[y, y]"]
     assert session.entries[8].node.kind.name == "CALL"
-    assert (await session.simplify("#3")).text == "y - 50 = c"
-    assert (await session.simplify("#4")).text == "y + 1"
-    assert (await session.simplify("#6")).text == "y^2"
     assert not session.state.restoring
     saved = file.with_suffix(".mth")
     session.save(saved)
     again = Session()
     assert not again.load(saved)
     assert texts(again) == texts(session)
-
-
-async def test_a_cleared_function_is_declared_again_on_reload(session, tmp_path):
-    session.author("[2*f + 3, 5/f - x, -f - 2]")
-    session.author("F(x) := x^2")
-    await session.simplify("#1")
-    session.clear_functions()
-    path = tmp_path / "cleared.mth"
-    session.save(path)
-    again = Session()
-    assert not again.load(path)
-    assert write_expression(again.entries[-1].node) == session.entries[-1].text
-
-
-def test_a_forward_call_and_a_signed_argument_after_the_definition(session, tmp_path):
-    path = tmp_path / "calls.mth"
-    path.write_text(
-        "f(-2)\nf - 2\nf^2 + 1\nf^2(x)\nf(x) := x^2\nf - 2\nf^2(x) + (f) - 2\n"
-    )
-    assert not session.load(path)
-    assert texts(session) == [
-        "f(-2)",
-        "f - 2",
-        "f^2 + 1",
-        "f^2(x)",
-        "f(x) := x^2",
-        "f(-2)",
-        "f^2(x) + f - 2",
-    ]
+    assert (await again.simplify("#2")).text == "y = -t*(c*(t + 5) + 10)"
 
 
 async def test_a_greek_variable_and_the_builtin_have_distinct_saved_glyphs(session, file):

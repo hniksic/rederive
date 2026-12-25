@@ -100,7 +100,6 @@ class FunctionInfo:
     params: tuple[str, ...] = ()
     has_body: bool = False
     variadic: bool = False
-    forward: bool = False
 
 
 @dataclass(frozen=True)

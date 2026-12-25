@@ -218,15 +218,19 @@ def test_a_name_is_written_as_it_was_declared(lines: list[str], expected: str) -
 
 
 def normalized(node: Node) -> Node:
-    """`node` with the writer's three permitted changes applied.
+    """`node` with the writer's permitted changes applied.
 
     Writing is canonical: a juxtaposed product comes back with `*`, a bare application
-    as a call, and `|u|` as `ABS(u)`. Spans and surface spellings are dropped too.
+    as a call, `f^n(t)` as `f(t)^n` and `|u|` as `ABS(u)`. Drop spans and surfaces.
     """
     children = tuple(normalized(child) for child in node.children)
     kind = node.kind
     if kind is Kind.APPLY:
         kind = Kind.CALL
+    elif kind is Kind.FUNCPOW:
+        name, exponent, argument = children
+        call = Node(Kind.CALL, 0, 0, (name, argument))
+        return Node(Kind.BINOP, 0, 0, (call, exponent), "^")
     elif kind is Kind.ABS:
         kind = Kind.CALL
         children = (Node(Kind.NAME, 0, 0, (), "ABS"), *children)

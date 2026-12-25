@@ -31,7 +31,7 @@ from screen import (
 
 from rederive import fetch, library
 from rederive.model import worksheet
-from rederive.model.demonstration import Action, Computed, Shown, script
+from rederive.model.demonstration import Action, Computed, Defined, Shown, script
 from rederive.model.markdown import escaped
 from rederive.model.session import Session
 from rederive.platform.desktop import DesktopStorage
@@ -579,10 +579,8 @@ async def test_a_utility_file_cannot_redefine_an_added_built_in(session, file):
     assert (await session.simplify("SI(inf)")).text == "pi/2"
 
 
-async def test_a_file_may_call_a_function_it_defines_further_down(session, file):
-    """Derive 4.11 reads such a call as a product for good, though Derive 5 and 6 save
-    worksheets that make one. Otherwise an unknown name before `(` multiplies when one
-    argument follows, as on the Author line, as FUNCTION.DMO's `2x(y+1)` must."""
+async def test_an_undeclared_name_multiplies_a_single_argument(session, file):
+    """The later definition of k leaves the product in g's body alone."""
     file.write_bytes(
         b"g(x):=k(x)+d\r\n\r\nk(x):=x^2\r\n\r\ng(2)\r\n\r\n"
         b'EXTR_DEC(a,s,r,h):=IF(DER_2ND(a,s,r,h)<0,"Maximum","Minimum")\r\n\r\n'
@@ -594,16 +592,16 @@ async def test_a_file_may_call_a_function_it_defines_further_down(session, file)
         'EXTR_DEC(a, s, r, h) := IF(DER_2ND(a, s, r, h) < 0, "Maximum", "Minimum")',
         "AreaUnder(x^2, x, 0, 1)",
     ]
-    assert (await session.simplify("#3")).text == "d + 4"
+    assert (await session.simplify("#3")).text == "d + 2*k"
     assert (await session.simplify("#5")).text == "AreaUnder(x^2, x, 0, 1)"
     assert (await session.simplify("#7")).text == "3*b + 3*c"
     assert (await session.simplify("#8")).text == "0"
 
 
-def test_a_function_whose_definition_does_not_read_is_not_declared_after(session, file):
+def test_a_failed_definition_does_not_declare_a_function(session, file):
     file.write_text("k(x) := x +\nk(y+1)\n")
-    session.load(file)
-    assert texts(session)[1] == "k(y + 1)"
+    assert session.load(file).strings == [1]
+    assert texts(session)[1] == "k*(y + 1)"
     assert session.author("k(y+1)").text == "k*(y + 1)"
 
 
@@ -767,6 +765,68 @@ def hidden(session):
     return [write_expression(tree) for tree in session.hidden()]
 
 
+def round_trip(session, file):
+    """The visible page and saved text both survive a load and another save."""
+    saved = written(session, file)
+    again = Session()
+    assert not again.load(file)
+    assert texts(again) == texts(session)
+    assert written(again, file) == saved
+    return again
+
+
+async def test_a_call_before_a_later_redefinition(session, file):
+    session.author("k(x) := x^2")
+    session.author("g(x) := k(x) + d")
+    session.author("k(x) := x^3")
+    session.remove(1, 1)
+    again = round_trip(session, file)
+    assert file.read_text() == ";Hidden\nk(x) :=\n\ng(x) := k(x) + d\n\nk(x) := x^3\n"
+    assert (await again.simplify("g(2)")).text == "d + 8"
+
+
+async def test_a_hidden_function_leaves_an_earlier_variable_alone(session, file):
+    session.author("y - 50 = c")
+    session.author("y(x) := x^2")
+    session.remove(2, 2)
+    again = round_trip(session, file)
+    assert file.read_text() == "y - 50 = c\n\n;Hidden\ny(x) := x^2\n"
+    assert (await again.simplify("y(3)")).text == "9"
+
+
+async def test_a_variable_then_a_call_of_a_hidden_function(session, file):
+    session.author("y - 50 = c")
+    session.author("y(x) := x^2")
+    session.author("y(3)")
+    session.remove(2, 2)
+    session.settings.apply({"SaveAnnotation": "Omit"})
+    again = round_trip(session, file)
+    assert file.read_text() == (
+        "y - 50 = c\n\n;Hidden\ny(x) :=\n\ny(3)\n\n;Hidden\ny(x) := x^2\n"
+    )
+    assert (await again.simplify("#2")).text == "9"
+
+
+async def test_a_variable_declaration_ends_the_previous_function(session, file):
+    for line in ("f(x) := x", "f :=", "f - 1", "f(x) := x^2", "f(3)", "f(x) := x^3"):
+        session.author(line)
+    session.remove(4, 4)
+    again = round_trip(session, file)
+    assert (await again.simplify("#4")).text == "27"
+
+
+async def test_an_earlier_hidden_definition_calls_a_later_one(session, file):
+    session.author("z(t, n := 2) := t^n")
+    session.author("a(t) := z(t) + z(t + 1)")
+    session.remove(1, 2)
+    again = round_trip(session, file)
+    assert file.read_text() == (
+        ";Hidden\nz(t, n) :=\n\n;Hidden\na(t) := z(t) + z(t + 1)\n\n"
+        ";Hidden\nz(t, n := 2) := t^n\n"
+    )
+    assert (await again.simplify("a(2)")).text == "13"
+
+
 async def test_a_removed_definition_is_saved_hidden_and_made_without_an_entry(
     session, file
 ):
@@ -776,7 +836,9 @@ async def test_a_removed_definition_is_saved_hidden_and_made_without_an_entry(
     session.author("f(x) := x^2")
     session.author("f(3)")
     session.remove(1, 1)
-    assert written(session, file) == "f(3)\n\n;Hidden\nf(x) := x^2\n"
+    assert written(session, file) == (
+        ";Hidden\nf(x) :=\n\nf(3)\n\n;Hidden\nf(x) := x^2\n"
+    )
     other = Session()
     assert not other.load(file)
     assert texts(other) == ["f(3)"]
@@ -938,7 +1000,7 @@ async def test_a_worksheets_hidden_functions_survive_a_save(session, tmp_path, f
     sheet.expression("SQUARES(3, 4)").write(tmp_path / "plus.dfw")
     session.load(tmp_path / "plus.dfw")
     assert written(session, file) == (
-        "SQUARES(3, 4)\n\n"
+        ";Hidden\nSQUARES(a, b) :=\n\nSQUARES(3, 4)\n\n"
         ";Hidden\nDESCENT(u, v, v0, n) := ITERATES(v - u, v, v0, n)\n\n"
         ";Hidden\nSQUARES(a, b) := a^2 + b^2\n"
     )
@@ -960,7 +1022,7 @@ def test_hidden_definitions_are_saved_by_name_so_a_save_read_back_saves_the_same
     session.remove(1, 4)
     saved = written(session, tmp_path / "first.mth")
     assert saved == (
-        "f(z)\n\n;Hidden\na := 1\n\n;Hidden\nB(t) := t + 1\n\n"
+        ";Hidden\nf(x) :=\n\nf(z)\n\n;Hidden\na := 1\n\n;Hidden\nB(t) := t + 1\n\n"
         ";Hidden\nf(x) := x^2\n\n;Hidden\nz := 3\n"
     )
     other = Session()
@@ -985,7 +1047,7 @@ def test_a_worksheet_saved_read_back_and_saved_again_is_the_same(session, tmp_pa
     session.load(tmp_path / "plus.dfw")
     saved = written(session, tmp_path / "first.mth")
     assert saved == (
-        "f2(x) := x - 0.1\n\nSQUARES(3, 4)\n\n"
+        "f2(x) := x - 0.1\n\n;Hidden\nSQUARES(a, b) :=\n\nSQUARES(3, 4)\n\n"
         ";Hidden\nDESCENT(u, v, v0, n) := ITERATES(v - u, v, v0, n)\n\n"
         ";Hidden\nf2(x) := x - 1/10\n\n"
         ";Hidden\nSQUARES(a, b) := a^2 + b^2\n"
@@ -2479,22 +2541,22 @@ async def test_a_step_appends_the_strings_before_its_expression(app, tmp_path):
         assert entries(app)[7:] == ['"Done."']
 
 
-async def test_a_scripts_hidden_definitions_are_made_before_its_first_step(
-    app, tmp_path
-):
-    """As loading the file makes them, but they are no steps."""
+async def test_a_scripts_hidden_definition_takes_effect_in_order(app, tmp_path):
     path = tmp_path / "cube.dmo"
-    path.write_text("; a cube\nCUBE(2)\n\n;Hidden\nCUBE(t) := t^3\n")
+    path.write_text("f - 2\n\n;Hidden\nf(t) := t^3\n\n; a cube\nf(2)\n")
     async with app.run_test() as pilot:
         await pilot.press("t", "d", "f", *path.name, "enter")
-        assert entries(app) == ["CUBE(2)", "8"]
+        assert entries(app) == ["f - 2", "f - 2"]
         await pilot.press("space")
-        assert entries(app) == ["CUBE(2)", "8"]
+        assert entries(app) == ["f - 2", "f - 2", "f(2)", "8"]
 
 
 def test_a_hidden_definition_is_no_step_of_a_script():
     text = "; a cube\nCUBE(2)\n\n;Hidden\nCUBE(t) := t^3\n"
-    assert script(text) == (Computed("CUBE(2)", "a cube"),)
+    assert script(text) == (
+        Computed("CUBE(2)", "a cube"),
+        Defined("CUBE(t) := t^3", hidden=True),
+    )
 
 
 async def test_a_demonstration_step_is_read_in_the_sessions_input_mode(app, tmp_path):
