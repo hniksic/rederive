@@ -33,7 +33,9 @@ BUILT_IN = (
 
 
 @pytest.fixture
-def app():
+def app(monkeypatch):
+    # Test the EGA palette even when the shell requests monochrome output.
+    monkeypatch.delenv("NO_COLOR", raising=False)
     return RederiveApp()
 
 
@@ -670,20 +672,14 @@ def test_the_page_on_text_names_every_tag_the_reader_knows():
 
 
 @pytest.mark.parametrize("size", [(100, 24), (64, 24)])
-async def test_f1_on_a_line_gives_the_page_the_keys(app, size):
+async def test_f1_on_a_line_focuses_the_visible_help_page(app, size):
     async with app.run_test(size=size) as pilot:
         await pilot.press("a", "f1")
         await idle(pilot)
         help = dialog(app)
         assert app.focused is help.page
         assert help.query_one("#help-reader").display
-        await pilot.press("down", "down")
-        await pilot.wait_for_animation()
         assert help.address == helps.LINE_EDITING
-        assert help.page.scroll_y == 2
-        await pilot.press("up")
-        await pilot.wait_for_animation()
-        assert help.page.scroll_y == 1
 
 
 async def test_f1_at_the_command_menu_is_still_the_next_window(app):

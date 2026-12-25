@@ -11,7 +11,7 @@ the definitions, values, domains and settings, and the load report.
 import pytest
 from dfwsheet import OLD, Sheet, derive5, rtf
 
-from rederive.engine.client import DomainKind
+from rederive.engine.client import DomainKind, EngineStepLimit
 from rederive.model.expr import Kind
 from rederive.model.session import Entry, Note, Session
 from rederive.syntax import write_expression
@@ -1082,3 +1082,13 @@ def test_an_expression_nested_past_the_limit_is_kept_as_a_string(session, tmp_pa
     assert report.strings == [1]
     assert session.entries[0].node.kind is Kind.STRING
     assert texts(session)[1] == "y"
+
+
+async def test_gumowski_a_divergent_orbit_stops_without_partial_assignments(session):
+    session.author(
+        "g(x,y,n,i,a,b):=PROG(i:=1,LOOP(IF(i>n,RETURN([x,y])),"
+        "a:=x*#e^(2.8*(1-0.1*x))*#e^(-y/2),b:=x*(1-#e^(-y/2)),x:=a,y:=b,i:+1))"
+    )
+    with pytest.raises(EngineStepLimit, match="Number too large"):
+        await session.simplify("PROG(k:=3,g(-0.5,0.5,10))")
+    assert "k" not in session.assignments

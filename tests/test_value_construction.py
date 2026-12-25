@@ -5,7 +5,7 @@ from itertools import product
 import pytest
 import sympy as sp
 
-from rederive.engine import budget, factored as f, pipeline
+from rederive.engine import budget, factored as f, pipeline, to_sympy
 from rederive.engine.context import Context, Definition, Notation
 from rederive.engine.value_syntax import value_syntax
 from simplifying import declaring, parse, simp
@@ -275,3 +275,66 @@ def test_an_integral_can_display_its_small_coefficients_without_losing_its_commo
     answer = simp("INT(x^4*#e^x*SIN(x)*COS(2*x), x)")
     assert answer.startswith("#e^x*(x^4*COS(x)/4 - 3*x^4*COS(3*x)/20 - x^3*COS(x)")
     assert simp(answer) == answer
+
+
+def test_a_symbolic_power_can_supply_the_factor_for_a_factorial_shift():
+    # The two probability formulas in hank_probs.dfw.
+    f = "(x-1)*n!/((n+1-x)!*n^x)"
+    g = "(n-1)!*(x-1)/((n+1-x)!*n^(x-1))"
+    assert simp(f"{f} - {g}") == "0"
+    assert simp("n^(2-x)*(n-1)! - n^(1-x)*n!") == "0"
+
+
+def test_a_binomial_remains_defined_at_the_integers_used_for_sampling():
+    assert simp("VECTOR(SUBST(COMB(5,x),x,k),k,0,5)") == "[1, 5, 10, 10, 5, 1]"
+    # The hypergeometric probability mass in Random_distributions.dfw.
+    mass = "COMB(50,x)*COMB(50,50-x)/COMB(100,50)"
+    assert simp(f"SUM(SUBST({mass}, x, k), k, 0, 50)") == "1"
+
+
+def test_complementary_factorials_still_allow_shifts_on_either_side():
+    assert simp("x!*(-x)! - x*(x-1)!*(-x)!") == "0"
+    assert simp("COMB(5,x)*(x+1)!/x!") == "120*(x + 1)/(x!*(5 - x)!)"
+    assert simp("COMB(5,x)*(6-x)!/(5-x)!") == "120*(6 - x)/(x!*(5 - x)!)"
+    assert simp("SUBST(COMB(5,SIN(x))*(SIN(x)+1)!/SIN(x)!,x,pi/2)") == "10"
+    assert simp("VECTOR(SUBST(COMB(5,x)*(x+1)!/x!,x,k),k,0,5)") == "[1, 10, 30, 40, 25, 6]"
+    assert simp("SUBST(GAMMA(1+x)*GAMMA(1-x),x,0)") == "1"
+    assert simp("GAMMA(x)*GAMMA(1-x)") == "pi/SIN(pi*x)"
+
+
+def test_reflection_reconciles_forms_without_introducing_a_pole_at_zero():
+    assert simp("1/(x!*(-x)!) - SIN(pi*x)/(pi*x)") == "0"
+    assert simp("x!*(-x)! - pi*x/SIN(pi*x)") == "0"
+    assert simp("(x-1)!*(-x)! + x!*(-x)!") == "pi*(x + 1)/SIN(pi*x)"
+    assert simp("x!*(-x)!*SIN(pi*x)") == "pi*x"
+    assert simp("x!*(-x)!*y!*(-y)!*SIN(pi*x)*SIN(pi*y)") == "pi^2*x*y"
+    assert simp("SUBST(SIN(pi*x) + x!*(-x)!, x, 0)") == "1"
+    assert simp("SUBST(SIN(pi*x)/(x!*(-x)!), x, 0)") == "0"
+
+
+def test_an_unrelated_overflow_is_not_a_computation_limit():
+    with pytest.raises(OverflowError, match="unrelated"), pipeline._computing(Context()):
+        raise OverflowError("unrelated")
+
+
+def test_the_components_of_a_rotated_point_keep_its_provably_real_radius():
+    # Magda_1.dfw writes the ellipse in complex coordinates.
+    point = "#e^(#i*t)*SQRT(4-3*COS(t)^2)"
+    assert simp(f"RE({point})") == "SQRT(4 - 3*COS(t)^2)*COS(t)"
+    assert simp(f"IM({point})") == "SQRT(4 - 3*COS(t)^2)*SIN(t)"
+    assert simp("IM(SQRT(-1-COS(t)^2))") == "SQRT(COS(t)^2 + 1)"
+
+
+def test_an_overflow_in_an_optional_sign_query_leaves_the_sign_unknown(monkeypatch):
+    def overflow(expr, positive):
+        raise OverflowError
+
+    monkeypatch.setattr(to_sympy, "_sympy_positive_negative", overflow)
+    assert sp.Dummy(real=True).is_positive is None
+
+
+def test_an_exact_tower_can_be_printed_even_when_sorting_it_would_overflow():
+    for step in ("EXP(1+x)", "x*EXP(1+x)"):
+        answer = simp(f"ITERATE({step}, x, 6, 5)")
+        assert "#e^7" in answer
+        parse(answer)

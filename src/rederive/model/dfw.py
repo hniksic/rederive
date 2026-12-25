@@ -277,6 +277,15 @@ def typed(annotation: str) -> bool:
     return name in _TYPED and rest.strip() in ("", f"Simp({name})")
 
 
+def missing_value(line: str) -> bool:
+    """Whether Derive saved an error message instead of a definition's value.
+
+    Some worksheets have been through Derive again, which read the two
+    words as a product and wrote them with its multiplication sign.
+    """
+    return line.endswith((":=Memory Full", ":=Memory·Full"))
+
+
 def setting_of(line: str) -> tuple[str, str] | None:
     """The setting a state line assigns and its value, or None if it assigns none.
 

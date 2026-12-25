@@ -5040,6 +5040,86 @@ def test_nsolve_answers_with_numbers(text, expected):
     assert disjuncts(text, TEN) == expected
 
 
+def test_distinct_polynomial_roots_can_round_to_the_same_number():
+    # 1 ± SQRT(2)/10^14, like the close pairs in poly_roots.dfw.
+    assert simp("NSOLUTIONS(10^28*(x-1)^2-2, x)", TEN) == "[1, 1]"
+    assert simp("NSOLVE(10^28*(x-1)^2-2, x)", TEN) == "x = 1 OR x = 1"
+    assert simp("NSOLVE((10^28*(x-1)^2-2)*(x-1), x)", TEN) == "x = 1 OR x = 1 OR x = 1"
+    assert simp("NSOLUTIONS(10^28*(x-1)^2-2, x, 0, 1)", TEN) == "[1]"
+    assert simp("NSOLUTIONS((x-1)^2, x)", TEN) == "[1]"
+    assert simp("NSOLVE((x-1)^2, x)", TEN) == "x = 1"
+
+
+@pytest.mark.parametrize(
+    "polynomial, expected",
+    [
+        ("x^2-2*x*LN(6)+(LN(2)+LN(3))^2", "[1.791759469]"),
+        (
+            "x^2-2*x*LN(6)+(LN(2)+LN(3))^2-10^(-60)",
+            "[1.791759469, 1.791759469]",
+        ),
+        ("x^2-(LN(6)+LN(2)+LN(3))*x+LN(6)*(LN(2)+LN(3))", "[1.791759469]"),
+        (
+            "x^2-(ATAN(2)+pi/2-ATAN(1/2))*x+ATAN(2)*(pi/2-ATAN(1/2))",
+            "[1.107148717]",
+        ),
+        ("(x-TAN(1))*(x-SIN(1)/COS(1))*(x-1)", "[1, 1.557407724]"),
+        (
+            (
+                "x^3-(SIN(2)+2*SIN(1)*COS(1)+3)*x^2"
+                "+(2*SIN(2)*SIN(1)*COS(1)+3*SIN(2)+6*SIN(1)*COS(1))*x"
+                "-6*SIN(2)*SIN(1)*COS(1)"
+            ),
+            "[0.9092974268, 3]",
+        ),
+        ("(x-LN(6))*(x-LN(2)-LN(3)-10^(-30))", "[1.791759469, 1.791759469]"),
+        (
+            "x^2-(SQRT(2)^SQRT(2)+2^(SQRT(2)/2))*x+SQRT(2)^SQRT(2)*2^(SQRT(2)/2)",
+            "[1.632526919]",
+        ),
+    ],
+)
+def test_numeric_roots_reconcile_exact_coefficient_identities(polynomial, expected):
+    assert simp(f"NSOLUTIONS({polynomial}, x)", TEN) == expected
+
+
+def test_expansion_into_multiple_angles_can_hide_a_repeated_factor():
+    expanded = "EXPAND((x-SIN(1))^2*(x-COS(1)))"
+    assert simp(f"NSOLUTIONS({expanded}, x)", TEN) == "[0.5403023058, 0.8414709848]"
+    assert simp(f"NSOLUTIONS({expanded}, x, 3/5, 1)", TEN) == "[0.8414709848]"
+    fifth = "EXPAND((x-SIN(1))^2*(x-COS(1))^2*(x-2))"
+    assert simp(f"NSOLUTIONS({fifth}, x)", TEN) == "[0.5403023058, 0.8414709848, 2]"
+    cube = "x^3 - 3*x^2*SIN(1) + 3*x*(1 - COS(1)^2) - SIN(1)^3"
+    assert simp(f"NSOLUTIONS({cube}, x, Real)", TEN) == "[0.8414709848]"
+
+
+@pytest.mark.parametrize("command", ["SOLVE", "NSOLVE"])
+def test_logical_operators_see_the_disjunction_of_roots(command):
+    roots = f"{command}(x^2-1, x)"
+    assert simp(f"NOT {roots}", TEN) == "x /= -1 AND x /= 1"
+    for operation in ("XOR x = 2", "IMP x > 0", "IFF x = 2"):
+        assert simp(f"{roots} {operation}", TEN) == simp(
+            f"(x = -1 OR x = 1) {operation}", TEN
+        )
+
+
+def test_logic_combines_repeated_equations_in_a_rounded_answer():
+    roots = "NSOLVE(10^28*(x-1)^2-2, x)"
+    assert simp(f"NOT {roots}", TEN) == "x /= 1"
+    assert simp(f"{roots} XOR x = 2", TEN) == "x = 1 OR x = 2"
+
+
+def test_a_double_root_can_depend_on_a_trigonometric_identity():
+    square = "x^2 - 2*x*SIN(1) + 1 - COS(1)^2"
+    assert simp(f"NSOLUTIONS({square}, x)", TEN) == "[0.8414709848]"
+    assert simp(f"NSOLVE({square}, x, 0, 1)", TEN) == "x = 0.8414709848"
+    assert simp(f"NSOLUTIONS({square}, x, 1, 2)", TEN) == "[]"
+    assert simp(f"NSOLUTIONS({square} - 10^(-30), x, Real)", TEN) == (
+        "[0.8414709848, 0.8414709848]"
+    )
+    assert simp(f"NSOLUTIONS({square} + 10^(-30), x, Real)", TEN) == "[]"
+
+
 def test_nsolutions_answers_with_a_vector_of_numbers():
     assert elements("NSOLUTIONS(x*(x - 1)*(x + 3)*(3*x - 4), x)", TEN) == {
         "0", "1", "-3", "1.333333333"

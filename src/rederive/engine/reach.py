@@ -119,6 +119,9 @@ def explodes(base: sp.Basic, exponent: sp.Basic) -> bool:
         return explodes(base.base, base.exp * exponent)
     if not isinstance(base, sp.Rational) or base.is_zero:
         return False
+    # Unit powers cost no more than reading the parity of the exponent.
+    if base == 1 or (base == -1 and exponent.is_Integer):
+        return False
     bits = max(abs(base.p).bit_length(), abs(base.q).bit_length())
     if isinstance(exponent, sp.Integer):
         return bits * abs(int(exponent)) > POWER_BITS

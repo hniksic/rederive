@@ -847,6 +847,10 @@ class WrittenBase(AppliedUndef):
 
     node: Node
 
+    def shown(self, context: Context) -> Node:
+        """The written tree, with any substitutions the expression allows."""
+        return type(self).node
+
 
 class HeldBase(AppliedUndef):
     """A held value, the value of a quote `'u`: the expression `u` as written, with the
@@ -1501,7 +1505,13 @@ class TreePrinter(Printer):
         scalar is added to comes first, as in Derive: `[1, 2] + x`, and a set with fewer
         elements before one with more: `{3} + {1, 2}`.
         """
-        terms = term_order(super()._as_ordered_terms(expr, order), self.context.order)
+        try:
+            terms = term_order(super()._as_ordered_terms(expr, order), self.context.order)
+        except OverflowError:
+            # SymPy (also 1.15.0rc3) tries to evaluate numeric terms
+            # when sorting. A tower of exponentials can overflow even
+            # though its exact expression is small enough to print.
+            terms = list(expr.args)
         terms.sort(key=lambda term: type(term).__name__ != "Vector")
         # Set literals take their places among the terms with the fewer elements first,
         # as in Derive 6.10: `{1, 2} + {3}` is `{3} + {1, 2}` and `{1, 2, 3} + {4, 5}` is
@@ -1690,9 +1700,13 @@ class TreePrinter(Printer):
         if expr.could_extract_minus_sign():
             expr, negative = -expr, True
         above, below = [], []
-        factors = factor_order(
-            _merged_roots(expr.as_ordered_factors()), self.context.order
-        )
+        try:
+            factors = factor_order(
+                _merged_roots(expr.as_ordered_factors()), self.context.order
+            )
+        except OverflowError:
+            # As for sums, sorting alone can overflow.
+            factors = list(sp.Mul.make_args(expr))
         for index, factor in enumerate(factors):
             if _all_negated(factor):
                 factors[index] = _negated(factor)
@@ -1932,7 +1946,9 @@ class TreePrinter(Printer):
         """
         if _is_suspended(expr):
             return self._print_Suspended(expr)
-        if isinstance(expr, (WrittenBase, HeldBase)):
+        if isinstance(expr, WrittenBase):
+            return expr.shown(self.context)
+        if isinstance(expr, HeldBase):
             return type(expr).node
         name = spelling(expr)
         if name is None:

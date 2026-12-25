@@ -63,7 +63,7 @@ from sympy.logic.boolalg import Boolean, BooleanAtom
 from sympy.polys import polyroots
 from sympy.simplify.fu import TR2
 
-from rederive.engine import budget, factored, positivity
+from rederive.engine import budget, factored, positivity, trigonometry
 from rederive.engine.approximation import GUARD, simplest_rational
 from rederive.engine.branches import RealPower
 from rederive.engine.context import Branch, Context, DomainKind, Precision
@@ -73,6 +73,7 @@ from rederive.engine.inversion import inverted
 from rederive.engine.matrix_factoring import Samples, somewhere_nonzero, vanishes
 from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, spelling, term_order
+from rederive.engine.rewriting import bounded
 from rederive.engine.scalars import scalar_form
 from rederive.engine.signs import polar_logarithms
 from rederive.engine.to_sympy import (
@@ -8913,8 +8914,37 @@ def _polynomial_roots(
         coefficient.has(sp.Float) for coefficient in polynomial.all_coeffs()
     )
     try:
-        square_free = _exact_polynomial(polynomial).sqf_part()
-        _, factors = square_free.factor_list()
+        exact = _exact_polynomial(polynomial)
+        # The coefficient domain treats sin(t) and cos(t) as independent.
+        # For a quadratic p, 4*a*p = p'² - discriminant. Simplifying the
+        # discriminant first exposes both (x - sin(t))² and nearby pairs
+        # of distinct roots to exact factorization.
+        if exact.degree() == 2 and not exact.domain.is_Numerical:
+            discriminant = exact.discriminant()
+            if exact.has(sp.sin) and exact.has(sp.cos):
+                discriminant = sp.trigsimp(discriminant)
+            if discriminant.has(sp.log):
+                # Express log(6) in terms of log(2) and log(3) before
+                # testing for cancellation in a difference of squares.
+                discriminant = bounded(
+                    discriminant,
+                    lambda d: sp.expand(sp.expand_log(d, factor=True)),
+                    budget.DECIDING,
+                )
+            if discriminant == 0:
+                exact = exact.diff()
+            elif discriminant.is_Rational:
+                exact = exact.diff() ** 2 - discriminant
+        # Multiple angles give the coefficient domain many generators.
+        # Reduce them before even computing the square-free part, whose
+        # polynomial gcd can otherwise grow prohibitively large in
+        # SymPy 1.14 and 1.15.0rc3, even for a quintic.
+        linear: list[sp.Basic] = []
+        if exact.degree() > 2 and exact.has(sp.sin, sp.cos):
+            linear = budget.within(
+                budget.DECIDING, functools.partial(_wave_roots, exact)
+            ) or []
+        factors = [] if linear else exact.sqf_part().factor_list()[1]
     except Exception:
         return None
     real = real or bounds is not None
@@ -8923,13 +8953,80 @@ def _polynomial_roots(
         if factor.degree() < 1:
             continue
         if factor.degree() == 1:
-            roots = _linear_root(factor, context, real, bounds, approximate)
-        else:
-            roots = _approximate_roots(factor, context, real, bounds)
+            slope, offset = factor.all_coeffs()
+            linear.append(-offset / slope)
+            continue
+        roots = _approximate_roots(factor, context, real, bounds)
+        if (
+            roots is None
+            and (factor.degree() <= 2 or factor.degree() < exact.degree())
+            and factor.has(sp.sin, sp.cos)
+        ):
+            recovered = budget.within(
+                budget.DECIDING, functools.partial(_wave_roots, factor)
+            )
+            if recovered:
+                linear.extend(recovered)
+                continue
         if roots is None:
             return None
         found.extend(roots)
-    return _ordered(found)
+
+    seen: dict[sp.Basic, list[sp.Basic]] = {}
+    for root in linear:
+        roots = _linear_root(root, context, real, bounds, approximate)
+        if roots is None:
+            return None
+        if roots and not exact.domain.is_Numerical:
+            # The coefficient domain can treat log(6), log(2) and
+            # log(3) as independent. A rounded match is only a reason
+            # to check the original numbers for an exact identity.
+            previous = seen.setdefault(roots[0], [])
+            if any(_same_root(root, other) for other in previous):
+                continue
+            previous.append(root)
+        found.extend(roots)
+    # Two isolating intervals can still give the same rounded number,
+    # as in poly_roots.dfw. Keep one entry for each distinct root.
+    return _in_order(found)
+
+
+def _same_root(left: sp.Basic, right: sp.Basic) -> bool:
+    """Whether the roots of two different linear factors are provably equal."""
+    difference = left - right
+    if difference.is_Add and difference.has(sp.atan):
+        difference = bounded(difference, trigonometry.arc_tangent_sum)
+    return bounded(difference, sp.simplify, budget.DECIDING) == 0
+
+
+def _wave_roots(factor: sp.Poly) -> list[sp.Basic] | None:
+    """Recover repeated roots hidden by angle identities. For instance,
+    expanding (x - sin(1))² (x - cos(1)) introduces cos(3) and sin(2).
+    Over a single generator exp(i) the factors separate again. Require
+    the whole polynomial to split, then restore real sines and cosines
+    so checks of reality and interval membership can use them."""
+    try:
+        expression = factor.as_expr().rewrite(sp.sin, sp.cos, sp.exp)
+        waves = sp.Poly(expression, factor.gen)
+        reduced = waves.sqf_part()
+        if waves.degree() != factor.degree() or reduced.degree() >= factor.degree():
+            return None
+        _, factors = reduced.factor_list()
+        if any(f.degree() != 1 for f, _ in factors):
+            return None
+        return [
+            sp.expand(sp.expand(-f.TC() / f.LC()).rewrite(sp.exp, sp.sin))
+            for f, _ in factors
+        ]
+    except (
+        sp.polys.polyerrors.BasePolynomialError,
+        ArithmeticError,
+        ValueError,
+        TypeError,
+        NotImplementedError,
+        RecursionError,
+    ):
+        return None
 
 
 def _exact_polynomial(polynomial: sp.Poly) -> sp.Poly:
@@ -8950,7 +9047,7 @@ def _exact_polynomial(polynomial: sp.Poly) -> sp.Poly:
 
 
 def _linear_root(
-    factor: sp.Poly,
+    root: sp.Basic,
     context: Context,
     real: bool,
     bounds: tuple[sp.Basic, sp.Basic] | None,
@@ -8959,8 +9056,6 @@ def _linear_root(
     """The root of a linear factor, exact where it is rational or `#i` and the
     polynomial had no decimal coefficient, as a list of the one root, or none if it is
     not real and `real` or outside `bounds`; None if that can't be decided."""
-    slope, offset = factor.all_coeffs()
-    root = sp.sympify(-offset / slope)
     if real:
         imaginary = _number_sign(sp.im(root))
         if imaginary is None:
@@ -11383,7 +11478,11 @@ def _ordered(values: Iterable[sp.Basic]) -> list[sp.Basic]:
     that no rule tells apart come in canonical order, so the order of the solutions
     doesn't depend on the order they were found in.
     """
-    values = list(dict.fromkeys(values))
+    return _in_order(list(dict.fromkeys(values)))
+
+
+def _in_order(values: list[sp.Basic]) -> list[sp.Basic]:
+    """Sort as in `_ordered`, preserving the number of entries."""
     if len(values) < 2:
         return values
     placed = sorted(map(_placed, values), key=functools.cmp_to_key(_compared))

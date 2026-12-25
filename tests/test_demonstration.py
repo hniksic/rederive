@@ -467,3 +467,32 @@ async def test_a_load_in_a_worksheet_looks_beside_it(session, tmp_path):
         "TWICE(3)",
         "6",
     ]
+
+
+async def test_a_missing_input_does_not_turn_an_answer_into_a_setting(session):
+    sheet = Sheet()
+    sheet.expression("NotationDigits:=10")
+    sheet.expression("[1.2,3.4]", "Approx(User)")
+    sheet.expression('"A caption"')
+    sheet.expression("x=2", "Simp(User)")
+    sheet.expression("f(x):=x+1")
+    sheet.expression("g(x):=x^2", "Simp(User)")
+    assert await stepped(session, begun(session, sheet)) == []
+    assert [entry.text for entry in session.entries[1::2]] == [
+        "[1.2, 3.4]",
+        "x = 2",
+        "g(x) := x^2",
+    ]
+
+
+async def test_a_saved_variable_and_a_simplified_assignment_in_a_demo(session):
+    sheet = Sheet(state=["y(x):="])
+    sheet.expression("y*(2+3)")
+    sheet.expression("5*y", "Simp(User)")
+    sheet.expression("k:=1+2")
+    sheet.expression("k:=3", "Simp(User)")
+    demo = begun(session, sheet)
+    assert len(await stepped(session, demo)) == 2
+    assert not demo.report
+    assert session.entries[1].text == "5*y"
+    assert session.entries[3].text == "k := 3"

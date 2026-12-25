@@ -1844,6 +1844,12 @@ def _conditional_row(
 # -- NSOLVE and NSOLUTIONS ------------------------------------------------------
 
 
+class _NumericAlternatives(InOrderOr):
+    """One equation per distinct root, even where two round alike."""
+
+    keep_repeats = True
+
+
 def nsolve_head(
     args: Sequence[sp.Basic], context: Context, listing: bool
 ) -> sp.Basic | None:
@@ -1896,7 +1902,7 @@ def nsolve_head(
     disjuncts = [sp.Eq(symbol, root, evaluate=False) for root in roots]
     if not disjuncts:
         return sp.false
-    return InOrderOr(*disjuncts)
+    return _NumericAlternatives(*disjuncts)
 
 
 def _identity(

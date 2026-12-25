@@ -117,7 +117,7 @@ from rederive.syntax import (
 )
 from rederive.syntax.layout import laid_out
 from rederive.syntax.names import PRIME_MARK, SETTINGS, YIELDING_FUNCTIONS
-from rederive.syntax.state import NameBinding
+from rederive.syntax.state import NameBinding, fold
 
 #: A route into an entry's selection tree: indices into `Region.children`,
 #: empty for the whole expression.
@@ -2870,17 +2870,26 @@ class Session:
         A block of the history is written without hidden definitions, as it is not the
         worksheet the definitions are hidden from.
         """
+        # A cleared function can still be defined on the page. It will
+        # be in force again when the next expression is read back, and
+        # in insensitive mode F can take the name of the variable f.
+        functions = {fold(name) for name in self.state.functions}
         records: list[worksheet.Record] = []
         for entry in self._block(first, last):
             if isinstance(entry, Note):
                 records.extend(worksheet.text_records(entry.prose))
             else:
-                records.append(
-                    worksheet.Record(write_expression(entry.node), self._noted(entry))
+                functions.update(
+                    fold(str(node.value))
+                    for node in _defining(entry.node)
+                    if node.kind is Kind.FUNDEF
                 )
+                text = _saved_expression(entry.node, functions)
+                records.append(worksheet.Record(text, self._noted(entry)))
         if first is None and last is None:
             records += [
-                worksheet.hidden_record(write_expression(tree)) for tree in self.hidden()
+                worksheet.hidden_record(_saved_expression(tree, functions))
+                for tree in self.hidden()
             ]
         return records
 
@@ -3264,7 +3273,7 @@ class Session:
                 for line in contents.state
                 if line is None or dfw.setting_of(line) is None
             ]
-            with self.reading_file():
+            with self._reading_worksheet():
                 restored = self._restore(lines)
             report.unreadable = restored.not_restored
             report.refused = restored.refused
@@ -3372,6 +3381,20 @@ class Session:
                 self._loading.pop()
 
     @contextmanager
+    def _reading_worksheet(self) -> Iterator[None]:
+        """Read Derive's saved notation, both the state and the displayed lines.
+
+        A line may have used a variable before a function took its name. The
+        saved state already knows the function when even the first line is read.
+        """
+        with self.reading_file():
+            restoring, self.state.restoring = self.state.restoring, True
+            try:
+                yield
+            finally:
+                self.state.restoring = restoring
+
+    @contextmanager
     def _in_word_mode(self) -> Iterator[None]:
         """Lex what happens inside in Word input mode, whatever the session's mode,
         as a file and a paste are read.
@@ -3403,6 +3426,13 @@ class Session:
         bindings = self._predeclared(
             line for line in lines if (head := _head(line)) and head[1] is not None
         )
+        # A forward declaration lets f(x) parse as a call, but must not
+        # turn an earlier f - 1 into f(-1). The actual declaration replaces
+        # this temporary FunctionInfo and permits signed bare arguments.
+        for name, binding in bindings.items():
+            if binding.function is None:
+                info = self.state.functions[name]
+                self.state.functions[name] = replace(info, forward=True)
         try:
             yield
         finally:
@@ -3455,7 +3485,7 @@ class Session:
                 for line in hidden:
                     self._made_hidden(line, report)
             return Demonstration(path, moves, report, action, tuple(picks))
-        with self.reading_file():
+        with self._reading_worksheet():
             restored = self._restore(contents.state)
             if picks:
                 moves = demonstration.picked_moves(contents, picks, action)
@@ -3536,14 +3566,13 @@ class Session:
 
         It is read as `_restore` read it, which has reported it if it doesn't parse.
         """
-        restoring, self.state.restoring = self.state.restoring, True
-        try:
-            with self.reading_file():
+        if dfw.missing_value(line):
+            return
+        with self._reading_worksheet():
+            try:
                 self._entered(line)
-        except UNREADABLE:
-            pass
-        finally:
-            self.state.restoring = restoring
+            except UNREADABLE:
+                pass
 
     def _demonstrated(
         self, demo: Demonstration, text: str, annotation: str, number: int
@@ -3553,7 +3582,7 @@ class Session:
         string."""
         annotation = AUTHORED if dfw.typed(annotation) else annotation
         demo.renamed[number] = self._next_number
-        with self.reading_file():
+        with self._reading_worksheet():
             try:
                 self._entered(text, annotation, demo.renamed.get)
             except UNREADABLE:
@@ -3702,7 +3731,7 @@ class Session:
         report = LoadReport()
         renamed: dict[int, int] = {}
         shown: set[str] = set()
-        with self.reading_file():
+        with self._reading_worksheet():
             restored = self._restore(sheet.state)
             for found in sheet.objects:
                 if isinstance(found, dfw.Text):
@@ -3759,6 +3788,9 @@ class Session:
         for line in lines:
             if line is None:
                 restored.not_restored.append(None)
+            elif dfw.missing_value(line):
+                # Report the lost state and let any definition in the history stand.
+                restored.not_restored.append(_defined_name(line))
             elif _PLOT_STATE.match(line):
                 continue
             elif dfw.setting_of(line) is not None:
@@ -3768,15 +3800,11 @@ class Session:
                 definitions.append(line)
         bindings = self._predeclared(definitions)
         pending = definitions
-        restoring, self.state.restoring = self.state.restoring, True
-        try:
-            while True:
-                failed = [line for line in pending if not self._restored(line, restored)]
-                if not failed or len(failed) == len(pending):
-                    break
-                pending = failed
-        finally:
-            self.state.restoring = restoring
+        while True:
+            failed = [line for line in pending if not self._restored(line, restored)]
+            if not failed or len(failed) == len(pending):
+                break
+            pending = failed
         for line in failed:
             built_in = _built_in_defined(line)
             if built_in is not None:
@@ -3913,10 +3941,27 @@ class Session:
         this program wrote come back unchanged. With `loads`, a `LOAD` line loads its
         file as it does when typed, so that the lines after it know what it defines.
         """
-        result, exact = self._entering(text)
+        state = self.state
+        try:
+            result, exact = self._entering(text)
+        except DeriveSyntaxError:
+            if state.restoring or not state.functions:
+                raise
+            # A later answer to an earlier line can still mention y as a
+            # variable even after y(x) has been defined. Try the same
+            # rules as before the definition, preserving calls such as
+            # y^2(t) elsewhere on the line.
+            state = replace(
+                state,
+                functions={
+                    name: replace(info, forward=True)
+                    for name, info in state.functions.items()
+                },
+            )
+            result, exact = self._entering(text, state)
         if rename is not None:
             annotation = _rewrite_annotation(annotation, rename)
-        result = self._redrawn(result)
+        result = self._redrawn(result, state)
         ignored = self._declared(_on_input(result.node, result.declarations))
         self._define(result.node if exact is None else exact, result.declarations)
         loaded = self._perform_loads(result.node) if loads else LoadReport()
@@ -4501,6 +4546,32 @@ def _commented(text: Prose, comment: str) -> str:
     return "\n".join(lines)
 
 
+def _saved_expression(node: Node, functions: set[str]) -> str:
+    """Protect variable names that could take the next sign as a function
+    argument. After y(x) is defined, write (y) - 1 and (y)^2 + 1, leaving
+    y(-1) and y^2(t) alone. Use the spans of the newly written expression,
+    since an answer need not have come from text at all."""
+    text, tree = written(node)
+    if not functions or (" + " not in text and " - " not in text):
+        return text
+    parts: list[str] = []
+    start = 0
+    pending = [tree]
+    while pending:
+        part = pending.pop()
+        if text.startswith((" + ", " - "), part.end):
+            name = part
+            if part.kind is Kind.BINOP and part.value == "^":
+                name = part.children[0]
+            if name.kind is Kind.NAME and fold(str(name.value)) in functions:
+                parts.append(text[start : name.start])
+                parts.append(f"({text[name.start : name.end]})")
+                start = name.end
+        pending.extend(reversed(part.children))
+    parts.append(text[start:])
+    return "".join(parts)
+
+
 def _rewrite_annotation(annotation: str, rename: Rename) -> str:
     """`annotation` with every label it refers to renamed by `rename`."""
 
@@ -4982,11 +5053,14 @@ def _derives_own(name: str, line: str) -> bool:
     Only the whole definition tells: a state block has no mark of where a line came
     from, and a user may define a function of the same name and parameters.
     """
-    text = library.BUILT_IN.get(name)
-    if text is None:
+    definitions = library.BUILT_IN.get(name)
+    if not definitions:
         return False
-    theirs, ours = _read_definition(text), _read_definition(line)
-    return theirs is not None and ours is not None and _renamed_definition(ours, theirs)
+    saved = _read_definition(line)
+    return saved is not None and any(
+        known is not None and _renamed_definition(saved, known)
+        for known in map(_read_definition, definitions)
+    )
 
 
 def _read_definition(line: str) -> engine.Definition | None:

@@ -159,7 +159,7 @@ def call(node: sp.Basic, context: Context) -> sp.Basic:
     """A direct or inverse trigonometric function of a finished angle."""
     if isinstance(node, (*_ARCS, sp.atan2)):
         return bounded(node, lambda arc: _inverse(arc, context))
-    if _is_arc_multiple(node):
+    if _is_arc_multiple(node) or _shifted_arc(node):
         return bounded(node, lambda wave: sp.expand_trig(wave, deep=False))
     if isinstance(node, (sp.sin, sp.cos)) and node.args[0].has(sp.pi):
         # A generated angle, e.g. an algebraic root of unity, has the
@@ -1140,6 +1140,22 @@ _ARC_MULTIPLE = 4
 #: and cosine are a power of a number in a quadratic field, so the value stays small
 #: for multiples far above `_ARC_MULTIPLE`.
 _RATIONAL_ARC_MULTIPLE = 64
+
+
+def _shifted_arc(expression: sp.Basic) -> bool:
+    """An arc shifted by a standard angle, both with simple exact values
+    for the addition formula, as in COS(ATAN(1/3) - pi/4)."""
+    if not isinstance(expression, (sp.sin, sp.cos, sp.tan)):
+        return False
+    angle = expression.args[0]
+    if not angle.is_Add or len(angle.args) != 2:
+        return False
+    arc, offset = angle.as_independent(sp.pi, as_Add=True)
+    multiple, arc = arc.as_coeff_Mul()
+    if abs(multiple) != 1 or not isinstance(arc, _ARCS) or not _is_real_rational_arc(arc):
+        return False
+    turns = offset.as_coefficient(sp.pi)
+    return turns is not None and turns.is_Rational and turns.q in (3, 4, 6)
 
 
 def _is_arc_multiple(expression: sp.Basic) -> bool:

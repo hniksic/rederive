@@ -1282,18 +1282,31 @@ TEXTS: dict[str, tuple[str, ...]] = {
 #: sum of Derive for DOS, is not: the built-in has no such form.
 #:
 #: EI, SI, CI, POLYLOG and DILOG are the texts of the Derive for DOS 3.14 files
-#: EXP_INT.MTH and ZETA.MTH. Derive 6 worksheets hold other definitions of EXP_INT.MTH
-#: unchanged (`LI`, `EN_ASYMP`); of ZETA.MTH there is no worksheet copy to compare. The
-#: POLYGAMMA text, in terms of Derive 6's built-in DIGAMMA(z) and ZETA(s, z), has no
-#: recorded source. A worksheet whose text differs from these is reported.
-BUILT_IN: dict[str, str] = {
-    "EI": "EI(x,m):=euler_gamma+LN(x)+SUM(x^n_/(n_*n_!),n_,1,m)",
-    "SI": "SI(z):=INT(SIN(t_)/t_,t_,0,z)",
-    "CI": "CI(z):=euler_gamma+LN(z)+INT((COS(t_)-1)/t_,t_,0,z)",
+#: EXP_INT.MTH and ZETA.MTH. Derive 6 worksheets such as HURWITZ.dfw also
+#: save SI and CI with the integration variable scaled by z and explicit
+#: values at infinity. The POLYGAMMA text, in terms of Derive 6's built-in
+#: DIGAMMA(z) and ZETA(s, z), has no recorded source. A worksheet whose
+#: definition differs from all the known texts is reported.
+BUILT_IN: dict[str, tuple[str, ...]] = {
+    "EI": ("EI(x,m):=euler_gamma+LN(x)+SUM(x^n_/(n_*n_!),n_,1,m)",),
+    "SI": (
+        "SI(z):=INT(SIN(t_)/t_,t_,0,z)",
+        (
+            "SI(z):=PROG(IF(z=inf,RETURN(pi/2)),IF(z=-inf,RETURN(-pi/2)),"
+            "INT(SIN(z*t_)/t_,t_,0,1))"
+        ),
+    ),
+    "CI": (
+        "CI(z):=euler_gamma+LN(z)+INT((COS(t_)-1)/t_,t_,0,z)",
+        (
+            "CI(z):=PROG(IF(z=inf,RETURN(0)),IF(z=-inf,RETURN(pi*#i)),"
+            "euler_gamma+LN(z)+INT((COS(z*t_)-1)/t_,t_,0,1))"
+        ),
+    ),
     "POLYGAMMA": (
         "POLYGAMMA(n,z):=IF(n=-1,LN(GAMMA(z)),IF(n=0,DIGAMMA(z),"
-        "(-1)^(n+1)*n!*ZETA(n+1,z)))"
+        "(-1)^(n+1)*n!*ZETA(n+1,z)))",
     ),
-    "POLYLOG": "POLYLOG(n,z,m):=SUM(z^k/k^n,k,1,m)",
-    "DILOG": "DILOG(x):=INT(LN(t)/(1-t),t,1,x)",
+    "POLYLOG": ("POLYLOG(n,z,m):=SUM(z^k/k^n,k,1,m)",),
+    "DILOG": ("DILOG(x):=INT(LN(t)/(1-t),t,1,x)",),
 }

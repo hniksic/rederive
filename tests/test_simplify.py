@@ -1876,6 +1876,11 @@ TRIGONOMETRY = [
     # `DEG` after an operand multiplies it by a degree, and binds to that operand.
     ("SIN(45 DEG)", "SQRT(2)/2", None),
     ("COS(60°)", "1/2", None),
+    # Magda_2.dfw rotates a point through an angle given by its slope.
+    ("COS(ATAN(1/3) - 9*pi/4)", "2*SQRT(5)/5", None),
+    ("2*SIN(ATAN(1/3) - 9*pi/4)", "-2*SQRT(5)/5", None),
+    ("TAN(pi/4 - ATAN(1/3))", "1/2", None),
+    ("COS(pi/4 - ASIN(1/3))", "SQRT(2)/6 + 2/3", None),
     ("a/1 DEG", "180*a/pi", None),
     ("a/1 DEG", "a/deg", Context(angle=Angle.DEGREE)),
     ("45 deg", "45 DEG", Context(angle=Angle.DEGREE)),

@@ -285,6 +285,23 @@ _FROM_TYPED = re.compile(r"\s*(Simp|Approx)\(([^\W\d_]+)\d*'?\)\s*")
 _ACTIONS = {"Simp": Action.SIMPLIFY, "Approx": Action.APPROXIMATE}
 
 
+def _possible_source(previous: dfw.Expression, saved: dfw.Expression) -> bool:
+    """Could the typed line before an unnumbered answer be its source?
+
+    The original input may have been deleted. In poly_roots.dfw several
+    Approx(User) answers now follow a NotationDigits setting. Recomputing
+    that line in their place loses the roots. A definition simplified or
+    approximated still defines the same name.
+    """
+    if worksheet.string_line(previous.text) or dfw.setting_of(previous.text):
+        return False
+    defined = _DEFINED.match(previous.text)
+    if defined is None:
+        return True
+    result = _DEFINED.match(saved.text)
+    return result is not None and result[1] == defined[1]
+
+
 def worksheet_moves(
     sheet: dfw.Worksheet, computes: Callable[[str], bool], action: Action
 ) -> tuple[Move, ...]:
@@ -296,12 +313,14 @@ def worksheet_moves(
     annotation names; one naming an expression that is missing, or comes later, is
     appended as it is. An answer annotated as computed from a typed expression,
     `Simp(User)`, is one of the expression just before it, text aside, as it is in Derive
-    6's worksheets, and is appended as it is if that expression was not typed. Where
+    6's worksheets, and is appended as it is if that expression was not typed
+    or could not have produced the answer (see `_possible_source`). Where
     saved answers are recomputed, an expression that has none is not computed: it is a
     definition or a step of setup the worksheet's author never simplified, and
     simplifying a definition can change it.
     """
     derived: dict[int, tuple[int, Action]] = {}
+    orphaned = False
     seen: set[int] = set()
     previous: dfw.Expression | None = None
     for index, found in enumerate(sheet.objects):
@@ -317,7 +336,10 @@ def worksheet_moves(
             and previous is not None
             and previous.typed
         ):
-            derived[index] = (previous.number, _ACTIONS[typed.group(1)])
+            if _possible_source(previous, found):
+                derived[index] = (previous.number, _ACTIONS[typed.group(1)])
+            else:
+                orphaned = True
         seen.add(found.number)
         previous = found
     moves: list[Move] = []
@@ -326,7 +348,7 @@ def worksheet_moves(
             moves.append(found)
         elif index in derived:
             moves.append(Recomputed(*derived[index], found))
-        elif not derived and computes(found.text):
+        elif not derived and not orphaned and computes(found.text):
             moves.append(
                 Computed(
                     found.text,

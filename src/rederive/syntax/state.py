@@ -100,6 +100,7 @@ class FunctionInfo:
     params: tuple[str, ...] = ()
     has_body: bool = False
     variadic: bool = False
+    forward: bool = False
 
 
 @dataclass(frozen=True)
@@ -242,7 +243,7 @@ class ParseState:
     reads as a declared one; a library function is a name only before `(`, which the
     lexer asks about (`library_function`).
 
-    `restoring` is set while the state block of a worksheet is read, whose text Derive
+    `restoring` is set while a binary worksheet is read, whose text Derive
     wrote as it displays it: there a user's function name that an operand follows
     without parentheses, `k x`, is a factor, as it was when the line was saved, whatever
     the state defines later.

@@ -374,3 +374,15 @@ SESSION = APPROXIMATED[:60]
 )
 def test_approximate_mode_is_right_to_its_six_digits(text, digits, value):
     assert_close(simp(text, APPROXIMATE), value, APPROXIMATE.precision_digits)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("(-1)^23581278", "1"),
+        ("(-1)^(-10^100-1)", "-1"),
+        ("1^(10^100)", "1"),
+    ],
+)
+def test_a_unit_power_never_needs_to_build_a_large_number(text, expected):
+    assert simp(text) == expected

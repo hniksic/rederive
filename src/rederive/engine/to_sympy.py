@@ -69,10 +69,11 @@ from rederive.engine.context import (
 )
 from rederive.engine.enclosure import proved_ceiling, proved_floor, proved_sign
 from rederive.engine.fresh import forgotten
+from rederive.engine.generators import operands
 from rederive.engine.integration import integral
 from rederive.engine.matrix_factoring import reduced_echelon
 from rederive.engine.ordering import main_order
-from rederive.engine.positivity import sum_signs
+from rederive.engine.positivity import nonnegative, sum_signs
 from rederive.engine.printer import (
     HeldBase,
     WrittenBase,
@@ -803,9 +804,12 @@ class InOrderOr(sp.Or):
 
     #: Tells the printer not to sort the operands.
     in_order = True
+    keep_repeats = False
 
     def __new__(cls, *args: sp.Basic) -> sp.Basic:
-        args = tuple(dict.fromkeys(sp.sympify(arg) for arg in args))
+        args = tuple(map(sp.sympify, args))
+        if not cls.keep_repeats:
+            args = tuple(dict.fromkeys(args))
         if sp.true in args:
             return sp.true
         args = tuple(arg for arg in args if arg is not sp.false)
@@ -913,12 +917,13 @@ def _canonical(statement: sp.Basic) -> sp.Basic:
 def unwritten(expression: sp.Basic) -> sp.Basic:
     """`expression` with every conjunction and disjunction in it sympy's own, whose
     operands have no order. Relations are left alone."""
-    if isinstance(expression, (Written, WrittenOr)):
+    # The order of a solver's answers and repetitions due to rounding are
+    # for display. Truth tables need ordinary AND and OR, just as for
+    # statements entered on the worksheet.
+    if isinstance(expression, (InOrder, InOrderOr)):
         head = sp.And if isinstance(expression, sp.And) else sp.Or
         return head(*(unwritten(operand) for operand in expression.args))
-    if isinstance(expression, BooleanFunction) and not isinstance(
-        expression, (InOrder, InOrderOr)
-    ):
+    if isinstance(expression, BooleanFunction):
         operands = [unwritten(operand) for operand in expression.args]
         if any(new is not old for new, old in zip(operands, expression.args)):
             return expression.func(*operands)
@@ -971,16 +976,19 @@ def formals(head: Node, converted: Sequence[sp.Basic]) -> sp.Basic:
     return sp.Tuple(*converted)
 
 
-def programmed(node: Node) -> bool:
+def programmed(node: Node, *, include_draws: bool = False) -> bool:
     """Whether `node` holds a program: an assignment, a definition, a program
-    construct, or `exit`."""
+    construct, or `exit`. A random draw also has an effect to defer when
+    showing a definition, though it doesn't steer a program's control flow."""
     if node.kind in (Kind.ASSIGN, Kind.FUNDEF):
         return True
     if node.kind is Kind.NAME and node.value == EXIT:
         return True
-    if node.kind is Kind.CALL and str(node.children[0].value) in _STATEMENT_CALLS:
-        return True
-    return any(programmed(child) for child in node.children)
+    if node.kind is Kind.CALL:
+        name = str(node.children[0].value)
+        if name in _STATEMENT_CALLS or (include_draws and name == "RANDOM"):
+            return True
+    return any(programmed(child, include_draws=include_draws) for child in node.children)
 
 
 #: Calls that are done for their effects: the program constructs, and the built-ins
@@ -2496,12 +2504,23 @@ class Converter:
         rest = [self.convert(child) for child in node.children[1:]]
         return Assign(lhs, sp.Symbol(str(node.value)), *rest)
 
+    def converted_formals(self, head: Node) -> sp.Basic:
+        """A definition's parameters, deferring effects in default values."""
+        return formals(head, [
+            as_written(param)
+            if param.kind is Kind.ASSIGN and any(
+                programmed(value, include_draws=True) for value in param.children[1:]
+            )
+            else self.convert(param)
+            for param in head.children
+        ])
+
     def _fundef(self, node: Node) -> sp.Basic:
         """A definition, its body converted with the parameters standing for themselves;
         one that holds a program is kept as written (see `programmed`)."""
         head = node.children[0]
-        params = formals(head, self._children(head))
-        if len(node.children) > 1 and programmed(node.children[1]):
+        params = self.converted_formals(head)
+        if len(node.children) > 1 and programmed(node.children[1], include_draws=True):
             body = as_written(node.children[1])
             return FunDef(sp.Symbol(str(node.value)), params, body)
         outer = self.parameters
@@ -3654,6 +3673,27 @@ def _one(args: list) -> sp.Basic:
     return value
 
 
+def _component(func: Callable[..., sp.Basic], value: sp.Expr) -> sp.Basic:
+    """Take a real or imaginary part with roots proved real still intact.
+
+    The range proof for 4 - 3 COS(t)^2 is available here, but not to
+    SymPy. Once it splits the root into modulus and phase, the proof
+    may no longer be apparent in the expanded angle.
+    """
+    roots = {
+        part: sp.Dummy(nonnegative=True)
+        for part in operands([value], rational=True)
+        if part.is_Pow
+        and part.exp == sp.S.Half
+        and part.is_real is None
+        and nonnegative(part.base)
+    }
+    if not roots:
+        return func(value)
+    result = func(value.xreplace(roots))
+    return result.xreplace({name: root for root, name in roots.items()})
+
+
 def _direct(func: Callable[..., sp.Basic]) -> Handler:
     """A head that maps directly to a sympy function.
 
@@ -3677,6 +3717,8 @@ def _direct(func: Callable[..., sp.Basic]) -> Handler:
             return func(args[0])
         if func is sp.sqrt:
             return conv.raised(args[0], sp.S.Half)
+        if func in (sp.re, sp.im) and len(args) == 1:
+            return _component(func, args[0])
         return func(*args)
 
     return handler
@@ -4451,6 +4493,9 @@ def _random(conv: Converter, args: list) -> sp.Basic:
     draw counts as a change of the command's state (see `Store.version`), so that a
     variable whose value draws is not taken as having the value it had before.
     """
+    if conv.holding_forms:
+        # Matching the written branches of an IF must neither draw nor seed.
+        return conv.opaque("RANDOM", args)
     number = _one(args)
     context = conv.context
     if number.is_Integer:
@@ -4891,7 +4936,12 @@ def _signed_number(self: sp.Expr, positive: bool) -> bool | None:
             sign = None
         if sign is not None:
             return sign == (1 if positive else -1)
-    return _sympy_positive_negative(self, positive)
+    try:
+        return _sympy_positive_negative(self, positive)
+    except OverflowError:
+        # SymPy 1.14 (also 1.15.0rc3) can overflow the mantissa in evalf
+        # for nested exponentials. An optional sign query can go unanswered.
+        return None
 
 
 _sympy_positive_negative = sp.Expr._eval_is_extended_positive_negative

@@ -45,6 +45,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, replace
+from itertools import combinations
 from math import prod
 
 import sympy as sp
@@ -77,6 +78,7 @@ from rederive.engine.evaluate import (
     evaluate,
     exact_closed_form,
     exact_number,
+    has_deferred_draws,
     holds_itself,
     limit_by_substitution,
     moving_integrals,
@@ -524,7 +526,17 @@ def _computing(context: Context, top: Node | None = None) -> Iterator[Environmen
         top=top,
     )
     with _simplified_already.set(_Simplified()):
-        yield environment
+        try:
+            yield environment
+        except OverflowError as error:
+            # SymPy 1.14 (also 1.15.0rc3) calls evalf in is_comparable
+            # while constructing exact exponentials in gumowski2.dfw.
+            # mpmath shifts a mantissa past CPython's integer size limit.
+            # Abort that command with its effects rolled back, but don't
+            # disguise unrelated overflows as a work limit.
+            if str(error) != "too many digits in integer":
+                raise
+            raise StepLimitExceeded("Number too large to compute") from None
 
 
 def _is_content_form(expression: sp.Basic) -> bool:
@@ -2563,6 +2575,10 @@ def _evaluate(head: sp.Basic, context: Context) -> sp.Basic:
     is worked on as its definition, a floor, and an answer's floors that make up a
     `MOD` are collected into one again.
     """
+    # A deferred simulation is no ordinary function of its free names.
+    # In particular its formal derivatives have no worksheet meaning.
+    if has_deferred_draws(head):
+        return head
     written = forced(head, _constant_exponents)
     head = residues_as_floors(written)
     value = _answer_in_words(head, context)
@@ -5737,6 +5753,8 @@ class _Builder:
             isinstance(a.base if a.is_Pow else a, _COMBINATORIAL) for a in node.args
         ):
             node = bounded(node, _combinatorial)
+        if (node.is_Add or node.is_Mul) and node.has(sp.factorial) and node.has(sp.sin):
+            node = bounded(node, _reflected_factorials)
         if node.is_Add:
             return self.sum(node)
         if node.is_Mul:
@@ -5899,6 +5917,80 @@ def _decimal_coefficients(expression: sp.Basic) -> sp.Basic:
     return expression.replace(lambda e: isinstance(e, sp.Mul), spelled)
 
 
+def _reflected_factorials(expression: sp.Basic) -> sp.Basic:
+    """Reconcile x! (-x)! with pi*x/sin(pi*x) where the sine is already
+    present. Reflection alone introduces 0/0 at x = 0. Only use it when
+    the denominator cancels or was already required by the expression."""
+    if sp.count_ops(expression) > _COMBSIMP:
+        return expression
+    for factorial in sorted(expression.atoms(sp.factorial), key=sp.default_sort_key):
+        x = factorial.args[0]
+        if x.could_extract_minus_sign() or not x.free_symbols:
+            continue
+        sine = sp.sin(sp.pi * x)
+        if not expression.has(sine):
+            continue
+        pair = factorial * sp.factorial(-x)
+        # Match only factors of the terms here, never inside another call.
+        reflected = sp.pi * x / sine
+        changed = []
+        for term in sp.Add.make_args(expression):
+            factors = term.as_powers_dict()
+            if all(factors[f] == 1 for f in pair.args):
+                term = term / pair * reflected
+            elif all(factors[f] == -1 for f in pair.args):
+                term = term * pair / reflected
+            changed.append(term)
+        result = sp.Add(*changed)
+        if result != expression:
+            old = expression.as_numer_denom()[1]
+            new = result.as_numer_denom()[1]
+            if (old / new).as_numer_denom()[1].is_Number:
+                expression = result
+    return expression
+
+
+def _separate_factorials(
+    expression: sp.Basic, back: dict[sp.Basic, sp.Basic]
+) -> sp.Basic:
+    """Give -x its own name inside factorials where reflection would make
+    1/(x! (5-x)!) a sine over a polynomial, undefined at all six integers
+    where the binomial is used. Shifts on either side, such as (x+1)!/x!
+    and (5-x)!/(4-x)!, still simplify. Add the names to the substitutions
+    `back` that restore the original operands."""
+    factorials = expression.atoms(sp.factorial)
+    apart = {}
+    for left, right in combinations(factorials, 2):
+        a, b = left.args[0], right.args[0]
+        size = a + b
+        if not size.is_Integer or not a.free_symbols:
+            continue
+        _, term = a.as_coeff_Add()
+        if size >= 0:
+            if not term.could_extract_minus_sign():
+                term = -term
+        elif size == -1 and expression.is_Mul:
+            # A factor may complete the pair: x*(x-1)!*(-x)! should
+            # shift to x!*(-x)! before reflection can intervene.
+            if a + 1 in expression.args:
+                term = -term
+            elif b + 1 not in expression.args:
+                continue
+        else:
+            continue
+        if term not in apart:
+            apart[term] = sp.Dummy()
+    if apart:
+        shifted = {}
+        for factorial in factorials:
+            offset, term = factorial.args[0].as_coeff_Add()
+            if term in apart:
+                shifted[factorial] = sp.factorial(offset + apart[term])
+        expression = expression.xreplace(shifted)
+        back.update({name: term.xreplace(back) for term, name in apart.items()})
+    return expression
+
+
 def _combinatorial(expression: sp.Basic) -> sp.Basic:
     """`combsimp`, if the expression is combinatorial and small enough.
 
@@ -5931,7 +6023,20 @@ def _combinatorial(expression: sp.Basic) -> sp.Basic:
     names = kernel_names([arg for leaf in visible for arg in leaf.args], rational=True)
     names.update({k: v for k, v in leaves.items() if k not in visible})
     names = {k: v for k, v in names.items() if not k.is_Atom}
-    lowered = expression.xreplace(names)
+    # A power can supply the factor for a factorial shift too:
+    # n^(1-x)*(n-1)! = n^(-x)*n!. Keep the variable part of the
+    # exponent out of combsimp just as for an unshifted power.
+    back = {name: leaf for leaf, name in names.items()}
+    substitutions = dict(names)
+    for power, name in names.items():
+        if not power.is_Pow or not power.base.is_Symbol:
+            continue
+        offset, _ = power.exp.as_coeff_Add()
+        if offset.is_Integer and offset > 0 and sp.factorial(power.base - 1) in visible:
+            substitutions[power] = power.base * name
+            back[name] = power.base ** (power.exp - 1)
+    lowered = expression.xreplace(substitutions)
+    lowered = _separate_factorials(lowered, back)
     # A shift can consume k + 1 beside k!, but has no say in how
     # (1 - x)**(-k - 1)/(1 - x) is multiplied. Include only factors
     # or terms depending on a factorial or one of its arguments.
@@ -5944,4 +6049,4 @@ def _combinatorial(expression: sp.Basic) -> sp.Basic:
     # factorial identity. Leave its content to the arithmetic writer.
     if answer.atoms(*_COMBINATORIAL) == related.atoms(*_COMBINATORIAL):
         return expression
-    return lowered.func(separate, answer).xreplace({name: leaf for leaf, name in names.items()})
+    return lowered.func(separate, answer).xreplace(back)

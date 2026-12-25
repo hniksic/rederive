@@ -903,6 +903,137 @@ async def test_a_long_sum_of_draws_draws_for_each_term():
     assert 800 < int(total) < 1200
 
 
+@pytest.mark.parametrize("body", ["RANDOM(100)", "r", "f(i)"])
+async def test_a_simulation_draws_for_each_trial_even_beyond_the_opaque_limit(body):
+    session = Session()
+    session.author("r := RANDOM(100)")
+    session.author("f(i) := RANDOM(100)")
+    await session.simplify("RANDOM(-10)")
+    state, total = 10, 0
+    for _ in range(20_001):
+        state = (2654435721 * state + 1) % 2**32
+        total += 100 * state // 2**32
+    assert (await session.simplify(f"SUM({body}, i, 1, 20001)")).text == str(total)
+    assert session.random == state
+
+
+async def test_an_uncounted_simulation_defers_its_draws():
+    session = Session()
+    before = session.random
+    session.author("f(i, a := RANDOM(100)) := a")
+    for text in (
+        "SUM(RANDOM(2), i, 1, n)",
+        "SUM(RANDOM(2)^2/RANDOM(2), i, 1, n)",
+        "PRODUCT(RANDOM(3), i, 1, 10^9)",
+        "PRODUCT(RANDOM(3) + RANDOM(3), i, 1, 10^9)",
+        "SUM(f(i), i, 1, n)",
+        "SUM(f(i) - f(i), i, 1, n)",
+        "VECTOR(RANDOM(10), i, 1, n)",
+        "TABLE(RANDOM(10), i, 1, n)",
+    ):
+        assert (await session.simplify(text)).text == text.replace("10^9", "1000000000")
+    assert (await session.simplify("SUM(f(i, 4), i, 1, n)")).text == "4*n"
+    assert session.random == before
+
+
+async def test_a_deferred_program_that_updates_a_parameter_keeps_its_call():
+    session = Session()
+    session.author("h(k) := SUM(PROG(k := k + 1, RANDOM(k)), i, 1, n)")
+    before = session.random
+    assert (await session.simplify("h(5)")).text == "h(5)"
+    assert session.random == before
+    session.author("n := 3")
+    expected = await Session().simplify("RANDOM(6) + RANDOM(7) + RANDOM(8)")
+    assert (await session.simplify("h(5)")).text == expected.text
+    assert "k" not in session.assignments
+
+
+async def test_unreachable_draws_do_not_prevent_a_closed_form():
+    session = Session()
+    before = session.random
+    assert (await session.simplify("SUM(IF(true, 5, RANDOM(3)), i, 1, n)")).text == "5*n"
+    result = await session.simplify("PRODUCT(IF(false, RANDOM(3), 5), i, 1, n)")
+    assert result.text == "5^n"
+    assert session.random == before
+
+
+async def test_substituting_in_a_deferred_simulation_preserves_independent_draws():
+    session = Session()
+    before = session.random
+    session.author("f(t) := SUM(RANDOM(t) - RANDOM(t), i, 1, n)")
+    result = await session.simplify("SUBST(f(1000), n, 5)")
+    assert result.text == "SUM(RANDOM(1000) - RANDOM(1000), i, 1, 5)"
+    renamed = await session.simplify("SUBST(SUM(i*RANDOM(x), i, 1, n), x, i)")
+    assert renamed.text == "SUM(i_*RANDOM(i), i_, 1, n)"
+    assert session.random == before
+    assert (await session.simplify(result.text)).text == "-542"
+
+
+async def test_deferred_draws_respect_nested_bindings_and_local_assignments():
+    session = Session()
+    session.author("k := 7")
+    before = session.random
+    for body in (
+        "SUM(RANDOM(k), k, 1, 3)",
+        "VECTOR(RANDOM(5), k, 1, 2)",
+        "INT(RANDOM(5)*k, k, 0, 1)",
+        "PROG(k := 3, RANDOM(k))",
+    ):
+        total = f"SUM({body}, i, 1, n)"
+        assert (await session.simplify(total)).text == total
+        branch = await session.simplify(f"IF(x > 0, {body}, k)")
+        assert branch.text == f"IF(x > 0, {body}, 7)"
+    total = await session.simplify("SUM(SUM(RANDOM(k), k, 1, k) + k, i, 1, n)")
+    assert total.text == "SUM(SUM(RANDOM(k), k, 1, 7) + 7, i, 1, n)"
+    renamed = await session.simplify("SUBST(SUM(SUM(RANDOM(x+j),j,1,3),i,1,n),x,j)")
+    assert renamed.text == "SUM(SUM(RANDOM(j + j_), j_, 1, 3), i, 1, n)"
+    assert session.random == before
+
+
+async def test_calculus_on_deferred_draws_stays_as_written():
+    session = Session()
+    before = session.random
+    for text in (
+        "DIF(SUM(x*RANDOM(2), i, 1, n), x)",
+        "DIF(VECTOR(x*RANDOM(10), i, 1, n), x)",
+        "TAYLOR(SUM(x*RANDOM(2), i, 1, n), x, 0, 2)",
+        "LIM(SUM(x*RANDOM(2), i, 1, n), x, 0)",
+        "TAYLOR(IF(x > -1, x*RANDOM(100), 0), x, 0, 2)",
+        "LIM(IF(x > -1, x*RANDOM(100), 0), x, 0)",
+    ):
+        assert (await session.simplify(text)).text == text
+    assert session.random == before
+
+
+async def test_simplifying_a_definition_defers_draws_until_the_call():
+    session = Session()
+    before = session.random
+    session.author("h(n) := RANDOM(100)")
+    for text in (
+        "f(t) := h(t) - h(t)",
+        "g(t, a := RANDOM(20)) := a + t",
+    ):
+        assert (await session.simplify(text)).text == text
+    assert (await session.simplify("g(2, 7)")).text == "9"
+    assert session.random == before
+    assert (await session.simplify("g(2)")).text == "8"
+
+
+async def test_only_a_chosen_branch_draws():
+    session = Session()
+    before = session.random
+    for text in (
+        "IF(x > 0, RANDOM(10), 2)",
+        "IF(x > 0, RANDOM(2) - RANDOM(2), 0)",
+        "DIF(IF(x > 0, RANDOM(10), 0), x)",
+    ):
+        assert (await session.simplify(text)).text == text
+    assert (await session.simplify("IF(false, RANDOM(-7), 2)")).text == "2"
+    assert session.random == before
+    assert (await session.simplify("IF(true, RANDOM(1000), 2)")).text == "339"
+    assert session.random == 1459320721
+
+
 async def test_a_sequence_from_sines_of_multiples_of_a_phase_is_integral():
     """`TT(a, b, n)` is `(a^n - b^n)/(a - b)` for conjugate `a` and `b`, an integer."""
     assert await answers(

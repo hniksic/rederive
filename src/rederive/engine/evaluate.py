@@ -225,6 +225,7 @@ __all__ = [
     "evaluated",
     "exact_closed_form",
     "exact_number",
+    "has_deferred_draws",
     "holds_itself",
     "limit_by_substitution",
     "moving_integrals",
@@ -2095,24 +2096,6 @@ class _Evaluator(Converter):
                 return performed
         parameters, *body = node.children
         plain = Converter(self.context)
-        if body and programmed(body[0]):
-            # Running a program over symbolic parameters need not end, so the body is
-            # kept as written, and so is one that assigns or defines.
-            #
-            # Derive 6.10 runs a body that is a program as it simplifies the definition:
-            # `w(t) := PROG(n := n + 1, t)` simplifies to `w(t) := t`, adding 1 to `n`
-            # once, and later calls of `w` don't count. Rederive keeps the program, so
-            # each call counts. Derive's simplified definition no longer does what the
-            # function was written to do: after it, `w(5)` leaves `n` as it is, and a body
-            # that shows or assigns something on each call does so once, when it is
-            # defined. This departure is the maintainer's decision, made after reviewing
-            # Derive's answer; don't change it to follow Derive without asking.
-            converted = [plain.convert(child) for child in parameters.children]
-            return FunDef(
-                sp.Symbol(str(node.value)),
-                formals(parameters, converted),
-                as_written(body[0]),
-            )
         names = frozenset(parameter_names(parameters))
         inner = replace(
             self.env,
@@ -2123,10 +2106,26 @@ class _Evaluator(Converter):
             written=_unwritten(self.env.written, names),
             defining=True,
         )
+        if body and (programmed(body[0]) or _draws(body[0], inner)):
+            # Running a program over symbolic parameters need not end, so the body is
+            # kept as written, and so is one that assigns, defines or draws.
+            #
+            # Derive 6.10 runs a body that is a program as it simplifies the definition:
+            # `w(t) := PROG(n := n + 1, t)` simplifies to `w(t) := t`, adding 1 to `n`
+            # once, and later calls of `w` don't count. Rederive keeps the program, so
+            # each call counts. Derive's simplified definition no longer does what the
+            # function was written to do: after it, `w(5)` leaves `n` as it is, and a body
+            # that shows or assigns something on each call does so once, when it is
+            # defined. This departure is the maintainer's decision, made after reviewing
+            # Derive's answer; don't change it to follow Derive without asking.
+            return FunDef(
+                sp.Symbol(str(node.value)),
+                plain.converted_formals(parameters),
+                as_written(body[0]),
+            )
         written = [self.within(inner).convert(part) for part in body]
-        converted = [plain.convert(child) for child in parameters.children]
         return FunDef(
-            sp.Symbol(str(node.value)), formals(parameters, converted), *written
+            sp.Symbol(str(node.value)), plain.converted_formals(parameters), *written
         )
 
     def _performed(self, node: Node) -> sp.Basic | None:
@@ -2175,8 +2174,13 @@ class _Evaluator(Converter):
             return self._binding(name, arguments)
         if name == "SUBS" and len(arguments) == 3 and not self.env.writing:
             return self._substitution(arguments)
-        if name == "IF" and 1 <= len(arguments) <= 4 and not self.env.writing:
-            return self._conditional(node, arguments)
+        if name == "IF" and 1 <= len(arguments) <= 4:
+            if not self.env.writing:
+                return self._conditional(node, arguments)
+            test, *branches = arguments
+            return self.called(
+                node, [self._taken(test), *(self._written_body(b) for b in branches)]
+            )
         if name in PROGRAM_FUNCTIONS and not (
             self.env.runs and self.env.frame is not None
         ):
@@ -2348,6 +2352,8 @@ class _Evaluator(Converter):
         values = [sympy_of(value) for value in taken]
         written = [_assigned_value(value) for value in values]
         values = [_assigned_value(_value_of(value)) for value in values]
+        if name == "RANDOM" and self.env.writing:
+            return self.opaque(name, values)
         derived = self._derived(name, values)
         if derived is not None:
             return derived
@@ -3113,6 +3119,9 @@ class _Evaluator(Converter):
             found = self._counted(name, body, index, inner, limits, uncounted)
             if found is not None:
                 return _given(found, taken)
+        if name in _COUNTED and _draws(body, inner):
+            # Evaluating once here would reuse a single draw at every index.
+            return _given(self._standing(name, body, index, inner, limits), taken)
         if name == "LIM" and not self.env.writing:
             value = self._substituted_limit(body, index, limits, inner)
             if value is not None:
@@ -3341,7 +3350,7 @@ class _Evaluator(Converter):
                 ),
                 written,
             )
-            if not substitutable(form, written):
+            if has_deferred_draws(form) or not substitutable(form, written):
                 return None
             form = kept_apart(released(form), written)
             if form is None:
@@ -3443,7 +3452,8 @@ class _Evaluator(Converter):
                     limits,
                     at,
                     self.context,
-                    lambda: _draws(body) or _opaque(self.within(inner).convert(body)),
+                    lambda: _opaque(self.within(inner).convert(body)),
+                    draws=lambda: _draws(body, inner),
                 )
             if name == "VECTOR":
                 return Vector(*(at(value) for value in steps(limits)))
@@ -3575,8 +3585,38 @@ class _Evaluator(Converter):
     ) -> sp.Basic:
         """A call of a binding built-in left standing, its body as written: its names
         substituted, nothing in it entered, decided or done."""
-        written = self.within(replace(inner, writing=True)).convert(body)
-        return self.opaque(name, [_value_of(written), index, *limits])
+        evaluator = self.within(replace(inner, writing=True))
+        return self.opaque(name, [evaluator._written_body(body), index, *limits])
+
+    def _written_body(self, body: Node) -> sp.Basic:
+        """A deferred body or conditional branch, in writing mode."""
+        if not _draws(body, self.env):
+            return _value_of(self.convert(body))
+        if self.env.in_call and not self.env.bindings.keys().isdisjoint(
+            assigned_names(body)
+        ):
+            # An assignment needs the parameter's cell, not just its
+            # current value. Keep the enclosing program call intact.
+            raise _Undecided
+        # Even opaque calls would cancel in RANDOM(n) - RANDOM(n).
+        # Keep the syntax and the order of the draws, with the names
+        # still available to substitutions and index renaming.
+        names = sorted(_drawing_names(body))
+        cls = UndefinedFunction(
+            f"DRAWS_{next(_SUSPENSIONS)}",
+            bases=(_DrawingBody,),
+            __dict__={"node": body, "names": names},
+        )
+        values = []
+        for name in names:
+            variable = Node(Kind.NAME, 0, 0, (), name)
+            # A stored expression that draws must also be read anew per trial.
+            if _draws(variable, self.env):
+                value = self.symbol(name)
+            else:
+                value = self._name(variable)
+            values.append(_assigned_value(_value_of(value)))
+        return cls(*values)
 
     def _sorted(self, arguments: list[Node]) -> sp.Basic | None:
         """`SORT(v, p, x, y)`: the vector or set `v` sorted by the test `p`, in which
@@ -5900,6 +5940,81 @@ _OTHERS: dict[int, tuple[Node, Native]] = {}
 _STATEMENTS: dict[int, tuple[Node, Native]] = {}
 
 
+class _DrawingBody(WrittenBase):
+    """A distinct occurrence of a deferred simulation's body (see `_standing`)."""
+
+    names: Sequence[str]
+
+    def shown(self, context: Context) -> Node:
+        values = dict(zip(type(self).names, self.args, strict=True))
+        node = type(self).node
+        taken = _names_in_tree(node)
+        for value in self.args:
+            taken.update(_symbol_names(value))
+        return _fill(node, values.get, context, taken, {})[0]
+
+
+def _drawing_scope(node: Node) -> tuple[set[str], range]:
+    """Local names and the child positions they cover in a deferred call.
+
+    Include the index itself. Limits normally belong to the outer scope.
+    """
+    if node.kind is Kind.CALL:
+        head, *args = node.children
+        name = str(head.value)
+        if name in BINDING_FUNCTIONS and len(args) >= 2:
+            end = len(node.children) if name in BINDING_THROUGHOUT else 3
+            return set(_variables_of(args[1]) or ()), range(1, end)
+        if name == "SORT" and len(args) == 4:
+            return _names_in_tree(args[2]) | _names_in_tree(args[3]), range(2, 5)
+        if name == "PROG":
+            return assigned_names(node), range(1, len(node.children))
+    return set(), range(0)
+
+
+def _drawing_names(node: Node) -> set[str]:
+    """Only free names are arguments of a deferred body."""
+    if node.kind is Kind.NAME:
+        return _names_in_tree(node)
+    if node.kind in (Kind.FUNDEF, Kind.DOMAIN):
+        return set()
+    bound, places = _drawing_scope(node)
+    found = set()
+    for index, child in enumerate(node.children):
+        if not index and node.kind in (Kind.CALL, Kind.APPLY, Kind.FUNCPOW, Kind.ASSIGN):
+            continue
+        names = _drawing_names(child)
+        found.update(names - bound if index in places else names)
+    return found
+
+
+def _drawing_locals(
+    node: Node,
+    bound: set[str],
+    places: range,
+    value_of: Callable[[str], sp.Basic | None],
+    local: Mapping[str, str],
+    taken: set[str],
+) -> dict[str, str]:
+    """Shadow outer bindings and rename indices that would capture a free name."""
+    inner = dict(local)
+    introduced = set()
+    for name in _names_written([node.children[i] for i in places]) - bound:
+        if name in local:
+            continue
+        value = value_of(name)
+        if value is not None:
+            introduced.update(_symbol_names(value))
+    for name in sorted(bound):
+        fresh = name
+        if name in introduced:
+            while fresh in taken:
+                fresh += "_"
+            taken.add(fresh)
+        inner[name] = fresh
+    return inner
+
+
 class Suspended(AppliedUndef):
     """A conditional with an undecided test, as a function of its variables.
 
@@ -5945,6 +6060,15 @@ class Suspended(AppliedUndef):
             return None
 
 
+def has_deferred_draws(value: sp.Basic) -> bool:
+    """Whether calculus could differentiate a simulation or draw during a trial
+    substitution. A suspended conditional keeps its branches in its display."""
+    return value.has(_DrawingBody) or (
+        value.has(Suspended)
+        and any(type(part).display.has(_DrawingBody) for part in value.atoms(Suspended))
+    )
+
+
 def branched(found: Suspended) -> sp.Piecewise | None:
     """The suspended conditional `found` as a `Piecewise` of its evaluated branches, or
     None if it can't be one.
@@ -5977,7 +6101,7 @@ def branched(found: Suspended) -> sp.Piecewise | None:
     env = _at(cls.environment, written) if written else cls.environment
     try:
         with _deep():
-            if _defines(test_node):
+            if _defines(test_node) or any(_draws(branch, env) for branch in branches):
                 return None
             test = _value_of(_Evaluator(env).convert(test_node))
             evaluator = _Evaluator(env)
@@ -6289,6 +6413,10 @@ _WRITTEN_OUT = 1000
 #: bounds the work, as each term is evaluated on its own.
 _WRITTEN_OUT_OPAQUE = 20000
 
+#: A simulation has no closed form. Allow the 100,000 trials used by
+#: approxpi in titbits3.dfw, still bounding the list of terms we build.
+_WRITTEN_OUT_DRAWS = 100_000
+
 
 def counted_total(
     name: str,
@@ -6296,6 +6424,8 @@ def counted_total(
     at: Callable[[sp.Basic], sp.Basic],
     context: Context,
     opaque: Callable[[], bool],
+    *,
+    draws: Callable[[], bool] | None = None,
 ) -> sp.Basic | None:
     """A counted `SUM` or `PRODUCT`: the terms at each value, added or multiplied.
 
@@ -6309,21 +6439,30 @@ def counted_total(
 
     A range of more than `_WRITTEN_OUT` values is written out only if the summand is
     `opaque`, up to `_WRITTEN_OUT_OPAQUE` values: sympy could only write it out too,
-    without evaluating the terms.
+    without evaluating the terms. A body that draws random numbers instead
+    has its own limit and must never be evaluated just to test for opacity.
     """
     backwards = False
     if len(limits) == 1 and isinstance(limits[0], (Vector, SetOf)):
         values = steps(limits)
     elif len(limits) == 3:
         run = run_of(*limits, _WRITTEN_OUT_OPAQUE)
+        if run is None and draws and draws():
+            run = run_of(*limits, _WRITTEN_OUT_DRAWS)
         if run is None:
             return None
         values, backwards = run
     elif len(limits) in (1, 2):
         low, high = limits if len(limits) == 2 else (sp.Integer(1), *limits)
+        # A short range evaluates the body at each index regardless.
+        # Only walk the definitions for draws if the range needs it.
         run = _run_of(low, high, _WRITTEN_OUT)
-        if run is None and _run_of(low, high, _WRITTEN_OUT_OPAQUE) and opaque():
-            run = _run_of(low, high, _WRITTEN_OUT_OPAQUE)
+        if run is None and draws and draws():
+            run = _run_of(low, high, _WRITTEN_OUT_DRAWS)
+        elif run is None:
+            longer = _run_of(low, high, _WRITTEN_OUT_OPAQUE)
+            if longer and opaque():
+                run = longer
         if run is None:
             return None
         values, backwards = run
@@ -6348,12 +6487,47 @@ def counted_total(
     return divided(sp.Integer(1), total) if backwards else total
 
 
-def _draws(node: Node) -> bool:
-    """Whether `node` calls `RANDOM`, so that a sum of it must draw for each term: as
-    one expression over a symbolic index it would draw once."""
-    if node.kind is Kind.CALL and node.children and node.children[0].value == "RANDOM":
-        return True
-    return any(_draws(child) for child in node.children if isinstance(child, Node))
+def _draws(node: Node, env: Environment) -> bool:
+    """Whether a binding call's body may draw random numbers. Look through
+    stored expressions and helper functions, stopping at recursive calls."""
+    calls: set[tuple[str, int]] = set()
+    names: set[str] = set()
+
+    def draws(part: Node, bound: frozenset[str]) -> bool:
+        children = part.children
+        if part.kind is Kind.CALL:
+            head, children = children[0], children[1:]
+            name = str(head.value)
+            if name == "RANDOM":
+                return True
+            if name == "IF" and 2 <= len(children) <= 4:
+                test = children[0]
+                if test.kind is Kind.NAME and test.value in ("true", "false"):
+                    branch = 1 if test.value == "true" else 2
+                    return branch < len(children) and draws(children[branch], bound)
+            # The same function can be called both with and without a
+            # default argument that draws a number.
+            call = (name, len(children))
+            if call not in calls:
+                calls.add(call)
+                definition = env.context.function(name)
+                if definition:
+                    local = bound.union(definition.names)
+                    for default in definition.defaults[len(children) :]:
+                        if default is not None and draws(default, local):
+                            return True
+                    if definition.body and draws(definition.body, local):
+                        return True
+        elif part.kind is Kind.NAME:
+            name = str(part.value)
+            if name not in bound and name not in names:
+                names.add(name)
+                assigned = env.context.assigned(name)
+                if assigned is not None and draws(assigned, bound):
+                    return True
+        return any(draws(child, bound) for child in children)
+
+    return draws(node, env.bound.union(env.bindings))
 
 
 def _opaque(summand: sp.Basic) -> bool:
@@ -6978,22 +7152,43 @@ def _filled(
 
 
 def _fill(
-    node: Node, value_of: Callable[[str], sp.Basic | None], context: Context
+    node: Node,
+    value_of: Callable[[str], sp.Basic | None],
+    context: Context,
+    taken: set[str] | None = None,
+    local: Mapping[str, str] | None = None,
 ) -> tuple[Node, bool | int]:
     """`_filled`, and whether the tree is a value put in for a name, or a product or
-    quotient whose sign was taken out of such a value (see `_signed_out`)."""
+    quotient whose sign was taken out of such a value (see `_signed_out`).
+
+    For a deferred simulation, `local` maps the bound names to their spelling
+    here and `taken` reserves names when a substitution requires renaming.
+    """
     if node.kind is Kind.NAME:
-        value = value_of(str(node.value))
+        name = str(node.value)
+        if local and name in local:
+            if local[name] == name:
+                return node, False
+            return replace(node, value=local[name], surface=None), False
+        value = value_of(name)
         if value is None:
             return node, False
         return _value_tree(value, context), True
     if not node.children or node.kind in (Kind.FUNDEF, Kind.DOMAIN):
         return node, False
     kept = 1 if node.kind in (Kind.CALL, Kind.APPLY, Kind.FUNCPOW, Kind.ASSIGN) else 0
+    inner, places = local, range(0)
+    if local is not None and taken is not None:
+        if node.kind is Kind.ASSIGN and node.children[0].value in local:
+            kept = 0  # Rename a local assignment's target along with its uses.
+        bound, places = _drawing_scope(node)
+        if bound:
+            inner = _drawing_locals(node, bound, places, value_of, local, taken)
     children = list(node.children[:kept])
     inserted: list[bool | int] = [False] * kept
-    for child in node.children[kept:]:
-        filled, put = _fill(child, value_of, context)
+    for index, child in enumerate(node.children[kept:], kept):
+        scope = inner if index in places else local
+        filled, put = _fill(child, value_of, context, taken, scope)
         children.append(filled)
         inserted.append(put)
     if all(new is old for new, old in zip(children, node.children, strict=True)):

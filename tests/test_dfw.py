@@ -727,3 +727,97 @@ def test_derive_6_spellings_read_as_the_names_they_stand_for(text, expected):
     state = ParseState()
     state.declare(SettingDeclaration("InputMode", str(InputMode.WORD)))
     assert write_expression(parse_expression(text, state).node) == expected
+
+
+async def test_a_variable_used_before_a_function_took_its_name(session, file):
+    """The Wronskian worksheet solves for y, then declares y(x)."""
+    sheet = Sheet(state=["y(x):="])
+    sheet.expression("y*(2*t+5)-t*z*(t+5)+10*t^2=0")
+    sheet.expression("SOLVE((y-50)/(5*(t+5))-y/(5*t)=c,y)")
+    sheet.expression("y - 50 = c")
+    sheet.expression("y + 1")
+    sheet.expression("2*y")
+    sheet.expression("y^2")
+    sheet.expression("[y,y]")
+    sheet.expression("y(x):=")
+    sheet.expression("y(t)")
+    sheet.write(file)
+    assert not session.load(file)
+    assert (await session.simplify("#2")).text == "y = -t*(c*(t + 5) + 10)"
+    assert texts(session)[2:7] == ["y - 50 = c", "y + 1", "2*y", "y^2", "[y, y]"]
+    assert session.entries[8].node.kind.name == "CALL"
+    assert (await session.simplify("#3")).text == "y - 50 = c"
+    assert (await session.simplify("#4")).text == "y + 1"
+    assert (await session.simplify("#6")).text == "y^2"
+    assert not session.state.restoring
+    saved = file.with_suffix(".mth")
+    session.save(saved)
+    again = Session()
+    assert not again.load(saved)
+    assert texts(again) == texts(session)
+
+
+async def test_a_cleared_function_is_declared_again_on_reload(session, tmp_path):
+    session.author("[2*f + 3, 5/f - x, -f - 2]")
+    session.author("F(x) := x^2")
+    await session.simplify("#1")
+    session.clear_functions()
+    path = tmp_path / "cleared.mth"
+    session.save(path)
+    again = Session()
+    assert not again.load(path)
+    assert write_expression(again.entries[-1].node) == session.entries[-1].text
+
+
+def test_a_forward_call_and_a_signed_argument_after_the_definition(session, tmp_path):
+    path = tmp_path / "calls.mth"
+    path.write_text(
+        "f(-2)\nf - 2\nf^2 + 1\nf^2(x)\nf(x) := x^2\nf - 2\nf^2(x) + (f) - 2\n"
+    )
+    assert not session.load(path)
+    assert texts(session) == [
+        "f(-2)",
+        "f - 2",
+        "f^2 + 1",
+        "f^2(x)",
+        "f(x) := x^2",
+        "f(-2)",
+        "f^2(x) + f - 2",
+    ]
+
+
+async def test_a_greek_variable_and_the_builtin_have_distinct_saved_glyphs(session, file):
+    Sheet(state=["f(x):=Γ·x + \ue7c4(x)"]).write(file)
+    assert not session.load(file)
+    assert write_expression(session.functions["f"].body) == "Gamma*x + GAMMA(x)"
+    assert (await session.simplify("Γ(5)")).text == "24"
+
+
+async def test_memory_full_in_the_state_does_not_replace_a_formula(session, file):
+    sheet = Sheet(state=["f(x):=Memory Full", "a:=Memory·Full", 'b:="Memory Full"'])
+    sheet.expression("f(x):=x^2")
+    sheet.expression("a:=5")
+    sheet.write(file)
+    assert session.load(file).not_restored == ["f", "a"]
+    assert (await session.simplify("f(a)")).text == "25"
+    assert (await session.simplify("b")).text == '"Memory Full"'
+    assert Session().load_utility(file).unreadable == ["f", "a"]
+
+
+async def test_saved_derive_6_sine_and_cosine_integrals(session, file):
+    state = [
+        (
+            "SI(z):=PROG(IF(z = ∞, RETURN \ue7c2/2), IF(z = -∞, RETURN - \ue7c2/2),"
+            " ∫(SIN(z·t_)/t_, t_, 0, 1))"
+        ),
+        (
+            "CI(z):=PROG(IF(z = ∞, RETURN 0), IF(z = -∞, RETURN \ue7c2·\ue7c1),"
+            " \ue7c3 + LN(z) + ∫((COS(z·t_) - 1)/t_, t_, 0, 1))"
+        ),
+    ]
+    Sheet(state=state).write(file)
+    assert not session.load(file)
+    assert not session.functions
+    assert (await session.simplify("[SI(inf), CI(-inf)]")).text == "[pi/2, #i*pi]"
+    Sheet(state=[state[1].replace("RETURN 0", "RETURN 1")]).write(file)
+    assert session.load(file).refused == ["CI"]

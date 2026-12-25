@@ -962,7 +962,7 @@ repository root.
 | Property | Evidence |
 |---|---|
 | Application and toolkit import isolation | [Package tests](../tests/test_packages.py) in fresh interpreters |
-| Preservation of expression structure, spans and worksheet representation | [Answer round trips](../tests/test_answer_round_trip.py), [printer tests](../tests/test_engine_printer.py) and [worksheet tests](../tests/test_worksheets.py) |
+| Preservation of expression structure, spans and worksheet representation | [Answer round trips](../tests/test_answer_round_trip.py), [printer tests](../tests/test_engine_printer.py), [worksheet loading](../tests/test_worksheets.py) and [calculations from saved worksheets](../tests/test_worksheet_corpus.py) |
 | Arithmetic equivalence, admissible changes of basis and domain restrictions | [Coordinate tests](../tests/test_coordinates.py), [logarithm tests](../tests/test_logarithm_coordinates.py), [wave identities](../tests/test_wave_laws.py) and [solver tests](../tests/test_solve.py) |
 | Stability under fresh evaluation and bounded work | [Value construction](../tests/test_value_construction.py), [reader tests](../tests/test_value_reader.py), [statement tests](../tests/test_statement_forms.py), [idempotence tests](../tests/test_idempotence.py), [shipped expressions](../tests/test_simplify_corpus.py), [generated wave cases](../tools/test_wave_readback.py) and [budget tests](../tests/test_budget.py) |
 | Numerical sampling, geometry, parameter binding and backend behavior | [Plot tests](../tests/test_plot.py), [slider tests](../tests/test_plot_sliders.py) and [browser plot tests](../tests/test_plot_web.py) |
