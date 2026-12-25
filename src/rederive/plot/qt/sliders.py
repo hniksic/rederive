@@ -15,6 +15,7 @@ import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtWidgets
 
 from rederive.plot import evaluate
+from rederive.plot.model import offset_ticks
 from rederive.plot.qt import theme
 from rederive.plot.qt.sheets import pressed
 from rederive.plot.sliders import (
@@ -92,8 +93,17 @@ class NamedAxis(pg.AxisItem):
         picked: Callable[[str], None],
     ) -> None:
         super().__init__(edge)
+        self.enableAutoSIPrefix(False)
         self._offered, self._picked = offered, picked
         self.menu = QtWidgets.QMenu()
+
+    def tickStrings(self, values: Any, scale: float, spacing: float) -> list[str]:
+        # AxisItem omits both endpoint labels if they extend outside its
+        # bounds, so each visible tick must stand on its own.
+        labels = offset_ticks(values, spacing, relative=False)
+        if labels is not None:
+            return labels
+        return super().tickStrings(values, scale, spacing)
 
     def show_names(self, names: str, bare: bool = False) -> None:
         """Label the axis with `names`, and with the sign of a menu if they have one,

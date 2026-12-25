@@ -50,6 +50,7 @@ __all__ = [
     "kept_ranges",
     "names_in",
     "naming",
+    "offset_ticks",
     "pointed",
     "polar_axes",
     "reading",
@@ -251,6 +252,20 @@ def reading(value: float) -> str:
     if not math.isfinite(value):
         return "undefined"
     return FORMAT.format(value)
+
+
+def offset_ticks(
+    values: Sequence[float], spacing: float, *, relative: bool = True
+) -> list[str] | None:
+    """Give tight ticks enough digits to tell them apart. Where the first
+    label is guaranteed visible, show the rest as offsets to save space."""
+    if len(values) < 2 or not spacing or abs(values[0]) < abs(spacing) * 1e5:
+        return None
+    base = float(values[0])
+    digits = min(17, 2 + math.ceil(math.log10(abs(base)) - math.log10(abs(spacing))))
+    if not relative:
+        return [f"{v:.{digits}g}" for v in values]
+    return [f"{base:.{digits}g}", *(f"{v - base:+.4g}" for v in values[1:])]
 
 
 def roughly(value: float) -> str:

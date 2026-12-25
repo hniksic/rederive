@@ -34,7 +34,8 @@ from typing import Any
 
 import numpy as np
 
-from rederive.plot import evaluate, resample, view
+from rederive.plot import box as boxes
+from rederive.plot import evaluate, resample, tracing, view
 from rederive.plot.contour import contour
 from rederive.plot import surface as geometry
 from rederive.plot.model import (
@@ -43,9 +44,7 @@ from rederive.plot.model import (
     Surface,
     naming,
     pointed,
-    reading,
     roughly,
-    written,
 )
 from rederive.plot.protocol import PARAMETRIZED, SPATIAL, PlotKind
 from rederive.plot.web import protocol
@@ -169,7 +168,12 @@ def _sampled(
         work = resample.job(
             plot, request.xrange, request.yrange, request.size, request.degrees
         )
-        return answer | _drawn(held, plot, work, request, post)
+        result = _drawn(held, plot, work, request, post)
+        if plot.kind not in FIELDS and result.get("bounds"):
+            here = request.xrange, request.yrange
+            result["sampledView"] = [*request.xrange, *request.yrange]
+            result["outside"] = view.fitting(result["xs"], result["ys"], here) is not None
+        return answer | result
     except Exception as error:  # reported as the curve's trouble
         return answer | {"shape": STROKE, "trouble": _said(error)}
 
@@ -226,7 +230,7 @@ def _path(
         _stroke(sampled.xs, sampled.ys)
         | _empty(plot, sampled.xs, sampled.ys, request)
         | {
-            "ts": np.ascontiguousarray(sampled.ts, dtype=np.float32).ravel(),
+            "ts": np.ascontiguousarray(sampled.ts, dtype=np.float64).ravel(),
             "trange": [float(trange[0]), float(trange[1])],
             "spelled": [text for _, text in spelled],
             "words": said,
@@ -287,14 +291,14 @@ def _about(request: Sample) -> dict[str, Any]:
 
 
 def _stroke(xs: Any, ys: Any) -> dict[str, Any]:
-    """Convert two arrays to the page's format: 1-D, contiguous, float32.
+    """Convert two arrays to the page's format: 1-D, contiguous, float64.
 
-    Single precision is plenty for a screen. A contiguous 1-D array crosses as one
+    A small span far from zero needs double precision. A 1-D array crosses as one
     typed array with a single copy, while more dimensions would become nested JS lists.
     """
     return {
-        "xs": np.ascontiguousarray(xs, dtype=np.float32).ravel(),
-        "ys": np.ascontiguousarray(ys, dtype=np.float32).ravel(),
+        "xs": np.ascontiguousarray(xs, dtype=np.float64).ravel(),
+        "ys": np.ascontiguousarray(ys, dtype=np.float64).ravel(),
         "bounds": _bounds(xs, ys),
     }
 
@@ -415,7 +419,7 @@ def _built(
             for value in (span.low, span.high, span.inner_low, span.inner_high)
         ],
         "clipped": bool(clipped),
-    } | _box(box)
+    } | boxes.describe(box)
 
 
 def _carved(
@@ -441,7 +445,7 @@ def _carved(
         "spelled": [],
         "clipped": False,
         "empty": not drawn.faces.size,
-    } | _box(box)
+    } | boxes.describe(box)
 
 
 def _arrays(surface: Gridded, drawn: geometry.Drawing) -> dict[str, Any]:
@@ -479,50 +483,6 @@ def _about_solid(request: Grid) -> dict[str, Any]:
         "words": "",
         "empty": False,
     }
-
-
-def _box(box: geometry.Box) -> dict[str, Any]:
-    """Describe the box the vertices are placed in.
-
-    World units are for drawing (the fixed cube the three ranges are stretched onto);
-    data units are for display, as in the desktop's box fields and axis labels.
-
-    Display values and tick labels are formatted here with the same function the
-    desktop uses, so both show numbers identically. Each tick carries its world
-    coordinate, so the page only has to project it.
-    """
-    return {
-        "world": float(geometry.WORLD),
-        "center": [float(value) for value in box.center],
-        "lengths": [float(value) for value in box.lengths],
-        "zrange": [float(box.z[0]), float(box.z[1])],
-        "ranges": _flat(box.spans),
-        "reading": {
-            "center": [written(value) for value in box.center],
-            "lengths": [written(value) for value in box.lengths],
-            "z": [written(box.z[0]), written(box.z[1])],
-        },
-        "rays": [float(value) for value in geometry.rays(box).ravel()],
-        "ticks": {
-            "x": _marks(box.x, box.across),
-            "y": _marks(box.y, box.along),
-            "z": _marks(box.z, box.up),
-        },
-    }
-
-
-def _marks(
-    span: tuple[float, float], place: Callable[..., Any]
-) -> list[dict[str, Any]]:
-    """Return the ticks of one axis, each with its world coordinate and label.
-
-    Tick positions come from `plot/surface.py` and labels from `written`, as for the
-    desktop, so the page formats nothing.
-    """
-    return [
-        {"at": float(place(value)), "text": written(value)}
-        for value in geometry.ticks(span[0], span[1])
-    ]
 
 
 def _undrawn() -> dict[str, Any]:
@@ -579,61 +539,21 @@ def _traced(held: Closures, request: Trace) -> dict[str, Any]:
         "plot": request.plot,
         "generation": request.generation,
         "reply": "trace",
+        "revision": request.revision,
         "at": float(request.at),
         "found": False,
         "point": "",
         "words": "",
     }
     try:
-        return answer | _read(plot, request)
+        value = tracing.read(plot, request.at, request.degrees)
+        answer["words"] = value.words
+        if value.point is not None:
+            x, y = value.point
+            answer.update(found=True, x=x, y=y, point=pointed(x, y))
+        return answer
     except Exception as error:
         return answer | {"words": f"{plot.label}: {_said(error)}"}
-
-
-def _read(plot: Riding, request: Trace) -> dict[str, Any]:
-    """Evaluate one point of a curve according to its kind."""
-    at = float(request.at)
-    if plot.kind in PARAMETRIZED:
-        assert plot.pair is not None
-        horizontal, vertical = evaluate.placed(plot.pair, plot.polar, request.degrees)
-        x, y = _one(horizontal, at), _one(vertical, at)
-        if not (np.isfinite(x) and np.isfinite(y)):
-            return {"words": _lost(plot, plot.parameter, at)}
-        radius = ""
-        if plot.kind is PlotKind.POLAR and plot.closure is not None:
-            radius = f"   {plot.coordinate} = {reading(_one(plot.closure, at))}"
-        said = (
-            f"Tracing {plot.named}   {plot.parameter} = {reading(at)}"
-            f"{radius}   x = {reading(x)}   y = {reading(y)}"
-        )
-        return _at(x, y, said)
-    assert plot.closure is not None
-    y = _one(plot.closure, at)
-    if not np.isfinite(y):
-        return {"words": _lost(plot, plot.variable, at)}
-    said = (
-        f"Tracing {plot.named}   {plot.variable} = {reading(at)}   y = {reading(y)}"
-    )
-    return _at(at, y, said)
-
-
-def _at(x: float, y: float, said: str) -> dict[str, Any]:
-    return {
-        "found": True,
-        "x": float(x),
-        "y": float(y),
-        "point": pointed(x, y),
-        "words": said,
-    }
-
-
-def _lost(plot: Riding, name: str, at: float) -> str:
-    """Describe a trace position where the curve has no real, finite value.
-
-    Tracing is how removable singularities are found, so this is a result, not an
-    error.
-    """
-    return f"Tracing {plot.named}: not real and finite at {name} = {reading(at)}"
 
 
 def _found(held: Closures, request: Features) -> dict[str, Any]:
@@ -649,6 +569,7 @@ def _found(held: Closures, request: Features) -> dict[str, Any]:
         "plot": request.plot,
         "generation": request.generation,
         "reply": "features",
+        "revision": request.revision,
         "features": [],
         "words": "",
     }
@@ -661,21 +582,14 @@ def _found(held: Closures, request: Features) -> dict[str, Any]:
             xs, ys, made, [one.closure for one in others if one.closure is not None]
         )
         crossed = [naming(one.label, one.text) for one in others]
-        return answer | {"features": [_feature(one, crossed) for one in found]}
+        answer["features"] = [
+            dict(x=float(one.x), y=float(one.y),
+                 words=tracing.feature(plot.variable, one, crossed))
+            for one in found
+        ]
+        return answer
     except Exception as error:
         return answer | {"words": f"{plot.label}: {_said(error)}"}
-
-
-def _feature(found: Any, crossed: list[str]) -> dict[str, Any]:
-    """Describe one notable point as the status line shows it."""
-    where = f"at x = {reading(found.x)}"
-    if found.kind is not evaluate.CROSSING:
-        said = f"{found.kind} {where}"
-    elif 0 <= found.other < len(crossed):
-        said = f"intersection with {crossed[found.other]} {where}"
-    else:
-        said = f"intersection {where}"
-    return {"x": float(found.x), "y": float(found.y), "words": said}
 
 
 # -- plot records --------------------------------------------------------------
@@ -788,14 +702,6 @@ def _reading_of(plot: Plot) -> str:
     if plot.kind is PlotKind.DATA:
         return "table"
     return "closure"
-
-
-def _one(f: Callable[..., np.ndarray], at: float) -> float:
-    """Evaluate a closure at one point, returning NaN where it has no value."""
-    try:
-        return float(np.asarray(f(np.array([at], dtype=np.float64)))[0])
-    except Exception:
-        return float("nan")
 
 
 def _nothing(*_arguments: Any) -> None:

@@ -35,13 +35,13 @@ const TICK = '✓';
 // for Shift, which is how `+` reaches a keyboard that spells it as a shifted
 // `=`. The `+` between a modifier and its key is found before the key's last
 // character, since the key may be `+` itself, as in `+` and `Ctrl++`.
-function matches(key, event) {
+function matches(key, event, relaxed) {
   const at = key.length > 1 ? key.lastIndexOf('+', key.length - 2) : -1;
   const wanted = key.slice(at + 1);
   const parts = at < 0 ? [] : key.slice(0, at).split('+');
   for (const [name, held] of Object.entries(HELD)) {
     const asked = parts.includes(name);
-    if (asked !== Boolean(event[held]) && (asked || name !== 'Shift')) return false;
+    if (asked !== Boolean(event[held]) && (asked || name !== 'Shift' || !relaxed || wanted.length !== 1)) return false;
   }
   return wanted.length === 1
     ? wanted.toLowerCase() === event.key.toLowerCase()
@@ -57,10 +57,14 @@ function matches(key, event) {
 // happen - it cancels the thing the browser was about to offer - so the ladder
 // does not claim it and `evented` below is how the pane hears it instead.
 export function pressed(commands, event) {
-  for (const one of commands) {
-    if (one.event) continue;
-    for (const key of one.keys) {
-      if (matches(key, event)) return one.name;
+  // Shift-Backspace must win over Backspace, but a layout may need
+  // Shift to produce a character such as +.
+  for (const relaxed of [false, true]) {
+    for (const one of commands) {
+      if (one.event) continue;
+      for (const key of one.keys) {
+        if (matches(key, event, relaxed)) return one.name;
+      }
     }
   }
   return null;
@@ -91,10 +95,11 @@ export function evented(commands, name) {
 // pane is the side that hears a toggle change and has to light it.
 export function bar(where, commands, run, open = null) {
   const buttons = new Map();
-  for (const one of commands) {
+  for (const one of [...commands].sort((a, b) => a.order - b.order)) {
     if (!one.bar && !one.icon) continue;
     const button = document.createElement('button');
     button.className = 'plot-toggle';
+    if (one.danger) button.classList.add('danger');
     if (one.icon) {
       button.classList.add('plot-icon');
       button.innerHTML = DRAWINGS[one.icon];
@@ -203,66 +208,111 @@ export function unfold(where, button, entries, run) {
   );
 }
 
-// A menu put up inside `where`, at the point `at` gives for how wide it came
-// out, in the page's coordinates. A press anywhere but on `button` takes it
-// away, and so does choosing one of its entries.
+export function editable(target) {
+  return target && (target.isContentEditable || target.matches('input,textarea,select'));
+}
+
+// Keep each level inside the canvas, with its own scrolling and keyboard focus.
+// Siblings of the parent menu escape its scroll clip.
+let current = null;
+
+export function dismiss(pane) {
+  if (current && current.pane === pane) current.close();
+}
+
 function raised(where, entries, run, button, at) {
+  if (current) current.close();
+  const pane = where.closest('.plot-pane');
   const box = where.getBoundingClientRect();
-  const element = document.createElement('div');
-  element.className = 'plot-menu';
-  const away = (press) => {
-    if (press !== undefined && button !== null && button.contains(press.target)) {
-      return;
-    }
-    element.remove();
-    window.removeEventListener('pointerdown', away, true);
-    if (button !== null) dropped.delete(button);
+  const levels = [];
+  const trim = (count) => {
+    while (levels.length > count) levels.pop().remove();
   };
-  for (const entry of entries) element.appendChild(line(entry, run, () => away()));
-  // In the capture phase, so that a click anywhere else takes the menu away
-  // before whatever was under it hears the press.
-  window.addEventListener('pointerdown', away, true);
-  where.appendChild(element);
-  place(element, box, at(element.offsetWidth));
-  if (button !== null) dropped.set(button, () => away());
-  return element;
-}
-
-// Where a menu stands: at the point asked for, and back inside the picture
-// wherever that would put an entry outside it. The element it is put in has
-// its overflow clipped - a pane is a window and a picture does not spill out of
-// one - so a menu hanging over the edge is a menu whose last entries cannot be
-// read or reached. Measured after it is in the DOM, since how tall it is is how
-// many entries the description gave it.
-//
-// For the same reason its submenus open to the left where there is no room for
-// them on the right, as a menu dropped from the end of the tool row often has
-// none.
-function place(element, box, point) {
-  const wide = element.offsetWidth;
-  const tall = element.offsetHeight;
-  const left = Math.max(0, Math.min(point.left - box.left, box.width - wide));
-  const top = Math.max(0, Math.min(point.top - box.top, box.height - tall));
-  element.style.left = `${left}px`;
-  element.style.top = `${top}px`;
-  const deepest = Math.max(0, ...[...element.querySelectorAll('.plot-deeper')].map(
-    (deeper) => measured(deeper),
-  ));
-  const cramped = left + wide + deepest > box.width && left >= deepest;
-  element.classList.toggle('leftward', cramped);
-}
-
-// How wide a submenu comes out, which it has no width to say while it is
-// hidden, as it is until the pointer is over its entry.
-function measured(deeper) {
-  deeper.style.display = 'block';
-  const wide = deeper.offsetWidth;
-  deeper.style.display = '';
-  return wide;
+  const outside = (event) => {
+    if (button?.contains(event.target)) return;
+    if (!levels.some((level) => level.contains(event.target))) close(false);
+  };
+  const close = (focus = true) => {
+    trim(0);
+    window.removeEventListener('pointerdown', outside, true);
+    if (button) dropped.delete(button);
+    current = null;
+    if (focus) pane.focus();
+  };
+  const open = (items, parent = null) => {
+    const depth = levels.length;
+    const list = document.createElement('div');
+    levels.push(list);
+    list.className = 'plot-menu';
+    list.role = 'menu';
+    list.tabIndex = -1;
+    list.addEventListener('pointerdown', (event) => event.preventDefault());
+    for (const entry of items) {
+      const row = line(entry);
+      list.appendChild(row);
+      if (!entry.enabled) continue;
+      row.tabIndex = -1;
+      const choose = () => {
+        trim(depth + 1);
+        if (entry.items.length) open(entry.items, row);
+        else {
+          close();
+          run(entry.name, entry.value === undefined ? null : entry.value);
+        }
+      };
+      row.addEventListener('pointerenter', () => {
+        trim(depth + 1);
+        row.focus({ preventScroll: true });
+        if (entry.items.length) choose();
+      });
+      row.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        choose();
+      });
+      row.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || (entry.items.length && event.key === 'ArrowRight')) {
+          choose();
+        }
+      });
+    }
+    const rows = [...list.querySelectorAll('.plot-item:not(.off)')];
+    list.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      const key = event.key;
+      if (key === 'Escape' || key === 'Tab') close();
+      if (parent && key === 'ArrowLeft') {
+        trim(depth);
+        parent.focus();
+      }
+      if (rows.length && (key === 'ArrowUp' || key === 'ArrowDown')) {
+        trim(depth + 1);
+        const delta = key === 'ArrowUp' ? -1 : 1;
+        const index = rows.indexOf(document.activeElement);
+        rows[(index + delta + rows.length) % rows.length].focus();
+      }
+    });
+    where.appendChild(list);
+    const wide = list.offsetWidth;
+    const anchor = parent?.getBoundingClientRect();
+    const point = anchor ? {
+      left: anchor.right + wide <= box.right ? anchor.right : anchor.left - wide,
+      top: anchor.top - 4,
+    } : at(wide);
+    list.style.left = Math.max(0, Math.min(point.left - box.left, box.width - wide)) + 'px';
+    list.style.top = Math.max(0, Math.min(point.top - box.top, box.height - list.offsetHeight)) + 'px';
+    (rows[0] || list).focus({ preventScroll: true });
+    return list;
+  };
+  window.addEventListener('pointerdown', outside, true);
+  if (button) dropped.set(button, close);
+  current = { pane, close };
+  return open(entries);
 }
 
 // One line of a menu, and the submenu under it where it has one.
-function line(entry, run, away) {
+function line(entry) {
   const item = document.createElement('div');
   item.className = 'plot-item';
   if (entry.separated) item.classList.add('ruled');
@@ -277,24 +327,8 @@ function line(entry, run, away) {
   keys.className = 'plot-keys';
   keys.textContent = entry.items.length ? DEEPER : entry.keys[0] || '';
   item.append(tick, label, keys);
-  if (!entry.enabled) return item;
-  if (entry.items.length) {
-    const deeper = document.createElement('div');
-    deeper.className = 'plot-menu plot-deeper';
-    for (const one of entry.items) deeper.appendChild(line(one, run, away));
-    item.appendChild(deeper);
-    return item;
-  }
-  item.addEventListener('pointerdown', (press) => {
-    press.stopPropagation();
-    // Cancelling the press is what leaves the keyboard where the command puts
-    // it. A menu entry is not something a page can focus, so the press would
-    // otherwise be followed by the browser handing focus to the document - and
-    // a command that raises a dialog and focuses its first field would have that
-    // field taken off it again the moment this handler returned.
-    press.preventDefault();
-    away();
-    run(entry.name, entry.value === undefined ? null : entry.value);
-  });
+  item.role = 'menuitem';
+  if (!entry.enabled) item.setAttribute('aria-disabled', 'true');
+  if (entry.items.length) item.setAttribute('aria-haspopup', 'menu');
   return item;
 }

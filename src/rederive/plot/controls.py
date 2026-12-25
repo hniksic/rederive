@@ -48,6 +48,7 @@ __all__ = [
     "listed",
     "menu",
     "plain",
+    "toolbar",
 ]
 
 
@@ -92,6 +93,9 @@ class Control:
     #: The web keys write letters in lower case and match either case.
     keys: tuple[str, ...] = ()
     web: tuple[str, ...] = ()
+    #: Toolbar order, independent of the menu. Ties follow table order.
+    order: int = 0
+    danger: bool = False
     group: int = 0
     menu: bool = True
     #: The name of the submenu this control is listed in, a control of kind `SUBMENU`
@@ -209,14 +213,12 @@ SLIDING: tuple[Control, ...] = (
         name="slider.next",
         label="Next slider",
         keys=("S",),
-        web=("s",),
         menu=False,
     ),
     Control(
         name="slider.swap",
         label="Slider's name on the horizontal axis",
         keys=("V",),
-        web=("v",),
         menu=False,
     ),
     Control(
@@ -237,14 +239,12 @@ SLIDING: tuple[Control, ...] = (
         name="slider.down",
         label="Slider down",
         keys=(",",),
-        web=(",",),
         menu=False,
     ),
     Control(
         name="slider.up",
         label="Slider up",
         keys=(".",),
-        web=(".",),
         menu=False,
     ),
 )
@@ -262,21 +262,18 @@ FLAT: tuple[Control, ...] = (
         name="view.all",
         label="View all",
         keys=("A",),
-        web=("a",),
         group=0,
     ),
     Control(
         name="view.home",
         label="Home framing",
-        keys=("Home", "0"),
-        web=("Home", "0", "h"),
+        keys=("Home", "0", "H"),
         group=0,
     ),
     Control(
         name="view.back",
         label="Back",
         keys=("Backspace",),
-        web=("Backspace",),
         group=0,
     ),
     Control(
@@ -284,7 +281,6 @@ FLAT: tuple[Control, ...] = (
         label="Trace",
         kind=Kind.TOGGLE,
         keys=("T", "F3"),
-        web=("t", "F3"),
         group=1,
     ),
     Control(
@@ -292,7 +288,6 @@ FLAT: tuple[Control, ...] = (
         label="Grid",
         kind=Kind.TOGGLE,
         keys=("G",),
-        web=("g",),
         group=1,
     ),
     Control(
@@ -300,14 +295,12 @@ FLAT: tuple[Control, ...] = (
         label="Legend",
         kind=Kind.TOGGLE,
         keys=("L",),
-        web=("l",),
         group=1,
     ),
     Control(
         name="image.copy",
         label="Copy image",
         keys=("Ctrl+C",),
-        web=("Ctrl+C",),
         event="copy",
         group=2,
     ),
@@ -316,7 +309,6 @@ FLAT: tuple[Control, ...] = (
         label="Export...",
         paged="Export",
         keys=("Ctrl+S",),
-        web=("Ctrl+S",),
         group=2,
     ),
     Control(
@@ -326,6 +318,7 @@ FLAT: tuple[Control, ...] = (
         web=("Delete",),
         group=2,
         bar="clear",
+        danger=True,
         hint="Remove all plots (Del)",
     ),
     # Ctrl+W belongs to the browser, so the page uses only Q.
@@ -362,15 +355,17 @@ FLAT: tuple[Control, ...] = (
         label="Equal scales",
         menu=False,
         bar="1:1",
+        order=-2,
         hint="Equal scales on both axes",
     ),
     Control(
         name="view.polar",
         kind=Kind.TOGGLE,
         label="Polar",
-        web=("p",),
+        keys=("P",),
         menu=False,
         bar="polar",
+        order=-1,
         hint="Draw everything in polar coordinates",
     ),
     # Key-only commands: forward through the view history, and zoom.
@@ -378,21 +373,18 @@ FLAT: tuple[Control, ...] = (
         name="view.forward",
         label="Forward",
         keys=("Shift+Backspace",),
-        web=("Shift+Backspace",),
         menu=False,
     ),
     Control(
         name="view.zoom.in",
         label="Zoom in",
         keys=("+", "="),
-        web=("+", "="),
         menu=False,
     ),
     Control(
         name="view.zoom.out",
         label="Zoom out",
         keys=("-",),
-        web=("-",),
         menu=False,
     ),
     *SLIDING,
@@ -409,15 +401,13 @@ SOLID: tuple[Control, ...] = (
     Control(
         name="camera.home",
         label="Home view",
-        keys=("Home", "0"),
-        web=("Home", "0", "h"),
+        keys=("Home", "0", "H"),
         group=0,
     ),
     Control(
         name="camera.xy",
         label="Face the xy plane",
         keys=("1",),
-        web=("1",),
         value="xy",
         group=0,
     ),
@@ -425,7 +415,6 @@ SOLID: tuple[Control, ...] = (
         name="camera.xz",
         label="Face the xz plane",
         keys=("2",),
-        web=("2",),
         value="xz",
         group=0,
     ),
@@ -433,7 +422,6 @@ SOLID: tuple[Control, ...] = (
         name="camera.yz",
         label="Face the yz plane",
         keys=("3",),
-        web=("3",),
         value="yz",
         group=0,
     ),
@@ -442,14 +430,12 @@ SOLID: tuple[Control, ...] = (
         label="Rotate",
         kind=Kind.TOGGLE,
         keys=("R",),
-        web=("r",),
         group=0,
     ),
     Control(
         name="view.all",
         label="View all",
         keys=("A",),
-        web=("a",),
         group=1,
         bar="view all",
         hint="Fit the box to the plots (A)",
@@ -460,7 +446,6 @@ SOLID: tuple[Control, ...] = (
         name="box.double",
         label="Double the box",
         keys=("-",),
-        web=("-",),
         group=1,
         bar="×2",
         hint="Double the box on every axis (-)",
@@ -469,7 +454,6 @@ SOLID: tuple[Control, ...] = (
         name="box.halve",
         label="Halve the box",
         keys=("+", "="),
-        web=("+", "="),
         group=1,
         bar="÷2",
         hint="Halve the box on every axis (+)",
@@ -477,13 +461,13 @@ SOLID: tuple[Control, ...] = (
     Control(
         name="view.inspect",
         label="Camera...",
-        web=("c",),
+        keys=("C",),
         group=1,
     ),
     Control(
         name="grid.set",
         label="Grid...",
-        web=("g",),
+        keys=("G",),
         group=1,
     ),
     # M rather than W, since Ctrl-W closes the window and a frequent toggle shouldn't be
@@ -493,7 +477,6 @@ SOLID: tuple[Control, ...] = (
         kind=Kind.TOGGLE,
         label="Mesh",
         keys=("M",),
-        web=("m",),
         group=2,
         bar="mesh",
         hint="Show surfaces as wireframe, without shading (M)",
@@ -509,7 +492,6 @@ SOLID: tuple[Control, ...] = (
         kind=Kind.TOGGLE,
         label="Box",
         keys=("B",),
-        web=("b",),
         within="show",
     ),
     # O rather than A, which is View all in both kinds of window.
@@ -518,7 +500,6 @@ SOLID: tuple[Control, ...] = (
         kind=Kind.TOGGLE,
         label="Axes",
         keys=("O",),
-        web=("o",),
         within="show",
     ),
     Control(
@@ -526,7 +507,6 @@ SOLID: tuple[Control, ...] = (
         kind=Kind.TOGGLE,
         label="Axis names",
         keys=("X",),
-        web=("x",),
         within="show",
     ),
     Control(
@@ -534,14 +514,12 @@ SOLID: tuple[Control, ...] = (
         kind=Kind.TOGGLE,
         label="Legend",
         keys=("L",),
-        web=("l",),
         within="show",
     ),
     Control(
         name="image.copy",
         label="Copy image",
         keys=("Ctrl+C",),
-        web=("Ctrl+C",),
         event="copy",
         group=3,
     ),
@@ -550,7 +528,6 @@ SOLID: tuple[Control, ...] = (
         label="Export...",
         paged="Export",
         keys=("Ctrl+S",),
-        web=("Ctrl+S",),
         group=3,
     ),
     Control(
@@ -566,6 +543,7 @@ SOLID: tuple[Control, ...] = (
         web=("Delete",),
         group=4,
         bar="clear",
+        danger=True,
         hint="Remove all plots (Del)",
     ),
     Control(
@@ -621,7 +599,15 @@ def plain(one: Control) -> str:
 
 def keys(one: Control, page: bool = False) -> tuple[str, ...]:
     """A control's keys for the desktop or for the page."""
-    return one.web if page else one.keys
+    if not page:
+        return one.keys
+    return one.web or tuple(k.lower() if len(k) == 1 else k for k in one.keys)
+
+
+def toolbar(controls: tuple[Control, ...]) -> list[Control]:
+    """The buttons in toolbar order."""
+    buttons = (one for one in controls if one.bar or one.icon)
+    return sorted(buttons, key=lambda one: one.order)
 
 
 def listed(controls: tuple[Control, ...]) -> tuple[Control, ...]:
@@ -713,6 +699,16 @@ def card(
 
 def _flat(one: Control, state: Flat, page: bool) -> Entry | None:
     """An entry of a 2D window's menu, or None if it doesn't apply."""
+    if page and one.name == "image.export":
+        return Entry(
+            name=one.name,
+            label=one.paged,
+            kind=Kind.SUBMENU,
+            items=(
+                Entry(name=one.name, label="PNG", keys=keys(one, page)),
+                Entry(name=one.name, label="SVG", value="svg"),
+            ),
+        )
     pointed = state.pointed
     if one.name in ("plot.remove", "points.connect", "points.size"):
         if pointed is None:

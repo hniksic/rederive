@@ -78,6 +78,7 @@ class Trace:
     model: Plot
     at: float
     degrees: bool = False
+    revision: int = 0
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ class Features:
     xrange: tuple[float, float]
     yrange: tuple[float, float]
     size: tuple[float, float]
+    revision: int = 0
 
 
 @dataclass(frozen=True)

@@ -61,6 +61,27 @@ export function ask(where, form, values, done, gone) {
 
   let up = true;
   const sticky = form.buttons.length > 0;
+  const dirty = new Set();
+  if (sticky) {
+    overlay.classList.add('floating');
+    for (const field of fields.values()) {
+      field.addEventListener('input', () => dirty.add(field));
+    }
+    const header = sheet.querySelector('.plot-form-head');
+    header.addEventListener('pointerdown', (event) => {
+      const start = sheet.getBoundingClientRect();
+      const bounds = overlay.getBoundingClientRect();
+      header.setPointerCapture(event.pointerId);
+      header.onpointermove = (move) => {
+        const x = start.left + move.clientX - event.clientX - bounds.left;
+        const y = start.top + move.clientY - event.clientY - bounds.top;
+        sheet.style.position = 'absolute';
+        sheet.style.left = Math.max(0, Math.min(x, bounds.width - start.width)) + 'px';
+        sheet.style.top = Math.max(0, Math.min(y, bounds.height - start.height)) + 'px';
+      };
+      header.onlostpointercapture = () => { header.onpointermove = null; };
+    });
+  }
   const away = () => {
     if (!up) return;
     up = false;
@@ -126,10 +147,11 @@ export function ask(where, form, values, done, gone) {
     // Write into the fields a description names, leaving the rest as they are.
     // A field somebody is typing into is left alone as well: a form that
     // follows the picture must not take a half-typed number away.
-    fill(written) {
+    fill(written, force = false) {
+      if (force) dirty.clear();
       for (const [name, text] of Object.entries(written)) {
         const edit = fields.get(name);
-        if (edit !== undefined && edit !== document.activeElement) edit.value = text;
+        if (edit !== undefined && !dirty.has(edit)) edit.value = text;
       }
     },
   };
@@ -279,7 +301,11 @@ export function strip(where, description, edited, naming) {
       element.addEventListener('change', edited);
       element.addEventListener('keydown', (event) => {
         event.stopPropagation();
-        if (event.key === 'Enter') edited();
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          element.blur();  // Commit through change exactly once.
+          where.closest('.plot-pane').focus();
+        }
       });
       fields.set(piece.entry, element);
     } else if (piece.name) {

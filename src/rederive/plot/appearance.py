@@ -25,6 +25,7 @@ __all__ = [
     "CURVE_WIDTH",
     "EDGE_ON",
     "UPRIGHT_SLACK",
+    "FADE_MS",
     "GRID_ALPHA",
     "HAIRLINE_ALPHA",
     "HIT_PX",
@@ -65,6 +66,9 @@ AXIS_COLOR = "#909090"
 
 #: Opacity of the grid, the faintest thing on the canvas.
 GRID_ALPHA = 0.18
+
+#: Milliseconds for a curve to fade back in after a legend click.
+FADE_MS = 150
 
 #: Color of the axis lines in image exports, which use a white background so they
 #: paste well into documents. Grid and tick marks keep `AXIS_COLOR`, which reads on

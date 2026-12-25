@@ -3712,6 +3712,115 @@ def _pressed_return(window):
     )
 
 
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_trace_cannot_move_to_the_next_row_by_accident(flat, remove):
+    from pyqtgraph.Qt import QtCore
+
+    first = flat.add(_plot("SIN(x)", PlotKind.CURVE, ("x",)))
+    flat.add(_plot("COS(x)", PlotKind.CURVE, ("x",), "#2"))
+    flat.trace()
+    assert flat.traced == (0, 0)
+    if remove:
+        flat.remove(first)
+    else:
+        flat._legend_clicked(0, QtCore.Qt.MouseButton.LeftButton)
+    _pressed_return(flat)
+    assert flat.session.authored == []
+    assert flat.traced is flat._active is None
+    assert not flat.marker.isVisible()
+
+
+def test_a_hidden_curve_is_omitted_from_the_export(flat, tmp_path):
+    from pyqtgraph.Qt import QtCore
+
+    flat.show()
+    flat.add(_plot("SIN(x)", PlotKind.CURVE, ("x",)))
+    flat.add(_plot("COS(x)", PlotKind.CURVE, ("x",), "#2"))
+    flat._legend_clicked(1, QtCore.Qt.MouseButton.LeftButton)
+    flat.trace()
+    name = tmp_path / "curves.svg"
+    flat._draw_svg(str(name))
+    svg = name.read_text()
+    assert "SIN(x)" in svg and "COS(x)" not in svg
+    assert flat.chip.isVisible()
+
+
+def test_the_polar_key_operates_the_visible_toggle(flat):
+    from pyqtgraph.Qt import QtCore
+
+    for polar in (True, False):
+        _pressed(flat, QtCore.Qt.Key.Key_P)
+        assert flat.polar is polar and flat.polar_toggle.isChecked() is polar
+
+
+def test_a_rectangle_releases_the_lock_and_has_no_padding(flat, qt):
+    from pyqtgraph.Qt import QtCore
+
+    flat.show()
+    qt.processEvents()
+    canvas = flat.canvas
+    button = QtCore.Qt.MouseButton.RightButton
+    a = canvas.mapViewToScene(QtCore.QPointF(-3, 1))
+    b = canvas.mapViewToScene(QtCore.QPointF(3, -1))
+
+    class Drag:
+        def button(self):
+            return button
+
+        def buttonDownPos(self, which):
+            return canvas.mapFromScene(a)
+
+        def pos(self):
+            return canvas.mapFromScene(b)
+
+        def isFinish(self):
+            return True
+
+        def accept(self):
+            pass
+
+    canvas.mouseDragEvent(Drag())
+    assert not flat.equal.isChecked()
+    assert np.allclose(flat._where(), [(-3, 3), (-1, 1)])
+
+
+def test_fitting_empty_samples_leaves_the_view_alone():
+    framing = actions.Framing()
+    here = view.home_range(100, 100)
+    assert framing.everything(here, None).ranges is None
+    assert framing.default and framing.equal
+    fitted = framing.everything(here, ((10, 10), (2, 2)))
+    assert fitted.ranges == ((9.5, 10.5), (1.5, 2.5))
+
+
+def test_ctrl_wheel_preserves_height_after_recentering(flat, qt):
+    from pyqtgraph.Qt import QtCore
+
+    flat.show()
+    qt.processEvents()
+    canvas = flat.canvas
+    before = np.ptp(flat._where(), axis=1)
+
+    class Wheel:
+        def modifiers(self):
+            return QtCore.Qt.KeyboardModifier.ControlModifier
+
+        def delta(self):
+            return 120
+
+        def pos(self):
+            return QtCore.QPointF(canvas.width() / 2, canvas.height() / 2)
+
+        def accept(self):
+            pass
+
+    canvas.wheelEvent(Wheel())
+    flat.center_on(QtCore.QPointF(1, 2))
+    after = np.ptp(flat._where(), axis=1)
+    assert not flat.equal.isChecked()
+    assert after[0] < before[0] and after[1] == pytest.approx(before[1])
+
+
 def test_enter_while_tracing_sends_the_refined_point_home(flat):
     flat.add(_plot("SIN(x)", PlotKind.CURVE, ("x",)))
     # Without a trace marker, Enter sends nothing.
@@ -3752,6 +3861,38 @@ def test_the_feature_scan_is_asked_for_rather_than_done_on_the_qt_thread(qt):
         assert window.status.text().endswith("maximum at x = 1.570796")
     finally:
         window.close()
+
+
+def test_a_scan_follows_the_marker_and_rechecks_other_curves(flat):
+    sine = flat.add(_plot("SIN(x)", PlotKind.CURVE, ("x",)))
+    cosine = flat.add(_plot("COS(x)", PlotKind.CURVE, ("x",), "#2"))
+    flat.session = session = QueuedSession()
+    flat.trace()
+    # The other sampling arrives while Tab is waiting, changing the crossings.
+    flat._start(cosine)
+    flat.snap(False)
+    flat._trace_to(0.9)
+    session.run()
+    assert sine.features is None
+    assert len(session.jobs) == 1
+    # Moving past the maximum while the new scan runs should land on the root.
+    flat._trace_to(2.0)
+    session.run()
+    assert sine.features
+    assert flat.traced[0] == pytest.approx(np.pi)
+
+
+def test_a_scan_cannot_follow_a_switch_away_and_back(flat):
+    sine = flat.add(_plot("SIN(x)", PlotKind.CURVE, ("x",)))
+    flat.add(_plot("COS(x)", PlotKind.CURVE, ("x",), "#2"))
+    flat.session = session = QueuedSession()
+    flat.trace()
+    flat.snap(False)
+    flat._trace_curve(1)
+    flat._trace_curve(-1)
+    session.run()
+    assert sine.features is None
+    assert flat.traced == (0, 0)
 
 
 def test_a_feature_scan_answering_after_a_re_sample_is_dropped(qt):
@@ -3920,8 +4061,8 @@ def test_a_menu_is_described_off_a_snapshot_and_needs_no_window():
         ("View all", "A"),
         ("Double the box", "-"),
         ("Halve the box", "+"),
-        ("Camera...", ""),
-        ("Grid...", ""),
+        ("Camera...", "C"),
+        ("Grid...", "G"),
         ("Mesh", "M"),
         ("Show", ""),
         ("Copy image", "Ctrl+C"),
@@ -4021,7 +4162,7 @@ def test_a_page_has_its_own_spelling_of_a_key_and_says_where_it_has_none():
     close = controls.control("close", controls.FLAT)
     assert (close.keys, close.web) == (("Q", "Ctrl+W"), ("q",))
     trace = controls.control("trace", controls.FLAT)
-    assert (trace.keys, trace.web) == (("T", "F3"), ("t", "F3"))
+    assert (trace.keys, controls.keys(trace, page=True)) == (("T", "F3"), ("t", "F3"))
     assert [entry.keys for entry in controls.menu(controls.Flat(), page=True)][:4] == [
         (),
         ("a",),
@@ -4152,7 +4293,10 @@ def test_the_menus_keys_and_the_windows_keys_are_one_table(flat):
     # Keys dispatch through the menu's own table, so entries and their keys can't
     # drift apart. Secondary keys count too: Home framing also answers to 0, and Trace
     # to F3.
-    assert set(flat._keyed.values()) <= {*flat.menu.actions(), *flat._sliding}
+    assert set(flat._keyed.values()) <= {
+        *flat.menu.actions(), *flat._sliding, flat.polar_toggle,
+    }
+    assert flat._keyed[(0, int(QtCore.Qt.Key.Key_P))] is flat.polar_toggle
     keys = QtCore.Qt.Key
     for key, text in (
         (keys.Key_A, "View all"),
@@ -4418,12 +4562,13 @@ def test_a_steps_camera_is_the_steps_alone(deep):
 
     deep.view.orbit(20.0, 0.0)
     turned = where()
+    distance = deep.view.cameraParams()["distance"]
     assert turned == (30.0, -40.0)
     deep.present(demonstrating=True)
     assert where() == turned
     deep.present(True, plots.Camera(elevation=45.0, azimuth=165.0))
     assert where() == (45.0, 165.0)
-    assert deep.view.cameraParams()["distance"] == actions.CAMERA.distance
+    assert deep.view.cameraParams()["distance"] == distance
     deep.view.orbit(10.0, 5.0)
     deep.present(True, plots.Camera(elevation=45.0, azimuth=195.0))
     assert where() == (45.0, 195.0)
@@ -4455,9 +4600,19 @@ def test_a_steps_frame_is_shown_whole_at_equal_scales(flat, qt):
 
 def test_a_solid_window_has_no_plane_to_frame(deep, qt):
     flat_frame = plots.Frame(-4.5, 4.5, -4.0, 4.5)
+    deep.present()
     camera = deep.view.cameraParams()
     deep.present(True, frame=flat_frame)
     assert deep.view.cameraParams() == camera
+
+
+def test_an_invalid_height_does_not_fix_the_box(deep):
+    before = deep._shown()
+    deep.fields["z1"].setText("q")
+    deep._edited()
+    assert deep._fixed is None
+    assert deep._shown() == before and deep.fields["z1"].text() == before[-1]
+    assert "numbers" in deep._message
 
 
 def test_the_box_fields_read_expressions(deep):
@@ -4630,7 +4785,7 @@ def test_the_parameter_fields_show_the_last_shape_and_one_group_for_a_curve(deep
     assert shown() == (True, False)
     assert deep._parameter_names[0].text() == "w:"
     # The plot whose legend row was right-clicked is the one the fields are about.
-    deep._pointed = sphere
+    deep._selected = sphere
     deep._show_parameters()
     assert shown() == (True, True)
     deep.remove(sphere)
@@ -4657,6 +4812,18 @@ def test_typed_parameter_bounds_resample_the_shape_and_bad_ones_revert(deep):
     deep._parameters_edited()
     assert shape.ranges[0] == pytest.approx((-np.pi, np.pi))
     assert deep.parameter_fields["u0"].text() == "-π"
+
+
+def test_a_failed_replacement_releases_the_old_surfaces_height(deep):
+    deep.add(_surface("100*x"))
+    deep.add(_surface("SIN(x)", "#2"))
+    assert deep.zrange[1] > 100
+    deep.session = session = QueuedSession()
+    deep.add(_surface("x+y"))
+    ((_, _, done),) = session.jobs
+    done(ValueError("sampling failed"))
+    assert deep.zrange[1] == pytest.approx(1, abs=0.01)
+    assert "sampling failed" in deep.status.text()
 
 
 def test_a_replotted_shape_keeps_the_ranges_typed_for_it(deep):
@@ -5452,8 +5619,8 @@ def test_the_3d_menu_lists_every_control_with_its_keys(deep):
         ("View all", "A"),
         ("Double the box", "-"),
         ("Halve the box", "+"),
-        ("Camera...", ""),
-        ("Grid...", ""),
+        ("Camera...", "C"),
+        ("Grid...", "G"),
         ("Mesh", "M"),
         ("Show", ""),
         ("Copy image", "Ctrl+C"),

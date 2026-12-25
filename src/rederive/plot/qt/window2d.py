@@ -43,14 +43,24 @@ import pyqtgraph as pg
 import pyqtgraph.exporters  # noqa: F401  - registers the exporters copy and export use
 from pyqtgraph.Qt import QtCore, QtGui, QtSvg, QtWidgets
 
-from rederive.engine.context import Angle, Context
-from rederive.plot import actions, controls, evaluate, forms, protocol, resample, view
+from rederive.engine.context import Context
+from rederive.plot import (
+    actions,
+    controls,
+    evaluate,
+    forms,
+    protocol,
+    resample,
+    tracing,
+    view,
+)
 from rederive.plot.appearance import (
     AXIS_COLOR,
     BACKGROUND,
     CHIP_OFFSET_PX,
     CLICK_SLOP_PX,
     CURVE_WIDTH,
+    FADE_MS,
     GRID_ALPHA,
     HAIRLINE_ALPHA,
     HIT_PX,
@@ -73,7 +83,6 @@ from rederive.plot.model import (
     FIELDS,
     FUNCTIONS,
     PALETTE,
-    PAPER_PALETTE,
     RADIUS,
     Plot,
     Spelled,
@@ -81,9 +90,9 @@ from rederive.plot.model import (
     pointed,
     reading,
     roughly,
-    turns,
 )
 from rederive.plot.protocol import PlotKind
+from rederive.plot.windows import FlatWindow
 from rederive.plot.qt import theme
 from rederive.plot.qt.sheets import Sheet
 from rederive.plot.qt.sliders import NameButton, NamedAxis, SlidingWindow
@@ -127,10 +136,6 @@ LEGEND_SAMPLE = 18
 LEGEND_GAP = 8
 LEGEND_EYE = 16
 LEGEND_ROW = 19
-
-#: Fade-in duration when a hidden curve is shown from the legend. Hiding is instant;
-#: only showing is eased, since that is what the eye follows.
-FADE_MS = 150
 
 #: Corner radius of the trace marker's value chip. The marker's other dimensions are in
 #: `plot.appearance`.
@@ -301,8 +306,11 @@ class Canvas(pg.ViewBox):
             self.raiseContextMenu(ev)
             return
         rectangle = QtCore.QRectF(pg.Point(start), pg.Point(ev.pos()))
-        self._window.remember()
-        self.showAxRect(self.childGroup.mapRectFromParent(rectangle))
+        region = self.childGroup.mapRectFromParent(rectangle).normalized()
+        if region.isValid():
+            ranges = ((region.left(), region.right()), (region.top(), region.bottom()))
+            window = self._window
+            window._apply(window._framing.typed(window._where(), ranges))
 
     def updateScaleBox(self, one: Any, two: Any) -> None:
         """Draw the rubber band in the accent color rather than stock yellow.
@@ -322,6 +330,9 @@ class Canvas(pg.ViewBox):
         elif modifiers & QtCore.Qt.KeyboardModifier.ShiftModifier:
             axis = 1
         self._window.remember()
+        if axis is not None:
+            self._window.equal.setChecked(False)
+            self._window._equal_scales(False)
         super().wheelEvent(ev, axis)
 
     def mouseClickEvent(self, ev: Any) -> None:
@@ -656,7 +667,7 @@ def _ruled(reach: float) -> float:
     return float(10.0 * power)
 
 
-class Window2D(QtWidgets.QMainWindow, SlidingWindow):
+class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
     """A top-level 2D plot window."""
 
     def __init__(self, number: int, session: Any) -> None:
@@ -671,9 +682,10 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         self.current = False
         #: View history, aspect lock, and whether the initial framing was changed.
         self._framing = actions.Framing()
-        self._counter = 0
-        #: The index of the traced curve, or None while trace is off.
-        self._tracing: int | None = None
+        #: The traced curve, or None while trace is off.
+        self._tracing: Drawn | None = None
+        self._point: tuple[float, float] | None = None
+        self._revision = 0
         self._trace_x = 0.0
         #: The marker's parameter value, on a curve parametrized by something other
         #: than the abscissa.
@@ -786,21 +798,27 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         bar = theme.row()
         handlers = self._handlers()
         self.buttons: dict[str, QtWidgets.QToolButton] = {}
-        self.equal = self._button(bar, "scales.equal", handlers)
-        self.equal.setChecked(True)
-        self.polar_toggle = self._button(bar, "view.polar", handlers)
         #: The names of the angle and the distance, which have no axes to stand on,
         #: shown in polar coordinates.
         self.polar_names = tuple(
             NameButton(*self._axis_menu(at), lead=lead)
             for at, lead in enumerate(POLAR_NAMES)
         )
-        for names in reversed(self.polar_names):
-            names.setVisible(False)
-            bar.layout().addWidget(names)
-        bar.layout().addWidget(theme.divider())
-        self.clear_action = self._button(bar, "clear", handlers)
-        theme.dangerous(self.buttons["clear"])
+        commands = {}
+        for one in controls.toolbar(controls.FLAT):
+            if one.danger:
+                bar.layout().addWidget(theme.divider())
+            commands[one.name] = self._button(bar, one.name, handlers)
+            if one.danger:
+                theme.dangerous(self.buttons[one.name])
+            if one.name == "view.polar":
+                for names in reversed(self.polar_names):
+                    names.setVisible(False)
+                    bar.layout().addWidget(names)
+        self.equal = commands["scales.equal"]
+        self.equal.setChecked(True)
+        self.polar_toggle = commands["view.polar"]
+        self.clear_action = commands["clear"]
         # The parameter range of the selected parametric or polar plot, hidden
         # (along with its divider) while there is no such plot.
         self._range_widgets = self._range_strip(bar)
@@ -839,7 +857,14 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         """Add a toolbar button for one of this window's controls, kept in `buttons`,
         and return its action.
         """
-        action = buttoned(self, controls.control(name, controls.FLAT), handlers[name])
+        one = controls.control(name, controls.FLAT)
+        action = buttoned(self, one, handlers[name])
+        if not one.menu:
+            # A toolbar-only toggle must change the very action the button shows.
+            for key in controls.keys(one):
+                stroke = QtGui.QKeySequence(key)[0]
+                modifiers = stroke.keyboardModifiers().value
+                self._keyed[(modifiers, int(stroke.key()))] = action
         self.buttons[name] = theme.button(action)
         bar.layout().addWidget(self.buttons[name])
         return action
@@ -959,7 +984,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         handlers = self._handlers()
         group: int | None = None
         for one in controls.FLAT:
-            if not one.menu and not controls.keys(one):
+            if not one.menu and (one.bar or not controls.keys(one)):
                 continue
             if one.kind is controls.Kind.CHOICE:
                 action = self._choice(one)
@@ -1056,32 +1081,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         Returns the window's own record of the plot.
         """
         plot = Drawn.of(plot)
-        existing = self.find(plot.worksheet, plot.label)
-        at, shown = len(self.plots), True
-        if existing is not None:
-            plot.color, plot.paper = existing.color, existing.paper
-            if again:
-                at, shown = self.plots.index(existing), existing.visible
-                plot.connected = existing.connected
-                plot.point_size = existing.point_size
-            if self._active is existing:
-                self._trace_off()
-            self._take_out(existing)
-            at = min(at, len(self.plots))
-        else:
-            index = self._counter % len(PALETTE)
-            plot.color, plot.paper = PALETTE[index], PAPER_PALETTE[index]
-            self._counter += 1
-        # Take the angle unit, parse state and context from the plot's worksheet.
-        self.degrees = plot.context.angle is Angle.DEGREE
-        self._state, self._context = plot.state, plot.context
-        # A plot is read in the window's coordinates, polar or Cartesian, and drawn
-        # first over one turn in its worksheet's angle unit, as the range fields show
-        # before the sampling answers.
-        plot.reread(self.polar)
-        plot.trange = turns(plot.context, 1)[0]
-        if again and existing is not None and existing.parameters == plot.parameters:
-            plot.trange, plot.spelled = existing.trange, existing.spelled
+        at, shown = self._prepare(plot, again)
         plot.item = self._made(plot)
         plot.item.setCurveClickable(True, width=int(HIT_PX))
         # The curve gets the click before the view box, so clicking a curve traces
@@ -1097,10 +1097,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             plot.fill.setOpts(axisOrder="col-major")
             plot.fill.setZValue(-5)
             self.item.addItem(plot.fill, ignoreBounds=True)
-        traced = self._active
         self.plots.insert(at, plot)
-        if traced is not None:
-            self._tracing = self.plots.index(traced)
         plot.item.setVisible(shown)
         if plot.fill is not None:
             plot.fill.setVisible(shown)
@@ -1157,13 +1154,6 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             np.empty(0), np.empty(0), pen=pen, connect="finite", antialias=True
         )
 
-    def find(self, worksheet: int, label: str) -> Drawn | None:
-        """The plot with this worksheet and label, if the window has it."""
-        for plot in self.plots:
-            if plot.worksheet == worksheet and plot.label == label:
-                return plot
-        return None
-
     def remove(self, plot: Drawn) -> None:
         """Remove a plot from the window, along with its legend entry and the sliders
         no other plot has."""
@@ -1176,16 +1166,13 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             self.item.removeItem(plot.item)
         if plot.fill is not None:
             self.item.removeItem(plot.fill)
-        traced = self._active
-        if plot in self.plots:
-            self.plots.remove(plot)
-        if traced is not None and traced is not plot:
-            self._tracing = self.plots.index(traced)
+        self._detach(plot)
+        if self._tracing is plot:
+            self._trace_off()
+        self._invalidate_features()
         self._relabel()
         self.retitle()
         self._show_trange()
-        if self._tracing is not None and self._tracing >= len(self.plots):
-            self._trace_off()
 
     def clear(self) -> None:
         """Remove all plots from the window, along with range fields and axis labels,
@@ -1276,18 +1263,24 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         self, plot: Drawn, generation: int, xs: np.ndarray, ys: np.ndarray
     ) -> None:
         """Draw the uniform pass while refinement is still running."""
-        if plot.generation != generation or plot.item is None:
+        if plot.generation != generation or not plot.visible:
             return
         plot.item.setData(xs, ys, connect="finite")
 
-    def _sampled(self, plot: Drawn, generation: int, fresh: bool, answer: Any) -> None:
-        """Draw the sampled result, and sample again if a slider moved meanwhile."""
-        if plot.generation != generation or plot.item is None:
-            return
+    def _invalidate_features(self) -> None:
         # The intersections of every curve with this one may have moved.
         self._samplings += 1
         for other in self.plots:
             other.features = None
+
+    def _sampled(self, plot: Drawn, generation: int, fresh: bool, answer: Any) -> None:
+        """Draw the sampled result, and sample again if a slider moved meanwhile."""
+        if plot.generation != generation:
+            return
+        if not plot.visible:
+            self.sliders.landed(plot)
+            return
+        self._invalidate_features()
         self._draw(plot, fresh, answer)
         if self.sliders.landed(plot):
             self._start(plot, slid=True)
@@ -1395,7 +1388,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
                 plot.xs,
                 plot.ys,
                 plot.kind in FUNCTIONS,
-                plot.label,
+                plot.named,
             )
         )
 
@@ -1426,13 +1419,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         This is the traced curve, if it is parametrized; otherwise the last added
         parametrized plot.
         """
-        active = self._active
-        if active is not None and active.kind in PARAMETRIZED:
-            return active
-        for plot in reversed(self.plots):
-            if plot.kind in PARAMETRIZED:
-                return plot
-        return None
+        return self._parameter_plot(self._active)
 
     def _show_trange(self) -> None:
         """Show the selected plot's range in the fields, or hide them if none.
@@ -1480,14 +1467,9 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         self.equal.setChecked(self._framing.equal)
         self.canvas.setAspectLocked(self._framing.equal, ratio=1.0)
         if framed.ranges is not None:
-            if framed.ordinate:
-                self.canvas.setYRange(*framed.ranges[1], padding=framed.padding)
-            else:
-                self.canvas.setRange(
-                    xRange=framed.ranges[0],
-                    yRange=framed.ranges[1],
-                    padding=framed.padding,
-                )
+            self.canvas.setRange(
+                xRange=framed.ranges[0], yRange=framed.ranges[1], padding=0
+            )
         if framed.message:
             self.say(framed.message)
 
@@ -1560,20 +1542,18 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
 
         Regions are left out, since they are evaluated over whatever the view shows.
         """
-        framed = self._framing.everything(
-            self._where(),
+        bounds = view.framing(
             [
                 (plot.xs, plot.ys)
                 for plot in self.plots
                 if plot.visible and plot.kind is not PlotKind.REGION
-            ],
+            ]
         )
-        self._apply(framed)
-        if framed.ranges is None:
-            self.canvas.autoRange()
+        self._apply(self._framing.everything(self._where(), bounds))
 
     def _equal_scales(self, checked: bool) -> None:
         """The `1:1` toolbar toggle, which locks or releases equal scales."""
+        self._framing.default = False
         self._framing.equal = bool(checked)
         self.canvas.setAspectLocked(checked, ratio=1.0)
 
@@ -1588,8 +1568,10 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         self.polar = checked
         self._ruling()
         active = self._active
+        if active is not None:
+            self._unmark()
         for plot in self.plots:
-            plot.reread(self.polar)
+            self._reread(plot)
             plot.closure = plot.pair = plot.bounds = plot.grid = None
             plot.xs = plot.ys = plot.ts = np.empty(0)
             if plot is active:
@@ -1686,8 +1668,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         """
         if plot.kind not in TRACEABLE:
             return
-        self._tracing = self.plots.index(plot)
-        self._show_trange()
+        self._select_trace(plot)
         if plot.kind in PARAMETRIZED:
             nearest = self._nearest(plot, point)
             self._trace_at(self._trace_t if nearest is None else nearest)
@@ -1776,9 +1757,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
     @property
     def _active(self) -> Drawn | None:
         """The traced curve, or None while trace is off."""
-        if self._tracing is None or self._tracing >= len(self.plots):
-            return None
-        return self.plots[self._tracing]
+        return self._tracing
 
     def trace(self) -> None:
         """`T` and `F3`: toggle trace mode."""
@@ -1788,28 +1767,29 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         rideable = self._rideable()
         if not rideable:
             return
-        self._tracing = rideable[0]
-        self._show_trange()
-        plot = self.plots[self._tracing]
+        plot = rideable[0]
+        self._select_trace(plot)
         if plot.kind in PARAMETRIZED:
             self._trace_at(sum(plot.trange) / 2)
             return
         (left, right) = self.canvas.viewRange()[0]
         self._trace_to((left + right) / 2)
 
+    def _select_trace(self, plot: Drawn | None) -> None:
+        # A scan follows the curve through marker moves, but cannot survive
+        # switching away and back, even to the same samples.
+        if self._tracing is not plot:
+            self._revision += 1
+            self._tracing = plot
+            self._show_trange()
+
     def _trace_off(self) -> None:
-        self._tracing = None
+        self._select_trace(None)
         self._unmark()
-        self._show_trange()
         self.say("")
 
-    def _rideable(self) -> list[int]:
-        """Indices of the traceable plots: visible plots of a `TRACEABLE` kind."""
-        return [
-            index
-            for index, plot in enumerate(self.plots)
-            if plot.visible and plot.kind in TRACEABLE
-        ]
+    def _rideable(self) -> list[Drawn]:
+        return [p for p in self.plots if p.visible and p.kind in TRACEABLE]
 
     def _retrace(self) -> None:
         """Reposition the marker after a resample."""
@@ -1848,8 +1828,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             return
         at = self._tracing
         here = rideable.index(at) if at in rideable else 0
-        self._tracing = rideable[(here + step) % len(rideable)]
-        self._show_trange()
+        self._select_trace(rideable[(here + step) % len(rideable)])
         self._retrace()
 
     def _trace_to(self, x: float) -> None:
@@ -1861,61 +1840,31 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             self._trace_at(self._trace_t)
             return
         self._trace_x = x
-        value = self._value_at(plot, x)
-        if value is None:
-            self._lost(plot, plot.variable, x)
-            return
-        self._marked(plot, x, value, ((plot.variable, x), ("y", value)))
-        self.say(
-            f"Tracing {plot.named}   {plot.variable} = {reading(x)}"
-            f"   y = {reading(value)}"
-        )
+        self._read(plot, x)
 
     def _trace_at(self, t: float) -> None:
-        """Put the marker at parameter `t` on the traced curve, and show the values.
-
-        The point is evaluated by the closures at the exact t, not taken from the
-        nearest sample.
-        """
         plot = self._active
-        if plot is None or plot.pair is None:
+        if plot is None:
             return
         self._trace_t = t
-        x, y = self._placed(plot, t)
-        if not np.isfinite(x) or not np.isfinite(y):
-            self._lost(plot, plot.parameter, t)
+        self._read(plot, t)
+
+    def _read(self, plot: Drawn, at: float) -> None:
+        if plot.kind in PARAMETRIZED and plot.pair is None:
+            self._unmark()
             return
-        self._trace_x = x
-        self._marked(plot, x, y, ((plot.parameter, t), ("x", x), ("y", y)))
-        self.say(
-            f"Tracing {plot.named}   {plot.parameter} = {reading(t)}"
-            f"{self._radius(plot, t)}   x = {reading(x)}   y = {reading(y)}"
-        )
-
-    def _placed(self, plot: Drawn, t: float) -> tuple[float, float]:
-        """The point of a parametrized plot at parameter `t`, in the plane."""
-        assert plot.pair is not None
-        horizontal, vertical = evaluate.placed(plot.pair, plot.polar, self.degrees)
-        return _one(horizontal, t), _one(vertical, t)
-
-    def _radius(self, plot: Drawn, t: float) -> str:
-        """The readout of the coordinate a polar curve's expression gives at `t`, r or
-        θ, or "" for other kinds."""
-        if plot.kind is not PlotKind.POLAR or plot.closure is None:
-            return ""
-        return f"   {plot.coordinate} = {reading(_one(plot.closure, t))}"
-
-    def _lost(self, plot: Drawn, name: str, at: float) -> None:
-        """Hide the marker where the curve has no real value, and say so.
-
-        This is how a removable singularity is found, so it is a message rather than an
-        error.
-        """
-        self._unmark()
-        self.say(f"Tracing {plot.named}: not real and finite at {name} = {reading(at)}")
+        value = tracing.read(plot, at, self.degrees)
+        if value.point is None:
+            self._unmark()
+        else:
+            self._point = value.point
+            self._trace_x, y = value.point
+            self._marked(plot, self._trace_x, y, value.chip)
+        self.say(value.words)
 
     def _unmark(self) -> None:
         """Hide the marker, its hairline and its chip."""
+        self._point = None
         for item in (self.marker, self.hairline, self.chip):
             item.setVisible(False)
 
@@ -1969,16 +1918,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
     @property
     def traced(self) -> tuple[float, float] | None:
         """The point under the trace marker, or None."""
-        plot = self._active
-        if plot is None:
-            return None
-        if plot.kind in PARAMETRIZED:
-            if plot.pair is None:
-                return None
-            x, y = self._placed(plot, self._trace_t)
-            return None if not (np.isfinite(x) and np.isfinite(y)) else (x, y)
-        value = self._value_at(plot, self._trace_x)
-        return None if value is None else (self._trace_x, value)
+        return self._point
 
     @property
     def traced_text(self) -> str | None:
@@ -2052,6 +1992,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         ]
         assert plot.closure is not None
         generation, samplings = plot.generation, self._samplings
+        revision = self._revision
         crossed = tuple(other.named for other in others)
         # Captured here rather than in the job, since by the time it runs the arrays
         # may have been replaced (see `resample`).
@@ -2065,7 +2006,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
             (self.number, "features", id(plot)),
             work,
             lambda answer: self._scanned(
-                plot, generation, samplings, crossed, backwards, answer
+                plot, generation, samplings, revision, crossed, backwards, answer
             ),
         )
 
@@ -2074,6 +2015,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         plot: Drawn,
         generation: int,
         samplings: int,
+        revision: int,
         crossed: tuple[str, ...],
         backwards: bool,
         answer: Any,
@@ -2084,7 +2026,9 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         moved to another curve. If only another curve was resampled, as when its slider
         moved, the scan is made again, since it may cross this one elsewhere now.
         """
-        if plot.generation != generation or self._active is not plot:
+        if self._revision != revision or self._active is not plot:
+            return
+        if plot.generation != generation:
             return
         if self._samplings != samplings:
             self._find_features(plot, backwards)
@@ -2123,13 +2067,7 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
 
     def _named_feature(self, plot: Drawn, found: Any) -> str:
         """A description of a feature and its location, for the status bar."""
-        where = f"at {plot.variable} = {reading(found.x)}"
-        if found.kind is not evaluate.CROSSING:
-            return f"{found.kind} {where}"
-        crossed = plot.crossed
-        if 0 <= found.other < len(crossed):
-            return f"intersection with {crossed[found.other]} {where}"
-        return f"intersection {where}"
+        return tracing.feature(plot.variable, found, plot.crossed)
 
     # -- the legend and the context menu ------------------------------------
 
@@ -2165,8 +2103,10 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         if plot.visible:
             self._fade_in(plot)
             self._start(plot)
-        elif self._tracing == row:
+        elif self._tracing is plot:
             self._trace_off()
+        self._invalidate_features()
+        self._show_trange()
 
     def _fade_in(self, plot: Drawn) -> None:
         """Fade a shown curve in, rather than showing it in one frame.
@@ -2344,14 +2284,14 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         painter.setFont(QtGui.QFont("Helvetica", 9))
         painter.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
         corner = self.canvas.geometry().topLeft()
-        for index, plot in enumerate(self.plots):
+        shown = self._visible()
+        for index, plot in enumerate(shown):
             painter.setPen(pg.mkColor(plot.paper))
             painter.drawText(
                 int(corner.x()) + 16, int(corner.y()) + 24 + index * 14, plot.named
             )
-        shown = [plot for plot in self.plots if plot.visible]
         painter.setPen(pg.mkColor("k"))
-        for index, line in enumerate(self.sliders.lines(shown), start=len(self.plots)):
+        for index, line in enumerate(self.sliders.lines(shown), start=len(shown)):
             painter.drawText(
                 int(corner.x()) + 16, int(corner.y()) + 24 + index * 14, line
             )
@@ -2545,8 +2485,8 @@ class Window2D(QtWidgets.QMainWindow, SlidingWindow):
         rather than widening as the aspect lock makes room.
         """
         if self._framing.default and self.canvas.width() > 1:
-            self.home()
-            self._framing.history.clear()
+            size = self.canvas.width(), self.canvas.height()
+            self._apply(self._framing.home(None, *size))
         self._place_legend()
         self._timer.start()
 
@@ -2623,14 +2563,6 @@ def _shading(inside: np.ndarray, color: str) -> np.ndarray:
     return image
 
 
-def _one(f: Callable[..., np.ndarray], at: float) -> float:
-    """A closure's value at one point as a float, or NaN."""
-    try:
-        return float(np.asarray(f(np.array([at], dtype=np.float64)))[0])
-    except Exception:
-        return float("nan")
-
-
 class _on_paper:
     """Context manager switching the window to paper colors during an export.
 
@@ -2645,6 +2577,8 @@ class _on_paper:
     def __enter__(self) -> None:
         window = self._window
         self._pens = [(plot, plot.item.opts["pen"]) for plot in window.plots if plot.item]
+        self._chip = window.chip.isVisible()
+        window.chip.hide()
         window.plot.setBackground("w")
         for plot, _ in self._pens:
             # Unconnected data plots have no stroke, and setting a pen would add one;
@@ -2666,6 +2600,7 @@ class _on_paper:
 
     def __exit__(self, *_: Any) -> None:
         window = self._window
+        window.chip.setVisible(self._chip)
         window.plot.setBackground(BACKGROUND)
         for plot, pen in self._pens:
             plot.item.setPen(pen)

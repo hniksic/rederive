@@ -336,8 +336,9 @@ def framing(samples: Sequence[tuple[np.ndarray, np.ndarray]]) -> Ranges | None:
     """
     import numpy as np
 
-    xs = [x[np.isfinite(y)] for x, y in samples]
-    ys = [y[np.isfinite(y)] for _, y in samples]
+    masks = [np.isfinite(x) & np.isfinite(y) for x, y in samples]
+    xs = [x[mask] for (x, _), mask in zip(samples, masks)]
+    ys = [y[mask] for (_, y), mask in zip(samples, masks)]
     finite = [array for array in ys if array.size]
     if not finite:
         return None

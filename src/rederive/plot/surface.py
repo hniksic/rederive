@@ -54,12 +54,14 @@ from typing import Any
 import numpy as np
 
 from rederive.plot import contour, evaluate
+from rederive.plot.box import HALF, TICKS, WORLD, Box, place, ticks
 from rederive.plot.appearance import LIGHT, UPRIGHT_SLACK
 from rederive.plot.protocol import PlotKind
 from rederive.plot.view import PERCENTILES, UNREACHED, Reach, Span, Spans, pooled
 
 __all__ = [
     "Box",
+    "TICKS",
     "Drawing",
     "brightened",
     "carved",
@@ -82,11 +84,6 @@ __all__ = [
     "upright",
     "wire",
 ]
-
-#: The side of the cube surfaces are drawn in, and half of it, where the walls are. In
-#: world units, which have no meaning beyond this.
-WORLD = 10.0
-HALF = WORLD / 2
 
 #: Vertex brightness parameters. Half the brightness comes from height (from `DIM` at
 #: the floor to 1 at the lid) and half from a fixed light, which makes folds visible
@@ -111,57 +108,9 @@ EDGE = 0.16
 #: in world units.
 MARK = 0.17
 
-#: Target number of tick marks per axis.
-TICKS = 5
-
 #: The most times `reach` doubles the box on an axis while searching for where an
 #: implicit surface is. Six doublings look 64 times as far as the box it starts from.
 REACH_DOUBLINGS = 6
-
-
-@dataclass(frozen=True)
-class Box:
-    """The x, y and z ranges mapped onto the cube.
-
-    Everything drawn is placed through this mapping, so the axis numbers and geometry
-    always agree. The cube is the same whatever the ranges, so neither a small z range
-    nor an elongated domain distorts the picture.
-    """
-
-    x: tuple[float, float]
-    y: tuple[float, float]
-    z: tuple[float, float]
-
-    @property
-    def center(self) -> tuple[float, float, float]:
-        return tuple(float(low + high) / 2 for low, high in (self.x, self.y, self.z))
-
-    @property
-    def lengths(self) -> tuple[float, float, float]:
-        return tuple(float(high - low) for low, high in (self.x, self.y, self.z))
-
-    @property
-    def spans(self) -> Spans:
-        return self.x, self.y, self.z
-
-    def across(self, values: Any) -> np.ndarray:
-        return place(values, self.x, WORLD)
-
-    def along(self, values: Any) -> np.ndarray:
-        return place(values, self.y, WORLD)
-
-    def up(self, values: Any) -> np.ndarray:
-        return place(values, self.z, WORLD)
-
-
-def place(values: Any, span: tuple[float, float], length: float) -> np.ndarray:
-    """Map data coordinates in `span` onto `length` world units, centered at zero."""
-    low, high = float(span[0]), float(span[1])
-    width = high - low
-    array = np.asarray(values, dtype=np.float64)
-    if not np.isfinite(width) or width == 0:
-        return np.zeros_like(array)
-    return length * ((array - low) / width - 0.5)
 
 
 def spanned(values: np.ndarray) -> Span | None:
@@ -1859,13 +1808,7 @@ def rays(box: Box) -> np.ndarray:
     outside it. Returns six points in world coordinates, a segment per consecutive pair,
     in x, y, z order.
     """
-    origin = np.clip(
-        [float(box.across(0.0)), float(box.along(0.0)), float(box.up(0.0))], -HALF, HALF
-    )
-    points = np.repeat(origin[None, :], 6, axis=0)
-    for axis in range(3):
-        points[2 * axis + 1, axis] = HALF
-    return points.astype(np.float32)
+    return np.array(box.rays(), dtype=np.float32)
 
 
 def brightened(
@@ -1914,23 +1857,3 @@ def _channels(color: str) -> tuple[float, float, float]:
         text = "".join(digit * 2 for digit in text)
     red, green, blue = (int(text[at : at + 2], 16) / 255.0 for at in (0, 2, 4))
     return red, green, blue
-
-
-def ticks(low: float, high: float, count: int = TICKS) -> list[float]:
-    """About `count` round tick values for an axis.
-
-    Steps are 1, 2, 2.5 or 5 times a power of ten, which are easy to read.
-    """
-    span = float(high) - float(low)
-    if not np.isfinite(span) or span <= 0:
-        return []
-    rough = span / max(count, 1)
-    step = 10.0 ** np.floor(np.log10(rough))
-    for multiple in (1.0, 2.0, 2.5, 5.0, 10.0):
-        if step * multiple >= rough:
-            step *= multiple
-            break
-    slack = step * 1e-6
-    first = np.ceil((low - slack) / step) * step
-    found = np.arange(first, high + slack, step)
-    return [0.0 if abs(value) < slack else float(value) for value in found]

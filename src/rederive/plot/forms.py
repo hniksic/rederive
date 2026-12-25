@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from rederive.model.expr import Node
-from rederive.plot.model import roughly
+from rederive.plot.model import entered, roughly
 from rederive.plot.view import MAX_GRID, MIN_GRID
 from rederive.syntax import DeriveSyntaxError, ParseState, parse_expression
 
@@ -354,9 +354,7 @@ def bounded(values: Sequence[float]) -> str:
     """The error message for the six bounds typed into a 3D window's `BOX` strip, the
     low and high end of each axis in turn, or "" if they are valid.
 
-    On the desktop a bound that doesn't evaluate reverts to its previous value, so
-    only an inverted range can occur. The page sends such a bound as NaN, which is
-    rejected here.
+    Both adapters represent an unevaluated bound as NaN.
     """
     if len(values) != 6 or not all(math.isfinite(value) for value in values):
         return NOT_NUMBERS
@@ -366,12 +364,16 @@ def bounded(values: Sequence[float]) -> str:
 
 def showing(left: float, right: float, bottom: float, top: float) -> str:
     """The message describing a manually framed view."""
-    return SHOWING.format(
-        left=roughly(left),
-        right=roughly(right),
-        bottom=roughly(bottom),
-        top=roughly(top),
-    )
+
+    def bounds(low: float, high: float) -> tuple[str, str]:
+        a, b = roughly(low), roughly(high)
+        if a == b and low != high:
+            return entered(low, high - low), entered(high, high - low)
+        return a, b
+
+    x0, x1 = bounds(left, right)
+    y0, y1 = bounds(bottom, top)
+    return SHOWING.format(left=x0, right=x1, bottom=y0, top=y1)
 
 
 def named(parameters: Sequence[str]) -> str:

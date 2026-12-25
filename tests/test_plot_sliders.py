@@ -1021,7 +1021,7 @@ async def test_a_long_vector_is_read_no_more_often_than_a_short_one(
 async def test_a_swap_keeps_another_curve_traced(flat):
     await fill(flat, "a*x", "SIN(t)")
     flat.trace()
-    flat._tracing = 1
+    flat._tracing = flat.plots[1]
     flat.swap_slider("a")
     assert flat._active is flat.plots[1]
     flat.remove(flat.plots[0])

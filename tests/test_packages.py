@@ -53,6 +53,8 @@ CLIENT_SIDE = [
     "rederive.platform",
     "rederive.platform.web",
     "rederive.plot.actions",
+    "rederive.plot.box",
+    "rederive.plot.windows",
     "rederive.plot.backend",
     "rederive.plot.controls",
     "rederive.plot.forms",

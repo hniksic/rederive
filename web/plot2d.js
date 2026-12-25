@@ -56,6 +56,7 @@ import * as sheets from './forms.js';
 import * as keys from './keys.js';
 import * as place from './place.js';
 import * as sliders from './sliders.js';
+import { Vector } from './vector.js';
 
 // What the picture is drawn at, which is `plot/appearance.py`'s and arrives
 // with `dress` below: the ground and the ruling, the weight of a stroke, the
@@ -225,6 +226,7 @@ function capture(element, event) {
 export function wire(term) {
   terminal = term;
   document.addEventListener('copy', (event) => {
+    if (controls.editable(document.activeElement)) return;
     const pane = holding();
     if (pane !== null) pane._copied(event);
   });
@@ -334,14 +336,19 @@ class Pane {
     // picture's corner does not touch the DOM.
     this.cardAt = null;
     // The traced point as the worker spelled it, which is what Ctrl+C carries
-    // while the marker is up.
+    // while the marker is up. null means a reading is pending, whereas
+    // an empty string means there is no point and copy takes the picture.
     this.tracedText = '';
     this.features = null;
     this.message = '';
     this.reading = '';
     this.announce = '';
-    this.waiting = false;
-    this.pending = null;
+    this.revision = 0;
+    this.applied = 0;
+    this.scan = 0;
+    this.rescan = false;
+    this.traceX = 0;
+    this.traceT = 0;
     this.featureBackwards = false;
     // Which plot the parameter range fields are about, or null while the pane
     // holds nothing with a parameter in it. Python says which.
@@ -373,14 +380,15 @@ class Pane {
       '<div class="plot-tools"></div>' +
       '<div class="plot-canvas"><div class="plot-legend"></div></div>' +
       '<div class="plot-sliders"></div>' +
-      '<div class="plot-status"></div>';
+      '<div class="plot-status"><span class="plot-message"></span><span class="plot-readout"></span></div>';
     this.element = pane;
     this.bar = pane.querySelector('.plot-bar');
     this.titleText = pane.querySelector('.plot-title');
     this.tools = pane.querySelector('.plot-tools');
     this.canvas = pane.querySelector('.plot-canvas');
     this.card = pane.querySelector('.plot-legend');
-    this.status = pane.querySelector('.plot-status');
+    this.status = pane.querySelector('.plot-message');
+    this.readout = pane.querySelector('.plot-readout');
     this.sliderLines = [];
     this.sliderRows = sliders.panel(
       pane.querySelector('.plot-sliders'), this.say, () => this.element.focus(),
@@ -423,10 +431,10 @@ class Pane {
       this.dismiss();
       this.say.closed();
     });
-    pane.addEventListener('pointerdown', () => {
-      this.raise();
+    pane.addEventListener('pointerdown', (event) => {
+      this.raise(event.target);
       this.say.touched();
-    });
+    }, true);
     pane.addEventListener('keydown', (event) => this._pressed(event));
     this._movable();
     this._watch();
@@ -487,6 +495,7 @@ class Pane {
     const before = this._picture();
     if (anew) this.plot.setSize({ width, height: height + 1 });
     this.plot.setSize({ width, height });
+    if (this.initial) return this._home();
     const { x0, x1, y0, y1 } = this.shown;
     if (!this.equal) {
       this._look(x0, x1, y0, y1);
@@ -541,7 +550,7 @@ class Pane {
       {
         width: Math.max(this.canvas.clientWidth, 120),
         height: Math.max(this.canvas.clientHeight, 120),
-        padding: [10, 14, 4, 4],
+        padding: [10, 32, 4, 4],
         cursor: { show: false, drag: { x: false, y: false } },
         legend: { show: false },
         scales: { x: { time: false, auto: false }, y: { auto: false } },
@@ -552,6 +561,20 @@ class Pane {
       [[0, 1], [0, 0]],
       this.canvas,
     );
+    // Retain uPlot's splits and labels for vector export. Ask Python for
+    // relative labels only when the interval is tiny compared with the offset.
+    for (const axis of this.plot.axes) {
+      const format = axis.values;
+      axis.values = (u, values, index, space, step, ...args) => {
+        let labels = format(u, values, index, space, step, ...args);
+        if (values.length > 1 && Math.abs(values[0]) >= Math.abs(step) * 1e5) {
+          const relative = this.say.ticks(values, step);
+          if (relative.length) labels = relative;
+        }
+        axis.marks = values.map((value, i) => [value, labels[i]]);
+        return labels;
+      };
+    }
     this.plot.root.style.background = look.ground;
     this._gestures(this.plot.over);
   }
@@ -561,6 +584,7 @@ class Pane {
   // be two programs. Every framing after this one arrives through `reframe`,
   // which is the same call with the numbers already worked out.
   _home() {
+    this.initial = true;
     this._locked(true);
     const [x0, x1, y0, y1] = this.say.home(
       this.plot.bbox.width / devicePixelRatio,
@@ -580,11 +604,12 @@ class Pane {
   // in the DOM takes it out and puts it back, and an element taken out is an
   // element blurred - so the pane that was just clicked would lose the keys the
   // click was meant to give it. Hence the check and the refocus.
-  raise() {
+  raise(target = null) {
     const layer = surface();
     if (layer.lastElementChild !== this.element) {
       layer.appendChild(this.element);
-      this.element.focus();
+      if (controls.editable(target)) target.focus();
+      else this.element.focus();
     }
   }
 
@@ -592,6 +617,8 @@ class Pane {
 
   // One more plot, `at` its place in the list, which one read again keeps.
   add(serial, spec, at) {
+    this.degrees = spec.degrees;
+    this._invalidateFeatures(serial);
     this.plots.set(serial, {
       serial,
       ...spec,
@@ -614,14 +641,21 @@ class Pane {
   respec(serial, spec) {
     const plot = this.plots.get(serial);
     if (plot === undefined) return;
+    if (plot.hidden && !spec.hidden) plot.fade = performance.now();
+    const changed = plot.kind !== spec.kind;
     Object.assign(plot, spec);
+    if (this.tracing === serial && (changed || PARAMETRIZED.has(plot.kind))) {
+      this.traceAt = PARAMETRIZED.has(plot.kind) ? this.traceT : this.traceX;
+    }
+    this._invalidateFeatures(serial);
     // Read in other coordinates, a traced curve may be one no marker can ride.
-    if (this.tracing === serial && !RIDEABLE.has(plot.kind)) this._traceOff();
+    if (this.tracing === serial && (plot.hidden || !RIDEABLE.has(plot.kind))) this._traceOff();
     this._relabel();
     this.plot.redraw();
   }
 
   remove(serial) {
+    this._invalidateFeatures(serial);
     this.plots.delete(serial);
     this.order = this.order.filter((one) => one !== serial);
     if (this.tracing === serial) this._traceOff();
@@ -634,6 +668,8 @@ class Pane {
   starting(serial, generation, fresh) {
     const plot = this.plots.get(serial);
     if (plot === undefined) return;
+    this._invalidateFeatures(serial);
+    if (serial === this.tracing) this.tracedText = null;
     plot.generation = generation;
     plot.fresh = plot.fresh || fresh;
   }
@@ -704,14 +740,15 @@ class Pane {
   // Look at exactly this rectangle, with the scales locked or not as the
   // framing that asked for it left them. Every framing Python decides - the
   // history, the four typed bounds, Home - arrives here.
-  reframe(x0, x1, y0, y1, equal) {
+  reframe(x0, x1, y0, y1, equal, initial) {
+    this.initial = initial;
     this._locked(Boolean(equal));
     this._look(x0, x1, y0, y1);
   }
 
   // The `1:1` button: hold the two axes to the same scale, or let them go.
   equalize() {
-    this._locked(!this.equal);
+    this._locked(!this.equal, true);
     const { x0, x1, y0, y1 } = this.shown;
     this._look(x0, x1, y0, y1);
   }
@@ -754,7 +791,8 @@ class Pane {
   // `_copied` below instead, and both end on the same two roads: a traced point
   // is text, and everything else is the picture.
   copy() {
-    const text = this.tracing !== null ? this.tracedText : '';
+    if (this.tracedText === null) return;
+    const text = this.tracedText;
     if (!text) {
       this._copyImage();
       return;
@@ -783,7 +821,8 @@ class Pane {
   _copied(event) {
     if (controls.evented(this.commands, 'copy') === null) return;
     event.preventDefault();
-    const text = this.tracing !== null ? this.tracedText : '';
+    if (this.tracedText === null) return;
+    const text = this.tracedText;
     if (text && event.clipboardData !== null) {
       event.clipboardData.setData('text/plain', text);
       this.say.copied(text, '');
@@ -816,45 +855,34 @@ class Pane {
   // Export, which in a tab is a download: an object URL and a link clicked from
   // here, since that is the only way a file leaves a page.
   //
-  // This is a workaround and falls short of the desktop's export twice over. It
-  // writes a PNG where the desktop offers a PNG or an SVG, and it writes it at
-  // whatever size the pane happens to be, which is no size anybody chose - a
-  // picture for a document wants the size the document wants. The reason is
-  // that the desktop replays a painter path onto a vector device and there is
-  // no such path here: every stroke is drawn straight onto a canvas and a
-  // shaded region *is* a bitmap. Writing an SVG therefore means a second
-  // renderer, drawing the same picture into paths instead of pixels. That is
-  // real work rather than a reason not to, and it is what this should grow.
-  //
-  // Until it does: the size goes into the sentence Python says, so that what
-  // was written is not left to be discovered, and the menu entry drops the
-  // desktop's ellipsis, nothing being asked for before the file goes.
-  export() {
-    const name = `plot${this.number}.png`;
-    this._photograph().then((shot) => {
-      shot.toBlob((blob) => {
-        if (blob === null) {
-          this.say.exported(name, 0, 0, 'canvas.toBlob gave nothing');
-          return;
-        }
-        try {
-          const address = URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = address;
-          link.download = name;
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-          // Freed on the next turn of the loop: revoked while the download is
-          // still starting, the file is taken away from it.
-          setTimeout(() => URL.revokeObjectURL(address), 0);
-        } catch (refused) {
-          this.say.exported(name, 0, 0, String(refused));
-          return;
-        }
-        this.say.exported(name, shot.width, shot.height, '');
-      }, 'image/png');
-    }, (refused) => this.say.exported(name, 0, 0, String(refused)));
+  // Ctrl-S downloads PNG. The Export submenu also offers SVG.
+  async export(svg = false) {
+    const name = 'plot' + this.number + (svg ? '.svg' : '.png');
+    try {
+      const shot = svg ? await this._vector() : await this._photograph();
+      const blob = svg ? shot.blob() : await new Promise((resolve) => shot.toBlob(resolve));
+      if (!blob) throw new Error('Empty image');
+      const address = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = address;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(address), 0);
+      this.say.exported(name, shot.width, shot.height, '');
+    } catch (error) {
+      this.say.exported(name, 0, 0, String(error));
+    }
+  }
+
+  _vector() {
+    return this._onPaper(() => {
+      const ctx = new Vector(this.plot, devicePixelRatio, PAPER, PAPER_TEXT);
+      this._draw(this.plot, ctx);
+      this._namePlots(ctx, devicePixelRatio);
+      return ctx;
+    });
   }
 
   // The pane as one image: the ground it is drawn on, the picture, and the
@@ -939,6 +967,8 @@ class Pane {
   }
 
   dismiss() {
+    controls.dismiss(this.element);
+    if (this.animation) cancelAnimationFrame(this.animation);
     if (this.sheet !== null) this.sheet.close();
     // Where the keys go next. A pane that had them - the close button it was
     // shut with is inside it - would otherwise leave them on nothing, and the
@@ -958,9 +988,6 @@ class Pane {
     if (message.reply === 'features') return this._readFeatures(message);
     const plot = this.plots.get(message.plot);
     if (plot === undefined || message.generation !== plot.generation) return;
-    // Any curve that is drawn anew may cross the others elsewhere, so the points
-    // found on them are found again.
-    this.features = null;
     if (message.trouble) {
       this.said(`${plot.label}: ${message.trouble}`);
       return;
@@ -973,6 +1000,7 @@ class Pane {
       plot.region = shading(message, plot.color);
       plot.regionPaper = shading(message, plot.paper);
       plot.extent = message.extent;
+      plot.mask = message.mask;
       plot.xs = null;
       plot.ts = null;
     } else {
@@ -992,7 +1020,7 @@ class Pane {
     }
     if (!message.partial && plot.fresh) {
       plot.fresh = false;
-      this._fit(plot);
+      this._fit(plot, message);
     }
     if (message.words) this.said(message.words);
     this.plot.redraw();
@@ -1001,29 +1029,46 @@ class Pane {
 
   _readTrace(message) {
     const plot = this.plots.get(message.plot);
-    this.waiting = false;
-    if (plot === undefined || this.tracing !== plot.serial) return;
+    if (!plot || plot.hidden || this.tracing !== plot.serial ||
+        message.generation !== plot.generation || message.revision <= this.applied ||
+        message.revision > this.revision) return;
+    const latest = message.revision === this.revision;
+    if (latest && message.at !== this.traceAt) return;
+    // During a held key the worker can stay one or more positions behind.
+    // Draw each newer reading without moving the requested position backwards
+    // or making an intermediate point available to copy or send home.
+    this.applied = message.revision;
     this.tracePoint = message.found ? { x: message.x, y: message.y } : null;
-    this.tracedText = message.point || '';
     this.reading = message.found ? message.words : '';
+    if (!latest) {
+      if (!this.announce) this.said(message.words);
+      this.plot.redraw();
+      return;
+    }
+    if (message.found) this.traceX = message.x;
+    this.tracedText = message.point || '';
     // A feature was asked for by moving the marker to it, so the reading comes
     // back after the sentence that named it; the sentence is what the status
     // line is for and wins where there is one.
     this.said(this.announce || message.words);
     this.announce = '';
     this.plot.redraw();
-    // A step asked for while the last one was still out is remembered rather
-    // than dropped, so that holding an arrow key moves the marker rather than
-    // moving it once and stopping.
-    const next = this.pending;
-    this.pending = null;
-    if (next !== null) this._ask(next);
+  }
+
+  _invalidateFeatures(serial = this.tracing) {
+    // A changed crossing curve calls for a fresh scan when the current
+    // one lands. A change to the traced curve or view cancels it.
+    if (serial === this.tracing) this.scan += 1;
+    else this.rescan = true;
+    this.features = null;
   }
 
   _readFeatures(message) {
     const plot = this.plots.get(message.plot);
-    if (plot === undefined) return;
-    if (message.words) this.said(message.words);
+    if (!plot || plot.hidden || plot.serial !== this.tracing ||
+        message.generation !== plot.generation || message.revision !== this.scan) return;
+    if (this.rescan) return this.snap(this.featureBackwards);
+    if (message.words) return this.said(message.words);
     this.features = { generation: message.generation, found: message.features };
     this._step(this.featureBackwards);
   }
@@ -1043,8 +1088,7 @@ class Pane {
     return this.papered ? plot.paper : plot.color;
   }
 
-  _draw(u) {
-    const ctx = u.ctx;
+  _draw(u, ctx = u.ctx) {
     const ratio = devicePixelRatio;
     this._placeCard(u);
     ctx.save();
@@ -1052,18 +1096,41 @@ class Pane {
     ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
     ctx.clip();
     if (this.polar && this.ruled) this._polarGrid(u, ctx, ratio);
+    const now = performance.now();
+    let fading = false;
+    const opacity = (plot) => {
+      if (this.papered || plot.fade === undefined) return 1;
+      const progress = (now - plot.fade) / look.fadeMs;
+      if (progress >= 1) {
+        delete plot.fade;
+        return 1;
+      }
+      fading = true;
+      return 1 - (1 - progress) ** 2;
+    };
     this._axisLines(u, ctx, ratio);
     for (const serial of this.order) {
       const plot = this.plots.get(serial);
       if (plot === undefined || plot.hidden) continue;
-      if (plot.region !== null) this._region(u, ctx, plot);
+      if (plot.region !== null) {
+        ctx.globalAlpha = opacity(plot);
+        this._region(u, ctx, plot);
+      }
     }
     for (const serial of this.order) {
       const plot = this.plots.get(serial);
       if (plot === undefined || plot.hidden || plot.xs === null) continue;
+      ctx.globalAlpha = opacity(plot);
       if (plot.kind === DATA) this._points(u, ctx, plot, ratio);
       else this._stroke(u, ctx, plot, ratio);
     }
+    if (fading && !this.animation) {
+      this.animation = requestAnimationFrame(() => {
+        this.animation = null;
+        this.plot.redraw();
+      });
+    }
+    ctx.globalAlpha = 1;
     this._marker(u, ctx, ratio);
     ctx.restore();
   }
@@ -1271,7 +1338,7 @@ class Pane {
     ctx.arc(px, py, (look.marker.size / 2) * ratio, 0, 2 * Math.PI);
     ctx.stroke();
     ctx.restore();
-    this._chip(u, px, py, plot);
+    if (!this.papered) this._chip(u, px, py, plot);
   }
 
   // The chip stands beside the point and says what the status line says,
@@ -1335,6 +1402,7 @@ class Pane {
       if (plot === undefined) continue;
       const row = document.createElement('div');
       row.className = 'plot-row';
+      row.classList.toggle('hidden', plot.hidden);
       row.style.opacity = plot.hidden ? look.faded : 1;
       const swatch = document.createElement('span');
       swatch.className = 'plot-swatch';
@@ -1350,7 +1418,9 @@ class Pane {
       // right one opens the menu about that curve, which is the same menu the
       // canvas offers about whatever a click there was over.
       row.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
         event.stopPropagation();
+        this.element.focus();
         if (event.button === 0) this.say.hide(serial, !plot.hidden);
       });
       row.addEventListener('contextmenu', (event) => {
@@ -1405,9 +1475,8 @@ class Pane {
       if (event.button === 0 || event.button === 1) {
         panning = {
           x: event.offsetX, y: event.offsetY, view: { ...this.shown },
-          button: event.button,
+          button: event.button, moved: false,
         };
-        this._remember();
       } else if (event.button === 2) {
         banding = { x: event.offsetX, y: event.offsetY, moved: 0 };
         this._band(banding);
@@ -1427,6 +1496,12 @@ class Pane {
         return;
       }
       if (panning !== null) {
+        if (!panning.moved) {
+          const moved = Math.abs(event.offsetX - panning.x) + Math.abs(event.offsetY - panning.y);
+          if (moved <= look.slop) return;
+          panning.moved = true;
+          this._remember();
+        }
         const across = (this.shown.x1 - this.shown.x0) / over.clientWidth;
         const up = (this.shown.y1 - this.shown.y0) / over.clientHeight;
         const dx = (event.offsetX - panning.x) * across;
@@ -1464,7 +1539,7 @@ class Pane {
         if (panned !== null && panned.button === 0 && event.type === 'pointerup') {
           const moved = Math.abs(event.offsetX - panned.x) +
             Math.abs(event.offsetY - panned.y);
-          if (moved <= look.slop) this._clicked(event);
+          if (!panned.moved && moved <= look.slop) this._clicked(event);
         }
         return;
       }
@@ -1543,22 +1618,19 @@ class Pane {
   // move the marker makes; a readout would take it away again as fast as it came.
   _pointed(x, y) {
     const at = this._value(x, y);
+    let text = 'x = ' + at.x.toFixed(6) + '   y = ' + at.y.toFixed(6);
+    if (this.polar) {
+      const angle = Math.atan2(at.y, at.x) * (this.degrees ? 180 / Math.PI : 1);
+      text += '   r = ' + Math.hypot(at.x, at.y).toFixed(6) + '   θ = ' + angle.toFixed(6);
+    }
+    this.readout.textContent = text;
     if (this.tracing !== null) {
       const plot = this.plots.get(this.tracing);
       if (plot !== undefined && !PARAMETRIZED.has(plot.kind)) {
         this.traceAt = at.x;
         this._retrace();
       }
-      return;
     }
-    if (this.polar) {
-      this.said(
-        `r: ${Math.hypot(at.x, at.y).toFixed(6)}` +
-        `   θ: ${Math.atan2(at.y, at.x).toFixed(6)}`,
-      );
-      return;
-    }
-    this.said(`x: ${at.x.toFixed(6)}   y: ${at.y.toFixed(6)}`);
   }
 
   // A left click on the picture: the middle of the view, or a curve, or the
@@ -1607,8 +1679,7 @@ class Pane {
   _takeHold(plot, at) {
     if (!RIDEABLE.has(plot.kind)) return;
     const held = this.tracing === plot.serial;
-    if (!held) this.features = null;
-    this.tracing = plot.serial;
+    this._selectTrace(plot.serial);
     if (!PARAMETRIZED.has(plot.kind)) {
       this.traceAt = at.x;
     } else {
@@ -1663,6 +1734,7 @@ class Pane {
     });
     const one = value(band.x, band.y);
     const two = value(x, y);
+    if (one.x === two.x || one.y === two.y) return;
     this._remember();
     // A rubber band is a rectangle the user drew, and drawing one is asking for
     // that rectangle rather than for a square-scaled version of it.
@@ -1677,6 +1749,7 @@ class Pane {
 
   _look(x0, x1, y0, y1) {
     if (!(x1 > x0) || !(y1 > y0)) return;
+    this._invalidateFeatures();
     this.shown = this.equal ? this._squared(x0, x1, y0, y1) : { x0, x1, y0, y1 };
     this._scaled();
     this.moved();
@@ -1699,13 +1772,14 @@ class Pane {
   // A gesture that asked for one axis has asked for unequal scales, and gets
   // them until the framing is put back to what a pane opens on.
   _unlock() {
-    this._locked(false);
+    this._locked(false, true);
   }
 
-  // The aspect lock, and the button that shows where it stands. The lock is the
-  // page's own state - a rubber band releases it without asking anybody - which
-  // is why the button is lit from here and not from Python.
-  _locked(equal) {
+  _locked(equal, local = false) {
+    if (local) {
+      this.initial = false;
+      this.say.locked(equal);
+    }
     this.equal = equal;
     this.lit('scales.equal', equal);
   }
@@ -1716,6 +1790,7 @@ class Pane {
   // because stepping back through one is a command and `plot/view.py` already
   // says what a step comes to.
   _remember() {
+    this.initial = false;
     this.say.remembered(this.shown.x0, this.shown.x1, this.shown.y0, this.shown.y1);
   }
 
@@ -1748,37 +1823,17 @@ class Pane {
         Math.min(box[2], plot.bounds[2]), Math.max(box[3], plot.bounds[3]),
       ];
     }
-    if (box === null) return false;
-    this._unlock();
-    this._look(...padded(box));
-    return true;
+    return box || [];
   }
 
-  // A new plot with points but none of them in view. Exactly when the
-  // alternative is an empty picture, and never otherwise: a pane whose framing
-  // moved under every added curve would be one nobody could compare two curves
-  // in. A function is framed in y alone - its x range is the view, which is what
-  // it was sampled over.
-  _fit(plot) {
-    if (plot.bounds === null) return;
-    const [left, right, low, high] = plot.bounds;
-    const inside =
-      right >= this.shown.x0 && left <= this.shown.x1 &&
-      high >= this.shown.y0 && low <= this.shown.y1;
-    if (inside) return;
-    // The aspect lock goes when a window reframes itself to fit: a range chosen
-    // to hold a curve is not a range equal scales would have given. What is
-    // said about it is Python's - a graph is reframed in y alone and says so -
-    // and this side says which of the two happened.
-    this._unlock();
-    const graph = plot.kind === CURVE || plot.kind === FAMILY;
-    if (graph) {
-      const pad = 0.1 * (high - low || 1);
-      this._look(this.shown.x0, this.shown.x1, low - pad, high + pad);
-    } else {
-      this._look(...padded([left, right, low, high]));
-    }
-    this.say.fitted(plot.serial, graph);
+  // Test again only if a gesture changed the view while the job was running.
+  _fit(plot, message) {
+    if (plot.hidden || !plot.bounds || !message.sampledView) return;
+    const { x0, x1, y0, y1 } = this.shown;
+    const same = [x0, x1, y0, y1].every((v, i) => v === message.sampledView[i]);
+    const outside = same ? message.outside : !plot.xs.some((x, i) =>
+      x >= x0 && x <= x1 && plot.ys[i] >= y0 && plot.ys[i] <= y1);
+    if (outside) this.say.fitted(plot.serial, ...plot.bounds);
   }
 
   // -- trace and features -------------------------------------------------------
@@ -1793,8 +1848,7 @@ class Pane {
       return plot !== undefined && !plot.hidden && RIDEABLE.has(plot.kind);
     });
     if (rideable.length === 0) return;
-    this.tracing = rideable[0];
-    this.features = null;
+    this._selectTrace(rideable[0]);
     const plot = this.plots.get(this.tracing);
     this.traceAt = PARAMETRIZED.has(plot.kind)
       ? middle(plot.trange)
@@ -1802,14 +1856,22 @@ class Pane {
     this._retrace();
   }
 
-  _traceOff() {
-    this.tracing = null;
+  _selectTrace(serial) {
+    if (this.tracing === serial) return;
+    this.tracing = serial;
+    this.applied = this.revision;
+    this._invalidateFeatures();
     this.tracePoint = null;
     this.reading = '';
     this.announce = '';
-    this.features = null;
     this.said('');
     this.plot.redraw();
+  }
+
+  _traceOff() {
+    this._selectTrace(null);
+    this.tracedText = '';
+    this.say.untraced();
   }
 
   _traceCurve(step) {
@@ -1819,8 +1881,9 @@ class Pane {
     });
     if (rideable.length === 0 || this.tracing === null) return;
     const here = Math.max(rideable.indexOf(this.tracing), 0);
-    this.tracing = rideable[(here + step + rideable.length) % rideable.length];
-    this.features = null;
+    this._selectTrace(rideable[(here + step + rideable.length) % rideable.length]);
+    const plot = this.plots.get(this.tracing);
+    this.traceAt = PARAMETRIZED.has(plot.kind) ? this.traceT : this.traceX;
     this._retrace();
   }
 
@@ -1841,22 +1904,16 @@ class Pane {
     this._retrace();
   }
 
-  // One reading in flight at a time, the latest asked for winning: an arrow key
-  // held down would otherwise post a request per repeat and read them all back
-  // in order, which is a marker arriving where the key was a second ago.
-  _retrace() {
+  // PlotSession coalesces pending readings by pane. A reply can still be in
+  // flight across a curve switch, a resample or a complete stop and restart.
+  _retrace(announce = '') {
     if (this.tracing === null) return;
-    this._ask({ serial: this.tracing, at: this.traceAt });
-  }
-
-  _ask(asking) {
-    if (this.waiting) {
-      this.pending = asking;
-      return;
-    }
-    this.waiting = true;
-    this.pending = null;
-    this.say.traced(asking.serial, asking.at);
+    const plot = this.plots.get(this.tracing);
+    if (PARAMETRIZED.has(plot.kind)) this.traceT = this.traceAt;
+    else this.traceX = this.traceAt;
+    this.tracedText = null;
+    this.announce = announce;
+    this.say.traced(this.tracing, this.traceAt, ++this.revision);
   }
 
   snap(backwards) {
@@ -1871,7 +1928,8 @@ class Pane {
       this._step(backwards);
       return;
     }
-    this.say.scanned(plot.serial);
+    this.rescan = false;
+    this.say.scanned(plot.serial, ++this.scan);
   }
 
   // Past the marker rather than at it, and by more than a pixel, so that
@@ -1893,8 +1951,7 @@ class Pane {
     }
     this.traceAt = next.x;
     // The sentence is the worker's, written where the number was found.
-    this.announce = `Tracing ${plot.name}: ${next.words}`;
-    this._retrace();
+    this._retrace('Tracing ' + plot.name + ': ' + next.words);
     this.said(this.announce);
   }
 
@@ -1915,9 +1972,9 @@ class Pane {
     // the bargain the desktop's toolbar fields make as well. The fields stop
     // their own keys from getting here; this is what keeps a field added later
     // from having to remember to.
-    if (event.target.tagName === 'INPUT') return;
+    if (controls.editable(event.target)) return;
     const key = event.key;
-    if (key === 'Tab') {
+    if (key === 'Tab' && this.tracing !== null) {
       event.preventDefault();
       this.snap(event.shiftKey);
       return;
@@ -1934,13 +1991,13 @@ class Pane {
     if (key === 'ArrowLeft' || key === 'ArrowRight') {
       event.preventDefault();
       if (this.tracing !== null) this._traceStep(key === 'ArrowLeft', event.shiftKey);
-      else this._pan(key === 'ArrowLeft' ? -0.25 : 0.25, 0);
+      else this._pan(key === 'ArrowLeft' ? -look.pan : look.pan, 0);
       return;
     }
     if (key === 'ArrowUp' || key === 'ArrowDown') {
       event.preventDefault();
       if (this.tracing !== null) this._traceCurve(key === 'ArrowUp' ? -1 : 1);
-      else this._pan(0, key === 'ArrowUp' ? 0.25 : -0.25);
+      else this._pan(0, key === 'ArrowUp' ? look.pan : -look.pan);
       return;
     }
     const command = controls.pressed(this.commands, event);
@@ -1984,6 +2041,11 @@ class Pane {
   // rings and reads the pointer out in r and θ.
   polarized(polar) {
     this.polar = Boolean(polar);
+    this.traceT = 0;
+    this.tracePoint = null;
+    this.tracedText = this.tracing === null ? '' : null;
+    this.applied = this.revision;
+    this._invalidateFeatures();
     this._ruling();
     this.plot.redraw(true, true);
   }
@@ -2011,7 +2073,7 @@ class Pane {
   // over. Both halves are Python's answer to the snapshot below; what is left
   // here is where to put the popup.
   _menu(event) {
-    const at = this._pointedPlot(event);
+    const at = this._pointedPlot(event, true);
     const state = this._state(at === null ? null : at.serial);
     this._offer(event, this.say.menu(state));
   }
@@ -2044,7 +2106,7 @@ class Pane {
 
   // Which curve the pointer is on, for a click and for the menu that is about
   // one: the nearest sample within `look.hit` pixels.
-  _pointedPlot(event) {
+  _pointedPlot(event, regions = false) {
     const over = this.plot.over;
     const at = this._value(event.offsetX, event.offsetY);
     const across = (this.shown.x1 - this.shown.x0) / over.clientWidth;
@@ -2053,29 +2115,52 @@ class Pane {
     for (const serial of this.order) {
       const plot = this.plots.get(serial);
       if (plot === undefined || plot.hidden || plot.xs === null) continue;
+      const stroke = plot.kind !== DATA || plot.connected;
+      let px = NaN, py = NaN;
       for (let index = 0; index < plot.xs.length; index += 1) {
         const dx = (plot.xs[index] - at.x) / across;
         const dy = (plot.ys[index] - at.y) / up;
-        const distance = Math.hypot(dx, dy);
+        let distance = Math.hypot(dx, dy);
+        const vx = px - dx, vy = py - dy;
+        const length2 = vx * vx + vy * vy;
+        if (stroke && Number.isFinite(length2) && length2 > 0) {
+          const t = clamp(-(dx * vx + dy * vy) / length2, 0, 1);
+          distance = Math.hypot(dx + t * vx, dy + t * vy);
+        }
+        px = dx;
+        py = dy;
         if (distance < look.hit && (best === null || distance < best.distance)) {
           best = { plot, distance };
         }
       }
     }
-    return best === null ? null : best.plot;
+    if (best) return best.plot;
+    if (regions) {
+      for (const serial of [...this.order].reverse()) {
+        const plot = this.plots.get(serial);
+        if (!plot || plot.hidden || !plot.mask) continue;
+        const [left, right, low, high] = plot.extent;
+        if (at.x < left || at.x > right || at.y < low || at.y > high) continue;
+        const { width, height } = plot.region;
+        const col = Math.round((at.x - left) * (width - 1) / (right - left));
+        const row = Math.round((high - at.y) * (height - 1) / (high - low));
+        if (plot.mask[row * width + col]) return plot;
+      }
+    }
+    return null;
   }
 }
 
 // -- odds and ends ---------------------------------------------------------------
 
-// A typed array is what a 1-D contiguous float32 crosses as, and anything else
+// A typed array is what a 1-D contiguous float64 crosses as, and anything else
 // means the conversion took the slow road. Saying so is cheaper than wondering
 // why a drag stutters.
 function typed(array, label) {
   if (!ArrayBuffer.isView(array)) {
     console.warn(`${label}: samples arrived as ${array && array.constructor
       && array.constructor.name}, not a typed array`);
-    return Float32Array.from(array || []);
+    return Float64Array.from(array || []);
   }
   return array;
 }
@@ -2138,12 +2223,6 @@ function crossing(axis, edge, from, to) {
   const at = [edge, edge];
   at[other] = near[other] + share * (far[other] - near[other]);
   return at;
-}
-
-function padded([left, right, low, high]) {
-  const wide = (right - left) || 1;
-  const tall = (high - low) || 1;
-  return [left - 0.1 * wide, right + 0.1 * wide, low - 0.1 * tall, high + 0.1 * tall];
 }
 
 // What the rings of a polar grid are spaced by: a round step, chosen so that

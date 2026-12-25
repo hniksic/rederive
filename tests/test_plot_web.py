@@ -228,13 +228,12 @@ async def test_a_click_on_a_demonstration_steps_it_until_it_is_released(
 async def test_a_pane_that_reframes_for_a_new_curve_says_it_in_pythons_words(
     session, page
 ):
-    # The page decides whether and how to reframe for a curve that is out of view;
+    # The page reports the bounds of a curve with no visible samples;
     # the message is the desktop's, naming the curve as the plot list does.
     session.add(_landing("SIN(x) + 40"))
-    page.panes[1].say["fitted"](1, True)
+    page.panes[1].say["fitted"](1, -5, 5, 39, 41)
     assert page.panes[1].message == "#1  SIN(x) + 40: y autoscaled to fit"
-    page.panes[1].say["fitted"](1, False)
-    assert page.panes[1].message == "#1  SIN(x) + 40: autoscaled to fit"
+    assert page.panes[1].shown[:4] == [-5, 5, 38.8, 41.2]
 
 
 async def test_a_legend_row_hides_a_curve_without_removing_it(session, page):
@@ -370,11 +369,13 @@ async def test_a_reading_is_asked_of_the_side_that_holds_the_closures(
     session.add(_landing("SIN(x)"))
     await drain(page, engine)
     engine.sent.clear()
-    page.panes[1].say["traced"](1, 1.25)
+    page.panes[1].say["traced"](1, 1.25, 17)
     await settle()
     number, method, request = engine.sent[0]
     assert method == asking.TRACE
     assert request.at == 1.25
+    result = sampler.methods(lambda _partial: None)[asking.TRACE](request)
+    assert result["revision"] == 17 and result["found"]
     assert request.model.text == "SIN(x)"
 
 
@@ -394,6 +395,9 @@ async def test_a_point_sent_home_is_authored_under_its_own_worksheet(session, pa
     heard = []
     session.events = heard.append
     session.add(_landing("SIN(x)"))
+    page.panes[1].say["traced"](1, 1, 1)
+    page.panes[1].say["author"](1, "[1.000000, 0.841471]")
+    page.panes[1].say["hide"](1, True)
     page.panes[1].say["author"](1, "[1.000000, 0.841471]")
     assert heard == [plots.Traced(1, "[1.000000, 0.841471]")]
 
@@ -498,8 +502,8 @@ SOLID_CONTROLS = (
     ("view.all", "View all", "A", "a", True),
     ("box.double", "Double the box", "-", "-", True),
     ("box.halve", "Halve the box", "+", "+", True),
-    ("view.inspect", "Camera...", "", "c", True),
-    ("grid.set", "Grid...", "", "g", True),
+    ("view.inspect", "Camera...", "C", "c", True),
+    ("grid.set", "Grid...", "G", "g", True),
     ("mesh", "Mesh", "M", "m", True),
     # A submenu is not a command: it is there while the controls it holds are.
     ("show", "Show", "", "", False),
@@ -665,13 +669,16 @@ async def test_a_pane_renders_the_menu_the_desktop_renders(session, page):
         ("clear", "Clear"),
         ("close", "Close"),
     ]
+    formats = entries[8]["items"]
+    assert [item["label"] for item in formats] == ["PNG", "SVG"]
+    assert formats[0]["keys"] == ["Ctrl+S"]
     # Nothing from the desktop's menu is missing.
     assert [entry["name"] for entry in entries] == [
         row[0] for row in FLAT_CONTROLS if row[4] and row[0] not in _POINTED
     ]
     # Keys use the page's spelling, and separators fall where the description says.
     assert [entry["keys"][0] if entry["keys"] else "" for entry in entries] == [
-        "", "a", "Home", "Backspace", "t", "g", "l", "Ctrl+C", "Ctrl+S", "Delete", "q",
+        "", "a", "Home", "Backspace", "t", "g", "l", "Ctrl+C", "", "Delete", "q",
     ]
     assert [entry["name"] for entry in entries if entry["separated"]] == [
         "trace",
@@ -717,7 +724,8 @@ async def test_a_control_the_page_names_reaches_the_thing_it_names(session, page
         # The page sends `null`, not an omitted argument, for a valueless command.
         pane.say["command"](name, jsnull)
     assert pane.done == [
-        "autoscale", "trace", "grid", "legend", "copy", "export"
+        "autoscale", ("reframe", (-2.2, 2.2, -1.1, 1.1), False),
+        "trace", "grid", "legend", "copy", "export",
     ]
     # The zooms are keys without menu entries; the factor comes from
     # `plot/actions.py`.
@@ -727,7 +735,7 @@ async def test_a_control_the_page_names_reaches_the_thing_it_names(session, page
     # An unknown name (e.g. from a stale menu) is ignored rather than raising into
     # a click handler.
     pane.say["command"]("nothing.at.all", None)
-    assert len(pane.done) == 8
+    assert len(pane.done) == 9
 
 
 async def test_home_is_the_framing_the_desktop_opens_on_with_the_lock_back_on(
@@ -746,8 +754,7 @@ async def test_view_all_says_which_of_the_two_things_happened(session, page):
     pane = page.panes[1]
     pane.say["command"]("view.all", None)
     assert pane.message == "Framed on everything drawn"
-    # The page does the framing, since it has each curve's bounds from the worker;
-    # Python supplies the message, including one for when there's nothing to frame.
+    # The page supplies the bounds. Python decides how to fit and what to say.
     pane.framable = False
     pane.say["command"]("view.all", None)
     assert pane.message == "Nothing to frame yet"
@@ -777,6 +784,8 @@ async def test_a_solid_pane_offers_every_control_and_what_it_holds(session, soli
         "Clear",
         "Close",
     ]
+    export = next(one for one in entries if one["name"] == "image.export")
+    assert not export["items"] and export["keys"] == ["Ctrl+S"]
     # Nothing from the desktop's menu is missing, its submenu included.
     named = []
     for entry in entries:
@@ -976,7 +985,8 @@ def _asked(named):
     shares with the other kind of pane."""
     source = Path(backend.__file__).read_text(encoding="utf-8")
     called = set()
-    for opening in (f"\nclass {named}(SlidingPane):\n", "\nclass SlidingPane(Sliding):\n"):
+    base = "FlatWindow" if named == "Pane" else "SolidWindow"
+    for opening in (f"\nclass {named}({base}, SlidingPane):\n", "\nclass SlidingPane(Sliding):\n"):
         start = source.index(opening)
         body = source[start : source.find("\n\nclass ", start + 1)]
         called |= set(re.findall(r"self\.page\.([A-Za-z_]\w*)\(", body))
@@ -1034,8 +1044,8 @@ def test_a_press_on_a_menu_entry_is_cancelled_so_a_command_keeps_the_keyboard():
     and the overlay ignores Enter and Escape.
     """
     controls_js = (PAGE / "controls.js").read_text(encoding="utf-8")
-    assert "press.preventDefault();" in _handler(
-        controls_js, "item.addEventListener('pointerdown'"
+    assert "event.preventDefault();" in _handler(
+        controls_js, "row.addEventListener('pointerdown'"
     )
     forms_js = (PAGE / "forms.js").read_text(encoding="utf-8")
     assert "event.preventDefault();" in _handler(
@@ -1180,8 +1190,7 @@ def test_a_marker_on_a_function_follows_the_pointer_and_one_on_a_curve_does_not(
     not. `Window2D._moved` does the same on the desktop. Without this, trace mode
     would respond only to the keyboard.
 
-    While a marker is up, the pointer readout is suppressed, because a pane has only
-    one status line (the window has two) and the curve's value would be overwritten.
+    The pointer readout stays independent of the marker.
     """
     moved = _method(_drawing("plot2d.js", "Pane"), "_pointed")
     assert "if (this.tracing !== null) return;" not in moved
@@ -1189,7 +1198,7 @@ def test_a_marker_on_a_function_follows_the_pointer_and_one_on_a_curve_does_not(
     assert "PARAMETRIZED.has(plot.kind)" in moved[riding:]
     assert "this.traceAt = at.x" in moved[riding:]
     assert "this._retrace()" in moved[riding:]
-    assert moved.index("this.said(") > moved.index("return;", riding)
+    assert "this.readout.textContent" in moved and "this.said(" not in moved
 
 
 def test_the_legend_card_stands_in_the_corner_a_plot_window_stands_it_in():
@@ -1592,11 +1601,19 @@ async def drain(page, engine):
 # -- what the worker makes of a request --------------------------------------------
 
 
-def test_a_curve_comes_back_as_two_arrays_of_single_precision():
+def test_narrow_samples_keep_their_coordinates_and_are_visible():
+    answer = _answered(_sample("1000*(x-1000000)", xrange=(1e6, 1e6 + 0.001)))
+    assert np.unique(answer["xs"]).size == answer["xs"].size > 100
+    assert not answer["outside"]
+    points = _answered(_sample("[[-20,-20],[20,20]]", PlotKind.DATA, ()))
+    assert points["outside"] and points["bounds"] == [-20, 20, -20, 20]
+
+
+def test_a_curve_comes_back_as_two_arrays_of_double_precision():
     answer = _answered(_sample("SIN(x)"))
     assert answer["shape"] == "stroke"
-    assert answer["xs"].dtype == np.float32
-    assert answer["ys"].dtype == np.float32
+    assert answer["xs"].dtype == np.float64
+    assert answer["ys"].dtype == np.float64
     assert answer["xs"].ndim == 1 and answer["xs"].flags["C_CONTIGUOUS"]
     assert answer["xs"].size == answer["ys"].size > 100
     assert np.allclose(answer["ys"], np.sin(answer["xs"].astype(np.float64)), atol=1e-6)
@@ -2563,7 +2580,7 @@ def test_the_camera_dialog_refills_every_field_after_an_answer():
     # As on the desktop, an answer refused or applied leaves no typing behind: the
     # page refills the camera it holds itself.
     body = _method(_drawing("plot3d.js", "Solid"), "showing")
-    assert "this._followed()" in body
+    assert "this._followed(true)" in body
 
 
 async def test_the_box_fields_set_the_box_and_an_emptied_one_gives_it_back(
@@ -2673,6 +2690,27 @@ async def test_a_typed_z_outranks_the_data_until_view_all_gives_it_back(
     await settle()
     assert engine.sent[0][2].box is None
     assert pane.fields[4:6] == ("-1", "1")
+
+
+async def test_a_failed_replacement_releases_the_old_surfaces_height(
+    session, solids, engine
+):
+    session.add(_plotted("100*x"))
+    pane = solids.panes[1]
+    pane.say["stood"](1, [-500, 500] * 2, [*DOMAIN, -500, 500])
+    await drain(page_of(solids), engine)
+    session.add(_plotted("SIN(x)", "#2"))
+    pane.say["stood"](2, [-1, 1] * 2, [*DOMAIN, -500, 500])
+    await drain(page_of(solids), engine)
+    assert pane.fields[4:] == ("-500", "500")
+    session.add(_plotted("x+y"))
+    await settle()
+    solids.handlers["landed"](engine.sent[-1][0], "sampling failed")
+    await settle()
+    assert pane.fields[4:] == ("-1", "1")
+    request = engine.sent[-1][2]
+    # The surviving surface now sets its own box.
+    assert request.plot == 2 and request.box is None
 
 
 async def test_a_surface_that_would_not_evaluate_reports_itself(
@@ -3400,7 +3438,7 @@ def test_the_page_draws_a_surfaces_lines_over_it_in_either_look():
         made = made[: made.index("});")]
         assert "polygonOffset: true" in made
         assert "look.wire.offset[0]" in made and "look.wire.offset[1]" in made
-    assert "this.lines.visible = !this.hidden && this.strandPoints > 0;" in body
+    assert "this.lines.visible = !this.hidden && Boolean(this.matches) && this.strandPoints > 0;" in body
     tints = _method(body, "_strandTints")
     assert "this.wire ? this.wireTints : this.edgeTints" in tints
     strands = _method(body, "_strands")

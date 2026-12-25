@@ -80,11 +80,9 @@ class FakePane:
 
     def autoscale(self):
         self.done.append("autoscale")
-        if self.framable:
-            self.shown = [-2.0, 2.0, -1.0, 1.0, *self.shown[4:]]
-        return self.framable
+        return [-2.0, 2.0, -1.0, 1.0] if self.framable else []
 
-    def reframe(self, x0, x1, y0, y1, equal):
+    def reframe(self, x0, x1, y0, y1, equal, default):
         self.done.append(("reframe", (x0, x1, y0, y1), equal))
         self.shown = [x0, x1, y0, y1, *self.shown[4:]]
 
@@ -112,7 +110,7 @@ class FakePane:
     def copy(self):
         self.done.append("copy")
 
-    def export(self):
+    def export(self, svg=False):
         self.done.append("export")
 
     def zoom(self, factor):
@@ -244,7 +242,7 @@ class FakeSolid:
         #: Every `starting` the backend announced, as (surface, generation).
         self.started = []
 
-    def look(self, elevation, azimuth, distance):
+    def look(self, elevation, azimuth, distance, home=False, reset=False):
         self.camera = (elevation, azimuth, distance)
         self.done.append("look")
 
@@ -323,6 +321,9 @@ class FakeSolid:
     def retitle(self, title, current):
         self.title = title
         self.current = current
+
+    def stand(self, box):
+        self.standing = box
 
     def bounds(self, *fields):
         self.fields = fields

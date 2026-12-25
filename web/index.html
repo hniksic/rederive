@@ -421,6 +421,10 @@
     justify-content: center;
     background: rgba(6, 6, 9, 0.55);
   }
+  .plot-form.floating { pointer-events: none; background: transparent; }
+  .floating .plot-sheet { pointer-events: auto; }
+  .floating .plot-form-head { cursor: move; touch-action: none; }
+  .plot-toggle.danger { margin-left: 8px; color: #ef9999; }
   .plot-sheet {
     min-width: 240px;
     padding: 12px 14px;
@@ -479,7 +483,11 @@
     /* A finger along the track moves the slider, and does not scroll the rows. */
     touch-action: none;
   }
+  .plot-message { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .plot-readout { margin-left: auto; color: #b7c8db; }
   .plot-status {
+    display: flex;
+    gap: 8px;
     padding: 4px 10px;
     min-height: 17px;
     background: #101015;
@@ -520,6 +528,18 @@
   }
   .plot-row:hover, .plot-more:hover { background: rgba(255, 255, 255, 0.07); }
   .plot-more { padding-left: 26px; cursor: pointer; white-space: nowrap; line-height: 19px; }
+  .plot-legend:empty { display: none; }
+  .plot-row:hover::after {
+    content: "";
+    width: 14px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid currentColor;
+    background: radial-gradient(circle, currentColor 2px, transparent 3px);
+    flex: none;
+    margin-left: auto;
+  }
+  .plot-row.hidden:hover::after { background: none; }
   .plot-swatch { width: 18px; height: 2px; flex: none; }
   /* Spaces kept as written, as the desktop's legend draws them. */
   .plot-name { white-space: pre; }
@@ -575,13 +595,8 @@
   .plot-tick { flex: none; width: 9px; }
   .plot-text { flex: 1; }
   .plot-keys { color: #7d8595; }
-  /* A submenu stands beside the entry it hangs off and opens under the
-     pointer, which needs no state and so cannot be left open. */
-  .plot-deeper { display: none; left: 100%; top: -5px; }
-  .plot-item:hover > .plot-deeper { display: block; }
-  /* A menu with no room on its right, as one dropped from the end of the tool
-     row has none, opens its submenus on its left. */
-  .plot-menu.leftward .plot-deeper { left: auto; right: 100%; }
+  .plot-menu { max-height: 100%; max-width: 100%; box-sizing: border-box; overflow: auto; }
+  .plot-item:focus { background: #233649; color: #cfe6fb; outline: none; }
   /* uPlot draws the axes and their numbers and nothing else; the strokes are
      drawn on its canvas by `plot2d.js`, so its own series never show. */
   .uplot, .u-wrap { background: #0c0c10; }

@@ -32,18 +32,20 @@ __all__ = [
     "AUTOSCALED_Y",
     "CAMERA",
     "FRAMED_ALL",
+    "MAX_SPIN_MS",
     "NOTHING_FRAMED",
     "ORBIT_DEGREES",
     "PAN_SHARE",
     "PLANES",
     "ROTATING",
-    "SPIN_DEGREES",
     "SPIN_MS",
+    "SPIN_RATE",
     "UNSCALED",
     "ZOOM_FACTOR",
     "Framed",
     "Framing",
     "facing",
+    "home_distance",
     "listed",
     "turned",
     "unscaled",
@@ -81,12 +83,17 @@ class Framed:
 
     ranges: Ranges | None = None
     message: str = ""
-    #: Margin around the rectangle: none for an exact framing, a little when fitting
-    #: samples.
-    padding: float = 0.0
-    #: Whether to frame only the ordinate, the abscissa being the range the samples
-    #: were taken over.
-    ordinate: bool = False
+
+
+def _padded(ranges: Ranges, share: float) -> Ranges:
+    """Give singletons one unit of room and other spans a proportional border."""
+
+    def pad(span: tuple[float, float]) -> tuple[float, float]:
+        low, high = span
+        margin = share * (high - low) if high > low else max(0.5, abs(low) * 1e-14)
+        return low - margin, high + margin
+
+    return pad(ranges[0]), pad(ranges[1])
 
 
 class Framing:
@@ -144,19 +151,18 @@ class Framing:
         """Step back or forward through the view history."""
         if here is None:
             return Framed()
-        return Framed(self.unlocked(self.history.step(direction, here)))
+        ranges = self.history.step(direction, here)
+        if ranges is not None:
+            self.default = False
+        return Framed(self.unlocked(ranges))
 
-    def everything(
-        self, here: Ranges | None, samples: list[tuple[np.ndarray, np.ndarray]]
-    ) -> Framed:
-        """Frame all the given samples, for `View all`.
-
-        The caller leaves out plots with nothing to frame, such as regions, which are
-        evaluated over whatever the view shows.
-        """
+    def everything(self, here: Ranges | None, bounds: Ranges | None) -> Framed:
+        """Fit visible samples, leaving even the history alone on an empty view."""
+        if bounds is None:
+            return Framed(message=NOTHING_FRAMED)
         self.remember(here)
         self.equal = False
-        return Framed(view.framing(samples), padding=FIT_PADDING)
+        return Framed(_padded(bounds, FIT_PADDING), FRAMED_ALL)
 
     def typed(self, here: Ranges | None, ranges: Ranges) -> Framed:
         """Frame explicitly typed ranges.
@@ -195,10 +201,14 @@ class Framing:
         fitted = view.fitting(xs, ys, here)
         if fitted is None:
             return Framed()
-        self.unlocked(fitted)
-        self.default = False
+        return self.outside(here, fitted, graph, named)
+
+    def outside(self, here: Ranges, bounds: Ranges, graph: bool, named: str) -> Framed:
+        """Frame a new plot known to have no visible sample."""
+        self.equal = self.default = False
         message = (AUTOSCALED_Y if graph else AUTOSCALED).format(named=named)
-        return Framed(fitted, message, padding=FRESH_PADDING, ordinate=graph)
+        x, y = _padded(bounds, FRESH_PADDING)
+        return Framed((here[0] if graph else x, y), message)
 
     def unlocked(self, ranges: Ranges | None) -> Ranges | None:
         """Release the aspect lock for a fitting framing, and return `ranges` unchanged.
@@ -227,7 +237,19 @@ PLANES = {
 #: slow (a full turn takes about half a minute) so the shape can be studied.
 ORBIT_DEGREES = 5.0
 SPIN_MS = 33
-SPIN_DEGREES = 0.4
+SPIN_RATE = -12.0  # degrees per second, in azimuth
+MAX_SPIN_MS = 100
+
+
+def home_distance(width: float, height: float) -> float:
+    """Fit the near lower corner and its labels at the default camera angles.
+
+    At 30 degrees elevation and -60 azimuth the corner projects about 7.75
+    units below center and 3.42 towards the camera. The horizontal field of
+    view is 60 degrees. Leave a little more room for ticks and text.
+    """
+    return max(CAMERA.distance, 3.5 + 15.0 * width / max(height * 0.85, 1))
+
 
 #: Message shown while the picture turns by itself, naming the key that stops it.
 ROTATING = "Rotating - {key} stops it"

@@ -115,16 +115,17 @@ and change their size. The names on the axes have a menu of their own, which put
 
 | Key | Action |
 |---|---|
-| Home or 0 | back to the starting view |
+| Home, 0 or H | back to the starting view |
 | A | fit everything drawn into the view |
 | + and - | zoom in and out |
 | arrows | move the view |
 | Backspace | the previous view; Shift-Backspace forward again |
+| P | switch between polar and Cartesian coordinates |
 | T or F3 | trace on and off |
 | G and L | show or hide the grid and the legend |
 | Del | remove every plot |
 | Ctrl-C | copy the picture; while tracing, the marked point |
-| Ctrl-S | save the picture as PNG, or as SVG, which scales in print |
+| Ctrl-S | save the picture. In a browser this downloads a PNG. Choose Export for SVG |
 | Q or Esc | close the window; while tracing, Esc stops tracing instead |
 
 Set range... on the menu lets you type the four bounds of the view, as expressions: -π is
@@ -220,8 +221,9 @@ The mouse and keys move only the camera.
 | drag | turn the picture; Shift-drag or right drag slides it |
 | wheel or pinch | nearer and further |
 | arrows | turn a step at a time |
-| Home or 0 | back to the starting view |
+| Home, 0 or H | back to the starting view |
 | 1, 2, 3 | look straight at the xy, xz or yz plane |
+| C and G | open the camera and grid settings |
 | R | spin slowly; R again stops |
 | A | fit the box to the plots, as View all |
 | minus, plus | double or halve the box on every axis |

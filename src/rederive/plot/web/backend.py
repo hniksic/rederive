@@ -48,27 +48,22 @@ import asyncio
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from rederive.engine.context import Angle, Context
+from rederive.engine.context import Context
 from rederive.plot import actions, appearance, controls, forms, protocol, resample, view
 from rederive.plot.model import (
     ANGLE,
     FUNCTIONS,
-    PALETTE,
-    PAPER_PALETTE,
     RADIUS,
-    SOLID_PALETTE,
-    SOLID_PAPER,
-    TURN_SPELLED,
     Plot,
     Spelled,
     Surface,
     ends,
     entered,
-    kept_ranges,
-    turns,
+    offset_ticks,
 )
-from rederive.plot.protocol import PARAMETRIZED, PlotKind, Prefer, WindowKind
+from rederive.plot.protocol import PlotKind, Prefer, WindowKind
 from rederive.plot.session import said
+from rederive.plot import box as boxes
 from rederive.plot.sliders import FIELDS as SLIDER_FIELDS
 from rederive.plot.sliders import (
     POLAR_NAMES,
@@ -80,6 +75,7 @@ from rederive.plot.sliders import (
     tagged,
 )
 from rederive.plot.web import protocol as asking
+from rederive.plot.windows import FlatWindow, SolidWindow
 from rederive.syntax import ParseState
 
 __all__ = ["Pane", "Shown", "Solid", "Standing", "WebBackend", "WorkerExecutor"]
@@ -103,8 +99,7 @@ REACH = "reach"
 COPIED_IMAGE = "Copied the plot to the clipboard"
 COPIED_POINT = "Copied {text}"
 CLIPBOARD_REFUSED = "The browser did not allow the clipboard: {trouble}"
-#: Download message. It names the pixel size because a canvas exports a bitmap at its
-#: drawn size, unlike the desktop's vector file.
+#: The dimensions matter for a bitmap exported at the drawn size.
 DOWNLOADED = "Downloaded {name}, {wide} by {tall} pixels"
 DOWNLOAD_REFUSED = "The browser refused the download: {trouble}"
 
@@ -214,7 +209,7 @@ class SlidingPane(Sliding):
             }
             for slider in self.sliders
         ]
-        shown = [plot for plot in self.plots if plot.visible]
+        shown = self._visible()
         self.page.sliders(_js(rows), _js(list(self.sliders.lines(shown))))
 
     def _restore_slider(self, name: str, field: str) -> None:
@@ -326,7 +321,7 @@ class WebBackend:
         return to_js(proxies, dict_converter=js.Object.fromEntries)
 
 
-class Pane(SlidingPane):
+class Pane(FlatWindow, SlidingPane):
     """One 2D plot window, drawn by the page and tracked here.
 
     Implements what the session asks of a window, plus callbacks for the page: the
@@ -360,7 +355,6 @@ class Pane(SlidingPane):
         #: The exact values the four bounds of `Set range...` were last typed as (see
         #: `model.aligned`).
         self._spelled: tuple[Spelled, ...] = ()
-        self._counter = 0
         self._serial = 0
         #: The plot under the last context menu, which per-plot entries act on. Kept
         #: here, as on the desktop, since the page only knows the serial.
@@ -382,6 +376,9 @@ class Pane(SlidingPane):
                     "touched": self.touched,
                     "stepped": self.stepped,
                     "traced": self.traced,
+                    "untraced": self.untraced,
+                    "locked": self.locked,
+                    "ticks": self.ticks,
                     "scanned": self.scanned,
                     "author": self.author,
                     "home": self.home,
@@ -417,33 +414,10 @@ class Pane(SlidingPane):
         """
         fields = Plot.__dataclass_fields__
         shown = Shown(**{name: getattr(plot, name) for name in fields})
-        existing = self.find(plot.worksheet, plot.label)
-        at = len(self.plots)
-        if existing is not None:
-            shown.color, shown.paper = existing.color, existing.paper
-            if again:
-                at, shown.hidden = self.plots.index(existing), existing.hidden
-                shown.connected = existing.connected
-                shown.point_size = existing.point_size
-            self._take_out(existing)
-            at = min(at, len(self.plots))
-        else:
-            index = self._counter % len(PALETTE)
-            shown.color, shown.paper = PALETTE[index], PAPER_PALETTE[index]
-            self._counter += 1
+        at, visible = self._prepare(shown, again)
+        shown.hidden = not visible
         self._serial += 1
         shown.serial = self._serial
-        # The pane takes its angle unit, and the grammar and context for typed bounds,
-        # from the latest plot's worksheet.
-        self.degrees = plot.context.angle is Angle.DEGREE
-        self._state, self._context = plot.state, plot.context
-        # A plot is read in the pane's coordinates, polar or Cartesian, and drawn
-        # first over one turn in its worksheet's angle unit, as the range fields show
-        # before the sampling answers.
-        shown.reread(self.polar)
-        shown.trange = turns(shown.context, 1)[0]
-        if again and existing is not None and existing.parameters == shown.parameters:
-            shown.trange, shown.spelled = existing.trange, existing.spelled
         self.plots.insert(at, shown)
         self.page.add(shown.serial, self._spec(shown), at)
         self.retitle()
@@ -458,13 +432,10 @@ class Pane(SlidingPane):
 
     def _take_out(self, plot: Shown) -> None:
         """Remove a plot, leaving its sliders for one that takes its place."""
-        if plot in self.plots:
-            self.plots.remove(plot)
-            self.page.remove(plot.serial)
+        self._detach(plot)
+        self.page.remove(plot.serial)
         if self._ridden is plot:
             self._ridden = None
-        if self._pointed is plot:
-            self._pointed = None
         self.retitle()
         self._renamed()
 
@@ -479,13 +450,6 @@ class Pane(SlidingPane):
                 self.remove(plot)
         self.sliders.clear()
         self.note(())
-
-    def find(self, worksheet: int, label: str) -> Shown | None:
-        """Return the plot with this worksheet and label, if the pane has it."""
-        for plot in self.plots:
-            if plot.worksheet == worksheet and plot.label == label:
-                return plot
-        return None
 
     def present(
         self,
@@ -595,7 +559,7 @@ class Pane(SlidingPane):
         gets exactly the number the status line showed.
         """
         plot = self._plot(serial)
-        if plot is not None and text:
+        if plot is not None and self._ridden is plot and plot.visible and text:
             self.session.author(plot.worksheet, str(text))
 
     def home(self, width: float, height: float) -> Any:
@@ -607,18 +571,21 @@ class Pane(SlidingPane):
         (left, right), (low, high) = view.home_range(float(width), float(height))
         return _js([left, right, low, high])
 
-    def fitted(self, serial: Any, graph: Any) -> None:
-        """Report that the page reframed because a new plot wasn't in view.
+    def ticks(self, values: Any, spacing: float) -> Any:
+        return _js(offset_ticks(list(values), spacing) or [])
 
-        The message comes from `plot/actions.py`, as on the desktop. The page says
-        which case applied: a graph is reframed in y only, since its x range is what
-        it was sampled over.
-        """
+    def locked(self, equal: bool) -> None:
+        """A local gesture or toggle changed the lock."""
+        self._framing.equal = bool(equal)
+        self._framing.default = False
+
+    def fitted(self, serial: Any, x0: float, x1: float, y0: float, y1: float) -> None:
+        """Frame a new plot whose samples all lie outside the current view."""
         plot = self._plot(serial)
-        if plot is None:
-            return
-        said = actions.AUTOSCALED_Y if graph else actions.AUTOSCALED
-        self.say(said.format(named=plot.named))
+        if plot is not None and plot.visible:
+            self._apply(self._framing.outside(
+                self._where(), ((x0, x1), (y0, y1)), plot.kind in FUNCTIONS, plot.named
+            ))
 
     def repolar(self, polar: bool) -> None:
         """Switch the pane's coordinates and read every plot again in them.
@@ -631,9 +598,7 @@ class Pane(SlidingPane):
         self.page.polarized(self.polar)
         self.page.lit("view.polar", self.polar)
         for plot in self.plots:
-            plot.reread(self.polar)
-            plot.trange, plot.bounds = turns(plot.context, 1)[0], None
-            plot.spelled = TURN_SPELLED
+            self._reread(plot)
             plot.sampled = None
             self.page.respec(plot.serial, self._spec(plot))
             self._start(plot)
@@ -660,8 +625,11 @@ class Pane(SlidingPane):
         if plot is None:
             return
         plot.hidden = bool(hidden)
+        if plot.hidden and self._ridden is plot:
+            self._ridden = None
         self.page.respec(plot.serial, self._spec(plot))
         self._show_sliders()
+        self._parameter()
         if not plot.hidden:
             self._start(plot)
 
@@ -749,16 +717,21 @@ class Pane(SlidingPane):
         """Report the result of downloading the picture."""
         _exported(self.page, name, wide, tall, trouble)
 
-    def traced(self, serial: int, at: float) -> None:
+    def untraced(self) -> None:
+        self._ridden = None
+        self._parameter()
+
+    def traced(self, serial: int, at: float, revision: int = 0) -> None:
         """Evaluate one curve at the trace marker's position."""
         plot = self._plot(serial)
-        if plot is None:
+        if plot is None or not plot.visible:
             return
         if plot is not self._ridden:
             # Tracing a curve selects it, so the range fields follow the marker.
             self._ridden = plot
             self._parameter()
         request = asking.Trace(
+            revision=int(revision),
             pane=self.number,
             plot=plot.serial,
             generation=plot.generation,
@@ -768,7 +741,7 @@ class Pane(SlidingPane):
         )
         self.session.sample((self.number, TRACE), lambda _report: request, self._said)
 
-    def scanned(self, serial: int) -> None:
+    def scanned(self, serial: int, revision: int = 0) -> None:
         """Find every notable point of one curve within the view.
 
         The whole list is fetched at once, so stepping through with Tab needs no
@@ -784,6 +757,7 @@ class Pane(SlidingPane):
         )
         (left, right), (low, high) = self._where()
         request = asking.Features(
+            revision=int(revision),
             pane=self.number,
             plot=plot.serial,
             generation=plot.generation,
@@ -817,7 +791,7 @@ class Pane(SlidingPane):
             "grid": lambda _value: self.page.grid(),
             "legend": lambda _value: self.page.legend(),
             "image.copy": lambda _value: self.page.copy(),
-            "image.export": lambda _value: self.page.export(),
+            "image.export": lambda value: self.page.export(value == "svg"),
             "clear": lambda _value: self.clear(),
             "view.polar": lambda _value: self.repolar(not self.polar),
             "scales.equal": lambda _value: self.page.equalize(),
@@ -905,7 +879,9 @@ class Pane(SlidingPane):
         """
         if framed.ranges is not None:
             (left, right), (low, high) = framed.ranges
-            self.page.reframe(left, right, low, high, self._framing.equal)
+            self.page.reframe(
+                left, right, low, high, self._framing.equal, self._framing.default
+            )
         if framed.message:
             self.say(framed.message)
 
@@ -927,9 +903,12 @@ class Pane(SlidingPane):
         The page computes the framing from bounding rectangles that came with each
         curve's samples; the messages come from `plot/actions.py`.
         """
-        self._framing.remember(self._where())
-        found = bool(self.page.autoscale())
-        self.say(actions.FRAMED_ALL if found else actions.NOTHING_FRAMED)
+        values = list(self.page.autoscale())
+        bounds = None
+        if values:
+            left, right, low, high = values
+            bounds = ((left, right), (low, high))
+        self._apply(self._framing.everything(self._where(), bounds))
 
     def _ask_range(self) -> None:
         """Open the `Set range...` form for the four view bounds.
@@ -1018,13 +997,7 @@ class Pane(SlidingPane):
 
     def _ranged_plot(self) -> Shown | None:
         """Return the plot the range fields describe, or None."""
-        ridden = self._ridden
-        if ridden is not None and ridden in self.plots and ridden.kind in PARAMETRIZED:
-            return ridden
-        for plot in reversed(self.plots):
-            if plot.kind in PARAMETRIZED:
-                return plot
-        return None
+        return self._parameter_plot(self._ridden)
 
     # -- sampling ----------------------------------------------------------
 
@@ -1104,6 +1077,7 @@ class Pane(SlidingPane):
         """
         return _js(
             {
+                "degrees": self.degrees,
                 "kind": str(plot.kind),
                 "label": plot.label,
                 "name": plot.named,
@@ -1131,7 +1105,7 @@ class Pane(SlidingPane):
         return (max(float(shown[4]), 100.0), max(float(shown[5]), 100.0))
 
 
-class Solid(SlidingPane):
+class Solid(SolidWindow, SlidingPane):
     """One 3D plot window, drawn by the page and tracked here.
 
     Like `Pane` but simpler: there's no view to move, trace marker or framing. It owns
@@ -1193,7 +1167,6 @@ class Solid(SlidingPane):
         #: The exact values the box fields were last typed as, an end of an axis at a
         #: time (see `model.aligned`).
         self._spelled: tuple[Spelled, ...] = ()
-        self._counter = 0
         self._serial = 0
         #: The surface under the last context menu, which per-surface entries act on.
         self._pointed: Standing | None = None
@@ -1213,6 +1186,8 @@ class Solid(SlidingPane):
                     "framed": self.framed,
                     "ranged": self.ranged,
                     "stood": self.stood,
+                    "distance": actions.home_distance,
+                    "number": entered,
                     "hide": self.hide,
                     "menu": self.menu,
                     "card": self.card,
@@ -1224,12 +1199,12 @@ class Solid(SlidingPane):
                 }
             ),
         )
-        self._show()
+        self._show_box()
         self._show_names()
         self.page.lit("mesh", self.wired)
         self.page.enable("view.all", False)
         # Initial camera from `plot/actions.py`, so it matches the desktop.
-        self._look(actions.CAMERA)
+        self._look(actions.CAMERA, home=True)
 
     # -- session interface -------------------------------------------------
 
@@ -1241,39 +1216,17 @@ class Solid(SlidingPane):
         """
         fields = Surface.__dataclass_fields__
         standing = Standing(**{name: getattr(plot, name) for name in fields})
-        existing = self.find(plot.worksheet, plot.label)
-        at = len(self.plots)
-        if existing is not None:
-            if again:
-                at, standing.hidden = self.plots.index(existing), existing.hidden
-            # A replacement keeps the color and wireframe setting, so replotting doesn't
-            # reshuffle the picture.
-            standing.color, standing.paper = existing.color, existing.paper
-            standing.wire = existing.wire
-            standing.ranges, standing.spelled = kept_ranges(
-                existing, standing, again
-            )
-            # Where View all found it stays where the box is fitted to, so that plotting
-            # it again leaves the box as it is.
-            if existing.implicit and standing.implicit:
-                standing.reach = existing.reach
-            self._take_out(existing)
-            at = min(at, len(self.plots))
-        else:
-            index = self._counter % len(SOLID_PALETTE)
-            standing.color, standing.paper = SOLID_PALETTE[index], SOLID_PAPER[index]
-            self._counter += 1
-            standing.wire = self.wired
+        at = self._prepare(standing, again)
         self._serial += 1
         standing.serial = self._serial
-        # Typed bounds are read with the grammar and context of the last surface added.
-        self._state, self._context = plot.state, plot.context
         self.plots.insert(at, standing)
         self.page.add(standing.serial, self._spec(standing), at)
         self.retitle()
         self._sync_sliders()
         self.page.enable("view.all", True)
         self._start(standing)
+        if standing.implicit:
+            self._rebox()
         return standing
 
     def remove(self, plot: Standing) -> None:
@@ -1281,17 +1234,14 @@ class Solid(SlidingPane):
         recompute the box without it."""
         self._take_out(plot)
         self._sync_sliders()
+        self._rebox()
 
     def _take_out(self, plot: Standing) -> None:
         """Remove a surface, leaving its sliders for one that takes its place."""
-        if plot in self.plots:
-            self.plots.remove(plot)
-            self.page.remove(plot.serial)
-        if self._pointed is plot:
-            self._pointed = None
+        self._detach(plot)
+        self.page.remove(plot.serial)
         self.retitle()
         self._renamed()
-        self._rebox()
 
     def clear(self) -> None:
         """Remove all surfaces, for the Del key and the tool row's `clear`, and forget
@@ -1301,13 +1251,6 @@ class Solid(SlidingPane):
                 self.remove(plot)
         self.sliders.clear()
         self.note(())
-
-    def find(self, worksheet: int, label: str) -> Standing | None:
-        """Return the surface with this worksheet and label, if the pane has it."""
-        for plot in self.plots:
-            if plot.worksheet == worksheet and plot.label == label:
-                return plot
-        return None
 
     def present(
         self,
@@ -1421,16 +1364,9 @@ class Solid(SlidingPane):
         reset to their current values.
         """
         texts = [str(one).strip() for one in typed]
-        if len(texts) == 6 and not all(texts):
-            self._edit += 1
-            self.view_all()
-            return
-        bounds = forms.parsed(texts, self._state) if len(texts) == 6 else None
+        bounds = self._parse_box(texts)
         if bounds is None:
-            self._show()
-            self.say(forms.BOX_EXPRESSIONS)
             return
-        self._edit += 1
         edit = self._edit
         edited = forms.edited(texts, self._shown())
         request = asking.Numbers(
@@ -1453,19 +1389,10 @@ class Solid(SlidingPane):
         if edit != self._edit:
             return
         if isinstance(answer, str) and answer:
-            self._show()
+            self._show_box()
             self.say(answer)
             return
-        pairs = _pairs(answer)
-        values = tuple(value for value, _ in pairs)
-        trouble = forms.bounded(values)
-        if trouble:
-            self._show()
-            self.say(trouble)
-            return
-        self._spelled = pairs
-        x0, x1, y0, y1, z0, z1 = values
-        self.reframe((x0, x1), (y0, y1), (z0, z1), edited)
+        self._edited_box(edited, _pairs(answer))
 
     def stood(
         self,
@@ -1548,6 +1475,7 @@ class Solid(SlidingPane):
         plot.hidden = bool(hidden)
         self.page.respec(plot.serial, self._spec(plot))
         self._show_sliders()
+        self._parameters()
         self._rebox()
 
     # -- controls ----------------------------------------------------------
@@ -1560,7 +1488,7 @@ class Solid(SlidingPane):
         offered.
         """
         return {
-            "camera.home": lambda _value: self._look(actions.CAMERA),
+            "camera.home": lambda _value: self._look(actions.CAMERA, home=True),
             "camera.xy": lambda _value: self._face("camera.xy"),
             "camera.xz": lambda _value: self._face("camera.xz"),
             "camera.yz": lambda _value: self._face("camera.yz"),
@@ -1610,7 +1538,8 @@ class Solid(SlidingPane):
         the page.
         """
         self._pointed = pointed = self._plot(_field(state, "pointed"))
-        if pointed is not None and pointed.spatial:
+        if pointed is not None and pointed.parameters:
+            self._selected = pointed
             self._parameters()
         return controls.Solid(
             spinning=bool(_field(state, "spinning")),
@@ -1629,17 +1558,22 @@ class Solid(SlidingPane):
             ),
         )
 
-    def _look(self, camera: protocol.Camera) -> None:
+    def _look(
+        self, camera: protocol.Camera, *, home: bool = False, reset: bool = True
+    ) -> None:
         """Move the camera to the given elevation, azimuth and distance.
 
         The plane presets use distance zero, meaning keep the current distance.
         """
-        self.page.look(camera.elevation, camera.azimuth, camera.distance)
+        self.page.look(
+            camera.elevation, camera.azimuth, camera.distance,
+            home, reset,
+        )
 
     def _face(self, name: str) -> None:
         """Face the plane named by a camera preset control."""
         one = controls.control(name, controls.SOLID)
-        self._look(actions.facing(one.value))
+        self._look(actions.facing(one.value), reset=False)
 
     def _rotating(self) -> str:
         """Return the message shown while spinning, naming the key that stops it."""
@@ -1715,76 +1649,13 @@ class Solid(SlidingPane):
             self.page.look(elevation, azimuth, max(distance, 0.1))
         self.page.showing()
 
-    def reframe(
-        self,
-        xrange: tuple[float, float],
-        yrange: tuple[float, float],
-        zrange: tuple[float, float],
-        edited: Sequence[bool] | None = None,
-    ) -> None:
-        """Apply a box typed into the tool row.
-
-        `edited` says which axes were typed into, as `forms.edited` does; without it,
-        an axis is edited if it differs from the box shown, up to the rounding of the
-        fields.
-
-        A typed box overrides autoscaling from then on, so later plots don't reframe
-        it. An edited x or y is also the typed floor (see `view.floored`) from then
-        on. In a pane of surfaces only an edited z fixes the box, since x and y are the
-        floor; with a shape in the pane, any edit fixes the whole box as typed.
-        Unedited fields change nothing, so the autoscaled box isn't frozen by typing
-        elsewhere.
-
-        Surfaces are evaluated anew over a floor that moved, and implicit surfaces over
-        a box that moved, as `_rebox` says.
-        """
-        typed = (xrange, yrange, zrange)
-        if edited is None:
-            shown = self._current()
-            edited = [not forms.alike(one, was) for one, was in zip(typed, shown)]
-        if not any(edited):
-            self._show()
-            return
-        if edited[0]:
-            self.xdomain = xrange
-        if edited[1]:
-            self.ydomain = yrange
-        if (self._spatial() and any(edited)) or edited[2]:
-            self._fixed = typed
-        self._rebox()
-
-    def view_all(self) -> None:
-        """Fit the box to the plots, undoing a typed one.
-
-        Each implicit surface shown is searched for first (see `surface.reach`), from
-        the box the other plots give, and the box is fitted once all are found; an
-        implicit surface is not searched for otherwise, so a new one keeps the box.
-        """
-        self._fixed = None
-        self._search += 1
-        self._seeking = [plot for plot in self.plots if plot.implicit and plot.visible]
-        if not self._seeking:
-            self._rebox()
-            return
-        heights, shapes, implicit = self._measured()
-        start = view.boxed(
-            self.xdomain,
-            self.ydomain,
-            heights,
-            shapes,
-            implicit=[view.UNREACHED] * len(implicit),
+    def _seek(self, plot: Standing, start: view.Spans, search: int) -> None:
+        request = asking.Reach(pane=self.number, model=_solid(plot), start=start)
+        self.session.sample(
+            (self.number, plot.serial, REACH),
+            lambda _report: request,
+            lambda answer: self._reached(search, plot, answer),
         )
-        assert start is not None
-        search = self._search
-        for plot in self._seeking:
-            request = asking.Reach(
-                pane=self.number, model=_solid(plot), start=start.spans
-            )
-            self.session.sample(
-                (self.number, plot.serial, REACH),
-                lambda _report, request=request: request,
-                lambda answer, plot=plot: self._reached(search, plot, answer),
-            )
 
     def _reached(self, search: int, plot: Standing, answer: Any) -> None:
         """Take where an implicit surface was found to be, and fit the box once the
@@ -1798,19 +1669,6 @@ class Solid(SlidingPane):
             self.say(f"{plot.label}: {answer}")
         if not self._seeking:
             self._rebox()
-
-    def scale_box(self, factor: float) -> None:
-        """Double or halve the box on every axis about its center, as if typed into
-        the fields, so it holds through later plots and View all undoes it. A box the
-        numbers can't hold is refused (see `view.scaled`)."""
-        box = view.scaled(self._current(), factor)
-        if box is None:
-            self.say(actions.unscaled(factor))
-            return
-        x, y, z = box
-        self._spelled = ()
-        self._edit += 1
-        self.reframe(x, y, z, (True, True, True))
 
     # -- the grid ----------------------------------------------------------
 
@@ -1975,14 +1833,16 @@ class Solid(SlidingPane):
         )
         floor = self._floor()
         if found is None:
+            self.box = None
+            self.zrange = view.DEFAULT_ZRANGE
             for plot in self.plots:
                 if plot.visible and not plot.shape and plot.ground != floor:
                     self._start(plot)
-            self._show()
+            self._show_box()
             return
         box = found.spans
         self.box, self.zrange = box, box[2]
-        self._show()
+        self._show_box()
         for plot in self.plots:
             if not plot.visible:
                 continue
@@ -2006,6 +1866,9 @@ class Solid(SlidingPane):
         plot.trouble = message
         if message:
             self.session.trouble(self.number, plot.label, message)
+            if plot.generation == generation and plot.standing is None:
+                # A failed replacement never calls stood() to refit the others.
+                self._rebox()
         if plot.generation == generation and self.sliders.landed(plot):
             self._start(plot, slid=True)
 
@@ -2035,17 +1898,9 @@ class Solid(SlidingPane):
             }
         )
 
-    def _shown(self) -> list[str]:
-        """The box as its fields show it: the low and high end of each axis in turn."""
-        spans, exact = self._current(), self._spelled
-        return [
-            text
-            for at, span in enumerate(spans)
-            for text in ends(*span, exact[2 * at : 2 * at + 2])
-        ]
-
-    def _show(self) -> None:
+    def _show_box(self) -> None:
         """Fill the box fields with the pane's current box."""
+        self.page.stand(_js(boxes.describe(boxes.Box(*self._current()))))
         self.page.bounds(*self._shown())
 
     def note(self, names: Sequence[str]) -> None:
@@ -2086,13 +1941,7 @@ class Solid(SlidingPane):
 
     def _ranged_plot(self) -> Standing | None:
         """Return the plot the parameter fields describe, or None."""
-        pointed = self._pointed
-        if pointed is not None and pointed in self.plots and pointed.parameters:
-            return pointed
-        for plot in reversed(self.plots):
-            if plot.parameters:
-                return plot
-        return None
+        return self._ranged()
 
     def copied(self, text: Any, trouble: Any) -> None:
         """Report the result of copying the picture to the clipboard."""
@@ -2238,6 +2087,10 @@ def _look() -> Any:
     """
     return _js(
         {
+            "orbit": actions.ORBIT_DEGREES,
+            "spin": actions.SPIN_RATE,
+            "maxSpinMs": actions.MAX_SPIN_MS,
+            "pan": actions.PAN_SHARE,
             "ground": appearance.BACKGROUND,
             "axis": appearance.AXIS_COLOR,
             "grid": _rgba(appearance.AXIS_COLOR, appearance.GRID_ALPHA),
@@ -2246,6 +2099,7 @@ def _look() -> Any:
             "slop": appearance.CLICK_SLOP_PX,
             "hit": appearance.HIT_PX,
             "region": appearance.REGION_ALPHA,
+            "fadeMs": appearance.FADE_MS,
             "faded": appearance.LEGEND_FADED,
             "legend": {
                 "rows": appearance.LEGEND_ROWS,
@@ -2324,6 +2178,8 @@ def _controls(table: tuple[controls.Control, ...], served: dict[str, Any]) -> An
                 "name": one.name,
                 "keys": list(controls.keys(one, page=True)),
                 "bar": one.bar,
+                "order": one.order,
+                "danger": one.danger,
                 "hint": one.hint,
                 # The drawing a button shows instead of words, and the name a screen
                 # reader gives such a button.
@@ -2581,6 +2437,9 @@ def _exported(page: Any, name: Any, wide: Any, tall: Any, trouble: Any) -> None:
     """Report the result of a download, for both kinds of pane."""
     if trouble:
         page.said(DOWNLOAD_REFUSED.format(trouble=str(trouble)))
+        return
+    if str(name).endswith(".svg"):
+        page.said(f"Downloaded {name}")
         return
     page.said(DOWNLOADED.format(name=str(name), wide=int(wide), tall=int(tall)))
 

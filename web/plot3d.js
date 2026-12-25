@@ -82,11 +82,11 @@ const FIELD_OF_VIEW = 60;
 const NEAR = 0.5;
 const FAR = 500;
 
-// How far one arrow key turns the camera, and how fast a rotation turns it by
-// itself. A rotation is for reading a shape from every side while the eye stays
-// still, so it is slow: a turn takes half a minute.
-const ORBIT_DEGREES = 5;
-const SPIN_DEGREES = 0.4;
+// OrbitControls keeps its polar angle at least 1e-6 radians from either
+// pole. Give it that horizontal offset along the requested azimuth before
+// it converts the position to spherical coordinates, or it picks an
+// azimuth from rounding noise. Report these views as exactly vertical.
+const POLE = 1e-6;
 
 // How big a fresh pane is. Where it is put is `place.js`'s, which both kinds of
 // pane share so that they cascade off one another.
@@ -169,6 +169,7 @@ function capture(element, event) {
 export function wire(term) {
   terminal = term;
   document.addEventListener('copy', (event) => {
+    if (controls.editable(document.activeElement)) return;
     const pane = holding();
     if (pane !== null) pane._copied(event);
   });
@@ -322,10 +323,10 @@ class Solid {
       this.dismiss();
       this.say.closed();
     });
-    pane.addEventListener('pointerdown', () => {
-      this.raise();
+    pane.addEventListener('pointerdown', (event) => {
+      this.raise(event.target);
       this.say.touched();
-    });
+    }, true);
     pane.addEventListener('keydown', (event) => this._pressed(event));
     this._toolbar();
     this._movable();
@@ -475,6 +476,7 @@ class Solid {
     const height = Math.max(this.canvas.clientHeight, 120);
     this.renderer.setSize(width, height, false);
     this._lens(width, height);
+    if (this.homeView) this.look(...this.homeView, true, true);
     this._anchor();
     this._paint();
   }
@@ -541,6 +543,7 @@ class Solid {
       RIGHT: THREE.MOUSE.PAN,
     };
     this.controls.addEventListener('change', () => {
+      if (!this.settingCamera) this.homeView = null;
       this._anchor();
       this._followed();
       this._paint();
@@ -615,11 +618,12 @@ class Solid {
   // in the DOM takes it out and puts it back, and an element taken out is an
   // element blurred - so the pane that was just clicked would lose the keys the
   // click was meant to give it. Hence the check and the refocus.
-  raise() {
+  raise(target = null) {
     const layer = surface();
     if (layer.lastElementChild !== this.element) {
       layer.appendChild(this.element);
-      this.element.focus();
+      if (controls.editable(target)) target.focus();
+      else this.element.focus();
     }
   }
 
@@ -785,7 +789,7 @@ class Solid {
     this.sheet = sheets.ask(
       this.element,
       this.viewForm,
-      [rounded(at.azimuth), rounded(at.elevation), rounded(at.distance)],
+      [this.say.number(at.azimuth), this.say.number(at.elevation), this.say.number(at.distance)],
       (said, role) => this.say.typed(this.viewForm.name, said, role),
       () => {
         this.sheet = null;
@@ -799,7 +803,7 @@ class Solid {
   // leaves no typing behind. Between answers the fields follow the mouse, in
   // `_followed` below, which is what the form's own subtitle promises.
   showing() {
-    this._followed();
+    this._followed(true);
   }
 
   said(text) {
@@ -807,6 +811,7 @@ class Solid {
   }
 
   dismiss() {
+    controls.dismiss(this.element);
     if (this.sheet !== null) this.sheet.close();
     // Where the keys go next. A pane that had them - the close button it was
     // shut with is inside it - would otherwise leave them on nothing, and the
@@ -831,8 +836,9 @@ class Solid {
       this.said(`${plot.label}: ${message.trouble}`);
       return;
     }
+    plot.ranges = message.ranges;
     plot.upload(message);
-    if (message.world) this._stand(message);
+    plot.match(this.standing);
     this.said(message.words || this.note);
     this._relabel();
     this._paint();
@@ -846,10 +852,10 @@ class Solid {
     );
   }
 
-  // The box every surface in the pane stands in, as the answer just described
-  // it. Nothing here works it out: the cube and the numbers behind it are
-  // Python's, and what is done with them is twelve lines and a scale.
-  _stand(message) {
+  // The pane owns the box even while empty. A late mesh may describe
+  // another box. Keep it off the card until its ranges agree.
+  stand(message) {
+    for (const plot of this.plots.values()) plot.match(message);
     this.standing = message;
     if (this.frame === undefined) return;
     const half = message.world / 2;
@@ -879,6 +885,7 @@ class Solid {
     this.rays.geometry.computeBoundingSphere();
     this.rays.visible = this.lined;
     this._anchor();
+    this._paint();
   }
 
   // -- drawing ----------------------------------------------------------------
@@ -920,7 +927,9 @@ class Solid {
       name.style.color = plot.color;
       row.append(swatch, name);
       row.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
         event.stopPropagation();
+        this.element.focus();
         if (event.button === 0) this.say.hide(serial, !plot.hidden);
       });
       // The right button on a row opens the menu about that surface, which is
@@ -941,7 +950,9 @@ class Solid {
       // A click turns the legend to the next plots, and from the end back to the
       // first, as `turned` in `plot/actions.py` does for the desktop's.
       row.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
         event.stopPropagation();
+        this.element.focus();
         if (event.button !== 0) return;
         const onward = this.first + rows;
         this.first = onward >= this.order.length ? 0 : listed(onward);
@@ -1129,11 +1140,15 @@ class Solid {
   // The page's own arithmetic, because a camera is a fact about the page: no
   // part of it is a value of anything that was evaluated.
   where() {
-    const at = this.camera.position;
+    const at = this.camera.position.clone().sub(this.controls.target);
     const distance = Math.hypot(at.x, at.y, at.z);
+    const across = Math.hypot(at.x, at.y);
+    const vertical = across <= distance * (POLE + 1e-9);
+    const azimuth = (Math.atan2(at.y, at.x) * 180) / Math.PI;
+    const elevation = (Math.atan2(at.z, across) * 180) / Math.PI;
     return {
-      azimuth: (Math.atan2(at.y, at.x) * 180) / Math.PI,
-      elevation: distance ? (Math.asin(at.z / distance) * 180) / Math.PI : 0,
+      azimuth: Math.abs(azimuth) < 1e-8 ? 0 : azimuth,
+      elevation: vertical ? Math.sign(at.z) * 90 : Math.abs(elevation) < 1e-8 ? 0 : elevation,
       distance,
     };
   }
@@ -1142,18 +1157,26 @@ class Solid {
   // every arrow key and a fresh pane leaves it. A distance of zero is no
   // distance at all: the presets turn the camera and leave it standing where it
   // was, so how far out the reader is looking from is not theirs to say.
-  look(elevation, azimuth, distance) {
+  look(elevation, azimuth, distance, home = false, reset = false) {
     if (this.camera === undefined) return;
-    const far = distance || this.where().distance;
+    this.homeView = home ? [elevation, azimuth, distance] : null;
+    const far = home
+      ? this.say.distance(this.canvas.clientWidth, this.canvas.clientHeight)
+      : distance || this.where().distance;
     const up = (elevation * Math.PI) / 180;
     const around = (azimuth * Math.PI) / 180;
+    const across = Math.cos(up);
+    const radius = far * (Math.abs(across) < POLE ? POLE : across);
     this.camera.position.set(
-      far * Math.cos(up) * Math.cos(around),
-      far * Math.cos(up) * Math.sin(around),
+      radius * Math.cos(around),
+      radius * Math.sin(around),
       far * Math.sin(up),
     );
-    this.controls.target.set(0, 0, 0);
+    if (reset) this.controls.target.set(0, 0, 0);
+    this.camera.position.add(this.controls.target);
+    this.settingCamera = true;
     this.controls.update();
+    this.settingCamera = false;
     this._anchor();
     this._followed();
     this._paint();
@@ -1169,16 +1192,19 @@ class Solid {
       this.unposed = {
         position: this.camera.position.clone(),
         target: this.controls.target.clone(),
+        home: this.homeView,
       };
     }
-    this.look(elevation, azimuth, distance);
+    this.look(elevation, azimuth, distance, false, true);
   }
 
   unpose() {
     if (this.camera === undefined || this.unposed === null) return;
     this.camera.position.copy(this.unposed.position);
     this.controls.target.copy(this.unposed.target);
+    this.homeView = this.unposed.home;
     this.unposed = null;
+    if (this.homeView) return this.look(...this.homeView, true, true);
     this.controls.update();
     this._anchor();
     this._followed();
@@ -1188,7 +1214,7 @@ class Solid {
   orbit(across, up) {
     const at = this.where();
     this.look(
-      Math.max(Math.min(at.elevation + up, 89.5), -89.5),
+      Math.max(Math.min(at.elevation + up, 90), -90),
       at.azimuth + across,
       at.distance,
     );
@@ -1205,8 +1231,11 @@ class Solid {
       this.said('');
       return;
     }
-    const turn = () => {
-      this.orbit(SPIN_DEGREES, 0);
+    let last = performance.now();
+    const turn = (now) => {
+      const ms = Math.min(Math.max(now - last, 0), look.maxSpinMs);
+      last = now;
+      this.orbit(look.spin * ms / 1000, 0);
       this.spinning = requestAnimationFrame(turn);
     };
     this.said(rotating);
@@ -1244,14 +1273,14 @@ class Solid {
   // The camera dialog, kept up to date while it is open, which is what the
   // form's own subtitle promises: it is a readout as well as a field. The three
   // numbers are the page's own, so the page spells them.
-  _followed() {
+  _followed(force = false) {
     if (this.sheet === null) return;
     const at = this.where();
     this.sheet.fill({
-      azimuth: String(rounded(at.azimuth)),
-      elevation: String(rounded(at.elevation)),
-      distance: String(rounded(at.distance)),
-    });
+      azimuth: String(this.say.number(at.azimuth)),
+      elevation: String(this.say.number(at.elevation)),
+      distance: String(this.say.number(at.distance)),
+    }, force);
   }
 
   legend() {
@@ -1523,11 +1552,12 @@ class Solid {
   // them - and then the ladder, which is the keys the description says this
   // pane answers to.
   _pressed(event) {
+    if (controls.editable(event.target)) return;
     const turns = {
-      ArrowLeft: [ORBIT_DEGREES, 0],
-      ArrowRight: [-ORBIT_DEGREES, 0],
-      ArrowUp: [0, ORBIT_DEGREES],
-      ArrowDown: [0, -ORBIT_DEGREES],
+      ArrowLeft: [look.orbit, 0],
+      ArrowRight: [-look.orbit, 0],
+      ArrowUp: [0, look.orbit],
+      ArrowDown: [0, -look.orbit],
     };
     const turn = turns[event.key];
     if (turn !== undefined) {
@@ -1742,11 +1772,16 @@ class Standing {
     this.occluder.color.set(on ? look.sheet.ground : look.ground);
   }
 
+  match(box) {
+    this.matches = box && this.ranges && box.ranges.every((v, i) => v === this.ranges[i]);
+    this._shown();
+  }
+
   _shown() {
-    const drawn = !this.hidden && this.triangles > 0;
+    const drawn = !this.hidden && Boolean(this.matches) && this.triangles > 0;
     this.mesh.visible = drawn;
     // A space curve is lines with no triangles, so the lines are counted alone.
-    this.lines.visible = !this.hidden && this.strandPoints > 0;
+    this.lines.visible = !this.hidden && Boolean(this.matches) && this.strandPoints > 0;
   }
 }
 
@@ -1782,12 +1817,6 @@ function grouped(field, on) {
   if (before && before.classList.contains('plot-divider')) {
     before.style.display = on ? '' : 'none';
   }
-}
-
-// A camera angle as the camera dialog shows one. The numbers of the box are spelled
-// in Python, where they mean something; these are the page's own.
-function rounded(value) {
-  return Number(value.toFixed(2));
 }
 
 // One point of the box stepped out of it, along a direction and by a distance,
