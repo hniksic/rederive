@@ -4412,11 +4412,13 @@ def test_an_answer_is_written_as_derive_writes_it(text, expected, context):
 
 
 def test_the_complex_roots_of_a_cubic_are_written_over_the_real_one_s_cube_roots():
-    """The two parts of a root of `x^3 + x + 1` share one factor."""
-    u, v = "(SQRT(93) - 9)^(1/3)", "(SQRT(93) + 9)^(1/3)"
-    assert simp("SOLVE(x^3 + x + 1 = 0, x)") == (
-        f"x = 12^(1/3)*({u} - {v})/6"
-        f" OR x = ({v} - {u} + SQRT(3)*#i*({v} + {u}))/12^(2/3)"
-        f" OR x = ({v} - {u} - SQRT(3)*#i*({v} + {u}))/12^(2/3)"
+    """The same two cube roots serve all three solutions, even on rereading."""
+    u, v = "(12*SQRT(93) - 108)^(1/3)", "(12*SQRT(93) + 108)^(1/3)"
+    answer = simp("SOLVE(x^3 + x + 1 = 0, x)")
+    assert answer == (
+        f"x = {u}/6 - {v}/6"
+        f" OR x = {v}/12 - {u}/12 + SQRT(3)*#i*({v} + {u})/12"
+        f" OR x = {v}/12 - {u}/12 - SQRT(3)*#i*({v} + {u})/12"
     )
-    assert "SQRT(3)*#i*((SQRT(5) + 1)^(1/3)" in simp("SOLUTIONS(x^3 + 3*x - 1, x)")
+    assert simp(answer) == answer
+    assert "SQRT(3)*#i*((4*SQRT(5) + 4)^(1/3)" in simp("SOLUTIONS(x^3 + 3*x - 1, x)")

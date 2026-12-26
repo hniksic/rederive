@@ -372,6 +372,53 @@ def _is_integer_root(factor: sp.Basic) -> bool:
     )
 
 
+def _scaled_cube_roots(term: sp.Expr) -> sp.Expr:
+    """Put a common cube root of an integer inside Cardano's radicals.
+
+    For display only, write 2^(2/3)*(u^(1/3) - v^(1/3)) as (4*u)^(1/3) -
+    (4*v)^(1/3). The scale may stand on each term instead when Simplify
+    reads that answer back. A positive integer can go under either root
+    without changing its branch.
+    """
+    if not isinstance(term, sp.Mul):
+        return term
+    scale = next(
+        (
+            f for f in term.args
+            if _is_integer_root(f) and f.exp.q == 3 and f.exp.p in (1, 2)
+        ),
+        None,
+    )
+    if scale is None or not term.is_number:
+        return term
+    multiplier = scale.base**scale.exp.p
+
+    def scaled(part: sp.Expr) -> sp.Expr | None:
+        if part.is_Pow and part.exp == sp.Rational(1, 3) and part.base.is_Add:
+            if len(part.base.args) == 2:
+                return sp.cbrt(multiplier * part.base)
+        if part.is_Add and len(part.args) in (2, 3):
+            terms = [scaled(t) for t in part.args]
+            if None not in terms:
+                return sp.Add(*terms)
+        if part.is_Mul:
+            coefficient, rest = part.as_coeff_Mul()
+            if sp.I in part.args:
+                coefficient *= sp.I * sp.sqrt(3)
+                rest = part / coefficient
+                if not rest.is_Add:
+                    return None
+            if rest.is_Pow or rest.is_Add:
+                root = scaled(rest)
+                if root is not None:
+                    return coefficient * root
+        return None
+
+    coefficient, rest = (term / scale).as_coeff_Mul()
+    written = scaled(rest)
+    return term if written is None else coefficient * written
+
+
 def _merged_roots(factors: Sequence[sp.Basic]) -> list[sp.Basic]:
     """The factors of a product, with roots of integers merged into one root.
 
@@ -1482,6 +1529,9 @@ class TreePrinter(Printer):
         loosely unless `strict`. A part that isn't is read as part of the run around
         it. A number written with a power of ten is set apart where it binds tighter
         than a product, since sympy treats numbers as atoms."""
+        # Distributing the scale may turn a product into a sum. Fence the
+        # expression as printed, especially in -(u + v) and (u + v)^2.
+        item = _scaled_cube_roots(item)
         node = self._print(item)
         own = precedence(item)
         fenced = own < level or (not strict and own <= level)
@@ -1544,6 +1594,10 @@ class TreePrinter(Printer):
     def _print_Add(self, expr) -> Node:
         """A sum, its terms in order, each later one's minus sign its sign in the run."""
         level = precedence(expr)
+        if expr.is_number:
+            terms = tuple(_scaled_cube_roots(t) for t in expr.args)
+            if terms != expr.args and (scaled := sp.Add(*terms)) != expr:
+                return self._print(scaled)
         terms = [
             (*self._fenced(term, level, strict=True), term.is_Add)
             for term in self._as_ordered_terms(expr)
@@ -1612,6 +1666,9 @@ class TreePrinter(Printer):
         """
         if _unevaluated(expr):
             return self._as_written(expr)
+        scaled = _scaled_cube_roots(expr)
+        if scaled != expr:
+            return self._print(scaled)
         coefficient, rest = expr.as_coeff_Mul()
         if isinstance(coefficient, sp.Rational) and coefficient.q != 1:
             value = Fraction(coefficient.p, coefficient.q)

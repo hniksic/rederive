@@ -538,11 +538,15 @@ def parametric_divisors(expression: sp.Basic, variable: sp.Basic | None) -> list
     positive, `INT(x^n, x)` is `x^(n + 1)/(n + 1)`, with no constant to make it
     continuous at an `n = -1` that can't occur.
     """
+    # A bound variable, e.g. t in ROOT_SUM(..., t, LN(x-t)/(4*t^3+1)),
+    # is not a parameter that can be varied in the antiderivative.
+    symbols = expression.free_symbols
     divisors = {
         power.base
         for power in expression.atoms(sp.Pow)
         if power.exp.is_negative
         and power.base.free_symbols
+        and power.base.free_symbols <= symbols
         and not (variable is not None and power.base.has(variable))
         and power.base.is_zero is not False
     }

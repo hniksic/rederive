@@ -18,7 +18,8 @@ collected. So `(x + 2*y + 1)^3` about `x` gives powers of `2*y + 1`, not a polyn
 A ratio whose denominator contains an expansion variable gets partial fraction
 expansion instead: long division if the numerator's degree allows, then factoring the
 denominator by the *amount* (the only reason Expand asks for one), then splitting the
-proper part over the factors by undetermined coefficients. Sympy's `apart` isn't used
+proper part over the factors by undetermined coefficients, or directly from the
+roots for an irreducible rational cubic. Sympy's `apart` isn't used
 because the factors may be radical: under raDical, `1/(x^2 - 2)` splits over `x -
 SQRT(2)` and `x + SQRT(2)`, which no decomposition over the rationals reaches.
 
@@ -39,6 +40,7 @@ from dataclasses import dataclass
 
 import sympy as sp
 
+from rederive.engine import cubics
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
 from rederive.engine.factoring import Finish, factored_expression
 from rederive.engine.ordering import ORDER_LIST, main_order
@@ -386,6 +388,19 @@ def _partial_fractions(
         return None
     try:
         quotient, remainder = sp.div(numerator, denominator, primary)
+        if amount is Amount.RADICAL:
+            polynomial = sp.Poly(denominator, primary)
+            if polynomial.degree() == 3:
+                cubic = cubics.fractions(sp.Poly(remainder, primary), polynomial)
+                if cubic is not None:
+                    fractions, _ = cubic
+                    # Factoring the numeric residues would pull the common
+                    # scale back out of Cardano's cube roots.
+                    terms = (
+                        _over(top, base, variables) if top.has(primary) else top / base
+                        for top, base in fractions
+                    )
+                    return sp.Add(_polynomial(quotient, variables), *terms)
         split = _denominator_factors(denominator, primary, variables, amount)
         if split is None:
             return None

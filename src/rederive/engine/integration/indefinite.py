@@ -34,7 +34,7 @@ from sympy.integrals import manualintegrate as sympy_manual
 from sympy.integrals.risch import NonElementaryIntegral, risch_integrate
 from sympy.simplify.fu import TR8
 
-from rederive.engine import budget
+from rederive.engine import budget, cubics
 from rederive.engine.approximation import by_quadrature
 from rederive.engine.branches import RealPower
 from rederive.engine.budget import within
@@ -79,7 +79,7 @@ from rederive.engine.integration.form import (
 from rederive.engine.integration.periodic import over_the_periods
 from rederive.engine.integration.proof import differentiates_back, holds, unbroken
 from rederive.engine.integration.special import by_a_definite_rule
-from rederive.engine.printer import shadowed_names
+from rederive.engine.printer import is_written, shadowed_names
 from rederive.engine.radical import radical_antiderivative
 from rederive.engine.rational import rational_antiderivative
 from rederive.engine.rewriting import attempt, forced, rationalized
@@ -88,6 +88,7 @@ from rederive.engine.trigonometric import trigonometric_antiderivative
 
 __all__ = [
     "by_a_positive_substitution",
+    "cubic_antiderivative",
     "integral",
     "numerically",
     "within_reach",
@@ -1024,7 +1025,7 @@ def _toward_an_end(
     """The antiderivative of a rational function, rewritten so its limit at an end can be
     taken.
 
-    Sympy can't take limits of a `RootSum` of `a*LN(h(a, x))`. If each `h` is monic and
+    Sympy can't take limits of a `RootSum` of `c(a)*LN(h(a, x))`. If each `h` is monic and
     linear in `x`, the sum is continuous and is evaluated at a finite end, and tends to
     zero at `inf`; at `-inf` it is left alone.
 
@@ -1064,16 +1065,56 @@ def _toward_an_end(
 
 
 def _of_monic_linear_logarithms(rs: sp.RootSum, variable: sp.Basic) -> bool:
-    """Whether the `RootSum` is of `a*LN(h(a, x))`, with each `h` linear and monic in
+    """Whether the `RootSum` is of `c(a)*LN(h(a, x))`, with each `h` linear and monic in
     the variable."""
     (t,), body = rs.fun.args
     coefficient, logarithm = body.as_independent(variable, as_Add=False)
-    if coefficient != t or not isinstance(logarithm, sp.log):
+    if not isinstance(logarithm, sp.log) or not coefficient.is_rational_function(t):
         return False
     if not logarithm.args[0].is_polynomial(variable):
         return False
     argument = sp.Poly(logarithm.args[0], variable)
     return argument.degree() == 1 and argument.LC() == 1
+
+
+def cubic_antiderivative(value: sp.Expr) -> sp.Expr:
+    """Write a cubic integral in logs and, for a conjugate pair, an arctangent.
+
+    Only for the answer to an indefinite INT. Keep the RootSum for computation:
+    it differentiates back exactly and can be evaluated at the endpoints without
+    taking limits of nested radicals. Its derivative recovers the proper fraction
+    with the original denominator, even where the sum runs over the residues.
+    """
+    if len(value.free_symbols) != 1:
+        return value
+    (x,) = value.free_symbols
+    # Long division may also have contributed a polynomial.
+    plain, summed = value.as_independent(sp.RootSum, as_Add=True)
+    coefficient, total = summed.as_coeff_Mul()
+    if not (
+        isinstance(total, sp.RootSum)
+        and total.poly.degree() == 3
+        and total.poly.domain in (sp.ZZ, sp.QQ)
+        and _of_monic_linear_logarithms(total, x)
+        and plain.is_polynomial(x)
+    ):
+        return value
+    numerator, denominator = total.diff(x).as_numer_denom()
+    split = cubics.fractions(sp.Poly(numerator, x), sp.Poly(denominator, x))
+    if split is None:
+        return value
+    parts, width = split
+    result = sp.S.Zero
+    if width is not None:
+        # m*x + n = m/2 * Q' + n - b*m/2 for Q = x^2 + b*x + c.
+        top, base = parts.pop()
+        b = base.coeff(x)
+        m = top.coeff(x)
+        n = top.subs(x, 0)
+        result += m / 2 * sp.log(base)
+        result += (2 * n - b * m) / width * sp.atan((2 * x + b) / width)
+    result += sum(top * sp.log(base) for top, base in parts)
+    return plain + coefficient * result if is_written(result) else value
 
 
 def _of_a_trigonometric_function(head: sp.Basic) -> Candidate | None:

@@ -93,7 +93,7 @@ from rederive.engine.inversion import finite_real, inverted
 from rederive.engine.matrix_factoring import MATRIX_AMOUNTS, matrix_product
 from rederive.engine.from_sympy import deep, from_sympy
 from rederive.engine.generators import is_kernel, kernel_names
-from rederive.engine.integration import agrees, integral, numerically
+from rederive.engine.integration import agrees, cubic_antiderivative, integral, numerically
 from rederive.engine.intervals import covering, decided, settled_head
 from rederive.engine.laplace import inverse_transform, transform
 from rederive.engine.normal import normal_form_in, over_one_denominator, zero_product
@@ -267,6 +267,14 @@ def simplify(
         # The answer is written under the settings in force when the command ends,
         # which a program may have changed.
         settings = context.store.context or context
+        if (
+            node.kind is Kind.CALL
+            and node.children[0].value == "INT"
+            and len(node.children) == 3
+            and value.has(sp.RootSum)
+            and settings.precision is Precision.EXACT
+        ):
+            value = forced(value, cubic_antiderivative)
         return from_sympy(
             value,
             settings,

@@ -42,6 +42,7 @@ from dataclasses import dataclass
 import sympy as sp
 from sympy.core.mul import _keep_coeff
 
+from rederive.engine import cubics
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
 from rederive.engine.reach import expands_within_reach
 from rederive.engine.shape import attempt as _attempt
@@ -402,6 +403,10 @@ def _split(base: sp.Expr, variable: sp.Symbol, complex_allowed: bool) -> sp.Expr
     polynomial = sp.Poly(base, variable)
     if polynomial.degree() < 2:
         return base
+    if not complex_allowed and polynomial.degree() == 3:
+        cubic = cubics.real_factors(polynomial)
+        if cubic is not None:
+            return polynomial.LC() * cubic.product()
     roots = sp.roots(polynomial, trig=True)
     if sum(roots.values()) != polynomial.degree():
         return base

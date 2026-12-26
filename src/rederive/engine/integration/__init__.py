@@ -9,7 +9,11 @@ chooses which antiderivative is printed.
 
 from __future__ import annotations
 
-from rederive.engine.integration.indefinite import integral, numerically
+from rederive.engine.integration.indefinite import (
+    cubic_antiderivative,
+    integral,
+    numerically,
+)
 from rederive.engine.integration.proof import agrees, proved_zero
 
-__all__ = ["agrees", "integral", "numerically", "proved_zero"]
+__all__ = ["agrees", "cubic_antiderivative", "integral", "numerically", "proved_zero"]

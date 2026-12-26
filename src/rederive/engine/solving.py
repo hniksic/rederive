@@ -63,7 +63,7 @@ from sympy.logic.boolalg import Boolean, BooleanAtom
 from sympy.polys import polyroots
 from sympy.simplify.fu import TR2
 
-from rederive.engine import budget, factored, positivity, trigonometry
+from rederive.engine import budget, cubics, factored, positivity, trigonometry
 from rederive.engine.approximation import GUARD, simplest_rational
 from rederive.engine.branches import RealPower
 from rederive.engine.context import Branch, Context, DomainKind, Precision
@@ -3397,7 +3397,8 @@ def _cardano(polynomial: sp.Poly) -> _Cardano | None:
     q = sp.expand(2 * b**3 / 27 - b * c / 3 + d)
     discriminant = sp.expand(q**2 / 4 + p**3 / 27)
     if discriminant.is_number:
-        return _rational_cardano(shift, p, q, discriminant)
+        found = cubics.radicals(q, discriminant)
+        return None if found is None else _Cardano(shift, *found, p)
     if not (p.is_positive or discriminant.is_positive):
         return None
     # `D` is `content*primitive`, and the radicands are `-q/2 +- SQRT(content)*SQRT(
@@ -3414,26 +3415,6 @@ def _cardano(polynomial: sp.Poly) -> _Cardano | None:
             return None
         roots.append(sign * sp.Pow(sp.expand(sign * radicand), sp.Rational(1, 3)))
     return _Cardano(shift, (root * scale) ** sp.Rational(1, 3), *roots, p)
-
-
-def _rational_cardano(
-    shift: sp.Basic, p: sp.Basic, q: sp.Basic, discriminant: sp.Basic
-) -> _Cardano | None:
-    """Cardano's radicals for a rational depressed cubic `t^3 + p*t + q` with a
-    positive discriminant `D`, or None. The radicands `-q/2 +- SQRT(D)` have one rational
-    content, whose cube root is the scale."""
-    if not discriminant.is_positive:
-        return None
-    surd = sp.sqrt(discriminant)
-    content = (surd - q / 2).as_content_primitive()[0]
-    roots = []
-    for radicand in (surd - q / 2, -surd - q / 2):
-        primitive = sp.expand(radicand / content)
-        sign = positivity.sign(primitive)
-        if sign is None:
-            return None
-        roots.append(sign * sp.cbrt(sign * primitive))
-    return _Cardano(shift, sp.cbrt(content), *roots, p)
 
 
 def _cardano_roots(polynomial: sp.Poly) -> dict[sp.Basic, int] | None:

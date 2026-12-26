@@ -1513,16 +1513,15 @@ def _summed_over_numeric_roots(answer: str) -> complex:
     [
         (
             "INT(1/(x^5 + x + 1), x, 0, 1)",
-            "-ROOT_SUM(161*t^3 - 23*t^2 - 12*t - 1, t, t*LN(-216384*t^4 + 54096*t^3 "
-            "- 3284*t^2 + 5941*t + 256) - 4*LN(5)*t) + 5*SQRT(3)*pi/126 "
-            "+ ROOT_SUM(161*t^3 - 23*t^2 - 12*t - 1, t, t*LN(-216384*t^4 + 54096*t^3 "
-            "- 3284*t^2 + 5941*t + 881) - 4*LN(5)*t) - LN(3)/14",
+            (
+                "ROOT_SUM(t^3 - t^2 + 1, t, LN(-t)/(-5*t^2 + 5*t + 4)) + 5*SQRT(3)*pi/126 "
+                "- ROOT_SUM(t^3 - t^2 + 1, t, LN(1 - t)/(-5*t^2 + 5*t + 4)) - LN(3)/14"
+            ),
             0.653892007815572,
         ),
         (
             "INT(1/(x^4 + x + 1), x, 0, inf)",
-            "-ROOT_SUM(229*t^4 + 18*t^2 + 8*t + 1, t, "
-            "t*LN(2061*t^3/64 - 687*t^2/64 + 391*t/64 + 27/64))",
+            "-ROOT_SUM(t^4 + t + 1, t, LN(-t)/(4*t^3 + 1))",
             0.835877591843161,
         ),
         # At `-inf` each logarithm tends to `LN(-1)` from one side of the cut or the
@@ -1551,30 +1550,22 @@ def test_an_antiderivative_over_a_denominator_that_does_not_factor_keeps_its_sum
     doesn't integrate to `LN(x)`, and a silently incomplete answer is worse than an
     unreadable one.
 
-    The polynomial is sympy's resolvent rather than the denominator, so its
-    coefficients differ; its roots are transformed roots of the denominator, and the
-    summand is transformed to match.
+    Only the quartic's roots remain in the sum. At these roots the derivative
+    of the full denominator, `5*t^4 + 2*t + 1`, reduces to `-3*t - 4`.
     """
-    assert simp("INT(1/(x*(x^4 + x + 1)), x)") == (
-        "LN(x) + ROOT_SUM(229*t^4 + 229*t^3 + 96*t^2 + 16*t + 1, t, "
-        "t*LN(x + 129614*t^4/1713 - 1145*t^3/1713 - 76423*t^2/1713 "
-        "- 45760*t/1713 - 6286/1713))"
-    )
+    answer = simp("INT(1/(x*(x^4 + x + 1)), x)")
+    assert answer == "LN(x) - ROOT_SUM(t^4 + t + 1, t, LN(x - t)/(3*t + 4))"
+    assert simp(f"DIF({answer}, x)") == "1/(x*(x^4 + x + 1))"
 
 
-def test_an_antiderivative_over_cardano_roots_keeps_its_sum_and_comes_back_at_once():
-    """The roots of a cubic with one real root are written by Cardano's formula, in
-    cube roots of irrational numbers. Writing the antiderivative over them took
-    minutes of sympy arithmetic and gave a pages-long answer, so the sum over the
-    cubic's roots stays. When the polynomial factors, as for `1/(x^5 + x + 1)`, the
-    quadratic factor's pair is still written out."""
-    assert simp("INT(1/(x^3 - x^2 + 1), x)") == (
-        "ROOT_SUM(23*t^3 + t - 1, t, t*LN(x + 46*t^2/25 + 69*t/25 - 7/25))"
-    )
+def test_a_cubic_integral_keeps_its_root_sum_during_calculation():
+    """Only expand the displayed antiderivative. Forcing Cardano radicals
+    through the general logarithm algorithm used to take minutes. Keep the
+    compact sum for differentiation, endpoint limits and larger denominators."""
+    assert simp("DIF(INT(1/(x^3 - x^2 + 1), x), x)") == "1/(x^3 - x^2 + 1)"
     assert simp("INT(1/(x^5 + x + 1), x)") == (
-        "5*SQRT(3)*ATAN(SQRT(3)*(2*x + 1)/3)/21 - LN(x^2 + x + 1)/14 + ROOT_SUM(161*t^3"
-        " - 23*t^2 - 12*t - 1, t, t*LN(x - 216384*t^4/625 + 54096*t^3/625"
-        " - 3284*t^2/625 + 5941*t/625 + 256/625))"
+        "5*SQRT(3)*ATAN(SQRT(3)*(2*x + 1)/3)/21 - LN(x^2 + x + 1)/14"
+        " + ROOT_SUM(t^3 - t^2 + 1, t, LN(x - t)/(5*t^2 - 5*t - 4))"
     )
 
 
@@ -1587,13 +1578,72 @@ def test_a_sum_over_the_roots_of_a_polynomial_is_an_expression_and_not_a_string(
     """
     answer = simplify(parse("INT(1/(x^4 + x + 1), x)"), Context())
     assert answer.node.kind is not Kind.STRING
-    assert answer.text == (
-        "ROOT_SUM(229*t^4 + 18*t^2 + 8*t + 1, t, "
-        "t*LN(x + 2061*t^3/64 - 687*t^2/64 + 391*t/64 + 27/64))"
-    )
+    assert answer.text == "ROOT_SUM(t^4 + t + 1, t, LN(x - t)/(4*t^3 + 1))"
     assert simp(f"DIF({answer.text}, x)") == "1/(x^4 + x + 1)"
     # It's also a fixed point of simplification.
     assert simp(answer.text) == answer.text
+
+
+@pytest.mark.parametrize(
+    "fraction, variable, expected",
+    [
+        ("1/(x^5 - x - 1)", "x", "ROOT_SUM(t^5 - t - 1, t, LN(x - t)/(5*t^4 - 1))"),
+        (
+            "(x + 2)/(2*x^4 + x + 1)",
+            "x",
+            "ROOT_SUM(2*t^4 + t + 1, t, (t + 2)*LN(x - t)/(8*t^3 + 1))",
+        ),
+        ("1/(t^4 + t + 1)", "t", "ROOT_SUM(t_^4 + t_ + 1, t_, LN(t - t_)/(4*t_^3 + 1))"),
+        (
+            "(x^5 + 1)/(x^4 + x + 1)",
+            "x",
+            "x^2/2 - ROOT_SUM(t^4 + t + 1, t, (t^2 + t - 1)*LN(x - t)/(4*t^3 + 1))",
+        ),
+        (
+            "1/((x^4 + x + 1)*(x^4 + x + 2))",
+            "x",
+            (
+                "ROOT_SUM(t^4 + t + 1, t, LN(x - t)/(4*t^3 + 1))"
+                " - ROOT_SUM(t^4 + t + 2, t, LN(x - t)/(4*t^3 + 1))"
+            ),
+        ),
+    ],
+)
+def test_logarithms_over_the_roots_of_the_denominator(fraction, variable, expected):
+    answer = simp(f"INT({fraction}, {variable})")
+    assert answer == expected
+    assert simp(answer) == answer
+    assert simp(f"DIF({answer}, {variable})") == fraction
+
+
+def test_each_root_sum_uses_its_own_partial_fraction():
+    # The other denominator is nonconstant modulo each factor. Leaving it
+    # in the weight made differentiating the written answer take minutes.
+    left, right = "1/(x^4 + x + 1)", "1/(x^5 - x - 1)"
+    answer = simp(f"INT({left} + {right}, x)")
+    assert answer == simp(f"INT({left}, x)") + " + " + simp(f"INT({right}, x)")
+    assert simp(f"DIF({answer}, x)") == simp(f"{left} + {right}")
+
+
+def test_the_rational_content_of_a_weight_is_outside_the_root_sum():
+    fraction = "1/(x^3 + 3*x + 1)^2"
+    answer = simp(f"INT({fraction}, x)")
+    assert "2*ROOT_SUM(t^3 + 3*t + 1, t, (t - 1)*LN(x - t)/(t^2 + 1))/45" in answer
+    assert simp(f"DIF({answer}, x)") == fraction
+
+
+def test_a_repeated_factor_is_reduced_before_summing_over_its_roots():
+    fraction = "1/(x^4 + x + 1)^2"
+    answer = simp(f"INT({fraction}, x)")
+    assert "ROOT_SUM(t^4 + t + 1, t," in answer
+    assert simp(f"DIF({answer}, x)") == fraction
+
+
+def test_poles_with_a_shared_residue_keep_their_common_logarithm():
+    fraction = "2*x/(x^8 + x^2 + 1)"
+    answer = simp(f"INT({fraction}, x)")
+    assert "t*LN(x^2 +" in answer
+    assert simp(f"DIF({answer}, x)") == fraction
 
 
 @pytest.mark.parametrize(

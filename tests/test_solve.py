@@ -512,15 +512,14 @@ def test_three_real_roots_are_written_without_an_imaginary_unit():
 
 
 def test_one_real_root_is_written_in_two_real_cube_roots():
-    """Cardano's formula: the real root is `u + v`, a sum of real cube roots, with the
-    content of the two radicands taken out as one factor and a negative radicand's sign
-    moved in front. The complex pair uses the same two roots."""
+    """The common scale of Cardano's two real cube roots goes back inside
+    the radicals for display, including in the complex pair (Derive 6.10)."""
     assert sol("x^3 + 3*x + 1 = 0") == [
-        "x = 2^(2/3)*((SQRT(5) - 1)^(1/3) - (SQRT(5) + 1)^(1/3))/2",
-        "x = 2^(2/3)*((SQRT(5) + 1)^(1/3) - (SQRT(5) - 1)^(1/3)"
-        " + SQRT(3)*#i*((SQRT(5) + 1)^(1/3) + (SQRT(5) - 1)^(1/3)))/4",
-        "x = 2^(2/3)*((SQRT(5) + 1)^(1/3) - (SQRT(5) - 1)^(1/3)"
-        " - SQRT(3)*#i*((SQRT(5) + 1)^(1/3) + (SQRT(5) - 1)^(1/3)))/4",
+        "x = (4*SQRT(5) - 4)^(1/3)/2 - (4*SQRT(5) + 4)^(1/3)/2",
+        "x = (4*SQRT(5) + 4)^(1/3)/4 - (4*SQRT(5) - 4)^(1/3)/4"
+        " + SQRT(3)*#i*((4*SQRT(5) + 4)^(1/3) + (4*SQRT(5) - 4)^(1/3))/4",
+        "x = (4*SQRT(5) + 4)^(1/3)/4 - (4*SQRT(5) - 4)^(1/3)/4"
+        " - SQRT(3)*#i*((4*SQRT(5) + 4)^(1/3) + (4*SQRT(5) - 4)^(1/3))/4",
     ]
 
 
@@ -531,25 +530,19 @@ def test_one_real_root_is_written_in_two_real_cube_roots():
         ("x^3 - 6*x + 6 = 0", "x = -2^(1/3) - 2^(2/3)"),
         ("x^3 - 6*x - 6 = 0", "x = 2^(2/3) + 2^(1/3)"),
         # Both radicands negative, `SQRT(D)` irrational.
-        (
-            "x^3 - 3*x + 3 = 0",
-            "x = -2^(2/3)*((SQRT(5) + 3)^(1/3) + (3 - SQRT(5))^(1/3))/2",
-        ),
-        # The radicands `32*SQRT(5) -+ 32` have a cube in their content.
-        (
-            "x^3 + 48*x + 64 = 0",
-            "x = 2*2^(2/3)*((SQRT(5) - 1)^(1/3) - (SQRT(5) + 1)^(1/3))",
-        ),
+        ("x^3 - 3*x + 3 = 0", "x = -(12 - 4*SQRT(5))^(1/3)/2 - (4*SQRT(5) + 12)^(1/3)/2"),
+        # A cube comes out of the radicand.
+        ("x^3 + 48*x + 64 = 0", "x = 2*(4*SQRT(5) - 4)^(1/3) - 2*(4*SQRT(5) + 4)^(1/3)"),
         # A leading coefficient, and a rational `SQRT(D)`.
         ("2*x^3 + 6*x + 3 = 0", "x = 2^(2/3)/2 - 2^(1/3)"),
         # With a square term, the shift follows the cube roots.
         (
             "x^3 + x^2 + 1 = 0",
-            "x = -2^(2/3)*((3*SQRT(93) + 29)^(1/3) + (29 - 3*SQRT(93))^(1/3))/6 - 1/3",
+            "x = -(116 - 12*SQRT(93))^(1/3)/6 - (12*SQRT(93) + 116)^(1/3)/6 - 1/3",
         ),
         (
             "2*x^3 - 3*x^2 + 5*x + 7 = 0",
-            "x = 3^(1/3)*((SQRT(27273) - 162)^(1/3) - (SQRT(27273) + 162)^(1/3))/6 + 1/2",
+            "x = (3*SQRT(27273) - 486)^(1/3)/6 - (3*SQRT(27273) + 486)^(1/3)/6 + 1/2",
         ),
         # A cube after shifting, with one radicand zero.
         ("x^3 + 3*x^2 + 3*x - 1 = 0", "x = 2^(1/3) - 1"),
@@ -575,7 +568,7 @@ def test_each_root_of_a_cubic_with_one_real_root_solves_it(text, real):
 
 def test_a_cubic_factor_is_written_as_the_cubic_is():
     assert sol("(x - 2)*(x^3 + 3*x + 1) = 0")[:2] == [
-        "x = 2^(2/3)*((SQRT(5) - 1)^(1/3) - (SQRT(5) + 1)^(1/3))/2",
+        "x = (4*SQRT(5) - 4)^(1/3)/2 - (4*SQRT(5) + 4)^(1/3)/2",
         "x = 2",
     ]
 
@@ -2254,7 +2247,7 @@ LAGRANGE = (
 
 #: The real root of the cubic factor of the eliminant of `LAGRANGE`.
 LAGRANGE_ROOT = (
-    "2^(1/3)*((9*SQRT(3561) + 21523)^(1/3) + (21523 - 9*SQRT(3561))^(1/3))/3 + 56/3"
+    "(18*SQRT(3561) + 43046)^(1/3)/3 + (43046 - 18*SQRT(3561))^(1/3)/3 + 56/3"
 )
 
 #: The real solutions of `LAGRANGE`, in numbers.
@@ -3816,7 +3809,7 @@ REAL = [
     ("SOLVE(x^3 + x^2 + x + 1, x, Real)", {"x = -1"}),
     (
         "SOLVE(x^3 + 3*x + 1 = 0, x, Real)",
-        {"x = 2^(2/3)*((SQRT(5) - 1)^(1/3) - (SQRT(5) + 1)^(1/3))/2"},
+        {"x = (4*SQRT(5) - 4)^(1/3)/2 - (4*SQRT(5) + 4)^(1/3)/2"},
     ),
     ("SOLVE(x^2 - 4, x, Real)", {"x = -2", "x = 2"}),
     ("SOLVE(x^2 + 1 = 0, x, Real)", {"false"}),

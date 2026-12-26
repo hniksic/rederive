@@ -14,8 +14,9 @@ So rational integrands bypass sympy's `integrate`. They are split with `ratint`'
 public helpers `ratint_ratpart` and `ratint_logpart`, and the logarithmic part is made
 real here from the roots of `q`: each conjugate pair gives a logarithm and an
 arctangent via `log_to_atan`, and each known-real root a logarithm. If not all roots
-are found, or a root's realness is undecidable, the sum stays a `RootSum`, as with
-`ratint`. Only documented sympy API is used.
+are found, or a root's realness is undecidable, the sum stays a `RootSum`. For
+simple poles we write it over the roots of the original denominator where possible
+(see `_root_sum`). Only documented sympy API is used.
 
 Upstream commit 9bef76b40d39842c063599e98b919c0b3e09fee7 ("fix(integrals): don't lose
 roots in ratint", PR 28189, merged 2025-07-09, after 1.14.0 and unreleased at the time
@@ -158,12 +159,72 @@ def _logarithmic(numerator: sp.Poly, denominator: sp.Poly, x: sp.Basic) -> sp.Ba
         real = _real_form(h, q, x, t)
         if real is None:
             factors = _factors(q)
-            if len(factors) > 1:
-                real = sum(_over_a_factor(h, factor, x, t) for factor in factors)
-            else:
-                real = sp.RootSum(q, sp.Lambda(t, t * sp.log(h.as_expr())), quadratic=True)
+            terms = []
+            for factor in factors:
+                term = _real_form(h, factor, x, t) if len(factors) > 1 else None
+                if term is None:
+                    term = _root_sum(h, factor, numerator, denominator, t)
+                terms.append(term)
+            real = sp.Add(*terms)
         result += real
     return result
+
+
+def _root_sum(
+    h: sp.Poly, q: sp.Poly, numerator: sp.Poly, denominator: sp.Poly, t: sp.Dummy
+) -> sp.Basic:
+    """Write a remaining sum of logarithms over the poles of N/D.
+
+    At each simple root r of D the coefficient of LN(x - r) is N(r)/D'(r).
+    For monic linear h this just reindexes the sum, preserving even the
+    branches of the logarithms. A higher degree h groups several poles with
+    a common residue in one logarithm, which we leave together.
+    """
+    if (
+        h.degree() == 1
+        and h.LC() == 1
+        and numerator.domain in (sp.ZZ, sp.QQ)
+        and denominator.domain in (sp.ZZ, sp.QQ)
+    ):
+        d = denominator.to_field()
+        derivative = d.diff()
+        if q.degree() == d.degree():
+            return _over_poles(d, numerator, derivative, t)
+        # Some residues already gave explicit logarithms or arctangents.
+        # Select just the roots r of D for which q(N(r)/D'(r)) = 0.
+        # D is squarefree, so D' is invertible modulo D.
+        residue = (numerator * derivative.invert(d)).rem(d)
+        test = d.zero
+        for coefficient in q.all_coeffs():
+            test = (test * residue + coefficient).rem(d)
+        poles = d.gcd(test)
+        if poles.degree() == q.degree():
+            # For this factor P, the partial fraction A/P has residue
+            # A(r)/P'(r), hence A = residue * P' modulo P. This removes
+            # the contributions of unrelated factors before differentiation.
+            bottom = poles.diff()
+            top = (residue * bottom).rem(poles)
+            # Sometimes the original ratio reduces further, e.g. for
+            # 1/(x*(x^4+x+1)) it is simply -1/(3*t+4) on the quartic.
+            n, m = numerator.rem(poles), derivative.rem(poles)
+            if n.degree() + m.degree() < top.degree() + bottom.degree():
+                top, bottom = n, m
+            return _over_poles(poles, top, bottom, t)
+    return sp.RootSum(q, sp.Lambda(t, t * sp.log(h.as_expr())), quadratic=True)
+
+
+def _over_poles(poles: sp.Poly, top: sp.Poly, bottom: sp.Poly, t: sp.Dummy) -> sp.Basic:
+    """The sum of top(t)/bottom(t) * LN(x-t), with rational content outside."""
+    x = poles.gen
+    a, top = top.primitive()
+    b, bottom = bottom.primitive()
+    if top.LC() < 0:
+        a, top = -a, -top
+    if bottom.LC() < 0:
+        b, bottom = -b, -bottom
+    weight = top.as_expr() / bottom.as_expr()
+    body = weight.xreplace({x: t}) * sp.log(x - t)
+    return (a / b) * sp.RootSum(poles.replace(t), sp.Lambda(t, body))
 
 
 def _factors(q: sp.Poly) -> list[sp.Poly]:
@@ -173,20 +234,6 @@ def _factors(q: sp.Poly) -> list[sp.Poly]:
     except Exception:
         return [q]
     return [factor for factor, _ in factors] or [q]
-
-
-def _over_a_factor(h: sp.Poly, factor: sp.Poly, x: sp.Basic, t: sp.Basic) -> sp.Basic:
-    """The sum of `a*LN(h(a, x))` over the roots `a` of one factor of `q`, made real by
-    `_real_form` where possible, else a `RootSum`.
-
-    Summing per factor lets one factor's roots be used when another's can't be found:
-    the logarithmic part of `1/(x^5 + x + 1)` is over the roots of a quadratic and a
-    cubic, and the quadratic still gives a logarithm and arctangent in `x^2 + x + 1`.
-    """
-    real = _real_form(h, factor, x, t)
-    if real is not None:
-        return real
-    return sp.RootSum(factor, sp.Lambda(t, t * sp.log(h.as_expr())), quadratic=True)
 
 
 # SymPy limitation, much reduced in 1.15.0rc3: `ratint_logpart` takes seconds to minutes
@@ -439,11 +486,12 @@ def _roots_real_complex(q: sp.Poly) -> tuple[dict, dict] | None:
     known real.
 
     Also None if a root contains a cube or higher root of an irrational number, as
-    Cardano's formula gives for every cubic with one real root. For `INT(1/(x^3 - x^2
-    + 1), x)`, later steps (`log_to_atan` first) test coefficients for zero using
-    minimal polynomials that take minutes to build, for a pages-long answer. Roots of
-    rationals, as in `1/(x^6 + 16)`, and square roots, nested or not, are what Derive's
-    answers use.
+    often happens with Cardano's formula. For `INT(1/(x^3 - x^2 + 1), x)`, later
+    steps (`log_to_atan` first) test coefficients for zero using
+    minimal polynomials that take minutes to build, for a pages-long answer. Keep
+    the RootSum here. For a standalone INT, `integration.cubic_antiderivative`
+    writes out the logarithms and arctangent directly from the real factors.
+    Roots of rationals, as in `1/(x^6 + 16)`, and nested square roots are fine here.
     """
     found = roots(q)
     if sum(found.values()) != q.degree():
