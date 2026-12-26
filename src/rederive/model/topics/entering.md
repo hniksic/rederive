@@ -5,22 +5,25 @@
 ```
 3x, x y, 2(x + 1)     products
 [1, 2, 3]             a vector
-[1, 2; 3, 4]          a matrix; a semicolon ends each row
+[1, 2; 3, 4]          a 2 by 2 matrix
 {1, 2, 3}             a set
-[0, 2, ..., 10]       [0, 2, 4, 6, 8, 10]
+[0, 2, ..., 6]        [0, 2, 4, 6]
 "text"                a string
 |x|                   ABS(x)
 #3                    expression 3
 ```
 
-Names ignore case: SIN, Sin and sin are the same function. Each letter is a variable, so
-`ax` is a times x. A built-in name, and a name you have given a value or a definition, is
-read whole. To have every run of letters read as one name, set
+You can refer to an earlier expression by number. If #3 is `x + 1`,
+entering `#3^2` gives `(x + 1)^2`.
+
+By default, SIN, Sin and sin are the same function. Each letter is a separate
+variable, so `ax` means a times x. Rederive recognizes built-in names and names
+you've defined as whole words. To read all names this way, set
 [Options Input](help:settings/numbers-input-and-display) Mode to Word.
 
 `e` and `i` are variables like any other. The constants are written `#e` and `#i`.
 
-Numbers are exact: `0.1` is 1/10.
+Decimal input is exact. Rederive reads `0.1` as 1/10.
 
 ## Operators and constants
 
@@ -41,11 +44,10 @@ Numbers are exact: `0.1` is 1/10.
 | `:epsilon` | `:∈` | `x :epsilon Real` declares what x ranges over |
 | `'` | | `'u` is u kept as written: `'(2 + 3)` stays `2 + 3` |
 
-Two vectors are equal if they have the same length and equal elements, two strings if
-they have the same characters, upper and lower case being different. Neither can be
-compared with `<`, `<=`, `>` or `>=`. The operators on matrices and sets are listed with
-[matrices](help:functions/vectors-and-matrices) and
-[sets](help:functions/sets).
+Vector equality compares elements in order. String equality is case-sensitive.
+Ordering comparisons such as `<` and `>` are unavailable for both.
+See also the operators for [matrices](help:functions/vectors-and-matrices)
+and [sets](help:functions/sets).
 
 | Constant | Also | Meaning |
 |---|---|---|
@@ -57,29 +59,35 @@ compared with `<`, `<=`, `>` or `>=`. The operators on matrices and sets are lis
 | `euler_gamma` | | Euler's constant |
 | `true`, `false` | | the truth values |
 | `unit_circle` | | an unspecified point on the complex unit circle |
-| `?` | | an unknown value, written in answers that have none |
-| `@n1`, `@n2`, ... | | an arbitrary integer, which soLve writes a family of infinitely many solutions with: `x = pi @n1` for SIN(x) = 0, `x = LAMBERTW(1, @n1)` for x EXP(x) = 1 |
+| `?` | | an undefined result, as in `0/0` |
+| `@n1`, `@n2`, ... | | an arbitrary integer. For example, `x = pi @n1` represents all solutions of `SIN(x) = 0` |
 
-Greek letters are typed by name, as in `alpha` or `Omega`, or with Alt: Alt-A alpha, Alt-B
-beta, Alt-D delta, Alt-N epsilon, Alt-H theta, Alt-M mu, Alt-S sigma, Alt-T tau, Alt-F
-phi, Alt-O omega, Alt-G Gamma. Alt-Q types the square root sign. The name is what the
-program prints back either way.
+Type Greek letters by name, e.g. `alpha` or `Omega`, or hold Alt and press
+one of the keys below.
+
+```
+A  α    B  β    D  δ    N  ε
+H  θ    M  μ    P  π    S  σ
+T  τ    F  φ    O  ω    G  Γ
+```
+
+Alt-Q inserts the square root sign.
 
 ## Line editing
 
-The keys below apply to every line the program reads, from the Author line to a line
-naming a file.
+When a prompt offers a default such as `#3`, press Enter to accept it or type to
+replace it. Ctrl-C and Ctrl-X ignore this initial selection.
 
 | Key | Action |
 |---|---|
 | F1 | display this help |
-| F6 | make Left and Right walk the [parts of the highlighted expression](help:entering/highlighting-subexpressions) instead of moving along the line; press again to switch back |
-| Enter | accept the line; on a line of text, start a new paragraph, and on an empty last row accept the text |
-| Ctrl-Enter | accept it, and simplify the expression the command enters; on a line of text, accept the text wherever the cursor is |
-| Shift-Enter, Alt-Enter | start a new row of the Author line, even where Enter would accept it |
-| Ctrl-L | on the Author line, switch between typing an expression and [typing text](help:entering/writing-text) |
+| F6 | switch between editing the line and [selecting subexpressions](help:entering/highlighting-subexpressions) |
+| Enter | accept the line |
+| Ctrl-Enter | accept the line and simplify the resulting expression |
+| Shift-Enter, Alt-Enter | start a new row in Author |
+| Ctrl-L | in Author, switch between expressions and [text](help:entering/writing-text) |
 | Esc | abandon the command; on an open list of names, close the list |
-| Tab | on a line naming a file, complete the name and list the matches |
+| Tab | complete a file name and list matches |
 | Ins | switch between inserting characters and typing over them |
 | Ctrl-C | copy the selection, or the highlighted expressions |
 | Ctrl-X | cut the selection |
@@ -87,80 +95,73 @@ naming a file.
 
 | Key | Selection |
 |---|---|
-| Shift-Left, Shift-Right | select one more character, one fewer |
-| Shift-Home, Shift-End | select to the start of the line, to the end |
-
-The label a command puts on its line comes up selected so that typing replaces it; Ctrl-C
-and Ctrl-X leave it alone.
+| Shift-Left, Shift-Right | extend or shrink the selection by one character |
+| Shift-Home, Shift-End | select to the start or end of the line |
 
 | Key | Deletion |
 |---|---|
 | Ctrl-W | delete the word before the cursor |
-| Ctrl-U, Ctrl-K | delete everything before the cursor, from the cursor on |
-| Ctrl-Y | put back what the last deletion took out |
-| Alt-Y | after Ctrl-Y, put back an earlier deletion instead |
+| Ctrl-U, Ctrl-K | delete to the start or end of the line, respectively |
+| Ctrl-Y | restore the last deletion |
+| Alt-Y | after Ctrl-Y, cycle through earlier deletions |
 
 The status line shows Ovr while typing overwrites the character at the cursor, and Lin
 while Left and Right move along the line.
 
 ## Highlighting subexpressions
 
-These keys move the highlight, also while a line is being typed, so an expression can be
-highlighted and then copied onto the line. Only the variable line of Factor and Expand
-keeps the highlight where it is.
+You can work on just part of an expression. Try expanding a square while
+leaving the other factors alone.
 
-| Key | Highlight |
-|---|---|
-| Up, Down | the previous, the next expression |
-| Ctrl-Up, Ctrl-Down | on a line, the same, also on an Author line of several rows (Alt on a Mac) |
-| PgUp, PgDn | a screenful back, a screenful forward |
-| Ctrl-Home, Ctrl-End | the first, the last expression; also Ctrl-PgUp, Ctrl-PgDn |
-| Ctrl-Left, Ctrl-Right | scroll sideways over an expression wider than the pane |
-| <, > | the same, where the Ctrl keys never reach the program |
-| Ctrl-Up, Ctrl-Down | at the menu, scroll up and down over an expression taller than the pane (Alt on a Mac) |
-| Shift-Up, Shift-Down | at the menu, highlight the expressions from the highlighted one to the one above, below |
-| Shift-PgUp, Shift-PgDn | at the menu, the same a screenful back, forward |
-| Shift-Home, Shift-End | at the menu, the same to the first, the last expression; also Ctrl-Shift-Home, Ctrl-Shift-End |
-| Ctrl-A | at the menu, highlight every expression |
+1. Enter `2x(x - 3)^2`.
+2. At the menu, press Right and then End to highlight `(x - 3)^2`.
+3. Press **E** and Enter. Expand gives `2x(x^2 - 6x + 9)`.
 
-Press F6, or set Options Input Use to Subexpression, and the sideways keys walk into the
-highlighted expression instead of along the line:
+You can also click the expression, then click again on the part you want.
+Each click goes one level deeper. Click just outside the highlighted part to
+go back up.
 
 | Key | Part highlighted |
 |---|---|
-| Right | into the expression, or on to the part beside the one highlighted |
-| Left | back to the part before it |
-| Down | deeper into the highlighted part |
-| Up | back out to the part holding it |
-| Home, End | the first, the last part at this depth; on a whole expression, the first, the last expression |
+| Right | first part of the expression, then the next part |
+| Left | previous part |
+| Down | first part inside the current one |
+| Up | enclosing expression |
+| Home, End | first or last part at this level |
 
-What is highlighted is what a command acts on, so a subexpression can be factored,
-approximated or substituted for on its own without the expression around it being
-disturbed.
+While typing an expression, press F6 to use these keys. Press it again to
+resume editing. To start each input line in this mode, set Options Input
+Use to Subexpression.
 
-A click highlights the whole expression, and each further click goes one part deeper
-towards what the pointer is over. A click just outside the highlighted part goes back out
-one level. At the menu, Ctrl-click adds a whole expression to the highlight or takes it
-out, and Shift-click highlights the expressions up to the one clicked, where the terminal
-passes Shift-click on.
+## Moving around the worksheet
 
-With several expressions highlighted, Del, Ctrl-X and Ctrl-C act on all of them, and
-Ctrl-V enters what was copied in front of them, and Transfer Print prints all of them
-when its range is Selected; every other command acts on the one the keys or the mouse
-moved to last.
+| Key | Action |
+|---|---|
+| Up, Down | highlight the previous or next expression |
+| PgUp, PgDn | move by a screenful |
+| Ctrl-Home, Ctrl-End | first or last expression. Ctrl-PgUp and Ctrl-PgDn also work |
+| Ctrl-Left, Ctrl-Right | scroll sideways across a wide expression. At the menu you can also use < and > |
+| Ctrl-Up, Ctrl-Down | at the menu, scroll through a tall expression. While typing, move between expressions even on a multirow input line. Use Alt on a Mac |
+
+At the menu, hold Shift while moving to select a range. Del, Ctrl-X and Ctrl-C
+act on the whole selection. Ctrl-V inserts before it. Transfer Print prints
+the selection if you set Range to Selected. Other commands use the last
+expression you highlighted.
 
 ## Writing text
 
-A worksheet holds text besides expressions: headings and notes between them, without a
-number, as in a Derive for Windows worksheet. On the Author line, Ctrl-L switches from
-typing an expression to typing text, and back; what is typed stays. Each row is a
-paragraph, which wraps to the width of the line when it is long. Enter starts a new
-paragraph, and on an empty last row enters the text: type a line of text and press Enter
-twice. Ctrl-Enter enters the text from anywhere. A blank row between paragraphs is typed
-with Shift-Enter or Alt-Enter, which start a new row even where Enter would enter the
-text. F2 on highlighted text edits it the same way, with the cursor at its end.
+To add a heading or note, press **A**, then Ctrl-L. Type your text and
+press Enter twice. Text wraps automatically and has no expression number.
 
-Tags style the text, as in HTML, each closed by its own `</b>`, `</font>` and so on:
+| Key | Action |
+|---|---|
+| Ctrl-L | switch between text and expression input, keeping what you typed |
+| Enter | start a paragraph, or finish on an empty last row |
+| Ctrl-Enter | finish anywhere in the text |
+| Shift-Enter, Alt-Enter | start a new row even on an empty last row |
+| F2 | edit highlighted text |
+
+Use HTML-style tags for emphasis, as in `<b>Example</b>`.
 
 | Tag | Style |
 |---|---|
@@ -172,14 +173,15 @@ Tags style the text, as in HTML, each closed by its own `</b>`, `</font>` and so
 | `<font size=+1>` | larger |
 | `<br>` | a new line within the paragraph |
 
-At the start of a row, these lay out its paragraph:
+Put layout tags at the start of a paragraph.
 
 | Tag | Layout |
 |---|---|
 | `<p align=center>` | center the paragraph; `align=right` puts it at the right |
 | `<p indent=2>` | indent it two tab stops |
-| `<p indent=2 hang=1>` | the same, its first line one stop further left |
-| `<li>` | make it a bullet item; after a `<p ...>` |
+| `<p indent=2 hang=1>` | indent two stops, with the first line one stop further left |
+| `<li>` | begin a bullet item. Put any `<p ...>` tag first |
 
-Only these tags are markup, so `x < 3` and `a & b` are text as typed. `&lt;b>` is a `<b>`
-that is text; `&amp;`, `&gt;` and `&quot;` are `&`, `>` and `"`, and `&Tab;` is a tab.
+You can type `x < 3` or `a & b` directly. To display a tag literally, write
+`&lt;b>` for `<b>`. You can also use `&amp;` for `&`, `&gt;` for `>`,
+`&quot;` for `"` and `&Tab;` for a tab.

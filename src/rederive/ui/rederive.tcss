@@ -332,13 +332,10 @@ PlainFence {
     margin: 0 0 1 0;
     color: $rd-work-foreground;
     background: $rd-work-background;
-}
-
-/* A code block's lines are cut at the pane's edge, where a snippet's copy marker is. */
-PlainFence {
     overflow: hidden hidden;
 }
 
+/* FenceCode wraps its own lines so clicks and copy markers follow the text. */
 PlainFence > FenceCode {
     width: 1fr;
     padding: 0 2;

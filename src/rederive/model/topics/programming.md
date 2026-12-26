@@ -1,30 +1,39 @@
 # Programming
 
-A program is a function you define. The examples show what Simplify gives.
+Define a function with Author. To try it, enter a call and use Simplify.
 
 ## Defining functions and variables
 
+Press **A**, type `F(x) := x^2 + 1` and press Enter. The definition takes
+effect immediately. Now press **A**, type `F(3)` and press Ctrl-Enter.
+The answer is `10`. You can also use a symbolic argument or take a derivative.
+
 ```
-a := 3                  a^2 + 1 is now 10
-a :=                    a has no value again
-F(x) := x^2 + 1         F(3) is 10, F(t + 1) is t^2 + 2t + 2
-G(x, y := 1) := x + y   y is 1 when left out: G(5) is 6
-CNT v := DIM(v)         v takes all the arguments of a call,
-                        as a vector: CNT(a, b, c) is 3
-v SUB 2 := 7            replace element 2 of the vector v
-k :+ 1                  k := k + 1; likewise :-, :* and :/
+F(t + 1)     t^2 + 2t + 2
+F'(x)        2x
+F'(3)        6
 ```
 
-Only parameters are local; every other variable is global. For a local, add a parameter
-that calls leave out.
+Assign a value with `a := 3` and clear it with `a :=`. Deleting the
+assignment from the worksheet leaves the value in effect.
 
-Assigning to a [setting](help:settings/current-settings) changes it:
-`Precision := Approximate`.
+To supply a default argument, write `G(x, y := 1) := x + y`.
+Then `G(5)` gives 6. To collect any number of arguments in a vector,
+omit the parentheses in the definition. For example, after
+`CNT v := DIM(v)`, the call `CNT(a, b, c)` gives 3.
+
+Parameters are local to the function. Other variables are global. To
+use a temporary variable, add it as a parameter and omit it in the call.
+Without a default, an omitted parameter starts out as a symbol.
+
+Inside a program, `k :+ 1` adds 1 to k and `v SUB 2 := 7` sets the second
+element of v to 7. If you enter either update on the worksheet, use
+Simplify to carry it out.
 
 ## Conditions and loops
 
-A function's body is one expression. [IF](name:IF) chooses between values, and a function
-can call itself:
+[IF](name:IF) chooses between two expressions. This function computes a
+Fibonacci number by calling itself for the two preceding numbers.
 
 ```program
 FIB(n) :=
@@ -37,10 +46,11 @@ FIB(n) :=
 FIB(10)               55
 ```
 
-The test of an IF is a relation such as `n < 2`, relations joined by AND, OR and NOT, or
-one of the [tests](help:functions/logic-and-tests) whose names end in a question mark.
+Use comparisons such as `n < 2` or [tests](help:functions/logic-and-tests)
+such as `EVEN?(n)`. Combine conditions with AND, OR and NOT.
 
-PROG runs statements in order, and LOOP repeats them:
+PROG runs statements in order. Here d holds the discriminant of a
+quadratic equation. The last expression gives the two roots.
 
 ```program
 ROOTS(a, b, c, d) :=
@@ -52,6 +62,9 @@ ROOTS(a, b, c, d) :=
 ```
 ROOTS(1, -3, 2)       [2, 1]
 ```
+
+LOOP repeats a sequence of statements. This function counts how many
+steps it takes to reach 1. The counter k starts at 0.
 
 ```program
 COLLATZ(n, k := 0) :=
@@ -66,15 +79,17 @@ COLLATZ(n, k := 0) :=
 COLLATZ(27)           111
 ```
 
-The parameters d and k serve as locals.
+`RETURN k` ends the function and returns the count. Use `exit` to leave
+just the innermost LOOP or PROG. For example, if a LOOP runs inside
+a PROG, `exit` resumes execution at the next statement after the loop.
 
 | Statement | Meaning |
 |---|---|
-| `PROG(s, t, ...)` | run the statements in order; the value is the last one's |
-| `LOOP(s, t, ...)` | run them repeatedly, until exit or RETURN |
-| `MAP(u, k, ...)` | run u at each value of k; the value is true |
-| `RETURN u` | end the function being called, with the value u |
-| `exit` | leave the innermost LOOP or PROG running, also one a calling function runs: a LOOP has the value of the statement that ran last, a PROG true, and with neither running the whole line is true |
+| `PROG(s, t, ...)` | run the statements in order and return the last result |
+| `LOOP(s, t, ...)` | repeat the statements until exit or RETURN |
+| `MAP(u, k, ...)` | run u for each k and return true |
+| `RETURN u` | return u from the current function |
+| `exit` | leave the innermost LOOP or PROG |
 | `ASSIGN(v, u)` | assign u to the variable that v holds: after `v := z`, `ASSIGN(v, 7)` sets z |
 | `DISPLAY(u)` | add u to the worksheet as a line of text |
 | `WRITE(u)` | show u on the message line while the program runs |
@@ -84,21 +99,24 @@ The parameters d and k serve as locals.
 
 ```examples
 SQUARES(n) := VECTOR(k^2, k, 1, n)
-                          SQUARES(5) is [1, 4, 9, 16, 25]
-PRIMES(n) := SELECT(PRIME?(k), k, 1, n)
-                          PRIMES(12) is [2, 3, 5, 7, 11]
+    SQUARES(5) gives
+    [1, 4, 9, 16, 25]
+PRIMES(n) := SELECT(PRIME?(k),k,n)
+    PRIMES(12) gives
+    [2, 3, 5, 7, 11]
 SUM(k^2, k, 1, 4)         30
-ITERATES(x/2, x, 16, 4)   [16, 8, 4, 2, 1]
+ITERATES(x/2, x, 16, 4)
+    [16, 8, 4, 2, 1]
 EVERY(PRIME?(k), k, [2, 3, 5])
-                          true
+    true
 ```
 
-The values of k are given as for [VECTOR](name:VECTOR). [MAP](name:MAP) runs a statement
-at each value.
+Use the same ranges as for [VECTOR](name:VECTOR). To run a statement
+for each value, use [MAP](name:MAP).
 
 ## Examples
 
-A polynomial reduced by a relation, applied until the polynomial stops changing.
+Reduce a polynomial by applying a relation until the result stops changing.
 
 ```program
 RED(u, v) := ITERATE(RHS(v) QUOTIENT(p, LHS(v)) + REMAINDER(p, LHS(v)), p, u)
@@ -110,46 +128,50 @@ RED(x^10, x^2 = x + 1)      55x + 34
 
 By Johann Wiesenbauer, Derive Newsletter 20.
 
-The derivative of f with respect to a subexpression a, by way of a variable s put in its
-place.
+To differentiate f with respect to a subexpression a, replace a with a
+temporary variable s, differentiate, then put a back.
 
 ```program
 NEWDER(f, a, s) := SUBST(DIF(SUBST(f, a, s), s), s, a)
 ```
 
 ```
-NEWDER(SIN(x)^3 + 2 SIN(x), SIN(x), s)
-                            3 SIN(x)^2 + 2
+NEWDER(SIN(x)^3+2 SIN(x), SIN(x), s)
+    3 SIN(x)^2 + 2
 ```
 
 By Francisco Marcelo Fernández, Derive Newsletter 113.
 
-The Wronskian of the functions in v, as the determinant of their derivatives.
+Compute the Wronskian by forming a matrix of successive derivatives
+and taking its determinant.
 
 ```program
 WRONSKIAN(v, x) := DET(VECTOR(DIF(v, x, k), k, 0, DIM(v) - 1))
 ```
 
 ```
-WRONSKIAN([SIN(x), COS(x)], x)      -1
+WRONSKIAN([SIN(x), COS(x)], x)   -1
 ```
 
-A row of Pascal's triangle, each made by adding the row before to itself shifted by one.
+Build each row of Pascal's triangle by adding two copies of the previous
+row, one shifted by a place.
 
 ```program
 PASCAL_ROW(n) := ITERATE(ADJOIN(0, v) + APPEND(v, [0]), v, [1], n)
 ```
 
 ```
-PASCAL_ROW(6)         [1, 6, 15, 20, 15, 6, 1]
+PASCAL_ROW(6)
+    [1, 6, 15, 20, 15, 6, 1]
 ```
 
 Adapted from Johann Wiesenbauer, Derive Newsletter 47.
 
-The steps of Euclid's algorithm, as equations. The quote keeps each right side as written.
+Show each step of Euclid's algorithm as an equation. The quote keeps
+the right side from simplifying.
 
 ```program
-EUCLID_STEPS(a, b, q, r, s := []) :=
+EUCLID_STEPS(a, b, q, r, s:=[]) :=
   LOOP(
     IF(b = 0,
       RETURN s),
@@ -161,7 +183,9 @@ EUCLID_STEPS(a, b, q, r, s := []) :=
 
 ```
 EUCLID_STEPS(1071, 462)
-    [1071 = 2*462 + 147, 462 = 3*147 + 21, 147 = 7*21 + 0]
+    [1071 = 2*462 + 147,
+     462 = 3*147 + 21,
+     147 = 7*21 + 0]
 ```
 
 Adapted from Johann Wiesenbauer, Derive Newsletter 37.

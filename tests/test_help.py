@@ -985,6 +985,30 @@ async def test_the_pointer_marks_an_example_and_a_click_copies_it(app):
         assert keys(app).strip() == COPIED
 
 
+async def test_wrapped_program_copies_as_one_and_reflows_on_resize(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        help = await opened(pilot, app, "help:programming/examples")
+        program = help.spots[0]
+        lines = screen_lines(app)
+        first = next(i for i, line in enumerate(lines) if "RED(u, v)" in line)
+        last = next(i for i, line in enumerate(lines) if "REMAINDER" in line)
+        assert last > first
+        assert MARKER in lines[first] and MARKER not in lines[last]
+        await pilot.click(offset=(lines[last].index("REMAINDER"), last))
+        await idle(pilot)
+        assert help.picked == program
+        assert app.clipboard == program.text
+        assert "\n" not in app.clipboard
+        top, bottom = help._place(program)
+        assert bottom - top == last - first + 1
+
+        await pilot.resize_terminal(140, 24)
+        await idle(pilot)
+        top, bottom = help._place(program)
+        assert bottom - top == 1
+        assert program.text in shown(app)
+
+
 async def test_f3_inserts_an_example_into_the_line_at_the_cursor(app):
     async with app.run_test(size=(100, 32)) as pilot:
         await pilot.press("a", *"()+1", "home", "right")

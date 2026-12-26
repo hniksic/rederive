@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import ast
 import re
+import textwrap
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -117,8 +118,8 @@ class PlainFence(MarkdownFence):
     """A code block shown as written, in the text color.
 
     A block marked `examples` or `program` holds snippets to copy (`helps.snippets`).
-    Each has `MARKER` at the right edge of its first line, in the option color, over
-    whatever text is there. The snippet picked from the keyboard is drawn in the
+    Each has `MARKER` at the right edge of its first line, in the option color.
+    Long lines wrap for display only. The snippet picked from the keyboard is drawn in the
     highlight, and the one under the pointer in the selection color, each across the
     block. A click copies the snippet under the pointer and picks it.
     """
@@ -126,6 +127,9 @@ class PlainFence(MarkdownFence):
     def __init__(self, markdown: Markdown, token: Any, code: str) -> None:
         super().__init__(markdown, token, code)
         self.snippets = helps.snippets(token.info, code)
+        self._wrap_width: int | None = None
+        self._rows: list[str] = []
+        self._offsets: list[int] = []
         #: The snippet picked and the one under the pointer, by index, or None.
         self.picked: int | None = None
         self.pointed: int | None = None
@@ -139,10 +143,37 @@ class PlainFence(MarkdownFence):
     def compose(self) -> ComposeResult:
         yield FenceCode(id="code-content")
 
+    def rows(self, width: int) -> list[str]:
+        """Wrap the code, recording which display row starts each source line."""
+        if self._wrap_width == width:
+            return self._rows
+        starts = {snippet.lines[0] for snippet in self.snippets}
+        self._rows = []
+        self._offsets = [0]
+        for number, text in enumerate(self.code.split("\n")):
+            room = width - len(MARKER) - 1 if number in starts else width
+            indent = len(text) - len(text.lstrip()) + 2
+            wrapped = textwrap.wrap(
+                text,
+                width=max(1, room),
+                subsequent_indent=" " * indent if indent < room // 2 else "",
+                break_on_hyphens=False,
+            )
+            self._rows.extend(wrapped or [""])
+            self._offsets.append(len(self._rows))
+        self._wrap_width = width
+        return self._rows
+
+    def snippet_lines(self, index: int) -> tuple[int, int]:
+        """The display rows of a snippet, for scrolling and mouse clicks."""
+        self.rows(self.query_one(FenceCode).content_size.width)
+        first, last = self.snippets[index].lines
+        return self._offsets[first], self._offsets[last]
+
     def snippet_at(self, line: int) -> int | None:
         """The snippet taking up `line` of the block, or None."""
-        for index, snippet in enumerate(self.snippets):
-            first, last = snippet.lines
+        for index in range(len(self.snippets)):
+            first, last = self.snippet_lines(index)
             if first <= line < last:
                 return index
         return None
@@ -158,6 +189,7 @@ class PlainFence(MarkdownFence):
 
     def drawn(self, width: int) -> Content:
         """The block drawn `width` cells wide."""
+        rows = self.rows(width)
         styles = self.app.palette.styles  # type: ignore[attr-defined]
         shown: dict[int, str] = {}
         for index, style in (
@@ -165,15 +197,15 @@ class PlainFence(MarkdownFence):
             (self.picked, styles["option-highlight"]),
         ):
             if index is not None and index < len(self.snippets):
-                first, last = self.snippets[index].lines
+                first, last = self.snippet_lines(index)
                 shown.update(dict.fromkeys(range(first, last), style))
-        starts = {snippet.lines[0] for snippet in self.snippets}
+        starts = {self._offsets[snippet.lines[0]] for snippet in self.snippets}
         lines: list[Content] = []
-        for number, text in enumerate(self.code.split("\n")):
+        for number, text in enumerate(rows):
             style = shown.get(number)
             if number in starts:
                 room = max(0, width - len(MARKER) - 1)
-                text = text[:room].ljust(room) + " "
+                text = text.ljust(room) + " "
                 line = Content.assemble(
                     Content.styled(text, style or ""),
                     Content.styled(MARKER, style or styles["option"]),
@@ -194,6 +226,9 @@ class FenceCode(Label):
         parent = self.parent
         assert isinstance(parent, PlainFence)
         return parent
+
+    def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
+        return len(self.fence.rows(width))
 
     def render(self) -> Content:
         return self.fence.drawn(self.content_size.width)
@@ -950,7 +985,7 @@ class HelpScreen(ModalScreen[Closed]):
             if isinstance(widget, Widget) and widget is not self.page:
                 top += widget.styles.border.spacing.top
         if isinstance(block, PlainFence):
-            first, last = block.snippets[spot.at].lines
+            first, last = block.snippet_lines(spot.at)
         elif isinstance(block, HelpTable):
             first, last = block.row_lines.get(spot.at[0], (0, 1))
         else:
