@@ -55,6 +55,23 @@ def check(page):
     press("Shift+Backspace")
     assert abs(read("flat.shown.x0") + 2.5) < 1e-8
     press("h")
+    # The right-drag preview and the zoom must cover the same part of the graph.
+    over = page.locator(".u-over")
+    box = over.bounding_box()
+    left, top = box["x"] + 160, box["y"] + 90
+    start = read("flat._value(390, 240)")
+    end = read("flat._value(160, 90)")
+    page.mouse.move(left + 230, top + 150)
+    page.mouse.down(button="right")
+    page.mouse.move(left, top, steps=4)
+    band = page.locator(".plot-band")
+    assert band.bounding_box() == {"x": left, "y": top, "width": 230, "height": 150}
+    page.mouse.up(button="right")
+    assert band.is_hidden()
+    expected = [end["x"], start["x"], start["y"], end["y"]]
+    assert read("flat.view().slice(0,4)") == expected
+    press("Backspace")
+    assert read("flat.shown.x0") == -5
     before = read("flat.shown.y1 - flat.shown.y0")
     page.keyboard.down("Control")
     page.mouse.wheel(0, -120)
@@ -70,8 +87,9 @@ def check(page):
     assert read("flat.tracePoint === null && document.activeElement === flat.element")
     press("Enter")
     # A menu clamped to the right edge still has room for its widest label.
-    over = page.locator(".u-over")
-    over.click(button="right", position={"x": over.bounding_box()["width"] - 8, "y": 45})
+    over.click(
+        button="right", position={"x": over.bounding_box()["width"] - 8, "y": 45}
+    )
     assert page.locator(".plot-menu .plot-text").evaluate_all("""labels =>
         labels.every(label => {
             const range = document.createRange();

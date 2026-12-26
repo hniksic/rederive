@@ -1735,7 +1735,8 @@ class Pane {
     if (this.bandElement === undefined) {
       this.bandElement = document.createElement('div');
       this.bandElement.className = 'plot-band';
-      this.canvas.appendChild(this.bandElement);
+      // Pointer offsets are relative to the graph, inside the axis margins.
+      this.plot.over.appendChild(this.bandElement);
     }
     if (state === null || x === undefined) {
       this.bandElement.style.display = 'none';
