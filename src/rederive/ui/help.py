@@ -1,25 +1,23 @@
 """The help dialog: a topic tree beside a reading pane, over the dimmed worksheet.
 
-The tree lists the topics, with the sub-topics of the one being read under it. Moving
-through the tree shows each page as it is reached, and Enter, Right or Tab moves into
-the page to scroll it. Paging past the end of a page goes on to the next one in reading
-order, and paging up before its start back to the previous one, so a topic can be read
-straight through. Backspace goes back through the pages visited, whichever way they
-were reached: the tree, a link, search, or paging.
+Up and Down preview the visible entries. Enter and Right expand a topic, move
+to its first page if already expanded, or focus the reader on a page. Left
+returns to the tree or folds a topic. Page Up and Page Down carry on across pages.
+Backspace returns to the previous view, including its scroll position and selection.
 
-`/` focuses the search box. While it holds a query, the results take the tree's place,
-and Up, Down and Enter choose among them without leaving the box. A result that is a
-name or a command lands on its table row, which is highlighted until the page changes
-or an item on it is picked. A page found by its text opens at the top. Esc in the box
-clears it and brings the tree back.
+Search with /. Up and Down preview results without adding them to history. Enter
+accepts one, Esc restores the view before the search. Another / recalls the last
+accepted query and result. Names and commands lead to their table row, text matches
+to the first occurrence in the page.
 
 On the page, Tab and Shift-Tab pick its examples, programs and links in turn (see
 `HelpScreen`). Enter follows a link or copies the rest, and a click on an example or a
 program copies it too.
 
-Below `NARROW` columns the tree and the page take turns at the whole width: Enter shows
-the page, and Esc on the page returns to the tree. Esc on the tree, or on the page when
-both are shown, closes the dialog.
+Below `NARROW` columns the tree and the page take turns at the whole width.
+Left returns to the tree and Esc closes help at either width. F toggles full-width
+reading in a wide terminal. W switches between wrapped code and scrolling sideways
+with Shift-Left/Right.
 
 Every color comes from the `$rd-*` slots, styled in `rederive.tcss`. Code blocks are
 shown plain, since syntax highlighting would bring colors of its own.
@@ -31,9 +29,10 @@ import ast
 import re
 import textwrap
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
@@ -54,50 +53,16 @@ from rederive.model.settings import Settings
 #: Below this width the tree and the page alternate instead of sitting side by side.
 NARROW = 80
 
+#: Below this width, reclaim the outer margins and some of the page padding.
+COMPACT = 96
+
 #: The separator between a topic and a sub-topic, in the line over the page.
 CRUMB = " \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} "
 
-#: Tree markers: the topic being read, with its sub-topics open under it, and the
-#: page on screen.
-OPEN = "\N{BLACK DOWN-POINTING SMALL TRIANGLE} "
-SHOWN = "\N{BLACK RIGHT-POINTING SMALL TRIANGLE} "
-
-#: The key hints in the footer, for where the keys go.
-TREE_KEYS = (
-    ("\N{UPWARDS ARROW}\N{DOWNWARDS ARROW}", "topic"),
-    ("Enter", "read"),
-    ("Tab", "pane"),
-    ("/", "search"),
-    ("\N{ERASE TO THE LEFT}", "back"),
-    ("Esc", "close"),
-)
-PAGE_KEYS = (
-    ("\N{UPWARDS ARROW}\N{DOWNWARDS ARROW}", "scroll"),
-    ("PgUp/PgDn", "page"),
-    ("Tab", "pane"),
-    ("/", "search"),
-    ("\N{ERASE TO THE LEFT}", "back"),
-    ("Esc", "close"),
-)
-#: In the narrow layout, where Tab has nothing beside to move to.
-NARROW_TREE_KEYS = tuple(hint for hint in TREE_KEYS if hint[0] != "Tab")
-NARROW_PAGE_KEYS = (
-    ("\N{UPWARDS ARROW}\N{DOWNWARDS ARROW}", "scroll"),
-    ("PgUp/PgDn", "page"),
-    ("\N{ERASE TO THE LEFT}", "back"),
-    ("Esc", "topics"),
-)
-SEARCH_KEYS = (
-    ("\N{UPWARDS ARROW}\N{DOWNWARDS ARROW}", "result"),
-    ("Enter", "go"),
-    ("Esc", "clear"),
-)
-
-#: The hints for the page's items, put after the paging hint: Tab where the page has
-#: items, then Enter for the item picked, and F3 if a line is waiting for it.
-ITEM_KEY = ("Tab", "item")
-ACT_KEYS = {"link": ("Enter", "follow"), "copy": ("Enter", "copy")}
-INSERT_KEY = ("F3", "insert")
+#: Disclosure markers on topics, and the current page under an open topic.
+OPEN = "▾ "
+FOLDED = "▸ "
+SHOWN = "• "
 
 #: The style of a link picked. The link's own colors are drawn over any a span gives
 #: it, so it is picked by showing them in inverse video.
@@ -127,6 +92,7 @@ class PlainFence(MarkdownFence):
     def __init__(self, markdown: Markdown, token: Any, code: str) -> None:
         super().__init__(markdown, token, code)
         self.snippets = helps.snippets(token.info, code)
+        self.found: int | None = None
         self._wrap_width: int | None = None
         self._rows: list[str] = []
         self._offsets: list[int] = []
@@ -164,11 +130,22 @@ class PlainFence(MarkdownFence):
         self._wrap_width = width
         return self._rows
 
+    def wrap_code(self, wrap: bool) -> None:
+        """In the unwrapped view, make the label wide enough for the longest line."""
+        width = max(map(cell_len, self.code.splitlines()), default=0)
+        # Allow for the copy marker, its space and the label's padding.
+        self.query_one(FenceCode).styles.min_width = None if wrap else width + 4
+        self.set_class(not wrap, "-unwrapped")
+
+    def line_offset(self, number: int) -> int:
+        """The display row at which a source line starts."""
+        self.rows(self.query_one(FenceCode).content_size.width)
+        return self._offsets[number]
+
     def snippet_lines(self, index: int) -> tuple[int, int]:
         """The display rows of a snippet, for scrolling and mouse clicks."""
-        self.rows(self.query_one(FenceCode).content_size.width)
         first, last = self.snippets[index].lines
-        return self._offsets[first], self._offsets[last]
+        return self.line_offset(first), self.line_offset(last)
 
     def snippet_at(self, line: int) -> int | None:
         """The snippet taking up `line` of the block, or None."""
@@ -192,6 +169,9 @@ class PlainFence(MarkdownFence):
         rows = self.rows(width)
         styles = self.app.palette.styles  # type: ignore[attr-defined]
         shown: dict[int, str] = {}
+        if self.found is not None:
+            start, end = self._offsets[self.found : self.found + 2]
+            shown.update(dict.fromkeys(range(start, end), styles["option-highlight"]))
         for index, style in (
             (self.pointed, styles["selection"]),
             (self.picked, styles["option-highlight"]),
@@ -266,7 +246,7 @@ class HelpTable(MarkdownBlock):
         super().__init__(markdown, token)
         self.headers: list[Content] = []
         self.rows: list[list[Content]] = []
-        #: The body row highlighted, counted from 1, or None.
+        #: The highlighted row, 0 for the header, or None.
         self.found: int | None = None
         #: The link picked, as its body row, its cell and its span in the cell, or None.
         self.picked: tuple[int, int, int, int] | None = None
@@ -300,7 +280,7 @@ class HelpTable(MarkdownBlock):
         return Content("\n").join(self.lines(self.size.width))
 
     def mark(self, row: int | None) -> None:
-        """Highlight body row `row`, or none."""
+        """Highlight `row`, or none."""
         self.found = row
         self.refresh()
 
@@ -326,7 +306,8 @@ class HelpTable(MarkdownBlock):
         styles = self.app.palette.styles  # type: ignore[attr-defined]
         widths = _fitted(self.headers, self.rows, width, self.GAP)
         lines: list[Content] = []
-        lines += _row(self.headers, widths, self.GAP, styles["option"] + " bold")
+        header = "option-highlight" if self.found == 0 else "option"
+        lines += _row(self.headers, widths, self.GAP, styles[header] + " bold")
         rule = "\N{BOX DRAWINGS LIGHT HORIZONTAL}" * width
         lines.append(Content.styled(rule, styles["frame"]))
         self.row_lines = {}
@@ -451,7 +432,7 @@ def _row(
         line = Content("").join(parts).rstrip()
         if width:
             line = line.pad_right(width - line.cell_length)
-        lines.append(line.stylize_before(style) if style else line)
+        lines.append(line.stylize(style) if style else line)
     return lines
 
 
@@ -490,11 +471,31 @@ class Spot:
 
 
 @dataclass(frozen=True)
-class Closed:
-    """What the help dialog is dismissed with: the page last shown, and the text to
-    insert on the line help was opened from, or None."""
+class HelpView:
+    """A location in help, independent of the widgets used to display it."""
 
-    address: str
+    place: helps.Place
+    match: str = ""
+    query: str = ""
+    result: int = 0
+    scroll: int | None = None
+    picked: int | None = None
+    reading: bool = False
+    expanded: frozenset[str] = frozenset()
+    full: bool = False
+    wrap: bool = True
+    pan: int = 0
+
+    @property
+    def address(self) -> str:
+        return self.place.address
+
+
+@dataclass(frozen=True)
+class Closed:
+    """Where to reopen help, and any text to insert on the waiting line."""
+
+    view: HelpView
     insert: str | None = None
 
 
@@ -513,7 +514,15 @@ class HelpPage(VerticalScroll, inherit_bindings=False):
         Binding("pagedown", "turn(1)", "Page down", show=False),
         Binding("enter", "screen.act", "Act", show=False),
         Binding("f3", "screen.insert", "Insert", show=False),
+        Binding("w", "screen.wrap", "Wrap code", show=False),
+        Binding("shift+left", "screen.pan(-1)", "Pan left", show=False),
+        Binding("shift+right", "screen.pan(1)", "Pan right", show=False),
     ]
+
+    def on_resize(self, event: events.Resize) -> None:
+        # A previously hidden page only knows whether it scrolls after layout.
+        if isinstance(self.screen, HelpScreen) and self.screen.reading:
+            self.screen._shown()
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
         super().watch_scroll_y(old_value, new_value)
@@ -535,9 +544,9 @@ class HelpPage(VerticalScroll, inherit_bindings=False):
             self.scroll_page_up(animate=False)
 
 
-def _line(text: str, style: str = "") -> Text:
+def _line(text: str) -> Text:
     """A line of the tree. The stylesheet cuts it short rather than wrap it."""
-    return Text(text, style)
+    return Text(text)
 
 
 class TopicList(OptionList):
@@ -545,6 +554,10 @@ class TopicList(OptionList):
 
     A key that moves the highlight tells the dialog before the next key is handled.
     """
+
+    BINDINGS = (
+        Binding("enter,right", "screen.open", "Open", show=False),
+    )
 
     def _walk(self, move: Any) -> None:
         move()
@@ -592,7 +605,7 @@ class HelpScreen(ModalScreen[Closed]):
         Binding("q", "escape", "Close", show=False),
         Binding("slash", "search", "Search", show=False),
         Binding("backspace", "back", "Back", show=False),
-        Binding("right", "read", "Read", show=False),
+        Binding("f", "full", "Full width", show=False),
         Binding("left", "topics", "Topics", show=False),
         Binding("tab", "switch(1)", "Pane", priority=True, show=False),
         Binding("shift+tab", "switch(-1)", "Pane", priority=True, show=False),
@@ -602,30 +615,26 @@ class HelpScreen(ModalScreen[Closed]):
         self,
         document: helps.Document,
         settings: Settings,
-        place: helps.Place,
+        place: helps.Place | HelpView,
         line: bool = False,
         read: bool = False,
     ) -> None:
         super().__init__()
         self.document = document
         self.line = line
-        self.read = read
         self.settings = settings
-        self.start = place
-        #: The page on screen, and the pages shown before it, the latest last.
-        self.address = place.address
-        self.history: list[str] = []
-        #: Whether the tree shows the pages of the topic being read. Up and Down keep
-        #: it as it is, so walking on from an open topic opens the next and walking
-        #: over closed topics leaves them closed.
-        self.expanded = not self._is_intro(place.address)
+        self.view = (
+            place if isinstance(place, HelpView) else HelpView(place, reading=read)
+        )
+        self.history: list[HelpView] = []
+        self.expanded = set(self.view.expanded)
+        self._before_search: HelpView | None = None
+        self._match: tuple[MarkdownBlock, int] | None = None
         #: The search results the list shows, or None while it shows the tree.
         self.results: list[helps.Entry] | None = None
         #: The query the results are for.
         self._query = ""
-        #: The place whose text is still to be shown and whether at its end, or None;
-        #: and whether text is being loaded.
-        self._wanted: tuple[helps.Place, bool] | None = None
+        self._wanted: tuple[HelpView, bool] | None = None
         self.fetching = False
         #: The items of the page shown, found when first wanted, and the one picked.
         self._spots: list[Spot] | None = None
@@ -639,6 +648,7 @@ class HelpScreen(ModalScreen[Closed]):
             with Horizontal(id="help-body"):
                 with Vertical(id="help-side"):
                     yield Input(placeholder="/ search", id="help-search", compact=True)
+                    yield Static("No matches", id="help-empty")
                     yield TopicList(id="help-topics")
                 with Vertical(id="help-reader"):
                     yield Static(id="help-crumb")
@@ -648,10 +658,15 @@ class HelpScreen(ModalScreen[Closed]):
 
     async def on_mount(self) -> None:
         self._layout(self.size.width)
-        (self.page if self.read else self.tree).focus()
-        if self._point(self.start, record=False):
-            self._wanted = (self.start, False)
-            await self._load()
+        self._point(self.view)
+        (self.page if self.view.reading else self.tree).focus()
+        self._wanted = (self.view, False)
+        self.fetching = True
+        await self._load()
+
+    @property
+    def address(self) -> str:
+        return self.view.address
 
     # -- parts -------------------------------------------------------------
 
@@ -683,131 +698,266 @@ class HelpScreen(ModalScreen[Closed]):
     # -- layout ------------------------------------------------------------
 
     def on_resize(self, event: events.Resize) -> None:
+        was_narrow = self.narrow
         self._layout(event.size.width)
+        if was_narrow and not self.narrow and self.results:
+            self._preview(self.tree.highlighted or 0)
 
     def _layout(self, width: int) -> None:
-        self.query_one("#help-dialog").set_class(width < NARROW, "-narrow")
+        dialog = self.query_one("#help-dialog")
+        dialog.set_class(width < NARROW, "-narrow")
+        dialog.set_class(width < COMPACT, "-compact")
         self._shown()
 
     def _shown(self) -> None:
-        """Show what has the keys, in the narrow layout, and its key hints."""
-        self.query_one("#help-dialog").set_class(self.reading, "-reading")
-        focused = self.focused
-        if focused is self.search:
-            keys = SEARCH_KEYS
-        elif self.narrow:
-            keys = NARROW_PAGE_KEYS if focused is self.page else NARROW_TREE_KEYS
-        else:
-            keys = PAGE_KEYS if focused is self.page else TREE_KEYS
-        if focused is self.page:
-            keys = self._item_keys(keys)
+        """Show the active pane and fit complete hints into the footer."""
+        dialog = self.query_one("#help-dialog")
+        dialog.set_class(self.reading, "-reading")
+        dialog.set_class(self.view.full and self.reading, "-full")
+        self.tree.set_class(self.results is not None, "-results")
+        self.query_one("#help-empty").display = self.results == []
         styles = self.app.palette.styles  # type: ignore[attr-defined]
         hints = Text(" ")
+        gap = " " if self.size.width < COMPACT else "  "
+        width = self.size.width - (2 if self.size.width < COMPACT else 6)
         if self._copied is not None:
-            hints.append(COPIED, styles["option"])
-        else:
-            for key, meaning in keys:
+            hints.append(COPIED + "  ", styles["option"])
+        # Leave room for the way out even when some navigation hints don't fit.
+        reserve = len(gap + "Esc close")
+        for key, meaning in self._hints():
+            if key == "Esc":
+                reserve = 0
+            if hints.cell_len + cell_len(key + " " + meaning) <= width - reserve:
                 hints.append(key, styles["option"])
-                hints.append(f" {meaning}   ", styles["work"])
+                hints.append(f" {meaning}{gap}", styles["work"])
         self.query_one("#help-keys", Static).update(hints)
 
-    def _item_keys(
-        self, keys: tuple[tuple[str, str], ...]
-    ) -> tuple[tuple[str, str], ...]:
-        """The page's hints `keys`, with those for its items after the paging hint.
+    def _hints(self) -> Iterator[tuple[str, str]]:
+        if self.focused is self.search or self.results is not None:
+            if self.results:
+                yield "↑↓", "result"
+                yield "Enter", "go"
+            yield "Esc", "cancel"
+            return
+        if self.reading:
+            if self.picked is not None:
+                yield "Enter", "copy" if self.picked.copied else "follow"
+                if self.picked.copied and self.line:
+                    yield "F3", "insert"
+            elif self.page.max_scroll_y:
+                yield "↑↓", "scroll"
+            if not self.view.wrap:
+                yield "Shift+←→", "pan"
+                yield "W", "wrap"
+            if self._tab_selects():
+                yield "Tab", "select"
+            elif not self.narrow:
+                yield "Tab", "pane"
+            yield "←", "topics"
+        else:
+            yield "↑↓", "browse"
+            if self.address != self._topic():
+                yield "Enter/→", "read"
+            elif self.address in self.expanded:
+                yield "Enter/→", "first page"
+            else:
+                yield "Enter/→", "expand"
+            if self._topic() in self.expanded:
+                yield "←", "fold"
+            if self.narrow and self.address == self._topic() and self._has_text():
+                yield "Tab", "intro"
+        yield "/", "search"
+        yield "Esc", "close"
+        if self.history:
+            yield "⌫", "back"
+        if not self.narrow and self._has_text():
+            yield "F", "split" if self.reading and self.view.full else "full"
+        if self.reading:
+            if self.view.wrap and self.markdown.query(PlainFence):
+                yield "W", "unwrap"
+            yield "PgUp/PgDn", "page"
 
-        While an item is picked, its hints take the place of the scrolling ones, so the
-        footer still fits the narrow layout.
-        """
-        items: list[tuple[str, str]] = []
-        if self.spots:
-            items.append(ITEM_KEY)
-        picked = self.picked
-        if picked is not None:
-            items.append(ACT_KEYS["copy" if picked.copied else "link"])
-            if picked.copied and self.line:
-                items.append(INSERT_KEY)
-        kept = [hint for hint in keys if not (items and hint[0] == "Tab")]
-        at = next(
-            (index + 1 for index, hint in enumerate(kept) if hint[0] == "PgUp/PgDn"),
-            len(kept),
-        )
-        if picked is not None:
-            kept, at = kept[at:], 0
-        return (*kept[:at], *items, *kept[at:])
+    def _tab_selects(self) -> bool:
+        """Tab returns to the tree after the final item or below it."""
+        if self.fetching or not self.spots:
+            return False
+        last = self.spots[-1]
+        if self.picked is not None:
+            return self.picked != last
+        return self._place(last)[0] >= self._view()[0]
 
     def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        if self.reading and self.results:
+            # Clicking in a preview accepts it just as Enter does.
+            self._go_to_result(self.tree.highlighted or 0)
+        if self.results is None and self.focused is not self.search:
+            self._before_search = None
         self._shown()
+
+    def action_full(self) -> None:
+        if self.narrow or self.results is not None or not self._has_text():
+            return
+        self.view = replace(self.view, full=not (self.reading and self.view.full))
+        self.page.focus()
+        self._shown()
+        self.call_after_refresh(self._reveal_selection)
+
+    def action_wrap(self) -> None:
+        if not self.markdown.query(PlainFence):
+            return
+        self.view = replace(self.view, wrap=not self.view.wrap, pan=0)
+        for block in self.markdown.query(PlainFence):
+            block.wrap_code(self.view.wrap)
+        self._shown()
+        self.call_after_refresh(self._reveal_selection)
+
+    def action_pan(self, direction: int) -> None:
+        if self.view.wrap:
+            return
+        blocks = list(self.markdown.query(PlainFence))
+        limit = max((block.max_scroll_x for block in blocks), default=0)
+        pan = max(0, min(limit, self.view.pan + direction * 8))
+        self.view = replace(self.view, pan=pan)
+        for block in blocks:
+            block.scroll_to(x=pan, animate=False, immediate=True)
 
     # -- showing a page ----------------------------------------------------
 
-    def go(
-        self, place: helps.Place, record: bool = True, at_end: bool = False
-    ) -> None:
-        """Go to the page `place` names, scrolled to its row or to the top or end.
+    def _snapshot(self) -> HelpView:
+        """Save widget state only when it belongs to the current page."""
+        if self.fetching:
+            return self.view
+        return replace(
+            self.view,
+            scroll=round(self.page.scroll_y),
+            picked=self.spots.index(self.picked) if self.picked is not None else None,
+            reading=self.reading,
+            expanded=frozenset(self.expanded),
+        )
 
-        The address, the line over the page and the tree change at once, so keys that
-        follow act on the new place. The text follows when it is loaded, and only for
-        the place reached last: pages passed on the way are not shown. With `record`,
-        the page left goes on the history first, so Backspace returns to it.
-        """
-        if not self._point(place, record):
+    def go(self, place: helps.Place, at_end: bool = False) -> None:
+        """Navigate immediately. During rapid navigation only load the last page."""
+        if self.document.page(place.address) is None:
             return
-        self._wanted = (place, at_end)
+        if place != self.view.place or self.view.match:
+            self.history.append(self._snapshot())
+        self._visit(
+            HelpView(
+                place,
+                query=self.view.query,
+                result=self.view.result,
+                full=self.view.full,
+                reading=self.reading,
+            ),
+            at_end,
+        )
+
+    def _visit(self, view: HelpView, at_end: bool = False) -> None:
+        self._point(view)
+        self._wanted = (view, at_end)
         if not self.fetching:
             self.fetching = True
             self.run_worker(self._load(), group="help")
 
-    def _point(self, place: helps.Place, record: bool) -> bool:
-        page = self.document.page(place.address)
-        if page is None:
-            return False
-        if record and place.address != self.address:
-            self.history.append(self.address)
-        self.address = place.address
-        if not self._is_intro(place.address):
-            self.expanded = True
+    def _point(self, view: HelpView) -> None:
+        self.view = view
+        page = self.document.page(view.address)
+        assert page is not None
         self.query_one("#help-crumb", Static).update(CRUMB.join(page.crumbs))
         if self.results is None:
+            if page.title:
+                self.expanded.add(self._topic())
             self._fill_tree()
-        return True
+        self._shown()
 
     async def _load(self) -> None:
-        """Show the text of the place wanted, until none is wanted that isn't shown."""
+        """Display the latest requested page, then locate the match after layout."""
         try:
             while self._wanted is not None:
-                (place, at_end), self._wanted = self._wanted, None
-                page = self.document.page(place.address)
+                (view, at_end), self._wanted = self._wanted, None
+                page = self.document.page(view.address)
                 assert page is not None
                 self.picked, self._spots = None, None
-                await self.markdown.update(self.document.text(page, self.settings))
+                source = self.document.text(page, self.settings)
+                await self.markdown.update(source or "Choose a page in the topic tree.")
                 self._spots = None
+                if self._wanted is not None:
+                    continue
                 self.page.scroll_home(animate=False, immediate=True)
+                if not view.wrap:
+                    for block in self.markdown.query(PlainFence):
+                        block.wrap_code(False)
+                self._mark(view)
                 self._shown()
-                if place.table is not None and place.row is not None:
-                    self._mark(place.table, place.row)
-                elif at_end:
-                    self.call_after_refresh(
-                        self.page.scroll_end, animate=False, immediate=True
-                    )
+                self.call_after_refresh(self._restore, view, at_end)
         finally:
             self.fetching = False
 
-    def _mark(self, table: int, row: int) -> None:
-        """Highlight a table row, and scroll to it once the page is laid out."""
-        tables = list(self.markdown.query(HelpTable).results(HelpTable))
-        if table < len(tables):
-            tables[table].mark(row)
-            self.call_after_refresh(self._reveal, tables[table])
-
-    def _reveal(self, table: HelpTable) -> None:
-        """Scroll the highlighted row of `table` near the top of the page."""
-        if not table.is_attached or table.found is None:
+    def _mark(self, view: HelpView) -> None:
+        """Mark the indexed row or the first occurrence of a full-text match."""
+        self._match = None
+        place = view.place
+        if place.table is not None and place.row is not None:
+            tables = list(self.markdown.query(HelpTable))
+            if place.table < len(tables):
+                tables[place.table].mark(place.row)
+                self._match = tables[place.table], place.row
             return
-        region = table.row_region(table.found)
-        if region is not None:
-            top = table.virtual_region.y + region.y
-            self.page.scroll_to(y=max(0, top - 1), animate=False, immediate=True)
+        if not view.match:
+            return
+        pattern = re.compile(re.escape(view.match.strip()), re.IGNORECASE)
+        for block in self.markdown.query(MarkdownBlock):
+            if isinstance(block, HelpTable):
+                for row, cells in enumerate([block.headers, *block.rows]):
+                    if any(pattern.search(cell.plain) for cell in cells):
+                        block.mark(row)
+                        self._match = block, row
+                        return
+            elif isinstance(block, PlainFence):
+                for number, line in enumerate(block.code.splitlines()):
+                    if pattern.search(line):
+                        block.found = number
+                        block.query_one(FenceCode).refresh()
+                        self._match = block, number
+                        return
+            elif match := pattern.search(block._content.plain):
+                block.update(block._content.stylize("reverse bold", *match.span()))
+                self._match = block, match.start()
+                return
+
+    def _restore(self, view: HelpView, at_end: bool) -> None:
+        if self.view is not view:
+            return
+        self._shown()
+        if view.pan:
+            self.action_pan(0)
+        if view.scroll is not None:
+            self.page.scroll_to(y=view.scroll, animate=False, immediate=True)
+        elif at_end:
+            self.page.scroll_end(animate=False, immediate=True)
+        else:
+            self._reveal_selection()
+        if view.picked is not None and view.picked < len(self.spots):
+            self.pick(self.spots[view.picked])
+
+    def _reveal_selection(self) -> None:
+        if self.picked is not None:
+            self.pick(self.picked)
+            return
+        if self._match is None:
+            return
+        block, at = self._match
+        if not block.is_attached:
+            return
+        if isinstance(block, HelpTable):
+            offset = block.row_lines.get(at, (0, 0))[0]
+        elif isinstance(block, PlainFence):
+            offset = block.line_offset(at)
+        else:
+            offset = _line_of(block._content, at, block.content_size.width)
+        self.page.scroll_to(
+            y=max(0, self._top(block) + offset - 1), animate=False, immediate=True
+        )
 
     @property
     def marked(self) -> list[str]:
@@ -822,101 +972,115 @@ class HelpScreen(ModalScreen[Closed]):
     def turn(self, direction: int) -> None:
         """Go on to the next page in reading order (back to the previous for -1)."""
         page = self.document.step(self.address, direction)
+        while page is not None and not page.source:
+            page = self.document.step(page.address, direction)
         if page is not None:
             self.go(helps.Place(page.address), at_end=direction < 0)
 
     # -- the tree ----------------------------------------------------------
 
-    def _is_intro(self, address: str) -> bool:
-        """Whether `address` is a topic's own page rather than one of its pages."""
-        return any(topic.intro.address == address for topic in self.document.topics)
+    def _has_text(self) -> bool:
+        page = self.document.page(self.address)
+        return bool(page and page.source)
+
+    def _topic(self) -> str:
+        return self.address.partition("/")[0]
 
     def _fill_tree(self) -> None:
-        """List the topics, the one being read opened if `expanded`, and highlight
-        its page."""
-        shown = self.document.page(self.address)
-        assert shown is not None
+        """Moving the highlight leaves each topic's disclosure state intact."""
         options: list[Option] = []
         highlight = 0
         for topic in self.document.topics:
-            opened = self.expanded and topic.title == shown.topic
-            if topic.intro.address == self.address:
+            address = topic.intro.address
+            opened = address in self.expanded
+            if address == self.address:
                 highlight = len(options)
-            mark = (
-                SHOWN
-                if topic.intro.address == self.address
-                else OPEN
-                if opened
-                else "  "
-            )
-            options.append(Option(_line(mark + topic.title), id=topic.intro.address))
-            if not opened:
-                continue
-            for page in topic.pages[1:]:
-                if page.address == self.address:
-                    highlight = len(options)
-                mark = SHOWN if page.address == self.address else "  "
-                options.append(Option(_line("  " + mark + page.title), id=page.address))
-        tree = self.tree
-        tree.set_options(options)
-        tree.highlighted = highlight
-
-    def _fill_results(self, query: str) -> None:
-        self._query = query
-        self.results = self.document.search(query)
-        options: list[Option] = []
-        styles = self.app.palette.styles  # type: ignore[attr-defined]
-        for index, entry in enumerate(self.results):
-            label = _line("  " + entry.label, styles["work"])
-            note = entry.note or KIND_NOTES.get(entry.kind, "")
-            if note:
-                label.append(f"  {note}", styles["frame"])
-            options.append(Option(label, id=str(index)))
-        tree = self.tree
-        tree.set_options(options)
-        tree.highlighted = 0 if options else None
+            mark = OPEN if opened else FOLDED
+            options.append(Option(_line(mark + topic.title), id=address))
+            if opened:
+                for page in topic.pages[1:]:
+                    if page.address == self.address:
+                        highlight = len(options)
+                    mark = SHOWN if page.address == self.address else "  "
+                    options.append(
+                        Option(_line("  " + mark + page.title), id=page.address)
+                    )
+        self.tree.set_options(options)
+        self.tree.highlighted = highlight
 
     def walked(self) -> None:
-        """Show the page the tree's highlight was moved to.
-
-        The tree calls this as it handles the key, so the tree is refilled, a topic
-        reached from an open one opening under the highlight, before the next key is
-        looked at.
-        """
         tree = self.tree
-        if self.results is not None or tree.highlighted is None:
+        if tree.highlighted is None:
             return
-        address = tree.get_option_at_index(tree.highlighted).id
-        if address is not None and address != self.address:
-            self.go(helps.Place(address))
+        if self.results is not None:
+            self._preview(tree.highlighted)
+        else:
+            address = tree.get_option_at_index(tree.highlighted).id
+            if address is not None and address != self.address:
+                self.go(helps.Place(address))
 
-    def on_option_list_option_selected(
-        self, event: OptionList.OptionSelected
-    ) -> None:
-        """Enter or a click on the tree opens a closed topic, and otherwise reads the
-        page; on a result, goes there."""
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        """Click to toggle a topic or read a page."""
         event.stop()
         if self.results is not None:
             self._go_to_result(event.option_index)
             return
         if event.option_id is not None and event.option_id != self.address:
             self.go(helps.Place(event.option_id))
-        if not self._expand():
-            self.page.focus()
+        if self.address in self.expanded:
+            self.action_topics()
+        else:
+            self.action_open()
 
     # -- search ------------------------------------------------------------
 
+    def _fill_results(self, query: str, index: int = 0) -> None:
+        if self._before_search is None:
+            self._before_search = self._snapshot()
+        self._query = query
+        self.results = self.document.search(query)
+        options: list[Option] = []
+        for number, entry in enumerate(self.results):
+            label = _line("  " + entry.label)
+            note = entry.note or KIND_NOTES.get(entry.kind, "")
+            if note:
+                label.append(f"  {note}", "italic")
+            options.append(Option(label, id=str(number)))
+        self.tree.set_options(options)
+        self.tree.highlighted = index if options else None
+        if options:
+            self._preview(index)
+        elif self.view != self._before_search:
+            self._visit(self._before_search)
+        self._shown()
+
+    def _result(self, index: int) -> HelpView:
+        assert self.results and self._before_search is not None
+        entry = self.results[index]
+        return HelpView(
+            entry.place,
+            match=self._query if entry.kind == "text" else "",
+            query=self._query,
+            result=index,
+            reading=entry.kind != "topic",
+            full=self._before_search.full,
+        )
+
+    def _preview(self, index: int) -> None:
+        if not self.narrow:
+            self._visit(self._result(index))
+
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()
+        if event.value != self.search.value:
+            return
         if event.value.strip():
             self._fill_results(event.value)
         elif self.results is not None:
-            self.results, self._query = None, ""
-            self._fill_tree()
+            self._cancel_search()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        # The change that typed the last character may not have arrived yet.
         if event.value.strip() and self._query != event.value:
             self._fill_results(event.value)
         if self.results:
@@ -924,7 +1088,7 @@ class HelpScreen(ModalScreen[Closed]):
 
     def on_key(self, event: events.Key) -> None:
         """Up and Down in the search box move through the results."""
-        if self.focused is self.search and event.key in ("up", "down"):
+        if self.focused is self.search and self.results and event.key in ("up", "down"):
             event.stop()
             event.prevent_default()
             if event.key == "up":
@@ -933,20 +1097,36 @@ class HelpScreen(ModalScreen[Closed]):
                 self.tree.action_cursor_down()
 
     def _go_to_result(self, index: int) -> None:
-        assert self.results is not None
-        if not 0 <= index < len(self.results):
+        if not self.results or not 0 <= index < len(self.results):
             return
-        entry = self.results[index]
-        self._clear_search()
-        self.go(entry.place)
-        self.page.focus()
+        view = self._result(index)
+        previous = self._clear_search()
+        if (previous.place, previous.match) != (view.place, view.match):
+            self.history.append(previous)
+        if view.reading:
+            self.page.focus()
+        else:
+            self.expanded.add(view.address)
+            self.tree.focus()
+        if self.view == view and not self.narrow:
+            # Keep the already rendered preview and any selection made with the mouse.
+            self._point(self.view)
+            if view.full:
+                self.call_after_refresh(self._reveal_selection)
+        else:
+            self._visit(view)
 
-    def _clear_search(self) -> None:
+    def _clear_search(self) -> HelpView:
+        assert self._before_search is not None
+        previous, self._before_search = self._before_search, None
         self.results = None
         self._query = ""
         with self.search.prevent(Input.Changed):
             self.search.value = ""
-        self._fill_tree()
+        return previous
+
+    def _cancel_search(self) -> None:
+        self._visit(self._clear_search())
 
     # -- items -------------------------------------------------------------
 
@@ -977,13 +1157,7 @@ class HelpScreen(ModalScreen[Closed]):
     def _place(self, spot: Spot) -> tuple[int, int]:
         """The lines of the page `spot` takes up, as (first, past the last)."""
         block = spot.block
-        top = 0
-        widget: Widget | None = block
-        while widget is not None and widget is not self.page:
-            top += widget.virtual_region.y
-            widget = widget.parent  # type: ignore[assignment]
-            if isinstance(widget, Widget) and widget is not self.page:
-                top += widget.styles.border.spacing.top
+        top = self._top(block)
         if isinstance(block, PlainFence):
             first, last = block.snippet_lines(spot.at)
         elif isinstance(block, HelpTable):
@@ -993,6 +1167,16 @@ class HelpScreen(ModalScreen[Closed]):
             last = first + 1
         return top + first, top + last
 
+    def _top(self, block: MarkdownBlock) -> int:
+        top = 0
+        widget: Widget | None = block
+        while widget is not None and widget is not self.page:
+            top += widget.virtual_region.y
+            widget = widget.parent  # type: ignore[assignment]
+            if isinstance(widget, Widget) and widget is not self.page:
+                top += widget.styles.border.spacing.top
+        return top
+
     def _view(self) -> tuple[int, int]:
         """The lines of the page in view, as (first, past the last)."""
         top = round(self.page.scroll_y)
@@ -1001,9 +1185,7 @@ class HelpScreen(ModalScreen[Closed]):
     def _show(self, spot: Spot, picked: bool) -> None:
         """Draw `spot` picked, or not."""
         block = spot.block
-        if isinstance(block, PlainFence):
-            block.pick(spot.at if picked else None)
-        elif isinstance(block, HelpTable):
+        if isinstance(block, (PlainFence, HelpTable)):
             block.pick(spot.at if picked else None)
         else:
             content = block._content
@@ -1015,10 +1197,17 @@ class HelpScreen(ModalScreen[Closed]):
             self._show(self.picked, False)
         self.picked = spot
         if spot is not None:
-            # A row found by search gives way to the pick.
-            for table in self.markdown.query(HelpTable).results(HelpTable):
-                if table.found is not None:
-                    table.mark(None)
+            # The search highlight gives way to the selection.
+            if self._match is not None:
+                block, _ = self._match
+                if isinstance(block, HelpTable):
+                    block.mark(None)
+                elif isinstance(block, PlainFence):
+                    block.found = None
+                    block.query_one(FenceCode).refresh()
+                else:
+                    block.update(block._content)
+                self._match = None
             self._show(spot, True)
             first, last = self._place(spot)
             self.page.scroll_to_region(
@@ -1036,6 +1225,8 @@ class HelpScreen(ModalScreen[Closed]):
         for fence in self.markdown.query(PlainFence).results(PlainFence):
             fence.point(None)
         if self.picked is None or not self.picked.block.is_attached:
+            if self.reading and not self.fetching:
+                self._shown()
             return
         first, last = self._place(self.picked)
         top, bottom = self._view()
@@ -1059,12 +1250,7 @@ class HelpScreen(ModalScreen[Closed]):
             self.pick(spots[index])
         else:
             self.unpick()
-            self._leave(direction)
-
-    def _leave(self, direction: int) -> None:
-        """Leave the page for the tree, or for the search box backwards from results."""
-        back = direction < 0 and self.results is not None
-        (self.search if back else self.tree).focus()
+            self.tree.focus()
 
     def action_act(self) -> None:
         """Enter on the page: follow the link picked, or copy the item."""
@@ -1080,16 +1266,12 @@ class HelpScreen(ModalScreen[Closed]):
         """F3 on the page: close help, to insert the item picked on the line."""
         spot = self.picked
         if spot is not None and spot.copied and self.line:
-            self.dismiss(Closed(self.address, spot.text))
+            self.dismiss(Closed(self._snapshot(), spot.text))
 
     def clicked(self, fence: PlainFence, index: int) -> None:
         """A click on a snippet: pick it and copy it."""
         spot = next(
-            (
-                spot
-                for spot in self.spots
-                if spot.block is fence and spot.at == index
-            ),
+            (spot for spot in self.spots if spot.block is fence and spot.at == index),
             None,
         )
         if spot is None:
@@ -1118,66 +1300,80 @@ class HelpScreen(ModalScreen[Closed]):
         self._follow(event.href)
 
     def _follow(self, href: str) -> None:
+        if self.results:
+            self._go_to_result(self.tree.highlighted or 0)
         place = self.document.resolve(href)
         if place is not None:
             self.go(place)
+            if self.address == self._topic():
+                self.expanded.add(self.address)
+                self._fill_tree()
+                self.tree.focus()
+            else:
+                self.page.focus()
 
     # -- keys --------------------------------------------------------------
 
     def action_search(self) -> None:
+        if self.results is None:
+            self._before_search = self._snapshot()
+            if self.view.query:
+                with self.search.prevent(Input.Changed):
+                    self.search.value = self.view.query
+                self._fill_results(self.view.query, self.view.result)
         self.search.focus()
 
     def action_back(self) -> None:
-        if self.history:
-            self.go(helps.Place(self.history.pop()), record=False)
+        if self.results is not None:
+            self.action_escape()
+        elif self.history:
+            view = self.history.pop()
+            self.expanded = set(view.expanded)
+            (self.page if view.reading else self.tree).focus()
+            self._visit(view)
 
-    def _expand(self) -> bool:
-        """Open the topic being read in the tree; whether it was closed."""
-        if self.expanded:
-            return False
-        self.expanded = True
-        self._fill_tree()
-        return True
-
-    def action_read(self) -> None:
-        """Right on the tree: open the topic if it is closed, and otherwise read the
-        page."""
-        if self.focused is self.tree:
-            if self.results is not None:
-                self.tree.action_select()
-            elif not self._expand():
-                self.page.focus()
+    def action_open(self) -> None:
+        """Enter and Right have the same meaning throughout the tree."""
+        if self.results is not None:
+            self._go_to_result(self.tree.highlighted or 0)
+        elif self.address != self._topic():
+            self.page.focus()
+        elif self.address in self.expanded:
+            self.tree.action_cursor_down()
+        else:
+            self.expanded.add(self.address)
+            self._fill_tree()
+            self._shown()
 
     def action_topics(self) -> None:
-        """Left: from the page to the tree; on the tree, close the open topic."""
-        if self.focused is self.page:
+        if self.reading:
             self.tree.focus()
-        elif self.focused is self.tree and self.results is None and self.expanded:
-            self.expanded = False
-            page = self.document.page(self.address)
-            assert page is not None
-            topic = next(t for t in self.document.topics if t.title == page.topic)
-            if topic.intro.address == self.address:
-                self._fill_tree()
-            else:
-                self.go(helps.Place(topic.intro.address))
+        elif self.focused is self.tree and self.results is None:
+            topic = self._topic()
+            if topic in self.expanded:
+                self.expanded.remove(topic)
+                if topic == self.address:
+                    self._fill_tree()
+                    self._shown()
+                else:
+                    self.go(helps.Place(topic))
 
     def action_switch(self, direction: int) -> None:
-        """Tab: from the search box or the tree to the page, and from the page back."""
-        if self.focused is self.page:
+        if self.reading:
             self._step(direction)
-        elif self.focused is self.search:
-            (self.tree if direction > 0 and self.results else self.page).focus()
-        else:
+        elif self.results is not None:
+            if self.results:
+                (self.tree if self.focused is self.search else self.search).focus()
+        elif self._has_text():
             self.page.focus()
+        else:
+            self.action_open()
 
     def action_escape(self) -> None:
-        """Clear the search, return from the page in the narrow layout, or close."""
         if self.focused is self.search or self.results is not None:
-            if self.search.value or self.results is not None:
-                self._clear_search()
-            self.tree.focus()
-        elif self.focused is self.page and self.narrow:
-            self.tree.focus()
+            previous = self._before_search
+            if self.results is not None:
+                self._cancel_search()
+            (self.page if previous and previous.reading else self.tree).focus()
         else:
-            self.dismiss(Closed(self.address))
+            self.dismiss(Closed(self._snapshot()))

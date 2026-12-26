@@ -216,7 +216,7 @@ from rederive.plot import protocol as plots
 from rederive.plot.proxy import PlotError, PlotProxy
 from rederive.syntax import LANGUAGES, DeriveSyntaxError, Language, write_expression
 from rederive.ui import menu as menus
-from rederive.ui.help import Closed, HelpScreen
+from rederive.ui.help import Closed, HelpScreen, HelpView
 from rederive.ui.menu import (
     ALGEBRA,
     COLORS,
@@ -1445,7 +1445,7 @@ class RederiveApp(App[None]):
         #: The help on screen, or None.
         self.helping: Helping | None = None
         #: Where Help opens: the page last read, or the first page.
-        self.help_place = helps.Place(helps.START)
+        self.help_place: helps.Place | HelpView = helps.Place(helps.START)
         #: The current demo, running or paused.
         self.demo: Demonstration | None = None
         #: The worksheet the current demo runs in, where a catalogue demo resumes.
@@ -3277,7 +3277,7 @@ class RederiveApp(App[None]):
         )
 
     def _open_help(
-        self, place: helps.Place, line: bool = False, read: bool = False
+        self, place: helps.Place | HelpView, line: bool = False, read: bool = False
     ) -> None:
         """Show the help dialog at `place`, remembering what the screen was doing."""
         self.helping = Helping(self.mode, self.message)
@@ -3295,7 +3295,7 @@ class RederiveApp(App[None]):
         does.
         """
         if closed is not None:
-            self.help_place = helps.Place(closed.address)
+            self.help_place = closed.view
         if self.helping is None:
             return
         resume, message = self.helping.resume, self.helping.message

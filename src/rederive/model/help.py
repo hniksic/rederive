@@ -3,7 +3,7 @@
 The help is a set of Markdown files in `topics`, one per topic, read in `ORDER`. A file
 is `# Topic name`, a few intro lines, and a `## Sub-topic name` section per page. A
 page's address is `help:<file stem>/<slug>`, and `help:<file stem>` is the topic's intro
-page, which is generated: the intro lines, then a link to each of the topic's pages.
+page. The dialog lists the pages in its topic tree.
 
 Tables carry the index, by their first header cell:
 
@@ -92,9 +92,6 @@ LIBRARY_PAGE = "utility-library"
 
 #: Old names the reader accepts, each with the name that replaced it.
 ALIASES: dict[str, str] = {**names.REWRITTEN_ALIASES, **names.KEPT_ALIASES}
-
-#: What heads the list of a topic's pages on its intro page.
-CONTENTS = "**Pages in this topic**"
 
 #: The most results a search returns.
 RESULTS = 100
@@ -552,11 +549,7 @@ def read_topic(stem: str, source: str) -> Topic:
         else:
             intro.append(line)
     address = PAGE_SCHEME + stem
-    contents = "\n".join(
-        f"- [{name}]({address}/{slug(name)})" for name, _ in sections
-    )
-    lead = "\n".join(intro).strip()
-    pages = [Page(address, title, "", f"{lead}\n\n{CONTENTS}\n\n{contents}".strip())]
+    pages = [Page(address, title, "", "\n".join(intro).strip())]
     for name, body in sections:
         pages.append(
             Page(f"{address}/{slug(name)}", title, name, "\n".join(body).strip())

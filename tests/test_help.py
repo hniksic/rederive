@@ -48,10 +48,13 @@ def test_the_topics_are_read_in_order_each_with_an_intro_page():
     for topic in DOCUMENT.topics:
         assert topic.intro.address == f"help:{topic.stem}"
         assert len(topic.pages) > 1
-        # The intro page leads to each of the topic's pages.
-        assert helps.links(topic.intro.source) == [
-            page.address for page in topic.pages[1:]
-        ]
+
+
+def test_page_lists_are_only_in_the_tree():
+    assert not DOCUMENT.search("Pages in this topic")
+    assert not any(
+        entry.place.address == helps.START for entry in DOCUMENT.search("First steps")
+    )
 
 
 def test_a_page_address_is_its_topic_and_slug():
@@ -74,7 +77,7 @@ def test_a_topic_file_is_divided_at_its_sub_topic_headings_only():
         "help:stem/two-too",
     ]
     assert "## not a heading" in topic.pages[1].source
-    assert topic.intro.source.startswith("Intro.")
+    assert topic.intro.source == "Intro."
 
 
 def test_pages_are_read_in_order_across_topics():
@@ -347,7 +350,8 @@ async def test_help_opens_over_the_worksheet_and_closes_back_to_the_menu(app):
         help = await opened(pilot, app)
         assert app.mode == MODE_HELP
         assert help.address == helps.START
-        assert "Basics" in shown(app) and "Pages in this topic" in shown(app)
+        assert "Basics" in shown(app) and "to search for a command" in shown(app)
+        assert "Pages in this topic" not in shown(app)
         await pilot.press("escape")
         await idle(pilot)
         assert not isinstance(app.screen, HelpScreen)
@@ -388,23 +392,46 @@ async def test_up_and_down_walk_closed_topics_without_opening_them(app):
         assert len(help.tree.options) == len(topics)
 
 
-async def test_right_and_enter_open_a_topic_and_left_closes_it(app):
+@pytest.mark.parametrize("key", ["enter", "right"])
+@pytest.mark.parametrize("size", [(64, 18), (80, 24), (110, 30)])
+async def test_open_a_topic_and_read_a_page_from_the_tree(app, key, size):
+    async with app.run_test(size=size) as pilot:
+        help = await opened(pilot, app)
+        topics = DOCUMENT.topics
+        await pilot.press("down", "down", key)
+        await idle(pilot)
+        assert help.address == topics[2].intro.address
+        assert help.expanded == {help.address}
+        assert app.focused is help.tree
+        assert shown(app).count(topics[2].pages[1].title) == 1
+        assert "Enter/→ first page" in keys(app)
+        assert "Esc close" in shown(app)
+        await pilot.press(key)
+        await idle(pilot)
+        assert help.address == topics[2].pages[1].address
+        assert app.focused is help.tree
+        await pilot.press("down", key)
+        await idle(pilot)
+        assert help.address == topics[2].pages[2].address
+        assert app.focused is help.page
+        assert "← topics" in keys(app)
+        await pilot.press("left")
+        await idle(pilot)
+        assert app.focused is help.tree
+        assert _highlighted(help) == topics[2].pages[2].address
+        await pilot.press("left")
+        await idle(pilot)
+        assert help.address == topics[2].intro.address
+        assert len(help.tree.options) == len(topics)
+
+
+async def test_left_folds_the_open_topic(app):
     async with app.run_test(size=(100, 32)) as pilot:
         help = await opened(pilot, app)
         topics = DOCUMENT.topics
-        for key in ("right", "enter"):
-            # The first press opens the topic, the second moves on to the page.
-            await pilot.press(key)
-            await idle(pilot)
-            assert isinstance(app.focused, TopicList)
-            assert len(help.tree.options) == len(topics) + len(topics[0].pages) - 1
-            await pilot.press(key)
-            assert app.focused is help.page
-            await pilot.press("left")
-            assert isinstance(app.focused, TopicList)
-            await pilot.press("left")
-            await idle(pilot)
-            assert len(help.tree.options) == len(topics)
+        await pilot.press("enter", "left")
+        await idle(pilot)
+        assert len(help.tree.options) == len(topics)
         # Left on one of an open topic's pages closes it and shows the topic's page.
         await pilot.press("right", "down", "down")
         await idle(pilot)
@@ -415,7 +442,7 @@ async def test_right_and_enter_open_a_topic_and_left_closes_it(app):
         assert len(help.tree.options) == len(topics)
 
 
-async def test_walking_on_from_an_open_topic_opens_the_next(app):
+async def test_walking_the_tree_preserves_which_topics_are_open(app):
     async with app.run_test(size=(100, 32)) as pilot:
         help = await opened(pilot, app)
         first, second = DOCUMENT.topics[:2]
@@ -424,11 +451,11 @@ async def test_walking_on_from_an_open_topic_opens_the_next(app):
         await idle(pilot)
         assert help.address == second.intro.address
         options = [str(option.prompt) for option in help.tree.options]
-        assert any(second.pages[1].title in option for option in options)
-        assert not any(first.pages[1].title in option for option in options)
+        assert not any(second.pages[1].title in option for option in options)
+        assert any(first.pages[1].title in option for option in options)
         await pilot.press("up")
         await idle(pilot)
-        assert help.address == first.intro.address
+        assert help.address == first.pages[-1].address
         options = [str(option.prompt) for option in help.tree.options]
         assert any(first.pages[1].title in option for option in options)
 
@@ -462,7 +489,7 @@ async def test_the_tree_shows_each_page_it_reaches_in_an_open_topic(app):
 async def test_enter_moves_into_the_page_and_left_back_to_the_tree(app):
     async with app.run_test(size=(100, 32)) as pilot:
         help = await opened(pilot, app)
-        await pilot.press("enter", "enter")
+        await pilot.press("enter", "down", "enter")
         assert app.focused is help.page
         await pilot.press("left")
         assert isinstance(app.focused, TopicList)
@@ -527,33 +554,37 @@ async def test_a_link_leads_to_its_page_or_its_row(app):
         assert help.address == "help:functions/calculus"
 
 
-async def test_a_click_on_a_link_follows_it(app):
+async def test_a_click_on_a_topic_link_opens_it_in_the_tree(app):
     async with app.run_test(size=(100, 32)) as pilot:
-        help = await opened(pilot, app)
-        page = DOCUMENT.topics[0].pages[1]
-        # The intro page's first link, on the line after the heading of the list.
-        lines = screen_lines(app)
-        row = next(at for at, line in enumerate(lines) if f"• {page.title}" in line)
-        column = lines[row].index(page.title)
-        await pilot.click(offset=(column, row))
+        help = await reading(pilot, app, "help:basics/first-steps")
+        await pilot.press("end")
         await idle(pilot)
-        assert help.address == page.address
+        lines = screen_lines(app)
+        row = next(at for at, line in enumerate(lines) if "plot a graph" in line)
+        await pilot.click(offset=(lines[row].index("plot a graph"), row))
+        await idle(pilot)
+        assert help.address == "help:plotting"
+        assert help.address in help.expanded and app.focused is help.tree
 
 
-async def test_a_click_on_the_tree_opens_a_topic_and_then_reads_its_page(app):
+async def test_clicking_a_topic_toggles_it_and_clicking_a_page_reads_it(app):
     async with app.run_test(size=(100, 32)) as pilot:
         help = await opened(pilot, app)
         lines = screen_lines(app)
         title = DOCUMENT.topics[2].title
-        row = next(at for at, line in enumerate(lines) if f"  {title}" in line)
+        row = next(at for at, line in enumerate(lines) if f"▸ {title}" in line)
         await pilot.click(offset=(lines[row].index(title), row))
         await idle(pilot)
-        # A click on a closed topic shows its page and opens it in the tree; a click
-        # on what is already open moves on to the page.
         assert help.address == DOCUMENT.topics[2].intro.address
-        assert help.expanded and isinstance(app.focused, TopicList)
+        assert help.expanded and app.focused is help.tree
         await pilot.click(offset=(lines[row].index(title), row))
         await idle(pilot)
+        assert not help.expanded and app.focused is help.tree
+        await pilot.click(offset=(lines[row].index(title), row))
+        await idle(pilot)
+        await pilot.click(offset=(lines[row].index(title) + 2, row + 1))
+        await idle(pilot)
+        assert help.address == DOCUMENT.topics[2].pages[1].address
         assert app.focused is help.page
 
 
@@ -724,14 +755,15 @@ async def test_a_narrow_screen_shows_the_tree_and_the_page_in_turn(app):
         reader = help.query_one("#help-reader")
         side = help.query_one("#help-side")
         assert side.display and not reader.display
-        await pilot.press("enter", "enter")
+        await pilot.press("tab")
         await idle(pilot)
-        assert reader.display and not side.display
-        assert app.focused is help.page
-        # Esc on the page returns to the tree, and on the tree closes help.
-        await pilot.press("escape")
+        assert reader.display and "to search for a command" in shown(app)
+        await pilot.press("left", "enter", "down", "enter")
         await idle(pilot)
-        assert side.display and not reader.display
+        assert reader.display and not side.display and app.focused is help.page
+        assert help.address == "help:basics/first-steps"
+        assert "↑↓ scroll" in keys(app)
+        assert "Esc close" in keys(app)
         await pilot.press("escape")
         await idle(pilot)
         assert not isinstance(app.screen, HelpScreen)
@@ -815,10 +847,8 @@ async def test_holding_down_in_the_tree_walks_it_without_waiting_for_pages(app):
         await pilot.press(*["down"] * 30)
         await idle(pilot)
         assert help.address == _highlighted(help)
-        # Each topic opens as the highlight reaches it, however fast the keys come:
-        # thirty lines on from the third page of Basics, as the pages are read.
-        order = [page.address for page in DOCUMENT.pages]
-        assert help.address == order[3 + 30]
+        assert help.address == DOCUMENT.topics[-1].intro.address
+        assert help.expanded == {basics[0].address}
 
 
 def _highlighted(help: HelpScreen) -> str | None:
@@ -936,7 +966,7 @@ async def test_enter_copies_an_example_for_ctrl_v_on_the_author_line(app):
         assert "Enter copy" in keys(app)
         await pilot.press("enter")
         assert app.clipboard == "INT(#e^(-x^2), x, -inf, inf)"
-        assert keys(app).strip() == COPIED
+        assert COPIED in keys(app) and "Enter copy" in keys(app)
         await pilot.press("escape")
         await idle(pilot)
         await pilot.press("a", "ctrl+v")
@@ -982,7 +1012,7 @@ async def test_the_pointer_marks_an_example_and_a_click_copies_it(app):
         assert app.clipboard == "LIM(SIN(x)/x, x, 0)"
         assert app.focused is help.page
         assert help.picked.text == "LIM(SIN(x)/x, x, 0)"
-        assert keys(app).strip() == COPIED
+        assert COPIED in keys(app) and "Enter copy" in keys(app)
 
 
 async def test_wrapped_program_copies_as_one_and_reflows_on_resize(app):
@@ -1091,3 +1121,170 @@ async def test_every_color_of_a_picked_item_is_one_of_the_slots(app):
         assert help.picked.kind == "link"
         drawn = _colors(app)
         assert drawn <= set(EGA), drawn - set(EGA)
+
+
+async def test_full_width_and_unwrapped_code_on_an_80_column_screen(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        help = await reading(pilot, app, "help:programming/examples")
+        side = help.query_one("#help-side")
+        width = help.page.size.width
+        assert "W unwrap" in keys(app)
+        await pilot.press("w")
+        await idle(pilot)
+        program = help.spots[0]
+        assert program.block.max_scroll_x > 0
+        assert "Shift+←→ pan" in keys(app)
+        await pilot.press(*["shift+right"] * 6)
+        await idle(pilot)
+        assert program.block.scroll_x == program.block.max_scroll_x
+        assert program.text[-20:] in shown(app)
+        await pilot.press("tab", "enter")
+        assert app.clipboard == program.text
+        await pilot.press("w", "f")
+        await idle(pilot)
+        assert not side.display and help.page.size.width > width
+        assert program.block.scroll_x == 0
+        assert help.picked == program
+        await pilot.press("left")
+        await idle(pilot)
+        assert side.display and app.focused is help.tree
+
+
+async def test_search_previews_cancel_without_changing_history(app):
+    async with app.run_test(size=(100, 24)) as pilot:
+        help = await reading(pilot, app, LOOPS)
+        await pilot.press("tab", "tab")
+        await idle(pilot)
+        picked = help.picked.text
+        scroll = help.page.scroll_y
+        await pilot.press("slash", *"sin", "down")
+        await idle(pilot)
+        assert help.marked[0].startswith("SINH")
+        assert app.focused is help.search
+        assert not help.history
+        await pilot.press(*"zzzzz")
+        await idle(pilot)
+        assert "No matches" in shown(app)
+        assert "Enter" not in keys(app)
+        await pilot.press("escape")
+        await idle(pilot)
+        assert help.address == LOOPS
+        assert help.reading and help.picked.text == picked
+        assert help.page.scroll_y == scroll
+        assert not help.history
+
+
+@pytest.mark.parametrize("size", [(64, 20), (80, 24), (110, 30)])
+async def test_return_to_a_search_match_on_the_same_page(app, size):
+    async with app.run_test(size=size) as pilot:
+        help = await opened(pilot, app)
+        await pilot.press("slash", *"sin", "down", "enter")
+        await idle(pilot)
+        assert help.marked[0].startswith("SINH")
+        assert "SINH" in shown(app)
+        at = help.page.scroll_y
+        await pilot.press("slash")
+        await idle(pilot)
+        assert help.search.value == "sin"
+        assert help.tree.highlighted == 1
+        await pilot.press(*"log", "enter")
+        await idle(pilot)
+        assert help.marked[0].startswith("LOG")
+        await pilot.press("backspace")
+        await idle(pilot)
+        assert help.marked[0].startswith("SINH")
+        assert help.page.scroll_y == at
+        assert help.reading
+
+
+async def test_reopening_restores_the_match_and_scrolled_position(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        help = await opened(pilot, app)
+        await pilot.press("slash", *"undo", "enter")
+        await idle(pilot)
+        assert help.marked[0].startswith("Ctrl-Z")
+        assert "undo" in shown(app)
+        await pilot.press("up", "up")
+        await idle(pilot)
+        at = help.page.scroll_y
+        assert at > 0
+        await pilot.press("escape")
+        await idle(pilot)
+        help = await opened(pilot, app)
+        assert help.reading and help.page.scroll_y == at
+        assert help.marked[0].startswith("Ctrl-Z")
+        await pilot.press("slash")
+        assert help.search.value == "undo"
+
+
+async def test_text_search_reveals_code_and_prose(app):
+    async with app.run_test(size=(80, 18)) as pilot:
+        await opened(pilot, app)
+        await pilot.press("slash", *"collatz", "enter")
+        await idle(pilot)
+        assert "COLLATZ(n" in shown(app)
+        await pilot.press("slash", *"temporary", "down", "enter")
+        await idle(pilot)
+        assert "temporary" in shown(app)
+        assert any(
+            "temporary" in segment.text and segment.style.reverse
+            for strip in app.screen._compositor.render_strips()
+            for segment in strip
+        )
+
+
+async def test_back_restores_the_link_that_was_followed(app):
+    async with app.run_test(size=(100, 24)) as pilot:
+        help = await reading(pilot, app, LOOPS)
+        await pilot.press("tab", "enter")
+        await idle(pilot)
+        await pilot.press("backspace")
+        await idle(pilot)
+        assert help.reading and help.picked.text == "name:IF"
+
+
+async def test_tab_hint_tracks_the_end_of_the_items(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        help = await reading(pilot, app, "help:functions/elementary")
+        assert "Tab select" in keys(app)
+        await pilot.press("end")
+        await idle(pilot)
+        assert "Tab pane" in keys(app)
+        await pilot.press("tab")
+        assert app.focused is help.tree
+
+
+async def test_widening_a_search_previews_its_selected_result(app):
+    async with app.run_test(size=(64, 24)) as pilot:
+        help = await opened(pilot, app)
+        await pilot.press("slash", *"sin", "down")
+        await idle(pilot)
+        await pilot.resize_terminal(100, 24)
+        await idle(pilot)
+        assert help.marked[0].startswith("SINH")
+        assert "SINH" in shown(app) and app.focused is help.search
+        await pilot.press("escape")
+        await idle(pilot)
+        assert help.address == helps.START and not help.history
+
+
+@pytest.mark.parametrize("size", [(64, 18), (100, 24)])
+async def test_search_for_a_topic_opens_it_in_the_tree(app, size):
+    async with app.run_test(size=size) as pilot:
+        help = await opened(pilot, app)
+        await pilot.press("slash", *"functions", "enter")
+        await idle(pilot)
+        assert help.address == "help:functions"
+        assert help.address in help.expanded
+        assert app.focused is help.tree
+        await pilot.press("down", "enter")
+        await idle(pilot)
+        assert help.address == "help:functions/elementary" and help.reading
+
+
+async def test_paging_skips_an_empty_topic_introduction(app):
+    async with app.run_test(size=(80, 24)) as pilot:
+        help = await reading(pilot, app, DOCUMENT.topics[0].pages[-1].address)
+        await pilot.press("end", "pagedown")
+        await idle(pilot)
+        assert help.address == DOCUMENT.topics[1].pages[1].address

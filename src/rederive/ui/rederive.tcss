@@ -182,7 +182,7 @@ HelpScreen {
     color: $rd-work-foreground;
 }
 
-#help-dialog.-narrow {
+#help-dialog.-compact {
     margin: 0;
 }
 
@@ -203,6 +203,7 @@ HelpScreen {
     border-right: none;
 }
 
+#help-dialog.-full #help-side,
 #help-dialog.-narrow.-reading #help-side,
 #help-dialog.-narrow #help-reader {
     display: none;
@@ -220,8 +221,15 @@ HelpScreen {
     color: $rd-work-foreground;
 }
 
+#help-empty {
+    display: none;
+    height: 1;
+    margin-left: 2;
+    color: $rd-option;
+}
+
 #help-search > .input--placeholder {
-    color: $rd-frame;
+    color: $rd-option;
 }
 
 #help-search > .input--cursor {
@@ -253,6 +261,7 @@ HelpScreen {
     text-style: bold;
 }
 
+#help-topics.-results > .option-list--option-highlighted,
 #help-topics:focus > .option-list--option-highlighted {
     color: $rd-menu-background;
     background: $rd-option-highlight-background;
@@ -290,7 +299,7 @@ HelpScreen {
 }
 
 /* Scrollbars in the frame color, on the text background. */
-#help-page, #help-topics {
+#help-page, #help-topics, PlainFence {
     scrollbar-background: $rd-work-background;
     scrollbar-background-hover: $rd-work-background;
     scrollbar-background-active: $rd-work-background;
@@ -316,8 +325,9 @@ HelpDocument MarkdownBlock {
 }
 
 HelpDocument MarkdownBlock > .code_inline {
-    color: $rd-work-foreground;
     background: $rd-work-background;
+    color: $rd-work-foreground;
+    text-style: bold;
 }
 
 HelpDocument MarkdownBlock > .strong {
@@ -328,17 +338,35 @@ HelpDocument MarkdownBullet {
     color: $rd-frame;
 }
 
+#help-dialog.-compact HelpDocument {
+    padding: 0 1;
+}
+
+#help-dialog.-compact #help-crumb {
+    margin: 0 1 1 1;
+}
+
+#help-dialog.-reading #help-crumb {
+    text-style: bold underline;
+}
+
 PlainFence {
+    border-left: solid $rd-frame;
     margin: 0 0 1 0;
     color: $rd-work-foreground;
     background: $rd-work-background;
     overflow: hidden hidden;
 }
 
+PlainFence.-unwrapped {
+    overflow-x: auto;
+    scrollbar-size-horizontal: 1;
+}
+
 /* FenceCode wraps its own lines so clicks and copy markers follow the text. */
 PlainFence > FenceCode {
     width: 1fr;
-    padding: 0 2;
+    padding: 0 1;
     text-wrap: nowrap;
     text-overflow: clip;
 }
