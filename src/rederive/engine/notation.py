@@ -95,8 +95,11 @@ def value_of(text: str) -> Fraction:
 
 def exponent(value: Fraction) -> int:
     """The exponent of the leading power of ten of `value`, which must be positive."""
-    # The digit counts are within one of the answer; the loops correct it.
-    guess = len(str(value.numerator)) - len(str(value.denominator))
+    # Estimate log10 from the bit lengths, then correct by exact comparison.
+    # This avoids converting two very long integers to decimal just to
+    # find that their ratio is of order one.
+    bits = value.numerator.bit_length() - value.denominator.bit_length()
+    guess = bits * 30103 // 100000
     while value < _TEN**guess:
         guess -= 1
     while value >= _TEN ** (guess + 1):

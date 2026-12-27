@@ -623,7 +623,14 @@ def with_steps_settled(head: sp.Basic) -> sp.Basic | None:
             elif arc.args != (sp.sin(angle), sp.cos(angle)):
                 return arc
         elif not isinstance(wave, sp.tan):
-            return arc
+            # SIN(u)/(1 + COS(u)) has exactly the poles of TAN(u/2).
+            numerator, denominator = sp.fraction(wave)
+            if not isinstance(numerator, sp.sin):
+                return arc
+            u = numerator.args[0]
+            if denominator != 1 + sp.cos(u):
+                return arc
+            angle = u / 2
         if not (angle.is_real and angle.is_polynomial(variable)):
             return arc
         if not angle.has(variable) or sp.LC(angle, variable).is_zero is not False:

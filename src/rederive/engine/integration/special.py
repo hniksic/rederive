@@ -1,4 +1,4 @@
-"""Definite integrals by rule, where no antiderivative gives them.
+"""Definite integrals by rule.
 
 Each rule recognizes an integrand and an interval, proves the conditions under which its
 formula holds, and gives the value; otherwise it gives None and the integral goes on to
@@ -11,7 +11,9 @@ import sympy as sp
 
 # Import the module rather than its names, since `indefinite` imports from this one.
 from rederive.engine.integration import indefinite
+from rederive.engine.printer import is_written
 from rederive.engine.rewriting import attempt
+from rederive.engine.signs import real_where_defined
 
 __all__ = ["by_a_definite_rule"]
 
@@ -23,11 +25,160 @@ def by_a_definite_rule(head: sp.Basic) -> sp.Basic | None:
     variable, low, high = head.limits[0]
     if not head.function.has(variable):
         return None
-    for rule in (_gaussian, _bose, _reciprocal_binomial, _log_sine, _by_scaling):
+    for rule in (
+        _gaussian,
+        _bose,
+        _reciprocal_binomial,
+        _log_sine,
+        _by_scaling,
+        _beta,
+        _frullani,
+        _exponential_over_a_power,
+        _bessel,
+    ):
         value = rule(head.function, variable, low, high)
-        if value is not None:
+        if value is not None and is_written(value):
             return value
     return None
+
+
+#: Bound the growth in the answer from expanding a recurrence or a gamma factor.
+_MAX_ORDER = 32
+
+
+def _bessel(
+    integrand: sp.Basic, x: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> sp.Basic | None:
+    """Poisson's integral for J of order p + 1/2.
+
+    Expand COS(z*x) on [0, 1]. Each x^(2*k) times (1 - x^2)^p integrates
+    to B(k + 1/2, p + 1)/2 by substituting x^2, giving the series for J.
+    Leave polynomial weights to the elementary rules.
+    """
+    if (low, high) != (0, 1) or not integrand.has(sp.cos):
+        return None
+    weight, wave = integrand.as_independent(sp.cos, as_Add=False)
+    if not isinstance(wave, sp.cos) or not weight.is_Pow or weight.base != 1 - x**2:
+        return None
+    p = weight.exp
+    if not p.is_Rational or p.is_Integer or not -1 < p < _MAX_ORDER:
+        return None
+    argument = wave.args[0]
+    z = argument.coeff(x)
+    if z.has(x) or not z.is_positive or argument != z * x:
+        return None
+    order = p + sp.S.Half
+    return sp.sqrt(sp.pi) * sp.gamma(p + 1) * (2 / z)**order * sp.besselj(order, z) / 2
+
+
+def _exponential_over_a_power(
+    integrand: sp.Basic, x: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> sp.Basic | None:
+    """Integrate exp(a*x + b)/(x - c)^n on a finite interval clear of c.
+
+    EI(a*(x - c)) gives the case n = 1. Differentiating the integrand
+    itself gives the recurrence for the next n. A step may cut the
+    interval short of the pole, as in LAPLACE(STEP(1 - t)/(t - 2)^2, t, s).
+    """
+    if not (low.is_real and high.is_real and integrand.is_Mul):
+        return None
+    if not integrand.has(sp.exp):
+        return None
+    outside, exponent = _exponential_split(integrand, x)
+    if not outside.is_Pow or not outside.exp.is_Integer:
+        return None
+    n = -outside.exp
+    if not 1 <= n <= _MAX_ORDER:
+        return None
+    c = x - outside.base
+    if c.has(x) or not c.is_real or not ((low - c) * (high - c)).is_positive:
+        return None
+    a = exponent.coeff(x)
+    b = exponent - a * x
+    if not a.is_real or not a.is_nonzero or b.has(x) or a.has(x):
+        return None
+    value = sp.exp(a * c + b) * (sp.Ei(a * (high - c)) - sp.Ei(a * (low - c)))
+    upper, lower = sp.exp(a * high + b), sp.exp(a * low + b)
+    for k in range(1, int(n)):
+        change = upper / (high - c)**k - lower / (low - c)**k
+        value = (a * value - change) / k
+    return value
+
+
+def _frullani(
+    integrand: sp.Basic, x: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> sp.Basic | None:
+    """Integrate (x^t - 1)/LN(x) on [0, 1] without separating divergent terms.
+
+    The quotient is the integral of x^u from u = 0 to t. By positivity we
+    can integrate first over x, getting 1/(u + 1) for u > -1. Its integral
+    down to -1 diverges, and going further only decreases the answer.
+    """
+    if (low, high) != (0, 1) or not integrand.has(sp.log):
+        return None
+    numerator, denominator = sp.fraction(integrand)
+    if denominator != sp.log(x):
+        return None
+    power = numerator + 1
+    if not power.is_Pow or power.base != x:
+        return None
+    t = power.exp
+    if t.has(x) or not t.is_real:
+        return None
+    return sp.Piecewise((sp.log(t + 1), t > -1), (-sp.oo, True))
+
+
+def _beta(
+    integrand: sp.Basic, t: sp.Basic, low: sp.Basic, x: sp.Basic
+) -> sp.Basic | None:
+    """Incomplete beta integrals with positive half-integer parameters.
+
+    Start with B_x(1/2, 1/2) = 2 ASIN(SQRT(x)). This primitive is continuous
+    along the real line, including at 0 and 1, with derivative
+    1/(SQRT(x) SQRT(1-x)) on all three open intervals on the principal
+    branches. Integrating the derivative of x^a (1-x)^b gives the two
+    recurrences below. Keep the roots separate even outside [0, 1].
+
+    The library subtracts the two endpoint powers inside the integral
+    and adds their integrals back outside. They are separately integrable
+    here. Recognize both spellings without expanding an arbitrary product.
+    """
+    if low != 0 or not (integrand.is_Add or integrand.is_Mul):
+        return None
+    other = 1 - t
+    powers = {
+        power.base: power.exp
+        for power in integrand.atoms(sp.Pow)
+        if power.base in (t, other) and power.exp.is_Rational and power.exp.q == 2
+    }
+    if len(powers) != 2:
+        return None
+    a, b = powers[t] + 1, powers[other] + 1
+    # The answer grows by one term at every step.
+    if min(a, b) <= 0 or a + b > _MAX_ORDER:
+        return None
+    left, right = t**(a - 1), other**(b - 1)
+    subtracted = integrand == left * (right - 1) - right
+    if not subtracted and integrand != left * right:
+        return None
+    if x.is_infinite or not real_where_defined(x):
+        return None
+    i = j = sp.S.Half
+    # For a negative half-integer the double angle removes the fraction
+    # under the root: 2 ASIN(i r) = i ACOSH(1 + 2 r^2) for r >= 0.
+    if x.is_Rational and x < 0 and x.q == 2:
+        value = sp.I * sp.acosh(1 - 2 * x)
+    else:
+        value = 2 * sp.asin(sp.sqrt(x))
+    while i < a:
+        value = (i * value - x**i * (1 - x)**j) / (i + j)
+        i += 1
+    while j < b:
+        value = (j * value + x**i * (1 - x)**j) / (i + j)
+        j += 1
+    if subtracted:
+        value -= x**a / a + (1 - (1 - x)**b) / b
+    return value
 
 
 def _exponential_split(

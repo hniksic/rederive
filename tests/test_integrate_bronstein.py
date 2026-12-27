@@ -211,22 +211,22 @@ CASES = [
         " 35*n^2 - 50*n + 24)) + 6*b^4/(a^4*(n^4 - 10*n^3 + 35*n^2 - 50*n + 24)))",
     ),
     ("18", "INT(1/(x*(a*x + b)), x)", "(LN(a) - LN(b/x + a))/b"),
-    ("19", "INT(1/(x*(a*x + b)^2), x)", "(LN(x) - LN(x + b/a))/b^2 + 1/(b*(a*x + b))"),
+    ("19", "INT(1/(x*(a*x + b)^2), x)", "(LN(x) - LN(a*x + b))/b^2 + 1/(b*(a*x + b))"),
     (
         "20",
         "INT(1/(x*(a*x + b)^3), x)",
-        "(LN(x) - LN(x + b/a))/b^3 + (2*a*x + 3*b)/(2*b^2*(a*x + b)^2)",
+        "(LN(x) - LN(a*x + b))/b^3 + (2*a*x + 3*b)/(2*b^2*(a*x + b)^2)",
     ),
     (
         "21@n=3",
         "INT(1/(x*(a*x + b)^3), x)",
-        "(LN(x) - LN(x + b/a))/b^3 + (2*a*x + 3*b)/(2*b^2*(a*x + b)^2)",
+        "(LN(x) - LN(a*x + b))/b^3 + (2*a*x + 3*b)/(2*b^2*(a*x + b)^2)",
     ),
-    ("22", "INT(1/(x^2*(a*x + b)), x)", "a*(LN(x + b/a) - LN(x))/b^2 - 1/(b*x)"),
+    ("22", "INT(1/(x^2*(a*x + b)), x)", "a*(LN(a*x + b) - LN(x))/b^2 - 1/(b*x)"),
     (
         "23",
         "INT(1/(x^2*(a*x + b)^2), x)",
-        "2*a*(LN(x + b/a) - LN(x))/b^3 - (2*a*x + b)/(b^2*x*(a*x + b))",
+        "2*a*(LN(a*x + b) - LN(x))/b^3 - (2*a*x + b)/(b^2*x*(a*x + b))",
     ),
     (
         "24",
@@ -243,12 +243,12 @@ CASES = [
     (
         "26",
         "INT(1/(x^3*(a*x + b)), x)",
-        "(2*a*x - b)/(2*b^2*x^2) + a^2*(LN(x) - LN(x + b/a))/b^3",
+        "(2*a*x - b)/(2*b^2*x^2) + a^2*(LN(x) - LN(a*x + b))/b^3",
     ),
     (
         "27",
         "INT(1/(x^3*(a*x + b)^2), x)",
-        "3*a^2*(LN(x) - LN(x + b/a))/b^4 + (6*a^2*x^2 + 3*a*b*x - "
+        "3*a^2*(LN(x) - LN(a*x + b))/b^4 + (6*a^2*x^2 + 3*a*b*x - "
         "b^2)/(2*b^3*x^2*(a*x + b))",
     ),
     (
@@ -810,7 +810,7 @@ CASES = [
     (
         "111b",
         "INT(SQRT(x)/(a^2 - b^2*x)^2, x)",
-        "(LN(SQRT(x) - a/b) - LN(SQRT(x) + a/b) - LN(-a) + LN(a))/(2*a*b^3) -"
+        "(LN(b*SQRT(x) - a) - LN(b*SQRT(x) + a) - LN(-a) + LN(a))/(2*a*b^3) -"
         " SQRT(x)/(b^2*(b^2*x - a^2))",
     ),
     (
@@ -821,7 +821,7 @@ CASES = [
     (
         "112b",
         "INT(SQRT(x)^3/(a^2 - b^2*x)^2, x)",
-        "3*a*(LN(SQRT(x) - a/b) - LN(SQRT(x) + a/b) - LN(-a) + LN(a))/(2*b^5) +"
+        "3*a*(LN(b*SQRT(x) - a) - LN(b*SQRT(x) + a) - LN(-a) + LN(a))/(2*b^5) +"
         " SQRT(x)*(2*b^2*x - 3*a^2)/(b^4*(b^2*x - a^2))",
     ),
     ("113a", "INT(1/((a^2 + b^2*x)*SQRT(x)), x)", "2*ATAN(b*SQRT(x)/a)/(a*b)"),
@@ -838,7 +838,7 @@ CASES = [
     (
         "114b",
         "INT(1/((a^2 - b^2*x)*SQRT(x)^3), x)",
-        "b*(LN(SQRT(x) + a/b) - LN(SQRT(x) - a/b))/a^3 - 2/(a^2*SQRT(x))",
+        "b*(LN(b*SQRT(x) + a) - LN(b*SQRT(x) - a))/a^3 - 2/(a^2*SQRT(x))",
     ),
     (
         "115a",
@@ -848,7 +848,7 @@ CASES = [
     (
         "115b",
         "INT(1/((a^2 - b^2*x)^2*SQRT(x)), x)",
-        "-(LN(SQRT(x) - a/b) - LN(SQRT(x) + a/b) - LN(-a) + LN(a))/(2*a^3*b) -"
+        "-(LN(b*SQRT(x) - a) - LN(b*SQRT(x) + a) - LN(-a) + LN(a))/(2*a^3*b) -"
         " SQRT(x)/(a^2*(b^2*x - a^2))",
     ),
     (
@@ -859,7 +859,7 @@ CASES = [
     (
         "116b",
         "INT(1/((a^2 - b^2*x)^2*SQRT(x)^3), x)",
-        "3*b*(LN(SQRT(x) + a/b) - LN(SQRT(x) - a/b))/(2*a^5) + (2*a^2 - "
+        "3*b*(LN(b*SQRT(x) + a) - LN(b*SQRT(x) - a))/(2*a^5) + (2*a^2 - "
         "3*b^2*x)/(a^4*SQRT(x)*(b^2*x - a^2))",
     ),
     # -- Other integrals with sqrt(x) ----------------------------------------------------

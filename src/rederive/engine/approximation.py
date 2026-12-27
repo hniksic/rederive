@@ -707,7 +707,9 @@ def simplest_rational(
     rational = sp.Rational(number)
     numerator, denominator = int(rational.p), int(rational.q)
     if exact and numerator:
-        magnitude = Fraction(abs(numerator), denominator)
+        # A SymPy rational is already reduced. Passing its numerator and
+        # denominator separately would compute a potentially huge gcd again.
+        magnitude = abs(Fraction(rational))
         if _shown(magnitude, digits) == magnitude:
             return rational
     if numerator.bit_length() + denominator.bit_length() <= _REMEMBERED_BITS:

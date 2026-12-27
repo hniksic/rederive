@@ -245,6 +245,12 @@ def simplify(
         exact = context.with_precision(Precision.EXACT)
         with minting(exact):
             value = simplified(node, exact, top=top)
+        if isinstance(value, sp.Rational):
+            # A rational is already in the form the evaluator would
+            # recover. Round it directly, even when its numerator and
+            # denominator would take a million digits to write.
+            with minting(context):
+                return from_sympy(approximated(value, context), context)
         if exact_number(value):
             node = from_sympy(value, exact).node
     if _numerically_solved(node) and context.precision is not Precision.APPROXIMATE:

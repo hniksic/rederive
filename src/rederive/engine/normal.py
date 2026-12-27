@@ -152,6 +152,7 @@ from rederive.engine.exponentials import (
 from rederive.engine.generators import (
     Quadratic,
     common_factors,
+    has_symbols,
     is_compound,
     is_kernel,
     multiplied_out,
@@ -372,7 +373,7 @@ class _Writer:
             value = self.rectangular(expression)
             if value is not None:
                 return value
-        if algebraic and not expression.free_symbols and not expression.has(*_BOUND):
+        if algebraic and not has_symbols(expression) and not expression.has(*_BOUND):
             return self._number(expression)
         if algebraic and is_root(expression):
             return self.roots.root(*map(self.written, expression.args))
@@ -562,13 +563,14 @@ class _Writer:
         scale = self.written(sp.Mul(*others))
         if all(top.is_Rational for top in _fraction(scale)[0]):
             scale *= sp.Mul(*numbers)
-            return self._joined(Quadratic(scale * parts.constant, scale * parts.linear))
+            scaled = Quadratic(scale * parts.constant, scale * parts.linear)
+            return self._joined(scaled, original=expression)
         return self._product(sp.Mul(*numbers, scale, self._joined(parts)))
 
-    def _joined(self, parts: Quadratic) -> sp.Basic:
-        return self._join_written(Quadratic(*map(self.written, parts)))
+    def _joined(self, parts: Quadratic, original: sp.Expr | None = None) -> sp.Basic:
+        return self._join_written(Quadratic(*map(self.written, parts)), original)
 
-    def _join_written(self, parts: Quadratic) -> sp.Basic:
+    def _join_written(self, parts: Quadratic, original: sp.Expr | None = None) -> sp.Basic:
         """A common bracket puts both coefficients over one denominator.
 
         Use the same primitive factors as the sum constructor. This also
@@ -581,7 +583,10 @@ class _Writer:
         if isinstance(rows, factored.Sum):
             grouped = factored.grouped(rows)
             if isinstance(grouped, factored.Term):
-                return self.written(factored.expression(grouped))
+                # Factoring the scale back out of the two coefficients
+                # can recover the very product we just separated.
+                product = factored.expression(grouped)
+                return original if product == original else self.written(product)
         return value
 
     def _parts(self, terms: Sequence[sp.Expr]) -> Quadratic:

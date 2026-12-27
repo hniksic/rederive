@@ -56,12 +56,12 @@ CALCULUS = [
     ("INT(LN(x)/(1 + x^2), x, 0, inf)", "0"),
     # The imaginary error function writes this without an imaginary unit.
     ("INT(#e^(x^2), x, 0, 1)", "SQRT(pi)*ERFI(1)/2"),
-    # Real integrands over real intervals, for which sympy answers with spurious
-    # imaginary parts (`-pi^2/12 + 2*#i*pi*LN(2)`, `LN(t + 1) + #i*pi`). With no other
-    # value proved, the integrals stay unevaluated.
+    # Sympy gives a spurious imaginary part for these real integrals. The
+    # last has a real answer by integrating first over x, then the exponent.
     ("INT(LN(x)/(x + 1), x, 0, 1)", "INT(LN(x)/(x + 1), x, 0, 1)"),
     ("INT(LN(x)/(x + 1), x, 1, 2)", "INT(LN(x)/(x + 1), x, 1, 2)"),
-    ("INT((x^t - 1)/LN(x), x, 0, 1)", "INT((x^t - 1)/LN(x), x, 0, 1)"),
+    ("INT((x^t - 1)/LN(x), x, 0, 1)", "IF(t > -1, LN(t + 1), -inf)"),
+    ("INT((x^(-1) - 1)/LN(x), x, 0, 1)", "-inf"),
     # Sympy gives `-EI(EXP_POLAR(#i*pi))`, i.e. `-EI(-1) - pi*#i`. Our own
     # antiderivative `EI(-x)` is continuous on the interval, so it gives the integral.
     ("INT(#e^(-x)/x, x, 1, inf)", "-EI(-1)"),

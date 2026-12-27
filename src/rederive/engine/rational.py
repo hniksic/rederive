@@ -124,7 +124,9 @@ def _antiderivative(
     polynomial, numerator = numerator.div(denominator)
     result += rational + polynomial.integrate(variable).as_expr()
     if not numerator.is_zero:
-        split = _over_each_factor(numerator, denominator, variable, binomials)
+        split = _over_each_factor(
+            numerator, denominator, variable, binomials, repeated=rational != 0
+        )
         if split is None and surds:
             result += sum(
                 (
@@ -241,7 +243,12 @@ def _factors(q: sp.Poly) -> list[sp.Poly]:
 # c))` 94 seconds in 1.14 and 3.4 in 1.15.0rc3, for `1/((b + c*x)*(a**2 - x**2))` 4.7 and
 # 0.1.
 def _over_each_factor(
-    numerator: sp.Poly, denominator: sp.Poly, x: sp.Basic, binomials: bool = False
+    numerator: sp.Poly,
+    denominator: sp.Poly,
+    x: sp.Basic,
+    binomials: bool = False,
+    *,
+    repeated: bool = False,
 ) -> tuple[list[tuple[sp.Poly, sp.Poly]], bool] | None:
     """The proper fraction split into partial fractions over the irreducible factors of
     its squarefree denominator, as (numerator, factor) pairs, with whether a quadratic
@@ -257,15 +264,18 @@ def _over_each_factor(
     takes five times as long, for a longer answer.
 
     It is also split where the factors have a parameter and none is beyond a
-    quadratic, unless they are two linear ones. `ratint_logpart` finds the residues as
-    the roots of one polynomial, by a resultant with the parameters in its
+    quadratic, except for two simple linear factors. `ratint_logpart` finds
+    the residues as the roots of one polynomial, by a resultant with the parameters in its
     coefficients, which takes seconds for `INT(1/((b + c*x)*(a^2 - x^2)), x)` and
     minutes for `INT(1/((x - a)*(x - b)*(x - c)), x)`, and leaves each logarithm an
     argument of pages to cancel. Over the factors each residue is one division, and
-    each integral a logarithm, or a logarithm and an arctangent. Two linear factors
-    are left to it: it is quick there, and writes their logarithms as it does where the
-    parameters are numbers, as `LN(x + b/a)`. A quadratic proved to have real roots is
-    integrated over them here, as it is by itself.
+    each integral a logarithm, or a logarithm and an arctangent. A quadratic
+    proved to have real roots is integrated over them here, as it is by itself.
+
+    Two linear factors alone give just logarithms, which the manual rules
+    may combine. With repeated poles there is also a rational part. Retaining
+    `a*x + b` then avoids both the extra denominator of `LN(x + b/a)` and
+    a search for a simpler primitive (see `integration.form._plainly_rational`).
     """
     _, factors = sp.factor_list(denominator.as_expr(), x)
     factors = [sp.Poly(factor, x, field=True) for factor, _ in factors]
@@ -277,7 +287,7 @@ def _over_each_factor(
     several = (
         len(factors) > 1
         and degrees[-1] <= 2
-        and degrees != [1, 1]
+        and (repeated or degrees != [1, 1])
         and any(not c.is_number for factor in factors for c in factor.all_coeffs())
     )
     if not quadratic and not several:

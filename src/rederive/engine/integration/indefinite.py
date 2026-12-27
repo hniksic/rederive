@@ -277,15 +277,27 @@ def _composed(head: sp.Basic) -> bool:
 
 
 def _by_quadrature(head: sp.Basic) -> bool:
-    """Whether an integral is part of one going to be approximated, and is either an
-    antiderivative or over a finite interval, so that sympy's general methods are not
-    run on it; see `numerically`."""
+    """Whether to leave a numeric integral to quadrature after our own methods.
+    See `numerically`."""
     if not _numerically.get():
         return False
     if not definite(head):
         return True
-    _, low, high = head.limits[0]
-    return low.is_finite is True and high.is_finite is True
+    variable, low, high = head.limits[0]
+    if low.is_finite and high.is_finite:
+        return True
+    # A decreasing exponential of a polynomial also suits quadrature on
+    # the positive half-line. There is no peak to miss and the tail dies
+    # quickly. This includes Laplace transforms such as exp(-t^3 - 2*t).
+    if (low, high) != (0, sp.oo) or not isinstance(head.function, sp.exp):
+        return False
+    exponent = head.function.args[0]
+    if not exponent.is_polynomial(variable):
+        return False
+    polynomial = sp.Poly(exponent, variable)
+    return polynomial.degree() > 2 and all(
+        coefficient.is_nonpositive for (k,), coefficient in polynomial.terms() if k
+    )
 
 
 # SymPy limitation, still in 1.15.0rc3: heurisch takes about a minute to give up on

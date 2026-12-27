@@ -2259,12 +2259,17 @@ LAGRANGE_REAL = {
 }
 
 
-def test_a_polynomial_system_writes_the_solutions_on_a_cubic_factor():
+@pytest.fixture(scope="module")
+def lagrange_answers():
+    return sol(LAGRANGE, ("x", "y", "t"))
+
+
+def test_a_polynomial_system_writes_the_solutions_on_a_cubic_factor(lagrange_answers):
     """Derive 6 gives only the two solutions on the quadratic factor. The six on the
     cubic one are written by formula, `y` and `x` from a quadratic in `t`: `y = -t^2/12
     + 25*t/6 - 51/2 +- SQRT(-t^2 + 49*t - 283)/2` and `x` with the other sign. They are
     the solutions found in numbers."""
-    answers = sol(LAGRANGE, ("x", "y", "t"))
+    answers = lagrange_answers
     assert len(answers) == 8
     assert answers[:2] == [
         "x = 1 - 3*SQRT(2)/2 AND y = 1 - 3*SQRT(2)/2 AND t = 13 - 9*SQRT(2)",
@@ -2272,28 +2277,29 @@ def test_a_polynomial_system_writes_the_solutions_on_a_cubic_factor():
     ]
     assert sum(answer.endswith(f" AND t = {LAGRANGE_ROOT}") for answer in answers) == 2
     assert all(answer.startswith("x = ") and " AND y = " in answer for answer in answers)
-    written = f"APPROX(SOLUTIONS({LAGRANGE}, [x, y, t]))"
     numeric = f"SOLUTIONS({LAGRANGE}, [x, y, t])"
-    assert len(elements(written)) == 8
-    assert elements(written) == elements(numeric, APPROXIMATE)
+    written = elements(f"APPROX({numeric})")
+    assert len(written) == 8
+    assert written == elements(numeric, APPROXIMATE)
 
 
-def test_a_polynomial_system_s_branch_by_formula_needs_no_budgeted_solve(monkeypatch):
+def test_a_polynomial_system_s_branch_by_formula_needs_no_budgeted_solve(
+    monkeypatch, lagrange_answers
+):
     """The cubic factor's branch is written by formula, not by `solve`, which on the
     whole system doesn't end in minutes."""
-    answers = sol(LAGRANGE, ("x", "y", "t"))
     monkeypatch.setattr(solving, "_SOLVED_BRANCH", 1)
-    assert sol(LAGRANGE, ("x", "y", "t")) == answers
+    assert sol(LAGRANGE, ("x", "y", "t")) == lagrange_answers
 
 
 def test_a_polynomial_system_s_real_solutions_on_a_cubic_factor():
     """The real root of the cubic gives two real solutions, its non-real roots none."""
-    solutions = simp(f"SOLUTIONS({LAGRANGE}, [x, y, t], Real)")
-    assert "#i" not in solutions
-    assert len(elements(f"SOLUTIONS({LAGRANGE}, [x, y, t], Real)")) == 4
-    assert solutions.count(f", {LAGRANGE_ROOT}]") == 2
-    assert elements(f"APPROX(SOLUTIONS({LAGRANGE}, [x, y, t], Real))") == LAGRANGE_REAL
     numeric = f"SOLUTIONS({LAGRANGE}, [x, y, t], Real)"
+    solutions = simp(numeric)
+    assert "#i" not in solutions
+    assert len(_elements_of(solutions)) == 4
+    assert solutions.count(f", {LAGRANGE_ROOT}]") == 2
+    assert elements(f"APPROX({numeric})") == LAGRANGE_REAL
     assert elements(numeric, APPROXIMATE) == LAGRANGE_REAL
 
 
@@ -2316,22 +2322,22 @@ def test_a_polynomial_system_s_branch_without_a_formula_stays_as_its_equations()
     ]
 
 
-@pytest.mark.parametrize("order", list(itertools.permutations("xyt")))
-def test_a_polynomial_system_writes_the_same_solutions_in_every_order(order):
+def test_a_polynomial_system_writes_the_same_solutions_in_every_order(lagrange_answers):
     """Eliminated to `x` or `y`, the eliminant of `LAGRANGE` is a quadratic times an
     irreducible sextic, which leaves six solutions as equations; eliminated to `t`, all
     eight are written. Every order of the variables gets the eight, each written in
     the order listed."""
 
-    def solutions(variables):
-        answers = sol(LAGRANGE, variables)
+    def solutions(variables, answers):
         parts = [[part.split(" = ", 1) for part in a.split(" AND ")] for a in answers]
         assert all([name for name, _ in part] == list(variables) for part in parts)
         return {frozenset((name, value) for name, value in part) for part in parts}
 
-    found = solutions(order)
-    assert len(found) == 8
-    assert found == solutions(("x", "y", "t"))
+    orders = itertools.permutations("xyt")
+    expected = solutions(next(orders), lagrange_answers)
+    assert len(expected) == 8
+    for order in orders:
+        assert solutions(order, sol(LAGRANGE, order)) == expected, order
 
 
 def test_a_polynomial_system_without_a_written_order_keeps_the_listed_one():
@@ -2700,7 +2706,10 @@ def disjuncts(text, context=EXACT, state=None):
 
 def elements(text, context=EXACT):
     """The elements of the vector `text` simplifies to, as a set."""
-    answer = simp(text, context)
+    return _elements_of(simp(text, context))
+
+
+def _elements_of(answer):
     assert answer.startswith("[") and answer.endswith("]"), answer
     inner = answer[1:-1]
     parts, depth, current = [], 0, ""

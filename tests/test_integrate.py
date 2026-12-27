@@ -492,6 +492,11 @@ def test_an_integral_is_tried_again_once_its_integrand_simplifies(text, expected
         # `u = COS(t)`, with the cosine inside another function. Half-integer BESSEL_J
         # in BESSEL.MTH needs this one.
         ("INT(SIN(t)^3*COS(2*COS(t)), t, 0, pi)", "SIN(2)/2 - COS(2)"),
+        # Integration by parts over a repeated pole only outside the interval.
+        ("INT(#e^(-x)/(x + 1)^3, x, 0, 1)", "#e*(EI(-2) - EI(-1))/2 + #e^(-1)/8"),
+        ("INT(#e^x/(x - 1)^2, x, 0, 2)", "inf"),
+        ("INT(#e^(-x)/x, x, 1, a)", "IF(a < 0, ?, EI(-a) - EI(-1))"),
+        ("INT(#e^(-x)/x, x, 1, 0)", "-inf"),
         # Each case of a split is simplified for the sign its condition gives.
         (
             "INT(1/SQRT(a - y^2), y, -SQRT(a), SQRT(a))",
@@ -504,11 +509,20 @@ def test_an_integrand_is_rewritten_into_one_the_methods_can_do(text, expected):
 
 
 def test_an_integral_sympy_returns_with_its_root_split_stands():
-    """FUN.MTH's `JN(2/3, 2)` has no closed form. Sympy returns the integral over
-    `(1 - a)^(1/6)*(a + 1)^(1/6)*COS(2*a)`, which is the same integral, and searching
-    again on that form took minutes."""
-    text = "INT((1 - a^2)^(1/6)*COS(2*a), a, 0, 1)"
-    assert simp(text) == text
+    """On FUN.MTH's JN(2/3, 2), sympy returns the same integral with
+    its root split. Retrying that form used to take minutes."""
+    a = sp.Symbol("a", real=True)
+    power = sp.Rational(1, 6)
+    head = sp.Integral((1 - a**2)**power * sp.cos(2 * a), (a, 0, 1))
+    split = sp.Integral((1 - a)**power * (1 + a)**power * sp.cos(2 * a), (a, 0, 1))
+    assert indefinite._standing(head, split) == head
+
+
+def test_a_cosine_with_a_binomial_weight_gives_a_bessel_function():
+    assert simp("INT((1 - a^2)^(1/6)*COS(2*a), a, 0, 1)") == (
+        "SQRT(pi)*BESSEL_J(2/3, 2)*(1/6)!/2"
+    )
+    assert simp("INT(SQRT(1 - t^2)*COS(3*t), t, 0, 1)") == "pi*BESSEL_J(1, 3)/6"
 
 
 def test_an_elliptic_integral_is_left_without_a_search():
@@ -1227,7 +1241,7 @@ def test_the_manual_rules_search_an_integrand_once_whichever_dummy_it_is_over(
 
 
 def test_a_command_searches_no_integrand_again_over_another_dummy(monkeypatch):
-    """`INT(#e^(-x)/x, x, 1, a)` is asked whether the manual rules reach it for each
+    """`INT(#e^(-x^2)/x, x, 1, a)` is asked whether the manual rules reach it for each
     integral it is split into, over a dummy made for the question: they search once."""
     searched = []
     rules = indefinite._sympy_manualintegrate
@@ -1241,8 +1255,8 @@ def test_a_command_searches_no_integrand_again_over_another_dummy(monkeypatch):
     monkeypatch.setattr(indefinite, "_sympy_manualintegrate", recorded)
     indefinite._integral.forget()
     indefinite.within_reach.forget()
-    assert simp("INT(#e^(-x)/x, x, 1, a)") == (
-        "IF(a < 0, ?, IF(a = 0, -inf, INT(#e^(-x)/x, x, 1, a)))"
+    assert simp("INT(#e^(-x^2)/x, x, 1, a)") == (
+        "IF(a < 0, ?, IF(a = 0, -inf, INT(#e^(-x^2)/x, x, 1, a)))"
     )
     assert searched
     assert len(searched) == len(set(searched))
@@ -1327,8 +1341,8 @@ def test_an_integral_left_standing_over_a_positive_variable_is_not_asked_its_par
 def test_a_denominator_of_several_parametric_factors_is_integrated_factor_by_factor(
     text, expected
 ):
-    """Factors with parameters, other than two linear ones, are integrated as partial
-    fractions over the factors, each a logarithm, or a logarithm and an arctangent, as
+    """Factors with parameters, other than two simple linear ones, are integrated
+    as partial fractions, each a logarithm, or a logarithm and an arctangent, as
     the tables write them. Sympy's logarithmic part finds the residues as the roots of
     one polynomial in the parameters, which takes it minutes for the first of these."""
     assert simp(text) == expected
@@ -1361,8 +1375,8 @@ def test_a_quadratic_of_real_roots_beside_a_parametric_factor_is_written_by_them
 def test_partial_fractions_over_parametric_factors_need_no_resultant(monkeypatch):
     """The factor-by-factor integral differentiates back to the integrand exactly, and
     is found without `ratint_logpart`. That is asked only for a quadratic of real
-    numeric roots, by itself, and for the whole of a denominator of two linear factors,
-    of factors without parameters, or with a factor beyond a quadratic."""
+    numeric roots, by itself, and for the whole of a denominator of two simple linear
+    factors, of factors without parameters, or with a factor beyond a quadratic."""
     x, a, b, c = sp.symbols("x a b c", real=True)
     asked = []
     logpart = rational.ratint_logpart
@@ -1385,6 +1399,7 @@ def test_partial_fractions_over_parametric_factors_need_no_resultant(monkeypatch
     proved(1 / ((x - a) * (x - b) * (x - c)))
     proved(1 / ((x - a) * (x - b) * (x**2 + 1)))
     proved(1 / (x**2 * (x - 1) ** 2 * (x - a)))
+    proved(1 / (x**3 * (a * x + b)**3))
     monkeypatch.setattr(rational, "ratint_logpart", recorded)
     wholes = [(x - a) * (x - b), (x - 1) * (x - 2) * (x - 3)]
     for whole in wholes:
@@ -2154,9 +2169,11 @@ def test_a_definite_integral_of_a_power_uses_its_antiderivative(text, expected):
         ),
         (
             "INT(t^(3/2)*((1 - t)^(7/2) - 1) - (1 - t)^(7/2), t, 0, -3/2)",
-            "625*SQRT(10)/144 - 2/9 + #i*(10230*SQRT(15) + 35*LN(SQRT(10) + SQRT(6))"
-            " - 35*LN(2) - 1152*SQRT(6))/2560",
+            "625*SQRT(10)/144 - 2/9 + #i*(20460*SQRT(15) + 35*LN(SQRT(15) + 4)"
+            " - 2304*SQRT(6))/5120",
         ),
+        ("INT(1/(SQRT(t)*SQRT(1 - t)), t, 0, 2)", "pi - 2*#i*LN(SQRT(2) + 1)"),
+        ("INT(SQRT(t)/SQRT(1 - t), t, 0, x)", "ASIN(SQRT(x)) - SQRT(x - x^2)"),
         # Integrals over a stretch where the integrand is imaginary or crosses a cut.
         (
             "INT(t^(1/2)*(1 - t)^(1/2), t, 0, -2)",
@@ -2169,10 +2186,9 @@ def test_a_definite_integral_of_a_power_uses_its_antiderivative(text, expected):
     ],
 )
 def test_a_definite_integral_across_a_branch_cut_is_the_integral(text, expected):
-    """A value sympy gives as an antiderivative's difference at the ends is refused
-    where quadrature refutes it, and the integral is taken from an antiderivative proved
-    continuous between the ends, imaginary arguments of the inverse functions included.
-    Each value here agrees with quadrature."""
+    """The primitive must be continuous between the ends, imaginary arguments
+    of the inverse functions included. The incomplete beta rule gives such a
+    primitive even where sympy returns a discontinuous one."""
     assert simp(text) == expected
 
 
@@ -2395,6 +2411,7 @@ def test_a_floor_toward_its_endless_jumps_diverges_as_its_argument():
         # The arctangent tends to `pi/2` at the end from inside, and to `-pi/2` beyond.
         ("INT(a*ATAN(TAN(x)), x, 0, pi/2)", "pi^2*a/8"),
         ("INT(a*ATAN(SIN(x)/(COS(x) + 1)), x, 0, pi)", "pi^2*a/4"),
+        ("INT(a*ATAN(SIN(x)/(COS(x) + 1)), x, 0, 3*pi/2)", "pi^2*a/16"),
         # The sign changes at the pole too.
         ("INT(SIGN(1/(x - 1)), x, 0, 3)", "1"),
     ],
@@ -2763,8 +2780,7 @@ def test_an_absolute_value_of_a_parameter_is_integrated_for_each_sign():
 
 
 def test_a_real_integral_over_a_positive_parameter_is_real():
-    """With `t` declared positive, sympy's antiderivative stays off its branch cut and
-    the value is real. Undeclared, it's off by `#i*pi` and the integral stays."""
+    """With `t` declared positive, the convergence condition drops out."""
     text = "INT((x^t - 1)/LN(x), x, 0, 1)"
     assert simp(text, declared("t :epsilon Real (0, inf)")) == "LN(t + 1)"
 

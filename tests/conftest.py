@@ -1,9 +1,9 @@
 """Test-wide configuration, a check that every answer stays readable, and a time limit.
 
 Textual's pilot sleeps 20 ms twice per simulated keystroke, using a wall-clock heuristic
-to guess whether the app has settled. The guess is expensive and unreliable anyway (a
-process descheduled on a busy machine looks idle), so shrink the granularity to make a
-test cost only what its work costs.
+to guess whether the app has settled. Instead yield to the callbacks ready to run:
+posting a key, forwarding it to the focused widget and bubbling it up to the app
+can each take a turn of the event loop.
 
 What pilot.press does guarantee is a drain: every widget's message queue emptied once.
 That is not a layout pass. Showing a widget or setting its height writes a style, and
@@ -11,6 +11,7 @@ the resulting size is assigned later, when the screen is idle, so a test that re
 `size` or `region` must wait for layout - `laid_out` in `screen.py` does that.
 """
 
+import asyncio
 import faulthandler
 import os
 import signal
@@ -19,6 +20,25 @@ import threading
 
 import pytest
 import textual._wait as _wait
+import textual.app
+
+
+async def _between_keys(min_sleep=0, max_sleep=1):
+    loop = asyncio.get_running_loop()
+    if min_sleep or not hasattr(loop, "_ready"):
+        return await _wait.wait_for_idle(min_sleep, max_sleep)
+    # A background task can keep the loop busy indefinitely. As with the
+    # pilot's own idle heuristic, still deliver the next key in that case.
+    for _ in range(50):
+        await asyncio.sleep(0)
+        if not loop._ready:
+            break
+
+
+# App._press_keys uses this reference. Keep Pilot.pause's own idle wait
+# for tests waiting for a worker or a layout, at a shorter interval.
+assert textual.app.wait_for_idle is _wait.wait_for_idle
+textual.app.wait_for_idle = _between_keys
 
 # Read before assigning, so an upstream rename fails loudly rather than silently creating
 # an unused attribute.

@@ -398,6 +398,7 @@ async def test_shift_and_the_arrows_highlight_several_expressions(app):
 async def test_the_other_shift_keys_and_ctrl_a(app):
     async with app.run_test(size=SIZE) as pilot:
         put(app, "x", "y", "z", "w")
+        await pilot.pause()  # Page Up and Page Down use the laid-out height.
         await pilot.press("up", "shift+home")
         assert app.session.selection == [0, 1, 2]
         await pilot.press("shift+end")

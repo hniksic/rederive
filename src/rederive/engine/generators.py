@@ -14,6 +14,7 @@ from math import gcd, lcm
 from typing import NamedTuple
 
 import sympy as sp
+from sympy.core.cache import cacheit
 
 from rederive.engine.reach import EXPANSION, expanded_terms, explodes
 from rederive.engine.signs import real_where_defined
@@ -22,6 +23,7 @@ __all__ = [
     "Quadratic",
     "common_factors",
     "expanded_form",
+    "has_symbols",
     "is_compound",
     "is_kernel",
     "is_polynomial_operation",
@@ -37,6 +39,17 @@ __all__ = [
     "squares_reduced",
     "with_kernel_symbols",
 ]
+
+
+@cacheit
+def has_symbols(expression: sp.Basic) -> bool:
+    """Whether a scalar has any free symbols.
+
+    The writer and the coordinate table both ask at each level of a
+    nested expression. Remember the boolean for the command instead
+    of gathering the entire set of symbols on every visit.
+    """
+    return bool(expression.free_symbols)
 
 
 def rational_gcd(coefficients: Sequence[sp.Rational]) -> sp.Rational:

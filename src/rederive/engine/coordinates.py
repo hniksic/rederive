@@ -28,7 +28,7 @@ from rederive.engine import reach, sealing
 from rederive.engine.expanding import _BOUND
 from rederive.engine.exponentials import is_exponential, primitive_power
 from rederive.engine.generators import (
-    is_kernel, is_polynomial_operation, monic_reduced, operands, square_of,
+    has_symbols, is_kernel, is_polynomial_operation, monic_reduced, operands, square_of,
 )
 from rederive.engine.reach import EXPANSION, POWER_BITS, expanded_terms
 from rederive.engine.sealing import Sealed, kernel_of, variables
@@ -456,7 +456,7 @@ class Calls:
             return None
         if arg not in self._polynomials:
             value = None
-            if arg.free_symbols and not arg.has(*_BOUND):
+            if has_symbols(arg) and not arg.has(*_BOUND):
                 try:
                     symbols, names = _generators((arg,))
                     poly = _polynomial(arg.xreplace(names), _ring(len(symbols)))
@@ -496,7 +496,7 @@ class Calls:
         inner = kernel_of(value)
         if inner.is_Atom or sealing.kind(inner) in (sealing.ANSWER, sealing.CALCULUS):
             return value
-        if not isinstance(inner, (sp.Function, sp.Pow)) or not inner.free_symbols:
+        if not isinstance(inner, (sp.Function, sp.Pow)) or not has_symbols(inner):
             return value
         args = inner.args
         if isinstance(inner, sp.Pow) and inner.base.is_Rational and is_exponential(inner):

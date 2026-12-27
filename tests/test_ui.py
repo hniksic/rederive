@@ -51,8 +51,7 @@ def authored(app, *texts):
 
     The Author line just hands its text to `Session.author`, so this leaves the same
     worksheet, with the last entry selected and the panes painted. Use it for setup
-    when the keys under test come afterwards: each key pressed through the pilot waits
-    for the app to go idle, so typing a six-key line costs ~70ms versus ~1ms here.
+    when the keys under test come afterwards, to spare the app handling each key.
     Type the line for real when it ends in `=` (the Author line does more with it), or
     when the Author line itself or the layout it leaves is what's being tested.
     """
@@ -2398,6 +2397,7 @@ async def test_the_constants_are_italic_on_the_line_too(app):
         await pilot.press("a", "alt+e", "^", "alt+i", "e", "i")
         # The line keeps the glyphs, which is what makes them read as the constants.
         assert prompt(app)[1] == "ê^îei"
+        await laid_out(pilot, app, "#prompt-text")
         assert italics(line(app).render_line(0)) == ["e", "i"]
 
 
@@ -2821,6 +2821,7 @@ async def test_the_page_keys_walk_a_paneful_at_a_time(app):
     async with app.run_test(size=(80, 25)) as pilot:
         # Twenty-five rows leave a twenty-row pane, as in the original.
         authored(app, *(str(number) for number in range(1, 31)))
+        await pilot.pause()
         await pilot.press("j", *"20", "enter")
         await pilot.press("pageup")
         assert selected_number(app) == 11
@@ -2840,6 +2841,7 @@ async def test_the_page_keys_walk_a_paneful_at_a_time(app):
 async def test_the_page_keys_walk_under_a_prompt_line_too(app):
     async with app.run_test(size=(80, 25)) as pilot:
         authored(app, *(str(number) for number in range(1, 31)))
+        await pilot.pause()
         await pilot.press("j", *"20", "enter")
         await pilot.press("s")
         assert prompt(app)[1] == "#20"
@@ -2851,6 +2853,7 @@ async def test_the_page_keys_walk_under_a_prompt_line_too(app):
 async def test_the_page_keys_label_a_dialogs_field_too(app):
     async with app.run_test(size=(80, 25)) as pilot:
         authored(app, *(str(number) for number in range(1, 31)))
+        await pilot.pause()
         await pilot.press("j", *"20", "enter")
         await pilot.press("r")
         assert band(app) == [" REMOVE: Start: 20     End: 20"]
@@ -3115,6 +3118,7 @@ async def test_a_scroll_stops_at_either_end_of_the_render(app):
 async def test_a_narrow_entry_has_nowhere_to_scroll_to(app):
     async with app.run_test() as pilot:
         await author(pilot, "x+1")
+        await pilot.pause()
         await pilot.press("ctrl+right")
         assert work_area(app) == ["#1:  x + 1"]
 

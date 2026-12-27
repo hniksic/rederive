@@ -8,11 +8,13 @@ only if it is proved continuous between the endpoints.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import lru_cache
 
 import sympy as sp
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
 from rederive.engine.branches import RealPower
+from rederive.engine.fresh import forgotten
 from rederive.engine.integration.waves import waving, zeros_between, zeros_in_a_period
 from rederive.engine.rewriting import Rewrite, attempt, rationalized
 
@@ -652,12 +654,18 @@ def _pins(
     return found or None
 
 
+# The same case can occur in several regions of a Piecewise, then again
+# when picking a single formula or comparing two methods' answers.
+@lru_cache(maxsize=256)
 def holds(case: sp.Basic, integrand: sp.Basic, variable: sp.Basic) -> bool:
     """Whether this unconditional case's derivative is proved equal to the integrand."""
     if case.has(sp.Piecewise):
         return False
     difference = attempt(case, lambda c: sp.diff(c, variable) - integrand)
     return difference is not None and proved_zero(difference)
+
+
+forgotten(holds.cache_clear)
 
 
 #: Size limit, in operations, for a difference passed to `sympy.simplify` after the

@@ -291,7 +291,9 @@ def sympy_of(value: object) -> object:
     if kind is bool:
         return sp.true if value else sp.false
     if kind is Fraction:
-        return sp.Rational(value.numerator, value.denominator)
+        # Both representations are reduced. A second gcd on, say, the
+        # numerator and denominator of (100001/100000)^100000 takes seconds.
+        return sp.Rational.from_coprime_ints(value.numerator, value.denominator)
     if kind is NativeVector:
         return value.vector()
     if kind is NativeAssignment or kind is Assigned:
@@ -327,7 +329,7 @@ def _integer(value: sp.Integer) -> int:
 
 
 def _fraction(value: sp.Rational) -> Fraction:
-    return Fraction(value.p, value.q)
+    return Fraction(value)
 
 
 _NATIVE = {

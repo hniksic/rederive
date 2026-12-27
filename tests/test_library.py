@@ -1957,7 +1957,7 @@ LIBRARY_CASES = [
         # The terms of `1 - STEP(t - 1)` diverge, but not the integral.
         (
             "LAPLACE(STEP(1 - t)/(t - 2)^2, t, s)",
-            "LAPLACE((SIGN(1 - t) + 1)/(2*(t - 2)^2), t, s)",
+            "#e^(-s) + s*#e^(-2*s)*(EI(2*s) - EI(s)) - 1/2",
         ),
     ),
     (
