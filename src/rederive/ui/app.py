@@ -3283,10 +3283,17 @@ class RederiveApp(App[None]):
         self.helping = Helping(self.mode, self.message)
         self.mode = MODE_HELP
         self._close_list()
-        self.push_screen(
-            HelpScreen(helps.document(), self.settings, place, line, read),
-            self._help_closed,
-        )
+
+        async def show_help() -> None:
+            # The panes need their sizes to restore their scroll positions.
+            # Keep the first layout off screen until both are in place.
+            with self.batch_update():
+                await self.push_screen(
+                    HelpScreen(helps.document(), self.settings, place, line, read),
+                    self._help_closed,
+                )
+
+        self.call_next(show_help)
 
     def _help_closed(self, closed: Closed | None) -> None:
         """Return to what help was opened from; the next Help opens where it left.

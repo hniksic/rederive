@@ -110,6 +110,30 @@ async def test_tree_position_survives_search_history_and_reopening(app):
         assert help.tree.highlighted == 14 and help.tree.scroll_y == top
 
 
+async def test_reopening_restores_both_panes_before_the_first_frame(app, monkeypatch):
+    async with app.run_test(size=(100, 18)) as pilot:
+        help = await opened(pilot, "help:basics/table")
+        help.page.scroll_end(animate=False, immediate=True)
+        tree, page = help.tree.scroll_y, help.page.scroll_y
+        assert tree > 0 and page > 0
+        await pilot.press("escape")
+        await idle(pilot)
+
+        frames = set()
+
+        def record():
+            # Textual calls the hook even for updates suppressed by a batch.
+            screen = app.screen
+            if isinstance(screen, HelpScreen) and not app._batch_count:
+                frames.add(
+                    (screen.tree.scroll_y, screen.page.scroll_y, screen.tree.has_focus)
+                )
+
+        monkeypatch.setattr(app, "post_display_hook", record)
+        await opened(pilot)
+        assert frames == {(tree, page, True)}
+
+
 async def test_resize_and_expansion_keep_the_active_rows_in_view(app):
     async with app.run_test(size=(100, 32)) as pilot:
         help = await opened(pilot, "help:basics/page-16")
