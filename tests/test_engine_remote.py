@@ -143,12 +143,8 @@ def a_worker_that_is_still_starting(engine):
 
 @pytest.fixture(scope="module")
 def remote():
-    """A worker shared by every test that only wants answers from it.
-
-    Capped, because one test computes a hostile expression, and polled often enough
-    that the cap stops a runaway in time.
-    """
-    engine = RemoteEngine(cap=SMALL_CAP, period=0.05)
+    """A worker with the app's normal memory cap, shared by tests that only want answers."""
+    engine = RemoteEngine()
     engine.start()
     yield engine
     engine.shutdown()
@@ -156,7 +152,7 @@ def remote():
 
 @pytest.fixture
 def mortal():
-    """Make workers private to one test, for tests that kill them."""
+    """Make workers private to one test."""
     engines = []
 
     def make(**arguments):
@@ -204,8 +200,7 @@ async def test_the_relation_comes_back_from_the_child(remote):
 
 
 async def test_the_form_of_a_plot_comes_back_from_the_child(mortal):
-    # A worker of its own, since finding a closed form converts it for numpy, which
-    # takes more memory than the shared worker's cap allows.
+    # Keep numpy, which the closed-form conversion imports, in this worker.
     engine = mortal()
     form = await engine.plot_form(tree("x^2 + 2*x - x"), Context())
     assert (form.text, form.variables, form.pointwise) == ("x^2 + x", ("x",), False)
@@ -419,7 +414,7 @@ async def test_a_worker_that_will_not_start_puts_the_proxy_down(monkeypatch, mor
 # -- a hostile expression, never run without a cap ---------------------------
 
 
-async def test_a_hostile_power_comes_back_inert_and_the_session_stands(remote):
+async def test_a_hostile_power_comes_back_inert_and_the_session_stands(mortal):
     """`10^10^10` is returned unevaluated without killing the worker.
 
     Sympy evaluates `Integer**Integer` on construction, which here would mean ten
@@ -427,10 +422,12 @@ async def test_a_hostile_power_comes_back_inert_and_the_session_stands(remote):
     the power as written. The cap is a precaution; the test asserts it isn't needed:
     the worker survives and the session remains usable.
     """
-    starts = remote.starts
-    session = Session(runner=remote)
+    engine = mortal(cap=SMALL_CAP, period=0.05)
+    engine.start()
+    starts = engine.starts
+    session = Session(runner=engine)
     session.author("10^10^10")
     assert (await session.simplify("#1")).text == "10^10000000000"
     session.author("2 + 3")
     assert (await session.simplify("#3")).text == "5"
-    assert remote.starts == starts
+    assert engine.starts == starts
