@@ -183,8 +183,7 @@ on the original expression.
 
 ## The 3D window
 
-Drag to rotate the view. Use the fields at the top to change the part of
-the surface you see.
+Use the fields at the top to change the part of the surface you see.
 
 | Key | Action |
 |---|---|

@@ -16,9 +16,13 @@
 You can refer to an earlier expression by number. If #3 is `x + 1`,
 entering `#3^2` gives `(x + 1)^2`.
 
-By default, SIN, Sin and sin are the same function. Each letter is a separate
-variable, so `ax` means a times x. Rederive recognizes built-in names and names
-you've defined as whole words. To read all names this way, set
+By default, function names are case-insensitive. For example, SIN, Sin and
+sin are equivalent. Use uppercase for CHI, GAMMA and ZETA, since `chi` and
+`Chi` denote the Greek letters χ and Χ.
+
+Each letter is a separate variable, so `ax` means a times x. Rederive
+recognizes built-in names and names you've defined as whole words. To
+read all names this way, set
 [Options Input](help:settings/numbers-input-and-display) Mode to Word.
 
 `e` and `i` are variables like any other. The constants are written `#e` and `#i`.
@@ -60,7 +64,8 @@ and [sets](help:functions/sets).
 | `true`, `false` | | the truth values |
 | `unit_circle` | | an unspecified point on the complex unit circle |
 | `?` | | an undefined result, as in `0/0` |
-| `@n1`, `@n2`, ... | | an arbitrary integer. For example, `x = pi @n1` represents all solutions of `SIN(x) = 0` |
+| `@1`, `@2`, ... | | an arbitrary constant. `x = @1` means any value of x is a solution |
+| `@n1`, `@n2`, ... | | an arbitrary integer. `x = pi @n1` represents all solutions of `SIN(x) = 0` |
 
 Type Greek letters by name, e.g. `alpha` or `Omega`, or hold Alt and press
 one of the keys below.

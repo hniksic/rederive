@@ -1,6 +1,23 @@
 # Programming
 
-Define a function with Author. To try it, enter a call and use Simplify.
+A program can assign values to variables, test conditions, repeat statements
+and return a result. You can enter it directly on the worksheet or use it
+as the body of a function.
+
+This program finds the first power of two greater than 1000.
+
+```program
+PROG(
+  n := 1,
+  LOOP(
+    n := 2n,
+    IF(n > 1000, RETURN n)))
+```
+
+Press Ctrl-Enter to run it. The result is `1024`.
+
+`PROG` executes statements in order. `LOOP` repeats them until `exit` or
+`RETURN`. Variables assigned on the worksheet retain their values.
 
 ## Defining functions and variables
 
@@ -64,7 +81,7 @@ ROOTS(1, -3, 2)       [2, 1]
 ```
 
 LOOP repeats a sequence of statements. This function counts how many
-steps it takes to reach 1. The counter k starts at 0.
+steps it takes to reach 1.
 
 ```program
 COLLATZ(n, k := 0) :=
@@ -88,7 +105,7 @@ a PROG, `exit` resumes execution at the next statement after the loop.
 | `PROG(s, t, ...)` | run the statements in order and return the last result |
 | `LOOP(s, t, ...)` | repeat the statements until exit or RETURN |
 | `MAP(u, k, ...)` | run u for each k and return true |
-| `RETURN u` | return u from the current function |
+| `RETURN u` | return u from the current function or, at the top level, end the computation with result u |
 | `exit` | leave the innermost LOOP or PROG |
 | `ASSIGN(v, u)` | assign u to the variable that v holds: after `v := z`, `ASSIGN(v, 7)` sets z |
 | `DISPLAY(u)` | add u to the worksheet as a line of text |

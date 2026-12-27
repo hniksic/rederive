@@ -362,8 +362,7 @@ name. A new session restores the original definitions.
 - [Special functions](#special-functions)
 - [Probability and statistics](#probability-and-statistics)
 
-Search for a function by name to jump to its row. The tables marked
-**Helpers** describe functions used in other library definitions.
+Tables marked **Helpers** describe functions used in other library definitions.
 
 ### Number theory and combinatorics
 
@@ -372,7 +371,7 @@ DIVISORS(12)          [1, 2, 3, 4, 6, 12]
 PARTS_LIST(4)         [1, 1, 2, 3, 5]
 ```
 
-| Divisors and primes | Meaning |
+| Divisors and primes | |
 |---|---|
 | `DIVISORS(n)` | positive divisors of the positive integer n, in increasing order |
 | `DIVISOR_TAU(n)` | number of positive divisors of n |
@@ -385,7 +384,7 @@ PARTS_LIST(4)         [1, 1, 2, 3, 5]
 | `PRIMEPI(x)`, `PRIMEPI(x, d, a)` | count of primes up to and including x. For d > 1, counts primes in a, a + d, a + 2d, … |
 | `EXTENDED_GCD(a, b)` | `[g, [x, y]]` with g the greatest common divisor and ax + by = g. Also accepts Gaussian integers |
 
-| Modular arithmetic | Meaning |
+| Modular arithmetic | |
 |---|---|
 | `SOLVE_MOD(u, x, m)` | vector of solutions of the linear equation u in x modulo m, or `[]` if none |
 | `CRT(a, m)` | least nonnegative integer with the remainders in vector a modulo the corresponding pairwise coprime moduli in m |
@@ -393,14 +392,14 @@ PARTS_LIST(4)         [1, 1, 2, 3, 5]
 | `SQUARE_ROOT(a, p)` | one square root of a modulo the prime p, or `?` if none |
 | `PRIMITIVE_ROOT(n)`, `PRIMITIVE_ROOT(n, a)` | least primitive root modulo n, or `?` if none. With a, starts the search at a and can return a value larger than n |
 
-| Fractions | Meaning |
+| Fractions | |
 |---|---|
-| `FAREY(n)` | reduced fractions from 0 to 1 with denominator at most n, in order. Omits 0 and includes 1 |
+| `FAREY(n)` | Farey sequence of order n, excluding 0 |
 | `CONTINUED_FRACTION(x, n)` | `FLOOR(x)` and the next n partial quotients of the continued fraction of x |
 | `CONVERGENTS(x, k)` | continued fraction convergents from index 0 through k. Stops early at the exact value |
 | `CONVERGENT(x, k)` | last entry of `CONVERGENTS(x, k)`. Index 0 gives `FLOOR(x)` |
 
-| Integer sequences | Meaning |
+| Integer sequences | |
 |---|---|
 | `FIBONACCI(n)` | nth Fibonacci number, starting with 0, 1 at indices 0, 1 |
 | `LUCAS(n)` | nth Lucas number, starting with 2, 1 |
@@ -415,16 +414,16 @@ RECURRENCE(v SUB 1 + v SUB 2, v, [1, 0], 8)
     [0, 1, 1, 2, 3, 5, 8, 13]
 ```
 
-| Mersenne primes | Meaning |
+| Mersenne primes | |
 |---|---|
 | `LUCAS_LEHMER(p)` | Lucas–Lehmer test for primality of 2^p − 1, for odd prime p |
 | `NEXT_MERSENNE_DEGREE(n)` | smallest exponent p above n for which 2^p − 1 is prime |
-| `MERSENNE_LIST(n)` | first n such exponents, starting at 2. Searches for them as it goes |
+| `MERSENNE_LIST(n)` | first n Mersenne prime exponents, computed by search |
 | `MERSENNE_DEGREE(n)` | nth exponent from a fixed table of 39 entries |
 | `MERSENNE(n)` | nth Mersenne prime, using the same table |
 | `PERFECT(n)` | even perfect number corresponding to the nth Mersenne prime |
 
-| Counting and polynomials | Meaning |
+| Counting and polynomials | |
 |---|---|
 | `CATALAN(n)` | nth Catalan number, `COMB(2n, n)/(n + 1)` |
 | `BELL(n)` | number of partitions of an n-element set |
@@ -438,7 +437,7 @@ RECURRENCE(v SUB 1 + v SUB 2, v, [1, 0], 8)
 | `EULER(n)`, `EULER_POLY(n, x)` | nth Euler number and polynomial. The odd-indexed numbers vanish |
 | `CYCLOTOMIC(n, x)` | monic polynomial whose roots are the primitive nth roots of unity |
 
-| Figurate numbers | Meaning |
+| Figurate numbers | |
 |---|---|
 | `POLYGONAL(n, p)` | nth p-gonal number, e.g. p = 4 gives n² |
 | `POLYGONAL_PYRAMID(n, p, d)` | nth d-dimensional pyramidal number based on a p-gon |
@@ -453,11 +452,11 @@ RECURRENCE(v SUB 1 + v SUB 2, v, [1, 0], 8)
 
 ### Algebra and approximation
 
-| Solving equations | Meaning |
+| Solving equations | |
 |---|---|
 | `NEWTON(u, x, x0, n)` | n steps of Newton's method for u = 0 starting at x0. Returns all n + 1 values, including x0 |
 | `NEWTONS(u, x, x0, n)` | Newton's method for a system. Give vectors of expressions, variables and starting values. Each row is an iterate |
-| `FIXED_POINT(g, x, x0, n)` | vector starting at x0 and applying g to the previous value n times to approximate a solution of x = g(x) |
+| `FIXED_POINT(g, x, x0, n)` | vector of x0 followed by n fixed-point iterates of g |
 
 Omit n in these three functions to iterate until a value repeats.
 
@@ -466,7 +465,7 @@ NEWTON(x^2 - 2, x, 1, 3)    [1, 3/2, 17/12, 577/408]
 FIXED_POINT(x/2 + 1, x, 0, 3)    [0, 1, 3/2, 7/4]
 ```
 
-| Inverses and series | Meaning |
+| Inverses and series | |
 |---|---|
 | `INVERSE(u, x)` | inverse function of u, expressed in x |
 | `TAYLOR_SOLVE(u, x, y, x0, y0, n)` | Taylor polynomial through degree n for y as a function of x near (x0, y0) on u = 0 |
@@ -475,14 +474,14 @@ FIXED_POINT(x/2 + 1, x, 0, 3)    [0, 1, 3/2, 7/4]
 | `PADE(y, x, x0, n, d)` | Padé approximant at x0 with numerator degree at most n and denominator degree at most d |
 | `CHEBYSHEV_T_SERIES(u, x, a, b, k, n)` | expands the degree n Taylor polynomial about the midpoint of [a, b] in Chebyshev polynomials and keeps degrees 0 through k |
 
-| Polynomials and interpolation | Meaning |
+| Polynomials and interpolation | |
 |---|---|
 | `POLY_DEGREE(u, x)` | degree of u in x. Gives −1 for the zero polynomial |
 | `POLY_COEFF(u, x, n)` | coefficient of x^n in u |
 | `POLY_INTERPOLATE(A, x)` | Lagrange polynomial in x through the points given as rows of A |
 | `POLY_INTERPOLATE_EXPRESSION(u, x, a)` | polynomial interpolating u at the x values in vector a |
 
-| Helpers | Meaning |
+| Helpers | |
 |---|---|
 | `NEWTON_AUX(A, x, x0, n)` | Newton iterates from the Jacobian augmented with the column of expressions |
 | `TAYLOR_SOLVE_AUX(x, y, x0, y0, n, v)` | builds the implicit Taylor polynomial from the slope v by repeated differentiation |
@@ -491,9 +490,9 @@ FIXED_POINT(x/2 + 1, x, 0, 3)    [0, 1, 3/2, 7/4]
 
 ### Linear algebra
 
-| Matrices and eigenvectors | Meaning |
+| Matrices and eigenvectors | |
 |---|---|
-| `MINOR(A, i, j)` | the matrix left after deleting row i and column j. Use `DET(MINOR(A, i, j))` for its determinant |
+| `MINOR(A, i, j)` | matrix A with row i and column j removed |
 | `COFACTOR(A, i, j)` | determinant of that submatrix, negated if i + j is odd |
 | `ADJOINT(A)` | classical adjugate of A, the transpose of its cofactor matrix |
 | `NULL_SPACE(A)` | matrix whose columns form a basis for the solutions of Ax = 0. Gives `[]` if the only solution is zero |
@@ -505,7 +504,7 @@ FIXED_POINT(x/2 + 1, x, 0, 3)    [0, 1, 3/2, 7/4]
 
 The element operations also work on matrices, where each element is a row.
 
-| Elements and rows | Meaning |
+| Elements and rows | |
 |---|---|
 | `SWAP_ELEMENTS(v, i, j)` | exchanges elements i and j |
 | `SCALE_ELEMENT(v, i, s)` | multiplies element i by s |
@@ -516,7 +515,7 @@ The element operations also work on matrices, where each element is a row.
 | `PARTITION(v, n, d)` | groups n consecutive elements at a time, advancing by d (default n). Drops incomplete groups |
 | `APPEND_COLUMNS(...)` | joins matrices side by side, treating vectors alongside a matrix as columns. With only vectors, concatenates them into one vector |
 
-| Coordinates | Meaning |
+| Coordinates | |
 |---|---|
 | `JACOBIAN(u, α)` | matrix of partial derivatives of the components of u, one column per variable in α |
 | `COVARIANT_METRIC_TENSOR(A)` | transpose of the Jacobian A multiplied by A |
@@ -535,24 +534,23 @@ IMP_DIF(x^2 + y^2 - 1, x, y)    -x/y
 
 The tangent and perpendicular functions give y as a function of x.
 Curvature is signed, using the first and second derivatives of y with
-respect to x. An osculating circle is the circle with the same tangent
-and curvature at the point of contact.
+respect to x.
 
-| Graphs and surfaces | Meaning |
+| Graphs and surfaces | |
 |---|---|
 | `TANGENT(y, x, x0)` | tangent line at x0. Use `inf` or `-inf` for an asymptote |
 | `PERPENDICULAR(y, x, x0)` | normal line at x0 |
 | `CURVATURE(y, x)` | signed curvature of the graph of y |
 | `CENTER_OF_CURVATURE(y, x)` | coordinates of the center of the osculating circle |
 | `OSCULATING_CIRCLE(y, x, θ)` | point at angle θ on the osculating circle at x |
-| `TANGENT_PLANE(u, v, v0)` | left side of the tangent plane equation at v0 on the surface u = 0 in variables v. Set the result equal to zero |
+| `TANGENT_PLANE(u, v, v0)` | expression in v that vanishes on the tangent plane to u = 0 at v0 |
 | `NORMAL_LINE(u, v, v0, t)` | point at parameter t on the normal through v0 in the direction of the gradient of u |
 
 For a parametric curve give v as [x(t), y(t)]. For a polar curve give
 the radius r as a function of θ. For an implicit curve give the expression
 u whose zero set is the curve.
 
-| Parametric curves | Meaning |
+| Parametric curves | |
 |---|---|
 | `PARA_DIF(v, t, n)` | nth derivative of y with respect to x along v. Defaults to the first derivative |
 | `PARA_TANGENT(v, t, t0, x)`, `PARA_PERPENDICULAR(v, t, t0, x)` | tangent and normal lines at t = t0 |
@@ -560,7 +558,7 @@ u whose zero set is the curve.
 | `PARA_CENTER_OF_CURVATURE(v, t)` | center of curvature at t |
 | `PARA_OSCULATING_CIRCLE(v, t, t0, φ)` | osculating circle at t0, parametrized by φ |
 
-| Polar curves | Meaning |
+| Polar curves | |
 |---|---|
 | `POLAR_DIF(r, θ, n)` | nth Cartesian derivative of y with respect to x. Defaults to the slope |
 | `POLAR_TANGENT(r, θ, θ0, x)`, `POLAR_PERPENDICULAR(r, θ, θ0, x)` | tangent and normal lines at angle θ0 |
@@ -568,7 +566,7 @@ u whose zero set is the curve.
 | `POLAR_CENTER_OF_CURVATURE(r, θ)` | Cartesian coordinates of the center of curvature |
 | `POLAR_OSCULATING_CIRCLE(r, θ, θ0, φ)` | osculating circle at θ0, parametrized by φ |
 
-| Implicit curves | Meaning |
+| Implicit curves | |
 |---|---|
 | `IMP_DIF(u, x, y, n)` | nth derivative of y with respect to x on u = 0. Defaults to the first derivative |
 | `IMP_TANGENT(u, x, y, x0, y0)`, `IMP_PERPENDICULAR(u, x, y, x0, y0)` | tangent and normal lines at (x0, y0) |
@@ -576,10 +574,10 @@ u whose zero set is the curve.
 | `IMP_CENTER_OF_CURVATURE(u, x, y)` | center of curvature at (x, y) |
 | `IMP_OSCULATING_CIRCLE(u, x, y, x0, y0, θ)` | osculating circle at (x0, y0), parametrized by θ |
 
-| Limits, sums and integrals | Meaning |
+| Limits, sums and integrals | |
 |---|---|
 | `LIM2(u, x, y, x0, y0)` | limit along lines through (x0, y0) of slope `@1`. Agreement along lines alone cannot establish a two-variable limit |
-| `RATIO_TEST(t, n)` | limit of the absolute ratio of successive terms of a series. A value below 1 implies absolute convergence |
+| `RATIO_TEST(t, n)` | limit of the absolute ratio of successive terms |
 | `PROVE_SUM(t, k, a, n, s)` | checks the formula s for the sum of t from k = a to n. Returns the errors in the base case and induction step, both zero for a proof |
 | `INT_PARTS(u, v, x)` | integrates the product uv by parts, differentiating u and integrating v |
 | `DEF_INT_PARTS(u, v, x, a, b)` | integration by parts on [a, b], taking the endpoint limits from inside |
@@ -590,7 +588,7 @@ For lengths, areas and volumes in the next two tables, an extra final
 argument gives a density to integrate. It defaults to 1. For example,
 `PARA_ARC_LENGTH([t, 0], t, 0, 2, t)` integrates t along the segment.
 
-| Length and area | Meaning |
+| Length and area | |
 |---|---|
 | `ARC_LENGTH(y, x, a, b)` | length of the graph of y from x = a to b |
 | `PARA_ARC_LENGTH(v, t, a, b)` | length of a parametric curve in two or more dimensions from t = a to b |
@@ -601,7 +599,7 @@ argument gives a density to integrate. It defaults to 1. For example,
 | `AREA_CENTROID(x, a, b, y, c, d)` | center of mass [x, y] of the region |
 | `AREA_INERTIA(x, a, b, y, c, d)` | 2 by 2 inertia tensor about the origin, divided by the total mass |
 
-| Volume | Meaning |
+| Volume | |
 |---|---|
 | `VOLUME(x, a, b, y, c, d, z, e, f)` | volume over the region given as for AREA, with z from e to f. Integrates z first |
 | `CYLINDRICAL_VOLUME(r, a, b, θ, c, d, z, e, f)` | volume in cylindrical coordinates. Integrates radius first, then angle, then height |
@@ -609,27 +607,27 @@ argument gives a density to integrate. It defaults to 1. For example,
 | `VOLUME_CENTROID(x, a, b, y, c, d, z, e, f)` | center of mass [x, y, z] of the solid |
 | `VOLUME_INERTIA(x, a, b, y, c, d, z, e, f)` | 3 by 3 inertia tensor about the origin, divided by the total mass |
 
-| Solids of revolution | Meaning |
+| Solids of revolution | |
 |---|---|
 | `VOLUME_OF_REVOLUTION(y, x, a, b)`, `VOLUMEY_OF_REVOLUTION(y, x, a, b)` | volume swept out by the region under y on [a, b] about the x-axis and y-axis respectively |
 | `AREA_OF_REVOLUTION(y, x, a, b)`, `AREAY_OF_REVOLUTION(y, x, a, b)` | surface area swept out by the graph about the x-axis and y-axis respectively. Use nonnegative radii |
 
-| Transforms | Meaning |
+| Transforms | |
 |---|---|
 | `LAPLACE(y, t, s)` | Laplace transform of y from t to s |
 | `INVERSE_LAPLACE(y, s, t)` | inverse Laplace transform from s to t |
 | `FOURIER(y, t, a, b, n)` | Fourier series through harmonic n, taking [a, b] as one period |
 
-| Numerical calculus and data | Meaning |
+| Numerical calculus and data | |
 |---|---|
 | `DIF_NUMERIC(y, x, x0, h, n)` | centered difference estimate of the nth derivative at x0 with spacing h. Defaults to n = 1 |
 | `LEFT_RIEMANN(u, x, a, b, n)` | left endpoint sum for the integral over n equal subintervals of [a, b] |
 | `DIF_DATA(A)`, `DIF2_DATA(A)` | first and second derivatives from successive triples of [x, y] rows. Returns the x values paired with the estimates |
 | `INT_DATA(A)` | cumulative trapezoidal integral from [x, y] rows. Pairs each x with the integral so far, starting at zero |
-| `SMOOTH_VECTOR(v)` | replaces each interior value by the mean of it and its two neighbors. Leaves both ends unchanged |
+| `SMOOTH_VECTOR(v)` | replaces each interior value by the mean of it and its two neighbors |
 | `SMOOTH_COLUMN(A, j)` | applies the same smoothing to column j of A |
 
-| Helpers | Meaning |
+| Helpers | |
 |---|---|
 | `default1` | variable supplying the default derivative order and density, initially 1 |
 | `LINE_AUX(a, b, m, x)` | line of slope m through (a, b), evaluated at x |
@@ -642,10 +640,10 @@ argument gives a density to integrate. It defaults to 1. For example,
 
 ### Differential and recurrence equations
 
-Write y′ for dy/dx. In the first table, the functions ending in `_GEN`
-give a general solution with constant c. Their partners use the initial
-value y(x0) = y0. A solution may be implicit. A method that doesn't
-apply can return the string `"inapplicable"`.
+In the first table, functions ending in `_GEN` give a general solution
+with constant c. Their partners use the initial value y(x0) = y0. A
+solution may be implicit. A method that doesn't apply can return the
+string `"inapplicable"`.
 
 ```examples
 DSOLVE1(2*x*y, 1 + x^2, x, y, 0, 1)    x^2 y + y = 1
@@ -653,7 +651,7 @@ DSOLVE2_BV(0, 1, 0, x, 0, 0, pi/2, 1)    SIN(x)
 RK([y], [x, y], [0, 1], 1, 1)    [[0, 1], [1, 65/24]]
 ```
 
-| First-order equations | Meaning |
+| First-order equations | |
 |---|---|
 | `DSOLVE1(p, q, x, y, x0, y0)`, `DSOLVE1_GEN(p, q, x, y, c)` | solves p dx + q dy = 0 by trying an integrating factor, homogeneity, separation and generalized homogeneity. For y′ = r use p = −r and q = 1 |
 | `LINEAR1(p, q, x, y, x0, y0)`, `LINEAR1_GEN(p, q, x, y, c)` | solves the linear equation y′ + p(x)y = q(x) |
@@ -661,14 +659,14 @@ RK([y], [x, y], [0, 1], 1, 1)    [[0, 1], [1, 65/24]]
 | `SEPARABLE(p, q, x, y, x0, y0)`, `SEPARABLE_GEN(p, q, x, y, c)` | solves y′ = p(x)q(y) by integrating 1/q with respect to y |
 | `SEP(p, q, x, y, x0, y0)`, `SEP_GEN(p, q, x, y, c)` | solves p dx + q dy = 0 by separating the factors of −p/q |
 | `EXACT(p, q, x, y, x0, y0)`, `EXACT_GEN(p, q, x, y, c)` | solves p dx + q dy = 0 when the partial derivatives of p in y and q in x agree |
-| `INTEGRATING_FACTOR(p, q, x, y, x0, y0)`, `INTEGRATING_FACTOR_GEN(p, q, x, y, c)` | solves p dx + q dy = 0 using a factor depending on y alone or x alone. Returns the solution equation |
+| `INTEGRATING_FACTOR(p, q, x, y, x0, y0)`, `INTEGRATING_FACTOR_GEN(p, q, x, y, c)` | solves p dx + q dy = 0 using a factor depending on y alone or x alone |
 | `HOMOGENEOUS(r, x, y, x0, y0)`, `HOMOGENEOUS_GEN(r, x, y, c)` | solves y′ = r when r depends only on y/x |
 | `GEN_HOM(r, x, y, x0, y0)`, `GEN_HOM_GEN(r, x, y, c)` | looks for a constant k making y′ = r separable by substituting y x^k |
 | `FUN_LIN_CCF(r, p, q, k, x, y, x0, y0)`, `FUN_LIN_CCF_GEN(r, p, q, k, x, y, c)` | solves y′ = r when r is a function of px + qy + k |
 | `LIN_FRAC(r, a, b, d, p, q, k, x, y, x0, y0)`, `LIN_FRAC_GEN(r, a, b, d, p, q, k, x, y, c)` | solves y′ = r when r depends on (ax + by + d)/(px + qy + k). The two lines must intersect in a single point |
 | `ALMOST_LIN(r, b, p, q, x, y, x0, y0)`, `ALMOST_LIN_GEN(r, b, p, q, x, y, c)` | solves r y′ + p(x)b(y) = q(x) by changing variable to b(y) when b′(y)/r is independent of y |
 
-| Other first-order methods | Meaning |
+| Other first-order methods | |
 |---|---|
 | `CLAIRAUT(p, q, x, y, v, c)` | for p(xv − y) = q(v) with v = y′, returns the family obtained by setting v = c and the condition for its envelope |
 | `MONOMIAL_TEST(p, q, x, y)` | seeks an integrating factor of the form x^a y^b for p dx + q dy = 0 |
@@ -679,18 +677,18 @@ The three DSOLVE2 functions solve y″ + p y′ + q y = r.
 They require p²/4 − q + p′/2 to be constant. For independent constants
 in Character mode use names such as a and b. Typing `c2` means 2 times c.
 
-| Second-order equations | Meaning |
+| Second-order equations | |
 |---|---|
 | `DSOLVE2(p, q, r, x, c1, c2)` | general solution for y with constants c1 and c2 |
 | `DSOLVE2_IV(p, q, r, x, x0, y0, v0)` | solution with value y0 and slope v0 at x0 |
 | `DSOLVE2_BV(p, q, r, x, x0, y0, x2, y2)` | solution passing through (x0, y0) and (x2, y2) |
-| `AUTONOMOUS(r, v)` | reduces y″ = r(y, v) with v = y′ to first order. Returns r/v, the right side of dv/dy |
+| `AUTONOMOUS(r, v)` | reduces y″ = r(y, v) to dv/dy = r/v, where v = y′ |
 | `AUTONOMOUS_CONSERVATIVE(q, x, y, x0, y0, v0)` | solves y″ = q(y) with initial value y0 and slope v0 at x0. Gives x in terms of y |
 | `LIOUVILLE(p, q, x, y, c1, c2)` | implicit general solution of y″ + p(x)y′ + q(y)(y′)² = 0 |
 | `EXACT2(p, q, x, y, v, c)` | first integral of p y″ + q = 0 when exact, with v standing for y′ and c the integration constant |
 | `LIN_SOLVE(A, b)` | solution vector of Ax = b by row reduction for a nonsingular square matrix A |
 
-| Approximate solutions | Meaning |
+| Approximate solutions | |
 |---|---|
 | `EULER_ODE(r, x, y, x0, y0, h, n)` | Euler's method for y′ = r. Returns [x, y] rows for the initial point and n steps of size h |
 | `RK(r, v, v0, h, n)` | fourth-order Runge–Kutta method for a vector r of derivatives. Include the independent variable first in v and its starting value first in v0. Returns the initial row and n more rows |
@@ -702,7 +700,7 @@ in Character mode use names such as a and b. Typing `c2` means 2 times c.
 | `TAYLOR_ODE2(r, x, y, v, x0, y0, v0, n)` | Taylor polynomial through degree n for y″ = r(x, y, v), where v = y′ and v0 is the initial slope |
 | `DIRECTION_FIELD(r, x, a, b, m, y, c, d, n)` | short segments of slope r on a grid dividing [a, b] into m intervals and [c, d] into n |
 
-| Recurrence equations | Meaning |
+| Recurrence equations | |
 |---|---|
 | `RECURRENCE1(r, x, y, x0, y0, n)` | pairs [x, y] starting at [x0, y0], advancing x by 1 and replacing y by r(x, y) for n steps |
 | `LIN1_DIFFERENCE(p, q, x, x0, y0)` | solves y(x + 1) = p(x)y(x) + q(x) with y(x0) = y0 |
@@ -711,7 +709,7 @@ in Character mode use names such as a and b. Typing `c2` means 2 times c.
 | `LIN2_CCF(p, q, r, x, c1, c2)` | general solution of y(x + 2) + p y(x + 1) + q y(x) = r(x) for constant p and q |
 | `LIN2_CCF_BV(p, q, r, x, x0, y0, x2, y2)` | solution of the same recurrence with y(x0) = y0 and y(x2) = y2 |
 
-| Helpers for first-order equations | Meaning |
+| Helpers for first-order equations | |
 |---|---|
 | `EXACT_GEN_AUX(s, q, y)` | completes the potential from an antiderivative s of p with respect to x |
 | `INTF_AUX(μ, p, q, x, y, x0, y0)`, `INTF_GEN_AUX(μ, p, q, x, y)` | integrates after multiplying by μ, giving the initial-value equation or the general potential |
@@ -723,7 +721,7 @@ in Character mode use names such as a and b. Typing `c2` means 2 times c.
 | `SEPARATE_AUX(f, x, y)` | collects the list of factors f into separate products for x and y |
 | `SEP_HELP(s, x, y, x0, y0)`, `SEP_GEN_HELP(s, x, y, c)` | uses the separated factors s to solve with initial data or a free constant |
 
-| Helpers for second-order equations | Meaning |
+| Helpers for second-order equations | |
 |---|---|
 | `DISC_AUX(p, q, x)` | computes p²/4 − q + p′/2 |
 | `LIN2_HOM(d, x)`, `LIN2_HOM_AUX(d, x)` | two independent solutions of y″ = d y. The auxiliary function handles nonzero d |
@@ -736,7 +734,7 @@ in Character mode use names such as a and b. Typing `c2` means 2 times c.
 | `EXACT2_AUX2(r, x, y, v)` | recovers the part independent of v from the remaining expression r |
 | `EXACT2_AUX3(r, u, x)` | corrects r by a function of x so its partial derivative in x is u |
 
-| Helpers for approximation and recurrences | Meaning |
+| Helpers for approximation and recurrences | |
 |---|---|
 | `TAYLOR_ODE2_AUX(x, y, v, x0, y0, v0, n, a)` | builds the Taylor polynomial from the initial data and successive derivatives a starting at order 2 |
 | `RK_AUX0(p, v, v0, n)` | takes n Runge–Kutta steps with the step size already included in p |
@@ -756,7 +754,7 @@ These functions return coordinates, matrices or regions that you can
 plot. For instance, `SPHERE(1, θ, φ)` gives a point on the unit sphere
 as θ runs from 0 to 2π and φ from 0 to π.
 
-| Shapes and rotations | Meaning |
+| Shapes and rotations | |
 |---|---|
 | `SPHERE(r, θ, φ)` | point on a sphere of radius r. Here θ is the azimuth and φ is measured from the positive z-axis |
 | `CYLINDER(r, θ, z)` | point at angle θ and height z on a cylinder of radius r |
@@ -767,7 +765,7 @@ as θ runs from 0 to 2π and φ from 0 to π.
 | `SQUARE_WAVE(x)` | alternating values 1 and −1 on successive unit intervals, starting with 1 on [0, 1) |
 | `POLYGON_FILL(v)` | closed outline and a fill made of triangles from the first vertex. Supply the vertices in order, without repeating the first |
 
-| Grids and projections | Meaning |
+| Grids and projections | |
 |---|---|
 | `GRID(u, s, a, b, m, t, c, d, n)` | samples u at m + 1 values of s from a to b for each of n + 1 values of t from c to d |
 | `ISOMETRIC(v)` | planar projection [y − x, z − (x + y)/2] of the point v = [x, y, z] |
@@ -775,14 +773,14 @@ as θ runs from 0 to 2π and φ from 0 to π.
 | `COPROJECTION(v)` | swaps the two grid indices so that points along the other parameter form each curve |
 | `GRID_LINES(a, b, c, o)`, `GRID_POINTS(a, b, c, o)` | grid segments and points from a to b at spacing c on three coordinate planes through o. Defaults to spacing 1 and the origin |
 
-| Complex mappings | Meaning |
+| Complex mappings | |
 |---|---|
 | `RE_IM(w)` | point [real part, imaginary part] representing w |
 | `RAYS(w, z, a, b, m, n)` | segments from z to z + w(z) on a rectangular grid with opposite corners a and b and m by n subdivisions |
 | `HORIZONTALS(w, z, a, b, m, n)` | images under w of the horizontal lines of that grid |
 | `ARCS(w, z, a, b, m, c, d, n)` | images under w of circular arcs at m + 1 radii from a to b, sampling n + 1 angles from c to d |
 
-| Shaded regions | Meaning |
+| Shaded regions | |
 |---|---|
 | `AreaUnderCurve(u, x, a, b, y)` | graph and region between zero and the positive part of u on [a, b] |
 | `AreaOverCurve(u, x, a, b, y)` | graph and region between the negative part of u and zero on [a, b] |
@@ -791,7 +789,7 @@ as θ runs from 0 to 2π and φ from 0 to π.
 
 ### Special functions
 
-| Bessel and Airy functions | Meaning |
+| Bessel and Airy functions | |
 |---|---|
 | `BESSEL_J(n, z)`, `BESSEL_Y(n, z)` | Bessel functions of the first and second kinds of order n |
 | `BESSEL_I(n, z)`, `BESSEL_K(n, z)` | modified Bessel functions of the first and second kinds of order n |
@@ -807,16 +805,16 @@ The elliptic integrals take the parameter m, the square of the modulus.
 The amplitude φ is the upper limit of integration. Use `pi/2` for a
 complete integral.
 
-| Elliptic integrals and Jacobi functions | Meaning |
+| Elliptic integrals and Jacobi functions | |
 |---|---|
 | `ELLIPTIC_F(φ, m)`, `ELLIPTIC_E(φ, m)` | elliptic integrals of the first and second kinds |
-| `ELLIPTIC_PI(φ, m, n)` | elliptic integral of the third kind. The characteristic n comes last |
+| `ELLIPTIC_PI(φ, m, n)` | elliptic integral of the third kind with characteristic n |
 | `EIF(φ, m, n)` | approximation to F by n duplication steps, for φ between −π/2 and π/2 |
 | `KI(m, n)` | approximation to the complete integral of the first kind by n arithmetic–geometric mean steps |
 | `JACOBI_AGM(m, n)` | table of arithmetic means, geometric means and half differences, starting with `[1, SQRT(1-m), SQRT(m)]` |
 | `JACOBI_AM(u, m, n)` | approximation to the Jacobi amplitude φ satisfying F(φ, m) = u, using n iterations |
 
-| Exponential and Fresnel integrals | Meaning |
+| Exponential and Fresnel integrals | |
 |---|---|
 | `LI(x, m)` | logarithmic integral approximated by the m-term expansion of EI at `LN(x)` |
 | `EN(n, z)` | generalized exponential integral of order n, the integral of `EXP(-z t)/t^n` from 1 to infinity where it converges |
@@ -828,7 +826,7 @@ complete integral.
 | `FRESNEL_SIN_ASYMP(z)`, `FRESNEL_COS_ASYMP(z)` | approximations to the sine and cosine Fresnel integrals for large positive z |
 | `FRESNEL_SIN_J(z, m)`, `FRESNEL_COS_J(z, m)` | approximations using m + 1 spherical Bessel terms of odd and even orders respectively |
 
-| Hypergeometric and zeta functions | Meaning |
+| Hypergeometric and zeta functions | |
 |---|---|
 | `KUMMER(a, b, z)` | confluent hypergeometric function ₁F₁(a, b, z) |
 | `GAUSS(a, b, c, z)` | hypergeometric function ₂F₁(a, b, c, z) |
@@ -837,24 +835,23 @@ complete integral.
 | `HURWITZ_ZETA(s, a, m)` | approximation to `ZETA(s, a)` using terms 0 through m and an integral estimate of the tail |
 | `LERCH_PHI(z, s, a, m)` | partial sum of the Lerch transcendent, summing `z^k/(a + k)^s` from k = 0 to m |
 
-| Orthogonal polynomials | Meaning |
+| Orthogonal polynomials | |
 |---|---|
 | `CHEBYCHEV_T(n, x)`, `CHEBYCHEV_U(n, x)` | Chebyshev polynomials of degree n of the first and second kinds |
 | `LEGENDRE_P(n, x)` | Legendre polynomial of degree n, normalized to 1 at x = 1 |
 | `ASSOCIATED_LEGENDRE_P(n, m, x)` | associated Legendre function of degree n and order m, including the phase (−1)^m |
-| `HERMITE_H(n, x)`, `HERMITE_HE(n, x)` | physicists' and probabilists' Hermite polynomials. At degree 1 these give 2x and x |
+| `HERMITE_H(n, x)`, `HERMITE_HE(n, x)` | physicists' and probabilists' Hermite polynomials |
 | `WEBER_D(n, x)` | parabolic cylinder function `EXP(-x^2/4) HERMITE_HE(n, x)` |
 | `LAGUERRE_L(n, x)`, `GENERALIZED_LAGUERRE(n, a, x)` | ordinary and generalized Laguerre polynomials. Setting a = 0 gives the ordinary polynomial |
 | `JACOBI_P(n, a, b, x)` | Jacobi polynomial of degree n with parameters a and b |
 | `GEGENBAUER_C(n, a, x)` | Gegenbauer polynomial of degree n with parameter a. For a = 0 and positive n uses 2 times the first-kind Chebyshev polynomial divided by n |
 
 For n at least 2, the list functions give the first n polynomials,
-from degree 0 through n − 1. The single-polynomial functions above
-take a degree instead of a count.
+from degree 0 through n − 1.
 
-| Polynomial lists | Meaning |
+| Polynomial lists | |
 |---|---|
-| `CHEBYCHEV_T_LIST(n, x)`, `CHEBYSHEV_T_LIST(n, x)` | first-kind Chebyshev polynomials. Both spellings work for this list |
+| `CHEBYCHEV_T_LIST(n, x)`, `CHEBYSHEV_T_LIST(n, x)` | first-kind Chebyshev polynomials |
 | `CHEBYCHEV_U_LIST(n, x)` | second-kind Chebyshev polynomials |
 | `LEGENDRE_P_LIST(n, x)` | Legendre polynomials |
 | `HERMITE_H_LIST(n, x)`, `HERMITE_HE_LIST(n, x)` | physicists' and probabilists' Hermite polynomials |
@@ -865,9 +862,8 @@ take a degree instead of a count.
 A squared norm is the integral of the polynomial squared times its
 weight. The interval is [−1, 1] for Chebyshev, Legendre, Jacobi and
 Gegenbauer, the whole real line for Hermite and [0, ∞) for Laguerre.
-In the norm functions the degree comes last.
 
-| Weights and squared norms | Meaning |
+| Weights and squared norms | |
 |---|---|
 | `CHEBYCHEV_T_WEIGHT(x)`, `CHEBYCHEV_T_SQUARED_NORM(n)` | first-kind weight `1/SQRT(1-x^2)` and squared norm π for n = 0, π/2 otherwise |
 | `CHEBYCHEV_U_WEIGHT(x)`, `CHEBYCHEV_U_SQUARED_NORM(n)` | second-kind weight `SQRT(1-x^2)` and squared norm π/2 |
@@ -879,21 +875,21 @@ In the norm functions the degree comes last.
 | `JACOBI_P_WEIGHT(a, b, x)`, `JACOBI_P_SQUARED_NORM(a, b, n)` | weight `(1-x)^a (1+x)^b` and squared norm of the degree n Jacobi polynomial |
 | `GEGENBAUER_C_WEIGHT(a, x)`, `GEGENBAUER_C_SQUARED_NORM(a, n)` | weight `(1-x^2)^(a-1/2)` and squared norm of the degree n Gegenbauer polynomial |
 
-| Helpers for Bessel, Airy and Fresnel functions | Meaning |
+| Helpers for Bessel, Airy and Fresnel functions | |
 |---|---|
-| `BESSEL_J1(n, z)`, `SPHERICAL_BESSEL_J1(n, z)` | unnormalized sequences for ordinary and spherical J by backward recurrence from [1, 0]. The digits in the names indicate stages of the recurrence |
+| `BESSEL_J1(n, z)`, `SPHERICAL_BESSEL_J1(n, z)` | unnormalized sequences for ordinary and spherical J by backward recurrence from [1, 0] |
 | `BESSEL_J2(v)`, `SPHERICAL_BESSEL_J2(v)` | normalize those sequences by a sum of even orders or a weighted sum of squares respectively |
 | `AI_AUX(z, m)`, `BI_AUX(z, m)` | parts of the Airy series containing powers 3k and 3k + 1 respectively for k from 0 to m |
 | `FRESNEL_AUX_F(z)`, `FRESNEL_AUX_G(z)` | two-term asymptotic factors for the Fresnel integrals, starting at orders 1/z and 1/z² |
 | `FRESNEL_SIN_J_AUX(v, m)`, `FRESNEL_COS_J_AUX(v, m)` | sums of m + 1 alternate entries of v, starting at the second and first entries respectively |
 
-| Helpers for elliptic integrals | Meaning |
+| Helpers for elliptic integrals | |
 |---|---|
 | `JACOBI_AUX(u, A, n)` | works back through the mean table A to obtain the amplitude and final index |
 | `EIF_AUX1(v, λ)` | one duplication step, adding λ to each entry of v and dividing by 4 |
 | `EIF_AUX2(v)` | sum of the square roots of the three pairwise products in v |
 | `EIF_AUX3(x, y, z, n)` | triple remaining after n duplication steps |
-| `EIF_AUX4(a, v)` | relative deviations of the triple v from the mean a, computed as 1 minus each entry divided by a |
+| `EIF_AUX4(a, v)` | relative deviations `[1, 1, 1] - v/a` |
 | `EIF_AUX5(v)` | quadratic and cubic correction terms from the three deviations |
 | `EIF_AUX6(v, a)` | applies the two correction terms in v to the reciprocal square root of the mean a |
 | `EIF_AUX7(v, a)` | computes the corrected estimate from the triple v and its mean a |
@@ -902,7 +898,7 @@ In the norm functions the degree comes last.
 
 ### Probability and statistics
 
-| Discrete distributions | Meaning |
+| Discrete distributions | |
 |---|---|
 | `BINOMIAL_DENSITY(k, n, p)` | probability of exactly k successes in n independent trials with success probability p |
 | `BINOMIAL_DISTRIBUTION(k, n, p)` | probability of at most k successes in those n trials |
@@ -911,7 +907,7 @@ In the norm functions the degree comes last.
 | `HYPERGEOMETRIC_DENSITY(k, n, m, j)` | probability of exactly k marked items in n draws without replacement from j items of which m are marked |
 | `HYPERGEOMETRIC_DISTRIBUTION(k, n, m, j)` | probability of at most k marked items in those draws |
 
-| Continuous distributions | Meaning |
+| Continuous distributions | |
 |---|---|
 | `STUDENT(t, v)` | probability at or below t for Student's t distribution with v degrees of freedom |
 | `CHI_SQUARE(x, v)` | probability at or below x for a chi-square distribution with v degrees of freedom |
@@ -923,7 +919,7 @@ BINOMIAL_DISTRIBUTION(2, 3, 1/2)    7/8
 F_DISTRIBUTION(0, 3, 4)    1
 ```
 
-| Beta and gamma functions | Meaning |
+| Beta and gamma functions | |
 |---|---|
 | `EULER_BETA(z, w)` | beta function, `GAMMA(z) GAMMA(w)/GAMMA(z + w)` |
 | `INCOMPLETE_BETA(x, z, w)` | regularized incomplete beta function, the beta integral up to x divided by the complete beta function |
@@ -932,23 +928,23 @@ F_DISTRIBUTION(0, 3, 4)    1
 | `DIGAMMA_PSI(z)` | integral representation of the logarithmic derivative of gamma for positive real part of z |
 | `POCHHAMMER(a, n)` | rising factorial, the product of n consecutive factors starting with a |
 
-| Fitting data | Meaning |
+| Fitting data | |
 |---|---|
-| `GOODNESS_OF_FIT(u, x, A)` | root mean square error of u at the [x, y] rows of A. Smaller values mean a closer fit |
+| `GOODNESS_OF_FIT(u, x, A)` | root mean square error of u at the [x, y] rows of A |
 | `LINEAR_CORRELATION_COEFFICIENT(A)` | Pearson correlation coefficient of the first two columns of A |
 
 The random vector, matrix and polynomial functions use `RANDOM(s)`
 with a random sign. The default s = 1 gives fractional values. An
 integer s above 1 gives integers of magnitude less than s.
 
-| Random values | Meaning |
+| Random values | |
 |---|---|
 | `RANDOM_VECTOR(n, s)` | vector of n random entries |
 | `RANDOM_MATRIX(m, n, s)` | random matrix with m rows and n columns |
 | `RANDOM_POLY(x, d, s)` | polynomial of degree d in x with leading coefficient 1 and random lower coefficients |
-| `RANDOM_NORMAL(s, m)` | normal random value with standard deviation s and mean m. The standard deviation comes first |
+| `RANDOM_NORMAL(s, m)` | normally distributed random number with standard deviation s and mean m |
 | `random_sign` | variable giving a random choice of −1 or 1 each time it is evaluated |
 
-| Helpers | Meaning |
+| Helpers | |
 |---|---|
 | `LCC_AUX(x, y, n)` | correlation coefficient from two vectors x and y of length n |
