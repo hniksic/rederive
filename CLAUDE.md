@@ -40,6 +40,17 @@ terminal UIO over over a SymPy-based engine. Python 3.14+, managed with `uv`.
 - Run the tests a change can reach, not the whole suite: a plotting change has no use for
   the integration tests. Run the whole suite when the reach can't be bounded (simplifier
   core, parsing, printing, a sympy upgrade) or when asked.
+- Keep one regression suite, run by `uv run pytest`. Use broad sweeps while
+  developing a change. Before finishing, reduce each distinct bug to a small
+  regression where one is missing. Where feasible, check that it fails with the
+  bug and passes with the fix. Discard redundant variations.
+- Before adding or pruning a family of tests, ask what plausible mistake would
+  escape if a case were removed. Keep examples on both sides of a rule, at its
+  boundaries and for interactions that can fail independently. Keep a complete
+  inventory when every entry is part of the contract. Time the whole family,
+  including parameter variants and loops, when adding expensive cases. Explain
+  what depends on scale when keeping a large input. See
+  [Architectural verification](docs/ARCHITECTURE.md#7-architectural-verification).
 - A test or docstring is not evidence of intent just by being there: tests often record
   what the code did when they were written, and a docstring often just restates the
   code. Give weight to a rationale in proportion to its argument and sources: one that

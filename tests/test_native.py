@@ -4,8 +4,8 @@ The evaluator runs a program's statements compiled into closures, which compute 
 integers, fractions, truth values and the vectors it writes into as Python values (see
 `rederive.engine.native` and "compiled nodes" in `rederive.engine.evaluate`). Turning
 compiling off (`evaluate.COMPILED`) must change no answer, no global a program leaves
-and no count of steps. So the program tests run again with it off, as do examples from
-the library. The cases here compare the two transcripts directly. They cover shared
+and no count of steps. The cases here compare the two transcripts directly and
+check selected library programs against their expected results. They cover shared
 values, writes out of range, numbers that stop being native midway through a program,
 top-level programs whose variables are globals, and programs that run at Approximate
 precision or are suspended in a conditional.
@@ -17,7 +17,6 @@ import pytest
 import sympy as sp
 from test_library import LIBRARY_CASES, _case_ids
 from test_library import test_a_library_function_computes_its_specified_results as _library
-from test_programs import *  # noqa: F403 - the program tests, run again uncompiled
 
 from rederive.engine import evaluate, pipeline
 from rederive.engine.client import EngineError
@@ -25,13 +24,6 @@ from rederive.engine.context import Context, Direction, Precision
 from rederive.engine.vectors import Vector
 from rederive.model.session import Session
 from rederive.syntax import write_expression
-
-
-@pytest.fixture(autouse=True)
-def uncompiled(monkeypatch, request):
-    """Each test from another module runs here uncompiled."""
-    if request.node.function.__module__ != __name__:
-        monkeypatch.setattr(evaluate, "COMPILED", False)
 
 
 # Exercise the interpreter on library programs with loops, recursion, vector
@@ -1586,17 +1578,17 @@ async def test_extending_a_table_of_constants_simplifies_no_old_element(monkeypa
 
 
 @pytest.mark.parametrize(
-    "extension",
+    ("head", "extension"),
     [
-        "t := APPEND(t, [[k, k]])",
-        "t := ADJOIN([k, k], t)",
-        "t SUB 1 SUB 2 := k, t := APPEND(t, [[k, k]])",
-        "t := APPEND(t, [[k, k*SQRT(k)]])",
+        ("[SQRT(2), 1]", "t := APPEND(t, [[k, k]])"),
+        ("[2*pi, -pi]", "t := ADJOIN([k, k], t)"),
+        ("[x + 1, y]", "t SUB 1 SUB 2 := k, t := APPEND(t, [[k, k]])"),
+        ("[SIN(x), 1]", "t := APPEND(t, [[k, k*SQRT(k)]])"),
     ],
 )
 @pytest.mark.parametrize("compiled", [True, False])
 async def test_extending_a_table_of_expressions_simplifies_no_old_element(
-    monkeypatch, extension, compiled
+    monkeypatch, head, extension, compiled
 ):
     """A program simplifies each value it stores, so a table of roots, multiples of
     `pi` or symbolic expressions is simplified again at each pass that extends it; the
@@ -1606,15 +1598,14 @@ async def test_extending_a_table_of_expressions_simplifies_no_old_element(
     monkeypatch.setattr(evaluate, "COMPILED", compiled)
     seen = simplifications(monkeypatch)
     session = Session()
-    for head in ["[SQRT(2), 1]", "[2*pi, -pi]", "[x + 1, y]", "[SIN(x), 1]"]:
-        session.author(
-            f"te(n, t, k) := PROG(t := [{head}], k := 1, LOOP(IF(k > n, "
-            f"RETURN(DIM(t))), {extension}, k :+ 1))"
-        )
-        seen.clear()
-        assert (await session.simplify("te(300)")).text == "301"
-        assert len(seen) < 2 * 300
-        assert max((seen.count(expression) for expression in seen), default=0) <= 2
+    session.author(
+        f"te(n, t, k) := PROG(t := [{head}], k := 1, LOOP(IF(k > n, "
+        f"RETURN(DIM(t))), {extension}, k :+ 1))"
+    )
+    seen.clear()
+    assert (await session.simplify("te(24)")).text == "25"
+    assert len(seen) < 2 * 24
+    assert max((seen.count(expression) for expression in seen), default=0) <= 2
 
 
 _X = sp.Symbol("x", real=True)

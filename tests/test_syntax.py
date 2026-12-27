@@ -1227,13 +1227,21 @@ def test_nesting_past_the_limit_is_a_syntax_error(nested):
         parse(nested(1001))
 
 
+def test_parentheses_at_the_nesting_limit():
+    # The outer expression itself counts as one level.
+    parens = NESTED["needless parentheses"]
+    parse(parens(999))
+    with pytest.raises(DeriveSyntaxError, match="Expression nested too deeply"):
+        parse(parens(1000))
+
+
 @pytest.mark.parametrize("operator", ["/", " SUB ", "=", " IMP ", "\\"])
 def test_a_chain_of_operators_nests_as_deep_as_it_is_long(operator):
     """Its tree does, though its text has no brackets, and drawing a tower of fractions
     takes the square of its height."""
     parse(operator.join(["1"] * 900))
     with pytest.raises(DeriveSyntaxError, match="Expression nested too deeply"):
-        parse(operator.join(["1"] * 20_000))
+        parse(operator.join(["1"] * 2002))
 
 
 def test_a_tree_made_deep_by_labels_is_refused():
@@ -1255,7 +1263,7 @@ def test_factorials_are_written_no_deeper_than_reads():
 def test_a_definition_nested_too_deeply_declares_nothing():
     state = ParseState()
     with pytest.raises(DeriveSyntaxError):
-        parse("F(t) := " + NESTED["calls"](2000), state)
+        parse("F(t) := " + NESTED["needless parentheses"](1001), state)
     assert not state.functions
     assert not state.variables
 

@@ -1,18 +1,18 @@
 """Check Simplify idempotence and print round-trips on examples from the corpus.
 
-`test_expr_library.py` parses the entire library. Here we keep one line per shape
-(see `_shape`), and a selection of definitions involving integration and summation.
+`test_expr_library.py` parses the entire library. Here we exercise operators
+at each arity, with named examples for integration and summation.
 Simplifying those definitions in isolation asks the engine to solve the general
 problem with every argument symbolic, even for functions only used at integers.
 
-Read back every answer under the default settings and a sample in other notations
-and bases. The tests in `test_answer_round_trip.py` supply additional answer forms.
+Read back every answer under the default settings and selected examples
+under the other notations and bases. The tests in `test_answer_round_trip.py` supply
+additional answer forms.
 """
 
 from __future__ import annotations
 
 import re
-from collections import deque
 from dataclasses import replace
 from pathlib import Path
 
@@ -160,78 +160,32 @@ def _settles(once: Result, context: Context, state: ParseState) -> bool:
 
 Case = tuple[str, str, ParseState]
 
-#: Leaf kinds whose values a shape ignores. Variables, numbers and parameter names are
-#: mostly what distinguishes lines of one family.
-ANONYMOUS = (Kind.NUMBER, Kind.NAME)
 
-#: Kinds whose operands are treated as an unordered set. `2*SQRT(pi)*c!/d*DIF(u)` and
-#: `-c!/d*DIF(u)` differ only in factor order and count, so they get one shape.
-COMMUTATIVE = (Kind.SUM, Kind.PRODUCT, Kind.AND, Kind.OR, Kind.XOR)
-
-#: Kinds whose first child is the function, not an argument. The function name is the
-#: one leaf a shape keeps, since different functions take different paths through the
-#: engine: `SIN(x)` and `LN(x)` are two shapes.
-APPLICATIONS = (Kind.CALL, Kind.APPLY, Kind.FUNCPOW)
-
-#: How many nodes, breadth first, a shape covers. Nine reaches a definition's outline
-#: (header, body operator, and the body's terms or factors) and stops above the
-#: arguments, where family members differ.
-OUTLINE = 9
+def _operator(node: Node) -> object:
+    """Distinguish functions, treating literal values and variable names alike."""
+    if node.kind in (Kind.NUMBER, Kind.NAME, Kind.FUNDEF):
+        return node.kind
+    if node.kind in (Kind.CALL, Kind.APPLY, Kind.FUNCPOW):
+        return node.kind, node.children[0].value
+    return node.kind, node.value
 
 
-def _outline(node: Node) -> tuple[object, ...]:
-    """`node`'s structure as nested `(tag, operands)` tuples.
-
-    Drops names and numbers, offsets and `surface` spellings. A definition's own name
-    is dropped too, so `F_1A(a,b,c,z):=` and `F_1B(a,b,c,z):=` match, and so is a
-    leading minus, which is just a coefficient.
-
-    Keeps the operators, function names, nesting and operand counts; for commutative
-    kinds, the set of distinct operands, ignoring order and repeats.
-    """
-    if node.kind in ANONYMOUS:
-        return ((node.kind,), ())
-    if node.kind is Kind.UNOP and node.value == "-":
-        return _outline(node.children[0])
-    children = node.children
-    tag: tuple[object, ...] = (node.kind, node.value)
-    if node.kind is Kind.FUNDEF:
-        tag = (node.kind,)
-    elif node.kind in APPLICATIONS and children and children[0].kind is Kind.NAME:
-        tag = (node.kind, children[0].value)
-        children = children[1:]
-    operands = [_outline(child) for child in children]
-    if node.kind in COMMUTATIVE:
-        return ((node.kind,), tuple(sorted(set(operands), key=repr)))
-    return (tag, tuple(operands))
-
-
-def _shape(node: Node) -> tuple[object, ...]:
-    """`node`'s outline truncated to its first `OUTLINE` nodes, breadth first.
-
-    Breadth first, so a shape covers the top of the expression rather than its left
-    edge; truncated by node count rather than depth, so small expressions are captured
-    exactly.
-
-    A level-order list of tags with child counts determines the tree prefix, so two
-    expressions with equal tuples share exactly their first nine nodes.
-    """
-    order: list[object] = []
-    queue = deque([_outline(node)])
-    while queue and len(order) < OUTLINE:
-        tag, operands = queue.popleft()
-        order.append((tag, len(operands)))
-        queue.extend(operands)
-    return tuple(order)
-
-
-# Finite and improper integrals, exponential and hypergeometric series,
-# sums with symbolic bounds, and nested sums and products over subscripts.
-CALCULUS = {
-    "ARC_LENGTH", "BESSEL_J", "BESSEL_K", "ELLIPTIC_PI", "EN", "FRESNEL_S", "P_FACTOR_1",
-    "BESSEL_J_SERIES", "CHEBYCHEV_T", "E1", "EI", "F_03", "F_0M", "FRESNEL_S_SERIES",
-    "HYPERGEOMETRIC_DISTRIBUTION", "LIN1_DIFFERENCE", "PARTS", "SINGULAR_1",
-    "BESSEL_J3", "CI_T", "EXACT_EIGENVECTOR", "IP_T", "NEW_ROW", "NV", "sGnp",
+# The outer operator misses these interactions inside definitions. Include
+# each by name. Different editions give CHEBYCHEV_T and GEGENBAUER_C
+# as derivatives or sums, and PARTS by recursion or a sum.
+DEFINITIONS = {
+    # Definite integrals and series with symbolic bounds or parameters.
+    "ARC_LENGTH", "BESSEL_J", "BESSEL_J_SERIES", "BESSEL_K", "E1", "ELLIPTIC_PI",
+    "EN", "FRESNEL_S", "FRESNEL_S_SERIES", "HYPERGEOMETRIC_DISTRIBUTION",
+    "P_FACTOR_1", "PARTS",
+    # Factorials and radicals inside derivatives and conditional formulas.
+    "CHEBYCHEV_T", "GEGENBAUER_C", "F_0M", "F_09", "F_0Q", "F_3A", "JN_X",
+    # Bound variables, vector arithmetic and products over subscripts.
+    "BESSEL_J3", "CI_T", "COFACTOR", "EXACT_EIGENVECTOR", "IMP_TANGENT",
+    "LIN1_DIFFERENCE", "LIN2_BV_AUX3", "NEW_ROW", "NV", "RIEM2", "sGnp",
+    # Nested calls, conditions and omitted arguments in equation solvers.
+    "BES_RATIO_6", "ELIMINATE_1", "FIT_", "FREE", "ODE_PARAMETRIC_2",
+    "SINGULAR_1", "UNK", "fFctr",
 }
 
 
@@ -241,17 +195,26 @@ def _representatives(cases: list[Case]) -> list[Case]:
     kept: list[Case] = []
     for case in cases:
         group, text, state = case
+        try:
+            node = parse_expression(text, state).node
+        except DeriveSyntaxError:
+            # The parser corpus already checks the error and its offset.
+            continue
         head = _FUNCTION_HEAD.match(text)
-        if group != "parser-cases" and head and re.search(r"\b(INT|SUM|PRODUCT)\(", text):
-            if head[1] not in CALCULUS:
-                continue
-            # The same definition can occur in several editions of Derive.
-            shape: object = ("calculus", head[1])
+        # Keep the unsettled answers and the assignment that clears a name
+        # used in the definition that follows it.
+        if text.startswith(UNSETTLED) or text == "[a:=,X(r):=a/Y(r)]":
+            shape = text
+        elif head and head[1] in DEFINITIONS:
+            shape = head[1], "SUM(" in text
+        elif group != "parser-cases" and head and re.search(
+            r"\b(INT|SUM|PRODUCT)\(", text
+        ):
+            continue
         else:
-            try:
-                shape = _shape(parse_expression(text, state).node)
-            except DeriveSyntaxError:
-                shape = ("unparsed", text)
+            # Classify definitions by the body's operator and arity.
+            body = node.children[-1] if node.kind is Kind.FUNDEF else node
+            shape = node.kind, _operator(body), len(body.children)
         if shape in seen:
             continue
         seen.add(shape)
@@ -264,29 +227,25 @@ CASES = _representatives(
 )
 
 
-# Include the radical in the derivative formula for CHEBYCHEV_T under
-# every notation. Its roots can join when the answer is converted again.
+# In decimal notation, check roots that can join under the radical and
+# symbolic exponents that must stay outside it. Also cover series and vectors.
+ALL_NOTATIONS = ("CHEBYCHEV_T(", "GEGENBAUER_C(", "BESSEL_J_SERIES(", "NV(")
+
+
 @pytest.mark.parametrize(
-    ("text", "state", "sampled"),
-    [
-        (text, state, i % 12 == 0 or text.startswith("CHEBYCHEV_T("))
-        for i, (_, text, state) in enumerate(CASES)
-    ],
+    ("text", "state"),
+    [(text, state) for _, text, state in CASES],
     ids=[f"{group}: {text[:60]}" for group, text, _ in CASES],
 )
-def test_a_shipped_expression_settles(
-    text: str, state: ParseState, sampled: bool
-) -> None:
+def test_a_shipped_expression_settles(text: str, state: ParseState) -> None:
     read = read_as_entered(text, state)
-    if read is None:
-        assert not text.startswith(UNSETTLED)
-    else:
-        node, session = read
-        context = Context(withdrawn=session.withdrawn)
-        once = simplify(node, context, session)
-        assert _settles(once, context, session) is not text.startswith(UNSETTLED)
-        answer_reads_back(once, session, EXACT)
-    if sampled:
+    assert read is not None
+    node, session = read
+    context = Context(withdrawn=session.withdrawn)
+    once = simplify(node, context, session)
+    assert _settles(once, context, session) is not text.startswith(UNSETTLED)
+    answer_reads_back(once, session, EXACT)
+    if text.startswith(ALL_NOTATIONS):
         for setting, context in SETTINGS.items():
             if context is EXACT:
                 continue
@@ -297,7 +256,9 @@ def test_a_shipped_expression_settles(
                 raise
 
 
-def test_the_record_of_unsettled_expressions_is_current() -> None:
+def test_the_named_examples_are_in_the_selection() -> None:
+    names = {m[1] for _, text, _ in CASES if (m := _FUNCTION_HEAD.match(text))}
+    assert DEFINITIONS <= names
     # Ensures every `UNSETTLED` name is actually run. Being in the corpus isn't enough,
     # since a line can be dropped as a duplicate shape.
     for name in UNSETTLED:

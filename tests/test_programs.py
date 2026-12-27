@@ -248,13 +248,16 @@ async def test_a_return_ends_only_its_own_activation():
     )
 
 
-async def test_a_runaway_recursion_is_abandoned_at_the_nesting_limit():
-    # Derive runs out of memory. The answer, built up through ten thousand levels with
-    # the pending call at the bottom, would show nothing worth the time it takes.
+@pytest.mark.parametrize("compiled", [True, False])
+async def test_a_nesting_error_rolls_back_assignments(monkeypatch, compiled):
+    # The worker test reaches the actual limit. Here the pending addition and
+    # the assignment must both be abandoned when the inner call fails.
+    monkeypatch.setattr(evaluate, "COMPILED", compiled)
+    # Leave the interpreter free to exhaust the Python stack first.
+    if compiled:
+        monkeypatch.setattr(evaluate, "_NESTING", 50)
     await run(
         "> gl := 1",
-        "> RUN(n) := RUN(n + 1)",
-        ("RUN(1)", "(error: Nesting limit exceeded)"),
         "> GROW(n) := PROG(gl := gl + 1, GROW(n + 1) + 1)",
         ("GROW(1)", "(error: Nesting limit exceeded)"),
         ("gl", "1"),

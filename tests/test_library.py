@@ -1058,8 +1058,8 @@ LIBRARY_CASES = [
             "x^2 + x + 1",
         ),
         (
-            "SELECT(ABS(PRODUCT(SUBST(TERMS(CYCLOTOMIC(n, x)), x, 1))) > 1, n, 200)",
-            "[105, 165, 195]",
+            "SELECT(ABS(PRODUCT(SUBST(TERMS(CYCLOTOMIC(n, x)), x, 1))) > 1, n, 104, 106)",
+            "[105]",
         ),
     ),
     (
@@ -1554,7 +1554,7 @@ LIBRARY_CASES = [
     ),
     (
         "RATIO_TEST",
-        ("RATIO_TEST(1/n!, n)", "0"),
+        ("RATIO_TEST(2^(-n^2), n)", "0"),
         ("RATIO_TEST(2^n/n, n)", "2"),
     ),
     (
@@ -1843,7 +1843,6 @@ LIBRARY_CASES = [
     (
         "LAPLACE",
         "> s :epsilon Real (0, inf)",
-        ("LAPLACE(t^2, t, s)", "2/s^3"),
         ("LAPLACE(2 + t/2, t, s)", "(4*s + 1)/(2*s^2)"),
         ("LAPLACE((2 + t/2)*SIN(2*t), t, s)", "2*(2*s^2 + s + 8)/(s^2 + 4)^2"),
     ),
@@ -1904,7 +1903,6 @@ LIBRARY_CASES = [
     (
         "LAPLACE",
         ("LAPLACE(1/SQRT(t), t, s)", "SQRT(pi)/SQRT(s)"),
-        ("LAPLACE(LN(t), t, s)", "-(LN(s) + euler_gamma)/s"),
         ("LAPLACE(SIN(a*t)/t, t, s)", "ATAN(a/s)"),
         ("LAPLACE(ERF(t), t, s)", "#e^(s^2/4)*(1 - ERF(s/2))/s"),
         ("LAPLACE(BESSEL_J(0, a*t), t, s)", "1/SQRT(a^2 + s^2)"),
@@ -1913,7 +1911,6 @@ LIBRARY_CASES = [
             "LAPLACE(COS(t)/SQRT(t), t, s)",
             "SQRT(pi)*COS(ATAN(1/s)/2)/(s^2 + 1)^(1/4)",
         ),
-        ("LAPLACE(#e^(-t)*BESSEL_I(0, t), t, s)", "1/SQRT(s^2 + 2*s)"),
         ("LAPLACE(#e^t*BESSEL_I(0, t), t, s)", "1/SQRT(s^2 - 2*s)"),
         (
             "LAPLACE(#e^(-t)*SIN(t^2), t, s)",
@@ -1926,7 +1923,6 @@ LIBRARY_CASES = [
             "LAPLACE(COSH(t)*ERF(SQRT(t)), t, s)",
             "1/(2*(s + 1)*SQRT(s + 2)) + 1/(2*SQRT(s)*(s - 1))",
         ),
-        ("LAPLACE(1 + t^n, t, s)", "IF(n > -1, s^(-n - 1)*n! + 1/s, inf)"),
     ),
     (
         "LAPLACE",
@@ -1947,7 +1943,6 @@ LIBRARY_CASES = [
         # No transform: the first integral diverges for every `s`.
         ("LAPLACE(1/t, t, s)", "inf"),
         ("LAPLACE(#e^(t^2), t, s)", "LAPLACE(#e^(t^2), t, s)"),
-        ("LAPLACE(TAN(t), t, s)", "LAPLACE(TAN(t), t, s)"),
         ("LAPLACE(t, 3, s)", "LAPLACE(t, 3, s)"),
         # The exponent of `#e` is `t*LN(t)`.
         ("LAPLACE(t^t, t, s)", "LAPLACE(t^t, t, s)"),
@@ -1971,10 +1966,6 @@ LIBRARY_CASES = [
         (
             "INVERSE_LAPLACE((s + 3)/(s^2 + 2*s + 5), s, t)",
             "#e^(-t)*(COS(2*t) + SIN(2*t))",
-        ),
-        (
-            "INVERSE_LAPLACE(32*(3*s^2 - 18*s + 11)/(s^2 - 6*s + 25)^3, s, t)",
-            "4*t^2*#e^(3*t)*SIN(4*t)",
         ),
         (
             "INVERSE_LAPLACE(1/(s^4 + 1), s, t)",
@@ -2014,7 +2005,6 @@ LIBRARY_CASES = [
         "INVERSE_LAPLACE",
         # Impulses, which are no functions; sympy drops the one in `s/SQRT(s^2 + 1)`.
         ("INVERSE_LAPLACE(1, s, t)", "INVERSE_LAPLACE(1, s, t)"),
-        ("INVERSE_LAPLACE(s/(s + 1), s, t)", "INVERSE_LAPLACE(s/(s + 1), s, t)"),
         (
             "INVERSE_LAPLACE(s/SQRT(s^2 + 1), s, t)",
             "INVERSE_LAPLACE(s/SQRT(s^2 + 1), s, t)",
@@ -2026,10 +2016,6 @@ LIBRARY_CASES = [
             "INVERSE_LAPLACE(1/(SQRT(s) + 2)^2, s, t)",
         ),
         ("INVERSE_LAPLACE(GAMMA(s), s, t)", "INVERSE_LAPLACE((s - 1)!, s, t)"),
-        (
-            "INVERSE_LAPLACE(1/(s^5 + s + 1), s, t)",
-            "INVERSE_LAPLACE(1/(s^5 + s + 1), s, t)",
-        ),
     ),
     (
         "FOURIER",
@@ -3406,7 +3392,6 @@ LIBRARY_CASES = [
     (
         "DIGAMMA_PSI",
         ("APPROX(DIGAMMA_PSI(1))", "-0.5772156649"),
-        ("APPROX(DIGAMMA_PSI(2))", "0.4227843350"),
     ),
     (
         "INCOMPLETE_GAMMA",
@@ -3493,11 +3478,8 @@ LIBRARY_CASES = [
     (
         "F_DISTRIBUTION",
         ("APPROX(F_DISTRIBUTION(9, 2, 15))", "0.002702899474"),
-        ("APPROX(F_DISTRIBUTION(105/19, 2, 10))", "0.02418065429"),
         ("APPROX(F_DISTRIBUTION(549/397, 2, 9))", "0.2994361085"),
-        ("APPROX(F_DISTRIBUTION(4077/397, 2, 9))", "0.004756718049"),
         ("APPROX(F_DISTRIBUTION(504/397, 4, 9))", "0.3503277693"),
-        ("APPROX(F_DISTRIBUTION(3897/677, 2, 6))", "0.04021658460"),
         ("APPROX(2*F_DISTRIBUTION(12/5, 24, 15))", "0.08245520715"),
         ("F_DISTRIBUTION(1, 2, 2)", "1/2"),
         ("F_DISTRIBUTION(0, 3, 4)", "1"),

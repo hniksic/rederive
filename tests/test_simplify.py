@@ -2804,6 +2804,8 @@ LOGARITHM_SUMS = [
     ("LN(x^2) + 2*LN(q^2 + 1)", "2*LN((q^2 + 1)*ABS(x))", None),
     ("LN(2*x^2)", "LN(2*x^2)", None),
     ("LN(x^6) - 6*LN(ABS(x))", "0", None),
+    # The product with the conjugate is x^2, which can vanish.
+    ("LN(SQRT(x^2 + 1) - 1)", "LN(SQRT(x^2 + 1) - 1)", None),
     # Conjugates multiplying to 1, to a number and to a polynomial.
     ("LN(SQRT(q^2 + 1) + q) + LN(SQRT(q^2 + 1) - q)", "0", None),
     ("LN(SQRT(q^2 + 1) + q) - LN(SQRT(q^2 + 1) - q)", "2*LN(SQRT(q^2 + 1) + q)", None),

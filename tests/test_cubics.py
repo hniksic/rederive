@@ -31,6 +31,11 @@ def test_real_cubic_factors_fractions_and_antiderivatives(denominator, numerator
     integral = simp(f"INT({fraction}, x)")
     for text in (factored, expanded, integral):
         assert "#i" not in text and "ROOT_SUM" not in text
+        if denominator == "x^3 + 3*x + 1":
+            # Use the same Cardano radicals in all three answers.
+            for sign in ("+", "-"):
+                assert f"(4*SQRT(5) {sign} 4)^(1/3)" in text
+                assert f"(SQRT(5) {sign} 1)^(1/3)" not in text
     assert integral.count("LN(") == len(degrees)
     assert integral.count("ATAN(") == int(2 in degrees)
 
@@ -53,18 +58,6 @@ def test_real_cubic_factors_fractions_and_antiderivatives(denominator, numerator
 def test_cubic_integral_is_compact_as_an_operand(polynomial):
     fraction = f"1/({polynomial})"
     assert simp(f"DIF(INT({fraction}, x), x)") == fraction
-
-
-def test_cardano_radicals_are_consistent_in_products_squares_and_arctangents():
-    for text in (
-        "FACTOR(x^3 + 3*x + 1, Radical, x)",
-        "EXPAND(1/(x^3 + 3*x + 1), Radical, x)",
-        "INT(1/(x^3 + 3*x + 1), x)",
-    ):
-        answer = simp(text)
-        for sign in ("+", "-"):
-            assert f"(4*SQRT(5) {sign} 4)^(1/3)" in answer
-            assert f"(SQRT(5) {sign} 1)^(1/3)" not in answer
 
 
 def test_long_division_before_the_cubic_partial_fractions():

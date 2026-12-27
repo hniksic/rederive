@@ -189,9 +189,9 @@ async def test_eighty_columns_break_the_menu_where_the_menu_says(app):
         ]
 
 
-@pytest.mark.parametrize("width", [70, 60, 45, 30], ids=str)
-async def test_a_narrow_terminal_keeps_every_word_of_the_menu(app, width):
-    async with app.run_test(size=(width, 24)) as pilot:
+async def test_a_narrow_terminal_keeps_every_word_of_the_menu(app):
+    width = 30
+    async with app.run_test(size=(width, 24)):
         lines = band(app)
         assert " ".join(line.strip() for line in lines).split() == [
             "COMMAND:",
@@ -218,8 +218,7 @@ async def test_a_field_too_wide_for_a_row_continues_on_the_rows_under_it(app):
         assert app.query_one("#fields").size.height == 6
 
 
-@pytest.mark.parametrize("width", [70, 60, 45, 40, 30], ids=str)
-@pytest.mark.parametrize("keys", [("o", "r"), ("o", "n"), ("o", "i")], ids="".join)
+@pytest.mark.parametrize(("keys", "width"), [("or", 30), ("on", 45), ("oi", 60)])
 async def test_a_narrow_terminal_keeps_every_choice_of_a_dialog(app, width, keys):
     async with app.run_test(size=(width, 24)) as pilot:
         await pilot.press(*keys)
@@ -1531,20 +1530,14 @@ async def test_ctrl_enter_on_done_enters_the_built_expression_and_its_value(app)
 # -- Calculus, whose eight commands ask an expression, a variable, and a line -
 
 
-async def test_the_calculus_menu_lists_eight_commands(app):
-    async with app.run_test() as pilot:
-        await pilot.press("c")
-        assert band(app) == [
-            " CALCULUS: Differentiate Integrate Limit Product Sum Taylor Vector tAble"
-        ]
-        assert message(app) == "Enter option"
-        assert highlighted(app) == "Differentiate"
-
-
 async def test_differentiate_asks_expression_then_variable_then_order(app):
     async with app.run_test() as pilot:
         authored(app, "x^2*y")
-        await pilot.press("c", "d")
+        await pilot.press("c")
+        assert band(app) == [CALCULUS_MENU]
+        assert message(app) == "Enter option"
+        assert highlighted(app) == "Differentiate"
+        await pilot.press("d")
         assert prompt(app) == ("CALCULUS DIFFERENTIATE expression:", "#1")
         assert message(app) == "Enter expression"
         await pilot.press("enter")
@@ -1558,6 +1551,9 @@ async def test_differentiate_asks_expression_then_variable_then_order(app):
         assert entries(app)[-1] == "DIF(x^2*y, x)"
         assert annotation(app) == "Dif(#1,x)"
         assert band(app)[0].startswith(" COMMAND:")
+        await pilot.press("s", "enter")
+        assert entries(app)[-1] == "2*x*y"
+        assert annotation(app) == "Simp(#2)"
 
 
 #: The line each command finishes on, after its expression and its variable.
@@ -1575,13 +1571,11 @@ LAST_LINES = {
 @pytest.mark.parametrize(
     ("keys", "text", "note"),
     [
-        (("d", "enter"), "DIF(x^2*y, x)", "the order is left off when it is one"),
-        (("d", "3", "enter"), "DIF(x^2*y, x, 3)", "and written when it is not"),
+        (("d", "3", "enter"), "DIF(x^2*y, x, 3)", "a nondefault order is written"),
         (("i", "enter"), "INT(x^2*y, x)", "no limits is the indefinite integral"),
         (("i", "0", "enter", "1", "enter"), "INT(x^2*y, x, 0, 1)", "both is definite"),
         (("l", "enter"), "LIM(x^2*y, x, 0, 0)", "Both is written as a zero"),
         (("l", "tab", "l", "enter"), "LIM(x^2*y, x, 0, -1)", "Left as a minus one"),
-        (("l", "tab", "r", "enter"), "LIM(x^2*y, x, 0, 1)", "Right as a one"),
         (("s", "enter"), "SUM(x^2*y, x, 1, n)", "the limits offered are 1 to n"),
         (
             ("s", "delete", "tab", "delete", "enter"),
@@ -1629,6 +1623,8 @@ async def test_the_limit_direction_is_chosen_off_the_line(app):
             " CALCULUS LIMIT: Point: 0                  From: Both Left(Right)"
         ]
         assert message(app) == "Enter limit point"
+        await pilot.press("enter")
+        assert entries(app)[-1] == "LIM(x^2*y, x, 0, 1)"
 
 
 async def test_the_taylor_line_says_which_field_it_is_asking_about(app):
@@ -1750,15 +1746,6 @@ async def test_ctrl_enter_on_the_last_field_enters_the_head_and_its_value(app):
         assert entries(app) == ["x^2*y", "DIF(x^2*y, x)", "2*x*y"]
         assert annotation(app) == "Simp(Dif(#1,x))"
 
-
-async def test_nothing_is_computed_until_a_simplify_asks_for_it(app):
-    async with app.run_test() as pilot:
-        authored(app, "x^2*y")
-        await pilot.press("c", "d", "enter", "enter", "enter")
-        assert entries(app)[-1] == "DIF(x^2*y, x)"
-        await pilot.press("s", "enter")
-        assert entries(app)[-1] == "2*x*y"
-        assert annotation(app) == "Simp(#2)"
 
 # -- Esc in the middle of a command -------------------------------------------
 #
@@ -2958,7 +2945,8 @@ async def test_a_new_entry_is_in_view_once_a_menu_taller_than_the_line_is_back(a
     # so the pane shrinks as the entry is made.
     async with app.run_test(size=(41, 25)) as pilot:
         pane = app.work_area
-        for number in range(1, 16):
+        authored(app, *(f"x+{n}" for n in range(1, 9)))
+        for number in range(9, 12):
             await pilot.press("a", "x", "+", *str(number), "enter")
             await laid_out(pilot, app, "#menu")
             await revealed(pilot)

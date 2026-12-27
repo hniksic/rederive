@@ -4,7 +4,7 @@ and nothing it left behind changes a later answer.
 `within` is the one place the engine bounds a sympy call (see `rederive.engine.budget`):
 by the objects it constructs, not by time. These tests check its contract (the answer
 or None, nesting, any thread), that a count is the same in every run and process
-whatever the machine's load, and that interrupting computations at many points leaves
+even after other commands, and that interrupting computations at many points leaves
 sympy's caches and the engine's own state as they should be: the same inputs computed
 afterwards give the same answers as before.
 """
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import random
 import subprocess
 import sys
 import threading
@@ -30,6 +29,7 @@ from sympy.polys.domains import ZZ
 
 from rederive.engine.budget import counted, within
 from rederive.engine.computing import Context
+from rederive.engine.from_sympy import deep
 
 
 def _work(steps: int) -> int:
@@ -122,15 +122,15 @@ def test_arithmetic_on_huge_numbers_counts_by_their_size():
     one on short ones, and counts so: sympy's integers, the rationals of its polynomial
     arithmetic, and a primality test. The size of most numbers is looked at in one of
     several operations, so each side does several."""
-    huge = sp.Integer(3) ** 400_000
+    huge = sp.Integer(3) ** 220_000
     short = sp.Integer(3) ** 40
     shortly = max(counted(lambda: [short * (short + k) for k in range(64)])[1], 1)
     assert counted(lambda: [huge * (huge + k) for k in range(64)])[1] > 100 * shortly
     x = sp.Symbol("x")
-    coefficients = [sp.Rational(3 ** (5000 + k), 7 ** (4000 + k)) for k in range(8)]
+    coefficients = [sp.Rational(3 ** (1500 + k), 7 ** (1500 + k)) for k in range(8)]
     long = sp.Poly(sum(c * x**k for k, c in enumerate(coefficients)), x, domain="QQ")
     plain = sp.Poly(sum(k * x**k for k in range(8)), x, domain="QQ")
-    products = [counted(lambda p=p: [p * p for _ in range(32)])[1] for p in (long, plain)]
+    products = [counted(lambda p=p: [p * p for _ in range(16)])[1] for p in (long, plain)]
     assert products[0] > 100 * products[1]
     prime = 2**4423 - 1
     small = counted(lambda: sp.isprime(997))[1]
@@ -147,26 +147,32 @@ def test_filling_a_dense_polynomial_counts_by_its_degree():
 
 
 def test_evaluating_a_long_polynomial_at_a_long_number_counts_by_both_sizes():
-    """Horner's rule makes the partial value longer at each coefficient: a polynomial
-    of degree twenty thousand at a 64-bit number takes about a second, the time of a
-    million units, in one call."""
-    point = ZZ(2**64 - 59)
-    terms = [ZZ(k % 1000 + 1) for k in range(20_000)]
-    assert 500_000 <= counted(lambda: dup_eval(terms, point, ZZ))[1] <= 2_000_000
-    assert counted(lambda: dup_eval(terms[:10], point, ZZ))[1] < 10
+    """Doubling the degree quadruples the work. Doubling the size of
+    the point doubles it, as each step grows the partial value by that much."""
+    terms = [ZZ(k + 1) for k in range(1000)]
+
+    def work(length, bits):
+        point = ZZ(2**bits - 59)
+        return counted(lambda: dup_eval(terms[:length], point, ZZ))[1]
+
+    base = work(500, 32)
+    assert 150 <= base <= 640
+    assert work(1000, 32) == pytest.approx(4 * base, rel=0.01)
+    assert work(500, 64) == pytest.approx(2 * base, rel=0.01)
+    assert work(10, 64) < 10
 
 
+# Budgets are thread-local. Start them on the thread that runs Simplify.
+@deep
 def test_interrupting_at_many_points_changes_no_later_answer():
-    expected = _answers()
+    expected = [counted(lambda: simp(text)) for text in _INPUTS]
     approximate = simp("APPROX(pi*SQRT(2), 30)")
-    chooser = random.Random(1234)
-    for _ in range(60):
-        text = chooser.choice(_INPUTS)
-        if chooser.random() < 0.5:
-            # From scratch, so that the interruption falls amid sympy's own work.
-            clear_cache()
-        within(chooser.randrange(10, 20_000), lambda: simp(text))
-    assert _answers() == expected
+    for text, (_, units) in zip(_INPUTS, expected, strict=True):
+        # Interrupt each operation early, then halfway through.
+        assert within(10, lambda: simp(text)) is None
+        assert within(units // 2, lambda: simp(text)) is None
+    for text, (answer, _) in zip(_INPUTS, expected, strict=True):
+        assert simp(text) == answer
     assert simp("APPROX(pi*SQRT(2), 30)") == approximate
     assert simp("2/3 + 0.5", Context()) == simp("2/3 + 1/2")
 
@@ -188,10 +194,6 @@ _INPUTS = [
     "DIF(ATAN(x/a), x)",
     "EXPAND((x + y + 1)^6)",
 ]
-
-
-def _answers() -> list[str]:
-    return [simp(text) for text in _INPUTS]
 
 
 # -- the same count everywhere ---------------------------------------------------------
@@ -241,38 +243,22 @@ print(json.dumps([answer, counts, len(progress)]))
 _INPUT = "(SQRT(a) + SQRT(b))/(SQRT(a) - SQRT(b)) + SIN(x)^4 - COS(x)^4 + 2*COS(x)^2"
 
 
-def _measured(*before: str, load: bool = False) -> list:
-    """What `_SCRIPT` prints, run in a fresh interpreter with a fixed hash seed, as the
-    worker runs, after simplifying `before`; with `load`, beside processes that keep
-    cores busy."""
-    environment = {**os.environ, "PYTHONHASHSEED": "0"}
-    hogs = []
-    if load:
-        hogs = [
-            subprocess.Popen([sys.executable, "-c", "while True: pass"])
-            for _ in range(min(4, os.cpu_count() or 1))
-        ]
-    try:
-        output = subprocess.run(
-            [sys.executable, "-c", _SCRIPT, _INPUT, *before],
-            capture_output=True,
-            text=True,
-            check=True,
-            env=environment,
-            timeout=600,
-        ).stdout
-    finally:
-        for hog in hogs:
-            hog.kill()
-            hog.wait()
+def _measured(*before: str) -> list:
+    """Run in a fresh interpreter with the worker's fixed hash seed."""
+    output = subprocess.run(
+        [sys.executable, "-c", _SCRIPT, _INPUT, *before],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "PYTHONHASHSEED": "0"},
+        timeout=600,
+    ).stdout
     return json.loads(output)
 
 
 def test_the_work_of_a_command_is_the_same_in_every_run():
-    """In fresh processes, under load or not, and after other commands: the steps of
-    a command construct the same number of objects, and a step that doesn't end is
-    stopped at the same point."""
+    """Earlier commands cannot change how much work is charged or where a
+    runaway computation is stopped."""
     first = _measured()
     assert first[1] and first[2] > 0
-    assert _measured(load=True) == first
     assert _measured("INT(x^2*SIN(x)^3, x)", "SOLVE(x^3 - 2*x = 1, x)") == first

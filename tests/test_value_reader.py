@@ -35,12 +35,12 @@ def test_zero_is_recognized_before_taking_a_reciprocal(zero):
     builder = pipeline._Builder(context)
     reader = ValueReader(Environment(context), builder.zero, builder.build)
     assert reader.convert(parse(f"1/({zero})")) is sp.zoo
-    assert reader.convert(parse(f"({zero})/({zero})")) is sp.nan
-    assert reader.convert(parse(f"({zero})^(-1)")) is sp.zoo
-    assert simp(f"[0,1]/({zero})") == "[?, ±inf]"
 
 
 @pytest.mark.parametrize(("expression", "expected"), [
+    ("d/d", "?"),
+    ("d^(-1)", "±inf"),
+    ("[0,1]/d", "[?, ±inf]"),
     ("1/d + 1/d", "?"),
     ("1/(1/d)", "0"),
     ("1/(x*d)", "±inf"),

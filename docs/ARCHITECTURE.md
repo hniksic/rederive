@@ -956,15 +956,15 @@ while using independent rendering systems.
 ## 7. Architectural verification
 
 The principal verification obligations correspond to the boundaries
-between representations. The following test suites are relative to the
-repository root.
+between representations. The checks below run in the same `uv run pytest`
+suite locally and in CI.
 
 | Property | Evidence |
 |---|---|
 | Application and toolkit import isolation | [Package tests](../tests/test_packages.py) in fresh interpreters |
 | Preservation of expression structure, spans and worksheet representation | [Answer round trips](../tests/test_answer_round_trip.py), [printer tests](../tests/test_engine_printer.py), [worksheet loading](../tests/test_worksheets.py) and [calculations from saved worksheets](../tests/test_worksheet_corpus.py) |
 | Arithmetic equivalence, admissible changes of basis and domain restrictions | [Coordinate tests](../tests/test_coordinates.py), [logarithm tests](../tests/test_logarithm_coordinates.py), [wave identities](../tests/test_wave_laws.py) and [solver tests](../tests/test_solve.py) |
-| Stability under fresh evaluation and bounded work | [Value construction](../tests/test_value_construction.py), [reader tests](../tests/test_value_reader.py), [statement tests](../tests/test_statement_forms.py), [idempotence tests](../tests/test_idempotence.py), [shipped expressions](../tests/test_simplify_corpus.py), [generated wave cases](../tools/test_wave_readback.py) and [budget tests](../tests/test_budget.py) |
+| Stability under fresh evaluation and bounded work | [Value construction](../tests/test_value_construction.py), [reader tests](../tests/test_value_reader.py), [statement tests](../tests/test_statement_forms.py), [idempotence tests](../tests/test_idempotence.py), [shipped expressions](../tests/test_simplify_corpus.py) and [budget tests](../tests/test_budget.py) |
 | Numerical sampling, geometry, parameter binding and backend behavior | [Plot tests](../tests/test_plot.py), [slider tests](../tests/test_plot_sliders.py) and [browser plot tests](../tests/test_plot_web.py) |
 
 Mathematical correctness and representational stability are independent
@@ -974,3 +974,28 @@ numerically accurate sample can produce a misleading graph if the
 renderer connects points across a discontinuity. Verification therefore
 covers both the values computed within each subsystem and the
 interpretation of those values at the next boundary.
+
+### Choosing regression cases
+
+Choose the least expensive test that can observe each failure. When
+several inputs exercise the same rule, keep the ones that distinguish
+its decisions. A rewrite needs an example where it applies and a
+nearby example where it would be wrong. A boundary value can require
+a third answer. When a failure depends on scale, order or interaction
+between subsystems, preserve that condition in the regression.
+
+For example, the [library parser tests](../tests/test_expr_library.py)
+read each file in source order so that earlier declarations affect
+later expressions. Omitting a line would weaken that compatibility
+check. The [writer tests](../tests/test_writer.py) check that saved
+expressions reopen with the same tree. For the separate question of
+whether an answer survives simplification and fresh evaluation, the
+[corpus tests](../tests/test_simplify_corpus.py) select representative
+expressions.
+
+A development sweep compares many variations while a rule is under
+investigation, as in the [generated wave cases](../tools/test_wave_readback.py).
+Resolve discrepancies during that work. Put any new behavior that
+needs continuing protection in the ordinary suite, as in the
+[wave tests](../tests/test_wave_laws.py). No later run of the sweep
+is required.
