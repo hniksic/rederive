@@ -155,10 +155,6 @@ RESERVED_WORDS: frozenset[str] = WORD_OPERATORS | frozenset(
 # in define `UNION(u, v)` and `INTERSECTION(u, v)` on vectors, and keep working.
 DISPLACEABLE_OPERATORS: frozenset[str] = frozenset("UNION INTERSECTION".split())
 
-# The operators on sets, as the parser's node values: the union, the intersection and
-# the difference `s \ t`, loosest first.
-SET_OPERATORS: tuple[str, ...] = ("UNION", "INTERSECTION", "\\")
-
 # The ellipsis that stands for the elements of an arithmetic sequence in a vector or a
 # set: `[0, 2, ..., 10]`.
 ELLIPSIS = "..."

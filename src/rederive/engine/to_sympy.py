@@ -135,7 +135,7 @@ from rederive.syntax.names import (
     PRIME_MARK,
     PROGRAM_FUNCTIONS,
 )
-from rederive.syntax import writer
+from rederive.syntax import precedence
 from rederive.syntax.writer import precedence as writer_precedence
 from rederive.syntax.writer import write_expression
 
@@ -1069,26 +1069,26 @@ def _has_variable(node: Node) -> bool:
 
 #: The sympy precedence a held value prints at, by the writer's precedence of its tree.
 _HELD_PRECEDENCE = {
-    writer.ASSIGN: sp_precedence.PRECEDENCE["Lambda"],
-    writer.IFF: sp_precedence.PRECEDENCE["Lambda"],
-    writer.IMP: sp_precedence.PRECEDENCE["Lambda"],
-    writer.XOR: sp_precedence.PRECEDENCE["Xor"],
-    writer.OR: sp_precedence.PRECEDENCE["Or"],
-    writer.AND: sp_precedence.PRECEDENCE["And"],
-    writer.NOT: sp_precedence.PRECEDENCE["And"] + 1,
-    writer.RELATION: sp_precedence.PRECEDENCE["Relational"],
-    writer.UNION: sp_precedence.PRECEDENCE["Relational"] + 1,
-    writer.INTERSECTION: sp_precedence.PRECEDENCE["Relational"] + 2,
-    writer.DIFFERENCE: sp_precedence.PRECEDENCE["Relational"] + 3,
-    writer.SUM: sp_precedence.PRECEDENCE["Add"],
-    writer.DOT: sp_precedence.PRECEDENCE["Add"] - 1,
-    writer.CROSS: sp_precedence.PRECEDENCE["Add"] - 1,
-    writer.NEG: sp_precedence.PRECEDENCE["Add"],
-    writer.PRODUCT: sp_precedence.PRECEDENCE["Mul"],
-    writer.POW: sp_precedence.PRECEDENCE["Pow"],
-    writer.POSTFIX: sp_precedence.PRECEDENCE["Func"],
-    writer.SUB: sp_precedence.PRECEDENCE["Atom"] - 1,
-    writer.ATOM: sp_precedence.PRECEDENCE["Atom"],
+    precedence.ASSIGN: sp_precedence.PRECEDENCE["Lambda"],
+    precedence.IFF: sp_precedence.PRECEDENCE["Lambda"],
+    precedence.IMP: sp_precedence.PRECEDENCE["Lambda"],
+    precedence.XOR: sp_precedence.PRECEDENCE["Xor"],
+    precedence.OR: sp_precedence.PRECEDENCE["Or"],
+    precedence.AND: sp_precedence.PRECEDENCE["And"],
+    precedence.NOT: sp_precedence.PRECEDENCE["And"] + 1,
+    precedence.RELATION: sp_precedence.PRECEDENCE["Relational"],
+    precedence.UNION: sp_precedence.PRECEDENCE["Relational"] + 1,
+    precedence.INTERSECTION: sp_precedence.PRECEDENCE["Relational"] + 2,
+    precedence.DIFFERENCE: sp_precedence.PRECEDENCE["Relational"] + 3,
+    precedence.SUM: sp_precedence.PRECEDENCE["Add"],
+    precedence.DOT: sp_precedence.PRECEDENCE["Add"] - 1,
+    precedence.CROSS: sp_precedence.PRECEDENCE["Add"] - 1,
+    precedence.NEG: sp_precedence.PRECEDENCE["Add"],
+    precedence.PRODUCT: sp_precedence.PRECEDENCE["Mul"],
+    precedence.POW: sp_precedence.PRECEDENCE["Pow"],
+    precedence.POSTFIX: sp_precedence.PRECEDENCE["Func"],
+    precedence.SUB: sp_precedence.PRECEDENCE["Atom"] - 1,
+    precedence.ATOM: sp_precedence.PRECEDENCE["Atom"],
 }
 
 

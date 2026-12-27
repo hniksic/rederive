@@ -1,4 +1,4 @@
-"""Preprocessing of source text, with offsets mapping back to the original.
+"""Preprocessing of author lines and math and demonstration files.
 
 The parser takes `str`; decoding is up to the caller.
 """
@@ -15,18 +15,9 @@ from rederive.syntax.names import GLYPH_LETTERS
 
 @dataclass(frozen=True)
 class Source:
-    """A piece of Derive text, prepared for lexing.
-
-    `text` is what the lexer and parser index; `original` is the caller's input.
-    Preprocessing deletes characters, so offsets into `text` don't match `original`;
-    `locate` translates them.
-    """
+    """Derive text prepared for parsing. All spans index `text`."""
 
     text: str
-    original: str
-    origin: str | None = None
-    offsets: tuple[int, ...] = field(default=(), repr=False)
-    """For each character of `text`, its index in `original`."""
     annotations: Mapping[int, str] = field(default_factory=dict, repr=False)
     """For a file, the annotation of each expression line that has one, keyed by where
     the line starts in `text`."""
@@ -35,27 +26,13 @@ class Source:
     before it, in order, keyed likewise. A demonstration shows them all; as an
     annotation only the last counts."""
 
-    def map_offset(self, offset: int) -> int:
-        """Where an offset into `text` falls in `original`."""
-        if not self.offsets:
-            return min(offset, len(self.original))
-        if offset < len(self.offsets):
-            return self.offsets[offset]
-        return len(self.original)
-
-    def locate(self, offset: int) -> tuple[int, int]:
-        """(line, column), 1-based, in `original`."""
-        index = self.map_offset(offset)
-        line_start = self.original.rfind("\n", 0, index) + 1
-        return self.original.count("\n", 0, index) + 1, index - line_start + 1
-
     @classmethod
     def from_line(cls, text: str) -> Source:
-        """The author line: no comments, no splices, identity offset map."""
-        return cls(text=lettered(text), original=text, origin=None, offsets=())
+        """The author line: no comments or splices."""
+        return cls(lettered(text))
 
     @classmethod
-    def from_file(cls, text: str, origin: str | None = None) -> Source:
+    def from_file(cls, text: str) -> Source:
         """A math or demonstration file's decoded text, prepared for reading.
 
         The steps run in this order, each on the result of the one before:
@@ -77,17 +54,11 @@ class Source:
         line, `annotations` holds the annotation of each, and `comments` every
         annotation line above it.
         """
-        body, offsets = _identity(text)
-        body, offsets = _cut_at_end_marker(body, offsets)
-        body, offsets = _normalize_line_endings(body, offsets)
-        body, offsets = _splice_continuations(body, offsets)
-        body, offsets = _decode_escapes(body, offsets)
-        body, offsets, comments = _classify_lines(body, offsets)
+        body = text.partition(END_MARKER)[0]
+        body = body.replace("\r\n", "\n").replace("\r", "\n").replace("~\n", "")
+        body, comments = _classify_lines(unescaped(body))
         return cls(
             text=lettered(body),
-            original=text,
-            origin=origin,
-            offsets=tuple(offsets),
             annotations={start: lines[-1] for start, lines in comments.items()},
             comments=comments,
         )
@@ -116,7 +87,14 @@ def unescaped(text: str) -> str:
     An escape for a control character or a surrogate is left as it is: neither can
     stand in a line of Derive text. So is `QUOTE_ESCAPE`, for the lexer to read.
     """
-    return _decode_escapes(text, [])[0] if "\x7f" in text else text
+    return _ESCAPE.sub(_decoded, text) if "\x7f" in text else text
+
+
+def _decoded(found: re.Match[str]) -> str:
+    character = chr(int(found[1], 16))
+    if character == '"' or unicodedata.category(character) in ("Cc", "Cs"):
+        return found[0]
+    return character
 
 
 #: A string, or a glyph directly before a digit and not after a letter.
@@ -138,102 +116,36 @@ def lettered(text: str) -> str:
     )
 
 
-def _decode_escapes(text: str, offsets: list[int]) -> tuple[str, list[int]]:
-    """Decode the escapes; a character from one maps to where the escape started.
-
-    `offsets` may be empty when the caller has no use for them.
-    """
-    out: list[str] = []
-    kept: list[int] = []
-    index = 0
-    for found in _ESCAPE.finditer(text):
-        character = chr(int(found.group(1), 16))
-        if character == '"' or unicodedata.category(character) in ("Cc", "Cs"):
-            continue
-        out.append(text[index : found.start()])
-        out.append(character)
-        if offsets:
-            kept.extend(offsets[index : found.start() + 1])
-        index = found.end()
-    out.append(text[index:])
-    if offsets:
-        kept.extend(offsets[index:])
-    return "".join(out), kept
-
-
 #: End-of-file marker of a DOS text file. Every file the original wrote has one, and
 #: anything after it is ignored.
 END_MARKER = "\x1a"
-
-
-def _identity(text: str) -> tuple[str, list[int]]:
-    return text, list(range(len(text)))
-
-
-def _cut_at_end_marker(text: str, offsets: list[int]) -> tuple[str, list[int]]:
-    """Drop the Ctrl-Z that ends a DOS text file, and anything after it."""
-    end = text.find(END_MARKER)
-    if end < 0:
-        return text, offsets
-    return text[:end], offsets[:end]
-
-
-def _normalize_line_endings(text: str, offsets: list[int]) -> tuple[str, list[int]]:
-    """Accept CRLF, LF and CR; normalize to LF."""
-    out: list[str] = []
-    kept: list[int] = []
-    index = 0
-    while index < len(text):
-        char = text[index]
-        if char == "\r":
-            out.append("\n")
-            kept.append(offsets[index])
-            index += 2 if text.startswith("\r\n", index) else 1
-            continue
-        out.append(char)
-        kept.append(offsets[index])
-        index += 1
-    return "".join(out), kept
 
 
 #: What starts an annotation line, and a comment after an expression.
 COMMENT = ";"
 
 
-def _classify_lines(
-    text: str, offsets: list[int]
-) -> tuple[str, list[int], dict[int, tuple[str, ...]]]:
-    """Blank the annotation lines and cut the comments off the expression lines.
-
-    Returns the text, its offsets, and the annotation lines above each expression line
-    that has any, keyed by where the line starts in the returned text.
+def _classify_lines(text: str) -> tuple[str, dict[int, tuple[str, ...]]]:
+    """Blank annotation lines and cut comments, keeping the annotations
+    for each expression under the offset where its line starts in the result.
     """
-    out: list[str] = []
-    kept: list[int] = []
-    annotations: dict[int, tuple[str, ...]] = {}
+    lines = []
+    offset = 0
+    annotations = {}
     pending: list[str] = []
-    start = 0
-    while start <= len(text):
-        stop = text.find("\n", start)
-        if stop < 0:
-            stop = len(text)
-        line = text[start:stop]
+    for line in text.split("\n"):
         stripped = line.strip()
         if stripped.startswith(COMMENT):
             pending.append(string_text(stripped[len(COMMENT) :].strip()))
+            line = ""
         else:
-            end = start + _comment_start(line)
-            if stripped:
-                if pending:
-                    annotations[len(kept)] = tuple(pending)
+            if stripped and pending:
+                annotations[offset] = tuple(pending)
                 pending = []
-            out.append(text[start:end])
-            kept.extend(offsets[start:end])
-        if stop < len(text):
-            out.append("\n")
-            kept.append(offsets[stop])
-        start = stop + 1
-    return "".join(out), kept, annotations
+            line = line[: _comment_start(line)]
+        lines.append(line)
+        offset += len(line) + 1
+    return "\n".join(lines), annotations
 
 
 def _comment_start(line: str) -> int:
@@ -256,22 +168,3 @@ def _comment_start(line: str) -> int:
         elif char == COMMENT and not depth:
             return index
     return len(line)
-
-
-def _splice_continuations(text: str, offsets: list[int]) -> tuple[str, list[int]]:
-    """Join a line ending in `~` to the next one.
-
-    This deliberately operates on raw characters before lexing, so a splice may join
-    the halves of an identifier, string literal, or operator expression.
-    """
-    out: list[str] = []
-    kept: list[int] = []
-    index = 0
-    while index < len(text):
-        if text.startswith("~\n", index):
-            index += 2
-            continue
-        out.append(text[index])
-        kept.append(offsets[index])
-        index += 1
-    return "".join(out), kept

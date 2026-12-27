@@ -84,8 +84,8 @@ ordinarily denotes a product of three variables. A declaration can
 establish `xyz` as a single name. Consequently the interpretation of
 an expression depends on both its text and its `ParseState`.
 
-`syntax/source.py` maintains the mapping from preprocessed input to
-source offsets. The lexer resolves names using the current symbol table,
+`syntax/source.py` prepares files and author lines for parsing. Spans
+index the prepared line. The lexer resolves names using the symbol table,
 the vocabulary in `syntax/names.py` and syntactic lookahead.
 `syntax/parser.py` implements recursive descent with precedence climbing.
 Separate productions govern implicit multiplication, postfix operators,

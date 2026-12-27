@@ -7,9 +7,9 @@ but `tera` is one name once it has been declared.
 from __future__ import annotations
 
 import string
+import unicodedata
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-import unicodedata
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import lru_cache
@@ -96,14 +96,6 @@ Declaration = (
 
 
 @dataclass(frozen=True)
-class FunctionInfo:
-    name: str
-    params: tuple[str, ...] = ()
-    has_body: bool = False
-    variadic: bool = False
-
-
-@dataclass(frozen=True)
 class VariableInfo:
     name: str
     has_value: bool = False
@@ -119,7 +111,7 @@ class NameBinding:
 
     name: str
     variable: VariableInfo | None = None
-    function: FunctionInfo | None = None
+    function: FunctionDeclaration | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +192,16 @@ _LIBRARY_VARIABLES = {name: NameInfo(name) for name in _PREDEFINED}
 _LIBRARY_VARIABLES_FOLDED = {fold(name): NameInfo(name) for name in _PREDEFINED}
 
 
+def _spelling_length(name: str) -> int:
+    """The longest spelling NFC can normalize to `name`, marks separated."""
+    return len(unicodedata.normalize("NFD", name))
+
+
+_LONGEST_BUILTIN = max(
+    map(_spelling_length, (*_EXACT, *_FOLDED, *_LIBRARY, *_LIBRARY_VARIABLES))
+)
+
+
 def reserved(spelling: str, function: bool = False) -> bool:
     """Whether no name can be bound with exactly this spelling.
 
@@ -252,32 +254,32 @@ class ParseState:
     input_mode: InputMode = InputMode.CHARACTER
     case_mode: CaseMode = CaseMode.INSENSITIVE
     input_base: int = 10
-    functions: dict[str, FunctionInfo] = field(default_factory=dict)
+    functions: dict[str, FunctionDeclaration] = field(default_factory=dict)
     variables: dict[str, VariableInfo] = field(default_factory=dict)
     revision: int = 0
     restoring: bool = False
     withdrawn: frozenset[str] = frozenset()
 
-    _index: dict[str, NameInfo] = field(default_factory=dict, repr=False)
-    _folded: dict[str, NameInfo] = field(default_factory=dict, repr=False)
-    _index_stamp: tuple[int, ...] = field(default=(-1,), repr=False)
+    # These indexes depend only on the declared names. Copies made by
+    # dataclasses.replace start with fresh indexes.
+    _index: dict[str, NameInfo] = field(default_factory=dict, init=False, repr=False)
+    _folded: dict[str, NameInfo] = field(default_factory=dict, init=False, repr=False)
+    _index_revision: int = field(default=-1, init=False, repr=False)
+    _longest: int = field(default=0, init=False, repr=False)
 
-    @property
-    def stamp(self) -> tuple:
-        """Everything a lexed token depends on.
+    def prefix_limit(self, length: int) -> int:
+        """How much of a run could be a known name in Character mode.
 
-        The lexer's per-position token cache is valid only while this is unchanged.
+        Only long runs need the maximum over the session's declarations.
         """
-        return (
-            self.revision,
-            len(self.functions),
-            len(self.variables),
-            self.input_mode,
-            self.case_mode,
-            self.input_base,
-            self.restoring,
-            self.withdrawn,
-        )
+        if length <= _LONGEST_BUILTIN:
+            return length
+        self._reindex()
+        if not self._longest:
+            self._longest = max(
+                _LONGEST_BUILTIN, max(map(_spelling_length, self._index), default=0)
+            )
+        return min(length, self._longest)
 
     def resolve(self, spelling: str) -> NameInfo | None:
         """What `spelling` refers to, or None if it's unknown.
@@ -420,16 +422,12 @@ class ParseState:
                 # An assignment overrides an earlier domain declaration.
                 self.functions.pop(name, None)
                 self.variables[name] = VariableInfo(name, has_value, None)
-            case FunctionDeclaration(
-                name=name, params=params, has_body=has_body, variadic=variadic
-            ):
+            case FunctionDeclaration(name=name, has_body=has_body):
                 self.variables.pop(name, None)
                 if not has_body and name in names.YIELDING_FUNCTIONS:
                     self.functions.pop(name, None)
                 else:
-                    self.functions[name] = FunctionInfo(
-                        name, params, has_body, variadic
-                    )
+                    self.functions[name] = decl
             case DomainDeclaration(name=name, domain=domain):
                 previous = self.variables.get(name)
                 has_value = previous.has_value if previous is not None else False
@@ -447,9 +445,7 @@ class ParseState:
         """Restore a name to the state recorded in `binding`.
 
         Used for temporary declarations, such as a function parameter that must be known
-        while the body is lexed. This bumps the revision like `declare` does, because
-        the table size alone doesn't change when a name comes and goes, and the lexer
-        cache depends on both.
+        while the body is lexed. This invalidates cached tokens as `declare` does.
         """
         if binding.variable is None:
             self.variables.pop(binding.name, None)
@@ -506,8 +502,7 @@ class ParseState:
         Among declared names that fold together, a function wins over a variable, and
         otherwise the one declared first.
         """
-        stamp = self.stamp
-        if stamp == self._index_stamp:
+        if self.revision == self._index_revision:
             return
         index: dict[str, NameInfo] = {}
         folded: dict[str, NameInfo] = {}
@@ -521,7 +516,8 @@ class ParseState:
             folded.setdefault(loose, info)
         self._index = index
         self._folded = folded
-        self._index_stamp = stamp
+        self._longest = 0
+        self._index_revision = self.revision
 
 
 @lru_cache(maxsize=4096)

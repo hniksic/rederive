@@ -3327,7 +3327,7 @@ class Session:
             report.refused = restored.refused
             report.ignored = restored.ignored
             return report
-        source = Source.from_file(contents, str(path))
+        source = Source.from_file(contents)
         with self.reading_file(path):
             for start, stop in source_lines(source):
                 line = source.text[start:stop].strip()
@@ -3649,7 +3649,7 @@ class Session:
             report = self._read_worksheet(contents)
             self._read_from(path, contents)
             return report
-        source = Source.from_file(contents, str(path))
+        source = Source.from_file(contents)
         offset = self._next_number - 1
         rename = (lambda number: number + offset) if offset else None
         report = LoadReport()
@@ -4497,8 +4497,6 @@ def _copied(state: ParseState) -> ParseState:
         state,
         functions=dict(state.functions),
         variables=dict(state.variables),
-        _index={},
-        _index_stamp=(-1,),
     )
 
 

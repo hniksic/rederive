@@ -10,8 +10,8 @@ with one index) and postfix operators (`` ` ``, `!`, `%`, `DEG`), applied left t
 subscript links but no postfix operators, so `SIN x!` is `SIN(x)!` and `SIN x^2` is
 `SIN(x)^2`.
 
-`:=` is handled in `primary`: a name followed by `:=` becomes an assignment before any
-surrounding operator is considered, so `"inapplicable"=a_:=F(...)` is a relation whose
+In `application` a name followed by `:=` becomes an assignment before any surrounding
+operator is considered, so `"inapplicable"=a_:=F(...)` is a relation whose
 right operand is an assignment. A name with subscripts followed by `:=` is a target too,
 which `chain` recognizes once it has read the links. `RETURN u` takes everything up to
 the next comma or closing bracket, as an assignment's right side does.
@@ -34,13 +34,14 @@ from dataclasses import dataclass
 
 from rederive.model.expr import (
     CHAIN_WORDS,
+    FOLDING_LEFT,
     VARIADIC,
     Kind,
     Node,
     is_deep,
     parameter_names,
 )
-from rederive.syntax import names
+from rederive.syntax import names, precedence
 from rederive.syntax.errors import (
     NESTED_TOO_DEEPLY,
     UNEXPECTED_DELIMITER,
@@ -65,10 +66,9 @@ from rederive.syntax.tokens import Token, TokenKind
 
 #: How deep an expression may nest: brackets and calls within each other, and operators
 #: that stand before their operand (signs, `NOT`, `'`, bare applications, exponents).
-#: Each level takes the parser some thirty Python calls, one for each level of
-#: precedence, and what walks the tree afterwards fewer; the recursion limit the package
-#: sets has room for all of them. A count rather than that limit stops the parser, so
-#: that what reads is the same everywhere and leaves room for the rest of the program.
+#: Each level takes several Python calls. Counting levels keeps the limit
+#: independent of the interpreter and leaves stack space for the rest of
+#: the program.
 MAX_DEPTH = 1000
 
 #: How deep the tree of an expression may be. A level of nesting may put several nodes on
@@ -98,11 +98,13 @@ _DOMAINS = {fold(domain): domain for domain in names.DOMAINS}
 _SETTING_VALUES = {fold(value): value for value in names.SETTING_VALUES}
 #: Setting names by folded spelling.
 _SETTINGS = {fold(setting): setting for setting in names.SETTINGS}
-_LOGICAL_KINDS = {
-    "OR": Kind.OR,
-    "XOR": Kind.XOR,
-    "IMP": Kind.IMP,
-    "AND": Kind.AND,
+#: The infix operators looser than addition, by spelling. The logical
+#: operators have a node kind each, the others keep the operator as a value.
+_INFIX = {
+    **{kind.name: (level, kind) for kind, level in precedence.LOGICAL.items()},
+    **{op: (precedence.RELATION, Kind.REL) for op in _RELATIONS},
+    "SUBSET": (precedence.RELATION, Kind.INFIX),
+    **{op: (level, Kind.SETOP) for op, level in precedence.SET.items()},
 }
 
 
@@ -156,7 +158,7 @@ class Parser:
         self.entries = entries
         self.typed = typed
         self.referred = False
-        self.pos = lexer.start
+        self.pos = 0
         self.bars = 0
         self.depth = 0
         #: The exponents read ahead, by where they start (see `_applied_past`).
@@ -263,108 +265,58 @@ class Parser:
         head = self._variadic_head()
         if head is not None:
             return self.variadic_definition(*head)
-        return self.assignment()
+        return self.expression()
 
-    def assignment(self) -> _Parsed:
-        return self.equivalence()
-
-    def equivalence(self) -> _Parsed:
-        """`IFF`, the loosest operator, left-associative like `IMP`."""
+    def expression(self) -> _Parsed:
         self.descend()
-        left = self.implication()
-        while self._word(self.peek(), "IFF"):
-            self._take()
-            right = self.implication()
-            left = _combine(Kind.IFF, left, right)
+        parsed = self._infix(precedence.IFF)
         self.depth -= 1
-        return left
-
-    def implication(self) -> _Parsed:
-        """`IMP`, the only left-associative logical operator."""
-        left = self.exclusive_or()
-        while _is_op(self.peek(), "IMP"):
-            self.advance()
-            right = self.exclusive_or()
-            left = _combine(Kind.IMP, left, right)
-        return left
-
-    def exclusive_or(self) -> _Parsed:
-        return self._logical("XOR", self.disjunction)
-
-    def disjunction(self) -> _Parsed:
-        return self._logical("OR", self.conjunction)
-
-    def conjunction(self) -> _Parsed:
-        return self._logical("AND", self.negation)
-
-    def _logical(self, word: str, tighter) -> _Parsed:
-        """`AND`, `OR` and `XOR`, which are right-associative.
-
-        `a AND b AND c` is `a AND (b AND c)`, as in the original and its saved form. The
-        operands are read in a loop and joined from the right, so a chain of any length
-        reads without recursing once per operator.
-        """
-        operands = [tighter()]
-        while _is_op(self.peek(), word):
-            self.advance()
-            operands.append(tighter())
-        parsed = operands.pop()
-        for left in reversed(operands):
-            parsed = _combine(_LOGICAL_KINDS[word], left, parsed)
         return parsed
 
-    def negation(self) -> _Parsed:
-        token = self.peek()
-        if _is_op(token, "NOT"):
-            self.advance()
-            self.descend()
-            operand = self.negation()
-            self.depth -= 1
-            return _Parsed(
-                Node(Kind.NOT, token.start, operand.hi, (operand.node,)),
-                token.start,
-                operand.hi,
-            )
-        return self.relation()
+    def _infix(self, minimum: int) -> _Parsed:
+        """Read sums joined by operators at least as tight as `minimum`.
 
-    def relation(self) -> _Parsed:
-        """Binary relations, left-associative: `a=b<c` is `(a=b)<c`.
-
-        `SUBSET` is among them: `a UNION b SUBSET c` compares the union.
+        Each right operand takes only tighter operators, so `a=b<c` reads
+        as `(a=b)<c`. AND, OR and XOR associate to the right instead. Gather
+        each run without recursing per operator and join it from the right.
         """
-        left = self.set_operation()
+        if minimum <= precedence.NOT and _is_op(self.peek(), "NOT"):
+            token = self.advance()
+            self.descend()
+            operand = self._infix(precedence.NOT)
+            self.depth -= 1
+            left = _Parsed.of(Node(Kind.NOT, token.start, operand.hi, (operand.node,)))
+        else:
+            left = self.sum()
         while True:
             token = self.peek()
-            if self._word(token, "SUBSET"):
-                self._take()
-                right = self.set_operation()
-                left = _combine(Kind.INFIX, left, right, "SUBSET", _glyph(token))
-                continue
-            if not _is_op(token, *_RELATIONS):
-                break
-            if token.value == "=" and self.after(token).kind is TokenKind.EOF:
-                break  # the author line's trailing `=`
-            self.advance()
-            right = self.set_operation()
-            left = _combine(Kind.REL, left, right, token.value, token.surface)
-        return left
-
-    def set_operation(self, level: int = 0) -> _Parsed:
-        """The set operators, between relations and sums.
-
-        From loosest: `UNION`, `INTERSECTION`, then the difference `\\`, each
-        left-associative, so `s UNION t INTERSECTION u` is `s UNION (t INTERSECTION u)`
-        and `a \\ b \\ c` is `(a \\ b) \\ c`.
-        """
-        if level == len(names.SET_OPERATORS):
-            return self.sum()
-        operator = names.SET_OPERATORS[level]
-        left = self.set_operation(level + 1)
-        while _is_op(self.peek(), operator):
-            token = self.advance()
-            right = self.set_operation(level + 1)
-            left = _combine(Kind.SETOP, left, right, operator, token.surface)
-        return left
+            if token.kind is TokenKind.OP:
+                operator = token.value
+            elif token.word and self._word(token, "IFF", "SUBSET"):
+                operator = token.word
+            else:
+                return left
+            entry = _INFIX.get(operator)
+            if entry is None or entry[0] < minimum:
+                return left
+            if operator == "=" and self.after(token).kind is TokenKind.EOF:
+                return left  # the author line's trailing `=`
+            level, kind = entry
+            self._take()
+            right = self._infix(level + 1)
+            if kind in FOLDING_LEFT:
+                left = _combine(kind, left, right)
+            elif kind in precedence.LOGICAL:
+                operands = [left]
+                while _is_op(self.peek(), operator):
+                    self.advance()
+                    operands.append(right)
+                    right = self._infix(level + 1)
+                for operand in reversed(operands):
+                    right = _combine(kind, operand, right)
+                left = right
+            else:
+                left = _combine(kind, left, right, operator, _glyph(token))
 
     def sum(self) -> _Parsed:
         """A run of `+` and `-` over signed terms, as one node."""
@@ -595,37 +547,48 @@ class Parser:
         token = self.peek()
         if _is_op(token, QUOTE):
             return self.quote(token)
-        if token.kind is TokenKind.NAME and not token.is_defhead:
+        if token.is_defhead:
+            return self.function_definition(token)
+        if token.kind is TokenKind.NAME or token.kind is TokenKind.STRING:
             following = self.after(token)
-            if token.is_function and token.value == "RETURN":
-                return self.return_statement(token)
-            if token.is_function and self._folded_variable(token, following):
-                self.advance()
-                written = token.surface or token.value
-                lowered = ascii_lower(normalize(written))
-                surface = written if written != lowered else None
-                return _Parsed.of(
-                    Node(Kind.NAME, token.start, token.end, (), lowered, surface)
-                )
             if token.is_function:
-                if _is_op(following, "("):
-                    return self.call(token)
-                if self._juxtaposed(token):
-                    self.advance()
-                    written = token.surface or token.value
-                    factor = Node(Kind.NAME, token.start, token.end, (), written)
-                    return _Parsed.of(factor)
-                if _is_op(following, "^"):
-                    return self.function_power(token)
-                keyword = self.setting_keyword(token, following)
-                if keyword is not None:
-                    return keyword
-                return self.bare_application(token)
-            if _is_op(following, "("):
-                parsed = self.argument_list_on_a_variable(token, following)
-                if parsed is not None:
-                    return parsed
-        return self.primary(indexing)
+                return self.function(token, following)
+            if (
+                token.kind is TokenKind.NAME
+                and _is_op(following, "(")
+                and self.lexer.argument_list(following.start)
+            ):
+                return self.call(token)
+            if _is_op(following, ":epsilon"):
+                return self.domain_declaration(token)
+            node = _variable_node(token)
+            if not indexing and _is_op(following, *_ASSIGNING):
+                return self.assignment_to(token, node)
+            self.advance()
+            return _Parsed.of(node)
+        return self.primary(token)
+
+    def function(self, token: Token, following: Token) -> _Parsed:
+        """A function name, which may stand for a variable or a setting value."""
+        if token.value == "RETURN":
+            return self.return_statement(token)
+        if self._folded_variable(token, following):
+            self.advance()
+            written = token.surface or token.value
+            lowered = ascii_lower(normalize(written))
+            surface = written if written != lowered else None
+            return _Parsed.of(
+                Node(Kind.NAME, token.start, token.end, (), lowered, surface)
+            )
+        if _is_op(following, "("):
+            return self.call(token)
+        if self._juxtaposed(token):
+            self.advance()
+            written = token.surface or token.value
+            return _Parsed.of(Node(Kind.NAME, token.start, token.end, (), written))
+        if _is_op(following, "^"):
+            return self.function_power(token)
+        return self.setting_keyword(token, following) or self.bare_application(token)
 
     def quote(self, token: Token) -> _Parsed:
         """`'u`, the quote of the application `u` that follows: a call, a bare
@@ -717,45 +680,16 @@ class Parser:
         self.advance()
         if not self.starts_operand(self.peek()):
             raise self.error(self.peek().start, "an operand")
-        operand = self.assignment()
+        operand = self.expression()
         node = Node(Kind.CALL, name.start, operand.hi, (_name_node(name), operand.node))
         return _Parsed(node, name.start, operand.hi)
 
     def call(self, name: Token) -> _Parsed:
         """`F(u, v)`, or `F()`, a call with no arguments.
 
-        The arguments of `PROG` are statements.
-        """
-        self.advance()
-        self.expect("(", "'('")
-        statements = name.value == "PROG"
-        arguments = [] if _is_op(self.peek(), ")") else self.arguments(statements)
-        close = self.expect(")", "')'")
-        children = (_name_node(name), *(argument.node for argument in arguments))
-        node = Node(Kind.CALL, name.start, close.end, children)
-        return _Parsed(node, name.start, close.end)
-
-    def arguments(self, statements: bool = False) -> list[_Parsed]:
-        """A non-empty comma-separated argument list, each a statement if `statements`.
-
-        Arity is checked by the engine: many built-ins are variadic, and calling a user
-        function with fewer arguments than parameters is meaningful.
-        """
-        if _is_op(self.peek(), ")"):
-            raise self.error(self.peek().start, "an argument")
-        argument = self.statement if statements else self.assignment
-        arguments = [argument()]
-        while _is_op(self.peek(), ","):
-            self.advance()
-            arguments.append(argument())
-        return arguments
-
-    def argument_list_on_a_variable(self, name: Token, opening: Token) -> _Parsed | None:
-        """`NAME(...)` where `NAME` is not a known function.
-
-        With one argument it multiplies, as in Derive, so return None and let
-        juxtaposition handle it. With no argument or several it can't be a product, so
-        it is a call, of a function defined later or never.
+        The arguments of `PROG` are statements. An unknown name followed
+        by one argument multiplies it, so only empty or multiple argument
+        lists reach here for an unknown name.
 
         Derive 6.10 reports a syntax error for `q(x, y)` with `q` undefined, and skips
         the line `s := h(x, y)` of a loaded file. Rederive gives `q(x, y)`, and `s` is
@@ -763,18 +697,23 @@ class Parser:
         is lost. This departure is the maintainer's decision, made after reviewing
         Derive's answer; don't change it to follow Derive without asking.
         """
-        count = self.lexer.count_arguments(opening.start)
-        if count is None or count == 1:
-            return None
-        written = name.surface or name.value
         self.advance()
         self.expect("(", "'('")
-        arguments = [] if _is_op(self.peek(), ")") else self.arguments()
+        if name.is_function:
+            head = _name_node(name)
+        else:
+            written = name.surface or name.value
+            head = Node(Kind.NAME, name.start, name.end, (), written)
+        children = [head]
+        if not _is_op(self.peek(), ")"):
+            argument = self.statement if name.value == "PROG" else self.expression
+            while True:
+                children.append(argument().node)
+                if not _is_op(self.peek(), ","):
+                    break
+                self.advance()
         close = self.expect(")", "')'")
-        head = Node(Kind.NAME, name.start, name.end, (), written)
-        children = (head, *(argument.node for argument in arguments))
-        node = Node(Kind.CALL, name.start, close.end, children)
-        return _Parsed(node, name.start, close.end)
+        return _Parsed.of(Node(Kind.CALL, name.start, close.end, tuple(children)))
 
     def setting_keyword(self, token: Token, following: Token) -> _Parsed | None:
         """A setting value spelled like a function, where the function can't stand.
@@ -835,25 +774,14 @@ class Parser:
 
     # -- primaries ----------------------------------------------------------
 
-    def primary(self, indexing: bool = False) -> _Parsed:
-        token = self.peek()
+    def primary(self, token: Token) -> _Parsed:
         if token.kind is TokenKind.NUMBER:
             self.advance()
-            surface = token.surface if token.surface != token.value else None
+            surface = _surface(token)
             if self.typed and surface is not None and _redundant(surface, token.value):
                 surface = None
             node = Node(Kind.NUMBER, token.start, token.end, (), token.value, surface)
             return _Parsed.of(node)
-        if token.kind is TokenKind.NAME:
-            return self.name_primary(token, indexing)
-        if token.kind is TokenKind.STRING:
-            following = self.after(token)
-            if _is_op(following, *_ASSIGNING) and not indexing:
-                return self.assignment_to(token, _string_node(token))
-            if _is_op(following, ":epsilon"):
-                return self.domain_declaration(token)
-            self.advance()
-            return _Parsed.of(_string_node(token))
         if token.kind is TokenKind.LABEL:
             named = None if self.entries is None else self.entries(int(token.value))
             if named is None:
@@ -879,20 +807,9 @@ class Parser:
             return self.absolute_value(token)
         raise self.error(token.start, "an operand")
 
-    def name_primary(self, token: Token, indexing: bool = False) -> _Parsed:
-        if token.is_defhead:
-            return self.function_definition(token)
-        following = self.after(token)
-        if _is_op(following, *_ASSIGNING) and not indexing:
-            return self.assignment_to(token, _name_node(token))
-        if _is_op(following, ":epsilon"):
-            return self.domain_declaration(token)
-        self.advance()
-        return _Parsed.of(_name_node(token))
-
     def group(self, opening: Token) -> _Parsed:
         self.advance()
-        inner = self.assignment()
+        inner = self.expression()
         closing = self.expect(")", "')'")
         # The parentheses widen the extent but not the highlight span.
         return _Parsed(inner.node, opening.start, closing.end)
@@ -957,7 +874,7 @@ class Parser:
             self.advance()
             node = Node(Kind.ELLIPSIS, token.start, token.end, (), names.ELLIPSIS)
             return _Parsed.of(node)
-        return self.statement() if kind is Kind.VECTOR else self.assignment()
+        return self.statement() if kind is Kind.VECTOR else self.expression()
 
     def absolute_value(self, opening: Token) -> _Parsed:
         """`|u|` is `ABS(u)`, and bars nest."""
@@ -965,7 +882,7 @@ class Parser:
             raise self.error(opening.start, "an operand")
         self.advance()
         self.bars += 1
-        inner = self.equivalence()
+        inner = self.expression()
         closing = self.peek()
         if not _is_op(closing, "|"):
             raise self.error(closing.start, "'|'")
@@ -1019,7 +936,7 @@ class Parser:
         ):
             right = branch
         elif not self._ends_assignment(token):
-            right = self.assignment()
+            right = self.expression()
         elif update:
             raise self.error(token.start, "a value")
         if lhs.kind is Kind.NAME and not update:
@@ -1071,7 +988,7 @@ class Parser:
         operator = self.advance()
         if self._ends_assignment(self.peek()):
             raise self.error(self.peek().start, "a default value")
-        default = self.assignment()
+        default = self.expression()
         return Node(
             Kind.ASSIGN,
             parameter.start,
@@ -1110,7 +1027,7 @@ class Parser:
         outer = self.formals
         self.formals = outer | frozenset(spelled)
         if not self._ends_assignment(self.peek()):
-            body = self.assignment()
+            body = self.expression()
         self.formals = outer
         self._release(shadowed, str(name.value))
         children = (params_node,) if body is None else (params_node, body.node)
@@ -1230,9 +1147,7 @@ class Parser:
         token = self.lexer.name_run_at(self.pos)
         self.pos = token.end
         domain = _DOMAINS.get(fold(token.value), "?")
-        string = name.kind is TokenKind.STRING
-        declared = _string_node(name) if string else _name_node(name)
-        children: tuple[Node, ...] = (declared,)
+        children: tuple[Node, ...] = (_variable_node(name),)
         end = token.end
         if _is_op(self.peek(), "(", "["):
             interval = self.interval()
@@ -1245,9 +1160,9 @@ class Parser:
     def interval(self) -> _Parsed:
         """An interval such as `[0, inf)`, closed by either kind of bracket."""
         opening = self.advance()
-        low = self.equivalence()
+        low = self.expression()
         self.expect(",", "','")
-        high = self.equivalence()
+        high = self.expression()
         closing = self.peek()
         if not _is_op(closing, ")", "]"):
             raise self.error(closing.start, "')' or ']'")
@@ -1423,6 +1338,10 @@ def _run(kind: Kind, parts: list[_Parsed], gaps: list[tuple[str, str]]) -> _Pars
 
 def _surface(token: Token) -> str | None:
     return token.surface if token.surface != token.value else None
+
+
+def _variable_node(token: Token) -> Node:
+    return _string_node(token) if token.kind is TokenKind.STRING else _name_node(token)
 
 
 def _name_node(token: Token) -> Node:

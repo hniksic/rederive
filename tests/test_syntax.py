@@ -19,7 +19,7 @@ from rederive.syntax import (
     VariableDeclaration,
     VariableInfo,
     parse_expression,
-    parse_source,
+    source_lines,
     written,
 )
 from rederive.syntax.parser import Parser
@@ -108,38 +108,17 @@ def test_a_quote_escaped_in_a_string_stays_in_the_string():
     assert node.value == 'a"; b'
 
 
-def test_offsets_map_back_to_the_original_text():
-    source = Source.from_file("; heading\nx + ~\ny\n")
-    offset = source.text.index("y")
-    assert source.locate(offset) == (3, 1)
-
-
-def test_the_author_line_has_an_identity_offset_map():
-    source = Source.from_line("x + y")
-    assert source.text == source.original
-    assert source.locate(4) == (1, 5)
-
-
-# -- whole sources ----------------------------------------------------------
-
-
-def test_parse_source_yields_one_result_per_expression():
+def test_source_lines_skip_blanks_and_comments():
     source = Source.from_file("1+2\n\n; nothing here\n3+4\n")
-    results = list(parse_source(source, ParseState()))
-    assert [to_sexpr(result.node) for result in results] == ["(+ 1 2)", "(+ 3 4)"]
-
-
-def test_parse_source_offsets_index_the_whole_source():
-    source = Source.from_file("1+2\n3+4\n")
-    second = list(parse_source(source, ParseState()))[1]
-    assert source.text[second.node.start : second.node.end] == "3+4"
+    assert [source.text[a:b] for a, b in source_lines(source)] == ["1+2", "3+4"]
 
 
 def test_a_setting_takes_effect_once_the_caller_applies_it():
     source = Source.from_file("InputMode:=Word\nxyz\n")
     state = ParseState()
     written = []
-    for result in parse_source(source, state):
+    for start, end in source_lines(source):
+        result = parse(source.text[start:end], state)
         for declaration in result.declarations:
             state.declare(declaration)
         written.append(to_sexpr(result.node))
@@ -231,6 +210,25 @@ def test_an_unknown_name_with_no_argument_or_several_is_a_call():
     assert "foo" not in word.functions
 
 
+def test_only_top_level_commas_make_an_unknown_name_a_call():
+    assert sexpr('f(g("),", [1,2]))') == '(juxt f (call g ")," (vec 1 2)))'
+    assert sexpr('f([1,2], g("a,b"))') == '(call f (vec 1 2) (juxt g "a,b"))'
+    # The first argument ends in a half-open interval.
+    node = parse("f(x :ε Real [0, 1), y)").node
+    assert node.kind is Kind.CALL and len(node.children) == 3
+
+
+def test_a_long_run_can_start_with_a_new_name_in_decomposed_spelling():
+    state = ParseState()
+    name = "é" * 40
+    run = "e\u0301" * 40 + "x"
+    assert len(parse(run, state).node.children) == 41
+    state.declare(VariableDeclaration(name))
+    assert sexpr(run, state) == f"(juxt {name} x)"
+    state.clear(ClearWhat.ALL)
+    assert len(parse(run, state).node.children) == 41
+
+
 def test_a_function_named_only_by_folding_case_is_a_variable_where_it_cant_apply():
     # Recorded worksheets iterate over `n` beside a function `N`, and multiply `fre`
     # beside a function `FRE`: where nothing follows to apply to, the spelling is a
@@ -270,7 +268,7 @@ def test_a_variable_assigned_is_known_to_the_rest_of_the_line():
 def test_a_setting_the_caller_ignores_changes_nothing():
     source = Source.from_file("InputMode:=Word\nxyz\n")
     state = ParseState()
-    written = [to_sexpr(result.node) for result in parse_source(source, state)]
+    written = [sexpr(source.text[a:b], state) for a, b in source_lines(source)]
     assert written == ["(:= InputMode Word)", "(juxt x y z)"]
 
 
@@ -828,16 +826,8 @@ def test_an_error_carries_its_source():
     with pytest.raises(DeriveSyntaxError) as caught:
         parse("2 +")
     assert caught.value.source is not None
-    assert caught.value.source.locate(caught.value.offset) == (1, 4)
-
-
-def test_an_error_in_a_file_locates_in_the_original_text():
-    source = Source.from_file("1+2\n3 +\n")
-    results = parse_source(source, ParseState())
-    next(results)
-    with pytest.raises(DeriveSyntaxError) as caught:
-        next(results)
-    assert source.locate(caught.value.offset) == (2, 4)
+    assert caught.value.source.text == "2 +"
+    assert caught.value.offset == 3
 
 
 # -- names ---------------------------------------------------------------------

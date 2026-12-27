@@ -27,7 +27,6 @@ from rederive.syntax.state import (
     Declaration,
     DomainDeclaration,
     FunctionDeclaration,
-    FunctionInfo,
     InputMode,
     ParseState,
     SettingDeclaration,
@@ -44,7 +43,6 @@ __all__ = [
     "DeriveSyntaxError",
     "DomainDeclaration",
     "FunctionDeclaration",
-    "FunctionInfo",
     "InputMode",
     "Kind",
     "LANGUAGES",
@@ -60,7 +58,6 @@ __all__ = [
     "is_name",
     "numeral_value",
     "parse_expression",
-    "parse_source",
     "reserved",
     "source_lines",
     "write_expression",
@@ -91,7 +88,7 @@ def parse_expression(
 ) -> ParseResult:
     """Parse exactly one expression, raising DeriveSyntaxError on failure.
 
-    Used by the Author line. For files, use `Source.from_file` and `parse_source`, which
+    Used by the Author line. For files, use `Source.from_file` and `source_lines`, which
     handle comments and `~` continuations.
 
     `entries` gives the tree a label `#3` stands for, which replaces it; without it, or
@@ -106,20 +103,23 @@ def parse_expression(
     text of an answer reads back as the answer's tree.
     """
     source = Source.from_line(text)
-    parser = Parser(Lexer(source, state, 0, len(source.text)), entries, typed)
-    result = _parsed(parser, source, state)
+    parser = Parser(Lexer(source, state), entries, typed)
+    node = parser.parse()
+    # Only labels can make a tree deeper than its text is long.
+    if (2 * len(text) >= MAX_DEPTH or parser.referred) and _too_deep(node, state):
+        raise parser.too_deep(0)
+    declarations = tuple(parser.declarations)
     if not parser.referred:
-        return result
-    text, node = written(result.node)
-    return ParseResult(node, result.declarations, Source.from_line(text))
+        return ParseResult(node, declarations, source)
+    text, node = written(node)
+    return ParseResult(node, declarations, Source.from_line(text))
 
 
 def source_lines(source: Source) -> Iterator[tuple[int, int]]:
     """Yield the span in `source.text` of each expression in a prepared file.
 
-    After comment stripping and `~` splicing, each non-blank line is one expression.
-    Callers that must recover from a line that fails to parse iterate the spans
-    themselves.
+    Read one line at a time so that each line's declarations and changes
+    of input mode are in effect when the next one is parsed.
     """
     text = source.text
     start = 0
@@ -132,27 +132,6 @@ def source_lines(source: Source) -> Iterator[tuple[int, int]]:
         if stop >= len(text):
             return
         start = stop + 1
-
-
-def parse_source(source: Source, state: ParseState) -> Iterator[ParseResult]:
-    """Parse a .MTH/.DMO source lazily, one expression at a time.
-
-    Laziness is required: `InputMode := Word` on line 3 changes how line 5 lexes, so the
-    caller must apply each result's declarations before pulling the next one.
-    """
-    for start, stop in source_lines(source):
-        yield _parsed(Parser(Lexer(source, state, start, stop)), source, state)
-
-
-def _parsed(parser: Parser, source: Source, state: ParseState) -> ParseResult:
-    node = parser.parse()
-    # A tree has no more levels than its text has characters, unless a label stands
-    # for some of them, so most need no look.
-    start = parser.lexer.start
-    long = 2 * (parser.lexer.limit - start) >= MAX_DEPTH
-    if (long or parser.referred) and _too_deep(node, state):
-        raise parser.too_deep(start)
-    return ParseResult(node, tuple(parser.declarations), source)
 
 
 def _too_deep(node: Node, state: ParseState) -> bool:
@@ -170,7 +149,7 @@ def _too_deep(node: Node, state: ParseState) -> bool:
         return True
     source = Source.from_line(write_expression(node))
     try:
-        Parser(Lexer(source, state, 0, len(source.text))).parse()
+        Parser(Lexer(source, state)).parse()
     except DeriveSyntaxError as error:
         return error.message == NESTED_TOO_DEEPLY
     return False

@@ -41,68 +41,32 @@ from rederive.model.expr import (
     power_of_call,
 )
 from rederive.syntax.names import GREEK_NAMES
+from rederive.syntax.precedence import (
+    ASSIGN,
+    ATOM,
+    BINARY,
+    CROSS,
+    DOT,
+    INFIX,
+    LOGICAL,
+    NEG,
+    NOT,
+    POSTFIX,
+    POW,
+    PRODUCT,
+    RELATION,
+    SET,
+    SUB,
+    SUM,
+    UNION,
+)
 from rederive.syntax.source import QUOTE_ESCAPE
 
-# The parser's precedence levels, loosest first. These differ from the display's levels,
-# which describe how a rendering reads.
-#
-# `NOT` is a prefix operator: `NOT x = y` negates a relation, so it binds looser than
-# relations and tighter than the logical operators.
-(
-    ASSIGN,
-    IFF,
-    IMP,
-    XOR,
-    OR,
-    AND,
-    NOT,
-    RELATION,
-    UNION,
-    INTERSECTION,
-    DIFFERENCE,
-    SUM,
-    DOT,
-    CROSS,
-    NEG,
-    PRODUCT,
-    POW,
-    POSTFIX,
-    SUB,
-    ATOM,
-) = range(20)
-
-_BINOP_PRECEDENCE = {"/": PRODUCT, ".": PRODUCT, "^": POW}
-
-#: Precedence of each set operator, and how it is written. The difference is written
-#: without blanks, as the original does.
-_SET_PRECEDENCE = {"UNION": UNION, "INTERSECTION": INTERSECTION, "\\": DIFFERENCE}
 _SET_SPELLING = {"UNION": " UNION ", "INTERSECTION": " INTERSECTION ", "\\": "\\"}
-
-#: Operators spelled as words, which need a blank on each side to stay separate from
-#: adjacent names.
-_WORD_OPERATORS = {
-    Kind.AND: "AND",
-    Kind.OR: "OR",
-    Kind.XOR: "XOR",
-    Kind.IMP: "IMP",
-    Kind.IFF: "IFF",
-}
-
-#: Precedence of the word operators of `INFIX` other than the subscript links.
-_INFIX_PRECEDENCE = {"SUBSET": RELATION, "DOTPRODUCT": DOT, "CROSSPRODUCT": CROSS}
 
 #: Plus-or-minus is written as the glyph `±`. A bare `+-` would be a plus followed by a
 #: minus.
 _SIGNS = {"+-": "±"}
-
-#: Precedence of each logical operator.
-_LOGICAL_PRECEDENCE = {
-    Kind.AND: AND,
-    Kind.OR: OR,
-    Kind.XOR: XOR,
-    Kind.IMP: IMP,
-    Kind.IFF: IFF,
-}
 
 
 def write_expression(node: Node) -> str:
@@ -127,15 +91,15 @@ def precedence(node: Node) -> int:
             # `RETURN(u)` reads whatever follows into its operand, as `RETURN u` does.
             return ASSIGN
         case Kind.IFF | Kind.IMP | Kind.XOR | Kind.OR | Kind.AND:
-            return _LOGICAL_PRECEDENCE[node.kind]
+            return LOGICAL[node.kind]
         case Kind.INFIX:
-            return SUB if is_chain(node) else _INFIX_PRECEDENCE[str(node.value)]
+            return SUB if is_chain(node) else INFIX[str(node.value)]
         case Kind.NOT:
             return NOT
         case Kind.REL | Kind.DOMAIN:
             return RELATION
         case Kind.SETOP:
-            return _SET_PRECEDENCE[str(node.value)]
+            return SET[str(node.value)]
         case Kind.SUM:
             return SUM
         case Kind.UNOP:
@@ -145,7 +109,7 @@ def precedence(node: Node) -> int:
         case Kind.FUNCPOW:
             return POW
         case Kind.BINOP:
-            return _BINOP_PRECEDENCE[str(node.value)]
+            return BINARY[str(node.value)]
         case Kind.SUB:
             return SUB
         case Kind.POSTOP:
@@ -327,7 +291,7 @@ class _Writer:
             case Kind.SETOP:
                 # Left-associative: the same operator nests bare on the left only.
                 operator = str(node.value)
-                own = _SET_PRECEDENCE[operator]
+                own = SET[operator]
                 left = self.operand(node.children[0], own)
                 spelled = _SET_SPELLING[operator]
                 self.put(spelled)
@@ -522,8 +486,8 @@ class _Writer:
         joined from the right once all of it is written, as each ends where the chain
         does.
         """
-        own = _LOGICAL_PRECEDENCE[node.kind]
-        word = _WORD_OPERATORS[node.kind]
+        own = LOGICAL[node.kind]
+        word = node.kind.name
         folding_left = node.kind in FOLDING_LEFT
         *operands, last = node.children if folding_left else logical_run(node)
         written = []

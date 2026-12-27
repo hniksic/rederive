@@ -12,8 +12,8 @@ __version__ = "2.6.1"
 sys.set_int_max_str_digits(0)
 
 # Expressions are trees, and nearly all that reads, writes, draws and computes them
-# recurses once or more per level: the parser takes some thirty calls for each, so
-# Python's default limit of a thousand ends at thirty-odd levels. Calls between Python
+# recurses once or more per level: each level takes the parser several calls, so
+# Python's default limit runs out well before the parser's. Calls between Python
 # functions take no C stack, and the interpreter watches the C stack by itself, so a
 # runaway recursion still ends in a `RecursionError`. The parser limits the depth of what
 # it reads itself (see `rederive.syntax.parser.MAX_DEPTH`).

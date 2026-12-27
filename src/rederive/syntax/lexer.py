@@ -1,7 +1,7 @@
 """The pull lexer.
 
-This is the only module that consults `ParseState` to resolve names. Lexing a name
-depends on the live symbol table, and in Character mode also on lookahead:
+Lexing a name depends on the live symbol table, and in Character mode also on
+lookahead:
 `tera:=10^12` defines `tera`, while a bare `tera` splits into four letters.
 
 Every entry point is a pure function of position and state, so the parser can look
@@ -24,7 +24,8 @@ from rederive.syntax.tokens import Token, TokenKind
 #: several lines; a file is read one line at a time and never shows the lexer one.
 _SPACE = " \t\n\r"
 _ASSIGN_OPS = (":==", ":=", "≔")
-_UPDATE_OPS = (":+", ":-", ":*", ":/")
+_ASSIGNING = (*_ASSIGN_OPS, ":+", ":-", ":*", ":/")
+_LVALUE_OPS = _ASSIGNING + names.DOMAIN_OPERATORS
 #: Spellings of the subscript operator other than the word: the arrow, and the byte DOS
 #: files store for it.
 _SUBSCRIPT_GLYPHS = tuple(
@@ -101,26 +102,24 @@ def _digit_value(char: str) -> int | None:
 
 
 class Lexer:
-    """Produces tokens at given positions in a `Source`.
+    """Produces tokens at given positions in one expression.
 
-    `limit` ends the token stream, so a file can be lexed one expression at a time
-    with offsets still indexing the whole `Source.text`.
+    The modes, base and library in effect at the start of the expression
+    hold throughout it. Only declarations can change how a token reads
+    mid-parse, and every such change advances `state.revision`.
     """
 
-    def __init__(
-        self,
-        source: Source,
-        state: ParseState,
-        start: int = 0,
-        limit: int | None = None,
-    ) -> None:
+    def __init__(self, source: Source, state: ParseState) -> None:
         self.source = source
         self.text = source.text
         self.state = state
-        self.start = start
-        self.limit = len(source.text) if limit is None else limit
+        self.limit = len(source.text)
         self._cache: dict[int, Token] = {}
-        self._stamp: tuple | None = None
+        self._revision = state.revision
+        # These scans depend only on the text, even across declarations.
+        self._run_start = self._run_end = 0
+        self._ends: dict[int, int | None] = {}
+        self._with_comma: set[int] = set()
 
     # -- positions ----------------------------------------------------------
 
@@ -129,9 +128,6 @@ class Lexer:
             pos += 1
         return pos
 
-    def at(self, pos: int, literal: str) -> bool:
-        return pos + len(literal) <= self.limit and self.text.startswith(literal, pos)
-
     def error(self, offset: int, expected: str) -> DeriveSyntaxError:
         return DeriveSyntaxError(offset, expected, self.source)
 
@@ -139,10 +135,9 @@ class Lexer:
 
     def token_at(self, pos: int) -> Token:
         """The token starting at or after `pos`, skipping whitespace."""
-        stamp = self.state.stamp
-        if stamp != self._stamp:
+        if self.state.revision != self._revision:
             self._cache.clear()
-            self._stamp = stamp
+            self._revision = self.state.revision
         cached = self._cache.get(pos)
         if cached is None:
             cached = self._lex(pos)
@@ -159,7 +154,9 @@ class Lexer:
         if char == "." and self._digit_follows(pos + 1):
             return self._number(pos)
         if char == '"':
-            if self.at(pos, _PLUS_MINUS) and self._operand_at(pos + len(_PLUS_MINUS)):
+            if self.text.startswith(_PLUS_MINUS, pos) and self._operand_at(
+                pos + len(_PLUS_MINUS)
+            ):
                 return Token(TokenKind.OP, pos, pos + 4, "+-", _PLUS_MINUS)
             return self._string(pos)
         if char == "@":
@@ -254,7 +251,7 @@ class Lexer:
         closes it at end of input. A string can't hold a line end.
         """
         end = self.text.find('"', pos + 1)
-        if end < 0 or end >= self.limit:
+        if end < 0:
             end = self.limit
         contents = self.text[pos + 1 : end]
         broken = next(
@@ -331,60 +328,50 @@ class Lexer:
             and not self._digit_follows(pos + 1)
         ):
             return pos + 1
+        # In Character mode each factor of xyz starts inside the same run.
+        if self._run_start <= pos < self._run_end:
+            return self._run_end
         end = pos
         while end < self.limit and _is_continuation(self.text[end]):
             end += 1
+        self._run_start, self._run_end = pos, end
         return end
 
-    def scan_balanced(self, pos: int) -> int | None:
-        """The index just past the `)` matching the `(` at `pos`."""
-        if not self.at(pos, "("):
-            return None
-        depth = 0
-        index = pos
+    def _bracketed_end(self, pos: int) -> int | None:
+        """Just past a bracketed group, or None if it never closes.
+
+        Record the nested groups too, so checking each name in f(g(h(...)))
+        for a definition or call scans the text once. Only a comma at the
+        group's own level separates arguments. Intervals can mix ( and [.
+        """
+        if pos in self._ends:
+            return self._ends[pos]
+        stack = []
         in_string = False
-        while index < self.limit:
+        for index in range(pos, self.limit):
             char = self.text[index]
-            if in_string:
-                in_string = char != '"'
-            elif char == '"':
-                in_string = True
-            elif char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-                if depth == 0:
+            if char == '"':
+                in_string = not in_string
+            elif in_string:
+                continue
+            elif char in _OPENERS:
+                stack.append(index)
+            elif char in _CLOSERS:
+                self._ends[stack.pop()] = index + 1
+                if not stack:
                     return index + 1
-            index += 1
+            elif char == ",":
+                self._with_comma.add(stack[-1])
+        for opening in stack:
+            self._ends[opening] = None
         return None
 
-    def count_arguments(self, pos: int) -> int | None:
-        """The number of comma-separated arguments in the parenthesized group at `pos`.
-
-        This scans characters rather than parsing, because the parser needs the count to
-        decide whether `f(x)` is a product and `f(x,y)` an error.
-        """
-        close = self.scan_balanced(pos)
-        if close is None:
-            return None
-        depth = 0
-        commas = 0
-        in_string = False
-        for index in range(pos, close):
-            char = self.text[index]
-            if in_string:
-                in_string = char != '"'
-            elif char == '"':
-                in_string = True
-            elif char in "([{":
-                depth += 1
-            elif char in ")]}":
-                depth -= 1
-            elif char == "," and depth == 1:
-                commas += 1
-        if self.skip_space(pos + 1) == close - 1:
-            return 0
-        return commas + 1
+    def argument_list(self, pos: int) -> bool:
+        """Whether the parentheses at `pos` hold zero or several arguments."""
+        end = self._bracketed_end(pos)
+        return end is not None and (
+            pos in self._with_comma or self.skip_space(pos + 1) == end - 1
+        )
 
     def name_run_at(self, pos: int) -> Token:
         """The whole run at `pos` as one name, regardless of input mode.
@@ -395,7 +382,7 @@ class Lexer:
         pos = self.skip_space(pos)
         if pos >= self.limit or not is_letter(self.text[pos]):
             raise self.error(pos, "a parameter name")
-        end = self._questioned(self.scan_run(pos))
+        end = self.name_end(pos)
         return Token(TokenKind.NAME, pos, end, self.text[pos:end])
 
     def name_end(self, pos: int) -> int:
@@ -404,29 +391,28 @@ class Lexer:
 
     def assignment_at(self, pos: int) -> bool:
         """Whether `:=`, in any spelling, is at `pos`."""
-        return self._assignment_at(pos)
+        return self.text.startswith(_ASSIGN_OPS, pos)
 
     def _questioned(self, end: int) -> int:
         """`end`, or past the `?` that directly follows it."""
-        return end + 1 if self.at(end, _QUESTION) else end
+        return end + 1 if self.text.startswith(_QUESTION, end) else end
 
     def _name(self, pos: int) -> Token:
         end = self.scan_run(pos)
-        run = self.text[pos:end]
-        question = self.at(end, _QUESTION)
+        size = end - pos
+        question = self.text.startswith(_QUESTION, end)
 
         # Step 1: binding lookahead. Without it, Character mode would lex `tera:=10^12`
         # as `t*e*r*a`, an illegal left side, and `c1_:epsilonReal` would stop at `c`. A
         # binding takes the run whole, with a `?` that follows it. A keyword operator is
         # never bound: in `a SUB (j+1) := 2` the `SUB` is no definition head.
-        if run not in names.KEYWORD_OPERATORS:
-            for stop in (end + 1, end) if question else (end,):
-                binding = self._binding(pos, stop)
-                if binding is not None:
-                    return binding
+        for stop in (end + 1, end) if question else (end,):
+            binding = self._binding(pos, stop)
+            if binding is not None and self.text[pos:end] not in names.KEYWORD_OPERATORS:
+                return binding
 
         # In `BB'(r)` the primes are part of the name, so it parses as an ordinary call.
-        primed = self._primed_name(pos, run, end)
+        primed = self._primed_name(pos, end)
         if primed is not None:
             return primed
 
@@ -435,52 +421,51 @@ class Lexer:
         # relies on this). In Character mode shorter prefixes are tried too, so `terax`
         # reads as `tera*x`. A `?` directly after the run is tried with the whole run
         # first: `PRIME?` is a name, while `x?` is `x` times the unknown.
-        longest = len(run)
-        shortest = 1 if self.state.input_mode == InputMode.CHARACTER else longest
-        within = pos > self.start and _is_continuation(self.text[pos - 1])
+        if self.state.input_mode == InputMode.CHARACTER:
+            longest, shortest = self.state.prefix_limit(size), 1
+        else:
+            longest = shortest = size
+        within = pos > 0 and _is_continuation(self.text[pos - 1])
         # Another spelling of a word operator, such as `row`, is the operator only where
         # one can stand. The token is what the text reads as otherwise, and carries the
         # operator for the parser to take instead.
         word: tuple[str, int] | None = None
         for length in range(longest, shortest - 1, -1):
-            if length < len(run) and run[length] == "_":
+            if length < size and self.text[pos + length] == "_":
                 # Underscores belong to the preceding name, so a declared `x` doesn't
                 # match the start of `x_`. Derive's utility files rely on this.
                 continue
-            spellings = [run[:length]]
-            if question and length == longest:
-                spellings.insert(0, run + _QUESTION)
-            for written in spellings:
-                if length == longest and not within:
-                    library = self._library_call(written, pos + len(written))
+            stop = pos + length
+            for last in (stop + 1, stop) if question and length == size else (stop,):
+                written = self.text[pos:last]
+                if length == size and not within:
+                    library = self._library_call(written, last)
                     if library is not None:
                         return Token(
                             TokenKind.NAME,
                             pos,
-                            pos + len(written),
+                            last,
                             library,
                             written,
                             is_function=True,
                         )
                 info = self.state.resolve(written)
                 if info is None or (
-                    (within or length < longest)
-                    and info.canonical in names.RESERVED_WORDS
+                    (within or length < size) and info.canonical in names.RESERVED_WORDS
                 ):
                     # Derive 6's new keywords are words of their own, not found inside
                     # a longer run as `SUB` and `AND` are: `returns` is no `RETURN`.
                     continue
-                stop = pos + len(written)
                 if info.is_keyword_operator:
                     if info.canonical in names.INFIX_WORDS and written != info.canonical:
-                        word = word or (info.canonical, stop)
+                        word = word or (info.canonical, last)
                         continue
-                    return Token(TokenKind.OP, pos, stop, info.canonical, written)
+                    return Token(TokenKind.OP, pos, last, info.canonical, written)
                 return _named(
                     Token(
                         TokenKind.NAME,
                         pos,
-                        stop,
+                        last,
                         info.canonical,
                         written,
                         is_function=info.is_function,
@@ -510,7 +495,7 @@ class Lexer:
         exist, so in Character mode `star + 1` stays a product of letters.
         """
         stop = self.skip_space(stop)
-        if not self.at(stop, "("):
+        if not self.text.startswith("(", stop):
             return None
         return self.state.library_function(written)
 
@@ -520,16 +505,19 @@ class Lexer:
         That is the target of an assignment or a domain declaration, or the name in a
         definition head `F(x, y) :=`. The name is the exact spelling (`bound_name`).
         """
-        written = self.text[pos:stop]
         after = self.skip_space(stop)
         target = self._subscripted_end(after)
-        if self._lvalue_operator_at(after) or (
-            target is not None and self._assigning_at(self.skip_space(target))
+        if self.text.startswith(_LVALUE_OPS, after) or (
+            target is not None and self.text.startswith(_ASSIGNING, target)
         ):
+            written = self.text[pos:stop]
             name = self.state.bound_name(written)
             return Token(TokenKind.NAME, pos, stop, name, written)
-        close = self.scan_balanced(after)
-        if close is not None and self._assignment_at(self.skip_space(close)):
+        if not self.text.startswith("(", after):
+            return None
+        close = self._bracketed_end(after)
+        if close is not None and self.assignment_at(self.skip_space(close)):
+            written = self.text[pos:stop]
             return Token(
                 TokenKind.NAME,
                 pos,
@@ -540,19 +528,6 @@ class Lexer:
                 is_defhead=True,
             )
         return None
-
-    def _assignment_at(self, pos: int) -> bool:
-        return any(self.at(pos, op) for op in _ASSIGN_OPS)
-
-    def _assigning_at(self, pos: int) -> bool:
-        """Whether an assignment or an update operator such as `:+` is at `pos`."""
-        return self._assignment_at(pos) or any(self.at(pos, op) for op in _UPDATE_OPS)
-
-    def _lvalue_operator_at(self, pos: int) -> bool:
-        """Whether the operator at `pos` makes the preceding run a left-hand side."""
-        return self._assigning_at(pos) or any(
-            self.at(pos, op) for op in names.DOMAIN_OPERATORS
-        )
 
     def _subscripted_end(self, pos: int) -> int | None:
         """The end of the subscript links at `pos`, as in `SUB i SUB (j+1)`, or None if
@@ -581,7 +556,7 @@ class Lexer:
     def _subscript_at(self, pos: int) -> int | None:
         """The end of the subscript operator at `pos`, or None if there is none."""
         for glyph in _SUBSCRIPT_GLYPHS:
-            if self.at(pos, glyph):
+            if self.text.startswith(glyph, pos):
                 return pos + len(glyph)
         end = pos + 3
         if end > self.limit or self.text[pos:end].upper() != "SUB":
@@ -592,7 +567,7 @@ class Lexer:
 
     def _index_end(self, pos: int) -> int | None:
         """The end of the index at `pos`; see `_subscripted_end`."""
-        if self.at(pos, "-") or self.at(pos, "+"):
+        if self.text.startswith(("-", "+"), pos):
             pos = self.skip_space(pos + 1)
         if pos >= self.limit:
             return None
@@ -601,7 +576,7 @@ class Lexer:
             return self._bracketed_end(pos)
         if char == '"':
             end = self.text.find('"', pos + 1)
-            return None if end < 0 or end >= self.limit else end + 1
+            return None if end < 0 else end + 1
         if char.isascii() and char.isdigit():
             end = pos
             while end < self.limit and (self.text[end] in "0123456789."):
@@ -609,32 +584,12 @@ class Lexer:
             return end
         if not is_letter(char):
             return None
-        end = self._questioned(self.scan_run(pos))
-        if self.at(end, "("):
+        end = self.name_end(pos)
+        if self.text.startswith("(", end):
             return self._bracketed_end(end)
         return end
 
-    def _bracketed_end(self, pos: int) -> int | None:
-        """The index just past the bracket closing the one at `pos`, of any kind."""
-        depth = 0
-        index = pos
-        in_string = False
-        while index < self.limit:
-            char = self.text[index]
-            if in_string:
-                in_string = char != '"'
-            elif char == '"':
-                in_string = True
-            elif char in _OPENERS:
-                depth += 1
-            elif char in _CLOSERS:
-                depth -= 1
-                if depth == 0:
-                    return index + 1
-            index += 1
-        return None
-
-    def _primed_name(self, pos: int, run: str, end: int) -> Token | None:
+    def _primed_name(self, pos: int, end: int) -> Token | None:
         """A derivative name such as `BB'` or `BB''`.
 
         The primes must immediately follow the name and an argument list must follow
@@ -649,8 +604,9 @@ class Lexer:
         if stop == end:
             return None
         after = self.skip_space(stop)
-        if not self.at(after, "("):
+        if not self.text.startswith("(", after):
             return None
+        run = self.text[pos:end]
         known = self.state.resolve(run)
         if known is None:
             if run in names.KEYWORD_OPERATORS or not self._undeclared_whole(pos, end):
@@ -685,7 +641,7 @@ class Lexer:
 
     def _operator(self, pos: int) -> Token:
         for op in _OPERATORS_BY_START.get(self.text[pos], ()):
-            if not self.at(pos, op):
+            if not self.text.startswith(op, pos):
                 continue
             if op == "~":
                 # Preprocessing already removed the legal (line continuation) ones.
