@@ -4547,11 +4547,17 @@ def test_a_solid_demonstration_stands_over_the_program_too(deep, qt):
 
     on_top = QtCore.Qt.WindowType.WindowStaysOnTopHint
     deep.present(demonstrating=True)
+    qt.processEvents()
     assert deep.windowFlags() & on_top
-    # Space is forwarded to the program; the arrows still rotate the view.
-    deep.keyPressEvent(_typed(QtCore.Qt.Key.Key_Space))
-    deep.keyPressEvent(_typed(QtCore.Qt.Key.Key_Left))
+    # Send keys through Qt's focus routing. If Space opens the toolbar menu,
+    # dismiss it so the test fails instead of waiting for a selection.
+    deep.menu.aboutToShow.connect(lambda: QtCore.QTimer.singleShot(0, deep.menu.close))
+    _pressed(deep.windowHandle(), QtCore.Qt.Key.Key_Space)
     assert deep.session.steps == [None]
+    _pressed(deep.windowHandle(), QtCore.Qt.Key.Key_Return)
+    assert deep.session.steps == [None, None]
+    _pressed(deep.windowHandle(), QtCore.Qt.Key.Key_Left)
+    assert deep.session.steps == [None, None]
     deep.release()
     assert not deep.windowFlags() & on_top
 

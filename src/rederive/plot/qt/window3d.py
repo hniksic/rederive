@@ -556,6 +556,8 @@ class Window3D(SolidWindow, QtWidgets.QMainWindow, SlidingWindow):
         else:
             button = QtWidgets.QToolButton()
             button.setText(one.bar)
+        # Like theme.button, leave Space to the window so it can step a demo.
+        button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
         if one.hint:
             button.setToolTip(one.hint)
         button.setMenu(self.menu)
