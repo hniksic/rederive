@@ -892,9 +892,12 @@ class Session:
         their exact values: in Decimal notation, `3*#3` where #3 shows `0.333333` shows
         `3*0.333333`, and simplifies to 1.
         """
-        exact = self._parse(text, state=state).node
+        parsed = self._parse(text, state=state)
+        # Only a label can contribute a value different from what is shown.
+        if LABEL.search(text) is None:
+            return parsed, None
         shown = self._parse(text, shown=True, state=state)
-        return shown, None if _same_tree(shown.node, exact) else exact
+        return shown, None if _same_tree(shown.node, parsed.node) else parsed.node
 
     def _refuse_invalid_settings(self, node: Node) -> None:
         """Refuse a typed line that assigns a setting a value it doesn't take.

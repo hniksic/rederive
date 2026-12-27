@@ -92,6 +92,20 @@ async def test_an_answer_can_be_simplified_again(session):
 # -- references to entries -----------------------------------------------------
 
 
+def test_a_line_without_labels_is_parsed_once_before_redrawing(session, monkeypatch):
+    # The canonical text still gets its own check when the line is redrawn.
+    typed = []
+    parse = session._parse
+
+    def counted(text, *args, **kwargs):
+        typed.append(text)
+        return parse(text, *args, **kwargs)
+
+    monkeypatch.setattr(session, "_parse", counted)
+    session.author("#i + 2.50")
+    assert typed == ["#i + 2.50"]
+
+
 def test_an_authored_reference_is_replaced_by_what_it_names(session):
     """As in DOS Derive, where a sum put in first joins the sum, and anywhere else is
     parenthesized."""

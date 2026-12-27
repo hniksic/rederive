@@ -2405,6 +2405,8 @@ async def test_an_arbitrary_integer_is_drawn_as_typed(app):
     async with app.run_test() as pilot:
         await pilot.press("a", *"#e^@n12+@1", "enter")
         assert work_area(app) == ["      @n12", "#1:  e     + @1"]
+        # render_line crops to the widget's width, still zero before layout.
+        await laid_out(pilot, app, ".work-content")
         work = app.work_area.content
         # The constant italic, the integer and `@1` plain.
         assert italics(work.render_line(0)) == []
