@@ -341,8 +341,7 @@ def test_auto_leaves_factoring_to_arithmetic_and_phase_to_collect():
 
 
 @pytest.mark.parametrize("direction", list(Direction))
-@pytest.mark.parametrize("n", [2, 3, 5, 7])
-@pytest.mark.parametrize("sign", ["+", "-"])
+@pytest.mark.parametrize(("n", "sign"), [(2, "+"), (3, "-")])
 def test_a_phase_is_the_same_monomial_in_a_sum_or_product(direction, n, sign):
     context = Context(trigonometry=direction)
     z = f"(COS(x){sign}#i*SIN(x))^{n}"

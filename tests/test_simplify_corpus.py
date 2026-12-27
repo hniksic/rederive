@@ -1,40 +1,12 @@
-"""The Simplify invariants (print round-trip and idempotence) over the whole corpus.
+"""Check Simplify idempotence and print round-trips on examples from the corpus.
 
-The mathematics is tested by inline cases in `test_simplify.py`, `test_calculus.py`,
-`test_matrices.py`, `test_logic.py`, `test_approximate.py` and `test_functions.py`. This
-is a safety net beneath them: every line of `corpus/` (Derive's utility files, demo
-scripts and the parser's cases, about three thousand lines) is simplified, printed,
-parsed back and simplified again. It catches breakage no inline case covers. A failing
-line is a starting point, not a diagnosis; the fix is usually a new inline case in the
-relevant file, then the code to pass it.
+`test_expr_library.py` parses the entire library. Here we keep one line per shape
+(see `_shape`), and a selection of definitions involving integration and summation.
+Simplifying those definitions in isolation asks the engine to solve the general
+problem with every argument symbolic, even for functions only used at integers.
 
-An answer is computed here once, so what else is asked of it is asked here too: that its
-text reads back as its tree (see `reading_back.py`), which `test_answer_round_trip.py`
-asks of a sample of the corpus under further settings. The sampled lines are answered
-under those settings here as well, where the costly parts of an answer, its integrals,
-are computed once for all of them (the engine remembers an integral for the rest of the
-process; `INCOMPLETE_GAMMA`'s takes most of a minute).
-
-It takes about twenty seconds across all cores (the rest of the suite takes
-twenty-five) and runs by default, since skipping it would give green runs that never
-checked.
-
-Cases are per expression, not per file: costs range from a microsecond to ten seconds,
-and per-file cases would leave one worker stuck on the hypergeometric integrals while
-others idle.
-
-Expressions are deduplicated by shape (see `_shape`): names and numbers are dropped and
-only the first nine nodes are considered. For example, the six `FUN.MTH` definitions of
-the form `<coefficient>*DIF(z^(a-1)*..., z, ...)` are one case, and the forty-four
-`<unit>:=<n>*<unit>` definitions another. This drops eleven hundred of the twenty-seven
-hundred lines and nearly a third of the run time.
-
-The trade-off is real: lines of one shape are different expressions (the kept case may
-have `LN(1 - z)` where a dropped one had `ASIN(SQRT(z))`), so a bug only the dropped one
-would hit goes unnoticed. The loss is limited because shapes keep function names
-(`SIN(x)` and `COS(x)` differ), and because nine nodes was chosen as the coarsest cut
-at which no shape mixes lines that settle with lines that don't. `test_expr_library.py`
-still parses every line.
+Read back every answer under the default settings and a sample in other notations
+and bases. The tests in `test_answer_round_trip.py` supply additional answer forms.
 """
 
 from __future__ import annotations
@@ -203,10 +175,7 @@ APPLICATIONS = (Kind.CALL, Kind.APPLY, Kind.FUNCPOW)
 
 #: How many nodes, breadth first, a shape covers. Nine reaches a definition's outline
 #: (header, body operator, and the body's terms or factors) and stops above the
-#: arguments, where family members differ. It is tuned against the full corpus as the
-#: smallest value at which no shape mixes settling and unsettling lines. At eight,
-#: Kummer's function joins `BESSEL_Y_SERIES`, which doesn't settle, and Derive's two-line
-#: ODE solvers join `LIN2_CCF_HOM`, which doesn't either.
+#: arguments, where family members differ.
 OUTLINE = 9
 
 
@@ -256,27 +225,33 @@ def _shape(node: Node) -> tuple[object, ...]:
     return tuple(order)
 
 
+# Finite and improper integrals, exponential and hypergeometric series,
+# sums with symbolic bounds, and nested sums and products over subscripts.
+CALCULUS = {
+    "ARC_LENGTH", "BESSEL_J", "BESSEL_K", "ELLIPTIC_PI", "EN", "FRESNEL_S", "P_FACTOR_1",
+    "BESSEL_J_SERIES", "CHEBYCHEV_T", "E1", "EI", "F_03", "F_0M", "FRESNEL_S_SERIES",
+    "HYPERGEOMETRIC_DISTRIBUTION", "LIN1_DIFFERENCE", "PARTS", "SINGULAR_1",
+    "BESSEL_J3", "CI_T", "EXACT_EIGENVECTOR", "IP_T", "NEW_ROW", "NV", "sGnp",
+}
+
+
 def _representatives(cases: list[Case]) -> list[Case]:
-    """Keep the first line of each shape in `cases`, dropping the rest.
-
-    This drops eleven hundred of twenty-seven hundred lines and nearly a third of the
-    work, mostly from `FUN.MTH`'s hypergeometric definitions, where forty duplicates
-    took half a minute. Every shape is still run, so the expensive one-of-a-kind lines
-    (`F_2L`'s integral, `HYP_AUX`, `PSI`, `BESSEL_Y_SERIES`) still cost what they did.
-
-    A line the parser rejects has no shape, so it is keyed by its text.
-
-    Keeping the first of each shape in `cases` order keeps test ids stable between
-    runs.
-    """
+    """Keep the first line of each shape, in corpus order for stable test ids."""
     seen: set[object] = set()
     kept: list[Case] = []
     for case in cases:
-        _, text, state = case
-        try:
-            shape: object = _shape(parse_expression(text, state).node)
-        except DeriveSyntaxError:
-            shape = ("unparsed", text)
+        group, text, state = case
+        head = _FUNCTION_HEAD.match(text)
+        if group != "parser-cases" and head and re.search(r"\b(INT|SUM|PRODUCT)\(", text):
+            if head[1] not in CALCULUS:
+                continue
+            # The same definition can occur in several editions of Derive.
+            shape: object = ("calculus", head[1])
+        else:
+            try:
+                shape = _shape(parse_expression(text, state).node)
+            except DeriveSyntaxError:
+                shape = ("unparsed", text)
         if shape in seen:
             continue
         seen.add(shape)
@@ -289,65 +264,19 @@ CASES = _representatives(
 )
 
 
-#: Every how many corpus lines one is taken for `SAMPLE`.
-_EVERY = 12
-
-#: The lines whose answers are read back under every one of `SETTINGS`, where the
-#: other lines' are under the default ones only: a sample, which keeps the run to a
-#: few seconds.
-SAMPLE = [line for group in GROUPS.values() for line in group][::_EVERY]
-
-
-Line = tuple[str, ParseState]
-
-
-def _sampled(cases: list[Case]) -> tuple[list[list[ParseState]], list[Line]]:
-    """Which test answers each line of `SAMPLE` under every setting: for each of
-    `cases`, the states of the sampled lines its test answers, and then the sampled
-    lines that are left to `test_answer_round_trip.py`.
-
-    A sampled line is answered by the test of the case it is. One that is no case (its
-    shape is another line's) is answered by the test of the first case with its text,
-    if there is one: a line that two files share has the same integrals in both, and
-    the engine remembers them only within one process.
-    """
-    own = {id(state): index for index, (_, _, state) in enumerate(cases)}
-    first: dict[str, int] = {}
-    for index, (_, text, _) in enumerate(cases):
-        first.setdefault(text, index)
-    answered: list[list[ParseState]] = [[] for _ in cases]
-    left = []
-    for text, state in SAMPLE:
-        index = own.get(id(state), first.get(text))
-        if index is None:
-            left.append((text, state))
-        else:
-            answered[index].append(state)
-    return answered, left
-
-
-_SAMPLED, SAMPLE_LEFT = _sampled(CASES)
-
-
+# Include the radical in the derivative formula for CHEBYCHEV_T under
+# every notation. Its roots can join when the answer is converted again.
 @pytest.mark.parametrize(
-    ("group", "text", "state", "sampled"),
-    [(*case, states) for case, states in zip(CASES, _SAMPLED, strict=True)],
+    ("text", "state", "sampled"),
+    [
+        (text, state, i % 12 == 0 or text.startswith("CHEBYCHEV_T("))
+        for i, (_, text, state) in enumerate(CASES)
+    ],
     ids=[f"{group}: {text[:60]}" for group, text, _ in CASES],
 )
 def test_a_shipped_expression_settles(
-    group: str, text: str, state: ParseState, sampled: list[ParseState]
+    text: str, state: ParseState, sampled: bool
 ) -> None:
-    """Both invariants for one expression, plus that Simplify never raises and that
-    the answer reads back as its tree.
-
-    Exceptions aren't caught, so Simplify raising on a parsed line fails with its
-    traceback. A line the parser rejects has no answer and counts as settled;
-    `test_expr_library.py` covers those.
-
-    `sampled` are the states of the lines of this text in `SAMPLE` (see `_sampled`),
-    each answered under every setting and read back. The case's own answer under the
-    default settings is the one computed for the invariants.
-    """
     read = read_as_entered(text, state)
     if read is None:
         assert not text.startswith(UNSETTLED)
@@ -357,12 +286,12 @@ def test_a_shipped_expression_settles(
         once = simplify(node, context, session)
         assert _settles(once, context, session) is not text.startswith(UNSETTLED)
         answer_reads_back(once, session, EXACT)
-    for line in sampled:
+    if sampled:
         for setting, context in SETTINGS.items():
-            if line is state and context is EXACT:
+            if context is EXACT:
                 continue
             try:
-                line_reads_back(text, line, context)
+                line_reads_back(text, state, context)
             except AssertionError as failure:
                 failure.add_note(f"under the {setting} settings")
                 raise

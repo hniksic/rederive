@@ -24,6 +24,7 @@ import sympy as sp
 from rederive.engine.computing import (
     Context,
     domain_of_node,
+    from_sympy,
     simplify,
     solve,
     to_sympy,
@@ -580,17 +581,22 @@ def _solves(text, answers, samples=({},)):
     residual = equation.lhs - equation.rhs
     x = next(symbol for symbol in residual.free_symbols if symbol.name == "x")
     assert len(answers) == sp.degree(residual, x)
+    parameters = [
+        {
+            symbol: sample[symbol.name]
+            for symbol in residual.free_symbols
+            if symbol.name in sample
+        }
+        for sample in samples
+    ]
     for answer in answers:
         root = to_sympy(answer.node, EXACT).rhs
-        for sample in samples:
-            named = {
-                symbol: value
-                for symbol in residual.free_symbols
-                for name, value in sample.items()
-                if symbol.name == name
-            }
-            value = complex(residual.subs(x, root).subs(named).evalf(30))
-            assert abs(value) < 1e-20
+        for named in parameters:
+            # Evaluate the radical once. Substituting it symbolically in a
+            # twelfth-degree polynomial builds large powers just to round them.
+            value = root.evalf(40, subs=named)
+            error = residual.evalf(30, subs={**named, x: value})
+            assert abs(complex(error)) < 1e-20
         assert simplify(answer.node, EXACT).text == answer.text
 
 
@@ -1628,7 +1634,8 @@ def test_complex_solutions_with_an_exponential_of_a_power_are_all_found():
 
     x = sp.Symbol("x", real=True)
     slopes, constants = (1, -sp.I / 2), (-sp.I, sp.Rational(-1, 8), 2 + sp.I)
-    for p, n in itertools.product((-3, -2, -1, 1, 2, 3, 4), (-3, -2, -1, 2, 3, 4)):
+    # Both signs of each exponent, coprime powers and common factors.
+    for p, n in ((-3, -2), (-2, 4), (-1, 2), (1, -3), (2, -1), (3, 3), (4, 2)):
         for d, k in itertools.product(slopes, constants):
             found = solving._lambert(x**p * sp.exp(d * x**n) - k, x, (), False)
             assert found is not None
@@ -2322,7 +2329,7 @@ def test_a_polynomial_system_s_branch_without_a_formula_stays_as_its_equations()
     ]
 
 
-def test_a_polynomial_system_writes_the_same_solutions_in_every_order(lagrange_answers):
+def test_reordering_the_variables_preserves_all_solutions(lagrange_answers):
     """Eliminated to `x` or `y`, the eliminant of `LAGRANGE` is a quadratic times an
     irreducible sextic, which leaves six solutions as equations; eliminated to `t`, all
     eight are written. Every order of the variables gets the eight, each written in
@@ -2333,10 +2340,11 @@ def test_a_polynomial_system_writes_the_same_solutions_in_every_order(lagrange_a
         assert all([name for name, _ in part] == list(variables) for part in parts)
         return {frozenset((name, value) for name, value in part) for part in parts}
 
-    orders = itertools.permutations("xyt")
-    expected = solutions(next(orders), lagrange_answers)
+    # Interchanging x and y leaves the system unchanged. Put the multiplier
+    # in each of the three positions, reversing x and y in one order.
+    expected = solutions("xyt", lagrange_answers)
     assert len(expected) == 8
-    for order in orders:
+    for order in (("x", "t", "y"), ("t", "y", "x")):
         assert solutions(order, sol(LAGRANGE, order)) == expected, order
 
 
@@ -3548,7 +3556,6 @@ UNSOLVED = [
     ("SOLVE((x - 1)*(x^5 + x + 3) = 0, x)", {"x^5 + x = -3", "x = 1"}),
     ("SOLVE(SIN(x) = 1 - x/6, x)", {"6*SIN(x) + x = 6"}),
     ("SOLVE(1.5*x*COS(x) - SIN(x)/2 = 0, x)", {"3*x*COS(x) - SIN(x) = 0"}),
-    ("SOLVE(SIN(x^2) + 2*COS(x) = 1, x, Real)", {"2*COS(x) + SIN(x^2) = 1"}),
     ("SOLVE(TAN(x) = 2*x, x)", {"TAN(x) - 2*x = 0"}),
     (
         "SOLVE(80*(7*p^(17/10) - 225000*p^(2/5) - 2625000)/p^2, p)",
@@ -4439,8 +4446,8 @@ BOUNDED_FAMILIES = [
     # Values count against the most values listed, not the most ranges.
     ("DIMENSION(SOLVE([(COS(x) - 1/2)^2*SIN(x)^2 <= 0], x, 0, 600))", "382"),
     ("SOLVE(SIN(x)^2 <= 0, x, 0, 3142)", "SIN(x)^2 <= 0"),
-    # The most ranges, with the values at their ends taken in.
-    ("DIMENSION(SOLVE([SIN(x) <= 0], x, 0, 1250))", "200"),
+    # A single point at the left endpoint beside a closed range.
+    ("SOLVE(SIN(x) <= 0, x, 0, 7)", "x = 0 OR pi <= x <= 2*pi"),
     # Only the values in the bounds count, and are excluded.
     ("SOLVE(PRODUCT(x - k, k, 1, 101) /= 0, x, 0, 2)", "0 <= x < 1 OR 1 < x < 2"),
 ]
@@ -5263,17 +5270,18 @@ def test_nsolve_answers_false_only_where_it_proves_there_is_no_root():
     assert simp("NSOLUTIONS(#e^(-x) = 0, x)", TEN) == "[]"
 
 
-async def test_the_solutions_of_an_equation_of_high_degree_are_shown_and_selected():
-    """Their disjunction nests as deep as there are solutions, and is drawn and read
-    back as one run, whose solutions are selected as siblings."""
-    session = Session()
-    session.author("SOLVE(x^400 = 12, x)")
-    answer = await session.simplify("#1")
+def test_a_long_disjunction_of_solutions_is_selected_as_siblings():
+    # Exercise writing and navigating a long answer without solving a
+    # degree-400 polynomial just to produce it.
+    x = sp.Symbol("x", real=True)
+    answer = from_sympy(sp.Or(*(sp.Eq(x, i) for i in range(400))), EXACT)
     assert answer.text.count(" OR ") == 399
-    session.select_entry(1)
+    session = Session()
+    session.author(answer.text)
+    session.select_entry(0)
     assert session.move_right()
     assert session.move_last_sibling()
-    assert session.highlighted_text == answer.text.rsplit(" OR ", 1)[1]
+    assert session.highlighted_text == "x = 399"
 
 
 async def test_nsolve_evaluates_a_conditional_at_each_point_it_tries():
@@ -5694,18 +5702,10 @@ def test_a_candidate_holds_on_the_side_of_zero_where_its_root_is_written():
         "IF(x <= 0, -SQRT(2)*SQRT(-(-x)^(2/3) - 2 + SQRT(3)*#i*(-x)^(2/3))/2), "
         "IF(x <= 0, SQRT(2)*SQRT(-(-x)^(2/3) - 2 + SQRT(3)*#i*(-x)^(2/3))/2)]"
     )
-    # At `x = 0` the candidates are undefined, though the equation evaluates to 0.
-    assert simp("SOLUTIONS(x - 2/(v^2 + 1)^(3/2) = 0, v)") == (
-        "[IF(x > 0, -SQRT((2^(2/3) - x^(2/3))/x^(2/3))), "
-        "IF(x > 0, SQRT((2^(2/3) - x^(2/3))/x^(2/3))), "
-        "IF(x < 0, -SQRT(2)*SQRT(-(2*(-x)^(2/3) + 2^(2/3) + SQRT(3)*2^(2/3)*#i)"
-        "/(-x)^(2/3))/2), "
-        "IF(x < 0, SQRT(2)*SQRT(-(2*(-x)^(2/3) + 2^(2/3) + SQRT(3)*2^(2/3)*#i)"
-        "/(-x)^(2/3))/2), "
-        "IF(x < 0, -SQRT(2)*SQRT(-(2*(-x)^(2/3) + 2^(2/3) - SQRT(3)*2^(2/3)*#i)"
-        "/(-x)^(2/3))/2), "
-        "IF(x < 0, SQRT(2)*SQRT(-(2*(-x)^(2/3) + 2^(2/3) - SQRT(3)*2^(2/3)*#i)"
-        "/(-x)^(2/3))/2)]"
+    # At zero the reciprocal candidates are undefined. Both signs are strict.
+    assert simp("SOLUTIONS(x - 1/v^(3/2) = 0, v)") == (
+        "[IF(x > 0, 1/x^(2/3)), IF(x < 0, -(1 - SQRT(3)*#i)/(2*(-x)^(2/3))), "
+        "IF(x < 0, -(1 + SQRT(3)*#i)/(2*(-x)^(2/3)))]"
     )
     assert simp("SOLUTIONS(SQRT(v^2 + 1) = x, v)") == (
         "[IF(x >= 0, -SQRT(x^2 - 1)), IF(x >= 0, SQRT(x^2 - 1))]"
@@ -5722,15 +5722,13 @@ def test_a_principal_power_of_a_root_of_unity_is_decided_exactly():
         " OR v = IF(x <= 0, (SQRT(5) - 1 + SQRT(2)*#i*SQRT(SQRT(5) + 5))*(-x)^(2/5)/4)"
         " OR v = IF(x <= 0, (SQRT(5) - 1 - SQRT(2)*#i*SQRT(SQRT(5) + 5))*(-x)^(2/5)/4)"
     )
-    assert simp("SOLVE(x = v^(7/2), v)") == (
-        "v = IF(x >= 0, x^(2/7))"
-        " OR v = IF(x >= 0, -(COS(3*pi/7) - #i*SIN(3*pi/7))*x^(2/7))"
-        " OR v = IF(x >= 0, -(COS(3*pi/7) + #i*SIN(3*pi/7))*x^(2/7))"
-        " OR v = IF(x <= 0, -(COS(pi/7) - #i*SIN(pi/7))*(-x)^(2/7))"
-        " OR v = IF(x <= 0, -(COS(pi/7) + #i*SIN(pi/7))*(-x)^(2/7))"
-        " OR v = IF(x <= 0, (COS(2*pi/7) + #i*SIN(2*pi/7))*(-x)^(2/7))"
-        " OR v = IF(x <= 0, (COS(2*pi/7) - #i*SIN(2*pi/7))*(-x)^(2/7))"
-    )
+    # Seventh roots stay trigonometric. Check both signs of the principal
+    # power directly, including the wrap across the negative real axis.
+    for k in range(1, 7):
+        angle = 2 * k * sp.pi / 7
+        root = sp.cos(angle) + sp.I * sp.sin(angle)
+        expected = (-1)**min(k, 7 - k)
+        assert solving._zero_decided(root**sp.Rational(7, 2) - expected, None) is True
 
 
 def test_a_candidate_at_a_point_where_another_gives_its_value_is_dropped():

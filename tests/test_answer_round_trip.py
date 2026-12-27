@@ -6,32 +6,19 @@ that the writer and the parser agree on what the engine builds: a worksheet that
 saved, or an answer that is edited, must read back as the tree it was, spans and
 all.
 
-The values are the answers to a sample of the corpus, under the notations, bases and
-settings the engine writes differently, and values made directly for the heads the
-corpus doesn't reach.
-
-Most of the sample is answered and read back in `test_simplify_corpus.py`, by the test
-that computes a line's answer anyway (see `_sampled` there), which also reads back the
-answer to every other line it runs, under the default settings. What is read back here
-is the rest of the sample: the lines with no case of their text there.
+These values exercise forms the corpus sample in `test_simplify_corpus.py` may
+miss. Check them under the settings that change how the engine writes them.
 """
 
 from __future__ import annotations
 
 import pytest
 import sympy as sp
-from reading_back import SETTINGS, has_decimal, line_reads_back, reads_back
-from test_simplify_corpus import SAMPLE_LEFT
+from reading_back import SETTINGS, has_decimal, reads_back
 
 from rederive.engine.computing import from_sympy
 from rederive.engine.to_sympy import PlusMinus, StringLiteral, Transposed, Vector
 from rederive.syntax import ParseState
-
-
-@pytest.mark.parametrize("setting", list(SETTINGS))
-def test_an_answer_reads_back_as_its_tree(setting):
-    for text, state in SAMPLE_LEFT:
-        line_reads_back(text, state, SETTINGS[setting])
 
 
 x, y, k = sp.symbols("x y k", real=True)

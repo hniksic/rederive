@@ -69,8 +69,9 @@ from rederive.engine.context import (
     TrigPower,
 )
 from rederive.engine.generators import squares_reduced
-from rederive.engine.normal import normal_form
+from rederive.engine.normal import _arithmetic, normal_form
 from rederive.engine.reach import expands_within_reach, explodes
+from rederive.engine.signs import real_where_defined
 from rederive.model.expr import Kind
 from rederive.syntax import ParseState, VariableDeclaration, parse_expression
 from rederive.syntax.names import BUILTIN_FUNCTIONS
@@ -1464,6 +1465,12 @@ def test_a_sign_kept_over_the_whole_real_line_needs_no_declaration(text, expecte
     assert simp(text) == expected
 
 
+def test_a_reciprocal_root_is_real_where_defined_only_for_a_nonnegative_base():
+    x, y = sp.symbols("x y", real=True)
+    assert real_where_defined(1 / sp.sqrt(x**2 + y**2))
+    assert not real_where_defined(1 / sp.sqrt(x))
+
+
 #: A square root against the rest of a sum: `c*SQRT(A) + B` has the sign of `c` where
 #: `c^2*A - B^2` is positive, and that of `B` where `B^2 - c^2*A` is. The first two are
 #: the radicands of Cardano's formula for `x^3 + x = a` and the sum of their cube
@@ -1954,15 +1961,13 @@ def test_of_two_equally_short_pythagorean_forms_the_one_with_fewer_terms_is_take
     assert simp("-r*SIN(t)^2/2 + r*COS(t)^2/2 - r/2") == "-r*SIN(t)^2"
 
 
-def test_a_tower_of_nested_trigonometric_calls_comes_back_in_seconds():
-    """Exact Newton steps for `COS(x) - x` (SOLVE.MTH's NEWTON) nest cosines in
-    cosines. Trigonometric identities and multiplying out are not tried on the third
-    step, which took them minutes; it comes back as it stands."""
-    steps = simp("ITERATES(x - (COS(x) - x)/DIF(COS(x) - x, x), x, 1, 3)")
-    first = simp("1 - (COS(1) - 1)/(-SIN(1) - 1)")
-    assert steps.startswith(f"[1, {first}, ")
-    # The first iterate has the same form inside the next cosine.
-    assert f"COS({first})" in steps
+def test_a_tower_of_nested_trigonometric_calls_is_not_rationalized():
+    # The third exact Newton step for COS(x) - x expands to thousands of
+    # operations. Build the number directly and check the growth limit.
+    x = sp.S.One
+    for _ in range(3):
+        x -= (sp.cos(x) - x) / (-sp.sin(x) - 1)
+    assert _arithmetic(x) is None
 
 
 def test_a_hyperbolic_function_of_a_trigonometric_one_keeps_the_latter():

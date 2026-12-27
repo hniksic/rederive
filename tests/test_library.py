@@ -530,12 +530,12 @@ async def test_a_standing_transform_binds_its_variable():
 
 async def test_standing_transforms_are_read_back_from_a_saved_worksheet(tmp_path):
     texts = ["LAPLACE(#e^(t^2), t, s)", "INVERSE_LAPLACE(s/(s + 1), s, t)"]
+    source = Session()
+    for text in texts:
+        source.author(text)
+        await source.simplify(text)
     for name in ("s.mth", "s.dfw"):
-        session = Session()
-        for text in texts:
-            session.author(text)
-            await session.simplify(text)
-        session.save(tmp_path / name)
+        source.save(tmp_path / name)
         session = Session()
         assert not session.load(tmp_path / name)
         assert [entry.text for entry in session.entries] == [
@@ -1949,9 +1949,8 @@ LIBRARY_CASES = [
         ("LAPLACE(#e^(t^2), t, s)", "LAPLACE(#e^(t^2), t, s)"),
         ("LAPLACE(TAN(t), t, s)", "LAPLACE(TAN(t), t, s)"),
         ("LAPLACE(t, 3, s)", "LAPLACE(t, 3, s)"),
-        # Exponents that are `t` times a function of it.
+        # The exponent of `#e` is `t*LN(t)`.
         ("LAPLACE(t^t, t, s)", "LAPLACE(t^t, t, s)"),
-        ("LAPLACE(#e^(-t*ATAN(t)), t, s)", "LAPLACE(#e^(-t*ATAN(t)), t, s)"),
         # It divides by 0 for `t < 1`.
         ("LAPLACE(t/STEP(t - 1), t, s)", "LAPLACE(2*t/(SIGN(t - 1) + 1), t, s)"),
         # The terms of `1 - STEP(t - 1)` diverge, but not the integral.

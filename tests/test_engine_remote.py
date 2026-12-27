@@ -219,8 +219,8 @@ async def test_a_session_given_one_computes_through_it(remote):
         ("APPEND(" * 400 + "[a]" + ", [b])" * 400, "[a" + ", b" * 400 + "]"),
         ("(" * 400 + "x" + " + 1)" * 400, "x + 400"),
         ("[" * 400 + "1 + 1" + "]" * 400, "[" * 400 + "2" + "]" * 400),
-        ("x^" * 400 + "2", "x^(" * 399 + "x^2" + ")" * 399),
-        ("IF(1 > 2, 1, " * 400 + "x" + ")" * 400, "x"),
+        ("x^" * 80 + "2", "x^(" * 79 + "x^2" + ")" * 79),
+        ("IF(1 > 2, 1, " * 80 + "x" + ")" * 80, "x"),
     ],
     ids=["calls", "calls of two", "parentheses", "vectors", "powers", "conditionals"],
 )

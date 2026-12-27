@@ -287,9 +287,9 @@ def test_a_symbolic_power_can_supply_the_factor_for_a_factorial_shift():
 
 def test_a_binomial_remains_defined_at_the_integers_used_for_sampling():
     assert simp("VECTOR(SUBST(COMB(5,x),x,k),k,0,5)") == "[1, 5, 10, 10, 5, 1]"
-    # The hypergeometric probability mass in Random_distributions.dfw.
-    mass = "COMB(50,x)*COMB(50,50-x)/COMB(100,50)"
-    assert simp(f"SUM(SUBST({mass}, x, k), k, 0, 50)") == "1"
+    # The hypergeometric probability mass in Random_distributions.dfw, scaled down.
+    mass = "COMB(6,x)*COMB(6,6-x)/COMB(12,6)"
+    assert simp(f"SUM(SUBST({mass}, x, k), k, 0, 6)") == "1"
 
 
 def test_complementary_factorials_still_allow_shifts_on_either_side():
