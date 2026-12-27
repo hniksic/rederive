@@ -91,6 +91,7 @@ async def test_moving_within_the_visible_tree_does_not_scroll_it(app):
         await pilot.press("up")
         assert tree.scroll_y == top - 1
         await pilot.press("down")
+        await idle(pilot)
         assert tree.scroll_y == top - 1
 
 
@@ -146,6 +147,7 @@ async def test_resize_and_expansion_keep_the_active_rows_in_view(app):
         await idle(pilot)
         assert help.tree.scroll_y == top + 1
         await pilot.press("down")
+        await idle(pilot)
         assert help.address == helps.LINE_EDITING
         assert help.tree.scroll_y == top + 1
 
