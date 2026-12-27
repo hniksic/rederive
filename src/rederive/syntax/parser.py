@@ -165,9 +165,6 @@ class Parser:
         #: Parameters spelled like a name known before they were declared, which stay
         #: what they were once the definition is read.
         self.known: set[str] = set()
-        #: The bindings of variables the expression assigns, as they were before the
-        #: assignment declared them for the rest of it (see `_record_assignment`).
-        self.assigned: list[NameBinding] = []
         #: The parameters of the definitions whose bodies are being read: an
         #: assignment to one assigns a local, which declares nothing in the session.
         self.formals: frozenset[str] = frozenset()
@@ -244,12 +241,8 @@ class Parser:
     def parse(self) -> Node:
         """The expression, read whole; the state is left as it was found, what the
         expression declares being reported in `declarations`."""
-        try:
+        with self.lexer.state.temporary_bindings():
             return self._parsed()
-        finally:
-            state = self.lexer.state
-            for binding in reversed(self.assigned):
-                state.rebind(binding)
 
     def _parsed(self) -> Node:
         parsed = self.statement()
@@ -705,20 +698,17 @@ class Parser:
     def _scout(self, start: int) -> _Scouted:
         """The exponent at `start` read ahead, leaving the parser and the state alone."""
         state = self.lexer.state
-        tables = state.tables()
         scout = Parser(self.lexer, self.entries, self.typed)
         scout.pos, scout.bars, scout.formals = start, self.bars, self.formals
         scout.depth, scout.scouted = self.depth, self.scouted
         exponent: _Parsed | DeriveSyntaxError
-        try:
-            exponent = scout._exponent()
-            applied = scout.starts_operand(scout.peek())
-        except DeriveSyntaxError as error:
-            exponent, applied = error, True
-        declares = bool(scout.declarations or scout.assigned)
-        if declares:
-            state.restore(tables)
-        again = declares or scout.referred
+        with state.temporary_bindings():
+            try:
+                exponent = scout._exponent()
+                applied = scout.starts_operand(scout.peek())
+            except DeriveSyntaxError as error:
+                exponent, applied = error, True
+        again = scout.declarations or scout.referred
         return _Scouted(applied, scout.pos, None if again else exponent)
 
     def return_statement(self, name: Token) -> _Parsed:
@@ -1059,23 +1049,20 @@ class Parser:
         self.expect("(", "'('")
         parameters: list[Node] = []
         shadowed: list[NameBinding] = []
-        try:
-            if not _is_op(self.peek(), ")"):
-                while True:
-                    parameters.append(self._defaulted(self.parameter(shadowed)))
-                    if not _is_op(self.peek(), ","):
-                        break
-                    self.advance()
-            closing = self.expect(")", "')'")
-            params_node = Node(
-                Kind.PARAMS,
-                parameters[0].start if parameters else closing.start,
-                closing.end,
-                tuple(parameters),
-            )
-            return self._defined(name, params_node, shadowed)
-        finally:
-            self._release(shadowed, str(name.value))
+        if not _is_op(self.peek(), ")"):
+            while True:
+                parameters.append(self._defaulted(self.parameter(shadowed)))
+                if not _is_op(self.peek(), ","):
+                    break
+                self.advance()
+        closing = self.expect(")", "')'")
+        params_node = Node(
+            Kind.PARAMS,
+            parameters[0].start if parameters else closing.start,
+            closing.end,
+            tuple(parameters),
+        )
+        return self._defined(name, params_node, shadowed)
 
     def _defaulted(self, parameter: Node) -> Node:
         """`parameter`, or the assignment of its default if one follows."""
@@ -1097,14 +1084,11 @@ class Parser:
         """`F v := body`, whose one parameter receives a call's arguments as a vector."""
         shadowed: list[NameBinding] = []
         self.pos = parameter.start
-        try:
-            declared = self.parameter(shadowed)
-            params_node = Node(
-                Kind.PARAMS, declared.start, declared.end, (declared,), VARIADIC
-            )
-            return self._defined(name, params_node, shadowed)
-        finally:
-            self._release(shadowed, str(name.value))
+        declared = self.parameter(shadowed)
+        params_node = Node(
+            Kind.PARAMS, declared.start, declared.end, (declared,), VARIADIC
+        )
+        return self._defined(name, params_node, shadowed)
 
     def _defined(
         self, name: Token, params_node: Node, shadowed: list[NameBinding]
@@ -1125,13 +1109,10 @@ class Parser:
         body = None
         outer = self.formals
         self.formals = outer | frozenset(spelled)
-        try:
-            if not self._ends_assignment(self.peek()):
-                body = self.assignment()
-        finally:
-            self.formals = outer
-            self._release(shadowed, str(name.value))
-            shadowed.clear()
+        if not self._ends_assignment(self.peek()):
+            body = self.assignment()
+        self.formals = outer
+        self._release(shadowed, str(name.value))
         children = (params_node,) if body is None else (params_node, body.node)
         end = operator.end if body is None else body.hi
         if body is not None:
@@ -1300,7 +1281,6 @@ class Parser:
             # Declared at once, so the rest of the line reads it as this variable: in
             # `S := 2299160, s := S`, the `S` is the one just assigned, and in Character
             # mode `[w1 := 2, w1^2]` reads `w1` whole.
-            self.assigned.append(state.binding(name))
             state.declare(declaration)
 
     def _setting_line(self, lhs: Node, right: _Parsed | None) -> Node:

@@ -502,6 +502,17 @@ def test_a_parameter_hands_back_the_variable_it_shadowed():
     assert sexpr("terab", state) == "(juxt tera b)"
 
 
+def test_a_function_is_known_in_its_body_and_on_its_line_only_until_entered():
+    state = ParseState()
+    result = parse("[f(t) := f(t), f(3)]", state)
+    assert result.node.children[0].children[1].kind is Kind.CALL
+    assert result.node.children[1].kind is Kind.CALL
+    assert sexpr("f(3)", state) == "(juxt f 3)"
+    for declaration in result.declarations:
+        state.declare(declaration)
+    assert sexpr("f(3)", state) == "(call f 3)"
+
+
 def test_a_definition_that_fails_to_parse_leaves_its_name_undeclared():
     # The name is declared while the body is parsed, so the body can recurse, but a
     # body that doesn't parse must not leave it behind: a later call would then name a

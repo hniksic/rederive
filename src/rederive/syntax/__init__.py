@@ -145,24 +145,13 @@ def parse_source(source: Source, state: ParseState) -> Iterator[ParseResult]:
 
 
 def _parsed(parser: Parser, source: Source, state: ParseState) -> ParseResult:
-    """Parse one expression, leaving `state` as it was if the expression doesn't parse.
-
-    A function definition declares its name before its body is parsed, so the body can
-    call it. If the line then fails, the name must not stay declared: a later line
-    calling it would parse as a call to a function that was never defined.
-    """
-    tables = state.tables()
-    try:
-        node = parser.parse()
-        # A tree has no more levels than its text has characters, unless a label stands
-        # for some of them, so most need no look.
-        start = parser.lexer.start
-        long = 2 * (parser.lexer.limit - start) >= MAX_DEPTH
-        if (long or parser.referred) and _too_deep(node, state):
-            raise parser.too_deep(start)
-    except DeriveSyntaxError:
-        state.restore(tables)
-        raise
+    node = parser.parse()
+    # A tree has no more levels than its text has characters, unless a label stands
+    # for some of them, so most need no look.
+    start = parser.lexer.start
+    long = 2 * (parser.lexer.limit - start) >= MAX_DEPTH
+    if (long or parser.referred) and _too_deep(node, state):
+        raise parser.too_deep(start)
     return ParseResult(node, tuple(parser.declarations), source)
 
 
@@ -180,11 +169,8 @@ def _too_deep(node: Node, state: ParseState) -> bool:
     if depth > MAX_TREE_DEPTH:
         return True
     source = Source.from_line(write_expression(node))
-    tables = state.tables()
     try:
         Parser(Lexer(source, state, 0, len(source.text))).parse()
     except DeriveSyntaxError as error:
         return error.message == NESTED_TOO_DEEPLY
-    finally:
-        state.restore(tables)
     return False

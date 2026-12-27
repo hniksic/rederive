@@ -1155,6 +1155,11 @@ def test_anything_that_is_not_one_name_is_not(session, text):
     assert not session.is_variable(text)
 
 
+def test_checking_a_variable_field_cannot_declare_a_function(session):
+    assert not session.is_variable("z(y) := y + 1")
+    assert session.author("z(3)").text == "z*3"
+
+
 # -- names ---------------------------------------------------------------------
 
 

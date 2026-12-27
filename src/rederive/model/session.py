@@ -1707,7 +1707,7 @@ class Session:
         ):
             # A definition simplified is made with the simplified body, as an
             # assignment simplified stores the simplified value.
-            self._held.define(answer)
+            self._performed(answer)
         return result
 
     async def _answered_part(self, entry: Entry, run: Command, prefix: str) -> Entry:

@@ -7,7 +7,8 @@ but `tera` is one name once it has been declared.
 from __future__ import annotations
 
 import string
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 import unicodedata
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -460,20 +461,25 @@ class ParseState:
             self.functions[binding.name] = binding.function
         self.revision += 1
 
-    def tables(self) -> tuple[dict[str, FunctionInfo], dict[str, VariableInfo]]:
-        """Copies of the function and variable tables, for `restore` to put back."""
-        return dict(self.functions), dict(self.variables)
+    @contextmanager
+    def temporary_bindings(self) -> Iterator[None]:
+        """Keep declarations local to a parse or to reading an exponent ahead.
 
-    def restore(
-        self, tables: tuple[dict[str, FunctionInfo], dict[str, VariableInfo]]
-    ) -> None:
-        """Put back the tables `tables` copied, undoing every declaration since."""
-        functions, variables = tables
-        self.functions.clear()
-        self.functions.update(functions)
-        self.variables.clear()
-        self.variables.update(variables)
-        self.revision += 1
+        Restore the tables in their original order, since that decides which
+        spelling wins when names fold together. Leave the index valid if
+        nothing was declared.
+        """
+        revision = self.revision
+        functions, variables = self.functions.copy(), self.variables.copy()
+        try:
+            yield
+        finally:
+            if self.revision != revision:
+                self.functions.clear()
+                self.functions.update(functions)
+                self.variables.clear()
+                self.variables.update(variables)
+                self.revision += 1
 
     def clear(self, what: ClearWhat) -> None:
         """Transfer Clear, which takes away the library's variables or functions too."""
