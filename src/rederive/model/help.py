@@ -3,7 +3,8 @@
 The help is a set of Markdown files in `topics`, one per topic, read in `ORDER`. A file
 is `# Topic name`, a few intro lines, and a `## Sub-topic name` section per page. A
 page's address is `help:<file stem>/<slug>`, and `help:<file stem>` is the topic's intro
-page. The dialog lists the pages in its topic tree.
+page. The dialog lists the pages in its topic tree and handles `#slug` links to
+headings within a page.
 
 Tables carry the index, by their first header cell:
 
@@ -13,15 +14,10 @@ Tables carry the index, by their first header cell:
 - A `Command` table lists commands by their menu path, as in `Calculus Integrate`, and
   its rows are the command index.
 - A `Key` table lists keys, which are not indexed.
-- The `Area` table, on the utility library page, names an area of the library in the
-  first cell and some of its functions as code spans in the second.
 
+Library functions have home rows like built-ins, with their own label in search.
 Search also finds the old Derive names the reader still accepts, which land on the
-home row of the name that replaced them, and every name the pre-defined utility
-library (`rederive.library`) defines. A library name the `Area` table lists lands on
-its row. One it doesn't list lands on the row that lists the names of its group (the
-utility file that defined it, `library.GROUPS`), if they are all on one row, and
-otherwise on the utility library page.
+home row of the name that replaced them.
 
 Past the index, search finds the pages whose text holds the query, the code in their
 code blocks included, and lands at the top of the page.
@@ -81,14 +77,9 @@ WRITING_TEXT = PAGE_SCHEME + "entering/writing-text"
 #: The placeholder the settings page holds for the generated dump.
 SETTINGS = "%settings"
 
-#: The first header cell of a command table, of a key table, and of the table of the
-#: utility library's areas.
+#: The first header cell of a command table and of a key table.
 COMMAND_HEADER = "Command"
 KEY_HEADER = "Key"
-AREA_HEADER = "Area"
-
-#: The slug of the page that describes the utility library's groups.
-LIBRARY_PAGE = "utility-library"
 
 #: Old names the reader accepts, each with the name that replaced it.
 ALIASES: dict[str, str] = {**names.REWRITTEN_ALIASES, **names.KEPT_ALIASES}
@@ -194,18 +185,13 @@ class Row:
     """The table's first header cell."""
     texts: tuple[str, ...]
     """Each cell's plain text."""
-    cells: tuple[tuple[str, ...], ...]
-    """The code spans in each cell."""
+    spans: tuple[str, ...]
+    """The code spans in the first cell."""
 
     @property
     def text(self) -> str:
         """The first cell's plain text."""
         return self.texts[0] if self.texts else ""
-
-    @property
-    def spans(self) -> tuple[str, ...]:
-        """The code spans in the first cell."""
-        return self.cells[0] if self.cells else ()
 
 
 class Document:
@@ -225,17 +211,10 @@ class Document:
         self.names: dict[str, Place] = {}
         #: Each command's row, by its menu path.
         self.commands: dict[str, Place] = {}
-        #: The `Area` row of each library name it lists, by the name case-folded.
-        self.areas: dict[str, Place] = {}
         homes: dict[str, str] = {}
         for row in self.rows:
             if row.header == COMMAND_HEADER:
                 self.commands.setdefault(row.text, row.place)
-            elif row.header == AREA_HEADER:
-                for span in row.cells[1] if len(row.cells) > 1 else ():
-                    name = _NAME.match(span.strip())
-                    if name is not None:
-                        self.areas.setdefault(name.group().casefold(), row.place)
             elif row.header != KEY_HEADER:
                 for name in row_names(row):
                     homes.setdefault(name.casefold(), name)
@@ -257,45 +236,13 @@ class Document:
         for command, place in self.commands.items():
             entries.append(Entry(command, "command", place))
         for folded, name in homes.items():
-            entries.append(Entry(name, "name", self.names[folded]))
+            kind = "library" if name in library.NAMES else "name"
+            entries.append(Entry(name, kind, self.names[folded]))
         for alias, current in sorted(ALIASES.items()):
             place = self.names.get(current.casefold())
             if alias.casefold() not in self.names and place is not None:
                 entries.append(Entry(alias, "alias", place, current))
-        groups = self.group_places()
-        for name in sorted(library.NAMES):
-            if name.casefold() in self.names:
-                continue
-            place = self.areas.get(name.casefold()) or groups.get(library.GROUPS[name])
-            if place is not None:
-                entries.append(Entry(name, "library", place))
         return tuple(entries)
-
-    def group_places(self) -> dict[str, Place]:
-        """Where the library names of each group land that the `Area` table doesn't
-        list: the one row that lists all its listed names, or else the utility library
-        page."""
-        page = self.library_page
-        if page is None:
-            return {}
-        rows: dict[str, set[Place]] = {}
-        for name in library.NAMES:
-            place = self.areas.get(name.casefold())
-            if place is not None:
-                rows.setdefault(library.GROUPS[name], set()).add(place)
-        places: dict[str, Place] = {}
-        for group in set(library.GROUPS.values()):
-            found = rows.get(group, set())
-            places[group] = found.pop() if len(found) == 1 else Place(page.address)
-        return places
-
-    @property
-    def library_page(self) -> Page | None:
-        """The page describing the utility library, if there is one."""
-        return next(
-            (page for page in self.pages if page.address.endswith("/" + LIBRARY_PAGE)),
-            None,
-        )
 
     def page(self, address: str) -> Page | None:
         return self.by_address.get(address)
@@ -365,15 +312,14 @@ def row_names(row: Row) -> list[str]:
 
 
 def _rows(page: Page) -> list[Row]:
-    """The body rows of each table on `page`, with the text and code spans of each
-    cell."""
+    """The body rows of each table on `page`, with the names in the first cell."""
     rows: list[Row] = []
     table = -1
     header = ""
     number = 0
     in_head = False
     texts: list[str] = []
-    cells: list[tuple[str, ...]] = []
+    spans: tuple[str, ...] = ()
     for token in parser().parse(page.source):
         kind = token.type
         if kind == "table_open":
@@ -384,25 +330,24 @@ def _rows(page: Page) -> list[Row]:
         elif kind == "thead_close":
             in_head = False
         elif kind == "tr_open":
-            texts, cells = [], []
+            texts, spans = [], ()
             if not in_head:
                 number += 1
         elif kind == "tr_close" and not in_head:
             place = Place(page.address, table, number)
-            rows.append(Row(place, header, tuple(texts), tuple(cells)))
+            rows.append(Row(place, header, tuple(texts), spans))
         elif kind == "inline" and table >= 0 and (in_head or number):
             if in_head:
                 if not header:
                     header = _plain(token) or " "
                 continue
-            texts.append(_plain(token))
-            cells.append(
-                tuple(
+            if not texts:
+                spans = tuple(
                     child.content
                     for child in token.children or ()
                     if child.type == "code_inline"
                 )
-            )
+            texts.append(_plain(token))
         elif kind == "table_close":
             number = 0
     return rows

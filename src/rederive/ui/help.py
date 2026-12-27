@@ -1341,6 +1341,19 @@ class HelpScreen(ModalScreen[Closed]):
     def _follow(self, href: str) -> None:
         if self.results:
             self._go_to_result(self.tree.highlighted or 0)
+        if href.startswith("#"):
+            # Jump immediately, even when the heading is many screens away.
+            for _, title, block_id in self.markdown.table_of_contents:
+                if helps.slug(title) == href[1:]:
+                    block = self.markdown.query_one(f"#{block_id}", MarkdownBlock)
+                    self.history.append(self._snapshot())
+                    self.unpick()
+                    self.page.focus()
+                    self.page.scroll_to(
+                        y=self._top(block), animate=False, immediate=True
+                    )
+                    break
+            return
         place = self.document.resolve(href)
         if place is not None:
             self.go(place)

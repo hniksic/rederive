@@ -15,6 +15,7 @@ PROGRAM = "f(x) := " + " + ".join(f"x^{n}" for n in range(1, 13))
 def app(monkeypatch):
     # Exercise scrolling and wrapping independently of the shipped help files.
     pages = "".join(f"## Page {i}\nBody {i}\n\n" for i in range(1, 17))
+    pages += "[Details](#more-details)\n\n" + "Text.\n\n" * 20 + "### More details\n\n"
     table = (
         "## Table\n\nName | Description\n--- | ---\n"
         + "Other | A row\n" * 24
@@ -167,6 +168,17 @@ async def test_cancel_search_restores_focus_and_the_picked_item(app):
             await idle(pilot)
             assert help.reading and help.query_one("#help-reader").display
             assert help.picked.text == picked
+
+
+async def test_follow_a_heading_and_return_to_the_link(app):
+    async with app.run_test(size=(80, 18)) as pilot:
+        help = await opened(pilot, "help:basics/page-16")
+        await pilot.press("enter", "tab", "enter")
+        await idle(pilot)
+        assert any("More details" in line for line in lines(app))
+        await pilot.press("backspace")
+        await idle(pilot)
+        assert help.page.scroll_y == 0 and help.picked.text == "#more-details"
 
 
 async def test_clicking_a_wrapped_continuation_copies_the_whole_program(app):
