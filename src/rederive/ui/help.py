@@ -28,7 +28,7 @@ from __future__ import annotations
 import ast
 import re
 import textwrap
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -479,6 +479,7 @@ class HelpView:
     query: str = ""
     result: int = 0
     scroll: int | None = None
+    tree_scroll: int | None = None
     picked: int | None = None
     reading: bool = False
     expanded: frozenset[str] = frozenset()
@@ -559,9 +560,17 @@ class TopicList(OptionList):
         Binding("enter,right", "screen.open", "Open", show=False),
     )
 
-    def _walk(self, move: Any) -> None:
-        move()
-        self.screen.walked()  # type: ignore[attr-defined]
+    # When reopening help the list has no size until the first layout.
+    initial_scroll: int | None = None
+
+    def on_resize(self) -> None:
+        if self.initial_scroll is not None:
+            self.scroll_to(y=self.initial_scroll, animate=False, immediate=True)
+            self.initial_scroll = None
+        self.scroll_to_highlight()
+
+    def _walk(self, move: Callable[[], None]) -> None:
+        self.screen.walk(move)  # type: ignore[attr-defined]
 
     def action_cursor_up(self) -> None:
         # The list ends at its first and last lines: the highlight doesn't wrap around.
@@ -658,6 +667,7 @@ class HelpScreen(ModalScreen[Closed]):
 
     async def on_mount(self) -> None:
         self._layout(self.size.width)
+        self.tree.initial_scroll = self.view.tree_scroll
         self._point(self.view)
         (self.page if self.view.reading else self.tree).focus()
         self._wanted = (self.view, False)
@@ -825,22 +835,32 @@ class HelpScreen(ModalScreen[Closed]):
 
     def _snapshot(self) -> HelpView:
         """Save widget state only when it belongs to the current page."""
-        if self.fetching:
-            return self.view
-        return replace(
+        view = replace(
             self.view,
+            tree_scroll=round(self.tree.scroll_y),
+            expanded=frozenset(self.expanded),
+            reading=self.reading,
+        )
+        if self.fetching:
+            return view
+        return replace(
+            view,
             scroll=round(self.page.scroll_y),
             picked=self.spots.index(self.picked) if self.picked is not None else None,
-            reading=self.reading,
-            expanded=frozenset(self.expanded),
         )
 
-    def go(self, place: helps.Place, at_end: bool = False) -> None:
+    def go(
+        self,
+        place: helps.Place,
+        at_end: bool = False,
+        *,
+        previous: HelpView | None = None,
+    ) -> None:
         """Navigate immediately. During rapid navigation only load the last page."""
         if self.document.page(place.address) is None:
             return
         if place != self.view.place or self.view.match:
-            self.history.append(self._snapshot())
+            self.history.append(previous or self._snapshot())
         self._visit(
             HelpView(
                 place,
@@ -867,7 +887,7 @@ class HelpScreen(ModalScreen[Closed]):
         if self.results is None:
             if page.title:
                 self.expanded.add(self._topic())
-            self._fill_tree()
+            self._fill_tree(view.tree_scroll)
         self._shown()
 
     async def _load(self) -> None:
@@ -986,7 +1006,7 @@ class HelpScreen(ModalScreen[Closed]):
     def _topic(self) -> str:
         return self.address.partition("/")[0]
 
-    def _fill_tree(self) -> None:
+    def _fill_tree(self, scroll: int | None = None) -> None:
         """Moving the highlight leaves each topic's disclosure state intact."""
         options: list[Option] = []
         highlight = 0
@@ -1005,10 +1025,29 @@ class HelpScreen(ModalScreen[Closed]):
                     options.append(
                         Option(_line("  " + mark + page.title), id=page.address)
                     )
-        self.tree.set_options(options)
-        self.tree.highlighted = highlight
+        # set_options scrolls to the top. Restore the viewport before setting the
+        # highlight so the list only scrolls if the new row is outside it.
+        tree = self.tree
+        top = tree.scroll_y if scroll is None else scroll
+        tree.set_options(options)
+        tree.scroll_to(y=top, animate=False, immediate=True)
+        tree.highlighted = highlight
 
-    def walked(self) -> None:
+    def _expand_topic(self) -> None:
+        """Show at least the first child when opening a topic at the bottom."""
+        self.expanded.add(self.address)
+        self._fill_tree()
+        tree = self.tree
+        if tree.highlighted is not None and tree.size.height >= 2:
+            tree.scroll_to_region(
+                Region(0, tree.highlighted, 1, 2), animate=False, immediate=True
+            )
+        self._shown()
+
+    def walk(self, move: Callable[[], None]) -> None:
+        # The move itself can scroll the list. Save the old view for Backspace.
+        previous = self._snapshot() if self.results is None else None
+        move()
         tree = self.tree
         if tree.highlighted is None:
             return
@@ -1017,7 +1056,7 @@ class HelpScreen(ModalScreen[Closed]):
         else:
             address = tree.get_option_at_index(tree.highlighted).id
             if address is not None and address != self.address:
-                self.go(helps.Place(address))
+                self.go(helps.Place(address), previous=previous)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         """Click to toggle a topic or read a page."""
@@ -1062,6 +1101,7 @@ class HelpScreen(ModalScreen[Closed]):
             match=self._query if entry.kind == "text" else "",
             query=self._query,
             result=index,
+            tree_scroll=self._before_search.tree_scroll,
             reading=entry.kind != "topic",
             full=self._before_search.full,
         )
@@ -1077,7 +1117,9 @@ class HelpScreen(ModalScreen[Closed]):
         if event.value.strip():
             self._fill_results(event.value)
         elif self.results is not None:
-            self._cancel_search()
+            # Erasing the last character restores the tree but keeps the
+            # original view for Esc, even if another query is typed.
+            self._visit(self._clear_search(editing=True))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
@@ -1103,11 +1145,7 @@ class HelpScreen(ModalScreen[Closed]):
         previous = self._clear_search()
         if (previous.place, previous.match) != (view.place, view.match):
             self.history.append(previous)
-        if view.reading:
-            self.page.focus()
-        else:
-            self.expanded.add(view.address)
-            self.tree.focus()
+        (self.page if view.reading else self.tree).focus()
         if self.view == view and not self.narrow:
             # Keep the already rendered preview and any selection made with the mouse.
             self._point(self.view)
@@ -1115,18 +1153,19 @@ class HelpScreen(ModalScreen[Closed]):
                 self.call_after_refresh(self._reveal_selection)
         else:
             self._visit(view)
+        if not view.reading:
+            self._expand_topic()
 
-    def _clear_search(self) -> HelpView:
+    def _clear_search(self, *, editing: bool = False) -> HelpView:
         assert self._before_search is not None
-        previous, self._before_search = self._before_search, None
+        previous = self._before_search
+        if not editing:
+            self._before_search = None
         self.results = None
         self._query = ""
         with self.search.prevent(Input.Changed):
             self.search.value = ""
         return previous
-
-    def _cancel_search(self) -> None:
-        self._visit(self._clear_search())
 
     # -- items -------------------------------------------------------------
 
@@ -1306,8 +1345,7 @@ class HelpScreen(ModalScreen[Closed]):
         if place is not None:
             self.go(place)
             if self.address == self._topic():
-                self.expanded.add(self.address)
-                self._fill_tree()
+                self._expand_topic()
                 self.tree.focus()
             else:
                 self.page.focus()
@@ -1341,9 +1379,7 @@ class HelpScreen(ModalScreen[Closed]):
         elif self.address in self.expanded:
             self.tree.action_cursor_down()
         else:
-            self.expanded.add(self.address)
-            self._fill_tree()
-            self._shown()
+            self._expand_topic()
 
     def action_topics(self) -> None:
         if self.reading:
@@ -1372,8 +1408,9 @@ class HelpScreen(ModalScreen[Closed]):
     def action_escape(self) -> None:
         if self.focused is self.search or self.results is not None:
             previous = self._before_search
-            if self.results is not None:
-                self._cancel_search()
+            # Even an empty search blurs the reader and releases its pick.
+            if self.results is not None or (previous and previous.picked is not None):
+                self._visit(self._clear_search())
             (self.page if previous and previous.reading else self.tree).focus()
         else:
             self.dismiss(Closed(self._snapshot()))
