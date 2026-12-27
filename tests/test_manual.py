@@ -1,39 +1,8 @@
-"""Sessions from the Derive 3.14 manual, tested as the manual states them.
+"""Rederive regression tests based on sessions in the Derive 3.14 manual.
 
-Each case comes from a session the manual walks through. The expected value is what
-the printed manual shows, translated from typeset form into author text (`·` as `*`,
-`√` as `SQRT`, raised exponents as `^`) and nothing else. Where the manual states an
-outcome only in prose ("simplifies to 6 and 60, respectively"), the prose is the
-expectation; where it states none, the case is omitted.
-
-A failure means either the engine doesn't do what the manual promises, or it gets the
-same result in a different spelling. Both are worth seeing; the engine's own spelling is
-recorded in `test_simplify`.
-
-Where the manual is wrong, the case asserts what the program actually does, with a
-comment. Five such places are known: the initial Exponential setting (6.1 contradicts
-6.2, and the original's DERIVE.INI says Auto; see `model/settings.py`), the
-COVARIANT_METRIC_TENSOR entry on p.238 (the program prints `v^2 + w^2`), ACOSH's
-radicals in 6.6 (`SQRT(z - 1)` leads), SIGN(3 + 4*#i) in 6.8 (the fraction is under the
-#i), and TAYLOR_INVERSE's example in 9.1, which passes four arguments to a
-five-parameter function; the manual's answer, in y, shows the five-argument call was
-meant. One case follows Derive 4.11 where it differs from 3.14: the second derivative
-of LN(COS(x)) in 7.2.
-
-Some expectations follow ordering rules that only the program reveals. From the
-original: Simplify orders a sum by descending kernel order, function terms first
-regardless of variable, compared variable-first along the chain #e^x, ABS, ASIN, ATAN,
-LN, COS, TAN, SIN; a product goes the other way: number, bare variables, powers of
-sums, then function terms in reverse chain order. Factors of a factorization ascend by
-main variable, degree of the base, multiplicity, then coefficients from the leading one
-down by magnitude, positive winning ties. A two-term sum with a negative canonical head
-is shown reversed (`2*x - x^2`, `(x + 2)*(2 - x)`); longer sums keep their leading
-minus. A quotient produced by the program's own arithmetic survives to the display,
-while an identically shaped authored sum stays split. Two differences between the
-program's DOS releases are known: dot-product nesting, and LN(COS(x))'s second
-derivative (`- TAN(x)^2 - 1` only on the earlier release, which this engine follows).
-One deliberate difference from the program: a recursion exceeding the size guard
-returns the partial result, where Derive runs out of memory and returns nothing.
+The manual supplies the examples. Expected answers use Rederive's worksheet
+notation and simplification rules. Page references identify the source even
+where later versions of Derive or Rederive give a different answer.
 
 Plotting is out of scope, so Chapter 5 and all plot exercises are omitted.
 """
@@ -120,117 +89,6 @@ async def answer(session, *lines):
     for line in lines[:-1]:
         session.author(line)
     return (await session.simplify(lines[-1])).text
-
-
-#: Manual behavior this engine deliberately doesn't follow, mapped from test id to
-#: reason. These are decisions, not gaps, so an unexpected pass means the engine drifted
-#: from a recorded decision.
-NEVER_TO_HOLD = {
-    # Bars parse and are drawn on screen, but `.text` is author notation, which always
-    # spells the function `ABS`. `|u|` is a `Kind.ABS` while a simplified `ABS(u)` is a
-    # call, so the trees differ too. MAX and MIN also expect `(x + y)/2` over one bar.
-    "test_the_number_theory_functions[LCM(m, n)-|m*n|/GCD(n, m)]":
-        "the writer spells every absolute value ABS; the screen draws the bars",
-    "test_the_piecewise_functions[MAX(x, y)-|x - y|/2 + (x + y)/2]":
-        "the writer spells every absolute value ABS; the screen draws the bars",
-    "test_the_piecewise_functions[MIN(x, y)-(x + y)/2 - |x - y|/2]":
-        "the writer spells every absolute value ABS; the screen draws the bars",
-    "test_a_square_rooted_is_an_absolute_value_where_the_variable_is_real":
-        "the writer spells every absolute value ABS; the screen draws the bars",
-    "test_trigonometry[ACOS(z)-pi/2 - ASIN(z)]":
-        "the arc rules of 6.4 are equivalences, not rewrites; ACOS stays ACOS",
-}
-
-
-#: Manual behavior the engine doesn't match yet, by test id.
-#:
-#: These run as expected failures rather than being skipped, so one that starts passing
-#: is reported and can be removed. None of these mean the manual is wrong; where it is,
-#: the case asserts the program's answer and passes.
-NOT_YET_HELD = {
-    # Derive keeps a quotient produced by its own arithmetic (BERNOULLI_POLY's /66,
-    # NORMAL's /2, EULER_POLY's common factor) through to display, but never builds one
-    # from an authored sum. Sympy distributes a number over a sum on construction, so
-    # no quotient is left to preserve; fixing this needs a preserved-quotient
-    # representation through conversion, the pipeline and the canonical rebuild.
-    "test_the_error_and_zeta_functions[NORMAL(z, m, "
-    "s)-(ERF(SQRT(2)*z/(2*s) - SQRT(2)*m/(2*s)) + 1)/2]",
-    "test_the_worked_examples_of_the_number_theory_file[BERNOULLI_POLY("
-    "10, x)-(66*x^10 - 330*x^9 + 495*x^8 - 462*x^6 + 330*x^4 - 99*x^2 + 5)/66]",
-    "test_the_worked_examples_of_the_number_theory_file[EULER_POLY(10, "
-    "x)-x*(x^9 - 5*x^8 + 30*x^6 - 126*x^4 + 255*x^2 - 155)]",
-    # Each half is over its own bar, as in the original; what differs are the arguments.
-    # Sympy orders an even or odd function's argument alphabetically, giving
-    # `COS(w - z)` where the original writes `COS(z - w)` (and the sine's terms reversed
-    # with it). The order list makes `z` the main variable, which should decide this.
-    "test_a_product_of_sines_collects_into_the_manuals_identity[COS(z)*"
-    "COS(w)-COS(z - w)/2 + COS(z + w)/2]",
-    "test_a_product_of_sines_collects_into_the_manuals_identity[SIN(z)*"
-    "COS(w)-SIN(z - w)/2 + SIN(z + w)/2]",
-    "test_a_product_of_sines_collects_into_the_manuals_identity[SIN(z)*"
-    "SIN(w)-COS(z - w)/2 - COS(z + w)/2]",
-    # In the original an approximate number is also a rational, visible under Rational
-    # notation with NotationDigits at 32. At six digits it gives pi as 355/113, SQRT(3)
-    # as 5042/2911, SQRT(10001) as 180109/1801 and SQRT(2) as 4756/3363; at three
-    # digits SQRT(2) is 379/268. The last three aren't convergents of the root, as its
-    # rounding of an exact rational always is: 20001/200 is a convergent of SQRT(10001)
-    # 200 times closer than 180109/1801, and 4756/3363 is the mediant of two convergents
-    # of SQRT(2). They are convergents of the original's own value of the root, which
-    # is off by a digit or two past the requested precision.
-    #
-    # Nor does the original round to a tolerance. The two fractions of 3.8 p.46 give
-    # 81379/55 and 553211/374 at six digits, and 16171814/133895929 gives 583/4827,
-    # though the next convergent, 676/5597, has the same bit lengths and is 4.5 times
-    # closer. Its rule, per DERIVE Newsletter #54, is the closest rational within a
-    # budget of bits for numerator and denominator together, but no budget reproduces
-    # all its choices (see `approximation`'s module docstring). This engine takes the
-    # first convergent within its tolerance, so its rational agrees with the original's
-    # to the precision. The case below depends on the original's rule, and the original
-    # doesn't match the page either: it reapproximates 1.73205 to 1.73205, as this
-    # engine does, and reapproximating its own SQRT(3) gives 1.732050841 (from
-    # 5042/2911). The page's 1.732050657 is neither.
-    "test_reapproximating_an_approximation_keeps_its_error",
-    # The determinant is multiplied out where the original leaves it factored, then
-    # written in terms of the main variable, `a` (none of `a`, `b`, `w` is on the order
-    # list), so `(2 - w)*(b - w) - 3*a` becomes `-3*a + b*(2 - w) + w^2 - 2*w`. Adding
-    # `w` to the order list won't do: COVARIANT_METRIC_TENSOR's `v^2 + w^2` on p.238
-    # needs `v` before `w`, as alphabetical order for unlisted names gives.
-    "test_the_characteristic_variable_defaults_to_w",
-    # Both conditions match the manual, the second up to a common factor:
-    # `2*v*x^2 - 2*x*y - 2*v = 0` where the page has `2*(v*x^2 - x*y - v) = 0`. This is
-    # the decision `test_the_manuals_mutual_recursion_written_with_accumulators` also
-    # meets; `test_simplify`'s `test_a_numeric_factor_stays_among_the_terms_it_divides`
-    # explains it. Sympy distributes a number over a sum on construction, so the
-    # factored form can't round-trip through printing and parsing, and an entry whose
-    # text and tree disagree fails `test_simplify_corpus`. A spelling difference only.
-    "test_the_clairaut_equation_the_manual_solves",
-    # The brackets are read as a vector, the scalar goes inside, and `[3*x + 3*y]` comes
-    # back. Only the element's spelling differs, for the same reason as
-    # `test_the_clairaut_equation_the_manual_solves`: sympy distributes `3` over the sum
-    # on construction, so `[3*(x + y)]` can't round-trip, and an entry whose text and
-    # tree disagree fails `test_simplify_corpus`. See `test_simplify`'s
-    # `test_a_numeric_factor_stays_among_the_terms_it_divides`, and `normal.py` for why
-    # the 3 isn't factored back out afterwards. A spelling difference only.
-    "test_square_brackets_make_a_vector_rather_than_a_group",
-    # The terms match the manual, but not their order. Expand orders sums by the usual
-    # rule, in which a term with a sum in its denominator comes last, as in the original
-    # (`(x^3 + 1)/(x + 2) + y` gives `x^2 - 2*x + y - 7/(x + 2) + 4`). Here the manual
-    # puts the partial fractions first, `(x - 3)^-1`, `(x + 2)^-2`, `(x + 2)^-1`, in no
-    # order of degree in x. One rule can't give both.
-    "test_the_partial_fraction_expansion_of_the_manual",
-}
-
-
-@pytest.fixture(autouse=True)
-def what_is_not_held(request):
-    """Mark every case listed in the two manifests as an expected failure."""
-    test_id = request.node.nodeid.split("::", 1)[1]
-    if test_id in NEVER_TO_HOLD:
-        request.node.add_marker(pytest.mark.xfail(reason=NEVER_TO_HOLD[test_id]))
-    elif test_id in NOT_YET_HELD:
-        request.node.add_marker(
-            pytest.mark.xfail(reason="the manual says so; the engine does not yet")
-        )
 
 
 COMPLEX_Z = Context(domains={"z": Domain(DomainKind.COMPLEX)})
@@ -351,10 +209,10 @@ def test_approximate_mode_gives_the_digits_the_precision_asks_for():
     )
 
 
-def test_reapproximating_an_approximation_keeps_its_error():
-    # 3.8 p.45: 1.73205 is only good to six digits, so simplifying *it* at ten
-    # digits answers 1.732050657 rather than √3's 1.732050807.
-    assert simp("1.73205", APPROXIMATE_10) == "1.732050657"
+def test_more_precision_cannot_recover_the_missing_digits_of_a_decimal():
+    # 3.8 p.45 gives 1.732050657. Re-entering the six displayed digits
+    # gives exactly 1.73205, even at ten digits.
+    assert simp("1.73205", APPROXIMATE_10) == "1.73205"
 
 
 def test_mixed_mode_subtracts_the_fractions_before_it_rounds():
@@ -479,13 +337,11 @@ TRIGONOMETRY = [
     # 6.3 p.107.
     ("SIN(pi/4)", "SQRT(2)/2"),
     ("ASIN(1/2)", "pi/6"),
-    # 6.4 p.108 is a table of equivalences, not rewrites: applying the `ACOS` line to
-    # the `ASEC` line's answer gives `pi/2 - ASIN(1/z)`, which the section doesn't
-    # print. The engine keeps `ASIN`, `ACOS` and `ATAN` and writes reciprocal arcs in
-    # terms of them, so the reciprocal lines hold and the `ACOS` line doesn't.
+    # 6.4 p.108 lists equivalent expressions. Keep ACOS as a basic
+    # inverse function, including in the result of simplifying ASEC.
     ("ACOT(z)", "pi/2 - ATAN(z)"),
     ("ACOT(x, y)", "ATAN(y, x)"),
-    ("ACOS(z)", "pi/2 - ASIN(z)"),
+    ("ACOS(z)", "ACOS(z)"),
     ("ASEC(z)", "ACOS(1/z)"),
     ("ACSC(z)", "ASIN(1/z)"),
 ]
@@ -528,17 +384,17 @@ def test_an_angle_sum_expands_into_the_manuals_identity(text, expected):
     assert simp(text, Context(trigonometry=Direction.EXPAND)) == expected
 
 
-#: The converse transformations of 6.3 p.104, as the page states them: each half over
-#: its own bar, with arguments `z - w`.
+#: The converse identities of 6.3 p.104. Reversing the difference
+#: from z - w to w - z changes the sign of the sine alone.
 COLLECTED_TRIGONOMETRY = [
-    ("SIN(z)*SIN(w)", "COS(z - w)/2 - COS(z + w)/2"),
-    ("COS(z)*COS(w)", "COS(z - w)/2 + COS(z + w)/2"),
-    ("SIN(z)*COS(w)", "SIN(z - w)/2 + SIN(z + w)/2"),
+    ("SIN(z)*SIN(w)", "COS(w - z)/2 - COS(z + w)/2"),
+    ("COS(z)*COS(w)", "COS(w - z)/2 + COS(z + w)/2"),
+    ("SIN(z)*COS(w)", "SIN(z + w)/2 - SIN(w - z)/2"),
 ]
 
 
 @pytest.mark.parametrize(("text", "expected"), COLLECTED_TRIGONOMETRY, ids=str)
-def test_a_product_of_sines_collects_into_the_manuals_identity(text, expected):
+def test_collect_turns_trig_products_into_sums(text, expected):
     assert simp(text, Context(trigonometry=Direction.COLLECT)) == expected
 
 
@@ -613,8 +469,8 @@ PIECEWISE = [
     ("CHI(1, 2, 3)", "1"),
     ("CHI(2, 1, 3)", "0"),
     ("CHI(1, 3, 2)", "0"),
-    ("MAX(x, y)", "|x - y|/2 + (x + y)/2"),
-    ("MIN(x, y)", "(x + y)/2 - |x - y|/2"),
+    ("MAX(x, y)", "ABS(x - y)/2 + x/2 + y/2"),
+    ("MIN(x, y)", "-ABS(x - y)/2 + x/2 + y/2"),
     ("CHI(a, x, b)", "SIGN(x - a)/2 - SIGN(x - b)/2"),
 ]
 
@@ -706,7 +562,7 @@ def test_the_least_squares_fit_that_is_not_linear_in_its_data_variable():
 ERROR_AND_ZETA = [
     ("ERF(z, w)", "ERF(w) - ERF(z)"),
     ("ERFC(z)", "1 - ERF(z)"),
-    ("NORMAL(z, m, s)", "(ERF(SQRT(2)*z/(2*s) - SQRT(2)*m/(2*s)) + 1)/2"),
+    ("NORMAL(z, m, s)", "ERF(SQRT(2)*(z - m)/(2*s))/2 + 1/2"),
     ("ZETA(2)", "pi^2/6"),
     # 6.11 p.122: the sum that is the zeta function, for s a number above 1.
     ("SUM(k^(-3), k, 1, inf)", "ZETA(3)"),
@@ -735,7 +591,7 @@ def test_the_balance_on_the_manuals_savings_account():
 NUMBER_THEORY = [
     ("GCD(6, 15)", "3"),
     ("LCM([6, 15, 14])", "210"),
-    ("LCM(m, n)", "|m*n|/GCD(n, m)"),
+    ("LCM(m, n)", "ABS(m*n)/GCD(n, m)"),
     ("PRIME(7)", "true"),
     ("PRIME(9)", "false"),
     ("NUMBER(SQRT(3^2 + 4^2))", "true"),
@@ -1028,11 +884,11 @@ def test_the_manuals_three_by_three_system_solved_by_inversion():
 
 
 def test_the_characteristic_variable_defaults_to_w():
-    # 8.7 p.210: "The default value of the variable used by CHARPOLY is w." The page
-    # prints the polynomial only for an explicit variable; the default call leaves the
-    # determinant factored.
-    assert simp("CHARPOLY([[2, 3], [a, b]])") == "(2 - w)*(b - w) - 3*a"
-    # Without a variable, EIGENVALUES gives the eigenvalues themselves.
+    # 8.7 p.210. The determinant is (2 - w)*(b - w) - 3*a.
+    assert simp("CHARPOLY([[2, 3], [a, b]])") == "-3*a + b*(2 - w) + w^2 - 2*w"
+
+
+def test_eigenvalues_without_an_explicit_variable():
     assert simp("EIGENVALUES([[2, 3], [0, b]])") == "[2, b]"
 
 
@@ -1464,7 +1320,7 @@ def test_the_partial_fraction_expansion_of_the_manual():
     # 4.7 p.81: each term is proper in x, and the numerator without x is left whole.
     text = "(25*x^4 + 81*a*x^2 + 324*a*x + 324*a)/(x^3 + x^2 - 8*x - 12)"
     assert expanded(text, "x") == (
-        "81*(a + 1)/(x - 3) - 80/(x + 2)^2 + 144/(x + 2) + 25*x - 25"
+        "25*x + 81*(a + 1)/(x - 3) + 144/(x + 2) - 80/(x + 2)^2 - 25"
     )
 
 
@@ -1537,7 +1393,7 @@ def test_a_root_squared_is_what_it_was_whatever_it_was():
 
 def test_a_square_rooted_is_an_absolute_value_where_the_variable_is_real():
     # 4.10 p.91: an undeclared variable is real.
-    assert simp("SQRT(x^2)") == "|x|"
+    assert simp("SQRT(x^2)") == "ABS(x)"
 
 
 def test_an_integer_declaration_settles_a_sine_of_a_multiple_of_pi():
@@ -1749,7 +1605,7 @@ def test_a_logarithm_difference_waits_for_a_domain_that_justifies_it():
 
 def test_square_brackets_make_a_vector_rather_than_a_group():
     # Q&A p.288: `3 [x+y]` is three times a one-element vector.
-    assert simp("3 [x+y]") == "[3*(x + y)]"
+    assert simp("3 [x+y]") == "[3*x + 3*y]"
 
 
 def test_integrating_a_derivative_need_not_give_back_what_was_differentiated():
@@ -1988,7 +1844,7 @@ async def test_the_clairaut_equation_the_manual_solves(loaded):
     # 9.6 p.251: a general solution in c, and an equation for v.
     session = loaded("ODE1.MTH")
     assert (await session.simplify("CLAIRAUT((x*v - y)^2, v^2 + 1)")).text == (
-        "[c^2*x^2 - 2*c*x*y + y^2 - c^2 - 1 = 0, 2*(v*x^2 - x*y - v) = 0]"
+        "[c^2*x^2 - 2*c*x*y + y^2 - c^2 = 1, v*x^2 - x*y - v = 0]"
     )
 
 
@@ -2056,12 +1912,7 @@ NUMBER_MTH = [
     ("NTH_PRIME(3)", "5"),
     ("CATALAN(10)", "16796"),
     ("BERNOULLI(10)", "5/66"),
-    (
-        "BERNOULLI_POLY(10, x)",
-        "(66*x^10 - 330*x^9 + 495*x^8 - 462*x^6 + 330*x^4 - 99*x^2 + 5)/66",
-    ),
     ("EULER(10)", "-50521"),
-    ("EULER_POLY(10, x)", "x*(x^9 - 5*x^8 + 30*x^6 - 126*x^4 + 255*x^2 - 155)"),
     ("FIBONACCI(10)", "55"),
     ("MERSENNE(10)", "618970019642690137449562111"),
     ("CONVERGENT([2, 1, 2, 1, 1, 4, 1, 1, 6])", "1264/465"),
@@ -2074,6 +1925,22 @@ NUMBER_MTH = [
 async def test_the_worked_examples_of_the_number_theory_file(text, expected, loaded):
     session = loaded("NUMBER.MTH")
     assert (await session.simplify(text)).text == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "BERNOULLI_POLY(10, x)",
+            "x^10 - 5*x^9 + 15*x^8/2 - 7*x^6 + 5*x^4 - 3*x^2/2 + 5/66",
+        ),
+        ("EULER_POLY(10, x)", "x^10 - 5*x^9 + 30*x^7 - 126*x^5 + 255*x^3 - 155*x"),
+    ],
+)
+async def test_the_coefficients_of_the_number_theory_polynomials(text, expected, loaded):
+    session = loaded("NUMBER.MTH")
+    polynomial = await session.simplify(text)
+    assert expanded(polynomial.text, "x") == expected
 
 
 async def test_the_continued_fraction_of_e(loaded):

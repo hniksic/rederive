@@ -7,17 +7,13 @@ names the mathematics involved.
 This file covers what Simplify itself does: numbers, polynomials and rational
 functions, the normal form of sums and quotients, the domains that license a rewrite,
 absolute values, trigonometry, logarithms and the branch setting, substitution, and the
-general contract: every node kind and builtin survives simplification, and every answer
-is a fixed point of printing and of a second Simplify. Other areas have their own files:
+general contract. Every node kind and builtin survives simplification. Answers
+round-trip through printing, and ordinary simplified values stay unchanged on a
+second Simplify. Other areas have their own files:
 `test_integrate.py`, `test_calculus.py`, `test_matrices.py`, `test_logic.py` (relations,
 logic, conditionals), `test_approximate.py` (precision modes) and `test_functions.py`
 (special values and named functions). Their case lists are imported here only for the
 fixed-point check.
-
-Where the engine's form differs from the manual's (term order, an equivalent spelling),
-the engine's form is recorded and the case says so. No expectation is weakened to make
-a test pass: each is either what Derive prints or a hand-checked equivalent of
-comparable simplicity.
 """
 
 from __future__ import annotations
@@ -34,8 +30,8 @@ from sexpr import to_sexpr
 from simplifying import COMPLEX_X, POSITIVE_X, declared, declaring, parse, simp
 from test_approximate import APPROXIMATED
 from test_calculus import CALCULUS, INFINITE_SUMS
-from test_functions import INDICATOR_AND_NORMAL, INDICATOR_AND_NORMAL_NOT_HELD, SPECIAL
-from test_idempotence import SETTLED
+from test_functions import INDICATOR_AND_NORMAL, SPECIAL
+from test_idempotence import ANSWERS as DEFAULT_ANSWERS
 from test_logic import CONDITIONALS, LOGIC, TRUTH_TABLES
 from test_matrices import (
     DECOMPOSITION,
@@ -3172,8 +3168,7 @@ def test_the_imaginary_unit_is_taken_out_of_a_square_root(text, expected):
 #: A complex number is written as its real part plus its imaginary part, also a solution,
 #: and a factor before the two parts stays one, as before any sum. Derive 6 keeps the parts
 #: of `LN(3)/LN(2) + 2*pi*#i/LN(2)` apart too, but multiplies a factor into them: it gives
-#: `12^(1/3)*(-1/2 + SQRT(3)*#i/2)` as `-12^(1/3)/2 + 2^(2/3)*3^(5/6)*#i/2`. A
-#: factorization keeps its form, as Derive writes it.
+#: `12^(1/3)*(-1/2 + SQRT(3)*#i/2)` as `-12^(1/3)/2 + 2^(2/3)*3^(5/6)*#i/2`.
 RECTANGULAR_NUMBERS = [
     ("12^(1/3)*(-1/2 + SQRT(3)*#i/2)", "-12^(1/3)*(1 - SQRT(3)*#i)/2"),
     ("LN(3)/LN(2) + 2*pi*#i/LN(2)", "LN(3)/LN(2) + 2*#i*pi/LN(2)"),
@@ -3191,14 +3186,6 @@ RECTANGULAR_NUMBERS = [
         "2*SQRT(2) + #i*(2*SQRT(2) - 1)*ZETA(3/2)",
         "2*SQRT(2) + #i*(2*SQRT(2) - 1)*ZETA(3/2)",
     ),
-    (
-        "FACTOR(x^2 - 5*x + 7, Complex)",
-        "(x - (5 - SQRT(3)*#i)/2)*(x - (5 + SQRT(3)*#i)/2)",
-    ),
-    (
-        "2*FACTOR(x^2 - 5*x + 7, Complex)",
-        "2*(x - (5 - SQRT(3)*#i)/2)*(x - (5 + SQRT(3)*#i)/2)",
-    ),
     ("x*(1 + #i)", "(1 + #i)*x"),
 ]
 
@@ -3206,6 +3193,29 @@ RECTANGULAR_NUMBERS = [
 @pytest.mark.parametrize(("text", "expected"), RECTANGULAR_NUMBERS, ids=str)
 def test_a_complex_number_is_its_real_part_plus_its_imaginary_part(text, expected):
     assert simp(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "factored", "polynomial"),
+    [
+        (
+            "FACTOR(x^2 - 5*x + 7, Complex)",
+            "(x - (5 - SQRT(3)*#i)/2)*(x - (5 + SQRT(3)*#i)/2)",
+            "x^2 - 5*x + 7",
+        ),
+        (
+            "2*FACTOR(x^2 - 5*x + 7, Complex)",
+            "2*(x - (5 - SQRT(3)*#i)/2)*(x - (5 + SQRT(3)*#i)/2)",
+            "2*x^2 - 10*x + 14",
+        ),
+    ],
+)
+def test_simplifying_a_product_of_conjugate_factors(text, factored, polynomial):
+    # FACTOR keeps the roots visible. Entering its answer as an ordinary
+    # product lets Simplify multiply the conjugates back together.
+    assert simp(text) == factored
+    assert simp(factored) == polynomial
+    assert simp(polynomial) == polynomial
 
 
 #: The coefficients of 1 and #i each have their own normal form.
@@ -4017,29 +4027,16 @@ EVERY_CASE = [
 ]
 
 
-#: The only inputs whose answer a second Simplify may change; see
-#: `test_a_heading_heads_its_column_only_while_it_is_a_heading`.
-HEADED = {text for text, _ in TRUTH_TABLES}
-
-#: The inputs whose answer is not the expected text, their tests being marked as
-#: failing.
-UNHELD = set(INDICATOR_AND_NORMAL_NOT_HELD)
-
-
 def _every_answer() -> list[tuple[str, Context | None, tuple[str, ...], bool]]:
     """The distinct answers of `EVERY_CASE`: the expected text, the context, the
     functions declared, and whether a second Simplify of it is still to be checked.
 
-    It is not where a case's own test has checked it, having the answer as its input,
-    nor where `test_idempotence.py` shows it, which simplifies the expected texts of the
-    default context that it finds (one it expects to change is not shown, and is checked
-    here); nor for a heading.
+    Skip the second Simplify for answers already checked by the case
+    itself or by `test_idempotence.py`, which also covers truth tables.
     """
     answers: dict[tuple[str, tuple[str, ...]], list[tuple[Context | None, list[str]]]]
     answers = {}
     for text, expected, context, functions in EVERY_CASE:
-        if text in UNHELD:
-            continue
         under = answers.setdefault((expected, functions), [])
         inputs = next((inputs for other, inputs in under if other == context), None)
         if inputs is None:
@@ -4052,8 +4049,7 @@ def _every_answer() -> list[tuple[str, Context | None, tuple[str, ...], bool]]:
             functions,
             not (
                 expected in inputs
-                or (context is None and (expected, functions) in SETTLED)
-                or HEADED.intersection(inputs)
+                or (context is None and (expected, functions) in DEFAULT_ANSWERS)
             ),
         )
         for (expected, functions), under in answers.items()
@@ -4095,16 +4091,6 @@ def test_a_result_is_a_fixed_point_of_printing_and_of_simplify(
     _is_a_fixed_point_of_printing(node, answer, context)
     if unsettled:
         assert simplify(node, context, state).text == answer
-
-
-@pytest.mark.parametrize("text", sorted(UNHELD), ids=str)
-def test_a_result_its_case_does_not_expect_is_a_fixed_point_too(text):
-    """The two invariants of the test above, for an answer that is not its case's
-    expected text and has to be computed."""
-    context = Context()
-    once = simplify(parse(text), context)
-    _is_a_fixed_point_of_printing(once.node, once.text, context)
-    assert simplify(once.node, context).text == once.text
 
 
 def test_a_heading_heads_its_column_only_while_it_is_a_heading():

@@ -59,8 +59,7 @@ farther one, 583/4827 for 16171814/133895929 at six digits, and it may show a di
 the value doesn't have, `3.141592652` for `APPROX(3.141592653, 10)`. So Rederive's
 rational agrees with Derive's to the precision, not digit for digit. Derive's
 irrationals add the error of its own evaluation: its SQRT(10001) at six digits is
-180109/1801, though 20001/200 is a convergent two hundred times nearer. `test_manual`'s
-`NOT_YET_HELD` records which manual pages this affects.
+180109/1801, though 20001/200 is a convergent two hundred times nearer.
 """
 
 from __future__ import annotations

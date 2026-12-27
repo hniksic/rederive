@@ -43,8 +43,7 @@ def simp(text, context=None, state=None):
 
     The answer's text must read back as its tree in that session. A worksheet relies on
     it, and so do the checks that read a case's expected text instead of computing its
-    answer again (`test_idempotence.py`, and the fixed points of `test_simplify.py`):
-    where the case holds, what they read is the tree of its answer.
+    answer again (`test_idempotence.py` and the fixed points of `test_simplify.py`).
     """
     context = context or Context()
     state = state or declaring(*context.functions)

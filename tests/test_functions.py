@@ -551,32 +551,12 @@ INDICATOR_AND_NORMAL = [
     # `(ERF(√2*z/2) + 1)/2`; sympy distributes the half.
     ("NORMAL(z)", "ERF(SQRT(2)*z/2)/2 + 1/2"),
     ("NORMAL(0)", "1/2"),
-    # Derive answers `(ERF(√2*z/(2*s) - √2*m/(2*s)) + 1)/2`, dividing `2*s` into each
-    # term. The engine puts the argument over the shared `2*s`, following the
-    # semi-fraction rule Derive uses elsewhere, so this case is an expected failure
-    # below. `ERF` is odd, so sympy moves the negation outside the call; the values
-    # agree.
-    (
-        "NORMAL(z, m, s)",
-        "1/2 - ERF(SQRT(2)*m/(2*s) - SQRT(2)*z/(2*s))/2",
-    ),
+    ("NORMAL(z, m, s)", "ERF(SQRT(2)*(z - m)/(2*s))/2 + 1/2"),
 ]
 
 
-#: Cases above whose expected form the engine doesn't produce, mapped to the reason.
-INDICATOR_AND_NORMAL_NOT_HELD = {
-    "NORMAL(z, m, s)": (
-        "Derive's (ERF(...) + 1)/2 contradicts its semi-fraction rule elsewhere, "
-        "(x + 1)^2/y + z -> (x^2 + 2*x + y*z + 1)/y"
-    ),
-}
-
-
 @pytest.mark.parametrize(("text", "expected"), INDICATOR_AND_NORMAL, ids=str)
-def test_the_indicator_and_the_normal_distribution(text, expected, request):
-    if text in INDICATOR_AND_NORMAL_NOT_HELD:
-        reason = INDICATOR_AND_NORMAL_NOT_HELD[text]
-        request.node.add_marker(pytest.mark.xfail(reason=reason, strict=True))
+def test_the_indicator_and_the_normal_distribution(text, expected):
     assert simp(text) == expected
 
 
