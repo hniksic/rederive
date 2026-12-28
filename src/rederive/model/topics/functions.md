@@ -418,10 +418,10 @@ RECURRENCE(v SUB 1 + v SUB 2, v, [1, 0], 8)
 |---|---|
 | `LUCAS_LEHMER(p)` | Lucas–Lehmer test for primality of 2^p − 1, for odd prime p |
 | `NEXT_MERSENNE_DEGREE(n)` | smallest exponent p above n for which 2^p − 1 is prime |
-| `MERSENNE_LIST(n)` | first n Mersenne prime exponents, computed by search |
-| `MERSENNE_DEGREE(n)` | nth exponent from a fixed table of 39 entries |
-| `MERSENNE(n)` | nth Mersenne prime, using the same table |
-| `PERFECT(n)` | even perfect number corresponding to the nth Mersenne prime |
+| `MERSENNE_LIST(n)` | first n exponents from a table of 52 known Mersenne primes |
+| `MERSENNE_DEGREE(n)` | nth exponent in the table |
+| `MERSENNE(n)` | nth prime in the table, 2^MERSENNE_DEGREE(n) − 1 |
+| `PERFECT(n)` | even perfect number corresponding to the nth prime in the table |
 
 | Counting and polynomials | |
 |---|---|
