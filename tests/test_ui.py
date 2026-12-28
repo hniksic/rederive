@@ -2707,9 +2707,9 @@ async def test_tab_previews_names_and_escape_restores_the_typed_prefix(app):
         assert completions(app) is None
         await pilot.press("tab")
         assert prompt(app)[1] == "x+FACTOR"
-        assert completions(app) == ["FACTOR(", "FACTORS("]
+        assert completions(app) == ["FACTOR(u, x, ...)", "FACTORS(u)"]
         await pilot.press("tab")
-        assert chosen(app) == "FACTOR("
+        assert chosen(app) == "FACTOR(u, x, ...)"
         await pilot.press("shift+tab")
         assert prompt(app)[1] == "x+FACTORS("
         await pilot.press("escape")
@@ -2717,10 +2717,62 @@ async def test_tab_previews_names_and_escape_restores_the_typed_prefix(app):
         assert completions(app) is None
 
 
+async def test_clues_to_the_arguments_stay_in_the_list_and_off_the_line(app):
+    async with app.run_test(size=(130, 24)) as pilot:
+        await pilot.press("a", *"root_", "tab", "tab")
+        listing = app.query_one("#completions")
+        await laid_out(pilot, app, "#completions")
+        first, second = text_of(listing).plain.splitlines()
+        assert first.strip().startswith("ROOT_OF(p, t, n)")
+        assert second.strip().startswith("ROOT_SUM(p, t, u)")
+        assert first.index("root number") == second.index("the sum")
+        assert first.rstrip().endswith("real roots first")
+        assert prompt(app)[1] == "ROOT_OF("
+        for width in (24, 80):
+            await pilot.resize_terminal(width, 24)
+            for _ in range(50):
+                if listing.size.width == width - 2:
+                    break
+                await pilot.pause()
+            assert listing.size.width == width - 2
+            assert "ROOT_OF(p, t, n)" in text_of(listing).plain
+            assert ("real roots first" in text_of(listing).plain) == (width == 80)
+        await pilot.click(listing, offset=(30, 2))
+        assert prompt(app)[1] == "ROOT_SUM("
+
+
+async def test_a_redefined_function_does_not_inherit_the_library_description(app):
+    async with app.run_test() as pilot:
+        authored(app, "CHI_SQUARE(t) := t^2")
+        await pilot.press("a", *"chi", "tab")
+        rows = text_of(app.query_one("#completions")).plain.splitlines()
+        assert "CHI(a, z, b)" in rows[0] and "1 inside" in rows[0]
+        assert "CHI_SQUARE(t)" in rows[1] and "user-defined" in rows[1]
+
+
+async def test_completion_describes_library_variables_until_redefined(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"random_", "tab", "up", "up")
+        listing = app.query_one("#completions")
+        assert "−1 or 1" in text_of(listing).plain
+        assert prompt(app)[1] == "random_sign"
+        await pilot.press("enter", *" := 5", "enter", "a", *"random_", "tab")
+        assert "random_sign" in completions(app)
+        assert "−1 or 1" not in text_of(listing).plain
+
+
+async def test_completion_shows_the_meanings_of_constants(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", "#", "tab")
+        first, second = text_of(app.query_one("#completions")).plain.splitlines()
+        assert first.strip().startswith("#e  ") and "base of natural logarithms" in first
+        assert second.strip().startswith("#i  ") and "square root of -1" in second
+
+
 async def test_arrows_and_enter_choose_a_name_on_a_continuation_row(app):
     async with app.run_test() as pilot:
         await pilot.press("a", *"1+", "enter", *"sin", "tab", "up")
-        assert chosen(app) == "SINH_INT("
+        assert chosen(app) == "SINH_INT(z)"
         await pilot.press("down", "enter")
         assert prompt(app)[1] == "1+\nSIN("
         assert completions(app) is None
@@ -2731,9 +2783,9 @@ async def test_arrows_and_enter_choose_a_name_on_a_continuation_row(app):
 async def test_typing_narrows_the_open_list_until_the_cursor_leaves(app):
     async with app.run_test() as pilot:
         await pilot.press("a", *"sin", "tab", "h")
-        assert completions(app) == ["SINH(", "SINH_INT("]
+        assert completions(app) == ["SINH(z)", "SINH_INT(z)"]
         await pilot.press("backspace")
-        assert completions(app) == ["SIN(", "SINH(", "SINH_INT("]
+        assert completions(app) == ["SIN(z)", "SINH(z)", "SINH_INT(z)"]
         await pilot.press("h", "_", "enter")
         assert prompt(app)[1] == "SINH_INT("
         await pilot.press(*"sin", "tab", "left")

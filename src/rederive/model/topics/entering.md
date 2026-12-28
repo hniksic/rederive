@@ -61,7 +61,8 @@ and [sets](help:functions/sets).
 | `inf` | `∞`, Alt-0 | infinity; `-inf` is negative infinity |
 | `deg`, `DEG` | `°` | one degree, pi/180: `SIN(30 deg)` |
 | `euler_gamma` | | Euler's constant |
-| `true`, `false` | | the truth values |
+| `true` | | the truth value of a comparison such as `1 < 2` |
+| `false` | | the truth value of a comparison such as `1 > 2` |
 | `unit_circle` | | an unspecified point on the complex unit circle |
 | `?` | | an undefined result, as in `0/0` |
 | `@1`, `@2`, ... | | an arbitrary constant. `x = @1` means any value of x is a solution |
@@ -87,9 +88,13 @@ In Author or while editing an expression with F2, press Tab to complete a functi
 variable or constant. For example, type `sqr` and press Tab to get `SQRT(`. If the
 opening parenthesis is already there, the cursor moves past it.
 
-If several names match, Tab fills in what they share and lists the choices. Keep
-typing to narrow the list, or use Tab and Shift-Tab or the Up and Down arrows to
-preview a name. Enter takes the preview or the first match and leaves you on the
+If several names match, Tab fills in what they share and lists the choices. Where
+space permits, the list describes functions, library variables and constants.
+For a function it also shows an example call. Only the name and opening
+parenthesis go on the line.
+
+Keep typing to narrow the list, or use Tab and Shift-Tab or the Up and Down arrows
+to preview a name. Enter takes the preview or the first match and leaves you on the
 line. Esc returns to what you typed.
 
 | Key | Action |

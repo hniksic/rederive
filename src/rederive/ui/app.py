@@ -218,6 +218,7 @@ from rederive.syntax import (
     LANGUAGES,
     DeriveSyntaxError,
     Language,
+    ParseState,
     name_prefix,
     write_expression,
 )
@@ -4778,13 +4779,17 @@ class RederiveApp(App[None]):
             return True
         return False
 
+    def _author_state(self) -> ParseState:
+        """The state under which the Author or F2 line will be read."""
+        editing = self.editing
+        if isinstance(editing, sessions.Editing):
+            return editing.state
+        return self.session.state
+
     def _author_matches(self) -> tuple[str, list[str]]:
         """The name being typed and what it could denote on this line."""
         line = self.query_one(AuthorText)
-        editing = self.editing
-        state = (
-            editing.state if isinstance(editing, sessions.Editing) else self.session.state
-        )
+        state = self._author_state()
         prefix = name_prefix(line.before_cursor, state.input_base)
         return prefix, state.completions(prefix) if prefix else []
 
@@ -4981,6 +4986,34 @@ class RederiveApp(App[None]):
             self._put_file(browser.value)
         self._draw_list()
 
+    def _author_labels(self, matches: list[str]) -> tuple[list[str], dict[str, str]]:
+        """Show the parameters in the list only. The line gets just `name(`."""
+        state = self._author_state()
+        help_text = helps.document()
+        labels = []
+        descriptions = {}
+        for match in matches:
+            if not match.endswith("("):
+                labels.append(match)
+                if match not in state.variables and match in help_text.value_descriptions:
+                    descriptions[match] = help_text.value_descriptions[match]
+                continue
+            name = match[:-1]
+            if name in state.functions:
+                function = state.functions[name]
+                parameters = "..." if function.variadic else ", ".join(function.params)
+                description = "user-defined function"
+            else:
+                info = help_text.functions.get(name)
+                if info is None:
+                    labels.append(match)
+                    continue
+                parameters, description = info.parameters, info.description
+            label = f"{match}{parameters})"
+            labels.append(label)
+            descriptions[label] = description
+        return labels, descriptions
+
     def _draw_list(self) -> None:
         browser = self.browser
         assert browser is not None
@@ -4989,7 +5022,8 @@ class RederiveApp(App[None]):
         listing.styles.height = listing.rows_for(browser.count)
         hint = "↑↓ choose   TAB/Shift-TAB cycle   ENTER select   ESC cancel"
         if isinstance(browser, AuthorNames):
-            listing.show(browser.matches, browser.at, "Completions")
+            labels, descriptions = self._author_labels(browser.matches)
+            listing.show(labels, browser.at, "Completions", descriptions)
             self._set_message(hint)
             return
         directory = browser.prefix[: browser.prefix.rfind("/") + 1]

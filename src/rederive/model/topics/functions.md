@@ -629,7 +629,7 @@ argument gives a density to integrate. It defaults to 1. For example,
 
 | Helpers | |
 |---|---|
-| `default1` | variable supplying the default derivative order and density, initially 1 |
+| `default1` | default derivative order and density, initially 1 |
 | `LINE_AUX(a, b, m, x)` | line of slope m through (a, b), evaluated at x |
 | `CIRCLE_AUX(v, r, θ)` | point at angle θ on the circle with center v and radius r |
 | `CURVATURE_AUX(p, q)` | curvature from first and second derivatives p and q |
@@ -943,7 +943,7 @@ integer s above 1 gives integers of magnitude less than s.
 | `RANDOM_MATRIX(m, n, s)` | random matrix with m rows and n columns |
 | `RANDOM_POLY(x, d, s)` | polynomial of degree d in x with leading coefficient 1 and random lower coefficients |
 | `RANDOM_NORMAL(s, m)` | normally distributed random number with standard deviation s and mean m |
-| `random_sign` | variable giving a random choice of −1 or 1 each time it is evaluated |
+| `random_sign` | randomly chooses −1 or 1 on each evaluation |
 
 | Helpers | |
 |---|---|

@@ -49,6 +49,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 from rederive import library
+from rederive.model import function_help
 from rederive.model.settings import DIALOGS, Settings
 from rederive.syntax import names
 
@@ -208,6 +209,10 @@ class Document:
         )
         #: Each name's home row, by the name case-folded.
         self.names: dict[str, Place] = {}
+        #: Parameters and descriptions for the Author line, by exact function name.
+        self.functions: dict[str, function_help.FunctionHelp] = {}
+        #: Meanings of library variables and named constants on the same line.
+        self.value_descriptions: dict[str, str] = {}
         #: Each command's row, by its menu path.
         self.commands: dict[str, Place] = {}
         homes: dict[str, str] = {}
@@ -218,6 +223,18 @@ class Document:
                 for name in row_names(row):
                     homes.setdefault(name.casefold(), name)
                     self.names.setdefault(name.casefold(), row.place)
+                    if len(row.texts) < 2:
+                        continue
+                    if name in names.KNOWN_FUNCTIONS or name in library.FUNCTIONS:
+                        self.functions.setdefault(
+                            name, function_help.for_row(name, row.spans, row.texts[1])
+                        )
+                    elif name in library.VARIABLES or name in names.CONSTANTS:
+                        # The constants table has an extra column for other spellings.
+                        self.value_descriptions.setdefault(name, row.texts[-1])
+        for alias, current in ALIASES.items():
+            if current in self.functions:
+                self.functions[alias] = self.functions[current]
         self.entries = self._entries(homes)
         #: Each page's plain text, case-folded, by address.
         self.texts: dict[str, str] = {

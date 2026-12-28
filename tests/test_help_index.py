@@ -1,11 +1,31 @@
-"""Coverage of the utility library in the shipped help."""
+"""Coverage of the functions and utility library in the shipped help."""
 
 from collections import Counter
 
 from rederive import library
 from rederive.model import help as helps
+from rederive.syntax import names
 
 LIBRARY = "help:functions/utility-library"
+
+
+def test_every_function_has_a_completion_description_including_old_spellings():
+    functions = helps.document().functions
+    assert functions.keys() == names.KNOWN_FUNCTIONS | library.FUNCTIONS
+    assert all(f.parameters and f.description for f in functions.values())
+    assert functions["DIMENSION"] == functions["DIM"]
+    # One row in the help, separate descriptions in the list.
+    assert functions["SIN"].description == "sine"
+    assert functions["COS"].description == "cosine"
+    assert functions["DIF"].parameters == "u, x, n"
+
+
+def test_every_library_variable_and_constant_has_a_completion_description():
+    descriptions = helps.document().value_descriptions
+    assert descriptions.keys() == library.VARIABLES | names.CONSTANTS
+    assert all(descriptions.values())
+    assert "derivative order" in descriptions["default1"]
+    assert "circumference" in descriptions["pi"]
 
 
 def test_the_library_contents_link_to_each_heading_in_order():

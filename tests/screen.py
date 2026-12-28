@@ -148,7 +148,11 @@ def completions(app):
     listing = app.query_one("#completions")
     if not listing.display:
         return None
-    return [row.strip() for row in text_of(listing).plain.splitlines()]
+    rows = [row.strip() for row in text_of(listing).plain.splitlines()]
+    if app.query_one("#prompt-text").display:
+        # Only the Author list has a second column. A file name can include spaces.
+        return [row.partition("  ")[0] for row in rows]
+    return rows
 
 
 def chosen(app):

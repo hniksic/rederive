@@ -1534,6 +1534,10 @@ class CompletionList(Band):
     #: while leaving the newest expressions visible on a typical terminal.
     MAX_ROWS = 10
 
+    #: Below this many free cells a description would be a fragment. A long
+    #: name can use the whole row without squeezing the other rows' descriptions.
+    MIN_DESCRIPTION = 16
+
     #: Screen rows needed for everything but the names: the list's two border rows, the
     #: rule, the two-row prompt band, the message and status lines, and one row of work
     #: area. On a short terminal the list shrinks rather than hide the input line.
@@ -1544,6 +1548,7 @@ class CompletionList(Band):
         #: What the list currently shows, kept for redrawing on resize, since the
         #: highlight bar and title depend on the width, unknown until layout.
         self._showing: tuple[list[str], int | None, str] = ([], None, "")
+        self._descriptions: dict[str, str] | None = None
         #: Index of the name on the top row, for mapping clicked rows to names.
         self._first = 0
 
@@ -1566,23 +1571,50 @@ class CompletionList(Band):
         """
         names, at, where = self._showing
         self.styles.height = self.rows_for(len(names))
-        self.show(names, at, where)
+        self.show(names, at, where, self._descriptions)
 
-    def show(self, names: list[str], at: int | None, where: str) -> None:
+    def show(
+        self,
+        names: list[str],
+        at: int | None,
+        where: str,
+        descriptions: dict[str, str] | None = None,
+    ) -> None:
         """Draw the names, `at` highlighted, under a title naming `where`."""
         self._showing = (names, at, where)
+        self._descriptions = descriptions
         rows = self.visible_rows(len(names))
         first = self._first = self._first_shown(len(names), at, rows)
         shown = names[first : first + rows]
         text = Text(style=self.colors["work"])
         width = self.size.width or max(1, self.app.size.width - 2)
+        # Align the second column across the list so it stays put when scrolling.
+        # Leave one blank at each edge and two between the columns.
+        limit = width - 4 - self.MIN_DESCRIPTION
+        lengths = map(cell_len, descriptions or ())
+        column = max((n for n in lengths if n <= limit), default=0)
         for row, name in enumerate(shown):
             highlight = at is not None and first + row == at
             style = self.colors["selection"] if highlight else self.colors["work"]
-            # One screen row per click target. Keep both ends of a long name so
-            # files with a shared prefix can still be told apart.
+            # One screen row per click target.
             name = name.replace("\n", " ").replace("\r", " ").replace("\t", " ")
             length = cell_len(name)
+            description = descriptions.get(name) if descriptions else None
+            if description and length <= column:
+                room = width - column - 4
+                if cell_len(description) > room:
+                    head, _ = split_text(description, room - 1)
+                    description = (head.rpartition(" ")[0] or head) + "…"
+                text.append(set_cell_size(f" {name}", column + 3), style=style)
+                ink = style if highlight else f"{style} dim"
+                text.append(set_cell_size(description, room + 1) + "\n", style=ink)
+                continue
+            if description and "(" in name and length >= width:
+                # Keep the function's name intact in preference to the arguments.
+                name = name.partition("(")[0] + "("
+                length = cell_len(name)
+            # Keep both ends of a long name so files with a shared prefix can
+            # still be told apart.
             if length >= width and width >= 5:
                 left = (width - 4) // 2
                 right = width - 4 - left
