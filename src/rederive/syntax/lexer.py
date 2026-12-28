@@ -101,6 +101,30 @@ def _digit_value(char: str) -> int | None:
     return None
 
 
+def name_prefix(before: str, base: int) -> str:
+    """The name being typed just before the cursor, or an empty string.
+
+    Take the run whole even in Character mode, where an unfinished name may
+    still read as a product. A leading numeral, as in `2sqr`, is a factor.
+    """
+    if before.count('"') % 2:
+        return ""
+    start = len(before.removesuffix("?"))
+    while start and _is_continuation(before[start - 1]):
+        start -= 1
+    if start and before[start - 1] == "#":
+        # A bare # offers the two constants. A numbered label is no name.
+        if before[start:] in ("", "e", "E", "i", "I"):
+            return before[start - 1 :]
+    if start < len(before) and before[start] in "0123456789":
+        while start < len(before):
+            digit = _digit_value(before[start])
+            if digit is None or digit >= base:
+                break
+            start += 1
+    return before[start:] if start < len(before) and is_letter(before[start]) else ""
+
+
 class Lexer:
     """Produces tokens at given positions in one expression.
 

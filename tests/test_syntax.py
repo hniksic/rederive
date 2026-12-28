@@ -33,6 +33,28 @@ def sexpr(text, state=None):
     return to_sexpr(parse(text, state).node)
 
 
+def test_completions_follow_the_case_rules_for_names_and_constants():
+    state = ParseState(case_mode=CaseMode.SENSITIVE)
+    state.declare(VariableDeclaration("Sample_1"))
+    assert state.completions("sampl") == []
+    assert state.completions("Sampl") == ["Sample_1"]
+    assert state.completions("sqr") == []
+    assert state.completions("EULER_G") == ["euler_gamma"]
+    state.case_mode = CaseMode.INSENSITIVE
+    assert state.completions("sampl") == ["Sample_1"]
+
+
+def test_completions_follow_library_overrides_and_clearing():
+    state = ParseState()
+    # SQUAREFREE is a library function even though Squarefree is a setting value.
+    assert state.completions("squaref") == ["SQUAREFREE("]
+    state.declare(VariableDeclaration("SQUAREFREE"))
+    assert state.completions("squaref") == ["SQUAREFREE"]
+    state.clear(ClearWhat.ALL)
+    assert state.completions("squaref") == []
+    assert state.completions("sqr") == ["SQRT("]
+
+
 # -- source preprocessing ---------------------------------------------------
 
 

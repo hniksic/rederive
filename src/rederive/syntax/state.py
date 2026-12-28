@@ -373,6 +373,29 @@ class ParseState:
         """Whether the session declared `name`, spelled exactly so."""
         return name in self.functions or name in self.variables
 
+    def completions(self, prefix: str) -> list[str]:
+        """Names the Author line can complete, with an opening `(` for a call.
+
+        Keep distinct spellings even when matching ignores case. Constants
+        always ignore case, as in `resolve`.
+        """
+        key = fold if self.case_mode == CaseMode.INSENSITIVE else normalize
+        start = key(prefix)
+        functions = (
+            names.KNOWN_FUNCTIONS
+            | (library.FUNCTIONS - self.withdrawn)
+            | self.functions.keys()
+        ) - self.variables.keys()
+        variables = (_LIBRARY_VARIABLES.keys() - self.withdrawn) | self.variables.keys()
+        candidates = functions | variables
+        matches = {name for name in candidates if key(name).startswith(start)}
+        folded = fold(prefix)
+        matches.update(name for name in names.CONSTANTS if name.startswith(folded))
+        return [
+            name + "(" if name in functions else name
+            for name in sorted(matches, key=lambda name: (fold(name), name))
+        ]
+
     def knows_exactly(self, spelling: str) -> bool:
         """Whether `spelling` names something as spelled, without folding case: a name
         the session declared, one it starts with, or a constant (in any spelling)."""

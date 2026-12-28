@@ -44,7 +44,8 @@ unfinished expression starts a new row, as do Shift-Enter and Alt-Enter on any. 
 has several rows, Up and Down move along them, while Ctrl-Up and Ctrl-Down (Alt on a
 Mac, where Ctrl-Up is Mission Control) move the highlight on every line; the F1 help
 lists them. At the command menu, where Up and Down already move the highlight, Ctrl-Up
-and Ctrl-Down scroll the pane instead, like the wheel. Tab indents.
+and Ctrl-Down scroll the pane instead, like the wheel. Tab completes the name before
+the cursor, listing alternatives as on a file prompt, and otherwise indents.
 
 Ctrl-L switches the Author line between an expression and text, which is entered as a
 text object of a worksheet: a paragraph per row, styled with the tags of
@@ -213,7 +214,13 @@ from rederive.model.windows import Window, Windows
 from rederive.plot import PREFIX, UNAVAILABLE, available
 from rederive.plot import protocol as plots
 from rederive.plot.proxy import PlotError, PlotProxy
-from rederive.syntax import LANGUAGES, DeriveSyntaxError, Language, write_expression
+from rederive.syntax import (
+    LANGUAGES,
+    DeriveSyntaxError,
+    Language,
+    name_prefix,
+    write_expression,
+)
 from rederive.ui import menu as menus
 from rederive.ui.help import Closed, HelpScreen, HelpView
 from rederive.ui.menu import (
@@ -709,17 +716,19 @@ def _parent(directory: str) -> str | None:
 
 
 @dataclass
-class FileList:
-    """A directory or a filtered view of it, with a reversible preview.
+class NameList:
+    """Completions of a name, with a reversible preview.
 
-    The parent row belongs to the menu only. It never participates in completing
-    a prefix or cycling through the matching names with Tab.
+    A file prompt's parent row belongs to the menu only. Tab skips it both when
+    completing a prefix and when cycling through the matches.
     """
 
     prefix: str
     matches: list[str]
-    parent: str | None
+    parent: str | None = None
     at: int | None = None
+    #: The prompt to restore when the list closes.
+    message: str = ENTER_FILE
 
     @property
     def first(self) -> int:
@@ -752,6 +761,22 @@ class FileList:
             self.at = min(self.first, self.count - 1)
         else:
             self.at = 0 if self.first and not tab else self.count - 1
+
+
+@dataclass(kw_only=True)
+class AuthorNames(NameList):
+    """A name between two pieces of the expression that completion leaves alone."""
+
+    before: str
+    after: str
+    original: str
+
+    @property
+    def insertion(self) -> str:
+        """Avoid a second opening parenthesis when editing a call."""
+        if self.after.lstrip().startswith("("):
+            return self.value.removesuffix("(")
+        return self.value
 
 
 @dataclass(frozen=True)
@@ -1108,8 +1133,8 @@ TEXT_MOVES = ("up", "down", "first_entry", "last_entry")
 #: Movements that depend on the pane height.
 PAGE_MOVES = ("page_up", "page_down")
 
-#: Keys the file prompt shares between the completion list and the history.
-FILE_MOVES = {"up": "up", "down": "down", "pageup": "page_up", "pagedown": "page_down"}
+#: Keys shared between the completion list, the line and the history.
+LIST_MOVES = {"up": "up", "down": "down", "pageup": "page_up", "pagedown": "page_down"}
 
 
 def _takes_anything(values: dict[str, str | int]) -> str | None:
@@ -1435,7 +1460,7 @@ class RederiveApp(App[None]):
         self.file_command: Callable[[str], None] | None = None
         #: That command's file extensions, used for completion.
         self.file_suffix: str | tuple[str, ...] = worksheet.SUFFIX
-        self.browser: FileList | None = None
+        self.browser: NameList | None = None
         #: The handler for the values of a dialog that doesn't store them.
         self.answer: Callable[[dict[str, str | int]], None] | None = None
         #: Returns the first field of that dialog the command refuses, if any.
@@ -1682,6 +1707,7 @@ class RederiveApp(App[None]):
                 kills,
                 self._unfinished,
                 self._author_room,
+                self._author_key,
                 id="prompt-text",
             ),
             id="prompt-band",
@@ -2131,7 +2157,7 @@ class RederiveApp(App[None]):
           subexpression arrow mode sends left/right to the highlight as well, leaving
           the line no cursor movement.
         - Ctrl-Enter applies wherever Enter does: menus, dialogs and prompt lines.
-        - Tab completes on file prompts and steps the menu elsewhere.
+        - Tab steps the menu or goes to the line for completion or indentation.
         - F3, F4 and F6 apply only on expression lines. The Alt keys, Ctrl-V and the
           insert toggle apply on every line.
         - Ctrl-C copies the highlighted expression when nothing is selected, so it also
@@ -2174,7 +2200,10 @@ class RederiveApp(App[None]):
         if action == "nav":
             # The line decides whether these keys move in the list or the history.
             # A Tab opening the list may still be in its queue.
-            if self.mode == MODE_FILE and parameters[0] in FILE_MOVES.values():
+            if (
+                self.mode in (MODE_FILE, MODE_AUTHOR, MODE_EDIT)
+                and parameters[0] in LIST_MOVES.values()
+            ):
                 return False
             if self.mode == MODE_MENU:
                 return True
@@ -2671,6 +2700,8 @@ class RederiveApp(App[None]):
         text from wherever the cursor is, which Enter does only from an empty last row.
         Elsewhere it acts as Enter.
         """
+        if isinstance(self.browser, AuthorNames):
+            self._close_list()
         if self.mode == MODE_EDIT:
             self._edit(self._line.value, simplified=True)
             return
@@ -2999,6 +3030,7 @@ class RederiveApp(App[None]):
         """Ctrl-L on the Author line: take text rather than an expression, or the other
         way round. What is typed stays on the line, to be read the other way."""
         text = self.mode == MODE_AUTHOR
+        self._close_list()
         self.mode = MODE_AUTHOR_TEXT if text else MODE_AUTHOR
         self.query_one("#prompt-label", Static).update(
             AUTHOR_TEXT_PROMPT if text else AUTHOR_PROMPT
@@ -3317,9 +3349,9 @@ class RederiveApp(App[None]):
         self, place: helps.Place | HelpView, line: bool = False, read: bool = False
     ) -> None:
         """Show the help dialog at `place`, remembering what the screen was doing."""
-        self.helping = Helping(self.mode, ENTER_FILE if self.browser else self.message)
-        self.mode = MODE_HELP
         self._close_list()
+        self.helping = Helping(self.mode, self.message)
+        self.mode = MODE_HELP
 
         async def show_help() -> None:
             # The panes need their sizes to restore their scroll positions.
@@ -4727,14 +4759,99 @@ class RederiveApp(App[None]):
         self._prompt(MODE_FILE, label, offered, ENTER_FILE, alone=False)
         self.query_one("#prompt-input", Input).suggester = FileNames(suffix)
 
-    # -- file name completion and browsing ------------------------------------
+    # -- name completion and browsing -----------------------------------------
+
+    def _author_key(self, key: str) -> bool:
+        """Handle completion in order with the edits on the Author line."""
+        if self.mode not in (MODE_AUTHOR, MODE_EDIT):
+            return False
+        self._filter_author()
+        if self.browser is not None:
+            return self._list_key(key)
+        if key == "tab":
+            return self._complete_author()
+        if key in LIST_MOVES:
+            movement = LIST_MOVES[key]
+            if self._several_rows and movement in TEXT_MOVES:
+                return False
+            self._walk_prompt(movement)
+            return True
+        return False
+
+    def _author_matches(self) -> tuple[str, list[str]]:
+        """The name being typed and what it could denote on this line."""
+        line = self.query_one(AuthorText)
+        editing = self.editing
+        state = (
+            editing.state if isinstance(editing, sessions.Editing) else self.session.state
+        )
+        prefix = name_prefix(line.before_cursor, state.input_base)
+        return prefix, state.completions(prefix) if prefix else []
+
+    def _complete_author(self) -> bool:
+        """Complete a name or let Tab indent where there is none."""
+        line = self.query_one(AuthorText)
+        if not line.selection.is_empty:
+            return False
+        prefix, matches = self._author_matches()
+        if not prefix:
+            return False
+        if not matches:
+            self._beep()
+            return True
+        browser = self.browser = AuthorNames(
+            prefix,
+            matches,
+            before=line.before_cursor.removesuffix(prefix),
+            after=line.text[line.cursor_position :],
+            original=prefix,
+            message=self.message,
+        )
+        if len(matches) == 1:
+            self._take_name()
+            return True
+        shared = commonprefix(matches)
+        if len(shared) > len(prefix):
+            browser.prefix = shared
+            line.complete(len(browser.before), shared)
+        self._draw_list()
+        return True
+
+    def on_text_area_selection_changed(self, event: AuthorText.SelectionChanged) -> None:
+        self._filter_author()
+
+    def on_text_area_changed(self, event: AuthorText.Changed) -> None:
+        self._filter_author()
+
+    def _filter_author(self) -> None:
+        """Follow edits of the prefix. Moving elsewhere ends completion."""
+        browser = self.browser
+        if not isinstance(browser, AuthorNames):
+            return
+        line = self.query_one(AuthorText)
+        if (
+            not line.selection.is_empty
+            or line.text[line.cursor_position :] != browser.after
+        ):
+            self._close_list()
+            return
+        if line.before_cursor == browser.before + browser.insertion:
+            return
+        prefix, matches = self._author_matches()
+        if not matches or line.before_cursor != browser.before + prefix:
+            self._close_list()
+            return
+        browser.prefix = browser.original = prefix
+        browser.matches = matches
+        browser.at = None
+        self._draw_list()
 
     def _file_key(self, key: str) -> bool:
         """Handle file keys on the prompt line, in order with the user's edits."""
         if self.mode != MODE_FILE:
             return False
-        if self.browser is None and key in FILE_MOVES:
-            self._walk_prompt(FILE_MOVES[key])
+        if self.browser is None and key in LIST_MOVES:
+            self._walk_prompt(LIST_MOVES[key])
             return True
         # A preceding edit may still have its Input.Changed message in flight.
         if self.browser is not None:
@@ -4742,18 +4859,23 @@ class RederiveApp(App[None]):
         if key == "tab":
             self._complete_file()
             return True
-        if self.browser is None:
-            return False
+        return self.browser is not None and self._list_key(key)
+
+    def _list_key(self, key: str) -> bool:
+        """Keys shared by the Author and file completion lists."""
+        browser = self.browser
+        assert browser is not None
         if key == "escape":
-            self._put_file(self.browser.prefix)
+            if isinstance(browser, AuthorNames):
+                self.query_one(AuthorText).complete(len(browser.before), browser.original)
+            else:
+                self._put_file(browser.prefix)
             self._close_list()
-            self._set_message(ENTER_FILE)
-        elif key == "enter":
+        elif key == "enter" or (key == "tab" and browser.count == 1):
             self._take_name()
-        elif key in ("down", "up", "shift+tab"):
-            self._step_name(1 if key == "down" else -1, tab=key == "shift+tab")
+        elif key in ("down", "up", "tab", "shift+tab"):
+            self._step_name(1 if key in ("down", "tab") else -1, tab=key.endswith("tab"))
         elif key in ("pageup", "pagedown"):
-            browser = self.browser
             rows = self.query_one(CompletionList).visible_rows(browser.count)
             by = rows if key == "pagedown" else -rows
             if browser.count:
@@ -4811,25 +4933,37 @@ class RederiveApp(App[None]):
         self._preview()
 
     def _preview(self) -> None:
-        assert self.browser is not None
-        self._put_file(self.browser.value)
+        browser = self.browser
+        assert browser is not None
+        if isinstance(browser, AuthorNames):
+            self.query_one(AuthorText).complete(len(browser.before), browser.insertion)
+        else:
+            self._put_file(browser.value)
         self._draw_list()
 
     def _take_name(self) -> None:
-        """Enter a chosen directory or leave the name for a second Enter.
+        """Take a name without submitting the line, or enter a chosen directory.
 
-        With no selection, keep exactly what was typed. Taking an implicit first
+        On a file prompt with no selection, keep what was typed. Taking an implicit first
         match could overwrite an existing file when saving under a new name.
         """
         browser = self.browser
         assert browser is not None
+        if isinstance(browser, AuthorNames):
+            if browser.at is None:
+                browser.at = 0
+            line = self.query_one(AuthorText)
+            line.complete(len(browser.before), browser.insertion)
+            if browser.insertion != browser.value:
+                line.cursor_position += browser.after.index("(") + 1
+            self._close_list()
+            return
         value = browser.value
         self._put_file(value)
         if browser.at is not None and (not value or value.endswith("/")):
             self._list_files(value)
         else:
             self._close_list()
-            self._set_message(ENTER_FILE)
 
     def _list_files(
         self, prefix: str, *, choose: str | None = None, found: list[str] | None = None
@@ -4838,7 +4972,7 @@ class RederiveApp(App[None]):
         if found is None:
             found = worksheet.matches(prefix, self.file_suffix)
         parent = _parent(prefix) if not prefix or prefix.endswith("/") else None
-        browser = self.browser = FileList(prefix, found, parent)
+        browser = self.browser = NameList(prefix, found, parent)
         value = prefix if choose is None else choose
         if value in found:
             browser.prefix = value
@@ -4850,13 +4984,18 @@ class RederiveApp(App[None]):
     def _draw_list(self) -> None:
         browser = self.browser
         assert browser is not None
+        listing = self.query_one(CompletionList)
+        listing.display = True
+        listing.styles.height = listing.rows_for(browser.count)
+        hint = "↑↓ choose   TAB/Shift-TAB cycle   ENTER select   ESC cancel"
+        if isinstance(browser, AuthorNames):
+            listing.show(browser.matches, browser.at, "Completions")
+            self._set_message(hint)
+            return
         directory = browser.prefix[: browser.prefix.rfind("/") + 1]
         names = [name[len(directory) :] for name in browser.matches]
         if browser.parent is not None:
             names.insert(0, "..")
-        listing = self.query_one(CompletionList)
-        listing.display = True
-        listing.styles.height = listing.rows_for(len(names))
         listing.show(names, browser.at, directory or "./")
         if not browser.count:
             hint = "No matching files   ENTER keep typed name   ESC close"
@@ -4864,11 +5003,12 @@ class RederiveApp(App[None]):
             hint = "No matching files   ↑↓ choose parent   ESC close"
         elif browser.at is None:
             hint = "↑↓ choose   TAB complete   ENTER keep typed name   ESC close"
-        else:
-            hint = "↑↓ choose   TAB/Shift-TAB cycle   ENTER select   ESC cancel"
         self._set_message(hint)
 
     def _close_list(self) -> None:
+        if self.browser is None:
+            return
+        self._set_message(self.browser.message)
         self.browser = None
         listing = self.query(CompletionList)
         if listing:
@@ -6092,7 +6232,11 @@ class RederiveApp(App[None]):
             self._filter_files(event.value)
 
     def _filter_files(self, value: str) -> None:
-        if self.browser is not None and value != self.browser.value:
+        if (
+            self.mode == MODE_FILE
+            and self.browser is not None
+            and value != self.browser.value
+        ):
             self._list_files(value)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:

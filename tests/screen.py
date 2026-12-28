@@ -144,7 +144,7 @@ def prompt(app):
 
 
 def completions(app):
-    """The names the file prompt's list is showing, or None if it is closed."""
+    """The names the completion list is showing, or None if it is closed."""
     listing = app.query_one("#completions")
     if not listing.display:
         return None

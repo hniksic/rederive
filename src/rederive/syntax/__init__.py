@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from rederive.model.expr import Kind, Node, tree_depth
 from rederive.syntax.errors import NESTED_TOO_DEEPLY, DeriveSyntaxError
 from rederive.syntax.languages import LANGUAGES, Language, write_source
-from rederive.syntax.lexer import Lexer, is_name, numeral_value
+from rederive.syntax.lexer import Lexer, is_name, name_prefix, numeral_value
 from rederive.syntax.names import PARSING_SETTINGS
 from rederive.syntax.parser import MAX_DEPTH, MAX_TREE_DEPTH, Parser
 from rederive.syntax.source import Source
@@ -56,6 +56,7 @@ __all__ = [
     "VariableDeclaration",
     "VariableInfo",
     "is_name",
+    "name_prefix",
     "numeral_value",
     "parse_expression",
     "reserved",

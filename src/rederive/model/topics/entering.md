@@ -83,6 +83,15 @@ Alt-Q inserts the square root sign.
 When a prompt offers a default such as `#3`, press Enter to accept it or type to
 replace it. Ctrl-C and Ctrl-X ignore this initial selection.
 
+In Author or while editing an expression with F2, press Tab to complete a function,
+variable or constant. For example, type `sqr` and press Tab to get `SQRT(`. If the
+opening parenthesis is already there, the cursor moves past it.
+
+If several names match, Tab fills in what they share and lists the choices. Keep
+typing to narrow the list, or use Tab and Shift-Tab or the Up and Down arrows to
+preview a name. Enter takes the preview or the first match and leaves you on the
+line. Esc returns to what you typed.
+
 | Key | Action |
 |---|---|
 | F1 | display this help |
@@ -92,7 +101,8 @@ replace it. Ctrl-C and Ctrl-X ignore this initial selection.
 | Shift-Enter, Alt-Enter | start a new row in Author |
 | Ctrl-L | in Author, switch between expressions and [text](help:entering/writing-text) |
 | Esc | abandon the command; on an open list of names, close the list |
-| Tab | complete a file name or browse a directory |
+| Tab | complete a name in Author or indent where there is no name. On a file prompt, complete a file name or browse a directory |
+| Shift-Tab | remove one level of indentation in Author or step back in a list of names |
 | Ins | switch between inserting characters and typing over them |
 | Ctrl-C | copy the selection, or the highlighted expressions |
 | Ctrl-X | cut the selection |

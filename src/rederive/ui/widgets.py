@@ -1043,6 +1043,28 @@ class KillRing:
         self._yanked = (index, start, start + len(text), self._contents())
 
 
+async def _completion_key(
+    line: PromptLine | AuthorText, event: events.Key, handle: Callable[[str], bool]
+) -> bool:
+    """Process completion keys in order with edits on the line.
+
+    In a single terminal read, an app priority binding could overtake a typed
+    character, and waiting for Backspace to bubble to the app could let a following
+    Tab overtake it.
+    """
+    if event.is_printable:
+        return False
+    if not handle(event.key):
+        active = line.app.active_bindings.get(event.key)
+        if not active or active.node is not line or not active.enabled:
+            return False
+        if not await line.app.run_action(active.binding.action, line):
+            return False
+    event.stop()
+    event.prevent_default()
+    return True
+
+
 class PromptLine(_Constants, KillRing, Input):
     """The input line used by every command that reads a line, except Author.
 
@@ -1083,19 +1105,8 @@ class PromptLine(_Constants, KillRing, Input):
         self.post_message(self.Pasted(event.text))
 
     async def _on_key(self, event: events.Key) -> None:
-        # Process file keys in order on the line. In a single terminal read, an
-        # app priority binding could overtake a typed character, and waiting for
-        # Backspace to bubble to the app could let a following Tab overtake it.
-        if self.file_key and not event.is_printable:
-            handled = self.file_key(event.key)
-            if not handled:
-                active = self.app.active_bindings.get(event.key)
-                if active and active.node is self and active.enabled:
-                    handled = await self.app.run_action(active.binding.action, self)
-            if handled:
-                event.stop()
-                event.prevent_default()
-                return
+        if self.file_key and await _completion_key(self, event, self.file_key):
+            return
         if not (self.overwrite and event.is_printable and self.selection.is_empty):
             await super()._on_key(event)
             return
@@ -1164,7 +1175,8 @@ class AuthorText(_Constants, KillRing, TextArea):
 
     A new row is indented as laid-out text is (see `layout.continued`): a level deeper
     than the row with the innermost bracket still open, so the arguments of a call line
-    up a level under it. Tab and Shift-Tab adjust it.
+    up a level under it. Tab and Shift-Tab adjust it where they aren't completing
+    a name.
 
     While the line holds prose rather than an expression (`prose`), nothing is parsed. A
     text is complete once it ends with an empty row: Enter on an empty last row enters
@@ -1222,6 +1234,7 @@ class AuthorText(_Constants, KillRing, TextArea):
         kills: list[str],
         unfinished: Callable[[str], bool],
         room: Callable[[], int],
+        name_key: Callable[[str], bool],
         **arguments: Any,
     ) -> None:
         super().__init__(
@@ -1233,6 +1246,7 @@ class AuthorText(_Constants, KillRing, TextArea):
         )
         self._start_ring(kills)
         self.unfinished = unfinished
+        self.name_key = name_key
         #: The columns the field takes on its line, scrollbar included, which the line
         #: knows before the field is laid out.
         self.room = room
@@ -1310,6 +1324,8 @@ class AuthorText(_Constants, KillRing, TextArea):
         return result
 
     async def _on_key(self, event: events.Key) -> None:
+        if not self.prose and await _completion_key(self, event, self.name_key):
+            return
         if event.key == "enter":
             event.stop()
             event.prevent_default()
@@ -1416,6 +1432,10 @@ class AuthorText(_Constants, KillRing, TextArea):
         """Insert `text` at the cursor, replacing any selection."""
         self._write(text, *self._marked())
 
+    def complete(self, start: int, value: str) -> None:
+        """Replace the name from `start` up to the cursor."""
+        self._write(value, start, self._caret())
+
     @property
     def before_cursor(self) -> str:
         """The text before the cursor, or before the selection that typing replaces."""
@@ -1500,7 +1520,7 @@ class AuthorText(_Constants, KillRing, TextArea):
 
 
 class CompletionList(Band):
-    """The possible completions of a partly typed filename.
+    """The possible completions of a name on the Author line or a file prompt.
 
     It opens above the input line with one name per row, the one currently shown on the
     line highlighted in inverse video. Directories keep their trailing separator.
@@ -1529,7 +1549,9 @@ class CompletionList(Band):
 
     def visible_rows(self, count: int) -> int:
         """How many of `count` names fit on screen at once."""
-        room = self.app.size.height - self.ROWS_ELSEWHERE
+        author = self.app.query_one(AuthorText)
+        extra = min(author.rows, author.MAX_ROWS) - 1 if author.display else 0
+        room = self.app.size.height - self.ROWS_ELSEWHERE - extra
         return max(1, min(count, self.MAX_ROWS, room))
 
     def rows_for(self, count: int) -> int:

@@ -5,6 +5,8 @@ from textual import events
 from screen import (
     annotation,
     band,
+    chosen,
+    completions,
     entries,
     flags,
     highlighted,
@@ -2670,6 +2672,87 @@ async def test_tab_and_shift_tab_indent_and_dedent(app):
         await pilot.press("shift+tab")
         assert prompt(app)[1] == "x\n  + y"
         assert app.query_one("#prompt-text").cursor_location == (1, 5)
+
+
+async def test_tab_completes_names_in_an_expression(app):
+    async with app.run_test() as pilot:
+        authored(app, "radius := 2", "myArea(x) := pi*x^2")
+        await pilot.press("a", *"2sqr", "tab", *"myar", "tab", *"rad", "tab")
+        assert prompt(app)[1] == "2SQRT(myArea(radius"
+        assert completions(app) is None
+        await pilot.press(")", ")", "enter")
+        assert entries(app)[-1] == "2*SQRT(myArea(radius))"
+
+
+async def test_tab_in_an_edit_reuses_the_open_parenthesis(app):
+    async with app.run_test() as pilot:
+        authored(app, "SIN(x) + 1")
+        await pilot.press("f2", "home", "delete", "delete", "delete", *"sqr", "tab")
+        assert prompt(app)[1] == "SQRT(x) + 1"
+        assert line(app).cursor_location == (0, 5)
+
+
+async def test_tab_completes_after_a_backspace_in_the_same_terminal_read(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"sqrx")
+        app.post_message(events.Key("backspace", None))
+        app.post_message(events.Key("tab", "\t"))
+        await pilot.pause()
+        assert prompt(app)[1] == "SQRT("
+
+
+async def test_tab_previews_names_and_escape_restores_the_typed_prefix(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"x+fact")
+        assert completions(app) is None
+        await pilot.press("tab")
+        assert prompt(app)[1] == "x+FACTOR"
+        assert completions(app) == ["FACTOR(", "FACTORS("]
+        await pilot.press("tab")
+        assert chosen(app) == "FACTOR("
+        await pilot.press("shift+tab")
+        assert prompt(app)[1] == "x+FACTORS("
+        await pilot.press("escape")
+        assert prompt(app)[1] == "x+fact"
+        assert completions(app) is None
+
+
+async def test_arrows_and_enter_choose_a_name_on_a_continuation_row(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"1+", "enter", *"sin", "tab", "up")
+        assert chosen(app) == "SINH_INT("
+        await pilot.press("down", "enter")
+        assert prompt(app)[1] == "1+\nSIN("
+        assert completions(app) is None
+        await pilot.press(*"x)", "enter")
+        assert entries(app) == ["1 + SIN(x)"]
+
+
+async def test_typing_narrows_the_open_list_until_the_cursor_leaves(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"sin", "tab", "h")
+        assert completions(app) == ["SINH(", "SINH_INT("]
+        await pilot.press("backspace")
+        assert completions(app) == ["SIN(", "SINH(", "SINH_INT("]
+        await pilot.press("h", "_", "enter")
+        assert prompt(app)[1] == "SINH_INT("
+        await pilot.press(*"sin", "tab", "left")
+        assert completions(app) is None
+
+
+async def test_typing_an_argument_after_a_preview_does_not_open_another_list(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *"sin", "tab", "tab", "s")
+        assert prompt(app)[1] == "SIN(s"
+        assert completions(app) is None
+
+
+async def test_tab_ignores_names_in_strings_and_prose(app):
+    async with app.run_test() as pilot:
+        await pilot.press("a", *'"sqr', "tab")
+        assert prompt(app)[1] == '"sqr  '
+        await pilot.press('"', "ctrl+l", *"sqr", "tab")
+        assert prompt(app)[1].endswith("sqr  ")
 
 
 async def test_ctrl_k_at_the_end_of_a_row_joins_the_next_one(app):
