@@ -56,6 +56,7 @@ from fractions import Fraction
 
 import mpmath
 import sympy as sp
+from sympy.core.cache import cacheit
 from sympy.core.function import AppliedUndef
 from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
@@ -6395,6 +6396,7 @@ def _pieces(found: sp.Set) -> tuple[sp.Set, ...]:
     return found.args if isinstance(found, sp.Union) else (found,)
 
 
+@cacheit
 def _period(relation: Relational, variable: sp.Symbol) -> sp.Basic | None:
     """The positive real period of `relation` in `variable`, or None if it has none that
     sympy finds and proves positive."""
@@ -11110,6 +11112,9 @@ def _along_the_line(holds: sp.Set, parameter: sp.Symbol) -> sp.Basic:
     return InOrderOr(*(piece.as_relational(parameter) for piece in ordered))
 
 
+# Narrowing the domain, deciding each relation and writing each branch of the
+# answer can all ask for the same set. Sympy clears this cache at each command.
+@cacheit
 def _holding(condition: sp.Basic, parameter: sp.Symbol) -> sp.Set | None:
     """The real values of `parameter` at which `condition` holds, solved exactly as
     finitely many points and ranges, or None."""
@@ -11128,6 +11133,19 @@ def _holding(condition: sp.Basic, parameter: sp.Symbol) -> sp.Set | None:
     if _odd_root_inside(condition, parameter):
         # Sympy can't be trusted with it (see `_odd_root_inside`).
         return _relation_by_pieces(condition, parameter)
+    if isinstance(condition, _ORDERINGS):
+        # A sine or cosine crosses every level strictly between -1 and 1
+        # infinitely often. The intervals in one period can't answer this
+        # question about the whole line (see `_repeating`).
+        for wave, level in (condition.args, condition.args[::-1]):
+            if (
+                wave.func in (sp.sin, sp.cos)
+                and wave.args[0] == parameter
+                and level.is_number
+                and level.is_real
+                and positivity.positive(1 - level**2)
+            ):
+                return None
     try:
         holds = sp.solveset(condition, parameter, sp.S.Reals)
     except Exception:

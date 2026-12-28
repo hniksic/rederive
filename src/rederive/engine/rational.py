@@ -38,8 +38,14 @@ from sympy.integrals.rationaltools import log_to_atan, ratint_logpart, ratint_ra
 from sympy.polys.polyroots import roots
 
 from rederive.engine import positivity
+from rederive.engine.reach import expands_within_reach
 
-__all__ = ["formal_root", "over_a_parametric_quadratic", "rational_antiderivative"]
+__all__ = [
+    "derivative_over_poles",
+    "formal_root",
+    "over_a_parametric_quadratic",
+    "rational_antiderivative",
+]
 
 
 # SymPy issue, fixed in 1.15.0rc3, so drop this with 1.15: ratint loses the conjugate
@@ -227,6 +233,32 @@ def _over_poles(poles: sp.Poly, top: sp.Poly, bottom: sp.Poly, t: sp.Dummy) -> s
     weight = top.as_expr() / bottom.as_expr()
     body = weight.xreplace({x: t}) * sp.log(x - t)
     return (a / b) * sp.RootSum(poles.replace(t), sp.Lambda(t, body))
+
+
+def derivative_over_poles(total: sp.RootSum, x: sp.Symbol) -> sp.Basic | None:
+    """Differentiate the sum of w(t)*LN(x - t) over the roots of D(t).
+
+    This reverses `_over_poles`. The derivative is a proper fraction N/D
+    with residue w(r) at each simple root r. Thus N = w*D' modulo D,
+    which gives the whole numerator without expanding a symmetric
+    function of all the roots. Require rational coefficients and a
+    weight defined at every root.
+    """
+    (t,), body = total.fun.args
+    if t == x or total.poly.gen != t or total.poly.domain not in (sp.ZZ, sp.QQ):
+        return None
+    weight, logarithm = body.as_independent(x, as_Add=False)
+    if logarithm != sp.log(x - t) or weight.free_symbols - {t}:
+        return None
+    if not expands_within_reach(weight):
+        return None
+    denominator = sp.Poly(total.poly.as_expr(), t, domain=sp.QQ)
+    if not denominator.is_sqf:
+        return None
+    top, bottom = (sp.Poly(part, t, domain=sp.QQ) for part in sp.fraction(weight))
+    residue = top * bottom.invert(denominator)
+    numerator = (residue * denominator.diff()).rem(denominator)
+    return numerator.as_expr(x) / denominator.as_expr(x)
 
 
 def _factors(q: sp.Poly) -> list[sp.Poly]:

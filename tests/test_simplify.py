@@ -1274,11 +1274,23 @@ DOMAINS = [
         declared("m :epsilon Integer"),
     ),
     # 0 would be wrong where `m` is 2 or -2 (the integral is then `pi/2` or
-    # `-pi/2`). Without a case split, the integral stays.
+    # `-pi/2`).
     (
         "INT(SIN(m*x)*SIN(2*x), x, 0, pi)",
-        "INT(SIN(2*x)*SIN(m*x), x, 0, pi)",
+        "IF(m = 2, pi/2, IF(m = -2, -pi/2, 0))",
         declared("m :epsilon Integer"),
+    ),
+    # Opposite frequencies have opposite sines, except at zero where
+    # both sines vanish and both cosines are constant.
+    (
+        "INT(SIN(m*x)*SIN(n*x), x, 0, pi)",
+        "IF(m = 0 AND n = 0, 0, IF(m = n, pi/2, IF(m = -n, -pi/2, 0)))",
+        declared("m :epsilon Integer", "n :epsilon Integer"),
+    ),
+    (
+        "INT(COS(m*x)*COS(n*x), x, 0, pi)",
+        "IF(m = 0 AND n = 0, pi, IF(m = n OR m = -n, pi/2, 0))",
+        declared("m :epsilon Integer", "n :epsilon Integer"),
     ),
     # An arctangent and the arctangent of the reciprocal sum to a right angle with the
     # sign of the argument, which covers both cases and so is not a guess. For complex
@@ -3982,12 +3994,8 @@ def test_every_builtin_survives_being_simplified(name):
 
 # -- invariants over every case above -----------------------------------------
 
-#: Inputs that take seconds to come back unchanged. Unevaluated heads are covered by
-#: many cheaper cases.
-SLOW_TO_STAND = {"INT(SIN(m*x)*SIN(2*x), x, 0, pi)"}
-
-#: Every case this module and its siblings state, except those above: the input, the
-#: expected answer, the context, and the functions declared when its test reads it.
+#: Every case this module and its siblings state: the input, the expected answer,
+#: the context, and the functions declared when its test reads it.
 EVERY_CASE = [
     *(
         (text, expected, None, ())
@@ -3996,7 +4004,7 @@ EVERY_CASE = [
     *(
         (text, expected, context, tuple(context.functions) if context else ())
         for text, expected, context in (
-            *(case for case in DOMAINS if case[0] not in SLOW_TO_STAND),
+            *DOMAINS,
             *TRIGONOMETRY,
             *LOGARITHMS,
             *POWERS_OF_LOGARITHMS,

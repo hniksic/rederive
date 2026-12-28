@@ -11,7 +11,9 @@ import sympy as sp
 
 # Import the module rather than its names, since `indefinite` imports from this one.
 from rederive.engine.integration import indefinite
+from rederive.engine.integration.proof import positive_where_defined
 from rederive.engine.printer import is_written
+from rederive.engine.reach import expands_within_reach
 from rederive.engine.rewriting import attempt
 from rederive.engine.signs import real_where_defined
 
@@ -26,6 +28,10 @@ def by_a_definite_rule(head: sp.Basic) -> sp.Basic | None:
     if not head.function.has(variable):
         return None
     for rule in (
+        _two_waves,
+        _damped_wave,
+        _log_moment,
+        _entire_exponential,
         _gaussian,
         _bose,
         _reciprocal_binomial,
@@ -44,6 +50,165 @@ def by_a_definite_rule(head: sp.Basic) -> sp.Basic | None:
 
 #: Bound the growth in the answer from expanding a recurrence or a gamma factor.
 _MAX_ORDER = 32
+
+
+def _frequency(wave: sp.Basic, x: sp.Basic) -> sp.Basic | None:
+    """The real b of SIN(b*x) or COS(b*x), or None."""
+    if wave.func not in (sp.sin, sp.cos):
+        return None
+    angle = wave.args[0]
+    b = angle.coeff(x)
+    return b if not b.has(x) and b.is_real and angle == b * x else None
+
+
+def _two_waves(
+    integrand: sp.Basic, x: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> sp.Basic | None:
+    """The integral of two sines or two cosines of integer frequencies.
+
+    On [0, k*pi] the cosine of an integer multiple of x integrates to
+    zero unless the multiple is zero. In the product-to-sum formula
+    both frequencies vanish when the original ones are both zero.
+    """
+    if low != 0 or not integrand.has(sp.sin, sp.cos):
+        return None
+    if integrand.is_Pow and integrand.exp == 2:
+        left = right = integrand.base
+    elif integrand.is_Mul and len(integrand.args) == 2:
+        left, right = integrand.args
+    else:
+        return None
+    if left.func != right.func or not (high / sp.pi).is_integer:
+        return None
+    m, n = _frequency(left, x), _frequency(right, x)
+    if m is None or n is None or not (m.is_integer and n.is_integer):
+        return None
+    sine = left.func == sp.sin
+    at_zero = 0 if sine else high
+    if m == n:
+        return sp.Piecewise((high / 2, sp.Ne(m, 0)), (at_zero, True))
+    return sp.Piecewise(
+        (at_zero, sp.Eq(m, 0) & sp.Eq(n, 0)),
+        (high / 2, sp.Eq(m, n)),
+        (-high / 2 if sine else high / 2, sp.Eq(m, -n)),
+        (0, True),
+    )
+
+
+def _damped_wave(
+    integrand: sp.Basic, x: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> sp.Basic | None:
+    """Integrate waves times exp(-s*x) over a finite interval or the positive half-line.
+
+    On a finite interval the rules for steps turn a product of waves
+    into a sum of them. Each term has a continuous primitive for s != 0.
+
+    On the half-line with s > 0 the integrals of SIN(b*x) and COS(b*x)
+    times exp(-s*x) are the imaginary and real parts of 1/(s - i*b).
+    Integrating the cosine formula in b from 0 gives the sine divided
+    by x, by domination by exp(-s*x). For s <= 0 a nonconstant wave
+    alone or growing exponentially has no convergent integral.
+    """
+    if not integrand.has(sp.exp) or not integrand.has(sp.sin, sp.cos):
+        return None
+    outside, exponent = _exponential_split(integrand, x)
+    s = -exponent.coeff(x)
+    if s.has(x) or not s.is_real or exponent != -s * x:
+        return None
+    if low.is_real and high.is_real and s.is_nonzero:
+        terms = []
+        for term in sp.Add.make_args(outside):
+            scale, wave = term.as_independent(x, as_Add=False)
+            if wave == 1:
+                terms.append(-scale / s)
+                continue
+            b = _frequency(wave, x)
+            if b is None:
+                return None
+            terms.append(scale * indefinite.exponential_wave(wave, -s, b))
+        primitive = sp.exp(exponent) * sp.Add(*terms)
+        return primitive.subs(x, high) - primitive.subs(x, low)
+    if (low, high) != (0, sp.oo) or s.is_nonpositive:
+        return None
+    wave, denominator = sp.fraction(outside)
+    b = _frequency(wave, x)
+    if b is None:
+        return None
+    if denominator == x and wave.func == sp.sin and s.is_positive:
+        return sp.atan(b / s)
+    if denominator != 1:
+        return None
+    value = (b if wave.func == sp.sin else s) / (s**2 + b**2)
+    return sp.Piecewise((value, s > 0), (sp.Integral(integrand, (x, low, high)), True))
+
+
+def _log_moment(
+    integrand: sp.Basic, x: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> sp.Basic | None:
+    """Integrate x^a LN(x)^k on [0, 1].
+
+    With x = exp(-t) this is (-1)^k times the integral of
+    t^k exp(-(a + 1)t) on the positive half-line.
+    """
+    if (low, high) != (0, 1) or not integrand.has(sp.log):
+        return None
+    powers = integrand.as_powers_dict()
+    k = powers.pop(sp.log(x), sp.S.Zero)
+    a = powers.pop(x, sp.S.Zero)
+    if powers or not k.is_Integer or not 1 <= k <= _MAX_ORDER:
+        return None
+    if a.has(x) or not a.is_real:
+        return None
+    value = sp.factorial(k) / (a + 1)**(k + 1)
+    sign = (-1)**k
+    return sp.Piecewise((sign * value, a > -1), (sign * sp.oo, True))
+
+
+def _entire_exponential(
+    integrand: sp.Basic, x: sp.Basic, low: sp.Basic, high: sp.Basic
+) -> sp.Basic | None:
+    """Integrate C*(1 - exp(a*x))/x + B + D*exp(a*x) from zero.
+
+    For real nonzero w, Ei(w) - LN(|w|) - Euler's constant is the
+    entire series sum of w^k/(k k!) for k >= 1. Its value at 0 is 0.
+    Keep the terms that cancel the pole together, even when the
+    numerator is a product such as (1 + x)*(1 - exp(a*x)).
+    """
+    if low != 0 or not high.is_real or not integrand.has(sp.exp):
+        return None
+    scale, body = integrand.as_independent(x, as_Add=False)
+    numerator, denominator = sp.fraction(body)
+    if denominator != x or not scale.is_finite:
+        return None
+    powers = [power for power in numerator.atoms(sp.exp) if power.has(x)]
+    if len(powers) != 1:
+        return None
+    (power,) = powers
+    exponent = power.args[0]
+    a = exponent.coeff(x)
+    if a.has(x) or not a.is_real or exponent != a * x:
+        return None
+    # Read off the four coefficients before dividing by x.
+    if not expands_within_reach(numerator):
+        return None
+    terms = sp.expand_mul(numerator, deep=False).as_coefficients_dict(x)
+    if terms.keys() - {1, x, power, x * power}:
+        return None
+    c = terms.get(1, sp.S.Zero)
+    b = terms.get(x, sp.S.Zero)
+    d = terms.get(x * power, sp.S.Zero)
+    if c == 0 or terms.get(power) != -c or not all(k.is_finite for k in (b, c, d)):
+        return None
+    z = -a * high
+    at_zero = scale * (b + d) * high
+    if z.is_zero:
+        return at_zero
+    rest = c * (sp.EulerGamma - sp.Ei(-z)) + b * high + d * (sp.exp(-z) - 1) / a
+    return sp.Piecewise(
+        (scale * (c * sp.log(-z) + rest), z < 0),
+        (at_zero, sp.Eq(z, 0)),
+        (scale * (c * sp.log(z) + rest), True),
+    )
 
 
 def _bessel(
@@ -197,28 +362,6 @@ def _exponential_split(
     return sp.Mul(*outside), exponent
 
 
-def _positive_where_defined(value: sp.Basic, integrand: sp.Basic) -> bool:
-    """Whether `value` is positive for every value of its variables at which the
-    integrand is defined.
-
-    A real variable at which zero leaves the integrand undefined, as `s` in
-    `#e^(-x^2/(2*s^2))`, is taken to be nonzero, so `1/(2*s^2)` is positive.
-    """
-    if value.is_positive:
-        return True
-    stand_ins = {}
-    for symbol in value.free_symbols:
-        if not symbol.is_real:
-            continue
-        at_zero = attempt(integrand, lambda f: f.subs(symbol, 0))
-        if at_zero is not None and at_zero.has(sp.zoo, sp.nan):
-            stand_ins[symbol] = sp.Dummy(symbol.name, real=True, nonzero=True)
-    if not stand_ins:
-        return False
-    written = attempt(value, lambda v: v.xreplace(stand_ins))
-    return written is not None and written.is_positive is True
-
-
 def _gaussian(
     integrand: sp.Basic, variable: sp.Basic, low: sp.Basic, high: sp.Basic
 ) -> sp.Basic | None:
@@ -238,7 +381,7 @@ def _gaussian(
     a, b, c = [-quadratic.coeff_monomial(variable**2)] + [
         quadratic.coeff_monomial(m) for m in (variable, 1)
     ]
-    if not _positive_where_defined(a, integrand):
+    if not positive_where_defined(a, integrand):
         return None
     shift = b / (2 * a)
     total = sp.S.Zero

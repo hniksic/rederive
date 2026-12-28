@@ -27,7 +27,7 @@ from simplifying import declared, declaring, parse, simp
 
 from rederive.engine import pipeline, rational
 from rederive.engine.computing import Context, simplify, to_sympy
-from rederive.engine.integration import definite, form, indefinite
+from rederive.engine.integration import definite, form, indefinite, special
 from rederive.engine.integration.definite import between_the_ends
 from rederive.engine.integration.indefinite import by_a_positive_substitution
 from rederive.engine.integration.proof import unbroken
@@ -1636,6 +1636,12 @@ def test_each_root_sum_uses_its_own_partial_fraction():
     assert simp(f"DIF({answer}, x)") == simp(f"{left} + {right}")
 
 
+def test_a_septic_root_sum_differentiates_back_to_its_fraction():
+    # Expanding the symmetric function of seven roots is prohibitive.
+    fraction = "(x^3 + 2)/(x^7 + x + 1)"
+    assert simp(f"DIF(INT({fraction}, x), x)") == fraction
+
+
 def test_the_rational_content_of_a_weight_is_outside_the_root_sum():
     fraction = "1/(x^3 + 3*x + 1)^2"
     answer = simp(f"INT({fraction}, x)")
@@ -1904,6 +1910,7 @@ PARAMETRIC_INTEGRALS = [
     ("INT(#e^(a*x), x, 0, inf)", "IF(a < 0, -1/a, inf)"),
     ("INT(#e^(-a*x^2), x, -inf, inf)", "IF(a > 0, SQRT(pi)/SQRT(a), inf)"),
     ("INT(x^n*LN(x), x, 0, 1)", "IF(n > -1, -1/(n + 1)^2, -inf)"),
+    ("INT(x^n*LN(x)^2, x, 0, 1)", "IF(n > -1, 2/(n + 1)^3, inf)"),
     # With a second parameter, each side of the first's split splits on the second:
     # for `b <= -1` the integral diverges as the sign of `n` says, and is 0 for `n = 0`
     # (Glynn, p. 128).
@@ -1930,6 +1937,11 @@ PARAMETRIC_INTEGRALS = [
     (
         "INT(#e^(-a*x)*SIN(x), x, 0, inf)",
         "IF(a > 0, 1/(a^2 + 1), INT(#e^(-a*x)*SIN(x), x, 0, inf))",
+    ),
+    # The frequency can vanish. The formula still holds wherever s > 0.
+    (
+        "INT(#e^(-s*x)*SIN(b*x), x, 0, inf)",
+        "IF(s > 0, b/(b^2 + s^2), INT(#e^(-s*x)*SIN(b*x), x, 0, inf))",
     ),
 ]
 
@@ -2771,6 +2783,36 @@ def test_a_real_integral_over_a_positive_parameter_is_real():
     assert simp(text, declared("t :epsilon Real (0, inf)")) == "LN(t + 1)"
 
 
+def test_logarithms_of_negative_arguments_cancel_on_the_declared_interval():
+    context = declared("a :epsilon Real (-inf, -3)")
+    text = "INT(COS(x)/(a + SIN(x)), x, 0, pi/2)"
+    assert simp(text, context) == "LN(a + 1) - LN(a)"
+    # Both a + 1 and a + COSH(1) stay negative up to the upper bound.
+    context = declared("a :epsilon Real (-10, -3)")
+    text = "INT(SINH(x)/(a + COSH(x)), x, 0, 1)"
+    assert simp(text, context) == "LN(2*a + #e + #e^(-1)) - LN(2*a + 2)"
+
+
+def test_both_halves_of_an_integral_use_all_the_parameter_bounds():
+    # ABS splits the integral at pi. On both halves a^2*b - 1 is
+    # strictly positive if at least one lower bound excludes 1.
+    text = "INT(ABS(SIN(x))/(a^2*b + COS(x)), x, 0, 2*pi)"
+    context = declared("a :epsilon Real [1, inf)", "b :epsilon Real (1, inf)")
+    assert simp(text, context) == "-2*LN((a^2*b - 1)/(a^2*b + 1))"
+    context = declared("a :epsilon Real [1, inf)", "b :epsilon Real [1, inf)")
+    assert simp(text, context) == "INT(ABS(SIN(x))/(COS(x) + a^2*b), x, 0, 2*pi)"
+
+
+def test_a_logarithmic_answer_depends_on_more_than_the_sign_of_the_parameter():
+    text = "INT(SIN(x)/(a + COS(x)), x, 0, pi)"
+    assert simp(text, declared("a :epsilon Real (1, inf)")) == "-LN((a - 1)/(a + 1))"
+    # Both declarations give sympy the same positive symbol. The first
+    # answer mustn't be reused where the denominator can vanish.
+    assert simp(text, declared("a :epsilon Real (0, inf)")) == (
+        "INT(SIN(x)/(COS(x) + a), x, 0, pi)"
+    )
+
+
 def test_a_parameter_dividing_the_integrand_makes_no_case():
     """At `c = 0` the integrand `x*#e^x/c` is undefined, so sympy's case for it is
     dropped. ODENTH.MTH's DSOLVE3 integrates such quotients of its constant `c3`."""
@@ -2786,6 +2828,51 @@ def test_a_composition_in_the_denominator_needs_its_derivative():
     # The second integrand is the derivative of LN(SIN(1/y) + y^3).
     text = "INT((3*y^2-COS(1/y)/y^2)/(SIN(1/y)+y^3),y)"
     assert not indefinite._beside_a_composition(to_sympy(parse(text), Context()))
+
+
+def test_a_real_integral_with_an_exponential_is_real_for_both_signs_of_its_rate():
+    assert simp("INT((1 - #e^(a*x))/x, x, 0, 1)") == (
+        "IF(a > 0, LN(a) - EI(a) + euler_gamma, IF(a = 0, 0, LN(-a) - EI(a) + "
+        "euler_gamma))"
+    )
+    assert simp("INT((#e^(a*x) - 1)/x, x, 0, 1)") == (
+        "IF(a > 0, -LN(a) + EI(a) - euler_gamma, IF(a = 0, 0, -LN(-a) + EI(a) - "
+        "euler_gamma))"
+    )
+    assert simp("INT((1 - #e^(a*b*x) + x)/x, x, 0, 1)") == (
+        "IF(a*b > 0, LN(a*b) - EI(a*b) + euler_gamma + 1, IF(a*b = 0, 1, "
+        "LN(-a*b) - EI(a*b) + euler_gamma + 1))"
+    )
+
+
+def test_a_constant_denominator_factor_still_allows_the_exponential_rule():
+    a, x = sp.symbols("a x", real=True)
+    head = sp.Integral((sp.exp(a * x) - 1) / (2 * x), (x, 0, -1))
+    value = special.by_a_definite_rule(head)
+    assert value is not None
+    assert value.subs(a, 1) == (sp.Ei(-1) - sp.EulerGamma) / 2
+    assert value.subs(a, 0) == 0
+
+
+def test_a_logarithm_can_hide_an_imaginary_part_in_a_definite_integral():
+    # Give the general check sympy's answer directly. The rule for this
+    # integrand normally answers before sympy gets to it.
+    # The IF in one summand doesn't protect the logarithm in another.
+    a, x = sp.symbols("a x", real=True)
+    rate = a - 1
+    head = sp.Integral((1 - sp.exp(rate * x)) * (1 + x) / x, (x, 0, 1))
+    regular = sp.Piecewise((-1, sp.Eq(rate, 0)), ((1 - sp.exp(rate)) / rate, True))
+    given = sp.log(rate) - sp.Ei(rate) + sp.EulerGamma + 1 + regular
+    checked = definite.real_where_real(head, given)
+    assert checked.subs(a, 0) == sp.EulerGamma - sp.Ei(-1) + sp.exp(-1)
+    assert checked.subs(a, 1) == 0
+
+
+def test_an_unproved_logarithm_of_several_parameters_is_rejected():
+    a, b, x = sp.symbols("a b x", real=True)
+    head = sp.Integral((1 - sp.exp(a * b * x)) / x, (x, 0, 1))
+    given = sp.log(a * b) - sp.Ei(a * b) + sp.EulerGamma
+    assert definite.real_where_real(head, given) == head
 
 
 def test_a_real_integral_to_a_symbolic_limit_is_real():

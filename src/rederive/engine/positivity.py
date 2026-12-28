@@ -48,6 +48,7 @@ from math import comb
 from typing import TypeVar
 
 import sympy as sp
+from sympy.core.cache import cacheit
 
 from rederive.engine.enclosure import proved_sign
 from rederive.engine.ranges import range_of
@@ -124,6 +125,9 @@ def signs(expression: sp.Basic) -> Signs:
     return known & (_by(_range_signs, expression) or _ANY)
 
 
+# Sympy asks separately whether a sum is positive and whether it is
+# negative. One proof answers both for the duration of this command.
+@cacheit
 def sum_signs(total: sp.Add) -> Signs:
     """The signs the symbolic sum `total` may take, by the proofs that sympy's handlers
     of the sign of a sum use where sympy's own reasoning finds none."""
@@ -416,6 +420,14 @@ def _radical_signs(total: sp.Add) -> Signs | None:
     with more roots, or more terms, than the cases this is for is left undecided.
     """
     if len(total.args) > _TERMS:
+        return None
+    # Only a root multiplying a whole term can be compared with the
+    # rest. Avoid walking every subtree of sums without such a term.
+    if not any(
+        factor.is_Pow and factor.exp is sp.S.Half and not factor.base.is_number
+        for term in total.args
+        for factor in sp.Mul.make_args(term)
+    ):
         return None
     roots = {
         power

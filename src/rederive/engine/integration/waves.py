@@ -10,6 +10,7 @@ from __future__ import annotations
 from math import gcd, lcm
 
 import sympy as sp
+from sympy.core.cache import cacheit
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
 from rederive.engine import budget
@@ -100,12 +101,20 @@ def zeros_in_a_period(
     """
     found = within(
         budget.DECIDING,
-        lambda: attempt(expression, lambda e: sp.Tuple(*_counted_zeros(e, variable))),
+        lambda: attempt(expression, lambda e: _zeros(e, variable)),
     )
     if not found:
         return None
     period, *zeros = found
     return period, zeros
+
+
+# A sign check and the cuts of several intervals can need the very same
+# period. Remember its immutable list for this command, inside the budget so
+# that an interrupted search doesn't count as having found no answer.
+@cacheit
+def _zeros(expression: sp.Basic, variable: sp.Basic) -> sp.Tuple:
+    return sp.Tuple(*_counted_zeros(expression, variable))
 
 
 def _counted_zeros(expression: sp.Basic, variable: sp.Basic) -> list[sp.Basic]:
@@ -130,10 +139,20 @@ def _counted_zeros(expression: sp.Basic, variable: sp.Basic) -> list[sp.Basic]:
     unit = sp.Abs(first) * sp.Rational(
         gcd(*(abs(ratio.p) for ratio in ratios)), lcm(*(ratio.q for ratio in ratios))
     )
+    period = 2 * sp.pi / unit
+    # The zeros of the unshifted waves are known in order.
+    if (
+        expression.func in (sp.sin, sp.cos, sp.tan, sp.cot)
+        and expression.args[0] == unit * variable
+    ):
+        if expression.func in (sp.sin, sp.tan):
+            return [period, sp.S.Zero, period / 2]
+        return [period, period / 4, 3 * period / 4]
     count = _number_of_zeros(expression, variable, unit)
     if count is None:
         return []
-    period = 2 * sp.pi / unit
+    if not count:
+        return [period]
     found = attempt(
         sp.Eq(expression, 0, evaluate=False),
         lambda r: sp.solveset(r, variable, sp.Interval.Ropen(0, period)),

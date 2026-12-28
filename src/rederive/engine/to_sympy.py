@@ -69,7 +69,7 @@ from rederive.engine.context import (
 )
 from rederive.engine.enclosure import proved_ceiling, proved_floor, proved_sign
 from rederive.engine.fresh import forgotten
-from rederive.engine.generators import operands
+from rederive.engine.generators import operands, rational_gcd
 from rederive.engine.integration import integral
 from rederive.engine.matrix_factoring import reduced_echelon
 from rederive.engine.ordering import main_order
@@ -3402,10 +3402,44 @@ def _matrix_power_of(
         if not _closed_form_holds(matrix):
             return None
     try:
+        if exponent == -1 and matrix.has(sp.exp):
+            inverse = _inverse_in_one_exponential(matrix)
+            if inverse is not None:
+                return from_matrix(inverse)
         raised = matrix**exponent
     except Exception:
         return sp.MatPow(matrix, exponent)
     return from_matrix(raised) if isinstance(raised, sp.MatrixBase) else raised
+
+
+def _inverse_in_one_exponential(matrix: sp.MatrixBase) -> sp.MatrixBase | None:
+    """Invert a matrix of sums of rational multiples of exp(r), r rational.
+
+    In a fit to equally spaced data the arguments are multiples of one
+    small step. Invert over the rational functions in exp(step), so
+    elimination and cancellation see just one indeterminate. This is
+    exact even for singularity: exp of a nonzero rational is transcendental.
+    """
+    arguments = set()
+    for entry in matrix:
+        for term in sp.Add.make_args(entry):
+            if term.is_Rational:
+                continue
+            _, power = term.as_coeff_Mul()
+            base, argument = power.as_base_exp()
+            if base != sp.E or not argument.is_Rational:
+                return None
+            arguments.add(argument)
+    if len(arguments) < 2:
+        return None
+    step = rational_gcd(tuple(arguments))
+    # Unrelated denominators could turn two terms into a dense polynomial
+    # of enormous degree.
+    if max(map(abs, arguments)) > 256 * step:
+        return None
+    u = sp.Dummy("u")
+    held = matrix.xreplace({sp.exp(a): u**(a / step) for a in arguments})
+    return held.inv().xreplace({u: sp.exp(step)})
 
 
 def _closed_form_holds(matrix: sp.MatrixBase) -> bool:

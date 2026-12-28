@@ -42,6 +42,7 @@ from mpmath.libmp import (
     round_floor,
     to_int,
 )
+from sympy.core.cache import cacheit
 
 from rederive.engine import budget
 
@@ -86,6 +87,7 @@ def proved_ceiling(value: sp.Expr) -> sp.Basic | None:
     return _in_coordinates(value, ceiling)
 
 
+@cacheit
 def proved_sign(value: sp.Expr) -> int | None:
     """1 or -1 for a real number `value` that an enclosure shows positive or negative,
     None where the enclosure holds zero or `value` holds something it doesn't bound.

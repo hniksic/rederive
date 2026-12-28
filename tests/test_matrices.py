@@ -190,6 +190,9 @@ def test_a_symbolic_power_of_a_vector_stands():
 def test_a_singular_matrix_inverse_comes_back_unsimplified():
     assert simp("[[1, 2], [2, 4]]^-1") == "[[1, 2], [2, 4]]^-1"
     assert simp("[[1, 2], [3, 4]]^-1") == "[[-2, 1], [3/2, -1/2]]"
+    # The second row is exp(1/3) times the first.
+    singular = "[[1, #e^(1/6)], [#e^(1/3), #e^(1/2)]]^-1"
+    assert simp(singular) == singular
 
 
 # -- vectors and matrices -----------------------------------------------------

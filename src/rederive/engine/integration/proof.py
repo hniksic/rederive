@@ -25,9 +25,35 @@ __all__ = [
     "breaks_in_waves",
     "differentiates_back",
     "holds",
+    "positive_where_defined",
     "proved_zero",
     "unbroken",
 ]
+
+
+def positive_where_defined(value: sp.Basic, integrand: sp.Basic) -> bool:
+    """Whether `value` is positive for every value of its variables at which the
+    integrand is defined.
+
+    A real variable at which zero leaves the integrand undefined, as `s` in
+    `#e^(-x^2/(2*s^2))`, is taken to be nonzero, so `1/(2*s^2)` is positive.
+    """
+    if value.is_positive:
+        return True
+    # A division by zero in an inactive branch excludes no value.
+    if integrand.has(sp.Piecewise):
+        return False
+    stand_ins = {}
+    for symbol in value.free_symbols:
+        if not symbol.is_real:
+            continue
+        at_zero = attempt(integrand, lambda f: f.subs(symbol, 0))
+        if at_zero is not None and at_zero.has(sp.zoo, sp.nan):
+            stand_ins[symbol] = sp.Dummy(symbol.name, real=True, nonzero=True)
+    if not stand_ins:
+        return False
+    written = attempt(value, lambda v: v.xreplace(stand_ins))
+    return written is not None and written.is_positive is True
 
 
 def unbroken(

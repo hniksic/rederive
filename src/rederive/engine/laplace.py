@@ -65,10 +65,23 @@ def transform(head: Laplace, integrate: Integrate, context: Context) -> sp.Basic
     t = sp.Dummy("t", positive=True)
     s = sp.Dummy("s", positive=True)
     given = function.xreplace({variable: t})
-    found, bound = _by_the_table(given, t, s)
-    value = within(
-        budget.TRANSFORMED, lambda: _defined(given, t, s, bound, integrate)
-    )
+    if _faster_than_exponential(given, t):
+        return head
+    # A descending step cuts the integral off at a finite endpoint. Integrate
+    # it whole before expanding the step into two terms that may each diverge.
+    value = found = None
+    if any(
+        isinstance(factor, sp.Heaviside) and _step(factor, t).is_Add
+        for factor in sp.Mul.make_args(given)
+    ):
+        value = within(
+            budget.TRANSFORMED, lambda: _integrated(given, t, s, sp.S.Zero, integrate)
+        )
+    if value is None:
+        found, bound = _by_the_table(given, t, s)
+        value = within(
+            budget.TRANSFORMED, lambda: _defined(given, t, s, bound, integrate)
+        )
     if value is not None and found is not None:
         # Both hold, and sympy's is usually the shorter.
         if within(budget.TABLED, lambda: _agrees(found, value)):
@@ -82,6 +95,37 @@ def transform(head: Laplace, integrate: Integrate, context: Context) -> sp.Basic
         cases = [(head if c.has(sp.Integral) else c, test) for c, test in value.args]
         value = sp.Piecewise(*cases)
     return _with_roots_split(value, s).subs(s, point)
+
+
+def _faster_than_exponential(function: sp.Basic, t: sp.Basic) -> bool:
+    """Whether the logarithm of the magnitude of this function outgrows every s*t.
+
+    For exp(P(t)) this takes a real polynomial of degree at least two
+    with positive leading coefficient. For t^P(t), LN(t) supplies the
+    extra factor even for a linear P.
+    """
+    constant, varying = function.as_independent(t, as_Add=False)
+    if not (constant.is_finite and constant.is_zero is False):
+        return False
+    base, exponent = varying.as_base_exp()
+    if base not in (sp.E, t):
+        return False
+    # Read the leading term without expanding a power of a sum.
+    degree, leading = 0, sp.S.Zero
+    for term in sp.Add.make_args(exponent):
+        coefficient, power = term.as_independent(t, as_Add=False)
+        if not coefficient.is_real:
+            return False
+        if power == 1:
+            continue
+        variable, n = power.as_base_exp()
+        if variable != t or not n.is_Integer or n <= 0:
+            return False
+        if n > degree:
+            degree, leading = n, coefficient
+        elif n == degree:
+            leading += coefficient
+    return degree >= (2 if base == sp.E else 1) and leading.is_positive is True
 
 
 def _at_a_bounded_point(

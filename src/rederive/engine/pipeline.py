@@ -103,6 +103,7 @@ from rederive.engine import (
 )
 from rederive.engine.budget import within
 from rederive.engine.value_syntax import ValueReader, value_syntax
+from rederive.engine.rational import derivative_over_poles
 from rederive.engine.reach import expands_within_reach
 from rederive.engine.rewriting import (
     bounded,
@@ -2676,7 +2677,7 @@ def _worked_out(head: sp.Basic, context: Context) -> sp.Basic:
     if isinstance(head, sp.Integral):
         pieces = _integral_by_branches(head, context)
         if pieces is None:
-            pieces = _integral_by_pieces(head)
+            pieces = _integral_by_pieces(head, context)
         if pieces is not None:
             return pieces
         stepped = _integral_by_steps(head)
@@ -2687,12 +2688,13 @@ def _worked_out(head: sp.Basic, context: Context) -> sp.Basic:
         if context.precision is Precision.APPROXIMATE and head.is_number:
             with numerically():
                 return integral(head)
+        value = _integral_in_context(head, context)
         if context.branch is Branch.ANY:
             # Under Branch Any a logarithm of a power is split with no absolute value:
             # `INT((TAN(t)^2 + 1)/TAN(t), t)`, found as `LN(TAN(t)^2)/2`, is
             # `LN(TAN(t))`, and its exponential is not `ABS(TAN(t))`.
-            return forced(integral(head), lambda e: scalar_form(e, context))
-        return integral(head)
+            return forced(value, lambda e: scalar_form(e, context))
+        return value
     if isinstance(head, (sp.Sum, sp.Product)):
         closed = _closed_by_rule(head, context)
         if closed is not None:
@@ -2731,7 +2733,13 @@ def _differentiated(head: sp.Derivative) -> sp.Basic:
     polynomial = _polynomial_derivative(head)
     if polynomial is not None:
         return polynomial
-    value = attempt(head, lambda h: h.doit(deep=False))
+    value = None
+    if head.expr.has(sp.RootSum) and len(head.variable_count) == 1:
+        ((variable, count),) = head.variable_count
+        if count == 1 and isinstance(variable, sp.Symbol):
+            value = attempt(head.expr, lambda e: _by_residues(e, variable))
+    if value is None:
+        value = attempt(head, lambda h: h.doit(deep=False))
     if value is None:
         return head
     if isinstance(value, sp.Derivative) and value.expr == head.expr:
@@ -2744,6 +2752,25 @@ def _differentiated(head: sp.Derivative) -> sp.Basic:
     # nests three derivatives of up to fifth order, which left raw grow to hundreds of
     # thousands of characters.
     return over_one_denominator(_flat_between_jumps(value))
+
+
+def _by_residues(expression: sp.Basic, variable: sp.Symbol) -> sp.Basic | None:
+    """Differentiate logarithmic sums over poles separately from the other terms."""
+    fractions, rest = [], []
+    for term in sp.Add.make_args(expression):
+        scale, total = term.as_independent(variable, as_Add=False)
+        if isinstance(total, sp.RootSum):
+            fraction = derivative_over_poles(total, variable)
+            if fraction is not None:
+                fractions.append(scale * fraction)
+                continue
+        rest.append(term)
+    if not fractions:
+        return None
+    value = sp.Add(*fractions)
+    if rest:
+        value += sp.Derivative(sp.Add(*rest), variable, evaluate=False).doit(deep=False)
+    return value
 
 
 class _Opaque(sp.Function):
@@ -3033,7 +3060,28 @@ def _integral_by_branches(head: sp.Integral, context: Context) -> sp.Basic | Non
     return sp.Piecewise(*branches)
 
 
-def _integral_by_pieces(head: sp.Integral) -> sp.Basic | None:
+def _integral_in_context(head: sp.Integral, context: Context) -> sp.Basic:
+    """Pass the declared intervals of a definite integral's parameters to
+    the check of its answer. The integration variable is bound here."""
+    if len(head.limits) != 1 or len(head.limits[0]) != 3:
+        return integral(head)
+    parameters = head.function.free_symbols - {head.limits[0][0]}
+    bounded = [
+        p
+        for p in parameters
+        if isinstance(p, sp.Symbol)
+        and not isinstance(p, sp.Dummy)
+        and p.is_real
+        and context.domain(p.name).has_interval
+    ]
+    if not bounded:
+        return integral(head)
+    converter = Converter(context)
+    ranges = tuple((p, converter.declared_range(p)) for p in sp.ordered(bounded))
+    return integral(head, ranges)
+
+
+def _integral_by_pieces(head: sp.Integral, context: Context) -> sp.Basic | None:
     """A definite integral of a function defined by cases, with ends in known order, as
     the sum of the integrals over the intervals each case applies on, or None.
 
@@ -3104,7 +3152,8 @@ def _integral_by_pieces(head: sp.Integral) -> sp.Basic | None:
     for case, stretch in pieces:
         if case.has(sp.nan):
             return sp.nan
-        part = integral(sp.Integral(case, (variable, stretch.start, stretch.end)))
+        piece = sp.Integral(case, (variable, stretch.start, stretch.end))
+        part = _integral_in_context(piece, context)
         if part.has(sp.Integral) or part.has(sp.nan):
             return None
         total += part

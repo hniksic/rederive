@@ -1,6 +1,6 @@
 """Integration: how Simplify evaluates an `INT` head.
 
-`integral` is the entry point; its answer depends only on the head. `indefinite` tries
+`integral` takes the head and any declared parameter intervals. `indefinite` tries
 each integration method in turn, `definite` corrects what sympy gets wrong between
 limits, `periodic` sums what breaks in every period over an infinite range, `waves` finds
 the zeros where it breaks, `proof` checks an answer before it is accepted, and `form`

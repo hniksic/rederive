@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 import mpmath
 import sympy as sp
 from sympy.core import evalf as sympy_evalf
+from sympy.core.cache import cacheit
 from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.simplify.fu import TR8
@@ -27,13 +28,15 @@ from rederive.engine.integration.proof import (
     agrees,
     agrees_at,
     breaks_in_waves,
+    positive_where_defined,
     proved_zero,
     unbroken,
 )
 from rederive.engine.integration.waves import waving, zeros_between, zeros_in_a_period
-from rederive.engine import budget
+from rederive.engine import budget, positivity
 from rederive.engine.budget import within
 from rederive.engine.fresh import forgotten
+from rederive.engine.ranges import Range, range_of
 from rederive.engine.reach import expands_within_reach
 from rederive.engine.rewriting import attempt
 from rederive.engine.signs import folded_signs
@@ -42,6 +45,7 @@ __all__ = [
     "CONVERGENT",
     "UNDECIDED",
     "VERDICTS",
+    "ParameterRanges",
     "across_the_steps",
     "at_the_singularities",
     "between_the_ends",
@@ -131,10 +135,17 @@ _sympy_integer_part = sympy_evalf.get_integer_part
 sympy_evalf.get_integer_part = _integer_part
 
 
+type ParameterRanges = tuple[tuple[sp.Symbol, sp.Set], ...]
+
+
 # SymPy issue, still in 1.15.0rc3: `integrate(log(x)/(x + 1), (x, 0, 1))` is
 # `-pi**2/12 + 2*I*pi*log(2)`: the antiderivative crosses a branch cut. Reported as
 # https://github.com/sympy/sympy/issues/13850.
-def real_where_real(head: sp.Basic, value: sp.Basic) -> sp.Basic:
+# Also in 1.15.0rc3, integrate((1 - exp(a*x))/x, (x, 0, 1)) for real a
+# gives log(a) - Ei(a) + EulerGamma, complex for a < 0 and undefined at 0.
+def real_where_real(
+    head: sp.Basic, value: sp.Basic, ranges: ParameterRanges = ()
+) -> sp.Basic:
     """A definite integral's value, rejected if the integral is real but the value is not
     proved real.
 
@@ -145,13 +156,26 @@ def real_where_real(head: sp.Basic, value: sp.Basic) -> sp.Basic:
     with an infinite or unevaluated imaginary part is rejected too, since evaluating it
     can take minutes.
 
+    A logarithm can introduce an imaginary part without an explicit `#i`.
+    Check the arguments of parameter-dependent logarithms in each case.
+    Their imaginary parts may cancel, as in LN(a + 1) - LN(a) for a < -1.
+    If their sign depends on one threshold, recompute on both sides and
+    at the threshold, where a removable singularity can hide a finite
+    integral. Otherwise leave an unproved answer unevaluated.
+
     Real limits whose order isn't known, as in `INT((1 - #e^(-u))/u, u, 0, z)`, may lie
     anywhere on the real line, so there the integrand must be real on all of it.
     """
-    if not definite(head) or value == head or not value.has(sp.I):
+    if not definite(head) or value == head or not value.has(sp.I, sp.log):
         return value
     variable, low, high = head.limits[0]
     if not (low.is_extended_real and high.is_extended_real):
+        return value
+    # A logarithm of an endpoint alone can be the antiderivative itself,
+    # as in INT(1/x, x, 1, x).
+    parameters = head.function.free_symbols - {variable}
+    unsigned = _unsigned_logs(value, parameters)
+    if not unsigned and not value.has(sp.I):
         return value
     orientation = _orientation(low, high)
     if orientation is None:
@@ -160,8 +184,32 @@ def real_where_real(head: sp.Basic, value: sp.Basic) -> sp.Basic:
         bounds = (low, high) if orientation > 0 else (high, low)
     if not Stretch(variable, *bounds).real(head.function):
         return value
-    if isinstance(value, sp.Piecewise) and _real_in_each_case(value):
+    if isinstance(value, sp.Piecewise) and _real_in_each_case(value, parameters, ranges):
         return value
+    if unsigned:
+        # In INT(ATAN(x/y), x, 0, 1), the integrand already excludes
+        # y = 0, so LN(1 + 1/y^2) needs no separate case there.
+        if not value.has(sp.I) and all(
+            positive_where_defined(arg, head.function) for arg in unsigned
+        ):
+            return value
+        if not value.has(sp.Piecewise, sp.Integral, sp.oo, -sp.oo, sp.zoo, sp.nan):
+            if _real_within(value, sp.S.Reals):
+                return value
+            if ranges and _real_over_ranges(value, unsigned, ranges):
+                return value
+            # Substitution can still settle a sign that interval arithmetic
+            # loses by treating occurrences of one parameter independently.
+            for symbol, where in ranges:
+                if symbol in parameters and _real_within(value, where, symbol):
+                    return value
+        # Splitting on several parameters would triple the work for each.
+        thresholds = {_log_threshold(argument) for argument in unsigned}
+        if len(thresholds) != 1 or None in thresholds:
+            return head
+        parameter, threshold = thresholds.pop()
+        found = _on_each_side(head, parameter, threshold, partial=True)
+        return head if found is None else found
     if value.has(sp.Integral, sp.oo, -sp.oo, sp.zoo, sp.nan):
         return head
     if _real_within(value, sp.S.Reals):
@@ -169,7 +217,72 @@ def real_where_real(head: sp.Basic, value: sp.Basic) -> sp.Basic:
     return by_the_antiderivative(head) or head
 
 
-def _real_in_each_case(value: sp.Piecewise) -> bool:
+def _unsigned_logs(value: sp.Basic, parameters: set) -> set[sp.Basic]:
+    """Arguments of logarithms that need a sign proof, outside standing integrals."""
+    arguments = set()
+    if not parameters or not value.has(sp.log):
+        return arguments
+    parts = sp.preorder_traversal(value)
+    for part in parts:
+        if isinstance(part, sp.Integral):
+            parts.skip()
+        elif isinstance(part, sp.log):
+            argument = part.args[0]
+            if argument.free_symbols & parameters and not argument.is_positive:
+                arguments.add(argument)
+    return arguments
+
+
+def _real_over_ranges(
+    value: sp.Basic, arguments: set[sp.Basic], ranges: ParameterRanges
+) -> bool:
+    """Prove the logarithms real or their imaginary parts cancelling over
+    all declared intervals together. For a, b > 1, the range of a*b - 1
+    starts at an open zero, which neither declaration implies alone.
+
+    Only the sign of each argument is needed. Leave the real part of its
+    logarithm arbitrary and account for the imaginary part on the cut.
+    """
+    box = {
+        symbol: Range(span.start, span.end, span.left_open, span.right_open)
+        for symbol, span in ranges
+        if isinstance(span, sp.Interval)
+    }
+    logs = {}
+    for argument in sorted(arguments, key=sp.default_sort_key):
+        try:
+            reach = range_of(argument, box)
+        except Exception:
+            return False
+        if reach is None:
+            return False
+        real = sp.Dummy("r", real=True)
+        if positivity.sign(reach.low) == 1 or (reach.low == 0 and reach.low_open):
+            logs[sp.log(argument)] = real
+        elif positivity.sign(reach.high) == -1 or (reach.high == 0 and reach.high_open):
+            logs[sp.log(argument)] = real + sp.I * sp.pi
+        else:
+            return False
+    written = attempt(value, lambda v: v.xreplace(logs))
+    return written is not None and written.is_real is True
+
+
+def _log_threshold(argument: sp.Basic) -> tuple[sp.Symbol, sp.Basic] | None:
+    """The parameter and its distance from the zero of a linear argument or a
+    power of one. Only split a parameter whose sign isn't already fixed."""
+    _, base = argument.as_coeff_Mul()
+    if base.is_Pow and base.exp.is_Integer:
+        base = base.base
+    offset, term = base.as_coeff_Add()
+    scale, parameter = term.as_coeff_Mul()
+    if not parameter.is_Symbol or not _of_unknown_sign(parameter):
+        return None
+    return parameter, parameter + offset / scale
+
+
+def _real_in_each_case(
+    value: sp.Piecewise, parameters: set, ranges: ParameterRanges
+) -> bool:
     """Whether each case of a conditional value is real where it applies, as decided
     by `_real_within`, its divergences aside.
 
@@ -178,24 +291,48 @@ def _real_in_each_case(value: sp.Piecewise) -> bool:
     the real `-LN(1 - z)/z`. A case applies where its condition holds and no earlier
     one does; conditions are on one variable.
     """
+    # A condition on a product such as a*b needs only the sign of that
+    # product. Prove the cases for every real value of it.
+    first = value.args[0][1]
+    if isinstance(first, Relational) and first.rhs == 0:
+        argument = first.lhs
+        if argument.free_symbols and not argument.is_Symbol and argument.is_real:
+            held = sp.Dummy("r", real=True)
+            change = {argument: held, -argument: -held}
+            value = attempt(value, lambda v: v.xreplace(change))
+            if not isinstance(value, sp.Piecewise):
+                return False
+            parameters = parameters | {held}
     symbols = set().union(*(condition.free_symbols for _, condition in value.args))
     if len(symbols) != 1:
         return False
+    (symbol,) = symbols
+    domain = dict(ranges).get(symbol, sp.S.Reals)
     taken = sp.S.EmptySet
     for case, condition in value.args:
-        where = attempt(condition, lambda c: c.as_set() & sp.S.Reals)
+        where = attempt(condition, lambda c: c.as_set() & domain)
         applies = None if where is None else attempt(where, lambda w: w - taken)
         if applies is None:
             return False
         taken = sp.Union(taken, where)
-        if case in (sp.oo, -sp.oo, sp.nan) or not case.has(sp.I):
+        if case in (sp.oo, -sp.oo, sp.nan):
+            continue
+        unsigned = _unsigned_logs(case, parameters)
+        if not case.has(sp.I) and not unsigned:
             continue
         if applies is sp.S.EmptySet:
             continue
         if case.has(sp.Integral, sp.oo, -sp.oo, sp.zoo, sp.nan):
             return False
-        if not _real_within(case, applies, *symbols):
-            return False
+        pieces = applies.args if isinstance(applies, sp.Union) else (applies,)
+        for piece in pieces:
+            if _real_within(case, piece, symbol):
+                continue
+            # Use this case's interval together with the other declarations.
+            if not unsigned or not _real_over_ranges(
+                case, unsigned, (*ranges, (symbol, piece))
+            ):
+                return False
     return True
 
 
@@ -211,6 +348,14 @@ def _real_within(value: sp.Basic, where: sp.Set, *parameter: sp.Basic) -> bool:
         if not isinstance(where, sp.Interval):
             return False
         (symbol,) = parameter
+        # The substitution covers the open interval. Don't overlook a
+        # zero or pole of a logarithm's argument at an included endpoint.
+        for endpoint in where.boundary:
+            if where.contains(endpoint) is sp.true:
+                for argument in _unsigned_logs(value, {symbol}):
+                    at = attempt(argument, lambda v: v.subs(symbol, endpoint))
+                    if at is None or not at.is_finite or at.is_zero is not False:
+                        return False
         p = sp.Dummy("p", positive=True)
         if where.start.is_finite and where.end is sp.oo:
             value = value.xreplace({symbol: where.start + p})
@@ -222,6 +367,11 @@ def _real_within(value: sp.Basic, where: sp.Set, *parameter: sp.Basic) -> bool:
             )
         else:
             return False
+    arguments = [log.args[0] for log in value.atoms(sp.log)]
+    if arguments and not value.has(sp.I) and all(arg.is_positive for arg in arguments):
+        return True
+    if any(arg.is_zero is not False for arg in arguments):
+        return False
     imaginary = attempt(value, lambda v: sp.im(sp.expand_complex(v)))
     return imaginary is not None and proved_zero(imaginary)
 
@@ -325,6 +475,19 @@ def _on_the_interval(stretch: Stretch, expression: sp.Basic) -> sp.Basic | None:
     `1/(1 + TAN(x)^r) + 1/(1 + COT(x)^r)` is 1 on `(0, pi/2)`.
     """
     variable = stretch.variable
+    # The reflected terms may supply the two logs of a product, as in
+    # LN(x)/LN(x*(1 - x)) on (0, 1). Split it only on a proof of both signs.
+    split = {}
+    for logarithm in expression.atoms(sp.log):
+        argument = logarithm.args[0]
+        if (
+            len(logarithm.args) == 1
+            and argument.is_Mul
+            and argument.has(variable)
+            and all(stretch.positive(factor) for factor in argument.args)
+        ):
+            split[logarithm] = sp.Add(*(sp.log(factor) for factor in argument.args))
+    expression = expression.xreplace(split)
     plain = _cancelled(expression)
     if plain is None or not plain.has(variable):
         return plain
@@ -699,6 +862,7 @@ def ends(
 # SymPy issue, still in 1.15.0rc3: `limit(Ei(-x) - log(-x), x, 0, "-")` is `EulerGamma +
 # 2*I*pi`, though `limit(Ei(-x) - log(x), x, 0, "+")`, the same limit with `x` negated,
 # is the correct `EulerGamma`.
+@cacheit
 def _limit(
     expression: sp.Basic, variable: sp.Basic, point: sp.Basic, side: str
 ) -> sp.Basic:

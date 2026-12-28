@@ -1241,8 +1241,18 @@ def _quadrature_value(
         return _Quadrature(half, enough).settled()
 
     try:
+        whole = set(ends) == {-sp.oo, sp.oo}
+        if whole:
+            # Reflection proves the halves converge or diverge together.
+            # Even for an odd integrand, check convergence before giving 0.
+            f = integral.function
+            reflected = f.subs(variable, -variable)
+            if reflected == -f:
+                return mpmath.mpf(0) if converges(sp.oo) else None
+            if reflected == f:
+                ends = [sp.oo]
         value = _Quadrature(integral, digits).value(persistent)
-        if value is None or not all(end.is_infinite for end in ends):
+        if value is None or not whole:
             return value
         return value if all(map(converges, ends)) else None
     except Exception:

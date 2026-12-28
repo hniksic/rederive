@@ -43,6 +43,7 @@ from rederive.engine.integration.definite import (
     CONVERGENT,
     UNDECIDED,
     VERDICTS,
+    ParameterRanges,
     across_the_steps,
     at_the_singularities,
     between_the_ends,
@@ -89,13 +90,21 @@ from rederive.engine.trigonometric import trigonometric_antiderivative
 __all__ = [
     "by_a_positive_substitution",
     "cubic_antiderivative",
+    "exponential_wave",
     "integral",
     "numerically",
     "within_reach",
 ]
 
 
-def integral(head: sp.Basic) -> sp.Basic:
+#: A part of a definite integral has the same parameter declarations as
+#: the whole, however many rules split or rewrite it on the way.
+_parameter_ranges: ContextVar[ParameterRanges] = ContextVar(
+    "parameter_ranges", default=()
+)
+
+
+def integral(head: sp.Basic, ranges: ParameterRanges | None = None) -> sp.Basic:
     """Evaluate an integral, correcting what sympy gets wrong about definite integrals.
 
     Definite integrals are first split at step-function jumps and examined at their
@@ -104,7 +113,8 @@ def integral(head: sp.Basic) -> sp.Basic:
     answered by the methods that prove their antiderivative unbroken. Results are
     cached, since an unevaluated integral is requested again by simplification and by
     later commands. The answers that can be written depend on the built-ins the user has
-    redefined, so those are part of the key.
+    redefined, so those are part of the key. So are the declared intervals
+    of parameters, which can settle whether an answer is real.
 
     Products of exponentials are combined first, as Simplify combines them, and an
     integral left unevaluated is tried once more with its radicals resolved (see
@@ -112,12 +122,21 @@ def integral(head: sp.Basic) -> sp.Basic:
 
     Within `numerically`, heuristic Risch isn't run; see there.
     """
-    return _integral(head, shadowed_names(), _numerically.get(), _unsearched.get())
+    if ranges is None:
+        ranges = _parameter_ranges.get()
+    with _parameter_ranges.set(ranges):
+        return _integral(
+            head, ranges, shadowed_names(), _numerically.get(), _unsearched.get()
+        )
 
 
 @remembered(256)
 def _integral(
-    head: sp.Basic, shadowed: frozenset[str], numeric: bool, unsearched: bool
+    head: sp.Basic,
+    ranges: ParameterRanges,
+    shadowed: frozenset[str],
+    numeric: bool,
+    unsearched: bool,
 ) -> sp.Basic:
     """`integral`, with `shadowed` the built-ins the answer may not use, `numeric` whether
     it is within `numerically`, and `unsearched` the value of `_unsearched`."""
@@ -188,7 +207,8 @@ def _integral(
             return summed
     value = _integral_through(head, _PROVED_METHODS if endless else _METHODS)
     moving = with_moving_poles(head, value)
-    value = within_each_case(real_where_real(head, value if moving is None else moving))
+    checked = real_where_real(head, value if moving is None else moving, ranges)
+    value = within_each_case(checked)
     placed = by_the_place_of_the_poles(head, value)
     if placed is not None:
         return within_each_case(placed)
@@ -1263,14 +1283,22 @@ def _of_an_exponential_times_a_wave(head: sp.Basic) -> Candidate | None:
             return None
         slopes.append(slope)
     k, b = slopes
+    value = coefficient * sp.exp(exponent) * exponential_wave(wave, k, b)
+    return Candidate(value, trusted=True, tabled=True)
+
+
+def exponential_wave(wave: sp.Basic, k: sp.Basic, b: sp.Basic) -> sp.Basic:
+    """The factor beside the exponential in the primitive above, where the slopes
+    k and b are real and at least one is nonzero."""
     argument = wave.args[0]
     if isinstance(wave, sp.cos):
         shape = k * sp.cos(argument) + b * sp.sin(argument)
     else:
         shape = k * sp.sin(argument) - b * sp.cos(argument)
-    scale = forced(1 / (k**2 + b**2), sp.radsimp)
-    value = coefficient * scale * sp.exp(exponent) * shape
-    return Candidate(value, trusted=True, tabled=True)
+    scale = 1 / (k**2 + b**2)
+    if scale.is_number:
+        scale = forced(scale, sp.radsimp)
+    return scale * shape
 
 
 def _on_each_side_of_a_kink(head: sp.Basic) -> Candidate | None:
