@@ -1,4 +1,4 @@
-# Rederive - a friendly mathematical assistant
+# Rederive - a mathematical assistant
 
 Rederive is a TUI computer algebra system, a reboot of the classic [Derive for the IBM
 PC](https://en.wikipedia.org/wiki/Derive_(computer_algebra_system)). It solves and plots
@@ -15,24 +15,26 @@ such as `ax+b` or `sin^2x`.
 
 ## Motivation
 
-Derive was created in 1988 by a small Hawaii-based company and was the first computer
-algebra system that ran on machines mere mortals could afford. It fit on a floppy and you
-could learn to use it in minutes, which made it a classroom favorite across the US and
-Europe. (I was introduced to it in a Croatian school computer lab around 1992.) Its
-friendly and responsive UI made experimenting with math fun in a way not quite matched by
-later and more advanced programs that ended up displacing it. Derive was discontinued in
-2007 after having been acquired by Texas Instruments.
+I was introduced to Derive in a school computer lab in Croatia in the early 1990s. It was
+almost like magic, breezing through symbolic math, which I didn't even know computers
+could do. And it was easy to use, easy to learn, fast, and tiny to boot. I've used
+considerably more powerful math software since, but I've never had quite as much fun
+playing with it.
 
-Rederive aims to bring the joy of Derive to today's computer users, on modern foundations.
-Python offers built-in infinite-precision arithmetic, a rich scientific ecosystem, and
-[SymPy](https://www.sympy.org/en/index.html) for symbolic math. Rederive uses these to
-implement a user-friendly CAS heavily inspired by Derive.
+Derive was the work of a small Hawaii company. When it came out in 1988, it was the first
+computer algebra system to run on affordable microcomputers, and it became popular in
+schools across the US and Europe. Texas Instruments eventually bought the company and
+discontinued Derive in 2007.
 
-Rederive's UI is modeled on the DOS versions of Derive. It runs in a text-mode terminal
-and follows the look&feel of the original, but adopts many 21st century idioms. For
-example, the display makes use of Unicode, the mouse buttons and scroll wheel work, plots
-use OpenGL, and editing supports the system clipboard and undo/redo. The language and
-built-in functions are compatible with Derive 6 wherever possible.
+Rederive is my attempt to bring back what I liked about Derive, taking advantage of some
+of the nice things we have today, such as Python and
+[SymPy](https://www.sympy.org/en/index.html).
+
+Rederive's UI is modeled on the DOS versions of Derive, down to the text menus, so it will
+be familiar to its old-time users. It runs in a text-mode terminal, but it makes use of
+Unicode, the mouse works, plots use OpenGL, and the editor supports tab completion,
+undo/redo, and access to the system clipboard. The language and built-in functions are
+compatible with Derive 6 wherever possible.
 
 ## Installing
 
