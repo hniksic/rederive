@@ -219,6 +219,27 @@ def check(page):
     assert read(
         "flat.element.classList.contains('current') && document.activeElement === flat.element"
     )
+
+    # Dragging takes focus from the terminal. The pane keeps its own keys and
+    # passes unused ones to the gallery, including Enter when there's no trace.
+    run(r"""
+session.windows[1].close()
+session.windows[2].close()
+from rederive.web.boot import PageApp
+app = next(o for o in gc.get_objects() if type(o) is PageApp)
+app.call_next(app.demonstrate, 'gallery.mth', True, 'x*y\n\nx^2\n')
+""")
+    for selector, key in ((".plot-card", "Space"), (".u-over", "Enter")):
+        box = page.locator(selector).bounding_box()
+        page.mouse.move(box["x"] + 80, box["y"] + 100)
+        page.mouse.down()
+        page.mouse.move(box["x"] + 150, box["y"] + 100, steps=4)
+        page.mouse.up()
+        press("Shift")
+        press("ArrowRight")
+        assert read("document.activeElement.matches('.plot-pane')")
+        press(key)
+    wait("!rederive.solids.panes.size && !rederive.plots.panes.size")
     assert not errors, errors
 
 

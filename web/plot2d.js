@@ -329,8 +329,7 @@ class Pane {
     // When and where the last click on the picture was, which is how the second
     // one is known to be the second.
     this.doubling = null;
-    // Whether a demonstration step is showing here, which makes a click on the
-    // picture the program's next step rather than a gesture of the pane's own.
+    // Clicks on the picture and unused keys advance a demonstration.
     this.stepping = false;
     // Where the legend card was last put, so that a frame which did not move the
     // picture's corner does not touch the DOM.
@@ -1987,8 +1986,7 @@ class Pane {
 
   // The gestures first, since they are what a key means while a marker is up
   // and are named by no entry of any menu; then the ladder, which is the keys
-  // the description says this pane answers to. A key that is in neither is left
-  // to the browser.
+  // the description says this pane answers to. A demonstration gets the unused keys.
   _pressed(event) {
     // A key typed into a field stays in the field it was typed into, which is
     // the bargain the desktop's toolbar fields make as well. The fields stop
@@ -2004,7 +2002,7 @@ class Pane {
     }
     // Escape stops tracing, and closes the pane when there is nothing to stop, as
     // Q does.
-    if (key === 'Enter' || key === 'Escape') {
+    if ((key === 'Enter' && this.tracing !== null) || key === 'Escape') {
       event.preventDefault();
       if (key === 'Enter') this.sendHome();
       else if (this.tracing !== null) this._traceOff();
@@ -2028,6 +2026,9 @@ class Pane {
     if (command !== null) {
       event.preventDefault();
       this.say.command(command, null);
+    } else if (this.stepping && controls.stepKey(event)) {
+      event.preventDefault();
+      this.say.stepped();
     }
   }
 

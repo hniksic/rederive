@@ -1069,6 +1069,18 @@ def test_a_tool_button_takes_the_keyboard_back_before_its_command_runs(module):
     assert run.index("this.element.focus()") < run.index("this.say.command(")
 
 
+@pytest.mark.parametrize("module", ("plot2d.js", "plot3d.js"))
+def test_a_drag_leaves_the_demo_pane_responsible_for_unused_keys(module):
+    """After a pan or rotation the pane has focus. Plot commands still take
+    precedence, but Space and Enter must reach the waiting demonstration.
+    """
+    pressed = _method((PAGE / module).read_text(encoding="utf-8"), "_pressed")
+    assert "else if (this.stepping" in pressed
+    assert pressed.index("this.say.command(") < pressed.index("this.say.stepped()")
+    if module == "plot2d.js":
+        assert "key === 'Enter' && this.tracing !== null" in pressed
+
+
 def test_the_wheel_zooms_by_how_far_it_was_turned_rather_than_once_per_event():
     """Wheel zoom scales with scroll distance, not the number of events.
 

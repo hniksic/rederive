@@ -276,8 +276,7 @@ class Solid {
     this.spinning = null;
     // What stays said as the plots are drawn: which names got sliders.
     this.note = '';
-    // Whether a demonstration step is showing here, which makes a click on the
-    // picture the program's next step.
+    // Clicks on the picture and unused keys advance a demonstration.
     this.stepping = false;
     // Where the camera stood before a demonstration step that came with a camera
     // of its own, until a step without one turns back to it: the position and
@@ -1602,6 +1601,9 @@ class Solid {
     if (command !== null) {
       event.preventDefault();
       this.say.command(command, null);
+    } else if (this.stepping && controls.stepKey(event)) {
+      event.preventDefault();
+      this.say.stepped();
     }
   }
 }

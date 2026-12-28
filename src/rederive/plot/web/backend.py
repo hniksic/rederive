@@ -583,7 +583,7 @@ class Pane(FlatWindow, SlidingPane):
         self.session.touched(self.number)
 
     def stepped(self) -> None:
-        """Step the demonstration after a click on the picture of its step.
+        """Advance the demonstration on a click or a key the pane doesn't use.
 
         The page sends this only while a step is showing, and the app drops it once the
         demonstration is over.
@@ -1393,7 +1393,7 @@ class Solid(SolidWindow, SlidingPane):
         self.session.touched(self.number)
 
     def stepped(self) -> None:
-        """Step the demonstration after a click on the picture of its step.
+        """Advance the demonstration on a click or a key the pane doesn't use.
 
         The page sends this only while a step is showing, and the app drops it once the
         demonstration is over.

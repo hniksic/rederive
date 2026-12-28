@@ -70,6 +70,19 @@ export function pressed(commands, event) {
   return null;
 }
 
+// A drag leaves the pane holding the keyboard. An unused key there steps a
+// demonstration, but buttons keep their activation keys and the browser keeps
+// Tab and shortcuts such as Ctrl+C, which must still raise a copy event.
+const NON_STEPS = new Set([
+  'Tab', 'Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'NumLock',
+  'ScrollLock', 'Dead', 'Unidentified',
+]);
+
+export function stepKey(event) {
+  return event.target === event.currentTarget && !event.isComposing &&
+    !event.ctrlKey && !event.altKey && !event.metaKey && !NON_STEPS.has(event.key);
+}
+
 // Which control a page event of this name is, or null where none of them is
 // heard that way. Copy image is the whole of the list, and which event carries
 // it is the description's to say rather than this file's to know.
