@@ -1883,6 +1883,9 @@ TRIGONOMETRY = [
     ("APPROX(SIN(x) + ASIN(y))", "SIN(x) + ASIN(y)", Context(angle=Angle.DEGREE)),
     ("APPROX(2*ASIN(y))", "2*ASIN(y)", Context(angle=Angle.DEGREE)),
     # A phase is an angle, in the same unit as the inverse trig functions.
+    ("PHASE(x - #i)", "ATAN(x) - 90 DEG", Context(angle=Angle.DEGREE)),
+    ("PHASE(x + #i*y)", "PHASE(x + #i*y)", COMPLEX_X),
+    ("ATAN(1, x)", "ATAN(1, x)", COMPLEX_X),
     ("PHASE(#i)", "90 DEG", Context(angle=Angle.DEGREE)),
     ("PHASE(-1 - #i)", "-135 DEG", Context(angle=Angle.DEGREE)),
     # `deg` is pi/180 in either mode; in degree mode an angle in degrees stays one.
@@ -2778,6 +2781,28 @@ _EXPAND = Context(logarithm=Direction.EXPAND)
 #: again into a logarithm whose coefficient they are whole multiples of. One case per
 #: mechanism and direction, and the inputs that took Simplify more than one pass before.
 LOGARITHM_SUMS = [
+    # Conjugate arguments have opposite phases except on the negative real axis.
+    # At x = -1, y = 0 both principal logarithms contribute #i*pi.
+    ("LN(x+#i) + LN(x-#i)", "LN(x^2 + 1)", None),
+    ("LN(x+#i*y) + LN(x-#i*y)", "LN(x - #i*y) + LN(x + #i*y)", None),
+    ("LN(x^2+#i*y) + LN(x^2-#i*y)", "LN(x^4 + y^2)", None),
+    ("LN(x^2+#i/y) + LN(x^2-#i/y)", "LN(x^4 + 1/y^2)", None),
+    ("LN(2+#i) + LN(2-#i)", "LN(5)", None),
+    ("LN(#i*(x+1)) + LN(-#i*(x+1))", "2*LN(ABS(x + 1))", _COLLECT),
+    (
+        "LN(x+2*#i*(y^2+1)) + LN(x-2*#i*(y^2+1))",
+        "LN(x^2 + 4*(y^2 + 1)^2)",
+        None,
+    ),
+    ("LN(x+#i) + LN(x-#i)", "LN(x - #i) + LN(x + #i)", COMPLEX_X),
+    ("LN(x+#i) - LN(x-#i)", "-LN(x - #i) + LN(x + #i)", None),
+    ("2*LN(x+2*#i) + 2*LN(x-2*#i) - LN(x^2+4)", "LN(x^2 + 4)", None),
+    # An unpaired complex constant keeps its own logarithm. Moving a half inside a
+    # complex logarithm can introduce nested radicals.
+    ("LN(2+#i) + LN(3)", "LN(3) + LN(2 + #i)", None),
+    ("LN(2+#i)/2", "LN(2 + #i)/2", _COLLECT),
+    ("LN(x+#i)/2", "LN(x + #i)/2", _COLLECT),
+    ("a*(b*LN(y+#i)+c)+a*b*LN(x)", "a*(b*LN(x) + b*LN(y + #i) + c)", None),
     # Collect coefficients before joining. The two logs first meet
     # in the constant term or in the coefficient of x.
     ("(x+1)*LN(2)-x*LN(2)+LN(3)", "LN(6)", None),

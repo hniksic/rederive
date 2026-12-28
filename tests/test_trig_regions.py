@@ -110,9 +110,12 @@ def test_phase_collection_requires_a_nonzero_real_vector():
     for coefficient in (b, sp.I):
         value = a * sp.sin(t) + coefficient * sp.cos(t)
         assert region(value, collect) == value
-    assert region(a * sp.sin(t) + sp.cos(t), collect) == (
-        sp.sqrt(a**2 + 1) * sp.sin(t + sp.atan2(1, a))
-    )
+    for text, answer in (
+        ("x*SIN(t) + COS(t)", "SQRT(x^2 + 1)*COS(t - ATAN(x))"),
+        ("x*SIN(t) - COS(t)", "-SQRT(x^2 + 1)*COS(ATAN(x) + t)"),
+    ):
+        assert simp(text, collect) == answer
+        assert simp(answer, collect) == answer
 
 
 def test_a_polynomial_linear_in_one_tangent_needs_no_shifted_angles():

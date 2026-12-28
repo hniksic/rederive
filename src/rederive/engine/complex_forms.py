@@ -432,7 +432,7 @@ def _symbolic_root_in_rectangular(power: sp.Pow) -> sp.Basic:
     `-#i*SQRT(-a)`. The parts must be real as written, each term of the sum real or
     `#i` times a real, so that taking them apart introduces no `RE` or `IM`.
     """
-    parts = _plain_parts(power.base)
+    parts = plain_parts(power.base)
     if parts is None:
         return power
     real, imaginary = parts
@@ -452,20 +452,24 @@ def _symbolic_root_in_rectangular(power: sp.Pow) -> sp.Basic:
     return half * sp.sqrt(modulus + real) + sp.I * sign * half * sp.sqrt(modulus - real)
 
 
-def _plain_parts(total: sp.Add) -> tuple[sp.Basic, sp.Basic] | None:
-    """The real and imaginary parts of a sum whose every term is real or `#i` times a
-    real, both present, or None."""
+def plain_parts(value: sp.Basic) -> tuple[sp.Basic, sp.Basic] | None:
+    """Read a visible imaginary part without introducing RE or IM calls.
+
+    Each term must be real or #i times a real wherever the argument is defined.
+    """
+    if not value.has(sp.I):
+        return None
     real: list[sp.Basic] = []
     imaginary: list[sp.Basic] = []
-    for term in total.args:
+    for term in sp.Add.make_args(value):
         coefficient = term.as_coefficient(sp.I)
-        if coefficient is not None and coefficient.is_extended_real is True:
+        if coefficient is not None and real_where_defined(coefficient):
             imaginary.append(coefficient)
-        elif term.is_extended_real is True:
+        elif real_where_defined(term):
             real.append(term)
         else:
             return None
-    if not (real and imaginary):
+    if not imaginary:
         return None
     return sp.Add(*real), sp.Add(*imaginary)
 
@@ -516,17 +520,15 @@ def _as_exponential(power: sp.Pow) -> sp.Basic:
     return sp.exp(sp.expand(power.exp * sp.log(power.base)))
 
 
-def _imaginary_phase(expression: sp.Basic) -> sp.Basic | None:
-    if not isinstance(expression, sp.arg):
+def _phase(argument: sp.Basic) -> sp.Basic | None:
+    """Keep both coordinates when the point can cross the negative real axis."""
+    parts = plain_parts(argument)
+    if parts is None:
         return None
-    coefficient, rest = expression.args[0].as_coeff_Mul()
-    imaginary = [factor for factor in sp.Mul.make_args(rest) if factor is sp.I]
-    if len(imaginary) != 1:
-        return None
-    real = coefficient * rest / sp.I
-    if not real_where_defined(real):
-        return None
-    return sp.pi * sp.sign(real) / 2
+    real, imaginary = parts
+    if real == 0:
+        return sp.pi * sp.sign(imaginary) / 2
+    return sp.atan2(imaginary, real)
 
 
 def _is_complex_constant(expression: sp.Basic) -> bool:
@@ -595,7 +597,7 @@ def head(node: sp.Basic) -> sp.Basic:
     if isinstance(node, (sp.re, sp.im)):
         return bounded(node, _parts_of_powers)
     if isinstance(node, sp.arg):
-        phase = _imaginary_phase(node)
+        phase = _phase(node.args[0])
         return node if phase is None else phase
     if _is_complex_constant(node):
         return bounded(node, _principal_value)

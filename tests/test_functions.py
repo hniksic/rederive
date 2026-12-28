@@ -424,7 +424,10 @@ COMPLEX_SIGNS = [
     ("PHASE(#i*x)", "pi*SIGN(x)/2"),
     ("PHASE(-3*#i*x)", "-pi*SIGN(x)/2"),
     ("PHASE(#i*(x + 1))", "pi*SIGN(x + 1)/2"),
-    ("PHASE(x + #i)", "PHASE(x + #i)"),
+    ("PHASE(x + #i*y)", "ATAN(y, x)"),
+    ("PHASE(x + #i/y)", "ATAN(1/y, x)"),
+    ("PHASE(x + #i)", "pi/2 - ATAN(x)"),
+    ("IM(LN(x - #i))", "ATAN(x) - pi/2"),
 ]
 
 

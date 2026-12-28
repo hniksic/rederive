@@ -521,8 +521,11 @@ which factors appear in the numerator. Reversing this orientation
 preserves membership, so the writer need only partition the row once.
 
 A logarithm row separates unknown phases, positive factors, rational
-valuations and the remaining constant. The rational part uses a fixed
-table of small primes. On this support the rational gcd of the weights
+valuations and the remaining constant. Equal weights on conjugate
+arguments contribute the logarithm of their squared modulus when the
+arguments cannot lie on the negative real axis. On that axis both
+principal phases are π. The rational part uses a fixed table of small
+primes. On this support the rational gcd of the weights
 determines a common scale and relatively prime integer exponents.
 Multiplication into a reduced fraction is reversible by trial division
 over the same table. The remaining large factors have no such inverse

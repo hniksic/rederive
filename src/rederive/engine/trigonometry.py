@@ -180,7 +180,7 @@ def _inverse(node: sp.Basic, context: Context) -> sp.Basic:
     if triangle is not None:
         return triangle
     if isinstance(node, sp.atan2):
-        return _positive_phase(node)
+        return _axis_phase(node)
     return arc_off_the_line(node)
 
 
@@ -718,7 +718,10 @@ def _phase_angle(angle: sp.Basic, coefficients: dict) -> sp.Basic:
         scale, u, v = cofactors(a, b) or (sp.S.One, a, b)
         radius = u**2 + v**2
         if real_where_defined(u) and real_where_defined(v) and positivity.positive(radius):
-            return scale * sp.sqrt(radius) * sp.sin(angle + sp.atan2(v, u))
+            phase = sp.atan2(v, u)
+            if isinstance(phase, sp.atan2):
+                phase = _axis_phase(phase)
+            return scale * sp.sqrt(radius) * sp.sin(angle + phase)
     return a * sp.sin(angle) + b * sp.cos(angle)
 
 
@@ -1221,9 +1224,11 @@ def half_angle_root(power: sp.Pow) -> sp.Basic:
     return power
 
 
-def _positive_phase(call: sp.atan2) -> sp.Basic:
-    """The angle of a provably positive or negative real value."""
+def _axis_phase(call: sp.atan2) -> sp.Basic:
+    """Measure from the imaginary axis for a unit ordinate, or locate a real point."""
     ordinate, abscissa = call.args
+    if ordinate in (1, -1) and real_where_defined(abscissa):
+        return ordinate * (sp.pi / 2 - sp.atan(abscissa))
     if ordinate == 0:
         if positivity.positive(abscissa):
             return sp.S.Zero

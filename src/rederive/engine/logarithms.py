@@ -16,6 +16,7 @@ from typing import NamedTuple
 import sympy as sp
 
 from rederive.engine import positivity
+from rederive.engine.complex_forms import plain_parts
 from rederive.engine.conjugates import conjugates, minuses
 from rederive.engine.context import Branch, Context, Direction, Precision
 from rederive.engine.coordinates import Calls, Coordinate, factorization
@@ -248,13 +249,7 @@ class LogView:
 
         result = read(value, sp.S.One, sp.S.One, 0)
         for cells in rows.values():
-            if any(cell.column.positive for cell in cells):
-                self._emit(cells)
-            else:
-                # Equal columns have already been collected. Distinct
-                # unknown phases cannot be combined, even within a row.
-                for cell in cells:
-                    self._emit([cell])
+            self._emit(cells)
         # Children precede their parents. Rebuilding the stored factors
         # closes each coefficient once, including its non-logarithmic part.
         for terms, factor, k, child in products:
@@ -263,13 +258,10 @@ class LogView:
 
     def _emit(self, cells: list[_Cell]) -> None:
         """Join a complete row where its outermost contribution stood."""
-        place = min(cells, key=lambda cell: cell.depth)
         row = _Logarithms(self.branch, self.direction)
         for cell in cells:
             base, positive = cell.column
             amount = cell.scale * cell.weight
-            # Columns already name primitive, oriented bases. No split
-            # or conjugate operation belongs on this side of arithmetic.
             if not positive:
                 _add(row.unknown, base, amount)
             elif base.is_Rational:
@@ -277,8 +269,16 @@ class LogView:
             else:
                 _add(row.positive, base, amount)
 
+        paired = len(row.unknown) > 1 and row.pair_conjugates(self.finish)
+        if len(cells) > 1 and not (paired or row.positive or row.numbers):
+            # Independent unknown phases stay in their original products.
+            for cell in cells:
+                self._emit([cell])
+            return
+
         # Emit one coefficient for the entire row. Separate products
         # would expose a common factor only on a second collection.
+        place = min(cells, key=lambda cell: cell.depth)
         closed = row.closed(self.finish)
         joined = sp.Add(*_rejoined(closed, self.direction, self.branch, self.finish))
         place.terms.append(sp.Mul(place.factor, 1 / place.scale, joined))
@@ -326,16 +326,18 @@ class _Logarithms:
         self.branch = branch
         self.direction = direction
 
-    def split(self, argument: sp.Basic, finish: Finish) -> None:
+    def split(
+        self, argument: sp.Basic, finish: Finish, coefficient: sp.Basic = sp.S.One,
+    ) -> None:
         """Take `LN(argument)` apart: every factor proved positive comes
         out, as a positive base or a rational, and what is left is one argument of
         unknown sign. For a positive `p`, `LN(p^e*u)` is `e*LN(p) + LN(u)` whatever `u`
         is, since multiplying by a positive number keeps the argument of `u`."""
-        coefficient = sp.S.One
         rest = self._taken(argument, coefficient)
         if rest == 1:
             return
-        if rest.is_number:
+        # A complex constant such as 2 + i can still meet its conjugate.
+        if rest.is_number and not (rest.is_Add and rest.has(sp.I)):
             self.others.append(coefficient * sp.log(rest))
             return
         if positivity.positive(rest):
@@ -466,8 +468,44 @@ class _Logarithms:
             return self._taken(written, scale)
         return primitive
 
+    def pair_conjugates(self, finish: Finish) -> bool:
+        """Combine conjugate arguments of equal weight and report whether any paired.
+
+        At a negative real point both principal phases are pi. Require a nonzero
+        imaginary part or a nonnegative real part to exclude it.
+        """
+        # Compare coordinates. Rebuilding the partner can distribute a coefficient,
+        # e.g. 2*i*(y²+1) becomes i*(2*y²+2).
+        pending = {}
+        paired = False
+        for base, amount in tuple(self.unknown.items()):
+            if not base.has(sp.I):
+                continue
+            parts = plain_parts(_laurent(base))
+            if parts is None:
+                continue
+            real, imaginary = parts
+            partner = pending.pop((real, -imaginary, amount), None)
+            if partner is None:
+                pending[real, imaginary, amount] = base
+                continue
+            if not (positivity.nonzero(imaginary) or positivity.nonnegative(real)):
+                continue
+            square = real**2 + imaginary**2
+            if not expands_within_reach(square):
+                continue
+            del self.unknown[base], self.unknown[partner]
+            self.split(finish(square), finish, amount)
+            paired = True
+        return paired
+
     def closed(self, finish: Finish) -> _Row:
         """Complete the constant part before any symbolic host receives it."""
+        # Unpaired complex constants keep their own logarithm. They cannot absorb
+        # another factor or acquire a radical from a fractional coefficient.
+        for base in tuple(self.unknown):
+            if base.is_number:
+                self.others.append(self.unknown.pop(base) * sp.log(base))
         constants = {
             b: k for b, k in self.positive.items() if k and not b.free_symbols and _has_root(b)
         }
@@ -618,9 +656,10 @@ def _rejoined(
     coefficient is a multiple of its own that the direction takes, a whole one under
     Auto: `LN(x) + LN(q^2 + 1)` is `LN(x*(q^2 + 1))`, `LN(x) + 3*LN(q^2 + 1)/2` stays,
     and `LN(x)/2 + LN(q^2 + 1)` is `LN(x*(q^2 + 1)^2)/2`. A fraction left outside would
-    put a root in the argument, which the split takes out again. Collect first writes
-    `k*LN(u)` as `LN(u^k)` for principal powers with `k` in (-1, 1), and takes any
-    power of a positive base: `LN(x)/2 + LN(y^2 + 1)` is `LN(SQRT(x)*(y^2 + 1))`.
+    put a root in the argument, which the split takes out again. Collect can write
+    `k*LN(u)` as `LN(u^k)` for principal powers with `k` in (-1, 1) and takes any
+    power of a positive base. It gives `LN(SQRT(x)*(y^2 + 1))` for `LN(x)/2 + LN(y^2 + 1)`
+    but keeps the half outside `LN(x + #i)/2` to avoid nested radicals.
 
     A base goes to the argument that takes it to the lowest power, then to the one of
     highest degree, which is written first (under Collect, one of coefficient 1 first):
@@ -674,11 +713,12 @@ def _rejoined(
     # multiplicity it is written with: `k*LN(u)` is `LN(u^k)` under Collect.
     hosts = []
     for u, k in row.phases:
-        # Keep a negative phase intact. Its principal power can introduce
-        # a complex scalar. An odd-denominator real root does not even
-        # have the phase of a fractional principal logarithm.
+        # A negative base can introduce a complex scalar, and a complex square
+        # root can expand into nested radicals. An odd-denominator real root
+        # need not have the phase of a fractional principal logarithm.
         if (
             fractions and _small_rational(k) and -1 < k < 1
+            and not (k.q == 2 and u.has(sp.I))
             and not u.is_nonpositive and not (branch is Branch.REAL and k.q % 2)
         ):
             hosts.append((u**k, sp.S.One))
