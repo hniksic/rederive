@@ -5,6 +5,9 @@ Run from the repository root, against what the spec left in `dist`:
 
     uv run python packaging/smoke.py dist/rederive
 
+To check the script against the current UI without building a bundle, run
+`uv run pytest -n0 tests/test_smoke.py`. It drives the same session on Unix.
+
 A bundle that imports cleanly can still be missing files that are only read later: the
 help text, the engine's dependencies, the stylesheet. So these checks drive the real
 program through a terminal, each covering one way the bundle can be wrong:
@@ -394,7 +397,9 @@ def session_checks(binary: Path) -> None:
         report("first frame", "the stylesheet was found")
 
         terminal.type("H")
-        terminal.wait_for("Pages in this topic")
+        # A topic title comes from the bundled Markdown. The dialog's own
+        # labels tell us nothing about the files, and the intro text changes.
+        terminal.wait_for("Basics")
         report("help", "the help topics were found")
         terminal.escape()
 

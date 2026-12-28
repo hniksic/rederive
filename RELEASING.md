@@ -71,6 +71,11 @@ tag, which builds the tagged source with master's workflow. That works only when
 fault is in the workflow; if it is in the tagged source, the way out is a new patch
 release.
 
+The ordinary test suite runs the smoke script against the checkout. On Unix it
+drives the same terminal session as the release binaries, so a change to a prompt,
+Help or a displayed answer can be caught before packaging. To run just that check
+locally, use `uv run pytest -n0 tests/test_smoke.py`.
+
 Run the build by hand on master before tagging. `build.yml` has a `workflow_dispatch`
 trigger for it, it takes the same three platforms through the same checks, and it makes
 no release and publishes no page - the two last jobs want a tag. What that buys is
