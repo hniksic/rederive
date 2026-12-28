@@ -11,8 +11,8 @@ match it exactly; both come from the single argument here, so they can't disagre
 The tag is annotated, since `git describe` and the release page want its tagger, date
 and message.
 
-The rest of the procedure (running the build on master first, attaching artifacts) is
-manual. `--push` starts the release workflow, so it is opt-in.
+Run the build on master by hand first. `--push` starts publication of the web build
+and native downloads, so it is opt-in.
 """
 
 from __future__ import annotations

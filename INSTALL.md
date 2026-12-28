@@ -9,6 +9,10 @@ and newer on Linux, macOS 13 and newer, Windows 10 and newer. They are a bit ove
 hundred megabytes to download. From source, Rederive asks for Python 3.14 and nothing
 else.
 
+The download links below follow the latest version available on all three platforms.
+A newer version may already be live in the browser or available for your platform
+on the [releases page](https://github.com/hniksic/rederive/releases).
+
 ## Trying it out
 
 Download one file and run it. It needs no Python and installs nothing, and you uninstall

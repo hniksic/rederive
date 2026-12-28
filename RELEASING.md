@@ -17,11 +17,10 @@ Names carry no version, so that INSTALL.md's
 Plus `install.sh`, which the Unix instructions pipe into `sh`, and
 `SHA256SUMS` over everything.
 
-The web build is the release artifact most users run: it is hosted rather than
-attached, at <https://hniksic.github.io/rederive/>, and every release replaces what
-is there. A release is out when that page names its version, not when the GitHub
-release exists. README links to the page, so it has to name the same version the
-rest of the table does.
+Most users run the [web build](https://hniksic.github.io/rederive/). It carries a
+wheel built from the tagged source and ships independently of the downloads.
+The site's [manifest](https://hniksic.github.io/rederive/manifest.json) names the
+version being served.
 
 ## Procedure
 
@@ -36,9 +35,6 @@ git push origin v<version>
 The tag is annotated rather than lightweight, so that it carries a tagger, a date and
 a message of its own - `git describe` considers no other kind, and the message shows
 on the release page beside the generated notes.
-`.github/workflows/build.yml` refuses a tag that does not match that version, then
-builds on all three platforms, checks every build, compiles and test-installs the
-Windows installer, and publishes the release.
 
 `tools/release.py` does those three steps, for convenience and so that the version
 and the tag cannot disagree - both come from its one argument:
@@ -53,35 +49,51 @@ already exists. Pushing is opt-in because it is what starts the workflow; withou
 `--push` it prints the push command and leaves it to be run once the build below has
 been done by hand, which the script cannot check for.
 
-Once the release is up, that workflow calls `.github/workflows/web.yml`, which builds
-the web build, opens it in Chromium and Firefox, and publishes it to GitHub Pages.
-Last rather than beside, and that order is the point: README sends a reader to a page
-that calls itself the latest release, so a build that fails on one platform must
-publish neither. The page carries a wheel built from the tagged source rather than
-anything the release attaches, and its link never changes.
+## Publication and retries
 
-Until that job has published, the release is not done: the binaries are up, but most
-users are still on the previous version. `manifest.json` at the site's root names the
-version being served.
+Pushing a tag starts `.github/workflows/build.yml`. Once the tag matches the
+version in the package, two jobs can start.
 
-If the web job fails after the release has been made, fixing the workflow and
-re-running the job does not help: a re-run uses the workflow as it was at the tag. Fix
-it on master, then run `web.yml` by hand with `publish` checked and `ref` set to the
-tag, which builds the tagged source with master's workflow. That works only when the
-fault is in the workflow; if it is in the tagged source, the way out is a new patch
-release.
+- `web.yml` builds the site, opens it in Chromium and Firefox, then publishes
+  to GitHub Pages if the browser tests pass.
+- **Prepare downloads** creates a public GitHub release for the tag. Linux, macOS
+  and Windows each run the suite, build and check their binaries, test installation
+  and attach their own files as soon as they pass.
+
+GitHub's Latest badge controls all the `latest/download` links at once. Leave it
+on the last complete set while a platform is pending or broken. Once all three
+succeed, **Complete downloads** attaches `install.sh` and `SHA256SUMS` and advances
+Latest. The checksums use the digests of the files GitHub actually serves,
+including files uploaded by earlier attempts. Keep release immutability disabled
+so a published release can accept more files.
+
+A failed job leaves the run red even if other platforms shipped. Enable Actions
+email or web notifications in [notification settings](https://github.com/settings/notifications)
+to hear about failures on runs you trigger. In the Actions tab, rerun the affected
+job or choose **Re-run failed jobs**. GitHub reruns dependent jobs too. A platform
+retry fills in missing downloads and leaves completed uploads alone. A late retry
+can finish an older release without moving Latest or Pages back.
+
+A rerun uses the workflow at the tag. If the web workflow itself needs a fix,
+apply it on master. You can then use master's workflow to publish the tagged
+source by substituting the tag for `v2.6.3` below.
+
+```
+gh workflow run web.yml --ref master -f publish=true -f ref=v2.6.3
+```
+
+A fault in the tagged source calls for a new patch release.
+
+## Local checks and manual builds
 
 The ordinary test suite runs the smoke script against the checkout. On Unix it
 drives the same terminal session as the release binaries, so a change to a prompt,
 Help or a displayed answer can be caught before packaging. To run just that check
 locally, use `uv run pytest -n0 tests/test_smoke.py`.
 
-Run the build by hand on master before tagging. `build.yml` has a `workflow_dispatch`
-trigger for it, it takes the same three platforms through the same checks, and it makes
-no release and publishes no page - the two last jobs want a tag. What that buys is
-finding out that a platform is broken while no tag exists and nothing is public, which
-is the cheap end of the problem. v1.1.0 was tagged without it and macOS failed its
-smoke check twice, leaving a page up for a release that was never made.
+Run `build.yml` by hand on master before tagging. This checks all three native
+platforms and saves the binaries as Actions artifacts. It creates no GitHub
+release and publishes no page.
 
 To build by hand instead - there is no cross-compilation, so this is once per
 platform, from a clean checkout of the tag. On Linux, install `libxcb-cursor0` first:
@@ -108,7 +120,8 @@ $version = uv run python -c "import rederive; print(rederive.__version__)"
 iscc /DAppVersion=$version packaging\rederive.iss
 ```
 
-Attach everything to the GitHub release.
+Attach each platform's checked files to the release for the tag. Once the set is
+complete, attach `install.sh` and `SHA256SUMS` before marking the release Latest.
 
 ## Notes
 

@@ -7,12 +7,8 @@ name: Web build
 # question - author an expression, simplify it, read the answer off the screen -
 # which is the shortest path that goes through every piece.
 #
-# Publishing does not happen on a tag of its own accord. `build.yml` calls this
-# workflow once it has built every platform and made the release, so that a page
-# saying it is the latest release cannot go up before the release it names does.
-# The other way in is by hand, for a build to be put up deliberately. That one
-# can name the tag to build, so that a release whose page failed to go up can be
-# published by the workflow on master rather than by the one frozen into the tag.
+# A validated tag requests publication independently of the native builds.
+# A manual dispatch on master can also publish a tag with master's workflow.
 on:
   push:
     branches: [master]
@@ -41,7 +37,7 @@ on:
 # `inputs` is unset on a push and on a pull request, which reads as false and
 # leaves those cancelling each other as before.
 concurrency:
-  group: web-${{ github.ref }}
+  group: web-${{ github.ref }}-${{ inputs.publish && 'publish' || 'check' }}
   cancel-in-progress: ${{ !inputs.publish }}
 
 jobs:
@@ -97,34 +93,20 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: screens
+          name: screens-${{ github.run_attempt }}
           path: build/shots
           if-no-files-found: ignore
 
-  # Publishing is `build.yml` asking for it at the end of a release, or someone
-  # ticking the box in the Actions tab. Never a push to a branch, never a pull
-  # request, and never a consequence of the smoke test passing on its own: the
-  # gate runs first and a build that a browser could not open is not published,
-  # but passing it is not what decides to put one in front of people.
-  #
-  # Both ways in carry the same input, so the one condition covers them. It has
-  # to be the input rather than the event: inside a called workflow the event is
-  # the caller's - a tag reads as `push` here - and there is no event name that
-  # means "was called".
-  #
-  # Between releases the page therefore sits at the last tag while master moves
-  # on, which is what makes the README link mean the release it claims to be.
-  #
-  # Building the site and deploying it are two jobs, as in GitHub's own Pages
-  # workflows. `deploy-pages` finds the site by listing the run's artifacts, and
-  # GitHub can be slow to list one that has just been uploaded: asked in the same
-  # job a second after the upload, it has answered that there is none. A job of its
-  # own starts some time afterwards, which gives the listing that time to catch up,
-  # and if it fails anyway it can be rerun alone - rerunning the upload too leaves
-  # the run with two artifacts of the one name, which `deploy-pages` also refuses.
+  # Only the release workflow and an explicit manual request set publish.
+  # Keep the upload separate from deployment so a delay listing artifacts can
+  # be retried on its own. Each build attempt has a distinct artifact name,
+  # which a retry of just the deployment inherits from the successful build.
   build-pages:
     name: Build for GitHub Pages
     needs: smoke
+    outputs:
+      artifact: ${{ steps.site.outputs.artifact }}
+      version: ${{ steps.site.outputs.version }}
     if: inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -152,6 +134,12 @@ jobs:
       - name: Build the web version
         run: uv run --no-sync python tools/build_web.py
 
+      - id: site
+        run: |
+          echo "artifact=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          version=$(jq -er .rederive build/web/manifest.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       # Pages serves this compressed, which is the difference between 24 MB and
       # 64 MB on a first visit. It sets no COOP or COEP headers and needs to set
       # none: there is no `SharedArrayBuffer` here, so nothing on the page asks
@@ -159,6 +147,7 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: build/web
+          name: ${{ steps.site.outputs.artifact }}
 
   publish:
     name: Publish to GitHub Pages
@@ -166,11 +155,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
+      contents: read
       pages: write
       id-token: write
-    # One deploy at a time across every run of this workflow, and none of them
-    # cancelled: a tag and a hand-started publish that meet queue rather than
-    # race, and neither is stopped halfway through writing a site.
+    # Check the version actually built, including on manual runs where the
+    # workflow ref can differ from the site ref. Do this under the deploy lock.
     concurrency:
       group: pages
       cancel-in-progress: false
@@ -178,7 +167,21 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v9.0.0
       - uses: actions/configure-pages@v6
+        id: pages
+
+      - name: Check for a newer deployment
+        id: check
+        env:
+          SITE: ${{ steps.pages.outputs.base_url }}
+          VERSION: ${{ needs.build-pages.outputs.version }}
+        run: |
+          uv run --no-project --with packaging python tools/publish.py web "$SITE" "$VERSION"
 
       - id: deployment
+        if: steps.check.outputs.publish == 'true'
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build-pages.outputs.artifact }}
