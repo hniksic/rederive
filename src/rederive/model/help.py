@@ -52,8 +52,7 @@ from rederive import library
 from rederive.model.settings import DIALOGS, Settings
 from rederive.syntax import names
 
-#: The topic files, by stem, in reading order: the order of the topic tree, and the
-#: order paging runs through the pages.
+#: The topic files, by stem, in the order of the topic tree.
 ORDER = (
     "basics",
     "entering",
@@ -246,12 +245,6 @@ class Document:
 
     def page(self, address: str) -> Page | None:
         return self.by_address.get(address)
-
-    def step(self, address: str, direction: int) -> Page | None:
-        """The page after `address` in reading order (before, for -1), or None."""
-        page = self.by_address[address]
-        index = self.pages.index(page) + direction
-        return self.pages[index] if 0 <= index < len(self.pages) else None
 
     def resolve(self, href: str) -> Place | None:
         """Where a `help:` or `name:` link lands, or None if it lands nowhere."""

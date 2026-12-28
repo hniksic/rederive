@@ -2,7 +2,7 @@
 
 Up and Down preview the visible entries. Enter and Right expand a topic, move
 to its first page if already expanded, or focus the reader on a page. Left
-returns to the tree or folds a topic. Page Up and Page Down carry on across pages.
+returns to the tree or folds a topic. Page Up and Page Down scroll within the page.
 Backspace returns to the previous view, including its scroll position and selection.
 
 Search with /. Up and Down preview results without adding them to history. Enter
@@ -33,6 +33,8 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from rich.cells import cell_len
+from rich.segment import Segment
+from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
@@ -41,6 +43,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.geometry import Region, Size
 from textual.screen import ModalScreen
+from textual.strip import Strip
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Input, Label, OptionList, Static
@@ -233,10 +236,9 @@ class FenceCode(Label):
 class HelpTable(MarkdownBlock):
     """A table, drawn as lines of text rather than a grid of widgets.
 
-    Each column is as wide as its widest cell if the table fits the pane. If it
-    doesn't, the last column, where the descriptions are, takes what the others leave,
-    and they narrow to leave it at least half. Cells wrap within their column. A rule
-    under the header, in the frame color, is the only line drawn.
+    Columns take their natural widths when the table fits. Otherwise we reserve
+    half the room for descriptions where possible. In two-column tables a long
+    name can take a line of its own above the indented description.
     """
 
     #: Columns between two cells.
@@ -304,10 +306,17 @@ class HelpTable(MarkdownBlock):
         if self._made == made:
             return self._lines
         styles = self.app.palette.styles  # type: ignore[attr-defined]
-        widths = _fitted(self.headers, self.rows, width, self.GAP)
-        lines: list[Content] = []
         header = "option-highlight" if self.found == 0 else "option"
-        lines += _row(self.headers, widths, self.GAP, styles[header] + " bold")
+        # A title spans both columns and doesn't count towards either width.
+        title = len(self.headers) == 2 and not self.headers[1].plain
+        labels = [Content(), Content()] if title else self.headers
+        widths = _fitted(labels, self.rows, width, self.GAP)
+        lines = _row(
+            self.headers[:1] if title else self.headers,
+            [width] if title else widths,
+            self.GAP,
+            styles[header] + " bold",
+        )
         rule = "\N{BOX DRAWINGS LIGHT HORIZONTAL}" * width
         lines.append(Content.styled(rule, styles["frame"]))
         self.row_lines = {}
@@ -385,7 +394,7 @@ def _fitted(
     least = [
         max(
             (
-                max((len(word) for word in row[column].plain.split()), default=1)
+                max((cell_len(word) for word in row[column].plain.split()), default=1)
                 for row in cells
                 if column < len(row)
             ),
@@ -399,6 +408,9 @@ def _fitted(
     # needs if that is less: the other columns give up a cell at a time, the widest
     # first, never below their longest word.
     wanted = min(widths[last], max(room // 2, least[last]))
+    if columns == 2 and sum(widths) > room and room > wanted:
+        left = _name_width(rows, headers[0].cell_length, room - wanted, room)
+        return [left, min(widths[1], room - left)]
     while sum(widths[:last]) + wanted > room:
         shrinkable = [
             column for column in range(last) if widths[column] > least[column]
@@ -413,16 +425,43 @@ def _fitted(
     return widths
 
 
+def _name_width(
+    rows: list[list[Content]], label: int, widest: int, room: int
+) -> int:
+    """Choose the shortest table, breaking ties in favor of more side-by-side rows."""
+    # Widening the column only helps when another name fits. Longer names use
+    # the full table width, so their height is independent of the split.
+    candidates = {
+        name.cell_length for name, _ in rows if label <= name.cell_length <= widest
+    }
+
+    def score(left: int) -> tuple[int, int]:
+        right = room - left
+        extra = separate = 0
+        for name, description in rows:
+            if name.cell_length > left:
+                separate += 1
+            if description.cell_length > right:
+                extra += len(description.wrap(right)) - 1
+        return separate + extra, separate
+
+    # If every name stands alone, only the header and gap need space on the left.
+    return min(candidates, key=score, default=min(label, widest))
+
+
 def _row(
     cells: list[Content], widths: list[int], gap: int, style: str, width: int = 0
 ) -> list[Content]:
     """The lines of one table row, its cells wrapped to their columns."""
+    lines: list[Content] = []
+    if width and len(widths) == 2 and cells[0].cell_length > widths[0]:
+        lines = _row(cells[:1], [width], gap, style, width)
+        cells = [Content(), cells[1]]
     wrapped = [
         cell.wrap(column) if column else [Content()]
         for cell, column in zip(cells, widths)
     ]
     height = max((len(lines) for lines in wrapped), default=1)
-    lines: list[Content] = []
     for index in range(height):
         parts: list[Content] = []
         for column, (cell, size) in enumerate(zip(wrapped, widths)):
@@ -501,7 +540,7 @@ class Closed:
 
 
 class HelpPage(VerticalScroll, inherit_bindings=False):
-    """The reading pane. Paging past either end turns to the next or previous page.
+    """The reading pane.
 
     Enter acts on the item picked, and F3 inserts it on the line help was opened from.
     """
@@ -511,8 +550,8 @@ class HelpPage(VerticalScroll, inherit_bindings=False):
         Binding("down", "scroll_down", "Scroll down", show=False),
         Binding("home", "scroll_home", "Top", show=False),
         Binding("end", "scroll_end", "Bottom", show=False),
-        Binding("pageup", "turn(-1)", "Page up", show=False),
-        Binding("pagedown", "turn(1)", "Page down", show=False),
+        Binding("pageup", "page_up", "Page up", show=False),
+        Binding("pagedown", "page_down", "Page down", show=False),
         Binding("enter", "screen.act", "Act", show=False),
         Binding("f3", "screen.insert", "Insert", show=False),
         Binding("w", "screen.wrap", "Wrap code", show=False),
@@ -534,15 +573,11 @@ class HelpPage(VerticalScroll, inherit_bindings=False):
         if isinstance(self.screen, HelpScreen):
             self.screen.unpick()
 
-    def action_turn(self, direction: int) -> None:
-        if direction > 0 and self.scroll_y >= self.max_scroll_y:
-            self.screen.turn(1)  # type: ignore[attr-defined]
-        elif direction < 0 and self.scroll_y <= 0:
-            self.screen.turn(-1)  # type: ignore[attr-defined]
-        elif direction > 0:
-            self.scroll_page_down(animate=False)
-        else:
-            self.scroll_page_up(animate=False)
+    def action_page_up(self) -> None:
+        self.scroll_page_up(animate=False)
+
+    def action_page_down(self) -> None:
+        self.scroll_page_down(animate=False)
 
 
 def _line(text: str) -> Text:
@@ -562,6 +597,25 @@ class TopicList(OptionList):
 
     # When reopening help the list has no size until the first layout.
     initial_scroll: int | None = None
+
+    def render_line(self, y: int) -> Strip:
+        """Keep the hover underline on the label and the mouse target on the row."""
+        strip = super().render_line(y)
+        if not any(part.style and part.style.underline for part in strip):
+            return strip
+        text = strip.text
+        label = text.strip()
+        if label.startswith((OPEN, FOLDED, SHOWN)):
+            label = label[2:]
+        start = cell_len(text[:text.index(label)])
+        end = start + cell_len(label)
+
+        def plain(part: Strip) -> Strip:
+            return Strip(Segment.apply_style(part, post_style=Style(underline=False)))
+
+        return Strip.join(
+            [plain(strip.crop(0, start)), strip.crop(start, end), plain(strip.crop(end))]
+        )
 
     def on_resize(self) -> None:
         if self.initial_scroll is not None:
@@ -643,7 +697,7 @@ class HelpScreen(ModalScreen[Closed]):
         self.results: list[helps.Entry] | None = None
         #: The query the results are for.
         self._query = ""
-        self._wanted: tuple[HelpView, bool] | None = None
+        self._wanted: HelpView | None = None
         self.fetching = False
         #: The items of the page shown, found when first wanted, and the one picked.
         self._spots: list[Spot] | None = None
@@ -670,7 +724,7 @@ class HelpScreen(ModalScreen[Closed]):
         self.tree.initial_scroll = self.view.tree_scroll
         self._point(self.view)
         (self.page if self.view.reading else self.tree).focus()
-        self._wanted = (self.view, False)
+        self._wanted = self.view
         self.fetching = True
         await self._load()
 
@@ -785,7 +839,8 @@ class HelpScreen(ModalScreen[Closed]):
         if self.reading:
             if self.view.wrap and self.markdown.query(PlainFence):
                 yield "W", "unwrap"
-            yield "PgUp/PgDn", "page"
+            if self.page.max_scroll_y:
+                yield "PgUp/PgDn", "scroll"
 
     def _tab_selects(self) -> bool:
         """Tab returns to the tree after the final item or below it."""
@@ -849,13 +904,7 @@ class HelpScreen(ModalScreen[Closed]):
             picked=self.spots.index(self.picked) if self.picked is not None else None,
         )
 
-    def go(
-        self,
-        place: helps.Place,
-        at_end: bool = False,
-        *,
-        previous: HelpView | None = None,
-    ) -> None:
+    def go(self, place: helps.Place, *, previous: HelpView | None = None) -> None:
         """Navigate immediately. During rapid navigation only load the last page."""
         if self.document.page(place.address) is None:
             return
@@ -868,13 +917,12 @@ class HelpScreen(ModalScreen[Closed]):
                 result=self.view.result,
                 full=self.view.full,
                 reading=self.reading,
-            ),
-            at_end,
+            )
         )
 
-    def _visit(self, view: HelpView, at_end: bool = False) -> None:
+    def _visit(self, view: HelpView) -> None:
         self._point(view)
-        self._wanted = (view, at_end)
+        self._wanted = view
         if not self.fetching:
             self.fetching = True
             self.run_worker(self._load(), group="help")
@@ -894,7 +942,7 @@ class HelpScreen(ModalScreen[Closed]):
         """Display the latest requested page, then locate the match after layout."""
         try:
             while self._wanted is not None:
-                (view, at_end), self._wanted = self._wanted, None
+                view, self._wanted = self._wanted, None
                 page = self.document.page(view.address)
                 assert page is not None
                 self.picked, self._spots = None, None
@@ -909,7 +957,7 @@ class HelpScreen(ModalScreen[Closed]):
                         block.wrap_code(False)
                 self._mark(view)
                 self._shown()
-                self.call_after_refresh(self._restore, view, at_end)
+                self.call_after_refresh(self._restore, view)
         finally:
             self.fetching = False
 
@@ -945,7 +993,7 @@ class HelpScreen(ModalScreen[Closed]):
                 self._match = block, match.start()
                 return
 
-    def _restore(self, view: HelpView, at_end: bool) -> None:
+    def _restore(self, view: HelpView) -> None:
         if self.view is not view:
             return
         self._shown()
@@ -953,8 +1001,6 @@ class HelpScreen(ModalScreen[Closed]):
             self.action_pan(0)
         if view.scroll is not None:
             self.page.scroll_to(y=view.scroll, animate=False, immediate=True)
-        elif at_end:
-            self.page.scroll_end(animate=False, immediate=True)
         else:
             self._reveal_selection()
         if view.picked is not None and view.picked < len(self.spots):
@@ -988,14 +1034,6 @@ class HelpScreen(ModalScreen[Closed]):
                 text = str(table.render()).splitlines()
                 return [line.rstrip() for line in text[first:last]]
         return []
-
-    def turn(self, direction: int) -> None:
-        """Go on to the next page in reading order (back to the previous for -1)."""
-        page = self.document.step(self.address, direction)
-        while page is not None and not page.source:
-            page = self.document.step(page.address, direction)
-        if page is not None:
-            self.go(helps.Place(page.address), at_end=direction < 0)
 
     # -- the tree ----------------------------------------------------------
 
@@ -1059,7 +1097,8 @@ class HelpScreen(ModalScreen[Closed]):
                 self.go(helps.Place(address), previous=previous)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        """Click to toggle a topic or read a page."""
+        """Click to toggle a topic or show a page. In split view the tree keeps focus.
+        """
         event.stop()
         if self.results is not None:
             self._go_to_result(event.option_index)
@@ -1068,7 +1107,7 @@ class HelpScreen(ModalScreen[Closed]):
             self.go(helps.Place(event.option_id))
         if self.address in self.expanded:
             self.action_topics()
-        else:
+        elif self.address == self._topic() or self.narrow:
             self.action_open()
 
     # -- search ------------------------------------------------------------

@@ -14,7 +14,14 @@ PROGRAM = "f(x) := " + " + ".join(f"x^{n}" for n in range(1, 13))
 @pytest.fixture
 def app(monkeypatch):
     # Exercise scrolling and wrapping independently of the shipped help files.
-    pages = "".join(f"## Page {i}\nBody {i}\n\n" for i in range(1, 17))
+    pages = (
+        "## Page 1\n\n| Modular arithmetic | |\n|---|---|\n"
+        "| `SOLVE_MOD(u, x, m)` | vector of solutions of a linear equation modulo m |\n"
+        "| `CRT(a, m)` | least nonnegative integer with the given remainders |\n"
+        "| `PRIMITIVE_ROOT(n)`, `PRIMITIVE_ROOT(n, a)` | least primitive root "
+        "modulo n, starting the search at a if supplied |\n\n"
+    )
+    pages += "".join(f"## Page {i}\nBody {i}\n\n" for i in range(2, 17))
     pages += "[Details](#more-details)\n\n" + "Text.\n\n" * 20 + "### More details\n\n"
     table = (
         "## Table\n\nName | Description\n--- | ---\n"
@@ -83,10 +90,10 @@ async def test_moving_within_the_visible_tree_does_not_scroll_it(app):
         assert tree.scroll_y == top
         await pilot.click(tree, offset=(3, 3))
         await idle(pilot)
-        assert help.reading and tree.highlighted == top + 3
+        assert tree.has_focus and tree.highlighted == top + 3
         assert tree.scroll_y == top
         # Scroll only once the highlight crosses the top edge.
-        await pilot.press("left", "up", "up", "up")
+        await pilot.press("up", "up", "up")
         assert tree.scroll_y == top
         await pilot.press("up")
         assert tree.scroll_y == top - 1
@@ -159,6 +166,55 @@ async def test_rapid_navigation_displays_the_last_requested_page(app):
         await idle(pilot)
         assert help.tree.highlighted == 9
         assert any("Body 9" in line for line in lines(app))
+
+
+async def test_hover_in_the_margin_underlines_only_the_label(app):
+    async with app.run_test(size=(100, 24)) as pilot:
+        help = await opened(pilot, "help:basics/page-1")
+        tree = help.tree
+        await pilot.press("enter")
+        assert help.reading
+        margin = (tree.scrollable_content_region.width - 1, 2)
+        await pilot.hover(tree, offset=margin)
+        underlined = "".join(
+            part.text
+            for part in tree.render_line(2)
+            if part.style and part.style.underline
+        )
+        assert underlined == "Page 2"
+        await pilot.click(tree, offset=margin)
+        await idle(pilot)
+        assert help.address == "help:basics/page-2" and tree.has_focus
+        assert any("Body 2" in line for line in lines(app))
+
+
+async def test_clicking_a_page_opens_the_reader_when_only_one_pane_fits(app):
+    async with app.run_test(size=(64, 24)) as pilot:
+        help = await opened(pilot, "help:basics/page-1")
+        await pilot.click(help.tree, offset=(5, 2))
+        await idle(pilot)
+        assert help.reading and any("Body 2" in line for line in lines(app))
+
+
+async def test_a_long_name_gets_its_own_line_above_the_description(app):
+    async with app.run_test() as pilot:
+        help = await opened(pilot, "help:basics/page-1")
+        table = help.markdown.query_one(HelpTable)
+        title, _, solve, crt, names, first, second = table.lines(81)
+        assert title.plain == "Modular arithmetic"
+        assert crt.plain.rstrip().endswith("given remainders")
+        assert names.plain.rstrip() == "PRIMITIVE_ROOT(n), PRIMITIVE_ROOT(n, a)"
+        indent = solve.plain.index("vector")
+        assert first.plain.startswith(" " * indent + "least primitive root")
+        assert second.plain.startswith(" " * indent)
+        assert table.row_lines[3] == (4, 7)
+        # With enough room, the description fits beside both signatures.
+        assert len(table.lines(120)) == 5
+        # If all names stand alone, descriptions need only a small indent.
+        narrow = table.lines(18)
+        assert narrow[0].plain == "Modular arithmetic"
+        assert narrow[3].plain.startswith("  vector")
+        assert all(line.cell_length <= 18 for line in narrow)
 
 
 async def test_search_previews_a_wrapped_table_row_and_tab_follows_its_link(app):
@@ -238,18 +294,23 @@ async def test_unwrapped_code_pans_and_rewraps_with_the_selection(app):
         assert app.focused is help.tree and help.picked is None
 
 
-async def test_paging_past_the_edge_waits_for_the_previous_page_layout(app):
+async def test_paging_in_the_reader_stays_on_the_current_page(app):
     async with app.run_test(size=(100, 18)) as pilot:
         help = await opened(pilot, "help:basics/table")
-        await pilot.press("enter")
-        help.page.scroll_end(animate=False, immediate=True)
-        assert help.page.scroll_y == help.page.max_scroll_y > 0
+        await pilot.press("enter", "pageup")
+        await idle(pilot)
+        assert help.address == "help:basics/table" and help.page.scroll_y == 0
         await pilot.press("pagedown")
         await idle(pilot)
-        assert help.address == helps.LINE_EDITING and help.page.scroll_y == 0
+        assert 0 < help.page.scroll_y < help.page.max_scroll_y
+        help.page.scroll_end(animate=False, immediate=True)
+        await pilot.press("pagedown")
+        await idle(pilot)
+        assert help.address == "help:basics/table"
+        assert help.page.scroll_y == help.page.max_scroll_y
         await pilot.press("pageup")
         await idle(pilot)
-        assert help.page.scroll_y == help.page.max_scroll_y > 0
+        assert 0 < help.page.scroll_y < help.page.max_scroll_y
 
 
 async def test_f3_returns_to_the_input_line_and_inserts_at_the_cursor(app):
