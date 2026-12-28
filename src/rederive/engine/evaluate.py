@@ -76,7 +76,7 @@ from sympy.functions.elementary.piecewise import ExprCondPair
 from sympy.logic.boolalg import BooleanAtom
 
 from rederive import library
-from rederive.engine import budget
+from rederive.engine import budget, reach
 from rederive.engine.approximation import approximated, carried, carried_out
 from rederive.engine.branches import RealPower, fixed_sheets
 from rederive.engine.budget import within
@@ -4149,10 +4149,6 @@ _SPECIAL_CALLS = (
 #: A missing native value of a bound variable.
 _NO_VALUE = object()
 
-#: The largest power `^` computes natively, in bits of the base times the exponent: a
-#: bound well below `POWER_BITS`, past which the conversion keeps a power standing.
-_NATIVE_POWER_BITS = 4096
-
 #: The relations, decided between native numbers.
 _HOLDS: dict[str, Callable[[Any, Any], bool]] = {
     "=": operator.eq,
@@ -4655,8 +4651,8 @@ def _product_closure(node: Node) -> Native:
 
 def _binary_closure(node: Node) -> Native:
     """`/`, `^` or `.`: a quotient of native numbers by a nonzero one, and a native
-    number to an integer power, unless the power is zero to a power that isn't
-    positive or bigger than `_NATIVE_POWER_BITS`."""
+    number to an integer power within `reach.POWER_BITS`. The converter handles
+    zero to a nonpositive power and powers above the limit."""
     operator_ = str(node.value)
     first, second = (_native(child) for child in node.children)
 
@@ -4693,7 +4689,7 @@ def _binary_closure(node: Node) -> Native:
                         if type(base) is int
                         else max(abs(base.numerator), base.denominator).bit_length()
                     )
-                    if bits * abs(exponent) <= _NATIVE_POWER_BITS:
+                    if bits * abs(exponent) <= reach.POWER_BITS:
                         if exponent >= 0:
                             raised = base**exponent
                         else:
