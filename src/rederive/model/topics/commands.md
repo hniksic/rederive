@@ -107,6 +107,7 @@ For example, `x :epsilon Real (0, inf)` declares x positive.
 |---|---|
 | Transfer | read, save, print or clear a worksheet |
 | Transfer Load | open a worksheet or read settings, data or definitions |
+| Transfer Load daTa | append matrices and vectors from a text file (`.dat`) |
 | Transfer Merge | append a worksheet to the current one |
 | Transfer Save | save the worksheet, export it or save settings |
 | Transfer Clear | clear expressions, definitions or both |
@@ -124,6 +125,17 @@ without adding expressions to the worksheet. Derive's own
 
 Load and Merge also read Derive for Windows worksheets (`.dfw`) without
 their plots.
+
+**Transfer Load daTa** reads one row per line. Separate numbers with spaces,
+tabs, commas or semicolons and matrices with blank lines. A single row gives
+a vector. This file adds `[[1, 2], [3, 4]]` and `[5, 6]` to the worksheet.
+
+```
+1 2
+3 4
+
+5 6
+```
 
 ## Demos
 
