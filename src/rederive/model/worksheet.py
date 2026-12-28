@@ -330,7 +330,11 @@ def matches(name: str, suffix: str | tuple[str, ...] = SUFFIX) -> list[str]:
         offered.lower() for offered in ((suffix,) if isinstance(suffix, str) else suffix)
     )
     head, separator, typed = name.rpartition("/")
-    directory = Path(head + separator).expanduser() if separator else Path()
+    try:
+        directory = Path(head + separator).expanduser() if separator else Path()
+    except RuntimeError:
+        # A partially typed ~user may have no home directory.
+        return []
     offered = []
     for entry in storage.names(directory):
         if not entry.startswith(typed):

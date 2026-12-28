@@ -627,11 +627,11 @@ async def test_a_click_takes_a_name_off_the_list_without_reading_it(app, tmp_pat
     async with app.run_test() as pilot:
         await pilot.press("t", "l", "d")
         await pilot.press(*f"{tmp_path}/", "tab")
-        assert completions(app) == ["one.mth", "two.mth"]
+        assert completions(app) == ["..", "one.mth", "two.mth"]
         listing = app.query_one("#completions")
-        # Row 2 of the widget, inside its border, is the second name.
+        # The border and parent row come before the two files.
         await pilot.pause()
-        await pilot.click(listing, offset=(2, 2))
+        await pilot.click(listing, offset=(2, 3))
         assert prompt(app)[1] == f"{tmp_path}/two.mth"
         # The list closes but nothing is loaded until Enter.
         assert completions(app) is None
@@ -640,14 +640,39 @@ async def test_a_click_takes_a_name_off_the_list_without_reading_it(app, tmp_pat
         assert entries(app) == ["y"]
 
 
+async def test_long_names_take_one_clickable_row_each(app, tmp_path):
+    # The common prefix fills the terminal even though it has only 21 characters.
+    first, second = ("数" * 21 + tail for tail in ("one.mth", "two.mth"))
+    for name in (first, second):
+        (tmp_path / name).touch()
+    async with app.run_test(size=(40, 16)) as pilot:
+        await pilot.press(*"tld", *f"{tmp_path}/", "tab")
+        await laid_out(pilot, app, "#completions")
+        rows = completions(app)
+        assert rows[1].endswith("one.mth")
+        assert rows[2].endswith("two.mth")
+        await pilot.click("#completions", offset=(2, 3))
+        assert prompt(app)[1] == f"{tmp_path}/{second}"
+
+
+async def test_clicking_the_parent_of_an_empty_directory(app, tmp_path):
+    (tmp_path / "empty").mkdir()
+    async with app.run_test() as pilot:
+        await pilot.press(*"tld", *f"{tmp_path}/empty/", "tab")
+        await laid_out(pilot, app, "#completions")
+        await pilot.click("#completions", offset=(2, 1))
+        assert prompt(app)[1] == f"{tmp_path}/"
+        assert completions(app) == ["..", "empty/"]
+
+
 async def test_the_wheel_walks_the_list_of_names(app, tmp_path):
     for name in ("one", "two", "three"):
         (tmp_path / f"{name}.mth").write_text("x\n")
     async with app.run_test() as pilot:
         await pilot.press("t", "l", "d")
         await pilot.press(*f"{tmp_path}/", "tab")
-        names = completions(app)
-        assert len(names) == 3
+        parent, *names = completions(app)
+        assert parent == ".."
         listing = app.query_one("#completions")
         # A notch down is Down and a notch up is Up.
         await wheel(pilot, app, listing, 1, offset=(2, 2))

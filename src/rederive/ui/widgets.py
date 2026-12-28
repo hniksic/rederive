@@ -15,7 +15,7 @@ from functools import partial
 from itertools import pairwise
 from typing import Any
 
-from rich.cells import cell_len
+from rich.cells import cell_len, set_cell_size, split_text
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
@@ -1058,6 +1058,7 @@ class PromptLine(_Constants, KillRing, Input):
     ]
 
     overwrite = False
+    file_key: Callable[[str], bool] | None = None
 
     def __init__(self, kills: list[str], **arguments: Any) -> None:
         super().__init__(**arguments)
@@ -1082,6 +1083,19 @@ class PromptLine(_Constants, KillRing, Input):
         self.post_message(self.Pasted(event.text))
 
     async def _on_key(self, event: events.Key) -> None:
+        # Process file keys in order on the line. In a single terminal read, an
+        # app priority binding could overtake a typed character, and waiting for
+        # Backspace to bubble to the app could let a following Tab overtake it.
+        if self.file_key and not event.is_printable:
+            handled = self.file_key(event.key)
+            if not handled:
+                active = self.app.active_bindings.get(event.key)
+                if active and active.node is self and active.enabled:
+                    handled = await self.app.run_action(active.binding.action, self)
+            if handled:
+                event.stop()
+                event.prevent_default()
+                return
         if not (self.overwrite and event.is_printable and self.selection.is_empty):
             await super()._on_key(event)
             return
@@ -1529,25 +1543,31 @@ class CompletionList(Band):
         the list may take.
         """
         names, at, where = self._showing
-        if names:
-            self.styles.height = self.rows_for(len(names))
+        self.styles.height = self.rows_for(len(names))
         self.show(names, at, where)
 
     def show(self, names: list[str], at: int | None, where: str) -> None:
         """Draw the names, `at` highlighted, under a title naming `where`."""
         self._showing = (names, at, where)
-        if not names:
-            return
         rows = self.visible_rows(len(names))
         first = self._first = self._first_shown(len(names), at, rows)
         shown = names[first : first + rows]
         text = Text(style=self.colors["work"])
+        width = self.size.width or max(1, self.app.size.width - 2)
         for row, name in enumerate(shown):
             highlight = at is not None and first + row == at
             style = self.colors["selection"] if highlight else self.colors["work"]
-            # Pad rows to the full width so the highlight is a bar across the list.
-            width = max(self.size.width - 2, len(name) + 1)
-            text.append(f" {name}".ljust(width) + "\n", style=style)
+            # One screen row per click target. Keep both ends of a long name so
+            # files with a shared prefix can still be told apart.
+            name = name.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+            length = cell_len(name)
+            if length >= width and width >= 5:
+                left = (width - 4) // 2
+                right = width - 4 - left
+                start, _ = split_text(name, left)
+                _, end = split_text(name, length - right)
+                name = start + "..." + end
+            text.append(set_cell_size(f" {name}", width) + "\n", style=style)
         self.border_title = self._title(where, len(names), first, len(shown))
         self.update(text)
 
@@ -1582,9 +1602,12 @@ class CompletionList(Band):
         seen = f"{first + 1}-{first + shown}"
         tally = f"{count}" if shown >= count else f"{seen} of {count}"
         # Leave room for the corners, padding and the hyphen between the two parts.
-        room = self.size.width - len(tally) - 10
-        if room > 0 and len(where) > room:
-            where = "..." + where[-(room - 3) :]
+        room = self.width - len(tally) - 10
+        if room <= 3:
+            return f" {tally} "
+        length = cell_len(where)
+        if length > room:
+            where = "..." + split_text(where, length - room + 3)[1]
         return f" {where} - {tally} "
 
 

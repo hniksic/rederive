@@ -91,10 +91,9 @@ without switching to it, and the message line names that window if it is not the
 active one. On a line, Ctrl-Y is the line's own, putting back what was deleted.
 
 File name lines complete as you type. The first matching name appears dimmed after the
-cursor and Right accepts it. Tab inserts the common prefix of all matches and opens a
-list above the line: Up and Down move through it, updating the line, Enter enters a
-directory or accepts a file, Esc closes the list, and typing narrows it. Unlike
-Derive's read-only F1 listing, the list can be navigated.
+cursor and Right accepts it. Tab completes a prefix or lists the directory. Up and
+Down preview names, including the parent directory, and typing filters the list.
+Enter takes a choice or keeps the typed name. Esc cancels the preview.
 
 Commands that reach the math engine are awaited on a worker task. Where the engine can
 be aborted, the screen enters a modal state until the answer arrives: the worksheet
@@ -619,8 +618,6 @@ DEMO_PROMPT = " TRANSFER DEMO OTHER file: "
 ENTER_FILE = "Enter filename (TAB completes, opens the list)"
 #: Shown while a file dialog is open for a command that reads a file; see `Chooser`.
 CHOOSING_FILE = "Choose the file in the dialog"
-#: Message line text while the completion list is open, listing its keys.
-BROWSING_FILES = "↑↓ choose   ENTER open   ESC close"
 FILE_NOT_FOUND = "File not found"
 CANNOT_READ = "Cannot read file"
 CANNOT_WRITE = "Cannot write file"
@@ -688,6 +685,73 @@ class FileNames(Suggester):
     async def get_suggestion(self, value: str) -> str | None:
         found = worksheet.completions(value, self.suffix)
         return found[0] if found else None
+
+
+def _parent(directory: str) -> str | None:
+    """The prompt text for going up, keeping relative paths relative."""
+    path = Path(directory)
+    try:
+        expanded = path.expanduser()
+    except RuntimeError:
+        return None
+    absolute = worksheet.absolute(expanded)
+    if absolute == absolute.parent:
+        return None
+    if not path.name or path.name == "..":
+        return directory + "../"
+    # Going above ~/ is the one step we can't spell relative to home.
+    if path.parent == Path("."):
+        path = expanded
+    parent = path.parent
+    if parent == Path("."):
+        return ""
+    return parent.as_posix().rstrip("/") + "/"
+
+
+@dataclass
+class FileList:
+    """A directory or a filtered view of it, with a reversible preview.
+
+    The parent row belongs to the menu only. It never participates in completing
+    a prefix or cycling through the matching names with Tab.
+    """
+
+    prefix: str
+    matches: list[str]
+    parent: str | None
+    at: int | None = None
+
+    @property
+    def first(self) -> int:
+        """Row of the first ordinary name, after the optional parent."""
+        return int(self.parent is not None)
+
+    @property
+    def count(self) -> int:
+        return self.first + len(self.matches)
+
+    @property
+    def value(self) -> str:
+        """What should be on the line, including any preview."""
+        if self.at is None:
+            return self.prefix
+        if self.at < self.first:
+            assert self.parent is not None
+            return self.parent
+        return self.matches[self.at - self.first]
+
+    def step(self, by: int, *, tab: bool = False) -> None:
+        """Arrows include the parent. From no selection, Up reaches it directly."""
+        first = self.first if tab else 0
+        count = self.count - first
+        if not count:
+            return
+        if self.at is not None and self.at >= first:
+            self.at = first + (self.at - first + by) % count
+        elif by > 0:
+            self.at = min(self.first, self.count - 1)
+        else:
+            self.at = 0 if self.first and not tab else self.count - 1
 
 
 @dataclass(frozen=True)
@@ -1044,6 +1108,9 @@ TEXT_MOVES = ("up", "down", "first_entry", "last_entry")
 #: Movements that depend on the pane height.
 PAGE_MOVES = ("page_up", "page_down")
 
+#: Keys the file prompt shares between the completion list and the history.
+FILE_MOVES = {"up": "up", "down": "down", "pageup": "page_up", "pagedown": "page_down"}
+
 
 def _takes_anything(values: dict[str, str | int]) -> str | None:
     """A refusal check that accepts everything, for dialogs without validation."""
@@ -1167,28 +1234,13 @@ class RederiveApp(App[None]):
     # Leave screen text selection to the terminal; see "mouse routing".
     ALLOW_SELECT = False
     BINDINGS = [
-        # Tab completes file names on a file prompt and steps the menu elsewhere;
-        # `check_action` disables the first binding when it doesn't apply. Shift-Tab and
-        # the arrows likewise navigate an open completion list, and act normally
-        # otherwise.
-        Binding("tab", "complete_file", "Complete filename", priority=True, show=False),
         Binding("tab", "menu_next", "Next option", priority=True, show=False),
         Binding("space", "menu_space", "Next option", priority=True, show=False),
         Binding(
-            "shift+tab", "browse_previous", "Previous name", priority=True, show=False
-        ),
-        Binding(
             "shift+tab", "menu_previous", "Previous option", priority=True, show=False
         ),
-        Binding("down", "browse_next", "Next name", priority=True, show=False),
-        Binding("up", "browse_previous", "Previous name", priority=True, show=False),
-        Binding("pagedown", "browse_page(1)", "Next page", priority=True, show=False),
-        Binding("pageup", "browse_page(-1)", "Previous page", priority=True, show=False),
         Binding("backspace", "menu_erase", "Previous option", priority=True, show=False),
         Binding("delete", "menu_delete", "Delete", priority=True, show=False),
-        # Enter on an open list takes the highlighted name rather than running the
-        # command, so browsing never loads a file by accident.
-        Binding("enter", "browse_take", "Take name", priority=True, show=False),
         Binding("enter", "menu_invoke", "Invoke option", priority=True, show=False),
         # Terminals without the extended keyboard protocol send Ctrl-Enter as Ctrl-J.
         Binding(
@@ -1383,11 +1435,7 @@ class RederiveApp(App[None]):
         self.file_command: Callable[[str], None] | None = None
         #: That command's file extensions, used for completion.
         self.file_suffix: str | tuple[str, ...] = worksheet.SUFFIX
-        #: The names in the completion list, and the index of the one copied onto the
-        #: line (None if the line holds the user's typing). The list is closed when
-        #: `completions` is empty. Kept together so the line and list never disagree.
-        self.completions: list[str] = []
-        self.completed: int | None = None
+        self.browser: FileList | None = None
         #: The handler for the values of a dialog that doesn't store them.
         self.answer: Callable[[dict[str, str | int]], None] | None = None
         #: Returns the first field of that dialog the command refuses, if any.
@@ -2107,12 +2155,8 @@ class RederiveApp(App[None]):
         """
         if self.mode in (MODE_COMPUTE, MODE_HELP, MODE_POPUP):
             return False
-        if action == "complete_file":
-            return self.mode == MODE_FILE
         if action == "walk":
             return self.mode in WALKED_MODES
-        if action.startswith("browse_"):
-            return self.browsing
         if action.startswith("menu_"):
             return self.mode in MENU_MODES
         if action in ("scroll_work", "scroll_work_along"):
@@ -2128,6 +2172,10 @@ class RederiveApp(App[None]):
             # switch under a half-answered question.
             return self.mode == MODE_MENU and len(self.stack) == 1
         if action == "nav":
+            # The line decides whether these keys move in the list or the history.
+            # A Tab opening the list may still be in its queue.
+            if self.mode == MODE_FILE and parameters[0] in FILE_MOVES.values():
+                return False
             if self.mode == MODE_MENU:
                 return True
             if self.mode not in WALKED_MODES:
@@ -2212,13 +2260,7 @@ class RederiveApp(App[None]):
         elif self.mode in PROMPT_MODES and event.key == "escape":
             event.stop()
             event.prevent_default()
-            # Esc first closes an open completion list, leaving the chosen name on the
-            # line; only the next Esc abandons the command.
-            if self.browsing:
-                self._close_list()
-                self._set_message(ENTER_FILE)
-            else:
-                self._end_prompt(done=False)
+            self._end_prompt(done=False)
 
     def _typing_text(self, character: str) -> bool:
         """Whether the active field takes `character` as text."""
@@ -2469,13 +2511,12 @@ class RederiveApp(App[None]):
         A directory is entered with the list kept open, and a file is put on the line
         for the next Enter to open, so a click never opens a file.
         """
-        if not self.browsing:
+        if self.browser is None:
             return
         at = listing.name_at(event.screen_offset)
-        if at is None or at >= len(self.completions):
-            return
-        self._highlight(at)
-        self.action_browse_take()
+        if at is not None and at < self.browser.count:
+            self.browser.at = at
+            self._take_name()
 
     def _clicked_entry(self, pane: WorkArea, event: events.Click) -> None:
         """Select what was clicked in a window's history.
@@ -2540,13 +2581,8 @@ class RederiveApp(App[None]):
             self._wheel_across(direction, event)
             return
         widget = self._under(event)
-        if isinstance(widget, CompletionList):
-            if self.browsing:
-                # Like Down and Up.
-                if direction > 0:
-                    self.action_browse_next()
-                else:
-                    self.action_browse_previous()
+        if isinstance(widget, CompletionList) and self.browser is not None:
+            self._step_name(direction)
 
     def _wheel_across(self, direction: int, event: events.MouseEvent) -> None:
         """Scroll the pane under the pointer sideways.
@@ -3242,6 +3278,7 @@ class RederiveApp(App[None]):
         if isinstance(line, PromptLine):
             # File prompts set their own suggester afterwards.
             line.suggester = None
+            line.file_key = self._file_key if mode == MODE_FILE else None
             line.selection = Selection(min(keep, len(offered)), len(offered))
             self.offering = (line.value, line.selection)
         else:
@@ -3280,7 +3317,7 @@ class RederiveApp(App[None]):
         self, place: helps.Place | HelpView, line: bool = False, read: bool = False
     ) -> None:
         """Show the help dialog at `place`, remembering what the screen was doing."""
-        self.helping = Helping(self.mode, self.message)
+        self.helping = Helping(self.mode, ENTER_FILE if self.browser else self.message)
         self.mode = MODE_HELP
         self._close_list()
 
@@ -4692,123 +4729,154 @@ class RederiveApp(App[None]):
 
     # -- file name completion and browsing ------------------------------------
 
-    @property
-    def browsing(self) -> bool:
-        """Whether the completion list is open."""
-        return bool(self.completions)
-
-    def action_complete_file(self) -> None:
-        """Tab on a file prompt: complete the common prefix, then browse.
-
-        Tab inserts the common prefix of the matching names and opens a list of them;
-        a single match is accepted directly. With the list open and nothing more to
-        complete, it steps to the next name. With no matches it beeps.
-        """
-        line = self.query_one("#prompt-input", Input)
-        if self.browsing:
-            # Typing may have narrowed the list to names sharing a longer prefix; complete
-            # that before stepping.
-            shared = commonprefix(self.completions)
-            if self.completed is None and len(shared) > len(line.value):
-                self._put(line, shared)
-            else:
-                self.action_browse_next()
-            return
-        found = worksheet.matches(line.value, self.file_suffix)
-        if not found or found == [line.value]:
-            self._beep()
-            return
-        if len(found) == 1:
-            # A single match: take it, and list a directory's contents right away.
-            self._take(line, found[0])
-            return
-        shared = commonprefix(found)
-        if len(shared) > len(line.value):
-            self._put(line, shared)
-        self._open_list(found, self._at_in(found, line.value))
-
-    def action_browse_next(self) -> None:
-        """Down, or Tab with the list open: the next name, wrapping around."""
-        self._highlight(0 if self.completed is None else self.completed + 1)
-
-    def action_browse_previous(self) -> None:
-        """Up or Shift-Tab: the previous name, wrapping around."""
-        self._highlight(-1 if self.completed is None else self.completed - 1)
-
-    def action_browse_take(self) -> None:
-        """Enter on an open list: take the highlighted name.
-
-        A directory is entered, with the list showing its contents. A file closes the
-        list and stays on the line for the next Enter to open, so choosing a file never
-        opens it.
-        """
-        at = 0 if self.completed is None else self.completed
-        self._take(self.query_one("#prompt-input", Input), self.completions[at])
-
-    def action_browse_page(self, by: int) -> None:
-        """Page Up and Page Down: move by a screenful, stopping at the ends."""
-        at = 0 if self.completed is None else self.completed
-        rows = self.query_one(CompletionList).visible_rows(len(self.completions))
-        self._highlight(at + by * rows, wrap=False)
-
-    def _highlight(self, at: int, wrap: bool = True) -> None:
-        """Highlight a name in the list and put it on the line.
-
-        Every name starts with what was typed, so this only extends the line.
-        """
-        count = len(self.completions)
-        self.completed = at % count if wrap else max(0, min(at, count - 1))
-        self._put(
-            self.query_one("#prompt-input", Input), self.completions[self.completed]
-        )
-        self._draw_list()
-
-    def _take(self, line: Input, name: str) -> None:
-        """Put `name` on the line, and if it is a directory, list its contents."""
-        self._put(line, name)
-        self._close_list()
-        self._set_message(ENTER_FILE)
-        if not name.endswith("/"):
-            return
-        found = worksheet.matches(name, self.file_suffix)
-        if found:
-            self._open_list(found, None)
+    def _file_key(self, key: str) -> bool:
+        """Handle file keys on the prompt line, in order with the user's edits."""
+        if self.mode != MODE_FILE:
+            return False
+        if self.browser is None and key in FILE_MOVES:
+            self._walk_prompt(FILE_MOVES[key])
+            return True
+        # A preceding edit may still have its Input.Changed message in flight.
+        if self.browser is not None:
+            self._filter_files(self.query_one(PromptLine).value)
+        if key == "tab":
+            self._complete_file()
+            return True
+        if self.browser is None:
+            return False
+        if key == "escape":
+            self._put_file(self.browser.prefix)
+            self._close_list()
+            self._set_message(ENTER_FILE)
+        elif key == "enter":
+            self._take_name()
+        elif key in ("down", "up", "shift+tab"):
+            self._step_name(1 if key == "down" else -1, tab=key == "shift+tab")
+        elif key in ("pageup", "pagedown"):
+            browser = self.browser
+            rows = self.query_one(CompletionList).visible_rows(browser.count)
+            by = rows if key == "pagedown" else -rows
+            if browser.count:
+                at = browser.first if browser.at is None else browser.at
+                browser.at = max(0, min(at + by, browser.count - 1))
+                self._preview()
         else:
-            # Beep for a directory with nothing usable, rather than silently closing.
+            return False
+        return True
+
+    def _complete_file(self) -> None:
+        """Complete a prefix, or browse on an empty line or an offered name."""
+        line = self.query_one(PromptLine)
+        value = line.value
+        browser = self.browser
+        if value == "~" or value.rpartition("/")[2] == "..":
+            self._put_file(value + "/")
+            self._list_files(value + "/")
+            return
+        if browser is not None:
+            shared = commonprefix(browser.matches)
+            if browser.at is None and len(shared) > len(value):
+                self._put_file(shared)
+                self._list_files(shared)
+            else:
+                self._step_name(1, tab=True)
+            return
+        if value and self.offering == (value, line.selection):
+            # A prefilled path may use native separators on Windows.
+            value = Path(value).as_posix()
+            directory = value[: value.rfind("/") + 1]
+            self._list_files(directory, choose=value)
+            # Typing a sibling name replaces just the last component.
+            line.selection = Selection(len(directory), len(line.value))
+            return
+        if not value or value.endswith("/"):
+            self._list_files(value)
+            return
+        found = worksheet.matches(value, self.file_suffix)
+        if len(found) == 1 and found[0] != value:
+            self._put_file(found[0])
+            if found[0].endswith("/"):
+                self._list_files(found[0])
+            return
+        if found:
+            value = commonprefix(found)
+            self._put_file(value)
+        else:
             self._beep()
+        self._list_files(value, found=found)
 
-    def _at_in(self, found: list[str], value: str) -> int | None:
-        """The initially highlighted name in a new list: the one matching the line.
+    def _step_name(self, by: int, *, tab: bool = False) -> None:
+        assert self.browser is not None
+        self.browser.step(by, tab=tab)
+        self._preview()
 
-        Otherwise nothing is highlighted and the line stays the user's typing.
-        """
-        return found.index(value) if value in found else None
-
-    def _open_list(self, found: list[str], at: int | None) -> None:
-        self.completions, self.completed = found, at
+    def _preview(self) -> None:
+        assert self.browser is not None
+        self._put_file(self.browser.value)
         self._draw_list()
-        self._set_message(BROWSING_FILES)
+
+    def _take_name(self) -> None:
+        """Enter a chosen directory or leave the name for a second Enter.
+
+        With no selection, keep exactly what was typed. Taking an implicit first
+        match could overwrite an existing file when saving under a new name.
+        """
+        browser = self.browser
+        assert browser is not None
+        value = browser.value
+        self._put_file(value)
+        if browser.at is not None and (not value or value.endswith("/")):
+            self._list_files(value)
+        else:
+            self._close_list()
+            self._set_message(ENTER_FILE)
+
+    def _list_files(
+        self, prefix: str, *, choose: str | None = None, found: list[str] | None = None
+    ) -> None:
+        """List the matches, including a way up even in an empty directory."""
+        if found is None:
+            found = worksheet.matches(prefix, self.file_suffix)
+        parent = _parent(prefix) if not prefix or prefix.endswith("/") else None
+        browser = self.browser = FileList(prefix, found, parent)
+        value = prefix if choose is None else choose
+        if value in found:
+            browser.prefix = value
+            browser.at = browser.first + found.index(value)
+        if choose is not None:
+            self._put_file(browser.value)
+        self._draw_list()
 
     def _draw_list(self) -> None:
+        browser = self.browser
+        assert browser is not None
+        directory = browser.prefix[: browser.prefix.rfind("/") + 1]
+        names = [name[len(directory) :] for name in browser.matches]
+        if browser.parent is not None:
+            names.insert(0, "..")
         listing = self.query_one(CompletionList)
         listing.display = True
-        listing.styles.height = listing.rows_for(len(self.completions))
-        listing.show(
-            [_last_name(name) for name in self.completions],
-            self.completed,
-            # All names are in the same directory.
-            _directory_of(self.completions[0]),
-        )
+        listing.styles.height = listing.rows_for(len(names))
+        listing.show(names, browser.at, directory or "./")
+        if not browser.count:
+            hint = "No matching files   ENTER keep typed name   ESC close"
+        elif not browser.matches and browser.at is None:
+            hint = "No matching files   ↑↓ choose parent   ESC close"
+        elif browser.at is None:
+            hint = "↑↓ choose   TAB complete   ENTER keep typed name   ESC close"
+        else:
+            hint = "↑↓ choose   TAB/Shift-TAB cycle   ENTER select   ESC cancel"
+        self._set_message(hint)
 
     def _close_list(self) -> None:
-        """Close the completion list."""
-        self.completions, self.completed = [], None
+        self.browser = None
         listing = self.query(CompletionList)
         if listing:
             listing.first().display = False
 
-    def _put(self, line: Input, name: str) -> None:
-        """Put a name on the line, with the cursor at the end."""
+    def _put_file(self, name: str) -> None:
+        """Put a name on the line without treating a preview as a typed prefix."""
+        line = self.query_one(PromptLine)
         line.value = name
         line.cursor_position = len(name)
 
@@ -6019,21 +6087,13 @@ class RederiveApp(App[None]):
         self._ask_confirm(self.exit)
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        """Update an open completion list as the file prompt is edited.
+        """Refilter an open list, ignoring edits overtaken by later keystrokes."""
+        if event.value == event.input.value:
+            self._filter_files(event.value)
 
-        Typing narrows the list and Backspace widens it; deleting a separator goes back
-        to the parent directory. Changes from highlighting a name are ignored.
-        """
-        if not self.browsing:
-            return
-        if self.completed is not None and event.value == self.completions[self.completed]:
-            return
-        found = worksheet.matches(event.value, self.file_suffix)
-        if found:
-            self._open_list(found, self._at_in(found, event.value))
-        else:
-            self._close_list()
-            self._set_message(ENTER_FILE)
+    def _filter_files(self, value: str) -> None:
+        if self.browser is not None and value != self.browser.value:
+            self._list_files(value)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Enter on a prompt line submits the whole line."""
@@ -6104,6 +6164,16 @@ class RederiveApp(App[None]):
         """Enter on a file prompt; an empty line abandons the command."""
         if not name.strip():
             self._end_prompt(done=False)
+            return
+        try:
+            path = Path(name.strip()).expanduser()
+        except RuntimeError:
+            self._refuse_file(FILE_NOT_FOUND)
+            return
+        if name.endswith("/") or not path.name or path.name == "..":
+            directory = name if name.endswith("/") else name + "/"
+            self._put_file(directory)
+            self._list_files(directory)
             return
         assert self.file_command is not None
         self.file_command(name)
@@ -6358,21 +6428,6 @@ def _command_name(title: str, word: str = "") -> str:
     if word:
         words.append(word)
     return " ".join(each.capitalize() for each in words)
-
-
-def _last_name(name: str) -> str:
-    """A completion's last component, keeping a trailing separator."""
-    trimmed = name.rstrip("/")
-    return trimmed.rpartition("/")[2] + name[len(trimmed) :]
-
-
-def _directory_of(name: str) -> str:
-    """The directory of a completion, for the list's title.
-
-    A name without a directory is in the current directory, `./`.
-    """
-    head = name.rstrip("/").rpartition("/")[0]
-    return f"{head}/" if head else "./"
 
 
 def _color_index(editor: DialogEditor) -> int:

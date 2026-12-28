@@ -92,7 +92,7 @@ replace it. Ctrl-C and Ctrl-X ignore this initial selection.
 | Shift-Enter, Alt-Enter | start a new row in Author |
 | Ctrl-L | in Author, switch between expressions and [text](help:entering/writing-text) |
 | Esc | abandon the command; on an open list of names, close the list |
-| Tab | complete a file name and list matches |
+| Tab | complete a file name or browse a directory |
 | Ins | switch between inserting characters and typing over them |
 | Ctrl-C | copy the selection, or the highlighted expressions |
 | Ctrl-X | cut the selection |

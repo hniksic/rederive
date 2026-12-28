@@ -28,6 +28,7 @@ from screen import (
     resized,
     text_of,
 )
+from textual import events
 
 from rederive import fetch, library
 from rederive.model import worksheet
@@ -1539,6 +1540,99 @@ async def test_a_name_with_no_extension_gets_the_one_its_command_reads(app, tmp_
 # -- completing a name on the line -------------------------------------------
 
 
+async def test_parent_row_lists_siblings_even_from_an_empty_directory(app):
+    Path("math/notes").mkdir(parents=True)
+    Path("math/one").mkdir()
+    async with app.run_test() as pilot:
+        await pilot.press(*"tldmath/n", "tab")
+        assert completions(app) == [".."]
+        assert "No matching files" in message(app)
+        await pilot.press("up", "enter")
+        assert prompt(app)[1] == "math/"
+        assert completions(app) == ["..", "notes/", "one/"]
+        await pilot.press("up", "enter")
+        assert prompt(app)[1] == ""
+        assert completions(app) == ["..", "math/"]
+        await pilot.press("up", "enter")
+        assert prompt(app)[1] == "../"
+
+
+async def test_tab_on_the_offered_file_browses_its_directory(app):
+    Path("math").mkdir()
+    Path("math/one.mth").write_text("x\n")
+    Path("math/two.mth").write_text("y\n")
+    async with app.run_test() as pilot:
+        await pilot.press(*"tldmath/one", "enter", *"tld", "tab")
+        assert completions(app) == ["..", "one.mth", "two.mth"]
+        assert chosen(app) == "one.mth"
+        await pilot.press("down", "enter", "enter")
+        assert entries(app) == ["y"]
+        # Typing after Tab replaces the offered basename, keeping its directory.
+        await pilot.press(*"tld", "tab", "o")
+        assert prompt(app)[1] == "math/o"
+        assert completions(app) == ["one.mth"]
+
+
+async def test_going_above_home_shows_its_parent(app, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    async with app.run_test() as pilot:
+        await pilot.press(*"tld~", "tab", "up", "enter")
+        assert prompt(app)[1] == tmp_path.as_posix() + "/"
+        assert completions(app) == ["..", "home/"]
+
+
+@pytest.mark.parametrize("prefix,key", [("", "W"), ("Wx", "backspace")])
+async def test_tab_waits_for_the_edit_sent_with_it(app, prefix, key):
+    """Insertion and deletion take different routes through Textual."""
+    Path("Demos").mkdir()
+    Path("Worksheets").mkdir()
+    async with app.run_test() as pilot:
+        await pilot.press(*"tld", "tab", *prefix)
+        app.post_message(events.Key(key, "W" if key == "W" else None))
+        app.post_message(events.Key("tab", "\t"))
+        await pilot.pause()
+        assert prompt(app)[1] == "Worksheets/"
+
+
+async def test_down_sent_with_tab_moves_in_the_list(app, file):
+    file.touch()
+    async with app.run_test() as pilot:
+        await pilot.press(*"tld")
+        app.post_message(events.Key("tab", "\t"))
+        app.post_message(events.Key("down", None))
+        await pilot.pause()
+        assert chosen(app) == file.name
+
+
+async def test_enter_without_a_choice_keeps_the_typed_save_name(app):
+    """A previously loaded file can be replaced without a question."""
+    Path("workbook.mth").write_text("x\n")
+    Path("worksheet.mth").write_text("y\n")
+    async with app.run_test() as pilot:
+        await pilot.press(*"tldworkbook", "enter", *"tldworksheet", "enter")
+        await pilot.press(*"tsdwork", "tab", "enter", "enter")
+        assert Path("workbook.mth").read_text() == "x\n"
+        assert Path("work.mth").read_text() == "y\n"
+
+
+async def test_an_unknown_home_directory_leaves_the_name_editable(app, monkeypatch):
+    def unknown(path):
+        if str(path).startswith("~"):
+            raise RuntimeError("Could not determine home directory")
+        return path
+
+    monkeypatch.setattr(Path, "expanduser", unknown)
+    async with app.run_test() as pilot:
+        await pilot.press(*"tld~unknown/", "tab")
+        assert "No matching files" in message(app)
+        await pilot.press("escape", "enter")
+        assert prompt(app)[1] == "~unknown/"
+        assert message(app) == "File not found"
+
+
 async def test_tab_completes_the_name_and_the_file_reads(app, file):
     file.write_text("a\n\nb\n")
     async with app.run_test() as pilot:
@@ -1569,7 +1663,7 @@ async def test_the_list_says_which_directory_it_is_showing(app, tmp_path):
         await pilot.press("t", "l", "d")
         await pilot.press(*f"{tmp_path}/", "tab")
         where, _, count = listing_title(app).rpartition(" - ")
-        assert count == "2"
+        assert count == "3"
         # A directory too long for the border is truncated from the left, keeping the
         # informative end.
         assert f"{tmp_path}/".endswith(where.removeprefix("..."))
@@ -1634,7 +1728,7 @@ async def test_the_arrows_still_walk_the_history_with_no_list_up(app, tmp_path):
 
 
 async def test_enter_goes_into_a_directory_and_the_list_follows(app, tmp_path):
-    """Walking down a tree: one key per level, each level listed."""
+    """Completing a directory lists its contents for the next choice."""
     (tmp_path / "utility").mkdir()
     (tmp_path / "utility" / "trig.mth").touch()
     (tmp_path / "utility" / "vector.mth").touch()
@@ -1643,7 +1737,7 @@ async def test_enter_goes_into_a_directory_and_the_list_follows(app, tmp_path):
         await pilot.press(*f"{tmp_path}/uti", "tab")
         # A single match, so Tab takes it and lists its contents.
         assert prompt(app)[1] == f"{tmp_path}/utility/"
-        assert completions(app) == ["trig.mth", "vector.mth"]
+        assert completions(app) == ["..", "trig.mth", "vector.mth"]
         await pilot.press("down", "enter")
         assert prompt(app)[1] == f"{tmp_path}/utility/trig.mth"
         # Choosing a file closes the list without reading the file.
@@ -1661,11 +1755,11 @@ async def test_enter_on_a_directory_in_the_list_opens_it(app, tmp_path):
     async with app.run_test() as pilot:
         await pilot.press("t", "l", "d")
         await pilot.press("tab")
-        assert completions(app) == ["math/", "notes.mth"]
+        assert completions(app) == ["..", "math/", "notes.mth"]
         await pilot.press("down", "enter")
-        assert completions(app) == ["algebra/"]
-        await pilot.press("enter")
-        assert completions(app) == ["groups.mth"]
+        assert completions(app) == ["..", "algebra/"]
+        await pilot.press("down", "enter")
+        assert completions(app) == ["..", "groups.mth"]
         assert prompt(app)[1] == "math/algebra/"
 
 
@@ -1676,7 +1770,7 @@ async def test_typing_narrows_the_list_without_taking_the_line(app, tmp_path):
     async with app.run_test() as pilot:
         await pilot.press("t", "l", "d")
         await pilot.press("tab")
-        assert completions(app) == ["alpha.mth", "berry.mth", "beta.mth"]
+        assert completions(app) == ["..", "alpha.mth", "berry.mth", "beta.mth"]
         await pilot.press("b")
         assert completions(app) == ["berry.mth", "beta.mth"]
         assert prompt(app)[1] == "b"
@@ -1693,24 +1787,26 @@ async def test_backspacing_opens_the_list_back_out(app, tmp_path):
     async with app.run_test() as pilot:
         await pilot.press("t", "l", "d")
         await pilot.press(*"uti", "tab")
-        assert completions(app) == ["trig.mth"]
+        assert completions(app) == ["..", "trig.mth"]
         await pilot.press("backspace")
         assert completions(app) == ["utility/"]
         await pilot.press(*["backspace"] * 7)
         assert prompt(app)[1] == ""
-        assert completions(app) == ["utility/", "work.mth"]
+        assert completions(app) == ["..", "utility/", "work.mth"]
 
 
-async def test_a_name_the_list_has_no_match_for_closes_it(app, tmp_path):
+async def test_the_list_recovers_when_a_typo_is_corrected(app, tmp_path):
     for name in ("alpha.mth", "beta.mth"):
         (tmp_path / name).touch()
     async with app.run_test() as pilot:
         await pilot.press("t", "l", "d")
         await pilot.press("tab")
-        assert completions(app) == ["alpha.mth", "beta.mth"]
+        assert completions(app) == ["..", "alpha.mth", "beta.mth"]
         await pilot.press("z")
-        assert completions(app) is None
-        assert message(app) == "Enter filename (TAB completes, opens the list)"
+        assert completions(app) == []
+        assert "No matching files" in message(app)
+        await pilot.press("backspace")
+        assert completions(app) == ["..", "alpha.mth", "beta.mth"]
 
 
 async def test_one_name_and_no_other_is_taken_with_no_list_to_look_at(app, tmp_path):
@@ -1718,23 +1814,22 @@ async def test_one_name_and_no_other_is_taken_with_no_list_to_look_at(app, tmp_p
     (tmp_path / "alpha.mth").touch()
     async with app.run_test() as pilot:
         await pilot.press("t", "l", "d")
-        await pilot.press("tab")
+        await pilot.press("a", "tab")
         assert prompt(app)[1] == "alpha.mth"
         assert completions(app) is None
 
 
 async def test_escape_puts_the_list_away_before_it_leaves_the_command(app, tmp_path):
     """The first Escape closes the list; only the second leaves the command."""
-    for name in ("alpha.mth", "beta.mth"):
+    for name in ("apple.mth", "apricot.mth"):
         (tmp_path / name).touch()
     async with app.run_test() as pilot:
         await pilot.press("t", "l", "d")
-        await pilot.press("tab", "tab")
-        assert completions(app) == ["alpha.mth", "beta.mth"]
+        await pilot.press("a", "tab", "tab")
+        assert chosen(app) == "apple.mth"
         await pilot.press("escape")
-        # The list closes, but the prompt and the name browsed to remain.
         assert completions(app) is None
-        assert prompt(app)[1] == "alpha.mth"
+        assert prompt(app)[1] == "ap"
         await pilot.press("escape")
         assert band(app)[0].startswith(" TRANSFER LOAD:")
 
@@ -1746,8 +1841,8 @@ async def test_a_long_list_scrolls_and_says_how_much_is_showing(app, tmp_path):
         await pilot.press("t", "l", "d")
         await pilot.press("tab")
         rows = completions(app)
-        assert rows == [f"utility{number:02}.mth" for number in range(10)]
-        assert listing_title(app).endswith("1-10 of 40")
+        assert rows == [".."] + [f"utility{number:02}.mth" for number in range(9)]
+        assert listing_title(app).endswith("1-10 of 41")
         # Page Down moves a screenful and the view follows the highlight.
         await pilot.press("pagedown")
         assert chosen(app) == "utility10.mth"
@@ -1755,7 +1850,7 @@ async def test_a_long_list_scrolls_and_says_how_much_is_showing(app, tmp_path):
         # Paging stops at the end rather than wrapping.
         await pilot.press(*["pagedown"] * 6)
         assert chosen(app) == "utility39.mth"
-        assert listing_title(app).endswith("31-40 of 40")
+        assert listing_title(app).endswith("32-41 of 41")
 
 
 @pytest.mark.parametrize("height", [24, 16, 12, 10])
