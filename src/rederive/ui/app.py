@@ -796,7 +796,7 @@ class Command:
     """What differs between Factor and Expand, which ask the same questions.
 
     `needs_amount` says whether to ask for the amount: Factor asks unless the
-    expression is a number, and Expand asks only if there is a denominator to factor.
+    expression is a number, and Expand asks for a quotient or a root sum.
     """
 
     #: The command word in prompts and in the amount menu title.
@@ -822,7 +822,7 @@ EXPAND = Command(
     "EXPAND",
     "Expanding",
     menus.EXPAND_AMOUNT,
-    lambda session, request: session.written_as_ratio(request),
+    lambda session, request: session.expansion_needs_amount(request),
     lambda session, request, amount, variables: session.expand(
         request, amount, variables
     ),

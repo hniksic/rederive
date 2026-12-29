@@ -66,8 +66,8 @@ matrices; `variables` names the factorization variables, empty meaning all.
 `expand(node, context, amount, variables)` is Derive's Expand: Simplify followed by
 expanding into a sum. Everything free of `variables` (empty meaning all) is left alone,
 which is how `(x + 2*y + 1)^3` expands about `x` in powers of `2*y + 1`. A ratio whose
-denominator holds an expansion variable becomes partial fractions, and `amount` says how
-far the denominator is factored; `Complex` is Factor-only.
+denominator holds an expansion variable becomes partial fractions. The first five
+amounts of Factor control how far to factor the denominator or expand a `ROOT_SUM`.
 
 `solve(node, context, variables, bounds)` is Derive's soLve. It uses
 `pipeline.for_solving` to retain the original divisors when preparing the equations.

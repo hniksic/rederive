@@ -17,13 +17,10 @@ collected. So `(x + 2*y + 1)^3` about `x` gives powers of `2*y + 1`, not a polyn
 
 A ratio whose denominator contains an expansion variable gets partial fraction
 expansion instead: long division if the numerator's degree allows, then factoring the
-denominator by the *amount* (the only reason Expand asks for one), then splitting the
-proper part over the factors by undetermined coefficients, or directly from the
-roots for an irreducible rational cubic. Sympy's `apart` isn't used
-because the factors may be radical: under raDical, `1/(x^2 - 2)` splits over `x -
-SQRT(2)` and `x + SQRT(2)`, which no decomposition over the rationals reaches.
-
-There is no `Complex` amount, since Derive's Expand menu lists only four.
+denominator by the *amount*, then splitting the proper part over the factors by
+undetermined coefficients or from the roots. Complex allows linear factors even at
+nonreal roots. For a ROOT_SUM, raDical and Complex ask for the corresponding
+explicit sum, with conjugate logarithms paired under raDical.
 
 Exponents are never expanded: `2^(x + 1)` is not `2*2^x` to Derive. Trigonometric,
 exponential and logarithmic expansion belong to the Trigonometry and Exponential
@@ -44,12 +41,14 @@ from rederive.engine import cubics
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
 from rederive.engine.factoring import Finish, factored_expression
 from rederive.engine.ordering import ORDER_LIST, main_order
+from rederive.engine.root_expansion import expanded_sum
 from rederive.engine.shape import attempt, distributed
 
 __all__ = ["EXPAND_AMOUNTS", "expanded_expression"]
 
-#: The amounts Expand offers, which are Factor's without `Complex`.
-EXPAND_AMOUNTS = (Amount.TRIVIAL, Amount.SQUAREFREE, Amount.RATIONAL, Amount.RADICAL)
+EXPAND_AMOUNTS = (
+    Amount.TRIVIAL, Amount.SQUAREFREE, Amount.RATIONAL, Amount.RADICAL, Amount.COMPLEX
+)
 
 
 def expanded_expression(
@@ -105,6 +104,13 @@ def _leaf(expression: sp.Basic, request: _Request) -> sp.Basic:
         expression = attempt(
             expression, lambda e: _expanded(e, variables, request.amount)
         )
+    if request.amount in (Amount.RADICAL, Amount.COMPLEX) and expression.has(sp.RootSum):
+        replacements = {
+            total: attempt(total, lambda s: expanded_sum(s, request.amount))
+            for total in expression.atoms(sp.RootSum)
+            if not request.variables or total.free_symbols.intersection(variables)
+        }
+        expression = attempt(expression, lambda e: e.xreplace(replacements))
     return request.finish(expression) if request.finish else expression
 
 
@@ -138,9 +144,17 @@ def _expanded(
 
     Partial fractions are used only if an expansion variable is in the denominator
     (`x/(a^2 - 1)` about `x` has nothing to split over) and the split succeeds.
-    Otherwise it is a polynomial expansion. A sum is no ratio to split, but each ratio in
-    it is divided out.
+    Otherwise it is a polynomial expansion. In a sum each ratio is divided out.
+    Complex may have to put a ratio back together: Simplify separates the real
+    and imaginary parts of e.g. `1/(x^2 + #i)`.
     """
+    if (
+        amount is Amount.COMPLEX
+        and expression.is_Add
+        and expression.has(sp.I)
+        and expression.is_rational_function(*variables)
+    ):
+        expression = sp.together(expression)
     if expression.is_Add:
         divided = (_divided_out(term, variables) for term in expression.args)
         return _polynomial(sp.Add(*divided), variables)
@@ -388,9 +402,9 @@ def _partial_fractions(
         return None
     try:
         quotient, remainder = sp.div(numerator, denominator, primary)
-        if amount is Amount.RADICAL:
+        if amount in (Amount.RADICAL, Amount.COMPLEX):
             polynomial = sp.Poly(denominator, primary)
-            if polynomial.degree() == 3:
+            if amount is Amount.RADICAL and polynomial.degree() == 3:
                 cubic = cubics.fractions(sp.Poly(remainder, primary), polynomial)
                 if cubic is not None:
                     fractions, _ = cubic
@@ -401,15 +415,73 @@ def _partial_fractions(
                         for top, base in fractions
                     )
                     return sp.Add(_polynomial(quotient, variables), *terms)
-        split = _denominator_factors(denominator, primary, variables, amount)
-        if split is None:
-            return None
-        parts = _undetermined(remainder, split, primary, variables)
+            if polynomial.domain in (sp.ZZ, sp.QQ):
+                proper = _over_factors(remainder / denominator, primary, variables, amount)
+                return _polynomial(quotient, variables) + proper
+
+        parts = _undetermined(remainder, denominator, primary, variables, amount)
+        if parts is not None:
+            return _polynomial(quotient, variables) + parts
     except Exception:
         return None
-    if parts is None:
-        return None
-    return sp.Add(_polynomial(quotient, variables), *parts)
+    return None
+
+
+def _over_factors(
+    proper: sp.Expr, x: sp.Symbol, variables: tuple[sp.Symbol, ...], amount: Amount
+) -> sp.Expr:
+    """Split over rational factors before introducing radicals.
+
+    Verify each real factorization separately: multiplying out radicals from
+    unrelated factors can be very expensive. Keep all powers of a factor
+    together since each can contribute to the same simple pole.
+    """
+    groups: dict[sp.Expr, list[sp.Expr]] = {}
+    for term in sp.Add.make_args(sp.apart(proper, x)):
+        _, dependent = term.as_independent(x, as_Add=False)
+        base, _ = sp.denom(dependent).as_base_exp()
+        groups.setdefault(base, []).append(term)
+
+    parts = []
+    for base, terms in groups.items():
+        if sp.degree(base, x) <= 1:
+            parts.extend(terms)
+            continue
+        part = sp.together(sp.Add(*terms))
+        if amount is Amount.RADICAL:
+            # Prefer simple real quadratics when we can verify them.
+            scale, dependent = part.as_independent(x, as_Add=False)
+            top, bottom = sp.fraction(dependent)
+            solved = _undetermined(scale * top, bottom, x, variables, amount)
+            if solved is not None:
+                parts.append(solved)
+                continue
+        solved = _over_roots(part, x, amount)
+        if solved is None:
+            parts.extend(terms)
+        else:
+            parts.append(solved)
+    return sp.Add(*parts)
+
+
+def _over_roots(part: sp.Expr, x: sp.Symbol, amount: Amount) -> sp.Expr | None:
+    """Expand every pole order of one factor, or return None to keep its terms.
+
+    SymPy limitation, still in 1.15.0rc3: reconstructing the fraction from
+    its poles with RootSum._rational_case expands a symmetric function in
+    all the roots. For 1/(x^16 + x^3 + 1) that takes minutes.
+    """
+    parts = sp.apart(part, x, full=True)
+    terms = []
+    for term in sp.Add.make_args(parts):
+        scale, total = term.as_independent(sp.RootSum, as_Add=False)
+        if not isinstance(total, sp.RootSum):
+            return None
+        value = expanded_sum(total, amount, fraction_in=x)
+        if value == total:
+            return None
+        terms.extend(scale * pole for pole in sp.Add.make_args(value))
+    return sp.Add(*terms)
 
 
 def _denominator_factors(
@@ -445,10 +517,11 @@ def _denominator_factors(
 
 def _undetermined(
     remainder: sp.Expr,
-    split: tuple[sp.Expr, list[tuple[sp.Expr, int]]],
+    denominator: sp.Expr,
     primary: sp.Symbol,
     variables: tuple[sp.Symbol, ...],
-) -> list[sp.Expr] | None:
+    amount: Amount,
+) -> sp.Expr | None:
     """The proper part split over the denominator's factors.
 
     Each factor, at each power up to its multiplicity, gets a numerator with unknown
@@ -461,8 +534,11 @@ def _undetermined(
     `(x^2 - 2)/(x - SQRT(2))` stays uncancelled, and the identity wouldn't be a
     polynomial.
 
-    None if the system has no solution, leaving the ratio unsplit.
+    None if the factors cannot be verified or the system has no solution.
     """
+    split = _denominator_factors(denominator, primary, variables, amount)
+    if split is None:
+        return None
     content, factors = split
     unknowns: list[sp.Dummy] = []
     terms: list[tuple[sp.Expr, sp.Expr]] = []
@@ -488,7 +564,7 @@ def _undetermined(
         _over(sp.expand(top.subs(solutions[0])), base, variables)
         for top, base in terms
     )
-    return [part for part in parts if part != 0]
+    return sp.Add(*parts)
 
 
 def _without(

@@ -12,14 +12,16 @@ from __future__ import annotations
 
 import pytest
 import sympy as sp
+from simplifying import COMPLEX_X
 
 from rederive.engine.computing import (
     Amount,
     Context,
     Definition,
     expand,
+    expansion_needs_amount,
     simplify,
-    written_as_ratio,
+    to_sympy,
 )
 from rederive.engine.context import Precision
 from rederive.engine import expanding
@@ -167,6 +169,24 @@ FRACTIONS = [
         RADICAL,
         "SQRT(2)/(4*(x - SQRT(2))) - SQRT(2)/(4*(x + SQRT(2)))",
     ),
+    # Keep the rational scale outside each factor, including the quadratic.
+    (
+        "1/(x^3 - 1)",
+        RADICAL,
+        "-x/(3*(x^2 + x + 1)) - 2/(3*(x^2 + x + 1)) + 1/(3*(x - 1))",
+    ),
+    # Real quadratics can give much simpler coefficients than the individual roots.
+    (
+        "1/(x^4 + 3*x^2 + 1)",
+        RADICAL,
+        "SQRT(5)/(5*(x^2 - SQRT(5)/2 + 3/2)) - SQRT(5)/(5*(x^2 + SQRT(5)/2 + 3/2))",
+    ),
+    (
+        "1/(x^4 + 1)",
+        RADICAL,
+        "SQRT(2)*x/(4*(x^2 + SQRT(2)*x + 1)) - SQRT(2)*x/(4*(x^2 - SQRT(2)*x + 1))"
+        " + 1/(2*(x^2 + SQRT(2)*x + 1)) + 1/(2*(x^2 - SQRT(2)*x + 1))",
+    ),
     # A repeated factor gets one term per power up to its multiplicity.
     ("1/(x*(x + 1)^2)", RATIONAL, "1/x - 1/(x + 1) - 1/(x + 1)^2"),
 ]
@@ -232,6 +252,174 @@ def test_a_multivariate_denominator_splits_over_the_primary_variable():
     assert exp("1/(x^2 - y^2)") == "1/(2*y*(x - y)) - 1/(2*y*(x + y))"
 
 
+def test_an_unsolved_factor_never_needs_summing_back(monkeypatch):
+    # Reconstructing the fraction from its poles takes minutes at degree 16.
+    # A quintic already exercises that path. Keep a solvable factor beside it.
+    def expensive(poly, fun):
+        pytest.fail("reconstructing a rational function from a root sum")
+
+    monkeypatch.setattr(sp.RootSum, "_rational_case", staticmethod(expensive))
+    fraction = "1/((x^5 + 3*x + 1)*(x^2 + 1))"
+    answer = to_sympy(parse(exp(fraction, Amount.COMPLEX)))
+    (x,) = answer.free_symbols
+    degrees = sorted(sp.degree(sp.denom(term), x) for term in sp.Add.make_args(answer))
+    assert degrees == [1, 1, 5]
+    assert sp.cancel(answer - to_sympy(parse(fraction))) == 0
+
+
+def test_a_symbolic_numerator_over_a_quartic_needing_explicit_roots():
+    # Pair conjugate roots in t without conjugating the parameter x.
+    fraction = "(x*t + 1)/(t^4 + t + 1)"
+    answer = to_sympy(parse(exp(fraction, RADICAL, ["t"], COMPLEX_X)), COMPLEX_X)
+    original = to_sympy(parse(fraction), COMPLEX_X)
+    t, x = sorted(original.free_symbols, key=str)
+    assert not answer.has(sp.I)
+    assert all(sp.degree(sp.denom(term), t) == 2 for term in sp.Add.make_args(answer))
+    for values in ({x: 2, t: -1}, {x: 1 + sp.I, t: 1}):
+        assert abs(answer.subs(values).evalf(40) - original.subs(values)) < 1e-30
+
+
+def test_complex_partial_fractions_include_every_pole_order():
+    assert exp("1/(x^2 + 1)^2", Amount.COMPLEX) == (
+        "#i/(4*(x + #i)) - #i/(4*(x - #i)) - 1/(4*(x + #i)^2) - 1/(4*(x - #i)^2)"
+    )
+
+
+def test_complex_collects_each_pole_order_and_keeps_linear_factors():
+    # Both powers of x^2 + 1 in the rational split contribute simple poles.
+    fraction = "1/((x - 1)*(x^2 + 1)^2)"
+    text = exp(fraction, Amount.COMPLEX)
+    assert "1/(4*(x - 1))" in text
+    answer = to_sympy(parse(text))
+    assert len(sp.Add.make_args(answer)) == 5
+    assert sp.cancel(answer - to_sympy(parse(fraction))) == 0
+
+
+def test_complex_distributes_a_parameter_over_just_the_poles_it_weights():
+    fraction = "(x^2 + a*x + 1)/(x^2 + 1)^2"
+    answer = to_sympy(parse(exp(fraction, Amount.COMPLEX, ["x"])))
+    assert len(sp.Add.make_args(answer)) == 4
+    assert sp.cancel(answer - to_sympy(parse(fraction))) == 0
+
+
+def test_radical_verifies_factors_independently(monkeypatch):
+    # The cubic needs residues. Checking the product of all the radicals
+    # would lose the simple quadratics and scale poorly with more factors.
+    factor = expanding.factored_expression
+
+    def checked(expression, amount, variables):
+        if amount is RADICAL and sp.degree(expression) > 4:
+            pytest.fail("introducing radicals across unrelated factors")
+        return factor(expression, amount, variables)
+
+    monkeypatch.setattr(expanding, "factored_expression", checked)
+    answer = exp("1/((x - 1)^2*(x^3 + x + 1)*(x^4 + 1))", RADICAL)
+    assert "x^2 + SQRT(2)*x + 1" in answer
+    assert "x^2 - SQRT(2)*x + 1" in answer
+    assert "x^3" not in answer
+
+
+def test_complex_partial_fractions_after_separating_real_and_imaginary_parts():
+    fraction = "1/(x^2 + #i)"
+    answer = to_sympy(parse(exp(fraction, Amount.COMPLEX)))
+    (x,) = answer.free_symbols
+    assert answer.is_Add and len(answer.args) == 2
+    assert all(sp.degree(sp.denom(term), x) == 1 for term in answer.args)
+    assert sp.cancel(answer - 1 / (x**2 + sp.I)) == 0
+
+
+@pytest.mark.parametrize("amount", [RADICAL, Amount.COMPLEX])
+def test_expand_splits_both_factors_of_the_reducible_quintic(amount):
+    fraction = "1/(x^5 + x + 1)"
+    answer = to_sympy(parse(exp(fraction, amount)))
+    (x,) = answer.free_symbols
+    degrees = {sp.degree(sp.denom(term), x) for term in sp.Add.make_args(answer)}
+    assert degrees == ({1, 2} if amount is RADICAL else {1})
+    assert answer.has(sp.I) == (amount is Amount.COMPLEX)
+    original = to_sympy(parse(fraction))
+    for point in (-1, 0, 1):
+        value = answer.subs(x, point).evalf(40)
+        assert abs(value - original.subs(x, point)) < 1e-30
+
+
+# -- explicit sums over roots -------------------------------------------------
+
+
+def test_expanding_a_logarithmic_sum_keeps_the_constant_of_integration():
+    # At zero the two terms are both -pi/4. Matching the derivative alone
+    # would let the answer ATAN(x) pass.
+    total = "ROOT_SUM(t^2 + 1, t, LN(x - t)/(2*t))"
+    assert "ROOT_SUM" in exp(total)
+    assert exp(total, RADICAL) == "ATAN(x) - pi/2"
+    assert exp(total, Amount.COMPLEX) == "-#i*LN(x - #i)/2 + #i*LN(x + #i)/2"
+    assert "ROOT_SUM" in exp(total, RADICAL, context=COMPLEX_X)
+
+
+@pytest.mark.parametrize("amount", [RADICAL, Amount.COMPLEX])
+def test_expanding_beaudins_quartic(amount):
+    fraction = "1/(x^4 + x + 1)"
+    total = simplify(parse(f"INT({fraction}, x)"), Context()).text
+    assert "ROOT_SUM" in total
+    answer = simplify(parse(f"EXPAND({total}, {amount}, x)"), Context()).text
+    assert "ROOT_SUM" not in answer
+    assert answer.count("LN(") == (2 if amount is RADICAL else 4)
+    assert ("#i" in answer) == (amount is Amount.COMPLEX)
+    primitive = to_sympy(parse(answer))
+    original = to_sympy(parse(total))
+    (x,) = original.free_symbols
+    for point in (-1, 1):
+        value = primitive.subs(x, point).evalf(40)
+        assert abs(value - original.subs(x, point).evalf(40)) < 1e-30
+
+
+def test_a_shifted_biquadratic_with_complex_squared_roots():
+    total = "ROOT_SUM((t - 1)^4 + 1, t, LN(x - t))"
+    assert exp(total, RADICAL) == (
+        "LN((x - SQRT(2)/2 - 1)^2 + 1/2) + LN((x + SQRT(2)/2 - 1)^2 + 1/2)"
+    )
+
+
+def test_a_biquadratic_with_two_negative_squared_roots_pairs_both():
+    total = "ROOT_SUM(t^4 + 3*t^2 + 1, t, LN(x - t))"
+    assert exp(total, RADICAL) == (
+        "LN(x^2 - SQRT(5)/2 + 3/2) + LN(x^2 + SQRT(5)/2 + 3/2)"
+    )
+
+
+@pytest.mark.parametrize("amount", [RADICAL, Amount.COMPLEX])
+def test_a_cubic_sum_beside_the_integrated_quadratic(amount):
+    total = simplify(parse("INT(1/(x^5 + x + 1), x)"), Context()).text
+    expanded = exp(total, amount)
+    assert "ROOT_SUM" not in expanded
+    assert expanded.count("LN(") == (3 if amount is RADICAL else 4)
+    assert expanded.count("ATAN(") == (2 if amount is RADICAL else 1)
+    original = to_sympy(parse(total))
+    (x,) = original.free_symbols
+    primitive = to_sympy(parse(expanded))
+    # A reciprocal of a sum of Cardano radicals makes even approX expensive.
+    for log in primitive.atoms(sp.log):
+        assert primitive.coeff(log).as_numer_denom()[1].is_Integer
+    # The real pole lies between -1 and 0. Check the logarithm on both sides.
+    for point in (-1, 0):
+        value = primitive.subs(x, point).evalf(40)
+        assert abs(value - original.subs(x, point).evalf(40)) < 1e-30
+
+
+def test_real_roots_allow_any_summand():
+    assert exp("ROOT_SUM(t^2 - 2, t, SIN(x + t))", RADICAL) == (
+        "SIN(x - SQRT(2)) + SIN(x + SQRT(2))"
+    )
+
+
+def test_expand_only_replaces_solvable_sums_in_the_chosen_variable():
+    hard = "ROOT_SUM(t^5 + 3*t + 1, t, LN(x - t))"
+    other = "ROOT_SUM(t^2 + 1, t, LN(y - t))"
+    total = f"{hard} + {other} + ROOT_SUM(t^2 + 1, t, LN(x - t))"
+    answer = exp(total, Amount.COMPLEX, ["x"])
+    assert hard in answer and other in answer
+    assert "LN(x - #i)" in answer and "LN(x + #i)" in answer
+
+
 # -- Simplify runs first ------------------------------------------------------
 
 
@@ -284,6 +472,7 @@ def test_a_subtree_is_expanded_on_its_own():
 RATIOS = [
     ("1/(x^2 - 1)", True),
     ("7/12", True),
+    ("1 + ROOT_SUM(t^2 + 1, t, LN(x - t))", True),
     ("x^2/x", True),
     ("SIN(x)/2", True),
     # Written as a power, not a quotient.
@@ -297,8 +486,8 @@ RATIOS = [
 
 
 @pytest.mark.parametrize(("text", "expected"), RATIOS, ids=str)
-def test_only_something_written_as_a_ratio_needs_an_amount(text, expected):
-    assert written_as_ratio(parse(text)) is expected
+def test_when_expand_asks_for_an_amount(text, expected):
+    assert expansion_needs_amount(parse(text)) is expected
 
 
 # -- the promises -------------------------------------------------------------
@@ -347,7 +536,7 @@ def test_expanding_a_decomposition_again_changes_nothing(text, amount, expected)
 # -- EXPAND as an authored function -------------------------------------------
 
 # `EXPAND(u, amount, x, y, ...)` is the command written as a function, which Simplify
-# evaluates. Every expected value is the original's answer for the same line.
+# evaluates. Complex extends the amounts offered by the original.
 HEADS = [
     ("EXPAND((x + 1)^3)", "x^3 + 3*x^2 + 3*x + 1"),
     (
@@ -366,9 +555,7 @@ HEADS = [
     # collected over a power of it: LaplaceTransforms transforms these two apart.
     ("EXPAND(t^2*(SIGN(t - 2) + 1)/2, t)", "t^2*SIGN(t - 2)/2 + t^2/2"),
     ("EXPAND(a*x*SIN(x) + b*x*SIN(x) + c*x, x)", "x*(a + b)*SIN(x) + c*x"),
-    # Complex is an amount for Factor, not Expand, so here it's read as a variable and
-    # the denominator stays unfactored.
-    ("EXPAND(1/(x^2 + 1), Complex, x)", "1/(x^2 + 1)"),
+    ("EXPAND(1/(x^2 + 1), Complex, x)", "#i/(2*(x + #i)) - #i/(2*(x - #i))"),
 ]
 
 

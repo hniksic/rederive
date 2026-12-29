@@ -671,9 +671,8 @@ async def test_a_name_that_is_no_variable_is_refused(app):
 
 # -- Expand, which asks the same three questions ------------------------------
 #
-# Every screen asserted here was checked against the original. Expand shares Factor's
-# flow, but asks for an amount only for a ratio (which has a denominator to factor), and
-# its amount menu lacks Complex.
+# Expand shares Factor's flow, but asks for an amount only for a ratio or an
+# expression containing a root sum.
 
 
 async def test_expand_asks_for_the_expression_and_answers(app):
@@ -710,12 +709,26 @@ async def test_a_ratio_is_asked_about_and_a_polynomial_is_not(app):
         authored(app, "1/(x^2 - 1)")
         await pilot.press("e", "enter")
         assert band(app) == [
-            " EXPAND: Amount: Trivial Squarefree Rational raDical"
+            " EXPAND: Amount: Trivial Squarefree Rational raDical Complex"
         ]
         assert message(app) == "Select amount of factoring"
         assert highlighted_menu_option(app) == "Rational"
         await pilot.press("r")
         assert entries(app)[-1] == "1/(2*(x - 1)) - 1/(2*(x + 1))"
+        authored(app, "1/(x^2 + 1)")
+        await pilot.press("e", "enter", "c")
+        assert entries(app)[-1] == "#i/(2*(x + #i)) - #i/(2*(x - #i))"
+
+
+async def test_expand_asks_for_an_amount_on_a_selected_root_sum(app):
+    async with app.run_test() as pilot:
+        authored(app, "(y + 1)^2 + ROOT_SUM(t^2 + 1, t, LN(x - t))")
+        await pilot.press("right", "end", "e", "enter")
+        # Only x is free in the selection, so there's no variable question.
+        assert highlighted_menu_option(app) == "Rational"
+        await pilot.press("d")
+        assert entries(app)[-1] == "(y + 1)^2 + LN(x^2 + 1)"
+        assert annotation(app) == "Expd(#1')"
 
 
 async def test_the_two_amount_menus_remember_separately(app):

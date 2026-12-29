@@ -9,7 +9,7 @@ Commands use the highlighted expression unless you specify another one.
 | Author | enter an expression or press Ctrl-L to add [text](help:entering/writing-text) |
 | Simplify | evaluate an expression using the current precision |
 | approX | compute a decimal approximation |
-| Expand | multiply out products or split a fraction into [partial fractions](help:commands/factoring-and-expanding) |
+| Expand | write an expression as a sum or in [partial fractions](help:commands/factoring-and-expanding) |
 | Factor | write an expression as a product. Choose a [factoring amount](help:commands/factoring-and-expanding) |
 | soLve | find the solutions of an [equation or system](help:commands/solving-equations) |
 | Build | combine worksheet entries. Pick an expression, an operator and a second expression if needed. Choose Done to finish |
@@ -27,7 +27,7 @@ Commands use the highlighted expression unless you specify another one.
 
 ## Factoring and expanding
 
-When Factor asks for an amount, choose how far to factor. Each choice includes
+When Factor or Expand asks for an amount, choose how far to factor. Each choice includes
 the previous ones.
 
 | Amount | Effect |
@@ -43,7 +43,8 @@ Two more choices, tUring and scHmidt, factor a
 
 Expand multiplies out products and powers. For a fraction such as
 `1/(x^2 - 1)`, it can also split the result into partial fractions. The
-amount determines how far to factor the denominator.
+amount determines how far to factor the denominator. Choose Complex to
+split `1/(x^2 + 1)` into fractions with denominators involving `#i`.
 
 ## Solving equations
 

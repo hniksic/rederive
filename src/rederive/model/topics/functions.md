@@ -51,7 +51,7 @@ NSOLVE(COS(x) = x, x)
 | Function | Meaning |
 |---|---|
 | `FACTOR(u)`, `FACTOR(u, x, ...)` | factor in all variables or just those named. For a matrix, see [Vectors and matrices](help:functions/vectors-and-matrices) |
-| `EXPAND(u)`, `EXPAND(u, x, ...)` | multiply out products and powers or expand a fraction into partial fractions |
+| `EXPAND(u)`, `EXPAND(u, x, ...)` | write u as a sum or in partial fractions. [Radical or Complex](help:commands/factoring-and-expanding) can go before x |
 | `APPROX(u)`, `APPROX(u, n)` | approximate to the current precision or to n significant digits |
 | `TERMS(u)` | vector of terms in a sum. `TERMS(x + 1)` gives `[x, 1]` |
 | `FACTORS(u)` | vector of base and exponent pairs. `FACTORS(2x^3)` gives `[[2, 1], [x, 3]]` |
@@ -68,11 +68,12 @@ NSOLVE(COS(x) = x, x)
 | `NSOLVE(u, x)`, `NSOLUTIONS(u, x)` | find roots numerically. For polynomials, find all roots. Otherwise search for one real root |
 | `LHS(u)`, `RHS(u)` | sides of a relation, or of each relation in a vector |
 | `ROOT_OF(p, t, n)` | root number n of the polynomial p in t, counted from zero, real roots first |
-| `ROOT_SUM(p, t, u)` | the sum of u over every root t of the polynomial p |
+| `ROOT_SUM(p, t, u)` | the sum of u over every root t of the polynomial p. Try Expand with Radical to combine conjugate pairs or Complex to see a term for each root |
 
-To choose a [factoring amount](help:commands/factoring-and-expanding), put
-it before the variables, e.g. `FACTOR(x^2 - 2, Radical, x)`. EXPAND accepts
-the same choices except Complex.
+FACTOR and EXPAND take an optional [factoring amount](help:commands/factoring-and-expanding)
+before the variables. Choose Trivial, Squarefree, Rational (the default),
+Radical or Complex, e.g. `FACTOR(x^2 - 2, Radical, x)` or
+`EXPAND(1/(x^2 + 1), Complex, x)`.
 
 For real solutions only, use `SOLVE(u, x, Real)`. To restrict the search to
 an interval, use `SOLVE(u, x, a, b)` or `NSOLVE(u, x, a, b)`.

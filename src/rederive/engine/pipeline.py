@@ -5277,9 +5277,8 @@ def _factor_head(name: str, args: list, context: Context) -> sp.Basic:
     """Run a `FACTOR` or `EXPAND` head, parsing its target, amount and variables.
 
     After the target come an optional amount word and optional variables, in that order.
-    A word that names no valid amount is read as a variable, so `EXPAND(u, Complex)`
-    stays an expression rather than an error, Complex being an amount only Factor
-    offers. A matrix amount on anything but a matrix leaves the call as written:
+    A word that names no valid amount is read as a variable. A matrix amount on
+    anything but a matrix leaves the call as written:
     `FACTOR(x^2 - 1, Turing)`.
     """
     target, *rest = args

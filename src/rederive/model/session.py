@@ -1339,9 +1339,8 @@ class Session:
     ) -> Entry:
         """Append the expanded form of the expression `request` names.
 
-        `variables` lists the expansion variables in the order chosen, and `amount` is how
-        far a denominator is factored for partial fractions; otherwise it behaves exactly
-        like Simplify.
+        `variables` lists the expansion variables in the order chosen. The `amount`
+        controls how far to factor a denominator or expand a root sum.
         """
 
         def run(
@@ -1622,12 +1621,12 @@ class Session:
         """
         return engine.decomposes(self.target(request))
 
-    def written_as_ratio(self, request: str) -> bool:
-        """Whether what `request` names is a quotient, which Expand asks about.
+    def expansion_needs_amount(self, request: str) -> bool:
+        """Whether Expand should ask for an amount for what `request` names.
 
         Raises `DeriveSyntaxError` when `request` does not parse.
         """
-        return engine.written_as_ratio(self.target(request))
+        return engine.expansion_needs_amount(self.target(request), self.context)
 
     async def _command(self, request: str, prefix: str, run: Command) -> Entry:
         """Run one engine command on what `request` names, and append the answer.

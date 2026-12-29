@@ -7,8 +7,8 @@ radical partial fraction reaches `SQRT(2)` before Approximate mode shows it as
 
 Derive's answer may be Simplify's work rather than the expansion's: Simplify's normal
 form already writes every sum about its main variable, so a sum in one variable has
-nothing left to expand. Expand differs only for a second variable, a ratio to split into
-partial fractions, and a product or power, which Simplify never distributes.
+nothing left to expand. Expand can also work in a second variable, split a ratio
+into partial fractions, evaluate a root sum or distribute a product or power.
 
 `expand` works on any subtree, so the session can expand a highlighted selection, e.g.
 only the `(x - 3)^2` inside `2*x*(x - 3)^2`.

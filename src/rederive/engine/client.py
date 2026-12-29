@@ -49,6 +49,7 @@ from rederive.engine.context import (
 from rederive.engine.ordering import ORDER_LIST, main_order
 from rederive.engine.replacing import Replacement, replace
 from rederive.model.expr import Kind, Node
+from rederive.syntax.names import CONSTANTS
 
 __all__ = [
     "ORDER_LIST",
@@ -77,11 +78,11 @@ __all__ = [
     "decomposes",
     "domain_of_node",
     "equations_in",
+    "expansion_needs_amount",
     "library_definition",
     "main_order",
     "replace",
     "reporting",
-    "written_as_ratio",
 ]
 
 
@@ -149,15 +150,50 @@ def decomposes(node: Node) -> bool:
     return False
 
 
-def written_as_ratio(node: Node) -> bool:
-    """Whether `node` is written as a quotient, and so has a denominator to factor.
+def expansion_needs_amount(node: Node, context: Context | None = None) -> bool:
+    """Whether `node` is a quotient or contains a root sum over a fixed polynomial.
 
-    Expand asks for an amount only in this case, since only a ratio becomes partial
-    fractions. Like Derive, the test is purely syntactic: it asks for `x^2/x`, whose
-    value has no denominator, but not for `2/x + 1/x`, whose value does. `x^-1` is a
-    power, not a quotient.
+    Like Derive, Expand asks about a denominator only at the top level, as in
+    `x^2/x` but not `2/x + 1/x`. A ROOT_SUM can be one term of an antiderivative,
+    so look for it throughout the expression.
     """
-    return node.kind is Kind.BINOP and node.value == "/"
+    if node.kind is Kind.BINOP and node.value == "/":
+        return True
+    pending = [node]
+    while pending:
+        part = pending.pop()
+        if part.kind is Kind.CALL and len(part.children) == 4:
+            head, polynomial, variable, _ = part.children
+            if head.value == "ROOT_SUM" and _fixed_polynomial(polynomial, variable, context):
+                return True
+        pending.extend(part.children)
+    return False
+
+
+def _fixed_polynomial(polynomial: Node, variable: Node, context: Context | None) -> bool:
+    """A ROOT_SUM with parameters in its polynomial stays inert (see to_sympy).
+    Parameters in the summand alone do not prevent expansion.
+    """
+    if variable.kind is not Kind.NAME:
+        return False
+    pending = [polynomial]
+    visited: set[str] = set()
+    found = False
+    while pending:
+        part = pending.pop()
+        if part.kind is Kind.NAME:
+            name = str(part.value)
+            if name == variable.value:
+                found = True
+            elif name not in CONSTANTS and name not in visited:
+                value = context.assigned(name) if context else None
+                if value is None:
+                    return False
+                visited.add(name)
+                pending.append(value)
+        else:
+            pending.extend(part.children[1:] if part.kind is Kind.CALL else part.children)
+    return found
 
 
 def equations_in(node: Node) -> int:

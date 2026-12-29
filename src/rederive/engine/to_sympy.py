@@ -7934,6 +7934,9 @@ def _root_sum(conv: Converter, args: list) -> sp.Basic:
     polynomial, variable, summand = args
     if type(variable) is not sp.Symbol:
         raise TypeError("not a variable")
+    # SymPy limitation, still in 1.15.0rc3: RootSum.diff differentiates only
+    # the summand. It gives zero for the derivative with respect to a of
+    # ROOT_SUM(t^2 + a, t, EXP(t)), ignoring the dependence of the roots on a.
     if polynomial.free_symbols - {variable}:
         raise ValueError("not a polynomial in that variable alone")
     # `Poly` rejects non-polynomials like `SIN(t)`, and constants have no roots.

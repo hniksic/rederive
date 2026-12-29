@@ -169,14 +169,11 @@ AMOUNT = Menu(
 #: (`tUring`) or by Gram-Schmidt (`scHmidt`), rather than factor its elements.
 MATRIX_AMOUNTS = ("tUring", "scHmidt")
 
-#: How much Expand factors the denominator for partial fractions: the amounts that
-#: factor an expression, minus `Complex`, which Derive omits here because it would put
-#: `#i` into real answers.
+#: How far Expand factors a denominator for partial fractions or a polynomial
+#: in a root sum.
 EXPAND_AMOUNT = Menu(
     "EXPAND: Amount:",
-    tuple(
-        word for word in AMOUNT.words if word not in ("Complex", *MATRIX_AMOUNTS)
-    ),
+    tuple(word for word in AMOUNT.words if word not in MATRIX_AMOUNTS),
     message=AMOUNT.message,
 )
 

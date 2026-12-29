@@ -659,12 +659,25 @@ async def test_an_assignment_reaches_the_expansion(session):
     assert (await session.expand("#2")).text == "x^2 + 6*x + 9"
 
 
+async def test_expand_prompts_for_a_root_sum_with_a_parameter(session):
+    answer = await session.simplify("INT(1/(x^4 + a), x)")
+    assert "ROOT_SUM" in answer.text
+    assert not session.expansion_needs_amount("#1")
+    assert await session.variables("#1") == ("x", "a")
+    session.author("a := b")
+    assert not session.expansion_needs_amount("#1")
+    session.author("b := 1")
+    assert session.expansion_needs_amount("#1")
+    assert await session.variables("#1") == ("x",)
+    assert "ROOT_SUM" not in (await session.expand("#1", Amount.COMPLEX)).text
+
+
 def test_a_ratio_is_recognised_before_an_amount_is_asked_for(session):
     session.author("1/(x^2 - 1)")
     session.author("7/12")
     session.author("x^-1")
     session.author("2/x + 1/x")
-    assert [session.written_as_ratio(f"#{n}") for n in (1, 2, 3, 4)] == [
+    assert [session.expansion_needs_amount(f"#{n}") for n in (1, 2, 3, 4)] == [
         True,
         True,
         # A power, not a quotient, however it is drawn.

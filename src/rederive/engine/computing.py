@@ -43,11 +43,11 @@ from rederive.engine.client import (
     decomposes,
     domain_of_node,
     equations_in,
+    expansion_needs_amount,
     library_definition,
     main_order,
     replace,
     reporting,
-    written_as_ratio,
 )
 from rederive.engine.evaluate import evaluated
 from rederive.engine.expand import expand
@@ -92,6 +92,7 @@ __all__ = [
     "equations_in",
     "evaluated",
     "expand",
+    "expansion_needs_amount",
     "expression_variables",
     "factor",
     "from_sympy",
@@ -105,5 +106,4 @@ __all__ = [
     "solve",
     "solved",
     "to_sympy",
-    "written_as_ratio",
 ]

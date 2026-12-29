@@ -47,7 +47,6 @@ _BRIEF = {
     "NSOLUTIONS": "numerical solution values",
     "SOLUTIONS": "solution values as a vector or matrix",
     "ROOT_OF": "root number n of p in t, starting at 0, real roots first",
-    "EXPAND": "expand products, powers or partial fractions",
     "LHS": "left side of a relation",
     "RHS": "right side of a relation",
     "INT": "definite or indefinite integral",

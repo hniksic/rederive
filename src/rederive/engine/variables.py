@@ -23,8 +23,9 @@ from rederive.engine.context import Context
 from rederive.engine.evaluate import Environment, evaluate, value_of
 from rederive.engine.from_sympy import deep
 from rederive.engine.ordering import main_order
-from rederive.engine.vectors import Vector
+from rederive.engine.scopes import binding_parts
 from rederive.model.expr import Node
+from rederive.syntax.names import BINDING_THROUGHOUT
 
 __all__ = [
     "evaluated_names",
@@ -113,14 +114,16 @@ def _free(value: sp.Basic) -> set[sp.Basic]:
 def _unbound(value: sp.Basic) -> set[sp.Basic]:
     """`_free`, by a walk."""
     if _binds(value):
-        body, index, *rest = value.args
-        bound = {getattr(symbol, "name", None) for symbol in _indexes(index)}
-        inside = {
+        places, indexes = binding_parts(value)
+        bound = {getattr(symbol, "name", None) for symbol in indexes}
+        return {
             symbol
-            for symbol in _unbound(body)
-            if getattr(symbol, "name", "").split(" SUB ")[0] not in bound
+            for place, argument in enumerate(value.args)
+            if place != 1
+            for symbol in _unbound(argument)
+            if place not in places
+            or getattr(symbol, "name", "").split(" SUB ")[0] not in bound
         }
-        return inside.union(*(_unbound(argument) for argument in rest))
     if not value.args:
         return set(value.free_symbols)
     if not value.atoms(AppliedUndef):
@@ -138,14 +141,9 @@ def _binds(value: sp.Basic) -> bool:
     )
 
 
-def _indexes(index: sp.Basic) -> tuple[sp.Basic, ...]:
-    """The variables a binding call's index names: one, or a vector of them."""
-    return tuple(index.args) if isinstance(index, Vector) else (index,)
-
-
 #: The binding built-ins whose result no longer depends on their variable. (`DIF`,
 #: `TAYLOR` and an indefinite `INT` do, and leave it free.)
-_BINDING = frozenset(
+_BINDING = BINDING_THROUGHOUT | frozenset(
     "EVERY ITERATE ITERATES MAP MAP_LIST PRODUCT SELECT SOME SUM TABLE VECTOR".split()
 )
 
