@@ -671,7 +671,7 @@ async def test_clicking_the_parent_of_an_empty_directory(app, tmp_path):
         await pilot.press(*"tld", *f"{tmp_path}/empty/", "tab")
         await laid_out(pilot, app, "#completions")
         await pilot.click("#completions", offset=(2, 1))
-        assert prompt(app)[1] == f"{tmp_path}/"
+        assert prompt(app)[1] == tmp_path.as_posix() + "/"
         assert completions(app) == ["..", "empty/"]
 
 
