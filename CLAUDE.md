@@ -1,7 +1,7 @@
 # Rederive
 
 A computer algebra system inspired by the classic "Derive" program for DOS. It is a
-terminal UIO over over a SymPy-based engine. Python 3.14+, managed with `uv`.
+terminal UIO over over a SymPy-based engine. Python 3.15+, managed with `uv`.
 
 ## Commands
 

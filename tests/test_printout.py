@@ -8,7 +8,6 @@ as rows of text.
 
 from __future__ import annotations
 
-import os
 import re
 import struct
 import threading
@@ -524,10 +523,9 @@ async def test_printing_the_selection_with_nothing_highlighted_says_so(monkeypat
         assert message(app) == "Nothing to print: nothing is highlighted"
 
 
-def test_a_page_on_the_printer_is_drawn_where_the_document_draws_it():
+def test_a_page_on_the_printer_is_drawn_where_the_document_draws_it(offscreen):
     """PDF counts up from the bottom of the page and Qt down from the top, so text near
     the top of a page must land near the top of the paper, and a line low on it low."""
-    os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from PySide6 import QtCore, QtGui, QtWidgets
 
     _application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

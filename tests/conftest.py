@@ -63,6 +63,22 @@ def pytest_configure(config):
     os.environ["REDERIVE_CHECK_SEALS"] = "1"
 
 
+@pytest.fixture(scope="session")
+def offscreen():
+    """Configure Qt before either a printer or a plot creates the application."""
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    if sys.platform == "linux":
+        # Qt's offscreen plugin uses GLX even in a Wayland session, where PyOpenGL
+        # would look for the current context in EGL.
+        os.environ["PYOPENGL_PLATFORM"] = "glx"
+    QtCore = pytest.importorskip("PySide6.QtCore")
+    # As in the plot host, pyqtgraph's cached shaders must work across contexts.
+    # Qt 6.12 can recreate the context even on the first show of a single view.
+    QtCore.QCoreApplication.setAttribute(
+        QtCore.Qt.ApplicationAttribute.AA_ShareOpenGLContexts
+    )
+
+
 #: Module holding the engine's record of answers author notation could not express. Named
 #: rather than imported so a test that never loads the engine doesn't pay for sympy (and
 #: such a test produced no answers anyway).

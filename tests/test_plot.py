@@ -3300,13 +3300,10 @@ class QueuedSession(InlineSession):
 
 
 @pytest.fixture(scope="module")
-def qt():
+def qt(offscreen):
     """An offscreen Qt application in this process, skipping if Qt is unavailable."""
     if not _toolkit():
         pytest.skip("pyqtgraph and PySide6 are not installed")
-    import os
-
-    os.environ["QT_QPA_PLATFORM"] = "offscreen"
     import pyqtgraph as pg
 
     return pg.mkQApp()

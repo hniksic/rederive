@@ -143,7 +143,7 @@ complete, attach `install.sh` and `SHA256SUMS` before marking the release Latest
 - The Linux binary needs glibc 2.34, which is what PySide6's wheels are built for -
   Ubuntu 22.04, Debian 12 and RHEL 9 and later. The interpreter comes from uv and
   would run on far older, so this is Qt's floor and not the build machine's.
-- The macOS binary needs macOS 13, for the same reason. PySide6's wheels are
+- The macOS binary needs macOS 14, for the same reason. PySide6's wheels are
   `universal2`, so the arm64 bundle carries x86_64 code it never runs unless it is
   thinned.
 - `--managed-python` and `.python-version` are what keep all three platforms on one

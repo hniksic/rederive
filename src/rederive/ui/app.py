@@ -168,7 +168,6 @@ import time
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
-from os.path import commonprefix
 from pathlib import Path
 from typing import Any, Callable
 
@@ -693,6 +692,18 @@ class FileNames(Suggester):
     async def get_suggestion(self, value: str) -> str | None:
         found = worksheet.completions(value, self.suffix)
         return found[0] if found else None
+
+
+def _shared_prefix(names: Sequence[str]) -> str:
+    """The text Tab can fill in, even partway through a file name."""
+    if not names:
+        return ""
+    # Every name between the two extremes shares their common prefix.
+    first, last = min(names), max(names)
+    for i, (a, b) in enumerate(zip(first, last)):
+        if a != b:
+            return first[:i]
+    return first
 
 
 def _parent(directory: str) -> str | None:
@@ -4815,7 +4826,7 @@ class RederiveApp(App[None]):
         if len(matches) == 1:
             self._take_name()
             return True
-        shared = commonprefix(matches)
+        shared = _shared_prefix(matches)
         if len(shared) > len(prefix):
             browser.prefix = shared
             line.complete(len(browser.before), shared)
@@ -4901,7 +4912,7 @@ class RederiveApp(App[None]):
             self._list_files(value + "/")
             return
         if browser is not None:
-            shared = commonprefix(browser.matches)
+            shared = _shared_prefix(browser.matches)
             if browser.at is None and len(shared) > len(value):
                 self._put_file(shared)
                 self._list_files(shared)
@@ -4926,7 +4937,7 @@ class RederiveApp(App[None]):
                 self._list_files(found[0])
             return
         if found:
-            value = commonprefix(found)
+            value = _shared_prefix(found)
             self._put_file(value)
         else:
             self._beep()

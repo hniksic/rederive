@@ -5,7 +5,7 @@ description = "A modern remake of the DOS-era Derive computer algebra system"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 # The plot windows are drawn with `pyside6-essentials` rather than the `pyside6`
 # meta-package, which drags in `pyside6-addons` - a third of a gigabyte of Qt3D,
 # Charts, WebEngine and DataVisualization that a plot window never touches.
@@ -16,7 +16,7 @@ dependencies = [
     "sympy==1.14.0",
     "numpy>=1.26",
     "scipy>=1.15",
-    "pyside6-essentials>=6.7",
+    "pyside6-essentials>=6.12",
     "pyqtgraph>=0.13.7",
     "pyopengl>=3.1",
     "psutil>=7",
