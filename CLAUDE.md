@@ -12,6 +12,11 @@ terminal UIO over over a SymPy-based engine. Python 3.15+, managed with `uv`.
 
 ## Rules
 
+- In conversation, don't use LaTeX for math. Use inline code for simple expressions.
+  For more complicated formulas, run `.venv/bin/python tools/render.py 'INT(1/(x^4+x+1),x)'`
+  with your own expression and paste the output verbatim into a fenced code block.
+  Quote each expression separately. The tool doesn't simplify. When giving expressions
+  to enter into Rederive, use its actual input syntax.
 - The app process must not import sympy. It talks to the engine through `engine.client`;
   only the worker, and code that computes in-process, imports `engine.computing`.
   `tests/test_packages.py` enforces this.
