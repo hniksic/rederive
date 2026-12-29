@@ -117,7 +117,7 @@ def rows(data: bytes, page: int = 0) -> list[str]:
 
 
 def entry(number: int, text: str, annotation: str | None = None):
-    return (number, annotation, parse_expression(text, ParseState()).node, DEFAULTS)
+    return (number, annotation, parse_expression(text, ParseState()).node, DEFAULTS, False)
 
 
 def printed(*entries, page: printout.Page = printout.Page()) -> bytes:
@@ -352,14 +352,15 @@ def test_print_writes_every_entry_or_those_highlighted(tmp_path):
 async def test_print_leaves_the_annotations_out_if_the_options_say_so(tmp_path):
     """A line the user wrote has none to print, as in a save."""
     session = Session()
-    session.author("SIN(x)/2")
+    session.author("2+2")
     await session.simplify("#1")
     path = tmp_path / "work.pdf"
     session.print_document(path)
-    assert "Simp(#1)" in "".join(rows(path.read_bytes()))
+    answer = "#2:".ljust(42) + "4"
+    assert rows(path.read_bytes()) == ["#1:  2 + 2", answer.ljust(72) + "Simp(#1)"]
     session.settings.apply({"PrintAnnotation": "Omit"})
     session.print_document(path)
-    assert "Simp" not in "".join(rows(path.read_bytes()))
+    assert rows(path.read_bytes()) == ["#1:  2 + 2", answer]
 
 
 def test_print_draws_the_page_the_options_describe(tmp_path):

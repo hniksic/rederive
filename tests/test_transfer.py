@@ -265,6 +265,21 @@ async def test_an_annotation_comes_back_with_its_expression(session, file):
     session.save(file)
     session.load(file)
     assert annotations(session) == ["User", "Simp(#1)"]
+    assert [entry.centered for entry in session.entries] == [False, True]
+
+
+async def test_alignment_survives_when_the_annotation_does_not_identify_an_answer(
+    session, file
+):
+    session.author("2+2=4")
+    await session.show_value("2+2=")
+    session.annotate(1, "Simp(User)")
+    assert written(session, file) == (
+        ";Align Left\n;Simp(User)\n2 + 2 = 4\n\n;Align Center\n;User\n2 + 2 = 4\n"
+    )
+    session.load(file)
+    assert annotations(session) == ["Simp(User)", "User"]
+    assert [entry.centered for entry in session.entries] == [False, True]
 
 
 async def test_what_a_loaded_line_defines_reaches_the_next_command(session, file):
@@ -2825,7 +2840,7 @@ async def test_text_longer_than_the_pane_is_read_a_page_at_a_key(app):
         # Forty lines with a blank row between them, a page at a time.
         assert pages == -(-(80 + 1) // tall)
         assert entries(app)[-1] == "2"
-        assert in_view(app)[-1].strip() == "#2:  2"
+        assert in_view(app)[-1].split() == ["#2:", "2"]
         # A step that fits is shown whole, with its answer, at one key.
         await pilot.press("space")
         await paused(pilot, app)
@@ -2835,7 +2850,7 @@ async def test_text_longer_than_the_pane_is_read_a_page_at_a_key(app):
             "",
             "#3:  2 + 2",
             "",
-            "#4:  4",
+            "#4:".ljust(42) + "4",
         ]
 
 
@@ -2848,7 +2863,7 @@ async def test_end_runs_a_demonstration_past_the_text_still_to_read(app):
         await pilot.press("end")
         await paused(pilot, app)
         assert entries(app)[-2:] == ["2 + 2", "4"]
-        assert in_view(app)[-1].strip() == "#4:  4"
+        assert in_view(app)[-1].split() == ["#4:", "4"]
 
 
 async def test_a_demonstration_paused_over_its_text_computes_the_step_when_resumed(app):
@@ -2862,7 +2877,7 @@ async def test_a_demonstration_paused_over_its_text_computes_the_step_when_resum
         await pilot.press("t", "d", "f", *"manual.dfw", "enter")
         await paused(pilot, app)
         assert entries(app)[-2:] == ["1 + 1", "2"]
-        assert in_view(app)[-1].strip() == "#2:  2"
+        assert in_view(app)[-1].split() == ["#2:", "2"]
 
 
 async def test_a_worksheet_is_known_by_its_contents_and_not_its_name(app):

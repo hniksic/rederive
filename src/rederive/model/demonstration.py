@@ -107,6 +107,7 @@ class Shown:
     text: str
     annotation: str | None = None
     number: int | None = None
+    centered: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,7 @@ class Computed:
     camera: Camera | None = None
     frame: Frame | None = None
     over: bool = False
+    centered: bool = False
 
 
 @dataclass(frozen=True)
@@ -345,10 +347,13 @@ def worksheet_moves(
                     action=action,
                     annotation=found.annotation,
                     number=found.number,
+                    centered=found.centered,
                 )
             )
         else:
-            moves.append(Shown(found.text, found.annotation, found.number))
+            moves.append(
+                Shown(found.text, found.annotation, found.number, found.centered)
+            )
     return tuple(moves)
 
 
@@ -395,6 +400,7 @@ def picked_moves(
                 pick.camera,
                 pick.frame,
                 pick.over,
+                found.centered,
             )
         )
     return tuple(moves)

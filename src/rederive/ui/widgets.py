@@ -38,7 +38,7 @@ from rederive.model.settings import (
     ChoiceField,
     DialogEditor,
     Field,
-    Item,
+    Item as DialogItem,
     NumberField,
     TextField,
 )
@@ -46,8 +46,7 @@ from rederive.model.windows import Drawing
 from rederive.syntax.layout import INDENT, continued
 from rederive.ui.menu import Menu, Popup
 
-#: Width of the label field, i.e. the column where renders start. `#1:` and `#10:` both
-#: start the expression at column 5, as in Derive; longer labels push it right.
+#: Minimum width of the label field. Both `#1:` and `#10:` leave column 5 for input.
 _LABEL_WIDTH = 5
 
 #: Ctrl-Right and Ctrl-Left scroll by a third of the visible width, as in Derive, and
@@ -163,7 +162,7 @@ def _width(field: Field) -> int:
     return field.width if isinstance(field, TextField) else _NUMBER_WIDTH
 
 
-def _captioned(item: Item) -> bool:
+def _captioned(item: DialogItem) -> bool:
     """Whether a dialog line item prints a caption before its value.
 
     True for plain words and labeled fields. An unlabeled field starts with the space
@@ -185,8 +184,8 @@ def _label(entry: Entry) -> str:
 _BAR = "▌"
 
 
-def _indent(entry: Item) -> int:
-    """The column the entry starts at: past its label, or past the margin for prose."""
+def _margin(entry: Item) -> int:
+    """Space reserved for an expression's label or the bar beside prose."""
     if isinstance(entry, Note):
         return MARGIN
     return max(_LABEL_WIDTH, len(_label(entry)) + 1)
@@ -201,12 +200,11 @@ def _label_row(entry: Entry) -> int:
     return entry.height // 2
 
 
-def _painted(entry: Entry, offset: int = 0) -> list[str]:
+def _painted(entry: Entry, indent: int, offset: int) -> list[str]:
     """The entry's render, each line prefixed with the label field.
 
     `offset` is the horizontal scroll. The label doesn't scroll, so it stays readable.
     """
-    indent = _indent(entry)
     label = _label(entry).ljust(indent)
     blank = " " * indent
     on = _label_row(entry)
@@ -217,10 +215,9 @@ def _painted(entry: Entry, offset: int = 0) -> list[str]:
 
 
 def _strings(
-    entry: Entry, first: int, style: Style, offset: int = 0
+    entry: Entry, first: int, style: Style, indent: int, offset: int
 ) -> Spans:
     """Where `_painted` drew the entry's strings, in `style`, by row from `first`."""
-    indent = _indent(entry)
     spans: Spans = {}
     for row, start, end in entry.layout.strings:
         begin, finish = max(indent, indent + start - offset), indent + end - offset
@@ -496,7 +493,8 @@ class WorkArea(VerticalScroll):
     """The numbered expression history, scrolled to keep the selection visible.
 
     Each entry is painted as its rendered lines with a label on the left, separated by
-    a blank line, stacking upward from the bottom of the pane.
+    a blank line, stacking upward from the bottom of the pane. Answers are centered
+    as a block in the space after the label, as in Derive 6.
 
     No expression wraps: a render wider than the pane is clipped at the right edge until
     Ctrl-Right scrolls it into view. This preserves the guarantee the selection relies
@@ -536,10 +534,9 @@ class WorkArea(VerticalScroll):
         #: The selection last scrolled into view, so that an unchanged highlight isn't
         #: chased and a manually scrolled pane stays put.
         self._followed: object = None
-        #: The selected entry's width and label width at the last render, which bound
-        #: the shift.
+        #: The selected entry's width and the room past its label at the last render.
         self._widest = 0
-        self._indent = _LABEL_WIDTH
+        self._showable = 1
         #: Where the last render put each entry: start row, start column, and height.
         #: Used to map clicks to entries.
         self._drawn: list[tuple[int, int, int]] = []
@@ -572,7 +569,7 @@ class WorkArea(VerticalScroll):
         self.shift = 0
         self._followed = None
         self._widest = 0
-        self._indent = _LABEL_WIDTH
+        self._showable = 1
         self._drawn = []
         self._shifted = None
         self._revealing = None
@@ -630,7 +627,10 @@ class WorkArea(VerticalScroll):
             if index:
                 lines.append("")
             starts.append(len(lines))
-            indents.append(_indent(entry))
+            indent = _margin(entry)
+            if isinstance(entry, Entry) and entry.centered:
+                indent += max(0, width - indent - entry.layout.width) // 2
+            indents.append(indent)
             heights.append(entry.rows(width))
             if isinstance(entry, Note):
                 laid = entry.layout(width)
@@ -648,8 +648,8 @@ class WorkArea(VerticalScroll):
             else:
                 shift = self.shift if index == selected else 0
                 if entry.layout.strings:
-                    spans |= _strings(entry, len(lines), string, shift)
-                lines.extend(_painted(entry, shift))
+                    spans |= _strings(entry, len(lines), string, indent, shift)
+                lines.extend(_painted(entry, indent, shift))
         self._drawn = list(zip(starts, indents, heights, strict=True))
         self._shifted = selected
         target = None
@@ -856,14 +856,9 @@ class WorkArea(VerticalScroll):
                 return index, row - start, across
         return None
 
-    @property
-    def showable(self) -> int:
-        """Columns available for a render, excluding the label field."""
-        return max(1, self.size.width - self._indent)
-
     def _inside(self, shift: int) -> int:
         """`shift` clamped so the pane doesn't scroll past either end of the render."""
-        return max(0, min(shift, self._widest - self.showable))
+        return max(0, min(shift, self._widest - self._showable))
 
     def _follow(
         self,
@@ -882,28 +877,28 @@ class WorkArea(VerticalScroll):
         If the selection is wider than the pane, its left edge is kept in view.
         """
         if selected is None:
-            self.shift, self._widest, self._indent = 0, 0, _LABEL_WIDTH
+            self.shift, self._widest, self._showable = 0, 0, 1
             return
         entry = entries[selected]
         laid = entry.layout(width) if isinstance(entry, Note) else entry.layout
-        self._widest, self._indent = laid.width, _indent(entry)
-        # Until the pane has a size, leave the selection unfollowed rather than follow
-        # it wrongly.
-        if rect is None or not self.size.width:
+        self._widest = laid.width
+        # On resize, the pane's widget can still have its old size while we paint.
+        self._showable = max(1, width - _margin(entry))
+        if rect is None:
             return
         at = (selected, rect)
         moved, self._followed = at != self._followed, at
         if moved:
             _, left, _, width = rect
             most = left - _SCROLL_MARGIN
-            least = left + width + _SCROLL_MARGIN - self.showable
+            least = left + width + _SCROLL_MARGIN - self._showable
             self.shift = min(max(self.shift, least), most)
         self.shift = self._inside(self.shift)
 
     def scroll_across(self, direction: int) -> None:
         """Scroll the selected entry sideways by a third of the visible width."""
         self.shift = self._inside(
-            self.shift + direction * max(1, self.showable // _SCROLL_SHARE)
+            self.shift + direction * max(1, self._showable // _SCROLL_SHARE)
         )
 
     def scroll_along(self, direction: int) -> None:

@@ -239,6 +239,16 @@ async def test_a_click_on_the_opening_notice_does_nothing(app):
         assert "R E D E R I V E" in "".join(work_area(app))
 
 
+async def test_a_click_selects_a_term_of_a_centered_answer(app):
+    async with app.run_test() as pilot:
+        await author(pilot, "x+y")
+        await pilot.press("s", "enter")
+        await click_on(pilot, app, "y", row=2)
+        assert highlighted_expression(app) == "y"
+        await click_cell(pilot, app, 2, 5)
+        assert highlighted_expression(app) == "x + y"
+
+
 async def test_a_click_lands_where_a_scrolled_render_is_drawn(app):
     """A click on a sideways-scrolled render hits the column currently shown."""
     async with app.run_test() as pilot:

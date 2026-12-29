@@ -10,7 +10,8 @@ Enter an expression with Author. It is displayed as typed and stays unevaluated 
 command works on it, most often Simplify.
 
 1. Press **A**, type `1/2 + 2/3` and press Enter. This is expression #1.
-2. Press **S** and Enter. Simplify adds the answer `7/6` as expression #2.
+2. Press **S** and Enter. Simplify adds the answer `7/6` as expression #2,
+   centered in the space after its number.
 3. Press **A**, type `x^3 - x` and press Enter.
 4. Press **F**, then Enter at each prompt. The result is `x (x + 1) (x - 1)`.
 

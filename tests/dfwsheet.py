@@ -109,13 +109,18 @@ class Sheet:
         return b"\xff\xff\x00\x00" + struct.pack("<H", len(name)) + name.encode()
 
     def expression(
-        self, text: str | bytes, annotation: str = "User", wide: bool = False
+        self,
+        text: str | bytes,
+        annotation: str = "User",
+        wide: bool = False,
+        *,
+        centered: bool = False,
     ) -> "Sheet":
         self.numbers += 1
         self.objects.append(
             self.tag("CExpnObj")
             + bytes(16)
-            + b"\x00"
+            + bytes([centered])
             + string(annotation, wide)
             + struct.pack("<d", -1.0)
             + struct.pack("<II", self.numbers, 0)

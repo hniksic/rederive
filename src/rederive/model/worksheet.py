@@ -4,8 +4,9 @@ Rederive's own format, deliberately similar to the original's:
 
 * one expression per line, in the canonical notation `write_expression` produces
   rather than as typed;
-* a `;` line holds the annotation of the expression below it, so that, e.g., a
-  Simplify result keeps its origin;
+* a `;` line holds the annotation of the expression below it. Where the expression's
+  alignment differs from what the annotation implies, a `;Align Center` or `;Align Left`
+  line precedes the annotation, leaving it last for other readers;
 * prose, the text of a Derive for Windows worksheet, as a string per paragraph, in the
   HTML subset of `rederive.model.prose`. The first paragraph of a text is annotated
   `;Text` and each following one `;Text+`, whether or not the annotations are saved,
@@ -78,6 +79,9 @@ MORE_TEXT = "Text+"
 #: The annotation of a definition that no entry makes, read without being shown.
 HIDDEN = "Hidden"
 
+_CENTER = "Align Center"
+_LEFT = "Align Left"
+
 #: The default line length, and the minimum: room for one character and the `~`.
 LINE_LENGTH = 79
 MINIMUM_LENGTH = 2
@@ -96,6 +100,22 @@ class Record:
     text: str
     annotation: str | None = None
     prose: bool = False
+    centered: bool | None = None
+
+
+def _answer(annotation: str) -> bool:
+    """Whether an annotation alone identifies a computed result, including Derive's
+    `User=Simp(User)` for a trailing `=`."""
+    return annotation.startswith(("Simp(", "Approx(", "Fctr(", "Expd(", "Solve(")) or (
+        "=" in annotation and dfw.typed(annotation)
+    )
+
+
+def centered(comments: Sequence[str]) -> bool:
+    """How to align an expression given the comment lines above it."""
+    if len(comments) >= 2 and comments[-2] in (_CENTER, _LEFT):
+        return comments[-2] == _CENTER
+    return bool(comments) and _answer(comments[-1])
 
 
 def write(
@@ -117,6 +137,11 @@ def write(
             lines.append("")
         kept = record.prose or record.annotation == HIDDEN
         if record.annotation is not None and (annotations or kept):
+            if (
+                record.centered is not None
+                and record.centered != _answer(record.annotation)
+            ):
+                lines.append(comment + (_CENTER if record.centered else _LEFT))
             lines.append((comment + record.annotation).rstrip())
         lines.extend([record.text] if length is None else _continued(record.text, length))
     return "\n".join([*lines, ""]) if lines else ""

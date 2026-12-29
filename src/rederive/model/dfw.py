@@ -22,7 +22,7 @@ marks a UTF-16 string, after which the length prefix repeats.
 
 The objects are:
 
-* `CExpnObj`, an expression: a rectangle, a BYTE, the annotation, a double, the
+* `CExpnObj`, an expression: a rectangle, an alignment BYTE, the annotation, a double, the
   expression's number, a DWORD and its text, in the notation of math files;
 * `CTextObj` and `CRuleObj`, text: a rectangle, a BYTE and a string holding an RTF
   document;
@@ -232,11 +232,12 @@ class Damaged(OSError):
 
 @dataclass(frozen=True)
 class Expression:
-    """An expression object: its number, annotation and text as typed."""
+    """An expression object: its number, annotation, text as typed and alignment."""
 
     number: int
     annotation: str
     text: str
+    centered: bool = False
 
     @property
     def typed(self) -> bool:
@@ -469,12 +470,14 @@ class _Archive:
 
     def _expression(self) -> Expression:
         self.rectangle()
-        self.byte()
+        # Derive 6.10 writes 1 for a centered answer, even after an edit changes
+        # its annotation to User, and 0 for an input simplified in place.
+        centered = self.byte() == 1
         annotation = string_text(self.text(self.string()))
         self.double()
         number = self.dword()
         self.dword()
-        return Expression(number, annotation, self.text(self.string()))
+        return Expression(number, annotation, self.text(self.string()), centered)
 
     def _text(self) -> Text | None:
         """A text object, or None for one that holds no text."""

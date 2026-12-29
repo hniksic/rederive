@@ -59,8 +59,7 @@ MARGIN = 54.0
 #: The type size, in points, unless the print options say otherwise.
 SIZE = 10
 
-#: Width of the label field, as on the screen: `#1:` and `#10:` both start the
-#: expression five columns in, and a longer label pushes it right.
+#: Minimum width of the label field, as on the screen.
 LABEL = 5
 
 #: The color of an annotation and of the page numbers.
@@ -106,12 +105,12 @@ class Page:
         return (height, width) if self.landscape else (width, height)
 
 
-def pages(
-    entries: Iterable[tuple[int, str | None, Node, DisplayOptions] | Prose],
-    page: Page = Page(),
-) -> list[pdf.Page]:
-    """The pages that show `entries`, each a number, an annotation or None, a tree and
-    the options it is drawn with, or prose, on pages like `page`."""
+#: An expression's number, annotation, tree, display options and whether to center it.
+Expression = tuple[int, str | None, Node, DisplayOptions, bool]
+
+
+def pages(entries: Iterable[Expression | Prose], page: Page = Page()) -> list[pdf.Page]:
+    """The pages that show `entries` on pages like `page`."""
     sheet = _Sheet(_font(), page)
     for entry in entries:
         if isinstance(entry, Prose):
@@ -127,7 +126,7 @@ def document(drawn: list[pdf.Page], title: str | None = None) -> bytes:
 
 
 def write(
-    entries: Iterable[tuple[int, str | None, Node, DisplayOptions] | Prose],
+    entries: Iterable[Expression | Prose],
     page: Page = Page(),
     title: str | None = None,
 ) -> bytes:
@@ -160,12 +159,19 @@ class _Sheet:
     # -- what is printed -----------------------------------------------------------
 
     def entry(
-        self, number: int, annotation: str | None, node: Node, options: DisplayOptions
+        self,
+        number: int,
+        annotation: str | None,
+        node: Node,
+        options: DisplayOptions,
+        centered: bool,
     ) -> None:
         label = f"#{number}:"
         indent = max(LABEL, len(label) + 1)
         room = self.columns - indent
         lines = wrap(node, options, room)
+        if centered and len(lines) == 1:
+            indent += max(0, room - lines[0].width) // 2
         note = annotation[: self.columns] if annotation else ""
         alongside = bool(note) and (
             indent + min(lines[0].width, room) + 2 + len(note) <= self.columns

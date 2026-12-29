@@ -270,8 +270,9 @@ async def test_a_string_is_drawn_without_quotes_in_its_own_color(app):
     is still an expression, quotes and all."""
     async with app.run_test() as pilot:
         authored(app, '["x", y]')
+        await pilot.press("s", "enter")
         await pilot.pause()
-        assert work_area(app) == ["#1:  [x, y]"]
+        assert work_area(app) == ["#1:  [x, y]", "", "#2:".ljust(39) + "[x, y]"]
         content = app.work_area.content.content
         colored = [
             content.plain[span.start : span.end]
@@ -280,7 +281,7 @@ async def test_a_string_is_drawn_without_quotes_in_its_own_color(app):
             and span.style.color is not None
             and span.style.color.triplet.hex == app.palette.color("string")
         ]
-        assert colored == ["x"]
+        assert colored == ["x", "x"]
         await pilot.press("ctrl+c")
         assert app.clipboard == '["x", y]'
 
@@ -292,6 +293,7 @@ async def test_a_trailing_equals_enters_the_value_beside_what_was_typed(app, key
         # One entry, annotated as the user's: the `=` was typed, not a command. The
         # value is already there, so Ctrl-Enter has nothing left to simplify.
         assert entries(app) == ["2^3 = 8"]
+        assert work_area(app)[-1] == "#1:".ljust(39) + "2  = 8"
         assert annotation(app) == "User"
         # It was computed, so it is timed.
         assert message(app).startswith("Compute time:")
@@ -421,9 +423,9 @@ async def test_simplify_offers_the_highlighted_expression(app):
             "#1:        2",
             "          3",
             "",
-            "      10",
-            "#2:  ────",
-            "       3",
+            " " * 40 + " 10",
+            "#2:".ljust(40) + "────",
+            " " * 40 + "  3",
         ]
         assert highlighted_expression(app) == " 10\n────\n  3"
         assert message(app).startswith("Compute time:")
@@ -449,7 +451,7 @@ async def test_a_typed_expression_is_simplified_as_the_users_own(app):
         assert prompt(app) == ("SIMPLIFY expression:", "")
         await pilot.press(*"2+3")
         await pilot.press("enter")
-        assert work_area(app) == ["#1:  5"]
+        assert work_area(app) == ["#1:".ljust(42) + "5"]
         assert annotation(app) == "Simp(User)"
 
 
@@ -462,7 +464,7 @@ async def test_a_typed_label_replaces_the_one_offered(app):
         await pilot.press("1")
         assert prompt(app) == ("SIMPLIFY expression:", "#1")
         await pilot.press("enter")
-        assert work_area(app)[-1] == "#3:  7"
+        assert work_area(app)[-1] == "#3:".ljust(42) + "7"
         assert annotation(app) == "Simp(#1)"
 
 
@@ -545,10 +547,10 @@ async def test_factor_asks_for_expression_then_variables_then_amount(app):
         assert message(app) == "Select amount of factoring"
         await pilot.press("t")
         assert work_area(app)[-4:] == [
-            "         2",
-            "      2·x ·(5·x + 3·y)",
-            "#2:  ──────────────────",
-            "              y",
+            " " * 33 + "    2",
+            " " * 33 + " 2·x ·(5·x + 3·y)",
+            "#2:".ljust(33) + "──────────────────",
+            " " * 33 + "         y",
         ]
         assert message(app).startswith("Compute time:")
         assert annotation(app) == "Fctr(#1)"
@@ -751,7 +753,7 @@ async def test_expand_of_a_part_copies_the_rest_of_the_expression(app):
         await pilot.press("right", "end")
         assert highlighted_expression(app) == "       2\n(x - 3)"
         await pilot.press("e", "enter")
-        assert work_area(app)[-1] == "#2:  2·x·(x  - 6·x + 9)"
+        assert work_area(app)[-1] == "#2:".ljust(33) + "2·x·(x  - 6·x + 9)"
         assert annotation(app) == "Expd(#1')"
 
 
@@ -771,6 +773,11 @@ async def test_solve_asks_for_the_expression_and_appends_every_solution(app):
         # One variable settles the question, so none is asked.
         await pilot.press("enter")
         assert entries(app) == ["x^2 - 5*x + 6 = 0", "x = 2", "x = 3"]
+        assert work_area(app)[-3:] == [
+            "#2:".ljust(40) + "x = 2",
+            "",
+            "#3:".ljust(40) + "x = 3",
+        ]
         assert highlighted_expression(app) == "x = 3"
         assert message(app).startswith("Compute time:")
         assert annotation(app) == "Solve(#1)"
@@ -887,7 +894,7 @@ async def test_approx_offers_the_highlighted_expression(app):
         assert prompt(app) == ("APPROX expression:", "#1")
         assert message(app) == "Enter expression"
         await pilot.press("enter")
-        assert work_area(app) == ["#1:  π", "", "#2:  3.141592653"]
+        assert work_area(app) == ["#1:  π", "", "#2:".ljust(37) + "3.141592653"]
         assert highlighted_expression(app) == "3.141592653"
         assert message(app).startswith("Compute time:")
         assert annotation(app) == "Approx(#1)"
@@ -3246,6 +3253,20 @@ async def test_a_narrow_entry_has_nowhere_to_scroll_to(app):
         await pilot.pause()
         await pilot.press("ctrl+right")
         assert work_area(app) == ["#1:  x + 1"]
+
+
+async def test_a_wide_answer_scrolls_until_it_fits_then_recenters(app):
+    async with app.run_test(size=(35, 24)) as pilot:
+        value = "0123456789" * 4
+        authored(app, f'"{value}"')
+        await pilot.press("s", "enter")
+        await pilot.pause()
+        assert work_area(app)[-1] == "#2:  " + value
+        await pilot.press("ctrl+right")
+        assert work_area(app)[-1] == "#2:  " + value[10:]
+        await resized(pilot, app, 65, 24)
+        assert work_area(app)[-1] == "#2:".ljust(15) + value
+        assert highlighted_expression(app) == value
 
 
 async def test_a_highlight_that_moves_brings_the_render_back_with_it(app):

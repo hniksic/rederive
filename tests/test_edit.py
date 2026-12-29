@@ -78,6 +78,7 @@ async def test_an_edited_answer_becomes_the_users(session):
     session.edit(editing(session, 2), "7")
     assert labels(session) == ["#1: 2 + 3", "#2: 7"]
     assert session.entries[1].annotation == "User"
+    assert session.entries[1].centered
 
 
 def test_only_the_highlighted_part_is_replaced(session):
@@ -185,6 +186,7 @@ async def test_simplified_the_edit_replaces_the_entry_by_the_answer(session):
     edited = await session.edit_simplified(editing(session, 1), "a := 2 + 3")
     assert labels(session) == ["#1: a := 5", "#2: a + 1"]
     assert edited.annotation == "User"
+    assert not edited.centered
     assert session.assignments["a"].value == "5"
 
 

@@ -99,6 +99,13 @@ def test_expressions_load_in_order_with_their_annotations(session, file):
     assert annotations(session) == ["User", "Simp(#1)"]
 
 
+def test_alignment_is_independent_of_the_annotation(session, file):
+    """Derive 6.10 after simplifying an input in place and editing an answer."""
+    sheet = Sheet().expression("4", "Simp(User)").expression("3+4", centered=True)
+    session.load(sheet.write(file))
+    assert [entry.centered for entry in session.entries] == [False, True]
+
+
 def test_a_localized_or_one_line_simplification_counts_as_typed(session, file):
     """Derive 6 annotates `2+3=` simplified in place as `User=Simp(User)`."""
     sheet = Sheet().expression("a", "Benutzer").expression("2+3=5", "User=Simp(User)")

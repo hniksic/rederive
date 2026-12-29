@@ -88,6 +88,7 @@ from rederive.model.demonstration import (
     Demonstration,
     Pick,
     Recomputed,
+    Shown,
 )
 from rederive.model.expr import (
     VARIADIC,
@@ -487,6 +488,9 @@ class Entry:
     `3·0.3333333333`. A line that is only text is drawn so too: an answer saved and
     read back, or edited (see `exact`).
     """
+    centered: bool = False
+    """As in Derive 6, answers are centered. Editing an entry in place preserves its
+    alignment, even when the edit changes its annotation."""
 
     @property
     def value(self) -> Node:
@@ -983,17 +987,17 @@ class Session:
 
         Raises `DeriveSyntaxError` and appends nothing if the line doesn't parse.
         """
-        line, node, exact = await self._valued(text)
-        return self._append(line, node, AUTHORED, exact)
+        line, node, exact, computed = await self._valued(text)
+        return self._append(line, node, AUTHORED, exact, centered=computed)
 
     async def _valued(
         self, text: str, state: ParseState | None = None
-    ) -> tuple[str, Node, Node | None]:
+    ) -> tuple[str, Node, Node | None, bool]:
         """The line `show_value` enters for `text`, read under `state` (by default the
-        session's): its text, its tree and its exact value."""
+        session's): its text, tree and exact value, and whether it was computed."""
         result, exact = self._authored(text, state)
         if result.node.kind is not Kind.SHOWVALUE:
-            return result.source.text, result.node, exact
+            return result.source.text, result.node, exact, False
         shown = result.node.children[0]
         computed = shown if exact is None else exact.children[0]
         answer = await self._ran(
@@ -1003,7 +1007,7 @@ class Session:
         if exact is not None or answer.value is not None:
             value = answer.node if answer.value is None else answer.value
             exact = self._equated(computed, value)[1]
-        return line, node, exact
+        return line, node, exact, True
 
     def _equated(self, shown: Node, value: Node) -> tuple[str, Node]:
         """`shown = value` as one expression, its text and its tree, the tree's spans
@@ -1096,6 +1100,8 @@ class Session:
         annotation: str = AUTHORED,
         exact: Node | None = None,
         digits: int | None = None,
+        *,
+        centered: bool = False,
     ) -> Entry:
         entry = Entry(
             self._next_number,
@@ -1105,6 +1111,7 @@ class Session:
             annotation,
             exact,
             digits,
+            centered=centered,
         )
         self._next_number += 1
         self._minted(text)
@@ -1388,6 +1395,7 @@ class Session:
                 f"Solve({source})",
                 result.value,
                 result.digits,
+                centered=True,
             )
             for result in results
         ]
@@ -1696,7 +1704,12 @@ class Session:
     async def _answered(self, node: Node, run: Command, annotation: str) -> Entry:
         result = await self._answer(node, run)
         return self._append(
-            result.text, result.node, annotation, result.value, result.digits
+            result.text,
+            result.node,
+            annotation,
+            result.value,
+            result.digits,
+            centered=True,
         )
 
     async def _answer(self, node: Node, run: Command) -> engine.Result:
@@ -1731,7 +1744,7 @@ class Session:
             text, node = written(_replaced(entry.node, path, result.node))
         else:
             text, node = self._spliced(entry, part, result.text, state)
-        return self._append(text, node, annotation)
+        return self._append(text, node, annotation, centered=True)
 
     async def _ran(
         self, run: Callable[[engine.Context], Awaitable[engine.Result]]
@@ -1941,7 +1954,8 @@ class Session:
     async def edit_shown(self, editing: Editing, text: str) -> Entry:
         """Replace the expression `editing` edits by `text`, whose trailing `=` asks
         for its value beside it, as `show_value` enters it."""
-        return self._replace(editing.entry, *await self._valued(text, editing.state))
+        line, node, exact, _ = await self._valued(text, editing.state)
+        return self._replace(editing.entry, line, node, exact)
 
     async def edit_simplified(self, editing: Editing, text: str) -> Entry:
         """Replace what `editing` edits by `text` simplified, and select the entry.
@@ -2886,8 +2900,11 @@ class Session:
                 records.extend(worksheet.text_records(entry.prose))
             else:
                 trees[len(records)] = entry.node
+                annotation = entry.annotation if entry.centered else self._noted(entry)
                 records.append(
-                    worksheet.Record(write_expression(entry.node), self._noted(entry))
+                    worksheet.Record(
+                        write_expression(entry.node), annotation, centered=entry.centered
+                    )
                 )
         if first is not None or last is not None:
             return records, 0
@@ -3210,6 +3227,7 @@ class Session:
                     self._noted(entry) if annotations else None,
                     entry.node,
                     self._drawing(entry.exact, entry.digits),
+                    entry.centered,
                 )
                 for entry in entries
             ),
@@ -3562,8 +3580,7 @@ class Session:
                     demo.comment = ""
                     request = f"#{source}"
                     return Computation(request, move.action, move.saved.number)
-                saved = move.saved
-                self._demonstrated(demo, saved.text, saved.annotation, saved.number)
+                self._demonstrated(demo, move.saved)
                 continue
             if demo.typed:
                 try:
@@ -3572,8 +3589,7 @@ class Session:
                 except DeriveSyntaxError:
                     continue
             else:
-                assert move.annotation is not None and move.number is not None
-                number = self._demonstrated(demo, move.text, move.annotation, move.number)
+                number = self._demonstrated(demo, move)
             if isinstance(move, Computed) and number is not None:
                 demo.comment = move.comment
                 return Computation(
@@ -3599,20 +3615,26 @@ class Session:
                 pass
 
     def _demonstrated(
-        self, demo: Demonstration, text: str, annotation: str, number: int
+        self, demo: Demonstration, found: Shown | Computed | dfw.Expression
     ) -> int | None:
-        """Append the expression numbered `number` in `demo`'s worksheet, as loading the
+        """Append the expression `found` in `demo`'s worksheet, as loading the
         worksheet appends it, and return its number here, or None if it was kept as a
         string."""
-        annotation = AUTHORED if dfw.typed(annotation) else annotation
+        assert found.annotation is not None and found.number is not None
+        number = found.number
+        annotation = _annotation(found.annotation)
         demo.renamed[number] = self._next_number
         with self._reading_worksheet():
             try:
-                self._entered(text, annotation, demo.renamed.get)
+                self._entered(
+                    found.text, annotation, demo.renamed.get, centered=found.centered
+                )
             except UNREADABLE:
-                kept = self._kept(text, annotation, demo.renamed.get)
+                kept = self._kept(
+                    found.text, annotation, demo.renamed.get, centered=found.centered
+                )
                 demo.kept.add(number)
-                refused = self._refused_in(text)
+                refused = self._refused_in(found.text)
                 if refused is not None:
                     demo.report.refused += refused
                 else:
@@ -3679,10 +3701,13 @@ class Session:
                 if written == worksheet.HIDDEN and self._made_hidden(line, report):
                     continue
                 annotation = _annotation(written)
+                centered = worksheet.centered(source.comments.get(start, ()))
                 try:
-                    result = self._entered(line, annotation, rename, loads=True)
+                    result = self._entered(
+                        line, annotation, rename, loads=True, centered=centered
+                    )
                 except UNREADABLE:
-                    kept = self._kept(line, annotation, rename)
+                    kept = self._kept(line, annotation, rename, centered=centered)
                     refused = self._refused_in(line)
                     if refused is not None:
                         report.refused += refused
@@ -3762,9 +3787,13 @@ class Session:
                 annotation = AUTHORED if found.typed else found.annotation
                 renamed[found.number] = self._next_number
                 try:
-                    result = self._entered(found.text, annotation, renamed.get)
+                    result = self._entered(
+                        found.text, annotation, renamed.get, centered=found.centered
+                    )
                 except UNREADABLE:
-                    kept = self._kept(found.text, annotation, renamed.get)
+                    kept = self._kept(
+                        found.text, annotation, renamed.get, centered=found.centered
+                    )
                     refused = self._refused_in(found.text)
                     if refused is not None:
                         report.refused += refused
@@ -3936,7 +3965,14 @@ class Session:
         self.route = ()
         return note
 
-    def _kept(self, text: str, annotation: str, rename: Rename | None = None) -> Entry:
+    def _kept(
+        self,
+        text: str,
+        annotation: str,
+        rename: Rename | None = None,
+        *,
+        centered: bool = False,
+    ) -> Entry:
         """Append a line of a file that can't be read as a string holding its text.
 
         This keeps the entry number and lets the user correct the line.
@@ -3947,14 +3983,16 @@ class Session:
         value = text.replace(worksheet.QUOTE, "'")
         written = f"{worksheet.QUOTE}{value}{worksheet.QUOTE}"
         node = Node(Kind.STRING, 0, len(written), (), value)
-        return self._append(written, node, annotation)
+        return self._append(written, node, annotation, centered=centered)
 
     def _entered(
         self,
         text: str,
         annotation: str = AUTHORED,
         rename: Rename | None = None,
+        *,
         loads: bool = False,
+        centered: bool = False,
     ) -> _Entered:
         """Append one line of a file as an entry, with the labels of its annotation
         renamed.
@@ -3969,7 +4007,9 @@ class Session:
         ignored = self._declared(_on_input(result.node, result.declarations))
         self._define(result.node if exact is None else exact, result.declarations)
         loaded = self._perform_loads(result.node) if loads else LoadReport()
-        self._append(result.source.text, result.node, annotation, exact)
+        self._append(
+            result.source.text, result.node, annotation, exact, centered=centered
+        )
         return _Entered(result.declarations, ignored, loaded)
 
     # -- clearing ----------------------------------------------------------
