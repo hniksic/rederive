@@ -165,7 +165,10 @@ should probably turn to SymPy (or Mathematica) directly. Within its chosen scope
 Rederive strives to be small and dependable. That trade-off defined the original: a system
 simple but powerful enough to be useful, especially in the classroom.
 
-## Departure from Derive
+## Departures from Derive
+
+Wherever possible, Rederive tries to be compatible with Derive 6. In a few places it
+deliberately differs.
 
 **Approximation.** Derive approximates in fixed precision: every intermediate value is
 rounded to the digits asked for, and the rounding errors add up, most visibly where nearly
@@ -181,6 +184,8 @@ SQRT(10^200 + 1) - 10^100      5.00000*10^-101     Derive: 0
 arbitrary integers `@n1`, `@n2`, ..., as on the TI-Nspire CAS. They are used to give all
 solutions of a periodic equation: `SOLVE(SIN(x) = 0, x)` simplifies to `x = π·@n1`, where
 Derive gives only `x = -π ∨ x = π ∨ x = 0`.
+
+Rederive also goes further than Derive in several areas.
 
 **Lambert W.** Rederive uses SymPy's Lambert W function to solve equations such as
 `3^x = x^2`, which Derive leaves unsolved. The real solution is
