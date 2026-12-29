@@ -167,9 +167,6 @@ simple but powerful enough to be useful, especially in the classroom.
 
 ## Departure from Derive
 
-Wherever possible, Rederive tries to be compatible with Derive 6. In a few places it
-deliberately differs.
-
 **Approximation.** Derive approximates in fixed precision: every intermediate value is
 rounded to the digits asked for, and the rounding errors add up, most visibly where nearly
 equal values cancel. Rederive computes with enough extra digits that the result is the
@@ -185,9 +182,22 @@ arbitrary integers `@n1`, `@n2`, ..., as on the TI-Nspire CAS. They are used to 
 solutions of a periodic equation: `SOLVE(SIN(x) = 0, x)` simplifies to `x = π·@n1`, where
 Derive gives only `x = -π ∨ x = π ∨ x = 0`.
 
-**Integrals through a pole.** A definite integral across a pole inside the interval is
-`inf` or `?`, not the difference of the antiderivative's values at the ends:
-`INT(1/x^2, x, -1, 1)` is `inf`, where Derive gives `-2`.
+**Lambert W.** Rederive uses SymPy's Lambert W function to solve equations such as
+`3^x = x^2`, which Derive leaves unsolved. The real solution is
+`x = -2·LAMBERTW(LN(3)/2)/LN(3)`. Over the complex numbers, Rederive gives two infinite
+families of solutions indexed by the branch of W.
+
+**Other closed forms.** Rederive finds closed forms for integrals, sums, and products
+that Derive leaves unevaluated.
+
+```
+INT(SIN(x)/x, x)               SI(x)
+SUM(COMB(n,k)·x^k, k, 0, n)    (x + 1)^n
+PRODUCT(1 + 1/k^2, k, 1, inf)  SINH(π)/π
+```
+
+Rederive also computes matrix exponentials, fractional powers of matrices, and inverse
+Laplace transforms.
 
 ## How Rederive was built
 
