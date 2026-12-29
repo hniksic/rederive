@@ -1093,11 +1093,13 @@ class Pane(FlatWindow, SlidingPane):
         The arrays were already drawn by the page; only an error arrives here, and is
         reported to the app.
         """
+        if plot.generation != generation:
+            return
         message = _trouble(answer)
         plot.trouble = message
         if message:
             self.session.trouble(self.number, plot.label, message)
-        if plot.generation == generation and self.sliders.landed(plot):
+        if self.sliders.landed(plot):
             self._start(plot, slid=True)
 
     def _said(self, answer: Any) -> None:
@@ -1915,14 +1917,16 @@ class Solid(SolidWindow, SlidingPane):
         The arrays were already drawn by the page; only an error arrives here, and is
         reported to the app.
         """
+        if plot.generation != generation:
+            return
         message = _trouble(answer)
         plot.trouble = message
         if message:
             self.session.trouble(self.number, plot.label, message)
-            if plot.generation == generation and plot.standing is None:
+            if plot.standing is None:
                 # A failed replacement never calls stood() to refit the others.
                 self._rebox()
-        if plot.generation == generation and self.sliders.landed(plot):
+        if self.sliders.landed(plot):
             self._start(plot, slid=True)
 
     # -- bookkeeping -------------------------------------------------------
@@ -2069,15 +2073,18 @@ class WorkerExecutor:
         plot list lives here and survives; the cost is rebuilding closures on the next
         view change.
         """
-        flight, self._flight = self._flight, None
-        if flight is not None:
-            self.deliver(flight[1], reason)
+        if self._flight is not None:
+            self._arrived(self._flight[0], reason)
+
+    def _cancel(self) -> None:
+        if self._flight is not None:
+            self._engine.cancel(self._flight[0])
 
     def _pull(self) -> None:
         """Send the next job if none is in flight."""
         if self._flight is not None or self._sampler is None:
             return
-        job = self._sampler.take()
+        job = self._sampler.take(self._cancel)
         if job is None:
             return
         work, done = job
@@ -2100,9 +2107,12 @@ class WorkerExecutor:
         method = _named(request)
         try:
             if method in asking.DRAWING:
-                await self._engine.ask(number, method, (request,))
-                return
-            answer = await self._engine.value(method, (request,))
+                if await self._engine.ask(number, method, (request,)):
+                    return
+                # Superseded before posting. Release the queue without a page reply.
+                answer = ""
+            else:
+                answer = await self._engine.value(method, (request,))
         except Exception as error:
             self.landed(number, said(error))
             return

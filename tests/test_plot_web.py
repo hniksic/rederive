@@ -391,6 +391,39 @@ async def test_a_feature_scan_names_the_curves_it_is_to_cross(session, page, eng
     assert [one.text for one in request.others] == ["COS(x)"]
 
 
+async def test_a_trace_superseded_during_boot_is_silent(page, solids, monkeypatch):
+    import pickle
+
+    from rederive.web import engine
+    from rederive.web.plots import WebPlots
+
+    ready = asyncio.Event()
+    sent = []
+    runner = engine.WebEngine(lambda: None)
+    monkeypatch.setattr(runner, "_require", ready.wait)
+    monkeypatch.setattr(engine, "_post", lambda _, data: sent.append(pickle.loads(data)))
+    windows = WebPlots(page, solids, runner)
+    heard = []
+    windows.events = heard.append
+    ready.set()
+    await windows.add(_landing("SIN(x)"))
+    await settle()
+    page.handlers["landed"](sent.pop()[0])
+
+    ready.clear()
+    trace = page.panes[1].say["traced"]
+    trace(1, 0.5, 1)
+    await settle()
+    trace(1, 1.5, 2)
+    ready.set()
+    await settle()  # Finish the cancelled trace.
+    await settle()  # Post its replacement.
+    (number, method, (request,)), = sent
+    assert method == asking.TRACE and request.revision == 2
+    page.handlers["landed"](number, "trace failed")
+    assert heard == [plots.Trouble(1, "", "trace failed")]
+
+
 async def test_a_point_sent_home_is_authored_under_its_own_worksheet(session, page):
     heard = []
     session.events = heard.append
@@ -438,10 +471,10 @@ async def test_a_terminated_worker_lets_go_of_the_sampling_it_took(
     assert len(engine.sent) == 1
     engine.lost("Aborted")
     assert heard == [plots.Trouble(1, "#1", "Aborted")]
-    # The queue moves again, so the next curve isn't lost.
-    page.panes[1].say["changed"]()
+    # The queued curve must start without waiting for another view change.
     await settle()
     assert len(engine.sent) == 2
+    assert engine.sent[-1][2].model.label == "#2"
 
 
 async def test_a_dragged_view_costs_one_sampling_per_curve_and_not_one_per_frame(
@@ -453,12 +486,16 @@ async def test_a_dragged_view_costs_one_sampling_per_curve_and_not_one_per_frame
     for _ in range(60):
         page.panes[1].say["changed"]()
         await settle()
-    # One went out; the other 59 replaced each other in the queue.
+    # One went out. Its replacements only need to cancel it once.
     assert len(engine.sent) == 1
-    page.handlers["landed"](engine.sent[-1][0], "")
+    assert engine.cancelled == [engine.sent[0][0]]
+    page.handlers["landed"](engine.sent[0][0], "no longer wanted")
     await settle()
     assert len(engine.sent) == 2
-    page.handlers["landed"](engine.sent[-1][0], "")
+    assert not session.windows[1].plots[0].trouble
+    session.closed(1)
+    assert engine.cancelled == [number for number, _, _ in engine.sent]
+    page.handlers["landed"](engine.sent[-1][0], "no longer wanted")
     await settle()
     assert len(engine.sent) == 2
 
@@ -1815,6 +1852,14 @@ def test_an_expression_that_will_not_evaluate_answers_with_what_went_wrong():
     answer = _answered(_sample("SIN(x)", variables=("x",), kind=PlotKind.PARAMETRIC))
     assert answer["trouble"]
     assert "two expressions" in answer["trouble"]
+
+
+def test_a_trace_that_cannot_rebuild_its_curve_still_replies():
+    table = sampler.methods(lambda _partial: None)
+    model = _plot("SIN(x)", variables=("x",), kind=PlotKind.PARAMETRIC)
+    request = asking.Trace(pane=1, plot=1, generation=1, model=model, at=1.0)
+    answer = table[asking.TRACE](request)
+    assert not answer["found"] and "two expressions" in answer["words"]
 
 
 def test_a_reading_is_the_functions_own_value_and_its_sentence():

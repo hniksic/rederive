@@ -24,7 +24,8 @@ thread on the desktop, the engine worker in the browser.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any, Protocol
 
@@ -41,6 +42,7 @@ __all__ = [
     "Sampler",
     "cancelled",
     "curves",
+    "polling",
     "preferred",
     "said",
 ]
@@ -76,14 +78,32 @@ class Executor(Protocol):
 class _Job:
     """Whether one sampling job is still wanted (see `cancelled`)."""
 
-    __slots__ = ("cancelled",)
+    __slots__ = ("cancelled", "notify")
 
-    def __init__(self) -> None:
+    def __init__(self, notify: Callable[[], None] | None) -> None:
         self.cancelled = False
+        self.notify = notify
+
+    def cancel(self) -> None:
+        if not self.cancelled:
+            self.cancelled = True
+            if self.notify is not None:
+                self.notify()
 
 
 #: The job running on each thread, for `cancelled`.
 _running = threading.local()
+
+
+@contextmanager
+def polling(check: Callable[[], bool]) -> Iterator[None]:
+    """Use this cancellation check for scalar evaluations on the current thread."""
+    before = getattr(_running, "poll", None)
+    _running.poll = check
+    try:
+        yield
+    finally:
+        _running.poll = before
 
 
 def cancelled() -> bool:
@@ -93,8 +113,8 @@ def cancelled() -> bool:
     Most jobs can't stop midway and run to completion, their results discarded. An
     expression evaluated point by point asks between points, and stops.
     """
-    job = getattr(_running, "job", None)
-    return job is not None and job.cancelled
+    poll = getattr(_running, "poll", None)
+    return poll is not None and poll()
 
 
 class Sampler:
@@ -135,14 +155,13 @@ class Sampler:
             if report is not None:
                 self._executor.deliver(lambda values: report(*values), arguments)
 
-        job = _Job()
         with self._lock:
             running = self._busy.get(key)
             if running is not None:
-                running.cancelled = True
+                running.cancel()
             if key not in self._jobs:
                 self._order.append(key)
-            self._jobs[key] = (lambda: self._run(key, job, work, reporting), done)
+            self._jobs[key] = (lambda: _answered(work, reporting), done)
         self._executor.wake()
 
     def drop(self, matches: Callable[[Any], bool]) -> None:
@@ -154,38 +173,38 @@ class Sampler:
                 self._jobs.pop(key, None)
             for key, job in self._busy.items():
                 if matches(key):
-                    job.cancelled = True
+                    job.cancel()
 
-    def _run(
-        self,
-        key: Any,
-        job: _Job,
-        work: Callable[..., Any],
-        reporting: Callable[..., None],
-    ) -> Any:
-        """Run a job taken from the queue, as the running job of its key and thread."""
-        with self._lock:
-            self._busy[key] = job
-        before = getattr(_running, "job", None)
-        _running.job = job
-        try:
-            return _answered(work, reporting)
-        finally:
-            _running.job = before
-            with self._lock:
-                if self._busy.get(key) is job:
-                    del self._busy[key]
-
-    def take(self) -> tuple[Callable[[], Any], Callable[[Any], None]] | None:
+    def take(
+        self, notify: Callable[[], None] | None = None
+    ) -> tuple[Callable[[], Any], Callable[[Any], None]] | None:
         """The next job and its completion callback, or None if the queue is empty.
 
         Called by the executor. A taken job is considered running, so submitting the
-        same key afterwards queues a new job.
+        same key afterwards queues a new job. A remote executor can pass a callback
+        to forward the cancellation to its worker.
         """
         with self._lock:
             if not self._order:
                 return None
-            return self._jobs.pop(self._order.pop(0))
+            key = self._order.pop(0)
+            work, done = self._jobs.pop(key)
+            job = _Job(notify)
+            self._busy[key] = job
+
+        def run() -> Any:
+            with polling(lambda: job.cancelled):
+                return work()
+
+        def finished(answer: Any) -> None:
+            # In the browser, work() only builds a request. The job stays in
+            # flight until the remote worker answers.
+            with self._lock:
+                if self._busy.get(key) is job:
+                    del self._busy[key]
+            done(answer)
+
+        return run, finished
 
 
 def _answered(work: Callable[..., Any], reporting: Callable[..., None]) -> Any:

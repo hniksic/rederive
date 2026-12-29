@@ -393,6 +393,7 @@ class FakeEngine:
 
     def __init__(self):
         self.sent = []
+        self.cancelled = []
         self.lost = None
         #: Answers returned by successive `value` requests, in order. When empty, the
         #: worker answers with nothing, which counts as a refusal.
@@ -403,8 +404,12 @@ class FakeEngine:
         self._number += 1
         return self._number
 
+    def cancel(self, number):
+        self.cancelled.append(number)
+
     async def ask(self, number, method, args):
         self.sent.append((number, method, args[0]))
+        return True
 
     async def value(self, method, args):
         """A request whose answer is returned to Python rather than to the page."""

@@ -34,7 +34,9 @@ async def plot(low):
     curve = Plot(1, "#1", text, PlotKind.CURVE, node(text), Context(),
                  Options(variables=("x",)))
     req = Sample(999, 1, 1, curve, (low, low+2), (-2, 3), (800, 600))
-    await engine.ask(engine.numbered(), SAMPLE, (req,))
+    number = engine.numbered()
+    await engine.ask(number, SAMPLE, (req,))
+    return number
 """
 
 
@@ -116,6 +118,16 @@ def visit(page, url):
         times[name] = (page.evaluate("window.done") - start) / 1000
         if not page.evaluate("window.valid"):
             raise ValueError(page.evaluate("window.problem"))
+    if page.evaluate("typeof WebAssembly.Suspending === 'function'"):
+        page.evaluate("window.outline = window.done = 0")
+        number = python("await plot(-1)")
+        page.wait_for_function("() => window.outline", timeout=120000)
+        start = page.evaluate("performance.now()")
+        times["after_cancel"] = check(f"engine.cancel({number})\n" + simple, "4*x")
+        page.wait_for_function("() => window.done", timeout=120000)
+        times["cancel"] = (page.evaluate("window.done") - start) / 1000
+        if page.evaluate("window.problem") != "no longer wanted":
+            raise ValueError("the worker finished the obsolete plot")
     times["recovery"] = check("engine.abort()\n" + simple, "4*x")
     return times
 

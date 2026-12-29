@@ -533,7 +533,6 @@ def _traced(held: Closures, request: Trace) -> dict[str, Any]:
 
     All numbers are formatted here; the page displays them as given.
     """
-    plot = _ensured(held, request.model)
     answer = {
         "pane": request.pane,
         "plot": request.plot,
@@ -546,6 +545,7 @@ def _traced(held: Closures, request: Trace) -> dict[str, Any]:
         "words": "",
     }
     try:
+        plot = _ensured(held, request.model)
         value = tracing.read(plot, request.at, request.degrees)
         answer["words"] = value.words
         if value.point is not None:
@@ -553,7 +553,7 @@ def _traced(held: Closures, request: Trace) -> dict[str, Any]:
             answer.update(found=True, x=x, y=y, point=pointed(x, y))
         return answer
     except Exception as error:
-        return answer | {"words": f"{plot.label}: {_said(error)}"}
+        return answer | {"words": f"{request.model.label}: {_said(error)}"}
 
 
 def _found(held: Closures, request: Features) -> dict[str, Any]:

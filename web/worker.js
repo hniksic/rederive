@@ -1,9 +1,7 @@
 // The engine worker: a Pyodide of its own, and Python answering on it.
 //
-// This file is the boot and nothing else. It loads the runtime, loads sympy and
-// this package, and hands the message channel to `rederive.web.worker.prepare`,
-// which owns it from then on - so every message after the two boot messages
-// is a pickle between two Pythons, and nothing here knows what any of them say.
+// Requests are pickles between the two Pythons. A number cancels the plot
+// request with that number. The page has at most one sampling in flight.
 //
 // A module worker and `await import`, because Pyodide 314 refuses to load under
 // `importScripts` outright: a classic worker gets `Classic web workers are not
@@ -15,6 +13,7 @@
 // before the handshake, and three of those in a row are what put the engine
 // down rather than spinning on a broken install.
 
+self.cancelledRequest = 0;
 let attach;
 const connected = new Promise(resolve => { attach = resolve; });
 
@@ -41,7 +40,7 @@ prepare()
 `);
     await connected;
     try {
-      serve();
+      listen(serve());
     } finally {
       serve.destroy();
     }
@@ -52,4 +51,27 @@ prepare()
     const said = String((error && error.message) || error).trim().split('\n');
     self.postMessage('The engine could not be started: ' + said[said.length - 1].trim());
   }
+}
+
+// A slow plot can suspend at a point boundary to read cancellations. Queue
+// all other messages in arrival order, so none can reenter suspended Python.
+// Browsers without JSPI finish the sampling and discard its stale answer.
+function listen(dispatch) {
+  // A channel queues a normal task without timer clamping or the priority
+  // boost of scheduler.yield(), which can starve the cancellation message.
+  const { port1, port2 } = new MessageChannel();
+  self.pauseSampling = () => new Promise(resolve => {
+    port1.onmessage = () => resolve();
+    port2.postMessage(null);
+  });
+  const suspend = typeof WebAssembly.Suspending === 'function';
+  let pending = Promise.resolve();
+  self.onmessage = ({ data }) => {
+    if (typeof data === 'number') {
+      self.cancelledRequest = data;
+      return;
+    }
+    pending = pending.then(() => suspend ? dispatch.callPromising(data) : dispatch(data))
+      .catch(error => self.postMessage(String(error)));
+  };
 }

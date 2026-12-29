@@ -107,6 +107,7 @@ class WebEngine:
         self._aborts = 0
         self._stopped = False
         self._number = 0
+        self._cancelled = 0
         #: Optional callback invoked when a worker dies, so plot sampling (whose answers
         #: go to the page) can stop waiting.
         self.lost: Callable[[str], None] | None = None
@@ -248,18 +249,28 @@ class WebEngine:
         """
         return await self._await(method, args)
 
-    async def ask(self, number: int, method: str, args: tuple[Any, ...]) -> None:
-        """Send a plot sampling request, whose answer goes to the page, not to Python.
+    def cancel(self, number: int) -> None:
+        """Let the worker recognize a cancellation without reentering Python."""
+        self._cancelled = number
+        if self._ready:
+            self._worker.postMessage(number)
+
+    async def ask(self, number: int, method: str, args: tuple[Any, ...]) -> bool:
+        """Return whether the request was sent and the page can expect an answer.
 
         No lock is needed because the lock guards the pending slot, and this request has
         no answer to put there. The worker orders it against other requests by handling
         messages in arrival order.
         """
         await self._require()
+        if self._cancelled == number:
+            # Superseded while waiting for the worker's handshake.
+            return False
         try:
             _post(self._worker, pickle.dumps((number, method, args)))
         except Exception as error:
             raise self._collapse(EngineDied(f"The engine stopped: {error}")) from None
+        return True
 
     def _abandoned(self, aborts: int) -> None:
         """Raise `EngineAborted` if an abort arrived since this call started."""

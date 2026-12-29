@@ -46,8 +46,8 @@ depends on the variable, a built-in that only computes on numbers, a `RANDOM` dr
 `engine.plot_form`) has no closure to convert. It is evaluated anew at each point by
 the engine, programs running, at the cost of a fraction of a millisecond or more per
 point where numpy takes nanoseconds. The same samplers use it through the same calling
-convention, with a time limit per sampling (`POINTWISE_SECONDS`) and, on the desktop,
-an end as soon as the sampling is no longer wanted.
+convention, with a time limit per sampling (`POINTWISE_SECONDS`) and cancellation between
+points when a new view supersedes the sampling.
 """
 
 from __future__ import annotations
@@ -63,6 +63,7 @@ import numpy as np
 from rederive.engine.context import Context
 from rederive.model.expr import Kind, Node
 from rederive.plot.model import SOLID_PALETTE, Spelled
+from rederive.plot.session import cancelled
 
 __all__ = [
     "CROSSING",
@@ -1002,6 +1003,7 @@ class _Numeric:
         exact: Callable[..., Any] | None = None
         probed = False
         for index in range(answers.size):
+            _check_cancelled()
             value = _at(self._function, spreads, index)
             if value is None:
                 if not probed:
@@ -1023,9 +1025,10 @@ class _Numeric:
         if self._candidates is None:
             self._candidates = _exact(self._expression, self._symbols)
         for candidate in self._candidates:
-            probes = _probes(shape)
-            if any(_at(candidate, spreads, place) is not None for place in probes):
-                return candidate
+            for place in _probes(shape):
+                _check_cancelled()
+                if _at(candidate, spreads, place) is not None:
+                    return candidate
         return None
 
 
@@ -1071,6 +1074,11 @@ class Cancelled(Exception):
     the view moved on, or the window closed. Its result would be dropped anyway."""
 
 
+def _check_cancelled() -> None:
+    if cancelled():
+        raise Cancelled("no longer wanted")
+
+
 class _Batch:
     """The engine's point evaluator (`engine.plot_form.Pointwise`) over arrays.
 
@@ -1078,9 +1086,9 @@ class _Batch:
     at each point, so a pair of arrays costs one evaluation per point, and each `RANDOM`
     draws once for both coordinates. The last batch is kept for that.
 
-    Before each point, the sampling is stopped if it is no longer wanted (on the
-    desktop, where the sampler says so) or has run past its time (see `budgeted`). A
-    call for a single point, as tracing makes, is never stopped.
+    Before each point, the sampling is stopped if it is no longer wanted
+    or has run past its time (see `budgeted`). A call for a single point, as tracing
+    makes, is never stopped.
     """
 
     def __init__(self, pointwise: Any) -> None:
@@ -1092,8 +1100,6 @@ class _Batch:
     def __call__(self, inputs: list[np.ndarray]) -> list[np.ndarray]:
         """The parts' values at the points `inputs` give, one complex array per part,
         NaN where a part has no number."""
-        from rederive.plot.session import cancelled
-
         shape = np.broadcast(*inputs).shape if inputs else ()
         spreads = [np.broadcast_to(value, shape).ravel() for value in inputs]
         key = (shape, tuple(spread.tobytes() for spread in spreads))
@@ -1107,8 +1113,7 @@ class _Batch:
             self.started = time.monotonic()
         for index in range(size):
             if watched:
-                if cancelled():
-                    raise Cancelled("no longer wanted")
+                _check_cancelled()
                 assert self.started is not None
                 if time.monotonic() - self.started > POINTWISE_SECONDS:
                     raise Unplottable(TOO_SLOW.format(seconds=POINTWISE_SECONDS))

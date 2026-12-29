@@ -56,20 +56,17 @@ _said: int | None = None
 _reporting = False
 
 
-def prepare() -> Callable[[], None]:
+def prepare() -> Callable[[], Callable[[Any], None]]:
     """Import the engine while the page boots and return its handshake callback."""
-    import js
-    from pyodide.ffi import create_proxy
-
     from rederive.plot.web import sampler
 
     table = methods() | sampler.methods(_drawing)
 
-    def serve() -> None:
-        js.self.onmessage = create_proxy(lambda event: _asked(table, event.data))
+    def serve() -> Callable[[Any], None]:
         gc.callbacks.append(_collected)
         _post(pickle.dumps((READY, "ready")))
         _held()
+        return lambda data: _asked(table, data)
 
     return serve
 
@@ -79,7 +76,13 @@ def _asked(table: dict[str, Callable[..., Any]], data: Any) -> None:
     number, method, args = pickle.loads(bytes(data.to_py()))
     try:
         with reporting(reporter(lambda message: _post(pickle.dumps(message)), number)):
-            answer = table[method](*args)
+            if method in plots.DRAWING:
+                from rederive.plot.session import polling
+
+                with polling(_cancellation(number)):
+                    answer = table[method](*args)
+            else:
+                answer = table[method](*args)
         if method in plots.DRAWING:
             _drawing({"number": number} | answer)
         else:
@@ -96,6 +99,28 @@ def _asked(table: dict[str, Callable[..., Any]], data: Any) -> None:
         # reporting, not worth restarting Pyodide.
         _post(_trouble(number, BUG))
     _held()
+
+
+def _cancellation(number: int) -> Callable[[], bool]:
+    """Let the browser deliver messages between small batches of scalar evaluations."""
+    import js
+    from pyodide.ffi import can_run_sync, run_sync
+
+    if not can_run_sync():
+        return lambda: False
+    points = 0
+
+    def check() -> bool:
+        nonlocal points
+        points += 1
+        if points == 1:
+            return js.self.cancelledRequest == number
+        if points % 16:
+            return False
+        run_sync(js.self.pauseSampling())
+        return js.self.cancelledRequest == number
+
+    return check
 
 
 def _held() -> None:

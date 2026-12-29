@@ -1460,6 +1460,41 @@ def test_a_sampling_that_takes_too_long_says_so(monkeypatch):
     assert list(f(np.array([0.5]))) == [0.5]
 
 
+@pytest.mark.parametrize("close", [False, True])
+def test_a_scalar_fallback_stops_only_the_obsolete_sampling(close):
+    from rederive.plot.session import Sampler
+
+    class Queued(InlineExecutor):
+        def wake(self):
+            pass
+
+    executor = Queued()
+    sampler = Sampler(executor)
+    seen, answers = [], []
+    points = np.arange(6.0)
+
+    def scalar(x):
+        if isinstance(x, np.ndarray):
+            raise TypeError
+        seen.append(x)
+        if len(seen) == 1:
+            if close:
+                sampler.drop(lambda key: key == "old")
+            else:
+                sampler.submit("old", lambda _: f(points + 10), answers.append)
+        return x * x
+
+    f = evaluate._Numeric(scalar, None, (), real=True)
+    sampler.submit("old", lambda _: f(points), answers.append)
+    sampler.submit("other", lambda _: f(points + 20), answers.append)
+    InlineExecutor.wake(executor)
+    assert isinstance(answers[0], evaluate.Cancelled)
+    assert [x for x in seen if x < 10] == [0]
+    np.testing.assert_array_equal(answers[1], f(points + 20))
+    if not close:
+        np.testing.assert_array_equal(answers[2], f(points + 10))
+
+
 def test_a_sampling_no_longer_wanted_stops_between_points():
     # A newer sampling of the same plot, as a zoom sends, ends the one running: it
     # stops at its next point rather than finishing a curve nobody will see.
