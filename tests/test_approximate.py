@@ -342,6 +342,12 @@ def test_the_approx_function_takes_the_digits_it_is_given():
     )
 
 
+def test_a_convergent_at_either_end_of_the_tolerance_is_accepted():
+    # At one digit the relative tolerance is 1%. In magnitude, 1/3 is exactly
+    # 99% of 100/297 and 101% of 100/303.
+    assert simp("[APPROX(100/297, 1), APPROX(-100/303, 1)]") == "[1/3, -1/3]"
+
+
 def test_a_digit_count_is_the_digits_of_it_that_are_whole():
     """A non-integer digit count is truncated to an integer.
 

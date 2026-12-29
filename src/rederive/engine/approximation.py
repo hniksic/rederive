@@ -56,7 +56,7 @@ exact choice). It stops at the first crossing of the size limit, so it can keep
 have, `3.141592652` for `APPROX(3.141592653, 10)`. Rederive's general approximation
 uses the tolerance above, so the two can differ in their last digits. Derive's
 irrationals add the error of its own evaluation: its SQRT(10001) at six digits is
-180109/1801, though 20001/200 is a convergent two hundred times nearer.
+180109/1801, though 20001/200 is a convergent about 21 times nearer.
 """
 
 from __future__ import annotations
@@ -147,8 +147,8 @@ def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
     """
     if not value:
         return Fraction(0)
-    sign = -1 if value < 0 else 1
-    value = abs(value)
+    if value < 0:
+        return -simplest(-value, digits, cut)
     tolerance = value * Fraction(1, 10 ** (digits + 1))
     shown = _shown(value, digits)
     low, high = value - tolerance, value + tolerance
@@ -159,15 +159,16 @@ def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
         other = _simplest_between(low, high)
         if _shown(other, digits) != other:
             found = other
-    # The interval may hold several rationals over the same denominator; pick the
-    # nearest. For an integer this is the value's rounding: `10^7*355/113` lies
-    # between six integers, and 31415929 is the right one. A convergent with a larger
-    # denominator is already the nearest over it; `inside` guards the rational that
-    # stands in for one.
+    elif found.denominator > 1:
+        # A convergent p/q with q > 1 already has the nearest numerator. It is
+        # exact or |q*value - p| < 1/q_next < 1/2 for the next denominator q_next.
+        return found
+    # For integers and substitutes for convergents, pick the nearest numerator
+    # that the interval allows. At six digits the interval for 10^7*355/113
+    # contains six integers, and 31415929 is the nearest.
     denominator = found.denominator
     nearest = Fraction(round(value * denominator), denominator)
-    inside = low <= nearest <= high
-    return sign * (nearest if inside else found)
+    return nearest if low <= nearest <= high else found
 
 
 def _shown(value: Fraction, digits: int) -> Fraction:
@@ -196,6 +197,8 @@ def _first_convergent_between(value: Fraction, low: Fraction, high: Fraction) ->
     inside.
     """
     top, bottom = value.numerator, value.denominator
+    low_top, low_bottom = low.numerator, low.denominator
+    high_top, high_bottom = high.numerator, high.denominator
     previous_numerator, numerator = 0, 1
     previous_denominator, denominator = 1, 0
     while bottom:
@@ -205,9 +208,11 @@ def _first_convergent_between(value: Fraction, low: Fraction, high: Fraction) ->
             denominator,
             whole * denominator + previous_denominator,
         )
-        convergent = Fraction(numerator, denominator)
-        if low <= convergent <= high:
-            return convergent
+        if (
+            low_top * denominator <= numerator * low_bottom
+            and numerator * high_bottom <= high_top * denominator
+        ):
+            return Fraction(numerator, denominator)
         top, bottom = bottom, rest
     return value
 
