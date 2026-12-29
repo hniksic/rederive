@@ -507,15 +507,39 @@ def test_a_closure_evaluates_special_functions_over_the_whole_array():
         assert f._candidates is None, f"{text} went point by point"
 
 
-def test_a_closure_plots_the_heads_no_array_library_has_a_name_for():
-    # Anything that approximates must plot, so mpmath or sympy evaluates the points
-    # numpy and scipy can't, as a general rule rather than a list of known heads.
-    for text, place, expected in [
-        ("POLYLOG(2, x)", 0.5, 0.58224053),
-        ("SINH_INT(x)", 2.0, 2.50156743),
+def test_special_functions_stay_vectorized_on_real_grids(monkeypatch):
+    import mpmath as mp
+
+    def slow(*args):
+        pytest.fail("supported grid evaluated point by point")
+
+    monkeypatch.setattr(evaluate._Numeric, "_pointwise", slow)
+    xs = np.array([[-1.0], [-1e-20], [0.0], [1e-20], [0.01], [1.0]])
+    ys = np.array([0.25, 1.0])
+    for text, reference in [
+        ("POLYLOG(2, x*y)", lambda x, y: mp.polylog(2, x * y)),
+        ("SINH_INT(x*y)", lambda x, y: mp.shi(x * y)),
+        ("ZETA(3+x, y)", lambda x, y: mp.zeta(3 + x, y)),
     ]:
-        value = closure(text)(np.array([place]))[0]
-        assert abs(value - expected) < 1e-6, f"{text} at {place} is {value}"
+        actual = closure(text, ("x", "y"))(xs, ys)
+        expected = [[float(reference(x, y)) for y in ys] for x in xs[:, 0]]
+        np.testing.assert_allclose(actual, expected, rtol=2e-14, atol=0)
+
+
+def test_dilogarithm_keeps_the_branch_cut_and_other_orders_fall_back():
+    points = np.array([0.5, 1.0, 2.0])
+    values = closure("POLYLOG(2, x)")(points)
+    assert values[:2] == pytest.approx([0.5822405265, np.pi**2 / 6])
+    assert np.isnan(values[2])
+    assert closure("IM(POLYLOG(2, x))")(points)[2] == pytest.approx(-np.pi * np.log(2))
+    assert closure("POLYLOG(3, x)")(points)[0] == pytest.approx(0.5372131936)
+
+
+def test_hyperbolic_sine_integral_keeps_complex_and_large_arguments():
+    # shichi overflows before the result does.
+    assert closure("SINH_INT(x)")(np.array([711.0]))[0] == pytest.approx(4.27650666e305)
+    values = closure("SINH_INT(#i*x)")(np.array([0.0, 1.0]))
+    assert values[0] == 0 and np.isnan(values[1])
 
 
 def test_a_factorial_of_a_negative_fraction_is_a_gamma_value():
@@ -582,8 +606,10 @@ def test_a_hypergeometric_function_is_below_its_branch_cut_in_a_plot():
 
 def test_a_hurwitz_zeta_below_order_one_plots():
     # `scipy.special.zeta(s, a)` is NaN below order 1 rather than refusing.
-    value = closure("ZETA(x, 2)")(np.array([-1.5]))[0]
-    assert abs(value + 1.02548520) < 1e-6
+    values = closure("ZETA(x, 2)")(np.array([-1.5, 1.0, 2.0]))
+    assert values[0] == pytest.approx(-1.02548520)
+    assert np.isnan(values[1])
+    assert values[2] == pytest.approx(np.pi**2 / 6 - 1)
 
 
 def test_a_difference_from_one_keeps_its_digits_near_zero():

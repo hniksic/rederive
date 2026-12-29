@@ -8,7 +8,7 @@ Three ideas shape the module.
 An expression is converted *once*. The tree goes through the engine's pre-pass and
 converter into a lambdified closure kept for the life of the curve, so resampling on
 zoom costs microseconds and never calls sympy. Where numpy and scipy can't evaluate a
-head (e.g. `POLYLOG(2, x)`), mpmath or sympy is used point by point, so anything that
+head (e.g. `POLYLOG(3, x)`), mpmath or sympy is used point by point, so anything that
 can be approximated can be plotted. That fallback is only reached after the fast path
 fails, and is gated by a probe, so it costs nothing otherwise.
 

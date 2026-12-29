@@ -109,17 +109,50 @@ def _gauss(*arguments: Any) -> Any:
     return scipy.special.hyp2f1(*parameters, point)
 
 
-def _zeta(*arguments: Any) -> Any:
-    """The Riemann zeta function by scipy, raising on the Hurwitz zeta function.
+def _polylog(order: Any, value: Any) -> Any:
+    """The real dilogarithm below and at the branch point."""
+    import scipy.special
 
-    `scipy.special.zeta(s, a)` is NaN for every `s` below 1 rather than raising, which
-    would leave those points out instead of sending them to the exact evaluators.
+    order, x = _reals(order, value)
+    if np.any(order != 2) or np.any(x > 1):
+        raise TypeError("outside the real dilogarithm")
+    result = scipy.special.spence(1.0 - x)
+    small = np.abs(x) <= 0.01
+    if np.any(small):
+        # Subtracting x from 1 loses digits here. In sum(x**k / k**2) the tail
+        # after eight terms is less than 2e-18 times the size of x.
+        part = 0.0
+        for k in range(8, 0, -1):
+            part = x * (1 / (k * k) + part)
+        result = np.where(small, part, result)
+    return result
+
+
+def _shi(value: Any) -> Any:
+    """The hyperbolic sine integral for real arguments."""
+    import scipy.special
+
+    (x,) = _reals(value)
+    result = scipy.special.shichi(x)[0]
+    # At 711 shichi overflows even though the integral fits in a double.
+    if np.any(np.isinf(result)):
+        raise TypeError("shichi overflow")
+    return result
+
+
+def _zeta(*arguments: Any) -> Any:
+    """Riemann zeta and the convergent series for real Hurwitz zeta.
+
+    Below order 1 scipy returns NaN even where the continuation has a value.
     """
     import scipy.special
 
-    if len(arguments) != 1:
-        raise TypeError("scipy's Hurwitz zeta function is NaN below order 1")
-    return scipy.special.zeta(arguments[0])
+    if len(arguments) == 1:
+        return scipy.special.zeta(arguments[0])
+    order, shift = _reals(*arguments)
+    if np.any(order <= 1) or np.any(shift <= 0):
+        raise TypeError("outside the convergent positive Hurwitz series")
+    return scipy.special.zeta(order, shift)
 
 
 def _quadrature(*_arguments: Any, **_options: Any) -> Any:
@@ -238,6 +271,8 @@ CORRECTED: dict[str, Callable[..., Any]] = {
     "fresnel": _fresnel,
     "Kummer": _kummer,
     "Gauss": _gauss,
+    "polylog": _polylog,
+    "Shi": _shi,
     "zeta": _zeta,
     "quad": _quadrature,
     "nquad": _quadrature,
