@@ -20,17 +20,16 @@ by Rederive itself.
 Each plot window is framed in the same chrome Rich draws around terminal screenshots,
 with the window's title, and stacked under the terminal frame.
 
-Requires a display (3D windows need OpenGL, unavailable offscreen), Inkscape on the
-path, and Pillow, supplied on the command line rather than as a project dependency.
+Requires a display (3D windows need OpenGL, unavailable offscreen), Fira Code,
+fc-match and Inkscape. Pillow is supplied on the command line.
 The sizes assume a display with two device pixels per logical pixel; others give a
 softer picture. Run from the repository root:
 
-    uv run --with pillow python tools/plot_demo.py [-o plot.webp]
+    uv run --with pillow python tools/plot_demo.py [-o docs/images/plot.webp]
 """
 
 import argparse
 import asyncio
-import shutil
 import subprocess
 import tempfile
 import time
@@ -40,7 +39,6 @@ from typing import Any
 from xml.sax.saxutils import escape
 
 from PIL import Image
-from textual.widgets import Input
 
 import readme_demo
 from readme_demo import FINALE, KEY, READ, RESULT
@@ -53,12 +51,10 @@ from rederive.ui.app import RederiveApp
 #: the worksheet, enough for the tallest expression in the script.
 ROWS = 13
 
-#: Plot window size in logical pixels. Wide, to sit under a terminal of the same width
-#: and stay readable at half size in the README, and tall enough for a 3D window's
-#: starting view to show the whole box with its numbers: the size of that view follows
-#: the window's width, so a window much wider than it is tall cuts off the top and
-#: bottom of the box. The saddle's window, with a slider under the plot, needs most.
-WINDOW = (900, 820)
+#: The seashell's two parameter menus and range fields must fit beside the 3D
+#: controls, or Qt widens that window alone. The 3D view scales with the width, so
+#: leave enough height for the axis numbers above the saddle's slider as well.
+WINDOW = (960, 820)
 
 #: Camera rotation per spin frame, in degrees, and the frame duration. Rotation shows
 #: the surface is 3D, but each such frame is stored nearly whole and costs as much as a
@@ -290,8 +286,6 @@ async def record() -> Recorder:
         rec = Recorder(pilot)
         # Collect plot requests instead of starting a host; the second pass draws them.
         app.plots = Standin(rec)
-        # A blinking cursor would flicker randomly across frames, so disable blinking.
-        app.query_one("#prompt-input", Input).cursor_blink = False
         # Let the opening screen finish painting before the first frame.
         await pilot.pause()
         await play(rec)
@@ -437,6 +431,11 @@ def photograph(
         if (window.width(), window.height()) != WINDOW:
             window.resize(*WINDOW)
             settle()
+            if (window.width(), window.height()) != WINDOW:
+                raise SystemExit(
+                    f"{window.windowTitle()} needs {window.width()}x{window.height()}. "
+                    "Increase WINDOW so all frames have the same size."
+                )
 
     window = host._open(plots.WindowKind.TWO_D)
     window.show()
@@ -571,8 +570,6 @@ def framed(picture: Path, title: str, pointer: tuple[float, float] | None) -> st
 
 def render(svgs: list[str], width: int, directory: Path) -> list[Path]:
     """Rasterize every SVG to a PNG `width` pixels wide, in one Inkscape run."""
-    if not shutil.which("inkscape"):
-        raise SystemExit("inkscape rasterizes the frames, and is not on PATH")
     paths = []
     for index, svg in enumerate(svgs):
         path = directory / f"panel{index:04d}.svg"
@@ -634,8 +631,8 @@ def main():
         "-o",
         "--output",
         type=Path,
-        default=Path(__file__).resolve().parent.parent / "plot.webp",
-        help="where to write the animation (default: plot.webp beside README.md)",
+        default=readme_demo.IMAGES / "plot.webp",
+        help="where to write the animation (default: docs/images/plot.webp)",
     )
     parser.add_argument(
         "-w",
@@ -645,6 +642,7 @@ def main():
         help="pixels across, twice the width the README shows it at (default: 1400)",
     )
     arguments = parser.parse_args()
+    readme_demo.check_renderer()
     rec = asyncio.run(record())
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name)

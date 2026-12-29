@@ -11,15 +11,16 @@ The script is the `play` coroutine: the two Usage examples, a symbolic quadratic
 some trigonometry, a matrix inverse, and the Basel sum. Results are computed by the
 real engine during recording, so the animation can't drift from the program.
 
-Requires Inkscape on the path, and Pillow, which is supplied on the command line rather
-than as a project dependency. Run from the repository root:
+Requires Fira Code, fc-match and Inkscape. Pillow is supplied on the command line
+rather than as a project dependency. Run from the repository root:
 
-    uv run --with pillow python tools/readme_demo.py [-o demo.webp]
+    uv run --with pillow python tools/readme_demo.py [-o docs/images/demo.webp]
 """
 
 import argparse
 import asyncio
 import html
+import os
 import re
 import shutil
 import subprocess
@@ -28,14 +29,19 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from PIL import Image
-from textual.widgets import Input
+from textual.widgets import Input, TextArea
 
 from rederive.ui import app as ui
 from rederive.ui.app import MODE_COMPUTE, RederiveApp
 
+# Capture the default palette even when the recording shell disables color.
+os.environ.pop("NO_COLOR", None)
+
 # The opening notice without its version line, so the animations don't go stale with
 # every release. `plot_demo.py` imports this module and records with the same notice.
 ui.GREETING = ui.GREETING[:2]
+
+IMAGES = Path(__file__).resolve().parent.parent / "docs" / "images"
 
 #: Frame durations by content: a typed character, a menu or prompt answer, an expression
 #: to read, and a result. The finale is longest, as the loop pauses there.
@@ -51,6 +57,9 @@ class Recorder:
 
     def __init__(self, pilot):
         self.pilot = pilot
+        # A blinking cursor would flicker randomly across frames.
+        pilot.app.query_one("#prompt-input", Input).cursor_blink = False
+        pilot.app.query_one("#prompt-text", TextArea).cursor_blink = False
         #: Captured frames, as (SVG, duration) pairs.
         self.frames: list[tuple[str, float]] = []
 
@@ -114,7 +123,12 @@ async def play(rec: Recorder):
     await rec.key("enter", 2.8)
 
     # Trigonometry: a multiple angle collapsed, a half angle folded in.
-    await rec.author("sin(6x)/sin(3x)")
+    await rec.key("a")
+    await rec.type("sin")
+    await rec.key("tab", READ)  # show the signatures and descriptions
+    await rec.key("tab")  # complete SIN(
+    await rec.type("6x)/SIN(3x)")
+    await rec.key("enter", READ)
     await rec.simplify(2.2)
     await rec.author("(cos(a/2) + sin(a/2))^2")
     await rec.simplify(2.2)
@@ -138,11 +152,9 @@ async def play(rec: Recorder):
 async def record() -> list[tuple[str, float]]:
     app = RederiveApp()
     async with app.run_test(size=(80, 24)) as pilot:
-        # A blinking cursor would flicker randomly across frames, so disable blinking.
-        app.query_one("#prompt-input", Input).cursor_blink = False
+        rec = Recorder(pilot)
         # Let the opening screen finish painting before the first frame.
         await pilot.pause()
-        rec = Recorder(pilot)
         await play(rec)
         return rec.frames
 
@@ -151,8 +163,7 @@ async def record() -> list[tuple[str, float]]:
 STYLE = re.compile(r"\.terminal-\d+-r\d+ \{ (?P<style>[^}]*?) \}")
 #: The generated id every name in a frame is prefixed with.
 PREFIX = re.compile(r"terminal-\d+-")
-#: A web font Rich references. It's removed so the rasterizer uses installed fonts:
-#: Fira Code if available, otherwise the default monospace face.
+#: Remove Rich's web font reference so Inkscape uses the installed Fira Code.
 FONT_FACE = re.compile(r"\s*@font-face \{.*?\n\s*\}", re.DOTALL)
 #: The group holding everything drawn inside the terminal.
 CONTENT = re.compile(r'<g transform="translate\(9, 41\)"[^>]*>')
@@ -317,10 +328,25 @@ def redraw(svg: str) -> str:
     return head + backdrop + content[:at] + "".join(paths) + content[at:]
 
 
-def rasterize(frames: list[str], width: int, directory: Path) -> list[Path]:
-    """Rasterize every frame to a PNG `width` pixels wide, in one Inkscape run."""
+def check_renderer() -> None:
+    """Catch silent font substitution before recording either session."""
     if not shutil.which("inkscape"):
         raise SystemExit("inkscape rasterizes the frames, and is not on PATH")
+    if not shutil.which("fc-match"):
+        raise SystemExit("fc-match (Fontconfig) is needed to check for Fira Code")
+    # A fallback font can leave gaps between the pieces of tall parentheses.
+    family = subprocess.check_output(
+        ["fc-match", "--format=%{family}", "Fira Code"], text=True
+    )
+    if "Fira Code" not in family.split(","):
+        raise SystemExit(
+            f"Expected Fira Code, but Fontconfig selected {family!r}. "
+            "Install Fira Code or check your font search path."
+        )
+
+
+def rasterize(frames: list[str], width: int, directory: Path) -> list[Path]:
+    """Rasterize every frame to a PNG `width` pixels wide, in one Inkscape run."""
     paths = []
     for index, svg in enumerate(frames):
         path = directory / f"{index:04d}.svg"
@@ -360,8 +386,8 @@ def main():
         "-o",
         "--output",
         type=Path,
-        default=Path(__file__).resolve().parent.parent / "demo.webp",
-        help="where to write the animation (default: demo.webp beside README.md)",
+        default=IMAGES / "demo.webp",
+        help="where to write the animation (default: docs/images/demo.webp)",
     )
     parser.add_argument(
         "-w",
@@ -371,6 +397,7 @@ def main():
         help="pixels across, twice the width the README shows it at (default: 1400)",
     )
     arguments = parser.parse_args()
+    check_renderer()
     frames = asyncio.run(record())
     with tempfile.TemporaryDirectory() as directory:
         pngs = rasterize([svg for svg, _ in frames], arguments.width, Path(directory))

@@ -11,7 +11,7 @@ such as `ax+b` or `sin^2x`.
 
 <br>
 
-<p align="center"><img src="demo.webp" alt="An animated Rederive session" width="700"></p>
+<p align="center"><img src="docs/images/demo.webp" alt="An animated Rederive session" width="700"></p>
 
 ## Motivation
 
@@ -114,7 +114,7 @@ Pressing <kbd>s</kbd> answers:
 
 ## Plotting
 
-<p align="center"><img src="plot.webp" alt="An animated Rederive plotting session" width="700"></p>
+<p align="center"><img src="docs/images/plot.webp" alt="An animated Rederive plotting session" width="700"></p>
 
 Highlight an expression, press <kbd>p</kbd> for Plot and <kbd>p</kbd> again, and it is
 drawn in a plot window.
