@@ -365,7 +365,7 @@ def _numbers_carried(value: sp.Basic, working: Context) -> sp.Basic:
         result = simplest_rational(value, working.precision_digits, exact=True)
         _note([result], working.precision_digits)
         return result
-    if not isinstance(value, sp.Expr) or not value.is_number:
+    if not isinstance(value, sp.Expr) or not _numeric(value):
         return value
     token = _noted.set(None)
     try:
@@ -802,9 +802,9 @@ def _approximated(
         if not isinstance(node, sp.Basic) or not node.args:
             return node
         if isinstance(node, sp.Add | sp.Mul):
-            numeric = [arg for arg in node.args if arg.is_number]
+            numeric = [arg for arg in node.args if _numeric(arg)]
             if 1 < len(numeric) < len(node.args):
-                rest = [arg for arg in node.args if not arg.is_number]
+                rest = [arg for arg in node.args if not _numeric(arg)]
                 return node.func(walk(node.func(*numeric)), *map(walk, rest))
         args = tuple(map(walk, node.args))
         if args == node.args:
@@ -819,6 +819,22 @@ def _approximated(
         return walk(expression)
     except Exception:
         return expression
+
+
+# SymPy issue, still in 1.15.0rc3: RootSum.is_number counts the bound variable
+# as a symbol even when RootSum.free_symbols is empty. This also makes enclosing
+# arithmetic nonnumeric, so it would be rounded term by term.
+def _numeric(part: sp.Basic) -> bool:
+    if part.is_number:
+        return True
+    if isinstance(part, sp.RootSum):
+        return not part.free_symbols
+    # Only repeat the default Expr test. A vector of numbers is still a vector.
+    return (
+        type(part).is_number is sp.Expr.is_number
+        and part.has(sp.RootSum)
+        and all(_numeric(arg) for arg in part.args)
+    )
 
 
 def _needs_digits(expression: sp.Basic, rounding: bool = False) -> bool:
@@ -845,11 +861,11 @@ def _needs_digits(expression: sp.Basic, rounding: bool = False) -> bool:
     same digits either way, and an infinite one is left as it is by `_approximate`.
     """
     if rounding:
-        return expression.is_number and not isinstance(
+        return _numeric(expression) and not isinstance(
             expression, (sp.Rational, sp.Float)
         )
     return (
-        expression.is_number
+        _numeric(expression)
         and expression.is_rational is not True
         and expression.is_finite is not False
         and not isinstance(expression, sp.Float)
@@ -903,9 +919,11 @@ def _evaluated(part: sp.Basic, digits: int) -> tuple[sp.Basic, sp.Basic] | None:
         and sp.count_ops(part) <= _TINY_SIZE
     ):
         parts = _imaginary_resolved(part, digits, parts)
-    composed = _composed(part)
-    if composed:
+    refine = _composed(part) or part.has(sp.RootSum)
+    if refine:
         parts = _settled_parts(part, digits, parts)
+        if parts is None:
+            return None
     size = max(abs(parts[0]), abs(parts[1]))
     if not size:
         return parts
@@ -916,7 +934,7 @@ def _evaluated(part: sp.Basic, digits: int) -> tuple[sp.Basic, sp.Basic] | None:
         extra = int(sp.ceiling(sp.log(size / smaller, 10)))
         if extra > 0:
             parts = _parts(_evalf(part, digits + extra)) or parts
-            if composed:
+            if refine:
                 parts = _settled_parts(part, digits + extra, parts)
     return parts
 
@@ -998,20 +1016,30 @@ def _composed(part: sp.Basic) -> bool:
 
 def _settled_parts(
     part: sp.Basic, digits: int, parts: tuple[sp.Basic, sp.Basic]
-) -> tuple[sp.Basic, sp.Basic]:
+) -> tuple[sp.Basic, sp.Basic] | None:
     """The parts of `part`, evaluated again at more digits until two evaluations agree
-    to `digits`. At `MAX_DIGITS` the last evaluation is kept.
+    to `digits`. For a sum over approximate roots, cancellation can leave only noise.
     """
+    # SymPy issue, still in 1.15.0rc3: RootSum.evalf rounds the roots before
+    # summing and claims full precision even when all significant digits cancel.
+    # For t^4+t+1, the sum of log(-t) is zero but evalf(15) gives -2.78*10^-17.
+    roots = part.has(sp.RootSum)
     working = digits
-    while working < MAX_DIGITS:
-        working = min(2 * working + GUARD, MAX_DIGITS)
+    limit = max(MAX_DIGITS, digits + GUARD) if roots else MAX_DIGITS
+    # A zero can repeat while the roots are still too imprecise to resolve
+    # the summands, e.g. log(1+t/10^100) at the two roots of t^2-2.
+    always_zero = not any(parts)
+    while working < limit:
+        working = min(2 * working + GUARD, limit)
         again = _parts(_evalf(part, working))
         if again is None:
-            return parts
-        if _agree(parts, again, digits):
+            return None if roots else parts
+        if (not roots or any(parts)) and _agree(parts, again, digits):
             return parts
         parts = again
-    return parts
+        always_zero = always_zero and not any(parts)
+    # Even a tiny residual can hide a nonzero sum below the working precision.
+    return None if roots and not always_zero else parts
 
 
 def _agree(

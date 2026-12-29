@@ -26,7 +26,7 @@ import sympy.integrals.manualintegrate as sympy_manual
 from simplifying import declared, declaring, parse, simp
 
 from rederive.engine import pipeline, rational
-from rederive.engine.computing import Context, simplify, to_sympy
+from rederive.engine.computing import Context, approx, simplify, to_sympy
 from rederive.engine.integration import definite, form, indefinite, special
 from rederive.engine.integration.definite import between_the_ends
 from rederive.engine.integration.indefinite import by_a_positive_substitution
@@ -1532,19 +1532,6 @@ def test_an_integral_of_a_rational_function_up_to_its_own_variable_is_valued(
     assert simp(text) == expected
 
 
-def _summed_over_numeric_roots(answer: str) -> complex:
-    """Evaluate the answer, summing each `ROOT_SUM` over numerically found roots.
-
-    Sympy's `RootSum.doit` uses the quartic formula and takes the logarithms on the
-    wrong branch."""
-    value = to_sympy(parse_expression(answer, ParseState()).node)
-    value = value.replace(
-        lambda e: isinstance(e, sp.RootSum),
-        lambda e: sp.Add(*(e.fun(root) for root in e.poly.nroots(n=30))),
-    )
-    return complex(value.evalf(30))
-
-
 @pytest.mark.parametrize(
     "text, expected, value",
     [
@@ -1554,12 +1541,12 @@ def _summed_over_numeric_roots(answer: str) -> complex:
                 "ROOT_SUM(t^3 - t^2 + 1, t, LN(-t)/(-5*t^2 + 5*t + 4)) + 5*SQRT(3)*pi/126 "
                 "- ROOT_SUM(t^3 - t^2 + 1, t, LN(1 - t)/(-5*t^2 + 5*t + 4)) - LN(3)/14"
             ),
-            0.653892007815572,
+            "0.6538920078155",
         ),
         (
             "INT(1/(x^4 + x + 1), x, 0, inf)",
             "-ROOT_SUM(t^4 + t + 1, t, LN(-t)/(4*t^3 + 1))",
-            0.835877591843161,
+            "0.8358775918431",
         ),
         # At `-inf` each logarithm tends to `LN(-1)` from one side of the cut or the
         # other, so the integral stays.
@@ -1577,7 +1564,7 @@ def test_an_integral_of_a_rational_function_over_a_root_sum_is_taken_at_its_ends
     answer = simp(text)
     assert answer == expected
     if value is not None:
-        assert abs(_summed_over_numeric_roots(answer) - value) < 1e-12
+        assert approx(parse(answer), Context(), 13).text == value
 
 
 def test_an_antiderivative_over_a_denominator_that_does_not_factor_keeps_its_sum():

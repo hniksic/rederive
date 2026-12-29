@@ -47,6 +47,31 @@ def test_a_single_root_of_a_polynomial_approximates_to_that_root():
     )
 
 
+def test_a_root_sum_is_numeric_once_the_free_variable_has_a_value():
+    total = "ROOT_SUM(t^4 + t + 1, t, LN(x - t)/(4*t^3 + 1))"
+    assert simp(f"APPROX({total})") == total
+    assert simp(f"APPROX(SUBST({total}, x, 0))") == "-0.8358775918"
+
+
+def test_cancellation_in_a_root_sum():
+    # Two opposite imaginary logarithms cancel even at working precision.
+    assert simp("APPROX(ROOT_SUM(t^2 + 1, t, LN(-t)))") == "0"
+    # Both log arguments round to 1 for the first several evaluations, but
+    # their product is 1 - 2*10^-200.
+    assert simp("APPROX(ROOT_SUM(t^2 - 2, t, LN(1 + t/10^100)))") == (
+        "-2.000000000*10^-200"
+    )
+    # The quartic's conjugate pairs have product 1 together. The log sum is zero,
+    # but the residual from rounded roots has no reliable digits.
+    total = "ROOT_SUM(t^4 + t + 1, t, LN(-t))"
+    assert simp(f"APPROX({total})") in ("0", total)
+    # At x = 10^5 the weighted sum is about -1/(3*x^3), below the rounding
+    # error of its individual terms at the default precision with guard digits.
+    assert simp("APPROX(ROOT_SUM(t^4 + t + 1, t, LN(10^5 - t)/(4*t^3 + 1)))") == (
+        "-3.333333333*10^-16"
+    )
+
+
 def test_approximating_the_solutions_of_an_equation_keeps_their_order():
     """Each approximation stands where its exact solution does, so the two lines can be
     read side by side and `RHS` of both selects the same solutions."""
