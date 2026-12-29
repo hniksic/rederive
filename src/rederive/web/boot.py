@@ -23,7 +23,6 @@ one thread and the browser owns the event loop. The coroutine ends when the user
 
 from __future__ import annotations
 
-import asyncio
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -130,7 +129,6 @@ async def start(
     Saved settings and any worksheet in the address are loaded before the screen
     appears, so the user first sees what the link asked for.
     """
-    _naming_tasks()
     os.environ.update(TERMINAL)
     platform.use(Web(page))
     engine = WebEngine(spawn)
@@ -166,24 +164,3 @@ async def start(
     finally:
         files.remember()
         engine.shutdown()
-
-
-def _naming_tasks() -> None:
-    """Put back the private asyncio helper Pyodide's event loop still calls.
-
-    `WebLoop.create_task` copies CPython's `BaseEventLoop.create_task`, including the
-    call to `asyncio.tasks._set_task_name`, which Python 3.14 (used by Pyodide 314) no
-    longer has. The call is on the task-factory branch, and Textual installs a factory
-    at the start of `run_async`, so without this every task raises AttributeError.
-
-    The helper only called `Task.set_name`. The fix lives here because it's a bug in the
-    browser runtime only.
-    """
-    if hasattr(asyncio.tasks, "_set_task_name"):
-        return
-
-    def named(task: Any, name: Any) -> None:
-        if name is not None:
-            task.set_name(name)
-
-    asyncio.tasks._set_task_name = named

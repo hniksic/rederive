@@ -39,7 +39,7 @@ from rederive.engine.context import StepLimitExceeded, reporting
 from rederive.engine.worker import BUG, MEMORY, READY, STEPS, methods, reporter
 from rederive.plot.web import protocol as plots
 
-__all__ = ["serve"]
+__all__ = ["prepare"]
 
 #: Minimum interval between heap readings during a computation. Collections can run
 #: thousands of times a second during an expansion, and reading the heap on each would
@@ -56,22 +56,22 @@ _said: int | None = None
 _reporting = False
 
 
-def serve() -> None:
-    """Serve engine and sampling requests for the lifetime of the worker.
-
-    As on the desktop, the engine and sampler (with numpy) are imported before `ready`
-    is sent, so no request after the handshake pays import costs.
-    """
+def prepare() -> Callable[[], None]:
+    """Import the engine while the page boots and return its handshake callback."""
     import js
     from pyodide.ffi import create_proxy
 
     from rederive.plot.web import sampler
 
     table = methods() | sampler.methods(_drawing)
-    js.self.onmessage = create_proxy(lambda event: _asked(table, event.data))
-    gc.callbacks.append(_collected)
-    _post(pickle.dumps((READY, "ready")))
-    _held()
+
+    def serve() -> None:
+        js.self.onmessage = create_proxy(lambda event: _asked(table, event.data))
+        gc.callbacks.append(_collected)
+        _post(pickle.dumps((READY, "ready")))
+        _held()
+
+    return serve
 
 
 def _asked(table: dict[str, Callable[..., Any]], data: Any) -> None:

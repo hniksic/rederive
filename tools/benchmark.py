@@ -53,6 +53,29 @@ TESTS = ["-n", "2", "-q", "tests/test_simplify.py", "tests/test_programs.py"]
 clock = time.perf_counter
 
 
+async def run(sheet, times, name, commands):
+    start = clock()
+    for source, expected in commands:
+        actual = (await sheet.simplify(source)).text
+        if actual != expected:
+            raise ValueError((source, expected, actual))
+    times[name] = clock() - start
+
+
+async def populated(sheet, times, count):
+    for n in range(50):
+        sheet.author(f"x^{n}+{n}")
+    for name, commands in COMMANDS.items():
+        await run(sheet, times, name, commands)
+    if count:
+        await run(
+            sheet,
+            times,
+            "session",
+            [(f"(x^2-{n * n})/(x-{n})", f"x + {n}") for n in range(1, count + 1)],
+        )
+
+
 async def worksheet(count):
     from rederive.engine.remote import EngineAborted, RemoteEngine
     from rederive.model.session import Session
@@ -61,16 +84,8 @@ async def worksheet(count):
     sheet = Session(runner=engine)
     times = {}
 
-    async def run(name, commands):
-        start = clock()
-        for source, expected in commands:
-            actual = (await sheet.simplify(source)).text
-            if actual != expected:
-                raise ValueError((source, expected, actual))
-        times[name] = clock() - start
-
     try:
-        await run("startup", [("2+3", "5")])
+        await run(sheet, times, "startup", [("2+3", "5")])
         sheet.author("spin(n) := LOOP(n := n+1)")
         # Abort only after the request is sent. The next receive waits for
         # the answer to the program, since the handshake is already over.
@@ -95,18 +110,10 @@ async def worksheet(count):
             pass
         else:
             raise RuntimeError("expected an abort")
-        await run("reply", [("2+3", "5")])
+        await run(sheet, times, "reply", [("2+3", "5")])
         times["recovery"] = clock() - start
         del times["reply"]
-        for n in range(50):
-            sheet.author(f"x^{n}+{n}")
-        for name, commands in COMMANDS.items():
-            await run(name, commands)
-        if count:
-            await run(
-                "session",
-                [(f"(x^2-{n * n})/(x-{n})", f"x + {n}") for n in range(1, count + 1)],
-            )
+        await populated(sheet, times, count)
         return times
     finally:
         engine.shutdown()

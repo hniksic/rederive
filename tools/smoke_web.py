@@ -12,7 +12,7 @@ Textual driver, xterm.js, the engine worker and the pickles between them), and a
 failure reports which step it stopped at.
 
 The screen is read from xterm.js's buffer rather than from pixels, giving the exact
-characters the program wrote.
+characters the program wrote. A separate pixel check covers tall WebGL delimiters.
 
 **Nothing here is a timing.** Playwright's Firefox runs WebAssembly about eight times
 slower than native, so the waits are deliberately generous and say nothing about the
@@ -185,12 +185,60 @@ def _asked(page, url: str, name: str, shots: Path | None, troubles: list[str]) -
 
     if shots is not None:
         page.screenshot(path=str(shots / f"{name}.png"))
+    if page.evaluate("!!document.createElement('canvas').getContext('webgl2')"):
+        if not _delimiters(page):
+            return _failed(name, "broken WebGL delimiter", page, shots, troubles)
+    else:
+        print(f"{name}: WebGL unavailable, skipping delimiter check", file=sys.stderr)
     if troubles:
         return _failed(name, "the page reported errors", page, shots, troubles)
     print(f"{name}: authored, simplified, and read {ANSWER} off the screen, and "
           f"entered {JOINED} from two rows and {GREEK[1]} with {ALT_KEY}",
           file=sys.stderr)
     return True
+
+
+def _delimiters(page) -> bool:
+    """Check all 19 custom WebGL glyphs at their joins (xterm.js issue 6375).
+
+    The buffer contains the right characters even if the renderer draws seams.
+    Read an isolated white-on-black test grid at device scale.
+    """
+    page.evaluate(r"""async () => {
+      const holder = document.createElement('div');
+      holder.id = 'delimiters';
+      holder.style = 'position:fixed;top:0;left:0;z-index:99999';
+      document.body.appendChild(holder);
+      const {fontFamily, fontSize} = rederive.term.options;
+      const term = new Terminal({cols: 6, rows: 5, fontFamily, fontSize,
+        theme: {background: '#000000', foreground: '#ffffff'}});
+      term.open(holder);
+      term.loadAddon(new WebglAddon.WebglAddon());
+      const rows = ['⎛⎞⎡⎤⎧⎫', '⎜⎟⎢⎥⎪⎪', '⎜⎟⎢⎥⎨⎬', '⎜⎟⎢⎥⎪⎪', '⎝⎠⎣⎦⎩⎭'];
+      await new Promise(resolve => term.write('\x1b[?25l' + rows.join('\r\n'), resolve));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }""")
+    pixels = page.locator("#delimiters .xterm-screen").screenshot()
+    return page.evaluate("""async png => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(png)]));
+      const {width: w, height: h} = bitmap;
+      const ctx = new OffscreenCanvas(w, h).getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      const {data} = ctx.getImageData(0, 0, w, h);
+      for (let row = 1; row < 5; row++) {
+        const y = row * h / 5;
+        for (let col = 0; col < 6; col++) {
+          // A bright stroke must continue in the same column across the join.
+          let joined = false;
+          for (let x = col * w / 6; x < (col + 1) * w / 6; x++) {
+            const i = 4 * (y * w + x);
+            if (Math.min(data[i], data[i - 4 * w]) >= 240) joined = true;
+          }
+          if (!joined) return false;
+        }
+      }
+      return true;
+    }""", list(pixels))
 
 
 def _waiting(page, wanted: str, seconds: int) -> bool:

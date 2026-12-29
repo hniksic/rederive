@@ -195,9 +195,9 @@ function placed(term, height) {
 function opening(term) {
   const { width, left, centred } = frame(term);
   const paragraphs = OPENING.map((text) => wrapped(text, width));
-  // The two names, the version, the prose and the three phases, with the blank
+  // The two names, the version, the prose and the two phases, with the blank
   // lines that space them.
-  const height = 5 + paragraphs.reduce((n, lines) => n + lines.length + 1, 0) + 3;
+  const height = 5 + paragraphs.reduce((n, lines) => n + lines.length + 1, 0) + 2;
 
   placed(term, height);
   say(term, BOLD + centred(TITLE) + PLAIN);
@@ -533,9 +533,9 @@ function render(term, retry) {
   return 'dom';
 }
 
-// One engine worker, booting as it is handed over. What it is told is where
-// its runtime and its wheels are and nothing else: the protocol on top of it
-// is Python's at both ends, and every message after this one is a pickle.
+// Start the first engine alongside the page. A second message releases its
+// handshake when Python can receive it. A replacement after Esc uses the same
+// protocol, with no delay between the two messages.
 //
 // A module worker, because Pyodide refuses to load in a classic one at all.
 //
@@ -593,20 +593,30 @@ async function main() {
   const started = performance.now();
   const manifest = await (await fetch(MANIFEST)).json();
   screen.version(manifest.rederive);
+  let starting = spawn(manifest);
+  // A failed worker script cannot wait for the connection message. If it
+  // fails before Python installs its error handler, try again on connection.
+  starting.onerror = () => {
+    starting.terminate();
+    starting = null;
+  };
 
-  screen.starting('the interpreter');
-  const { loadPyodide } = await import('./' + manifest.pyodide + 'pyodide.mjs');
-  const pyodide = await loadPyodide({ indexURL: manifest.pyodide });
-  screen.finished('runtime');
   screen.starting('the program');
-  // The app instance and nothing under it: no sympy here, ever. The engine
-  // worker loads its own, in the interpreter where the computing happens.
-  await pyodide.loadPackage(manifest.page, { messageCallback: () => {} });
-  screen.finished('package');
+  const { loadPyodide } = await import('./' + manifest.pyodide + 'pyodide.mjs');
+  const pyodide = await loadPyodide({
+    indexURL: manifest.pyodide,
+    packages: manifest.page.map(name => new URL(name, location.href).href),
+  });
+  screen.finished('runtime');
   screen.last('the screen');
 
   pyodide.globals.set('TERMINAL', term);
-  pyodide.globals.set('SPAWN', () => spawn(manifest));
+  pyodide.globals.set('SPAWN', () => {
+    const worker = starting || spawn(manifest);
+    starting = null;
+    worker.postMessage('ready');
+    return worker;
+  });
   pyodide.globals.set('PLOTS', plots);
   pyodide.globals.set('SOLIDS', solids);
   pyodide.globals.set('FILES', files);

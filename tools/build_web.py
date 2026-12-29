@@ -50,7 +50,7 @@ ROOT = HERE.parent
 
 #: Pinned Pyodide version. Releases before 314 ship sympy 1.13.3, below this package's
 #: minimum, and untested releases shouldn't reach users.
-PYODIDE = "314.0.3"
+PYODIDE = "314.0.8"
 
 #: CDN location of a release. The `pyc` channel holds the same packages with bytecode
 #: precompiled.
@@ -89,14 +89,14 @@ DISTRIBUTED = ("sympy", "mpmath", "numpy", "scipy")
 #: Fontsource's DejaVu Mono is DejaVu Sans Mono 2.37 whole, despite its `latin`
 #: subset name: about 0.5 MB for all four styles.
 NPM = (
-    "@xterm/xterm@6.1.0-beta.338",
-    "@xterm/addon-fit@0.12.0-beta.334",
-    "@xterm/addon-unicode11@0.10.0-beta.332",
-    "@xterm/addon-webgl@0.20.0-beta.331",
+    "@xterm/xterm@6.1.0-beta.340",
+    "@xterm/addon-fit@0.12.0-beta.336",
+    "@xterm/addon-unicode11@0.10.0-beta.334",
+    "@xterm/addon-webgl@0.20.0-beta.333",
     "@xterm/addon-canvas@^0.7.0",
     "uplot@^1.6.32",
     "three@^0.185.0",
-    "@fontsource/dejavu-mono@5.3.1",
+    "@fontsource/dejavu-mono@6.0.1",
 )
 
 #: Files the page loads from each package: the UMD and IIFE builds meant for plain
