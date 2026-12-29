@@ -48,13 +48,7 @@ from sympy.ntheory.factor_ import factorint, perfect_power
 
 from rederive import library
 from rederive.engine import enclosure
-from rederive.engine.approximation import (
-    GUARD,
-    approximated,
-    carried_over,
-    rescaled,
-    simplest_rational,
-)
+from rederive.engine.approximation import GUARD, approximated, carried_over, rescaled
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
 from rederive.engine.branches import RealPower, entire
 from rederive.engine.context import (
@@ -4482,30 +4476,50 @@ def _seeded(context: Context, seed: int) -> None:
 
 
 def _fraction_drawn(context: Context) -> sp.Rational:
-    """A number in [0, 1), as Derive draws it: successive states are the 32-bit digits
-    of a fraction, the first the most significant, as many as the working precision's
-    bits need (see `_working_bits`), and its leading bits are approximated as `APPROX`
-    approximates a rational. Derive's answer is what its own `APPROX` gives for those
-    bits, a rational of about twelve digits at the default precision. Both are
-    convergents of the bits, but Derive's rounding picks its convergent by a rule
-    Rederive's doesn't reproduce (see `approximation`), so the two agree to the
-    precision rather than in their rationals: 1806909/5317964 in Derive for the first
-    draw, a shorter convergent here."""
-    bits = _working_bits(context.precision_digits)
+    """Derive's `RANDOM(1)`. Successive states supply the bits of a fraction in
+    [0, 1), most significant first. A seeded worksheet can use the exact numerator
+    and denominator, so the rounding of the leading bits is part of the sequence.
+
+    Albert Rich gives the working precision as 4*ceil((5*digits + 6)/6) bits
+    (DERIVE Newsletter #54, p. 7). This many bits take one state at six decimal
+    digits, two at ten, three at nineteen."""
+    budget = (5 * context.precision_digits + 11) // 6
+    bits = 4 * budget
     steps = -(-bits // 32)
     drawn = 0
     for _ in range(steps):
         drawn = drawn * _MODULUS + _drawn(context)
-    leading = sp.Rational(drawn >> (32 * steps - bits), 2**bits)
-    return simplest_rational(leading, context.precision_digits)
+    return _rounded_draw(drawn >> (32 * steps - bits), budget)
 
 
-def _working_bits(digits: int) -> int:
-    """The bits of precision Derive works with for `digits` decimal digits:
-    `4*CEILING(5*digits + 6, 6)`, Albert Rich in DERIVE Newsletter #54, p.7. Its
-    `RANDOM(1)` draws as many 32-bit states as these bits need: one at six digits,
-    two at ten, three at twenty."""
-    return 4 * -(-(5 * digits + 6) // 6)
+def _rounded_draw(leading: int, budget: int) -> sp.Rational:
+    """Round `leading / 16**budget` as Derive 6.10 does for a fractional draw.
+
+    Count hexadecimal digits separately in the numerator and denominator of each
+    continued-fraction convergent. Stop at the first total over budget, even if a
+    closer convergent has the same size. Keep an overshoot of one or two digits.
+    For a larger jump take the preceding convergent. This rule matched 17,760 rational
+    APPROX answers and 1,300 seeded draws in Derive 6.10.
+
+    At ten decimal digits the first draw from seed 10000 reaches 127549/375393
+    (5 + 5 hex digits). That fills the budget, so take another step. The next
+    convergent 1806909/5317964 (6 + 6) crosses it by exactly two and stands.
+    Both show as 0.3397745829."""
+    # The first convergent is 0/1. Euclid's next quotient starts with the reciprocal.
+    a, b = 16**budget, leading
+    previous_p, p = 1, 0
+    previous_q, q = 0, 1
+    while b:
+        whole, remainder = divmod(a, b)
+        previous_p, p = p, whole * p + previous_p
+        previous_q, q = q, whole * q + previous_q
+        size = (p.bit_length() + 3) // 4 + (q.bit_length() + 3) // 4
+        if size > budget + 2:
+            return sp.Rational(previous_p, previous_q)
+        if size > budget:
+            break
+        a, b = b, remainder
+    return sp.Rational(p, q)
 
 
 def _random(conv: Converter, args: list) -> sp.Basic:
@@ -4515,10 +4529,10 @@ def _random(conv: Converter, args: list) -> sp.Basic:
     in [0, 1) whose 32-bit digits are successive states, the first the most significant:
     one step for n up to 2^32, and for a larger n as many steps as its outcomes need 32-bit
     digits (five for 10^40), so that a large n has all its digits drawn. For 1, an
-    approximate number in [0, 1) (see `_fraction_drawn`). A negative integer n makes
-    `-n` the state and returns it; 0 seeds with the centiseconds since the start of the
-    current year, and returns them. Anything else, a fraction included, stays as written
-    and draws nothing, as in Derive.
+    exact fraction that can round up to 1 (see `_fraction_drawn`). A negative integer
+    n makes `-n` the state and returns it. Zero seeds with the centiseconds since the
+    start of the current year, and returns them. Anything else, a fraction included,
+    stays as written and draws nothing, as in Derive.
 
     The state is the session's (see `Context.random_state`) and the command carries its
     final value back (`Store.random`), so recorded draws after a seed reproduce. There

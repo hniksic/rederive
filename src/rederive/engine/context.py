@@ -556,7 +556,8 @@ class _Cleared:
 CLEARED = _Cleared()
 
 #: The state `RANDOM`'s generator starts from, as Derive's does: its first draw is
-#: always the same until seeded, `RANDOM(1)` giving 0.3397745829 and `RANDOM(100)` 33.
+#: always the same until seeded, `RANDOM(1)` giving 1806909/5317964 at the default
+#: precision and `RANDOM(100)` giving 33.
 RANDOM_START = 10000
 
 

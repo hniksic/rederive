@@ -651,7 +651,7 @@ def test_a_contract_approximates_to_the_digits_the_original_gives():
 def test_a_random_number_is_a_number():
     """Section 6.13's four cases, checked for the kind of answer each gives."""
     assert simp("RANDOM(6)") in {"0", "1", "2", "3", "4", "5"}
-    assert 0 <= Fraction(simp("RANDOM(1)")) < 1
+    assert 0 <= Fraction(simp("RANDOM(1)")) <= 1
     assert simp("RANDOM(-5)") == "5"
     assert Fraction(simp("RANDOM(0)")) >= 0
     # Anything else stays unevaluated, a fraction too, as in Derive.
@@ -674,8 +674,8 @@ async def answers(*lines):
 
 async def test_a_session_draws_from_derives_generator():
     """The generator is the original's, so a seeded session draws the numbers its
-    worksheets recorded: a seed is a negative argument, and each draw of `RANDOM(n)`
-    steps a 32-bit state once (`RANDOM(1)` twice)."""
+    worksheets recorded. These integer draws take one 32-bit state each and
+    `RANDOM(1)` takes two at the default precision."""
     assert await answers(
         "RANDOM(-10)",
         "VECTOR(RANDOM(2^32), i, 1, 5)",
@@ -705,9 +705,7 @@ async def test_a_session_draws_from_derives_generator():
 
 
 async def test_a_number_drawn_from_zero_to_one_is_an_exact_rational():
-    # Derive 6.10, from the seed 10000: the draw is a rational agreeing with the states'
-    # leading bits to the precision, 1806909/5317964 in Derive, and what is computed
-    # from it is exact; the decimal is the Approximate answer.
+    # Derive 6.10 computes with the fraction. Only Approximate gives the decimal.
     first, logarithm, floors, decimal = await answers(
         "> RANDOM(-10000)",
         "RANDOM(1)",
@@ -719,12 +717,37 @@ async def test_a_number_drawn_from_zero_to_one_is_an_exact_rational():
         "> Precision := Approximate",
         "RANDOM(1)",
     )
-    assert "/" in first
-    assert abs(Fraction(first) - Fraction(1806909, 5317964)) < Fraction(1, 10**11)
+    assert first == "1806909/5317964"
     # The logarithm of a rational is written with a positive coefficient.
     assert logarithm == f"LN({1 / Fraction(first)})/2"
     assert floors == "[339774, 231083, 931130, 574482, 908519]"
     assert decimal == "0.3397745829"
+
+
+@pytest.mark.parametrize(
+    ("digits", "seed", "draws"),
+    [
+        # At one digit, 255/256 crosses the two-hex-digit budget by three,
+        # so Derive falls back to 1. A leading byte of zero gives zero.
+        (1, 144, "[1, 17/21, 2/3]"),
+        (1, 233, "[0, 3/8, 32/39]"),
+        # The first crossings exceed the budget by four, two and one respectively.
+        (6, 10000, "[211/621, 8738/14889, 1188/5141]"),
+        (10, 10, "[2651711/14703972, 327212/1380717, 953812/1246229]"),
+        (
+            19,
+            10000,
+            "[37468428715/110274371893, 4624672753/9020350515, 10492578260/18264391607]",
+        ),
+    ],
+)
+async def test_fractional_draws_reproduce_derives_rationals(digits, seed, draws):
+    """Derive 6.10 in Exact mode, with Rational notation."""
+    assert await answers(
+        f"> PrecisionDigits := {digits}",
+        f"> RANDOM(-{seed})",
+        "VECTOR(RANDOM(1), i, 1, 3)",
+    ) == [draws]
 
 
 @pytest.mark.parametrize(

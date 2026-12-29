@@ -48,16 +48,13 @@ not because the tolerance is coarse but because 355/113 is an unusually good
 approximation for its denominator.
 
 Derive's answers can be seen as ratios: `VECTOR(APPROX(u, d), u, [...])` under
-Rational notation prints them so. All 228 it gave for exact rationals at 1 to 30
-digits were convergents of the value, which is why convergents are used here, but which
-convergent it picks isn't reproduced. Albert Rich (DERIVE Newsletter #54, p.7)
-describes muLISP's rounding as the closest rational whose numerator and denominator
-have at most 4*CEILING(5*digits + 6, 6) bits between them, integers and reciprocals
-exempt. Derive's choices cluster around that size, but no budget reproduces them, nor
-any tolerance: of two consecutive convergents of the same bit lengths it may keep the
-farther one, 583/4827 for 16171814/133895929 at six digits, and it may show a digit
-the value doesn't have, `3.141592652` for `APPROX(3.141592653, 10)`. So Rederive's
-rational agrees with Derive's to the precision, not digit for digit. Derive's
+Rational notation prints them so. Derive 6.10 selects a convergent by counting
+hexadecimal digits (see `_rounded_draw` in `to_sympy`, where seeded draws need that
+exact choice). It stops at the first crossing of the size limit, so it can keep
+583/4827 for 16171814/133895929 at six digits even though the next convergent,
+676/5597, is closer and the same size. It can even show a digit the value doesn't
+have, `3.141592652` for `APPROX(3.141592653, 10)`. Rederive's general approximation
+uses the tolerance above, so the two can differ in their last digits. Derive's
 irrationals add the error of its own evaluation: its SQRT(10001) at six digits is
 180109/1801, though 20001/200 is a convergent two hundred times nearer.
 """

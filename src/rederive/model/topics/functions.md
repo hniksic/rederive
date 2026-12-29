@@ -291,7 +291,7 @@ NORMAL(0)             1/2
 | `VARIANCE(...)`, `STDEV(...)` | sample variance and sample standard deviation (divisor n − 1) |
 | `NORMAL(z)`, `NORMAL(z, m, s)` | probability of a value at or below z for a normal distribution with mean m and standard deviation s. Defaults to mean 0 and standard deviation 1 |
 | `FIT(v, A)` | least squares fit to the rows of A. List the independent variables followed by the formula in v. `FIT(A)` takes v from the first row |
-| `RANDOM(n)` | for n above 1, a random integer from 0 to n - 1; `RANDOM(1)` is a random number from 0 up to, not including, 1; `RANDOM(-n)` restarts the random sequence from the seed n, and `RANDOM(0)` from the clock |
+| `RANDOM(n)` | for n above 1, a random integer from 0 to n - 1. `RANDOM(1)` draws a fraction from 0 up to 1, which can round up to 1 at the current precision. `RANDOM(-n)` restarts the random sequence from the seed n, and `RANDOM(0)` from the clock |
 
 To fit a line to the points (0, 1), (1, 2) and (2, 5), give FIT the
 variable x and the formula `a*x + b`. It finds a and b.
