@@ -1102,6 +1102,20 @@ def test_quadrature_rejects_cancellation_between_divergent_halves(text):
     assert approximated(integral, APPROXIMATE) == integral
 
 
+def test_fractional_tail_substitution_preserves_the_ray_and_avoids_poles():
+    from rederive.engine.approximation import _stretched_tail
+
+    x = sp.Symbol("x", real=True)
+    root = x**sp.Rational(4, 3)
+    tail = sp.Integral(1 / (root + sp.log(2 + x)), (x, 0, sp.oo))
+    changed = _stretched_tail(tail)
+    (u, low, high), = changed.limits
+    assert (low, high) == (0, sp.oo)
+    assert changed.function == 3*u**2 / (u**4 + sp.log(2 + u**3))
+    pole = sp.Integral(1 / (root - 1), (x, 0, sp.oo))
+    assert _stretched_tail(pole) == pole
+
+
 def test_quadrature_requires_both_tails_of_an_odd_integrand_to_converge():
     # The symmetric samples cancel exactly in both cases. The first tail
     # decays as 1/(t log(t)^2), the second only as 1/t. Test the decision

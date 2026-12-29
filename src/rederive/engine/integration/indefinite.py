@@ -1263,6 +1263,45 @@ def _over_an_exponential(head: sp.Basic) -> Candidate | None:
     return Candidate(found, trusted=True, tabled=True)
 
 
+def _of_a_polynomial_times_a_wave(head: sp.Basic) -> Candidate | None:
+    """Integrate P(x) sin(a*x+b) or P(x) cos(a*x+b) by parts.
+
+    Each step differentiates P and integrates the wave. The remainder
+    vanishes once the polynomial has been differentiated past its degree.
+    """
+    if len(head.limits) != 1 or len(head.limits[0]) != 1 or not head.function.is_Mul:
+        return None
+    variable = head.limits[0][0]
+    waves = [
+        factor for factor in head.function.args
+        if isinstance(factor, (sp.sin, sp.cos)) and factor.has(variable)
+    ]
+    if len(waves) != 1:
+        return None
+    wave = waves[0]
+    angle = wave.args[0]
+    factor = head.function / wave
+    if not factor.has(variable) or not manageable(factor, nodes=64, power=16):
+        return None
+    if not factor.is_polynomial(variable):
+        return None
+    slope = angle.coeff(variable)
+    if not slope.is_Rational or not slope or (angle - slope * variable).has(variable):
+        return None
+    polynomial = sp.Poly(factor, variable)
+    if polynomial.degree() > 16:
+        return None
+    answer, scale = sp.S.Zero, sp.S.One
+    while not polynomial.is_zero:
+        if wave.func == sp.sin:
+            wave, scale = sp.cos(angle), -scale / slope
+        else:
+            wave, scale = sp.sin(angle), scale / slope
+        answer += scale * polynomial.as_expr() * wave
+        polynomial, scale = polynomial.diff(), -scale
+    return Candidate(answer, trusted=True, tabled=True)
+
+
 def _of_an_exponential_times_a_wave(head: sp.Basic) -> Candidate | None:
     """An antiderivative of `c*#e^(k*x + d)*COS(b*x + e)` or the same with a sine, by
     the integral tables, or None.
@@ -3194,6 +3233,7 @@ _METHODS: tuple[Method, ...] = (
     _of_a_trigonometric_function,
     _of_a_radical,
     _over_an_exponential,
+    _of_a_polynomial_times_a_wave,
     _of_an_exponential_times_a_wave,
     _between_the_ends_of_a_kink,
     _on_each_side_of_a_kink,

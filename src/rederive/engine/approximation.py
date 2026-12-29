@@ -78,6 +78,7 @@ from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from rederive.engine import elementary  # noqa: F401 (replaces evaluations of sympy)
 from rederive.engine.context import Context, Precision
 from rederive.engine.notation import exponent
+from rederive.engine.reach import manageable
 from rederive.engine.vectors import Vector
 
 __all__ = [
@@ -1127,6 +1128,49 @@ def by_quadrature(integral: sp.Integral, digits: int) -> sp.Basic:
     return _quadrature(integral, digits, persistent=False)
 
 
+def _stretched_tail(integral: sp.Integral) -> sp.Integral:
+    """Stretch a slowly decaying tail on (0, infinity) with x = u^q.
+
+    A tail like x^(-p/q), p > q, becomes q*u^(-1-(p-q)). Tanh-sinh
+    quadrature can then reach the required accuracy with far fewer digits.
+    Only transform sums, products, powers and logs that stay positive on
+    the open ray, so no interior singularity or cancellation is concealed.
+    """
+    x, low, high = integral.limits[0]
+    if low != 0 or high != sp.oo:
+        return integral
+    f = integral.function
+    orders = {
+        power.exp.q for power in f.atoms(sp.Pow)
+        if power.base == x and power.exp.is_Rational and not power.exp.is_Integer
+    }
+    if len(orders) != 1:
+        return integral
+    q = orders.pop()
+    if q > 16:
+        return integral
+
+    u = sp.Dummy("u", positive=True)
+
+    def positive(part: sp.Basic) -> bool:
+        if part == x:
+            return True
+        if part.is_Rational:
+            return part > 0
+        if part.is_Add or part.is_Mul:
+            return all(map(positive, part.args))
+        if part.is_Pow and part.exp.is_Rational:
+            return positive(part.base)
+        if part.func == sp.log:
+            arg = part.args[0]
+            return positive(arg) and (arg.xreplace({x: u}) - 1).is_positive is True
+        return False
+
+    if not manageable(f, nodes=64, power=16) or not positive(f):
+        return integral
+    return sp.Integral(q * u**(q-1) * f.xreplace({x: u**q}), (u, 0, sp.oo))
+
+
 def _quadrature(integral: sp.Integral, digits: int, persistent: bool) -> sp.Basic:
     """The value of a numeric definite integral by quadrature, as a decimal of `digits`
     digits, or the integral itself if it can't be found to them.
@@ -1140,7 +1184,10 @@ def _quadrature(integral: sp.Integral, digits: int, persistent: bool) -> sp.Basi
     does. Left in the decimal, the noise would be a number of `digits` digits like any
     other, and evaluating it at more digits could not tell it apart.
     """
-    value = _quadrature_value(integral, digits, persistent)
+    trial = _stretched_tail(integral) if persistent else integral
+    value = _quadrature_value(trial, digits, persistent)
+    if value is None and trial is not integral:
+        value = _quadrature_value(integral, digits, persistent)
     if value is None:
         return integral
     real, imaginary = mpmath.re(value), mpmath.im(value)

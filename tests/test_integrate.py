@@ -306,6 +306,16 @@ def test_a_power_without_its_bases_derivative_is_not_integrated_as_a_power(
     assert simp(text) == expected
 
 
+def test_polynomial_times_a_wave_by_parts_requires_a_nonzero_constant_slope():
+    x, a = sp.symbols("x a", real=True)
+    rule = indefinite._of_a_polynomial_times_a_wave
+    for wave in (sp.sin, sp.cos):
+        f = (x**2 + a) * wave(2*x + 1)
+        assert sp.expand(rule(sp.Integral(f, x)).value.diff(x) - f) == 0
+    assert rule(sp.Integral(x * sp.cos(a*x), x)) is None
+    assert rule(sp.Integral(x * sp.cos(2*x + x**2), x)) is None
+
+
 @pytest.mark.parametrize(
     "text, expected",
     [
