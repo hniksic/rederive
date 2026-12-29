@@ -28,11 +28,10 @@ when the user asks for help.
 Five things about this program decide what has to be written here.
 
 The data files are the first. Nothing in a bundle is found by walking a source
-tree, so the help topics and `rederive.tcss` have to be named and placed under the
-package directories that read them - `importlib.resources` for the one, the path
-Textual works out from the class's module for the other. Forgetting the stylesheet
-does not ship quietly, since the program dies on the first frame; forgetting the
-topics does, until someone asks for help, which is what `smoke.py` does.
+tree, so the help topics, PDF font and `rederive.tcss` have to be placed under the
+package directories that read them. The frozen app's `--self-test` loads the topics
+and font through `importlib.resources` and starts Textual headlessly so it reads
+the stylesheet relative to the app's module.
 
 Sympy is the second. What the analysis finds by reading imports is about two thirds
 of it, and the third it leaves out is almost all parts this program never reaches -

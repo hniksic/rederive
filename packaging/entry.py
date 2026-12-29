@@ -34,6 +34,14 @@ if __name__ == "__main__":
         linux_child()
     multiprocessing.freeze_support()
 
+    if sys.argv[1:2] == ["--self-test"]:
+        import asyncio
+
+        import self_test
+
+        asyncio.run(self_test.run(*sys.argv[2:]))
+        sys.exit(0)
+
     from rederive.__main__ import main
 
     sys.exit(main())

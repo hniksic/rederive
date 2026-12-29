@@ -86,11 +86,6 @@ A fault in the tagged source calls for a new patch release.
 
 ## Local checks and manual builds
 
-The ordinary test suite runs the smoke script against the checkout. On Unix it
-drives the same terminal session as the release binaries, so a change to a prompt,
-Help or a displayed answer can be caught before packaging. To run just that check
-locally, use `uv run pytest -n0 tests/test_smoke.py`.
-
 Run `build.yml` by hand on master before tagging. This checks all three native
 platforms and saves the binaries as Actions artifacts. It creates no GitHub
 release and publishes no page.
@@ -108,6 +103,11 @@ uv run --group packaging pyinstaller packaging/rederive.spec --noconfirm \
 uv run python packaging/smoke.py dist/rederive
 uv run python packaging/smoke.py dist/tree/rederive/rederive
 ```
+
+On all three platforms the smoke script checks the command line and version,
+then runs the binary's private `--self-test`. It loads the Help topics and PDF
+font, checks computations from the engine worker and starts the app headlessly
+to load the stylesheet. It doesn't drive a terminal or check what it displays.
 
 On Linux add `--check-python` to both smoke commands. This opens an offscreen
 plot, compares both the engine and plot host executables byte for byte with
@@ -138,9 +138,6 @@ complete, attach `install.sh` and `SHA256SUMS` before marking the release Latest
   `.python-version` and `uv.lock`; building by hand, run it and read it. It is also
   the first thing to ask for in a bug report - which Qt a bundle carries is where a
   plot that misbehaves is answered from.
-- On Windows the smoke script only checks that the bundle unpacks and says what it
-  carries, there being no pty to drive the rest through. What covers the rest there is
-  the workflow's installer check, which installs, runs and uninstalls.
 - Nothing is signed, so macOS and Windows refuse a browser's download and SmartScreen
   warns about the installer. INSTALL.md's instructions work around that and have to
   stay in step with it. There is more of it to object to since Qt arrived - a bundle
