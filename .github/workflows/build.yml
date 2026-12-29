@@ -157,8 +157,10 @@ jobs:
 
       - name: Check both
         run: |
-          uv run python packaging/smoke.py "dist/rederive${{ matrix.exe }}"
-          uv run python packaging/smoke.py "dist/tree/rederive/rederive${{ matrix.exe }}"
+          check=""
+          if [ "$RUNNER_OS" = Linux ]; then check=--check-python; fi
+          uv run python packaging/smoke.py $check "dist/rederive${{ matrix.exe }}"
+          uv run python packaging/smoke.py $check "dist/tree/rederive/rederive${{ matrix.exe }}"
 
       # A bundle brings its own interpreter, its own sympy and its own Qt, and from
       # outside it there is no way to tell which. So each one is asked, and the answer

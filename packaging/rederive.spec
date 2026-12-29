@@ -68,8 +68,10 @@ it can carry.
 """
 
 import sys
+import struct
 from pathlib import Path
 
+import PyInstaller
 from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = Path(SPECPATH).parent  # noqa: F821 - PyInstaller defines SPECPATH
@@ -79,11 +81,22 @@ PACKAGE = ROOT / "src" / "rederive"
 #: on its own command line, which is the only way to ask a spec a question.
 TREE = "--tree" in sys.argv
 
+# On Linux uv's executable contains its own optimized interpreter. PyInstaller's
+# bootloader runs libpython, which lacks the executable's BOLT optimization.
+# Include the executable unchanged, alongside the loader for the child processes.
+child = []
+if sys.platform == "linux":
+    loader = Path(PyInstaller.__file__).parent / "loader"
+    child = [(str(ROOT / "packaging" / "linux_child.py"), ".")]
+    for module in ("pyimod01_archive", "pyimod02_importers", "pyimod03_ctypes",
+                   "pyiboot01_bootstrap"):
+        child.append((str(loader / (module + ".py")), "."))
+
 a = Analysis(  # noqa: F821
     [str(ROOT / "packaging" / "entry.py")],
     pathex=[str(ROOT / "src")],
     binaries=[],
-    datas=[
+    datas=child + [
         (str(PACKAGE / "model" / "topics"), "rederive/model/topics"),
         (str(PACKAGE / "model" / "fonts"), "rederive/model/fonts"),
         (str(PACKAGE / "ui" / "rederive.tcss"), "rederive/ui"),
@@ -98,6 +111,17 @@ a = Analysis(  # noqa: F821
     noarchive=False,
     optimize=0,
 )
+
+if child:
+    a.binaries.append(("python-worker", str(Path(sys.executable).resolve()), "BINARY"))
+    # CPython locates its standard library before the importer can run.
+    # struct is needed by the loader itself, before the PYZ is available.
+    major, minor = sys.version_info[:2]
+    a.datas.extend([
+        ("struct.py", struct.__file__, "DATA"),
+        (f"lib/python{major}{minor}.zip", "../base_library.zip", "SYMLINK"),
+        (f"lib/python{major}.{minor}", f"../python{major}.{minor}", "SYMLINK"),
+    ])
 
 pyz = PYZ(a.pure)  # noqa: F821
 

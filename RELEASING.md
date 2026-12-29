@@ -109,6 +109,12 @@ uv run python packaging/smoke.py dist/rederive
 uv run python packaging/smoke.py dist/tree/rederive/rederive
 ```
 
+On Linux add `--check-python` to both smoke commands. This opens an offscreen
+plot, compares both the engine and plot host executables byte for byte with
+the build interpreter and checks that neither maps a shared libpython.
+The launcher uses PyInstaller's shared library. Spawned children run uv's
+optimized executable and import from the same package as the launcher.
+
 Archive `dist/tree/rederive` so the archive holds one `rederive` directory - `tar -C
 dist/tree -czf rederive-<platform>.tar.gz rederive`, or a zip on Windows. On Windows
 the installer is then built from the same tree, with the version read out of the

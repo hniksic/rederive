@@ -28,10 +28,8 @@ program through a terminal, each covering one way the bundle can be wrong:
 On Windows only the first two run, since there's no pty. The gap is reported rather than
 skipped silently.
 
-Plotting isn't checked either, and is reported the same way: there's no display, and
-the app refuses to plot on Linux without one. `--version` proves Qt and pyqtgraph import,
-but not that a window opens or that the PyOpenGL backend chosen at run time was bundled.
-The test suite draws offscreen, but against the source tree.
+With `--check-python` on Linux, also start the Qt host offscreen and check both
+spawned interpreters. This exercises the 2D plotting path without a display.
 """
 
 from __future__ import annotations
@@ -169,7 +167,7 @@ def version_check(binary: Path) -> None:
 class Terminal:
     """The app running in a pty, with methods to type keys and wait for output."""
 
-    def __init__(self, binary: Path) -> None:
+    def __init__(self, binary: Path, *, offscreen: bool = False) -> None:
         import fcntl
         import pty
         import struct
@@ -177,12 +175,16 @@ class Terminal:
 
         self._master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLUMNS, 0, 0))
+        env = dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor")
+        if offscreen:
+            # DISPLAY admits the Plot command. Qt draws without an X server.
+            env.update(QT_QPA_PLATFORM="offscreen", DISPLAY=":0")
         self.process = subprocess.Popen(
             [str(binary)],
             stdin=slave,
             stdout=slave,
             stderr=slave,
-            env=dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor"),
+            env=env,
         )
         os.close(slave)
         self._seen = b""
@@ -389,9 +391,36 @@ def _simplify(terminal: Terminal, expression: str, expected: str) -> None:
     terminal.wait_for(expected)
 
 
-def session_checks(binary: Path) -> None:
+def check_workers(terminal: Terminal) -> None:
+    """Start a plot and verify both Linux workers against the build Python."""
+    import filecmp
+
+    import psutil
+
+    terminal.type("A")
+    terminal.wait_for(AUTHOR_PROMPT)
+    terminal.type("[3*SIN(3*t), 3*COS(2*t)]\r")
+    terminal.wait_for(COMMAND_MENU)
+    terminal.type("PP")
+    terminal.wait_for("Plotting #")
+    report("plot", "the Qt host accepted a parametric curve offscreen")
+
+    # A one-file launcher has an extra parent that owns the unpacked files.
+    descendants = psutil.Process(terminal.process.pid).children(recursive=True)
+    workers = [p for p in descendants if "--multiprocessing-fork" in p.cmdline()]
+    if len(workers) != 2:
+        raise Failed(f"expected engine and plot workers, found {len(workers)}")
+    for worker in workers:
+        if not filecmp.cmp(worker.exe(), sys.executable, shallow=False):
+            raise Failed(f"{worker.exe()} differs from the build interpreter")
+        if any(Path(m.path).name.startswith("libpython") for m in worker.memory_maps()):
+            raise Failed("a worker loaded shared libpython")
+    report("interpreter", "both workers run the build Python executable")
+
+
+def session_checks(binary: Path, check_python: bool = False) -> None:
     """Start the app, open help, run computations, and quit."""
-    terminal = Terminal(binary)
+    terminal = Terminal(binary, offscreen=check_python)
     try:
         terminal.wait_for("H for help")
         report("first frame", "the stylesheet was found")
@@ -417,6 +446,9 @@ def session_checks(binary: Path) -> None:
             _simplify(terminal, expression, expected)
             report(area, expression)
 
+        if check_python:
+            check_workers(terminal)
+
         terminal.type("Q")
         terminal.wait_for(ABANDON)
         terminal.type("Y")
@@ -432,6 +464,9 @@ def session_checks(binary: Path) -> None:
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("binary", type=Path, help="the executable the spec built")
+    parser.add_argument(
+        "--check-python", action="store_true", help="check the Linux workers against this Python"
+    )
     parsed = parser.parse_args(arguments)
     binary = parsed.binary
     if not binary.exists():
@@ -445,8 +480,9 @@ def main(arguments: list[str] | None = None) -> int:
         if sys.platform == "win32":
             print("  --   screen, help and engine not checked: no pty on Windows")
         else:
-            session_checks(binary)
-        print("  --   plotting not drawn: no display to open a plot window on")
+            session_checks(binary, parsed.check_python)
+        if not parsed.check_python:
+            print("  --   plotting not drawn: no display to open a plot window on")
     except Failed as failure:
         print(f"  FAIL {failure}", file=sys.stderr)
         return 1
