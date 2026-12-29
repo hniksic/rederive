@@ -73,7 +73,7 @@ from sympy.core.function import AppliedUndef, UndefinedFunction
 from sympy.core.mul import _keep_coeff
 from sympy.core.relational import Relational
 from sympy.functions.elementary.piecewise import ExprCondPair
-from sympy.logic.boolalg import BooleanAtom
+from sympy.logic.boolalg import BooleanAtom, BooleanFunction
 
 from rederive import library
 from rederive.engine import reach
@@ -1254,7 +1254,7 @@ class _Evaluator(Converter):
         return _assigned_value(_value_of(value))
 
     def operands_of(self, values: list[sp.Basic]) -> list[sp.Basic]:
-        return [_assigned_value(operand) for operand in super().operands_of(values)]
+        return super().operands_of([_logical_answer(_assigned_value(v)) for v in values])
 
     def sided(self, value: sp.Basic) -> sp.Basic:
         """A side of a relation: an assignment there counts as its value, so `2 > n
@@ -7096,6 +7096,22 @@ def _equation_value(value: sp.Basic) -> sp.Basic:
     """`value`, unwrapped from `Commanded` if what it wraps is an equation."""
     if isinstance(value, Commanded) and isinstance(value.args[0], sp.Equality):
         return value.args[0]
+    return value
+
+
+def _logical_answer(value: sp.Basic) -> sp.Basic:
+    """Expose a command's logical result before building arithmetic around it.
+
+    An equation acts on both sides. A disjunction of solutions or any other
+    logical result needs the same Truth wrapper as a statement typed directly.
+    Numeric and factored answers keep their command's form.
+    """
+    if isinstance(value, Commanded):
+        answer = value.args[0]
+        if isinstance(answer, (Relational, BooleanFunction, BooleanAtom)):
+            return answer
+    if isinstance(value, (Vector, SetOf)) and value.has(Commanded):
+        return type(value)(*(_logical_answer(element) for element in value.args))
     return value
 
 

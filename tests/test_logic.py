@@ -725,6 +725,18 @@ def test_logic(text, expected):
     assert simp(text) == expected
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("2*SOLVE(x^2 = 1, x)", "2*(x = -1 OR x = 1)"),
+    ("SOLVE(x = 1 AND y = 2, [x, y]) + 3", "(x = 1 AND y = 2) + 3"),
+    ("2^SOLVE(x > 1, x)", "2^(x > 1)"),
+    # A logical false in a denominator is not a numeric zero.
+    ("2/EXPAND(1 = 2)", "2/false"),
+    ("2*[SOLVE(x^2 = 1, x), SOLVE(y = 3, y)]", "[2*(x = -1 OR x = 1), y = 3]"),
+], ids=str)
+def test_logical_command_answers_in_arithmetic(text, expected):
+    assert simp(text) == expected
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
