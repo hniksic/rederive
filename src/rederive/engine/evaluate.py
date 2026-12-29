@@ -76,10 +76,9 @@ from sympy.functions.elementary.piecewise import ExprCondPair
 from sympy.logic.boolalg import BooleanAtom
 
 from rederive import library
-from rederive.engine import budget, reach
+from rederive.engine import reach
 from rederive.engine.approximation import approximated, carried, carried_out
 from rederive.engine.branches import RealPower, fixed_sheets
-from rederive.engine.budget import within
 from rederive.engine.context import (
     CLEARED,
     CLEARED_SETTING,
@@ -7639,16 +7638,13 @@ def released(value: sp.Basic) -> sp.Basic:
 
 def _releasing(value: sp.Basic) -> sp.Basic:
     try:
-        found = within(budget.REWRITING, lambda: settled(_released(value)))
-        if found is not None:
-            return found
+        if reach.manageable(value, nodes=512):
+            return settled(_released(value))
     except Exception:
         pass
-    # Rebuilding the parents of what was released can fail where the display is
-    # rejected as an operand (`1 > DIMENSION(...)` around a conditional), so they are
-    # rebuilt as they stand, without evaluation. So are they where evaluating them runs
-    # out of the work of an optional rewrite: sympy folds nested conditionals into one,
-    # simplifying their conditions, which on large ones may not end.
+    # Rebuilding parents can fail where a display is rejected as an operand.
+    # Large displays also risk multiplying the branches of nested conditionals.
+    # In either case restore the display directly, without evaluating it.
     try:
         return _written(value)
     except Exception:

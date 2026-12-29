@@ -15,7 +15,7 @@ import sympy as sp
 # Import the modules rather than their names, since they import from this one.
 from rederive.engine.integration import definite, indefinite
 from rederive.engine.integration.proof import Stretch
-from rederive.engine.reach import expands_within_reach
+from rederive.engine.reach import expands_within_reach, manageable
 from rederive.engine.rewriting import attempt
 
 __all__ = ["over_the_periods"]
@@ -223,12 +223,15 @@ def _cancelled(total: sp.Basic, exponent: sp.Basic) -> sp.Basic:
     if not shares:
         return total
     unit = sp.Integer(lcm(*(share.q for share in shares.values())))
+    # Clearing rate denominators can make even two monomials far apart.
+    if any(abs(share * unit) > 2048 for share in shares.values()):
+        return total
     root = sp.Dummy("r", positive=True)
     written = total.xreplace(
         {power: root ** (-share * unit) for power, share in shares.items()}
     )
     if not all(
-        expands_within_reach(part) for part in sp.fraction(sp.together(written))
+        manageable(part) for part in sp.fraction(sp.together(written))
     ):
         return total
     spellings = [

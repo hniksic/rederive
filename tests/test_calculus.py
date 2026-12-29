@@ -1092,6 +1092,15 @@ def test_trigonometric_terms_are_not_searched_for_a_telescope(text):
     assert simp(text) == text
 
 
+def test_a_long_upper_bound_does_not_prevent_summing_two_geometric_series():
+    # The upper bound and the exponential form of COSH together exceed
+    # 200 nodes. The same two geometric sums work for any upper bound.
+    end = "(" + "+".join(f"n^{i}" for i in range(1, 65)) + ")"
+    assert simp(f"SUM(COSH(k), k, 1, {end})") == simp(
+        f"(#e-#e^({end}+1))/(2*(1-#e)) + (#e^(-1)-#e^(-{end}-1))/(2*(1-#e^(-1)))"
+    )
+
+
 def test_a_shifted_index_is_not_searched_for_a_telescope():
     """Shifting the index of `k*w(k + 1)` gives `(k - 1)*w(k)`, which sympy splits in
     two and searches for a telescope like a two-term summand. The summand, before its

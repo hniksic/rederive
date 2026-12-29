@@ -5,8 +5,7 @@ every sympy routine that works on polynomials (a gcd, `cancel`, `factor`, buildi
 `Poly`), first expands what it is given, inside function arguments too. A power with a
 large exponent then becomes a number or a polynomial too large to build: `10^10^10`
 would be ten billion digits, and `(x + 1)^(10^400)` would have more terms than there
-are atoms in the universe. Sympy computes either in plain Python, which no work budget
-sees (see `budget`). So a step that would build one asks first whether it is within
+are atoms in the universe. So a step that would build one asks first whether it is within
 reach, and leaves the expression as written where it isn't.
 """
 
@@ -22,6 +21,7 @@ __all__ = [
     "expanded_terms",
     "expands_within_reach",
     "explodes",
+    "manageable",
 ]
 
 #: Maximum number of terms in an expansion the engine builds where it was not asked to
@@ -31,6 +31,27 @@ __all__ = [
 #: generator give half a million terms) and gcds of numerators nobody asked to expand.
 #: The largest expansion in the corpus is 120 terms, two orders of magnitude below this.
 EXPANSION = 20_000
+
+
+def manageable(
+    expression: sp.Basic, *, nodes: int = 1000, power: int = 2048, bits: int = 8192
+) -> bool:
+    """Screen optional symbolic searches before expanding or building a dense Poly.
+
+    A monomial can have just one term but require a coefficient array as long as
+    its degree. A large root order can likewise determine a field's degree.
+    Only count up to the node limit, including repeated occurrences.
+    """
+    for index, part in enumerate(sp.preorder_traversal(expression)):
+        if index >= nodes:
+            return False
+        if isinstance(part, sp.Rational):
+            if max(part.p.bit_length(), part.q.bit_length()) > bits:
+                return False
+        elif isinstance(part, sp.Pow) and isinstance(part.exp, sp.Rational):
+            if max(abs(part.exp.p), part.exp.q) > power:
+                return False
+    return expands_within_reach(expression)
 
 
 def expands_within_reach(expression: sp.Basic) -> bool:

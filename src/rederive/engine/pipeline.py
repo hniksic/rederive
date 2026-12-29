@@ -53,7 +53,6 @@ from sympy.core.function import AppliedUndef, Application
 from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.logic.boolalg import Boolean, BooleanAtom, BooleanFunction
-from sympy.simplify.fu import TR8
 
 from rederive.engine.branches import RealPower, fixed_sheets
 from rederive.engine.approximation import approximated, noting_approximations
@@ -94,21 +93,23 @@ from rederive.engine.matrix_factoring import MATRIX_AMOUNTS, matrix_product
 from rederive.engine.from_sympy import deep, from_sympy
 from rederive.engine.generators import is_kernel, kernel_names
 from rederive.engine.integration import agrees, cubic_antiderivative, integral, numerically
+from rederive.engine.integration.definite import waves_as_sums
 from rederive.engine.intervals import covering, decided, settled_head
 from rederive.engine.laplace import inverse_transform, transform
 from rederive.engine.normal import normal_form_in, over_one_denominator, zero_product
 from rederive.engine.printer import is_written, shadowing_built_ins, term_order
 from rederive.engine import (
-    budget, complex_forms, factored, positivity, powers, sealing, trigonometry, wave_values,
+    complex_forms, factored, positivity, powers, sealing, trigonometry, wave_values,
 )
-from rederive.engine.budget import within
 from rederive.engine.value_syntax import ValueReader, value_syntax
 from rederive.engine.rational import derivative_over_poles
-from rederive.engine.reach import expands_within_reach
+from rederive.engine.reach import manageable
 from rederive.engine.rewriting import (
+    Rewrite,
     bounded,
     attempt,
     forced,
+    larger_than,
 )
 from rederive.engine.scopes import binding_parts, binds_values, replaced
 from rederive.engine.roots import (
@@ -173,7 +174,7 @@ from rederive.engine.transforms import InverseLaplace, Laplace
 from rederive.engine.vectors import Undifferentiated
 from rederive.engine.vocabulary import INVERSE_HYPERBOLIC, POLAR, in_vocabulary, vocabulary_head
 from rederive.model.expr import Kind, Node
-from rederive.syntax import DeriveSyntaxError, parse_expression, write_expression, written
+from rederive.syntax import DeriveSyntaxError, parse_expression, write_expression
 from rederive.syntax.names import BINDING_FUNCTIONS, SETTING_VALUES
 from rederive.syntax.state import ParseState
 
@@ -262,13 +263,7 @@ def simplify(
         try:
             with _computing(context, node if top else None) as environment:
                 expression = evaluate(node, environment)
-                # There is no effect-free source tree to retain if
-                # construction of a computed answer is interrupted.
-                # Abort as for a step limit. Never replay the command.
-                before = budget.exhaustions()
                 value = _completed(expression, environment, context, top)
-                if context.precision is Precision.EXACT and budget.exhaustions() != before:
-                    raise StepLimitExceeded("Work limit exceeded constructing the answer")
         except FileNeeded as needed:
             return _needing(node, state, needed.name)
         # The answer is written under the settings in force when the command ends,
@@ -296,15 +291,11 @@ def simplify(
 
 def _exact_value(node: Node, context: Context, top: bool) -> Result:
     """An ordinary worksheet value has no effects or command handlers."""
-    before = budget.exhaustions()
     builder = _Builder(context)
     with _simplified_already.set(_Simplified(builder)):
         environment = Environment(context, simplify=_argument)
         expression = ValueReader(environment, builder.zero, builder.build).convert(node)
         answer = _transform(expression, context, True, top)
-        if budget.exhaustions() != before:
-            text, original = written(node)
-            return Result(original, text, digits=context.notation_digits)
         return from_sympy(released(floors_as_residues(answer)), context)
 
 
@@ -1747,13 +1738,13 @@ def _remembered(
             return expression
         if found[0] == conditions:
             return found[1]
-    before = budget.exhaustions(), memo.recursions
+    before = memo.recursions
     memo.answers[key] = conditions, None
     try:
         result = compute(expression, context)
     finally:
         del memo.answers[key]
-    if before == (budget.exhaustions(), memo.recursions):
+    if before == memo.recursions:
         memo.answers[key] = conditions, result
     return result
 
@@ -2600,13 +2591,23 @@ def _evaluate(head: sp.Basic, context: Context) -> sp.Basic:
     if value is not None:
         return floors_as_residues(value)
     spelled = attempt(head, _by_definition)
-    if spelled is not None and spelled != head:
-        again = within(budget.RESPELLED, lambda: _answer_in_words(spelled, context))
+    if spelled is not None and spelled != head and _retryable(spelled):
+        again = _answer_in_words(spelled, context)
         if again is not None:
             return floors_as_residues(again)
     if isinstance(head, (sp.Integral, Antidifference)):
         return forced(written, lambda h: _integral_of_operand(h, context))
     return written
+
+
+def _retryable(head: sp.Basic) -> bool:
+    """Limit the search on a rewritten body separately from its bounds.
+
+    A long symbolic endpoint need not complicate finding a sum or an
+    antiderivative. The whole calculation must still fit the expansion limits.
+    """
+    body = head.function if isinstance(head, (sp.Sum, sp.Product, sp.Integral)) else head
+    return not larger_than(body, 200) and manageable(head)
 
 
 def _integral_of_operand(head: sp.Basic, context: Context) -> sp.Basic:
@@ -3418,7 +3419,7 @@ def _without_constant(total: sp.Basic, index: sp.Symbol) -> sp.Basic:
         return sp.Piecewise(
             *((_without_constant(expr, index), cond) for expr, cond in total.args)
         )
-    spread = attempt(total, lambda t: sp.expand(TR8(t)))
+    spread = waves_as_sums(total)
     if spread is None:
         return total
     terms = sp.Add.make_args(spread)
@@ -5792,7 +5793,7 @@ class _Builder:
             node = self.sign_factors(node)
         node = sign_head(node, self.finish)
         if (node.is_Add or node.is_Mul) and node.has(sp.I, sp.S.NegativeOne):
-            node = bounded(node, complex_forms.siblings)
+            node = _among_small_operands(node, complex_forms.siblings)
         if node.is_Atom:
             return node
         if node.is_Add or node.is_Mul:
@@ -5815,9 +5816,9 @@ class _Builder:
         if (node.is_Add or node.is_Mul) and any(
             isinstance(a.base if a.is_Pow else a, _COMBINATORIAL) for a in node.args
         ):
-            node = bounded(node, _combinatorial)
+            node = _among_small_operands(node, _combinatorial)
         if (node.is_Add or node.is_Mul) and node.has(sp.factorial) and node.has(sp.sin):
-            node = bounded(node, _reflected_factorials)
+            node = _among_small_operands(node, _reflected_factorials)
         if node.is_Add:
             return self.sum(node)
         if node.is_Mul:
@@ -5978,6 +5979,22 @@ def _decimal_coefficients(expression: sp.Basic) -> sp.Basic:
         return denominator == 1
 
     return expression.replace(lambda e: isinstance(e, sp.Mul), spelled)
+
+
+def _among_small_operands(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
+    """Apply a local identity to the terms or factors that can be expanded."""
+    if manageable(expression):
+        return forced(expression, rewrite)
+    if not expression.is_commutative or larger_than(expression, 1000):
+        return expression
+    small, held = [], []
+    for arg in expression.args:
+        (small if manageable(arg) else held).append(arg)
+    if not held or len(small) < 2:
+        return expression
+    part = expression.func(*small)
+    result = bounded(part, rewrite)
+    return expression if result == part else expression.func(result, *held)
 
 
 def _reflected_factorials(expression: sp.Basic) -> sp.Basic:

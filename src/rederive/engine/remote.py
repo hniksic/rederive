@@ -511,10 +511,7 @@ HASH_SEED = "0"
 
 @contextlib.contextmanager
 def _hashed_alike() -> Iterator[None]:
-    """Start a worker with string hashing seeded alike in every one: the iteration
-    order of sets of names, and so the work a step does, is then the same in every
-    worker, which the work budgets of optional steps need to cut off the same step at
-    the same point (see `budget`). A spawned process inherits the environment."""
+    """Keep set iteration order reproducible across worker restarts."""
     before = os.environ.get("PYTHONHASHSEED")
     os.environ["PYTHONHASHSEED"] = HASH_SEED
     try:

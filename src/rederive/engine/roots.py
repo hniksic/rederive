@@ -42,9 +42,8 @@ from typing import NamedTuple
 
 import sympy as sp
 
-from rederive.engine import budget, positivity
+from rederive.engine import positivity, reach
 from rederive.engine.branches import RealPower
-from rederive.engine.budget import within
 from rederive.engine.expanding import _BOUND
 from rederive.engine.generators import multiplied_out, operands, with_kernel_symbols
 from rederive.engine.reach import expanded_terms, expands_within_reach
@@ -498,7 +497,7 @@ def _sum_factors(
     if _is_algebraic(total):
         return _signed(sp.expand(total))
     (written,), back = with_generators([total])
-    found = within(budget.EXTENDED, lambda: _polynomial_factors(written, order))
+    found = _polynomial_factors(written, order)
     if found is None:
         return whole
     number, factors = found
@@ -526,6 +525,9 @@ def _polynomial_factors(
 ) -> tuple[sp.Expr, list[tuple[sp.Expr, int]]] | None:
     """The factors of a polynomial, or None if it isn't one with rational coefficients
     or roots of rationals in them, of a size worth factoring."""
+    # Poly builds dense coefficient lists even for two terms like x^10000000 + 1.
+    if not reach.manageable(total, power=_DEGREE, bits=1024):
+        return None
     try:
         terms = sp.Poly(total)
     except sp.PolynomialError:

@@ -29,8 +29,7 @@ import sympy as sp
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.simplify.fu import TR2, TR2i
 
-from rederive.engine import budget, positivity, sealing
-from rederive.engine.budget import within
+from rederive.engine import positivity, sealing
 from rederive.engine.context import Context, Direction, TrigPower
 from rederive.engine.coordinates import Calls, bounded_polynomial, cofactors, support
 from rederive.engine.exponentials import exponent_terms
@@ -38,7 +37,7 @@ from rederive.engine.generators import (
     common_factors, kernel_names, multiplied_out, operands, rational_content, squares_reduced,
 )
 from rederive.engine.intervals import decided
-from rederive.engine.reach import expanded_terms, expands_within_reach
+from rederive.engine.reach import expanded_terms, expands_within_reach, manageable
 from rederive.engine.rewriting import attempt, bounded
 from rederive.engine.roots import joined_product
 from rederive.engine.signs import real_where_defined
@@ -239,6 +238,11 @@ def region(value: sp.Basic, context: Context, *, calls: Calls | None = None) -> 
             waves[symbol] = Wave(angle(phase.angle), amplitude)
         elif not leaf.is_Atom and not (leaf.is_number and not leaf.has(sp.Function)):
             replacements[leaf] = name(leaf)
+    # A power too large for polynomial arithmetic can still be a coefficient
+    # of a wave identity. Give it one coordinate wherever it occurs.
+    for part in operands([value], rational=True):
+        if part.is_Pow and part.exp.is_Integer and not manageable(part):
+            replacements[part] = name(part)
     restore = {symbol: term for term, symbol in names.items()}
     original = expression = value.xreplace(replacements)
     if expression.has(sp.pi) and expression.has(sp.Add, sp.Mul):
@@ -285,9 +289,7 @@ def _trig_form(expression: sp.Basic, context: Context, waves: Waves) -> sp.Basic
     elif value not in waves:
         series = _joint(value, waves)
         if series is None:
-            series, _ = within(
-                budget.REWRITING, lambda: _partition(value, waves, None, mode)
-            ) or (None, [])
+            series, _ = _partition(value, waves, None, mode)
         value = bounded(value if series is None else series, _collected_angles)
     if context.trigpower is not TrigPower.AUTO:
         value = next(iter(_circles(value, context.trigpower)), value)
@@ -299,7 +301,7 @@ def _trig_form(expression: sp.Basic, context: Context, waves: Waves) -> sp.Basic
 def _automatic(value: sp.Expr, waves: Waves) -> sp.Expr:
     if value in waves:
         return value
-    reduced = within(budget.REWRITING, lambda: _wave_form(value, waves))
+    reduced = _wave_form(value, waves)
     return reduced if reduced is not None else _choose(value, _auto_forms(value, waves), waves)
 
 
@@ -551,15 +553,13 @@ def _wave_spelling(ratio: WaveRatio, layout: sp.Expr | None = None) -> sp.Expr |
 
 
 def _joint(value: sp.Expr, waves: Waves) -> sp.Expr | None:
-    return within(budget.REWRITING, lambda: attempt(value, lambda e: _harmonics(e, waves)))
+    return attempt(value, lambda e: _harmonics(e, waves))
 
 
 def _auto_forms(value: sp.Expr, waves: Waves) -> list[sp.Expr]:
     """Project the mixed series and its frequency groups."""
     series = _joint(value, waves)
-    combined, forms = within(
-        budget.REWRITING, lambda: _partition(value, waves, series, Direction.AUTO)
-    ) or (series, [])
+    combined, forms = _partition(value, waves, series, Direction.AUTO)
     if combined is not None and combined != series:
         forms.extend(_charts(value, combined))
     forms.extend(_charts(value, series))
@@ -578,7 +578,7 @@ def _charts(value: sp.Expr, series: sp.Expr | None) -> list[sp.Expr]:
     if series is not None:
         forms.append(series)
         for basis in dict.fromkeys((series, value)):
-            projection = within(budget.REWRITING, lambda: _projection(basis))
+            projection = _projection(basis)
             if projection is not None and projection != value and projection not in forms:
                 forms.extend((projection, *_circles(projection)))
     return forms
@@ -1255,7 +1255,7 @@ def _circles(expression: sp.Expr, basis: TrigPower = TrigPower.AUTO) -> list[sp.
     """
     if not expression.has(sp.sin, sp.cos) or sp.count_ops(expression) > WAVE_OPERATIONS:
         return []
-    return within(budget.REWRITING, lambda: _remainders(expression, basis)) or []
+    return _remainders(expression, basis)
 
 
 def _remainders(expression: sp.Expr, basis: TrigPower) -> list[sp.Expr]:

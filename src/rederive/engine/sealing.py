@@ -51,7 +51,6 @@ from sympy.functions.elementary.trigonometric import (
 )
 from sympy.logic.boolalg import Boolean, BooleanFunction
 
-from rederive.engine import budget
 from rederive.engine.branches import RealPower
 from rederive.engine.evaluate import Commanded
 from rederive.engine.expanding import _BOUND
@@ -370,8 +369,7 @@ class Seal:
             return expression
         back = _put_back(expression, self.kernels, {})
         if CHECKED:
-            # Not counted, so that a budget cuts off the same steps as in a session.
-            budget.uncounted(lambda: self._check(expression, back, step))
+            self._check(expression, back, step)
         return back
 
     def _check(self, expression: sp.Basic, back: sp.Basic, step: str) -> None:

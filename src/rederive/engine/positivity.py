@@ -126,7 +126,7 @@ def signs(expression: sp.Basic) -> Signs:
 
 
 # Sympy asks separately whether a sum is positive and whether it is
-# negative. One proof answers both for the duration of this command.
+# negative. One proof answers both questions.
 @cacheit
 def sum_signs(total: sp.Add) -> Signs:
     """The signs the symbolic sum `total` may take, by the proofs that sympy's handlers

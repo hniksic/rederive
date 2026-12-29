@@ -129,8 +129,7 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 from sympy.core.mul import _keep_coeff
 
-from rederive.engine import budget, factored, positivity, sealing
-from rederive.engine.budget import within
+from rederive.engine import factored, positivity, sealing
 from rederive.engine.conjugates import conjugates, free_product
 from rederive.engine.context import Branch, Context, Direction
 from rederive.engine.enclosure import proved_sign
@@ -213,12 +212,8 @@ def normal_form(
     `apart` is Exponential Expand, under which a product of exponentials is not written
     as one: `#e^x*#e^y`, not `#e^(x + y)` (see `exponentials`).
 
-    Never raises; a failed rewrite is skipped. One that does more work than
-    `budget.NORMALIZING` is skipped too, and the sums and quotients around the sealed
-    kernels are left as they were if writing them does more than `budget.NORMAL_FORM`:
-    on a large expression, a cancellation over many variables or an expansion may not
-    end. Finishing a kernel's arguments is not counted in that budget, being work of
-    its own.
+    A failed rewrite is skipped. Polynomial operations check expansion size
+    and coefficient growth in their formal coordinates before starting.
     """
     if finish is None:
         def finish(argument: sp.Basic) -> sp.Basic:
@@ -319,8 +314,7 @@ class _Writer:
         """`expression` written with its kernels sealed. Only clients with
         unfinished arguments supply a constructor to the seal."""
         hidden = self.seal.sealed(expression)
-        written = within(budget.NORMAL_FORM, lambda: self.written(hidden))
-        answer = hidden if written is None else written
+        answer = self.written(hidden)
         if (
             self.seal.finish is None and self.seal.kernels
             and isinstance(answer, sp.Expr) and answer.is_commutative
@@ -1764,10 +1758,9 @@ _GROWTH = 20
 
 
 def _attempt(expression, rewrite):
-    """`rewrite(expression)`, or None if it fails or runs out of work (see
-    `budget.NORMALIZING`)."""
+    """Keep only a completed symbolic rewrite."""
     try:
-        candidate = within(budget.NORMALIZING, lambda: rewrite(expression))
+        candidate = rewrite(expression)
     except Exception:
         return None
     return candidate if isinstance(candidate, sp.Basic) else None

@@ -24,6 +24,7 @@ import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import lru_cache
 from typing import NamedTuple
 
 import sympy as sp
@@ -32,18 +33,17 @@ from sympy.functions.elementary.hyperbolic import HyperbolicFunction
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.integrals import manualintegrate as sympy_manual
 from sympy.integrals.risch import NonElementaryIntegral, risch_integrate
-from sympy.simplify.fu import TR8
 
-from rederive.engine import budget, cubics
+from rederive.engine import cubics
 from rederive.engine.approximation import by_quadrature
 from rederive.engine.branches import RealPower
-from rederive.engine.budget import within
-from rederive.engine.fresh import forgotten, remembered
+from rederive.engine.fresh import forgotten
 from rederive.engine.integration.definite import (
     CONVERGENT,
     UNDECIDED,
     VERDICTS,
     ParameterRanges,
+    _reflecting,
     across_the_steps,
     at_the_singularities,
     between_the_ends,
@@ -62,6 +62,7 @@ from rederive.engine.integration.definite import (
     real_where_real,
     unresolved,
     up_to_the_steps,
+    waves_as_sums,
     with_moving_poles,
     with_steps_settled,
     within_each_case,
@@ -83,6 +84,7 @@ from rederive.engine.integration.special import by_a_definite_rule
 from rederive.engine.printer import is_written, shadowed_names
 from rederive.engine.radical import radical_antiderivative
 from rederive.engine.rational import rational_antiderivative
+from rederive.engine.reach import manageable
 from rederive.engine.rewriting import attempt, forced, rationalized
 from rederive.engine.signs import folded_signs, real_where_defined
 from rederive.engine.trigonometric import trigonometric_antiderivative
@@ -126,20 +128,34 @@ def integral(head: sp.Basic, ranges: ParameterRanges | None = None) -> sp.Basic:
         ranges = _parameter_ranges.get()
     with _parameter_ranges.set(ranges):
         return _integral(
-            head, ranges, shadowed_names(), _numerically.get(), _unsearched.get()
+            head,
+            ranges,
+            shadowed_names(),
+            _numerically.get(),
+            _unsearched.get(),
+            _substituting.get(),
+            _summing.get(),
+            _parting.get(),
+            _reflecting.get(),
         )
 
 
-@remembered(256)
+@lru_cache(maxsize=256)
 def _integral(
     head: sp.Basic,
     ranges: ParameterRanges,
     shadowed: frozenset[str],
     numeric: bool,
     unsearched: bool,
+    substituting: bool,
+    summing: bool,
+    parting: bool,
+    reflecting: bool,
 ) -> sp.Basic:
-    """`integral`, with `shadowed` the built-ins the answer may not use, `numeric` whether
-    it is within `numerically`, and `unsearched` the value of `_unsearched`."""
+    """Cache by the built-ins and methods available to this call. In particular
+    a recursive call cannot reuse the method that led to it, and its failure
+    tells us nothing about the same integral at top level.
+    """
     if definite(head) and head.limits[0][1] == head.limits[0][2]:
         # Even with a pole there, as at `c = 0` in `INT(1/x, x, -c, c)`.
         return sp.S.Zero
@@ -196,15 +212,13 @@ def _integral(
                     for case, condition in found.args
                 ]
                 return sp.Piecewise(*cases)
-        # An attempt that may not end in reasonable time, and without which the integral
-        # stands.
-        token = _unsearched.set(True)
-        try:
-            summed = within(budget.SUMMED, lambda: over_the_periods(head))
-        finally:
-            _unsearched.reset(token)
-        if summed is not None:
-            return summed
+        # Shifting by k periods expands powers before the degree in k is known.
+        # Each coefficient requires another definite integral over one period.
+        if manageable(head.function, nodes=160, power=32):
+            with _unsearched.set(True):
+                summed = over_the_periods(head)
+            if summed is not None:
+                return summed
     value = _integral_through(head, _PROVED_METHODS if endless else _METHODS)
     moving = with_moving_poles(head, value)
     checked = real_where_real(head, value if moving is None else moving, ranges)
@@ -2091,23 +2105,7 @@ def _by_products_as_sums(head: sp.Basic) -> Candidate | None:
     variable, integrand = head.limits[0][0], head.function
     if _of_sines_and_cosines(integrand, variable):
         return None
-    products = [
-        product
-        for product in integrand.atoms(sp.Mul, sp.Pow)
-        if len(
-            [
-                factor
-                for factor in sp.Mul.make_args(product)
-                for _ in range(_multiplicity(factor))
-                if isinstance(factor.as_base_exp()[0], (sp.sin, sp.cos))
-                and factor.as_base_exp()[0].has(variable)
-            ]
-        )
-        > 1
-    ]
-    if not products:
-        return None
-    written = attempt(integrand, lambda f: sp.expand(TR8(f)))
+    written = waves_as_sums(integrand, variable)
     if written is None or written == integrand:
         return None
     token = _summing.set(True)
@@ -2125,12 +2123,6 @@ def _of_sines_and_cosines(integrand: sp.Basic, variable: sp.Basic) -> bool:
     stand_ins = [sp.Dummy() for _ in calls]
     written = integrand.xreplace(dict(zip(calls, stand_ins)))
     return not written.has(variable) and written.is_rational_function(*stand_ins)
-
-
-def _multiplicity(factor: sp.Basic) -> int:
-    """How many calls a factor counts as, e.g. two for `SIN(x)^2`."""
-    exponent = factor.as_base_exp()[1]
-    return int(exponent) if exponent.is_Integer and exponent > 0 else 1
 
 
 #: Whether `_by_products_as_sums` is already integrating the rewritten sums.
@@ -2906,7 +2898,7 @@ def in_one_periodic(base: sp.Basic, variables: list) -> sp.Basic | None:
 # finish in a minute: manualintegrate gives up on the integrand at once over a plain `x`
 # but not over a positive one, which definite integration between nonnegative limits makes
 # of it.
-@remembered(256)
+@lru_cache(maxsize=256)
 def within_reach(head: sp.Basic) -> dict[str, bool]:
     """Sympy hints for a definite integral: Risch and the manual rules disabled if they
     can't find an antiderivative, otherwise no hints.

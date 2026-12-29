@@ -11,7 +11,7 @@ import pytest
 import sympy as sp
 from sympy.core.parameters import global_parameters
 
-from rederive.engine import budget, evaluate
+from rederive.engine import evaluate
 from rederive.engine.client import EngineError
 from rederive.model.session import Session
 from rederive.syntax import write_expression
@@ -849,11 +849,11 @@ async def test_a_display_works_out_each_undecided_conditional_once(monkeypatch):
     them for seconds (more or fewer, in the order a set of its relations is visited
     in, so with the process's hash seed)."""
     attempts = []
-    within = evaluate.within
+    release = evaluate._released
 
-    def counted(limit, compute):
-        attempts.append(limit)
-        return within(limit, compute)
+    def counted(value):
+        attempts.append(value)
+        return release(value)
 
     unevaluated = []
     rewrite = sp.Piecewise._eval_rewrite_as_ITE
@@ -863,7 +863,7 @@ async def test_a_display_works_out_each_undecided_conditional_once(monkeypatch):
             unevaluated.append(self)
         return rewrite(self, *args, **hints)
 
-    monkeypatch.setattr(evaluate, "within", counted)
+    monkeypatch.setattr(evaluate, "_released", counted)
     monkeypatch.setattr(sp.Piecewise, "_eval_rewrite_as_ITE", folded)
     a = "IF(q < [1, 2, 3] AND [1, 2, 3] < 0, 4)"
     b = f"IF(q < [1, 2, 3] AND {a} > [1, 2, 3], 4)"
@@ -874,7 +874,7 @@ async def test_a_display_works_out_each_undecided_conditional_once(monkeypatch):
         ("acc([1, 2, 3])", f"{b} + {a} + {c}"),
     )
     # The whole answer and the two conditionals whose tests hold others, once each.
-    assert attempts.count(budget.REWRITING) == 3
+    assert len(attempts) == 3
     assert not unevaluated
 
 

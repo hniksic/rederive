@@ -41,8 +41,7 @@ import sympy as sp
 from sympy.core.cache import cacheit
 from sympy.solvers.diophantine.diophantine import diop_DN
 
-from rederive.engine import budget, positivity
-from rederive.engine.budget import within
+from rederive.engine import positivity, reach
 from rederive.engine.expanding import _BOUND
 from rederive.engine.reach import POWER_DIGITS, digits
 from rederive.engine.to_sympy import replaced_in
@@ -181,17 +180,16 @@ def _number(number: sp.Expr) -> sp.Expr | None:
 
 
 def _attempted(compute: Callable[[], sp.Expr | None]) -> sp.Expr | None:
-    """`compute()`, or None where it fails or runs out of work (see
-    `budget.NORMALIZING`)."""
+    """Keep the original number if the field calculation fails."""
     try:
-        return within(budget.NORMALIZING, compute)
+        return compute()
     except Exception:
         return None
 
 
 def _over_field(number: sp.Expr) -> tuple[_Field, sp.Expr]:
     """The field spanned by the roots in a number, and the element that the number is."""
-    if _nesting(number) > _MOST_NESTED:
+    if not reach.manageable(number, bits=1024) or _nesting(number) > _MOST_NESTED:
         raise _Unwritten
     field = _Field()
     return field, field.value(number)
@@ -302,7 +300,7 @@ class _Field:
         return self.times(outside, symbol)
 
     def _root_of_rational(self, number: sp.Rational) -> sp.Expr:
-        if number < 0:
+        if number < 0 or max(number.p.bit_length(), number.q.bit_length()) > 1024:
             raise _Unwritten
         root = sp.sqrt(number)
         for radicand in _radicands(root):
@@ -321,6 +319,8 @@ class _Field:
         if element.is_Rational:
             return self._root_of_rational(element)
         radical = sp.sqrt(self.radical(element))
+        if not reach.manageable(radical, nodes=128, bits=1024):
+            return None
         found = sp.sqrtdenest(radical)
         known = {self.radical(square) for square in self.squares.values()}
         if found == radical or not is_surd_number(found) or not all(

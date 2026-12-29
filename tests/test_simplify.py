@@ -1191,10 +1191,8 @@ def test_a_lone_variable_or_a_rational_number_goes_through_no_rewrite(monkeypatc
         pipeline._constructed(sp.I, Context())
 
 
-def test_a_definition_is_written_out_however_much_work_it_is(monkeypatch):
-    """The rules without a budget run to their end where every budget is spent: `MAX` of
-    many variables is written out, and no other definition beside it is lost."""
-    monkeypatch.setattr(pipeline, "within", lambda limit, compute: None)
+def test_a_definition_is_written_out_even_when_optional_rewrites_are_declined(monkeypatch):
+    monkeypatch.setattr(pipeline, "bounded", lambda value, rewrite: value)
     x, y = sp.symbols("x y", real=True)
     for value, written in (
         (sp.Max(x, y), sp.Abs(x - y) / 2 + x / 2 + y / 2),
@@ -1784,6 +1782,7 @@ def test_an_absolute_value_and_a_sign_are_one_quantity(text, expected, context):
 TRIGONOMETRY = [
     ("SIN(pi/4)", "SQRT(2)/2", None),
     ("SIN(x)^2 + COS(x)^2", "1", None),
+    ("SIN(t)^2 + COS(t)^2 + u^2049", "u^2049 + 1", None),
     ("TAN(x)*COT(x)", "1", None),
     ("SIN(x)^3 + SIN(x) + COS(x)^2*SIN(x)", "2*SIN(x)", None),
     ("SIN(6*x)/SIN(3*x)", "2*COS(3*x)", None),
@@ -3068,6 +3067,7 @@ CANCELLED_PARTS = [
     ("(-1)^(1/10) + (-1)^(-1/10)", "SQRT(2)*SQRT(SQRT(5) + 5)/2"),
     ("(-1)^(1/5) + (-1)^(-1/5)", "SQRT(5)/2 + 1/2"),
     ("SQRT(1 + 2*#i)*SQRT(1 - 2*#i)", "SQRT(5)"),
+    ("u^2049*SQRT(1 + 2*#i)*SQRT(1 - 2*#i)", "SQRT(5)*u^2049"),
     ("(1 + 2*#i)^(3/2)*(1 - 2*#i)^(3/2)", "5*SQRT(5)"),
     (
         "SQRT(1 + #i) + 2*SQRT(1 - #i)",

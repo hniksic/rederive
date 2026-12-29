@@ -33,11 +33,10 @@ from rederive.engine.integration.proof import (
     unbroken,
 )
 from rederive.engine.integration.waves import waving, zeros_between, zeros_in_a_period
-from rederive.engine import budget, positivity
-from rederive.engine.budget import within
+from rederive.engine import positivity
 from rederive.engine.fresh import forgotten
 from rederive.engine.ranges import Range, range_of
-from rederive.engine.reach import expands_within_reach
+from rederive.engine.reach import expands_within_reach, manageable
 from rederive.engine.rewriting import attempt
 from rederive.engine.signs import folded_signs
 
@@ -69,6 +68,7 @@ __all__ = [
     "real_where_real",
     "unresolved",
     "up_to_the_steps",
+    "waves_as_sums",
     "with_moving_poles",
     "with_steps_settled",
     "within_each_case",
@@ -1801,6 +1801,10 @@ def end_verdict(
     with the floor's argument in its place, and that less 1, and is settled where both
     have the same verdict.
     """
+    # Each comparison can require a series at the endpoint. Bound the input
+    # before separating the bounded steps or trying the three comparison powers.
+    if not manageable(integrand, nodes=256, power=256):
+        return _UNSETTLED
     endless = _endless_toward(integrand, variable, end, side)
     if endless:
         parts = _beside_bounded_steps(integrand, variable, end, side, endless)
@@ -1820,32 +1824,15 @@ def end_verdict(
         powers = _NEAR
         direction = "+" if side > 0 else "-"
 
-    exhausted = False
-
     def approached(weight: sp.Basic) -> sp.Basic | None:
-        # An optional question, bounded as Simplify's rewrites are: unanswered, the
-        # part is unsettled.
-        nonlocal exhausted
-        found = within(
-            budget.CONVERGING,
-            lambda: (
-                attempt(
-                    integrand, lambda f: sp.limit(f * weight, variable, end, direction)
-                ),
-            ),
+        found = attempt(
+            integrand, lambda f: sp.limit(f * weight, variable, end, direction)
         )
-        if found is None:
-            exhausted = True
-            return None
-        (found,) = found
         if found is None or found.has(sp.AccumBounds, sp.nan, sp.zoo, sp.Limit):
             return None
         return found
 
     leading = approached(distance)
-    if exhausted:
-        # The limits with the other powers of the distance are no easier.
-        return _UNSETTLED
     if leading is not None and leading != 0:
         if leading.is_extended_positive:
             return sp.oo
@@ -1959,14 +1946,13 @@ def convergent_toward(integrand: sp.Basic, variable: sp.Basic, end: sp.Basic) ->
     from some point on.
     """
     side = -1 if end is sp.oo else 1
+    if not manageable(integrand, nodes=256, power=256):
+        return False
     if end_verdict(integrand, variable, end, side) is CONVERGENT:
         return True
     distance = -side * variable
     bound = distance * sp.log(distance) ** sp.Rational(3, 2)
-    approached = within(
-        budget.CONVERGING,
-        lambda: attempt(integrand, lambda f: sp.limit(f * bound, variable, end)),
-    )
+    approached = attempt(integrand, lambda f: sp.limit(f * bound, variable, end))
     if approached is not None and approached.is_finite:
         return True
     oscillating = [
@@ -2003,19 +1989,14 @@ def convergent_toward(integrand: sp.Basic, variable: sp.Basic, end: sp.Basic) ->
     ):
         return False
 
-    def tends() -> tuple[sp.Basic | None, sp.Basic | None]:
-        return (
-            attempt(amplitude, lambda g: sp.limit(g, far, sp.oo)),
-            attempt(
-                amplitude, lambda g: sp.limit(sp.sign(sp.diff(g, far)), far, sp.oo)
-            ),
-        )
-
-    found = within(budget.CONVERGING, tends)
-    if found is None:
+    limit = attempt(amplitude, lambda g: sp.limit(g, far, sp.oo))
+    if limit != 0:
         return False
-    limit, slope = found
-    return limit == 0 and slope in (sp.S.One, sp.S.NegativeOne)
+    derivative = attempt(amplitude, lambda g: sp.diff(g, far))
+    if derivative is None or not manageable(derivative, nodes=256, power=256):
+        return False
+    slope = attempt(derivative, lambda d: sp.limit(sp.sign(d), far, sp.oo))
+    return slope in (sp.S.One, sp.S.NegativeOne)
 
 
 #: Step functions at whose jumps an integrand is split. Between jumps, each is a
@@ -2106,22 +2087,36 @@ def _with_waves_in_sums(piece: sp.Basic, variable: sp.Basic) -> sp.Basic:
         sp.Mul.make_args(piece), lambda factor: isinstance(factor, sp.exp), binary=True
     )
 
-    def waves(product: sp.Basic) -> int:
-        return sum(
-            int(power)
-            for base, power in (f.as_base_exp() for f in sp.Mul.make_args(product))
-            if isinstance(base, (sp.sin, sp.cos))
-            and base.has(variable)
-            and power.is_Integer
-            and power > 0
-        )
-
-    function = sp.Mul(*rest)
-    products = {function} | function.atoms(sp.Mul, sp.Pow)
-    if not exponentials or all(waves(product) < 2 for product in products):
+    if not exponentials:
         return piece
-    written = attempt(function, lambda f: sp.expand(TR8(f)))
+    written = waves_as_sums(sp.Mul(*rest), variable)
     return piece if written is None else sp.Mul(*exponentials) * written
+
+
+def waves_as_sums(function: sp.Basic, variable: sp.Basic | None = None) -> sp.Basic | None:
+    """Expand small products of waves into sums. For integration only try
+    where a product contains two waves of the integration variable.
+
+    TR8 lists the factors of a power individually. A product of n waves
+    yields up to 2^(n-1) terms, including products in denominators.
+    """
+    if variable is not None and not function.has(sp.sin, sp.cos):
+        return None
+    if not manageable(function, nodes=256, power=64):
+        return None
+    needed = variable is None
+    for product in function.atoms(sp.Mul, sp.Pow):
+        count = varying = 0
+        for factor in sp.Mul.make_args(product):
+            base, power = factor.as_base_exp()
+            if isinstance(base, (sp.sin, sp.cos)) and power.is_Integer:
+                count += abs(int(power))
+                if variable is not None and power > 0 and base.has(variable):
+                    varying += int(power)
+        if count > 12:
+            return None
+        needed |= varying >= 2
+    return attempt(function, lambda f: sp.expand(TR8(f))) if needed else None
 
 
 def jumps_between(
@@ -2133,6 +2128,8 @@ def jumps_between(
     if argument.free_symbols - {variable}:
         return None
     if isinstance(step, _ROUNDING):
+        if not manageable(argument, power=256):
+            return None
         try:
             polynomial = sp.Poly(argument, variable)
         except sp.PolynomialError:
@@ -2415,6 +2412,8 @@ def _lattice(step: sp.Basic, variable: sp.Basic) -> _Lattice | None:
     if argument.free_symbols != {variable}:
         return None
     if isinstance(step, sp.floor):
+        if not manageable(argument, power=256):
+            return None
         try:
             polynomial = sp.Poly(argument, variable)
         except sp.PolynomialError:

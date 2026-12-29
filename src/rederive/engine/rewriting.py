@@ -12,8 +12,7 @@ from importlib import import_module
 import sympy as sp
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
-from rederive.engine import budget
-from rederive.engine.budget import within
+from rederive.engine.reach import manageable
 
 __all__ = [
     "Rewrite",
@@ -195,9 +194,6 @@ _sympy_osbornei = _fu._osbornei
 _fu._osbornei = _hyperbolic_again
 
 
-def bounded(
-    expression: sp.Basic, rewrite: Rewrite, work: int = budget.REWRITING
-) -> sp.Basic:
-    """Apply a local identity within its work allowance."""
-    found = within(work, lambda: forced(expression, rewrite))
-    return expression if found is None else found
+def bounded(expression: sp.Basic, rewrite: Rewrite) -> sp.Basic:
+    """Try a local identity only on inputs small enough to expand."""
+    return forced(expression, rewrite) if manageable(expression) else expression

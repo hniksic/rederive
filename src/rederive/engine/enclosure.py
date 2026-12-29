@@ -44,9 +44,16 @@ from mpmath.libmp import (
 )
 from sympy.core.cache import cacheit
 
-from rederive.engine import budget
+from rederive.engine import reach
 
-__all__ = ["POWERS", "bounds", "proved_ceiling", "proved_floor", "proved_sign"]
+__all__ = [
+    "POWERS",
+    "algebraic_zero",
+    "bounds",
+    "proved_ceiling",
+    "proved_floor",
+    "proved_sign",
+]
 
 #: An interval of binary fractions, the lower bound first, as mpmath's interval
 #: arithmetic holds one.
@@ -244,18 +251,54 @@ def _equals(value: sp.Expr, whole: int) -> bool:
     """Whether `value` is exactly the integer `whole`, shown by exact algebra: the
     expansion of the difference, or its minimal polynomial being the variable."""
     difference = value - whole
-    if difference == 0 or sp.expand(difference) == 0:
+    if difference == 0:
         return True
-    if difference.is_algebraic is not True:
+    if not reach.manageable(difference):
         return False
+    return sp.expand(difference) == 0 or algebraic_zero(difference) is True
+
+
+def algebraic_zero(value: sp.Expr) -> bool | None:
+    """Whether an algebraic number is zero by its minimal polynomial, if small.
+
+    Composing the minimal polynomials of a sum or product can require factoring
+    a polynomial of the product of their degrees, even if the answer is linear.
+    Count a q-th root as a factor q and a cosine of p*pi/q as at most half the
+    degree of the field of 2q-th roots of unity, by conjugate pairing.
+    """
+    if not reach.manageable(value, nodes=100, power=64, bits=1024):
+        return None
+    degree = 1
+    pending = [value]
+    while pending:
+        part = pending.pop()
+        if part.is_Rational:
+            continue
+        if part.is_Add or part.is_Mul:
+            pending.extend(part.args)
+        elif part.is_Pow and part.exp.is_Rational:
+            degree *= part.exp.q
+            pending.append(part.base)
+        elif part is sp.I:
+            degree *= 2
+        elif part.func in (sp.sin, sp.cos):
+            turn = part.args[0] / sp.pi
+            if not turn.is_Rational:
+                return None
+            if part.func is sp.sin:
+                turn = sp.S.Half - turn
+            if turn.q > 128:
+                return None
+            degree *= max(1, int(sp.totient(2 * turn.q)) // 2)
+        else:
+            return None
+        if degree > 64:
+            return None
     unknown = sp.Dummy()
     try:
-        minimal = budget.within(
-            budget.DECIDING, lambda: sp.minimal_polynomial(difference, unknown)
-        )
+        return sp.minimal_polynomial(value, unknown) == unknown
     except Exception:
-        return False
-    return minimal == unknown
+        return None
 
 
 def _enclosure(value: sp.Expr, precision: int) -> Interval:

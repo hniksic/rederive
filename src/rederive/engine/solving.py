@@ -64,12 +64,12 @@ from sympy.logic.boolalg import Boolean, BooleanAtom
 from sympy.polys import polyroots
 from sympy.simplify.fu import TR2
 
-from rederive.engine import budget, cubics, factored, positivity, trigonometry
+from rederive.engine import cubics, factored, positivity, reach, trigonometry
 from rederive.engine.approximation import GUARD, simplest_rational
 from rederive.engine.branches import RealPower
 from rederive.engine.context import Branch, Context, DomainKind, Precision
 from rederive.engine.enclosure import bounds, proved_ceiling, proved_floor, proved_sign
-from rederive.engine.generators import common_factors
+from rederive.engine.generators import common_factors, rational_content
 from rederive.engine.inversion import inverted
 from rederive.engine.matrix_factoring import Samples, somewhere_nonzero, vanishes
 from rederive.engine.ordering import main_order
@@ -7526,42 +7526,73 @@ def _vanishes_identically(residual: sp.Basic) -> bool | None:
     parameters, False if it is for none, None if that is undecided. `COS(t)^2 +
     SIN(t)^2 - 1` is zero, `x - y` undecided."""
     known = residual.is_zero
-    if known is None:
+    if known is None and reach.manageable(residual, nodes=200, power=64):
         try:
-            simplified = budget.within(budget.DECIDING, lambda: sp.simplify(residual))
+            return sp.simplify(residual).is_zero
         except Exception:
             return None
-        known = None if simplified is None else simplified.is_zero
     return known
 
 
-def _inconsistent(residuals: list[sp.Basic], chosen: tuple[sp.Symbol, ...]) -> bool:
-    """Whether a polynomial system has no solution for any value of the parameters: its
-    numerators generate the unit ideal in the variables and parameters together, so
-    their Groebner basis is `[1]`. `[x^2 + y^2 = 1, x^2 + y^2 = 2]` has none, while
-    `[x^2 = a, x^2 = b]` has some where `a = b`.
+def _small_system(residuals: list[sp.Basic], variables: Sequence[sp.Symbol]) -> bool:
+    """Whether to compute additional elimination orders of a polynomial system.
 
-    Only a system rational in all its symbols counts: functions of the parameters are
-    related in ways the basis doesn't know, as `TAN(a)*COS(2*a)` is to `COS(a)`.
+    The size of an elimination basis can grow exponentially with the number of
+    variables, even when every input polynomial has low degree.
     """
+    return (
+        len(variables) <= 4
+        and len(residuals) <= 12
+        and all(reach.manageable(r, nodes=128, power=12, bits=256) for r in residuals)
+        and sum(reach.expanded_terms(r) for r in residuals) <= 128
+    )
+
+
+def _inconsistent(residuals: list[sp.Basic], chosen: tuple[sp.Symbol, ...]) -> bool:
+    """Whether a system has no solution for any value of the parameters.
+
+    Two residuals differing by a nonzero constant after rational scaling cannot
+    both vanish, regardless of the parameters. Otherwise check whether the numerators
+    generate the unit ideal in the variables and parameters together. A Groebner
+    basis of `[1]` rules out every solution, even at special parameter values.
+
+    Only eliminate from systems rational in all symbols. Functions of the parameters
+    can be related in ways the basis doesn't know, as `TAN(a)*COS(2*a)` is to `COS(a)`.
+    """
+    offsets = {}
+    for residual in residuals:
+        offset, rest = residual.as_independent(*residual.free_symbols, as_Add=True)
+        if rest == 0:
+            continue
+        if rest.is_Add:
+            scale, rest = rational_content(rest)
+        else:
+            scale, rest = rest.as_coeff_Mul(rational=True)
+        if rest.could_extract_minus_sign():
+            scale, rest = -scale, -rest
+        offset /= scale
+        if rest in offsets and positivity.nonzero(offset - offsets[rest]):
+            return True
+        offsets[rest] = offset
+
     # SymPy issue, still in 1.15.0rc3: groebner over EX gets the basis `[1]` for
     # consistent systems, as in `lex_basis`.
-    if not all(
-        residual.is_rational_function(*residual.free_symbols) for residual in residuals
-    ):
-        return False
     parameters = sorted(
         set().union(*(residual.free_symbols for residual in residuals)) - set(chosen),
         key=sp.default_sort_key,
     )
+    variables = (*chosen, *parameters)
+    if not _small_system(residuals, variables):
+        return False
+    if not all(
+        residual.is_rational_function(*residual.free_symbols) for residual in residuals
+    ):
+        return False
     try:
-        basis = budget.within(
-            budget.DECIDING,
-            lambda: lex_basis(residuals, (*chosen, *parameters), rational=True),
-        )
+        basis = lex_basis(residuals, variables, rational=True)
     except Exception:
         return False
-    return basis is not None and basis.exprs == [1]
+    return basis.exprs == [1]
 
 
 def lex_basis(
@@ -8108,12 +8139,6 @@ def _bounded_sums(value: sp.Basic) -> dict[sp.Basic, tuple[int, sp.Dummy]]:
 #: above 4 beyond which it is treated as a root without radicals.
 _WRITTEN_ROOT = 60
 
-#: The work, in units of `budget`, that `_split_reordered` may do on the orders of the
-#: variables other than the listed one, all together. Where an order writes every
-#: solution, its split needs at most 0.1 million units in the suite, and a system
-#: left as equations at most 0.12 million for all of them.
-_REORDERED = 2_000_000
-
 
 def _split_reordered(
     residuals: list[sp.Basic], chosen: tuple[sp.Symbol, ...], numeric: bool = False
@@ -8134,24 +8159,18 @@ def _split_reordered(
     don't partition the solutions alike. The orders tried put each other variable
     last in turn, from the first, the rest in their listed order: with the reduced
     basis in shape position, as it generically is, the order of the others doesn't
-    change what can be written. They share the budget `_REORDERED`, so that a system
-    left as equations takes no more than that longer to answer; numeric solving
-    finishes the equations instead, and doesn't try them.
+    change what can be written. Only small systems try alternate orders.
+    Numeric solving finishes the equations instead.
     """
     split = _split(residuals, chosen, numeric)
-    if numeric or split is None or not split[1]:
+    if numeric or split is None or not split[1] or not _small_system(residuals, chosen):
         return split
-
-    def reordered() -> tuple[list[dict[sp.Symbol, sp.Basic]], list[_Unwritten]] | None:
-        for variable in chosen[:-1]:
-            order = (*(other for other in chosen if other != variable), variable)
-            found = _split(residuals, order, complete=True)
-            if found is not None:
-                return found
-        return None
-
-    found = budget.within(_REORDERED, reordered)
-    return split if found is None else found
+    for variable in chosen[:-1]:
+        order = (*(other for other in chosen if other != variable), variable)
+        found = _split(residuals, order, complete=True)
+        if found is not None:
+            return found
+    return split
 
 
 # SymPy issue, still in 1.15.0rc3: solve silently drops the solutions whose last variable
@@ -8230,9 +8249,7 @@ def _split(
         if not above and not complete:
             return None
         if above:
-            found = budget.within(
-                _ELIMINATED, lambda: _from_eliminants(basis, chosen, residuals)
-            )
+            found = _from_eliminants(basis, chosen, residuals)
             if found is not None:
                 return found, []
             if denominators or any(e.free_symbols - set(chosen) for e in basis.exprs):
@@ -8306,23 +8323,16 @@ def _all_written(
     return len(distinct) == _solution_count(list(basis.exprs), [], chosen)
 
 
-#: The work, in units of `budget`, that `solve` may do on a branch of a system that
-#: `_by_formula` doesn't write. `solve` on a whole system needs at most 0.31 million
-#: units where the suite reaches it, and 8.5 million to solve `[x^3 + x*y + 1, y^3 - y -
-#: 1]`, which `_by_formula` writes.
-_SOLVED_BRANCH = 10_000_000
-
-
 def _branch_written(
     elements: list[sp.Basic], chosen: tuple[sp.Symbol, ...]
 ) -> list[dict[sp.Symbol, sp.Basic]] | None:
     """The solutions of the branch of a polynomial system with the reduced basis
     `elements`, on a factor of its eliminant whose roots have radicals: by formula
-    where `_by_formula` applies, or else as `solve` gives them within `_SOLVED_BRANCH`;
-    None where neither does, for the branch to stay as its equations.
+    where `_by_formula` applies, otherwise by `solve` for at most four solutions.
+    Return None where neither works, for the branch to stay as its equations.
 
-    Leaving the equations is always correct, so `solve` gets a budget: on some systems
-    it doesn't end. Its solutions are taken only when there are as many as the basis
+    Substituting radicals back through the basis can take minutes on larger
+    branches. Solutions are taken only when there are as many as the basis
     allows with multiplicity, the number of monomials it doesn't reduce (see
     `_solution_count`). SymPy issue, still in 1.15.0rc3: solve may drop solutions
     without a word (see `_split`), and for the branch of `[x^2 + y^2 + z = 1, x - y^3 =
@@ -8338,14 +8348,16 @@ def _branch_written(
     if found is not None:
         return found
 
-    def solved() -> list[dict[sp.Symbol, sp.Basic]] | None:
-        try:
-            return sp.solve(list(elements), list(chosen), dict=True)
-        except Exception:
-            return None
-
-    found = budget.within(_SOLVED_BRANCH, solved)
-    if not found or len(found) != _solution_count(list(elements), [], chosen):
+    if not _small_system(elements, chosen):
+        return None
+    count = _solution_count(elements, [], chosen)
+    if count is None or count > 4:
+        return None
+    try:
+        found = sp.solve(elements, list(chosen), dict=True)
+    except Exception:
+        return None
+    if not found or len(found) != count:
         return None
     if any(set(mapping) != set(chosen) for mapping in found):
         return None
@@ -8363,8 +8375,7 @@ _WRITTEN_BRANCH = 400
 
 
 class _Oversized(Exception):
-    """`_by_formula` applies to a branch, but a value it writes is larger than
-    `_WRITTEN_BRANCH`."""
+    """A branch has too many solutions or their formulas are too large to write."""
 
 
 def _by_formula(
@@ -8373,10 +8384,11 @@ def _by_formula(
     """The solutions of a branch of a polynomial system, written from its reduced basis
     `elements` where that is triangular: one element with each chosen variable `v` as
     its leading variable, with a numeric leading coefficient in `v`, the last one's
-    polynomial with radical roots and each other one of degree at most 3 in `v`. None
+    polynomial with radical roots and each other one of degree at most 3 in `v`
+    or a shifted fourth power equated to a constant in `v`. None
     where it isn't, or where a solution might be written twice or a formula might
-    divide by zero; raises `_Oversized` where a value would be larger than
-    `_WRITTEN_BRANCH`.
+    divide by zero. Raises `_Oversized` for excessive growth of the formulas or
+    number of branches.
 
     Each variable is written in the last one, `t`, from the bottom up: the values of
     those after it are substituted into its element, each coefficient, a polynomial in
@@ -8395,7 +8407,8 @@ def _by_formula(
     variables, has no zero in common with their elements, as a Groebner basis of `[1]`
     proves; so the solutions written are distinct, and they are every solution of the
     branch. Cardano's formula for a cubic `w^3 + p*w + q` divides by a cube root that
-    is zero only where `p` is, which is proved the same way never to happen.
+    is zero only where `p` is, which is proved the same way never to happen. If
+    `p` vanishes identically, take the three cube roots of `-q` directly.
     """
     last = chosen[-1]
     leading: dict[sp.Symbol, sp.Poly] = {}
@@ -8409,11 +8422,15 @@ def _by_formula(
             return None
         if not polynomial.LC().is_number:
             return None
-        if variable != last and polynomial.degree() > 3:
+        if variable != last and polynomial.degree() > 4:
             return None
         leading[variable] = polynomial
     if set(leading) != set(chosen):
         return None
+    # Each formula extends every partial assignment by the degree of its
+    # equation. Leave the entire branch as equations if it grows too large.
+    if math.prod(poly.degree() for poly in leading.values()) > 128:
+        raise _Oversized
     factor = leading[last].as_expr()
     if factor.free_symbols != {last}:
         return None
@@ -8426,9 +8443,17 @@ def _by_formula(
             continue
         after = chosen[index + 1 :]
         later = [leading[other].as_expr() for other in after]
+        if polynomial.degree() == 4:
+            # Only a shifted fourth power has a direct formula here.
+            a, b, c, d, _ = polynomial.all_coeffs()
+            shift = b / (4*a)
+            if not shift.is_Rational or c != 6*a*shift**2 or d != 4*a*shift**3:
+                return None
         nonzero = [sp.discriminant(polynomial.as_expr(), variable)]
         if polynomial.degree() == 3:
-            nonzero.append(_depressed(polynomial.all_coeffs())[0])
+            p, _, _ = _depressed(polynomial.all_coeffs())
+            if p != 0:
+                nonzero.append(p)
         try:
             if any(
                 sp.groebner([*later, value], *after, order="lex").exprs != [1]
@@ -8479,7 +8504,8 @@ def _depressed(coefficients: list[sp.Basic]) -> tuple[sp.Basic, sp.Basic, sp.Bas
 def _formula_roots(
     coefficients: list[sp.Basic], factor: sp.Basic, variable: sp.Symbol
 ) -> list[sp.Basic] | None:
-    """The roots of the polynomial of degree 1 to 3 with `coefficients`, highest first,
+    """The roots of a linear, quadratic, cubic or shifted fourth power equation
+    with `coefficients`, highest first,
     the first a number and the others in `variable` and radicals, by formula, each
     polynomial in them reduced modulo `factor` (see `_reduced_modulo`)."""
 
@@ -8501,12 +8527,22 @@ def _formula_roots(
             sp.expand(-middle / (2 * high)) + sign * root(square, 2) / (2 * high)
             for sign in (-1, 1)
         ]
+    if len(coefficients) == 5:
+        a, b, _, _, e = coefficients
+        shift = b / (4*a)
+        fourth = root(shift**4 - e/a, 4)
+        return [unit * fourth - shift for unit in (1, -1, sp.I, -sp.I)]
     p, q, shift = (reduced(part) for part in _depressed(coefficients))
+    if p is None or q is None or shift is None:
+        return None
+    unities = [sp.S.One, (-1 + sp.sqrt(3) * sp.I) / 2, (-1 - sp.sqrt(3) * sp.I) / 2]
+    if p == 0:
+        cube = root(-q, 3)
+        return [unity * cube - shift for unity in unities]
     square = reduced(q**2 / 4 + p**3 / 27)
-    if p is None or q is None or shift is None or square is None:
+    if square is None:
         return None
     cube = root(-q / 2 + root(square, 2), 3)
-    unities = [sp.S.One, (-1 + sp.sqrt(3) * sp.I) / 2, (-1 - sp.sqrt(3) * sp.I) / 2]
     return [unity * cube - p / (3 * unity * cube) - shift for unity in unities]
 
 
@@ -8516,6 +8552,8 @@ def _reduced_modulo(
     """`expression`, a polynomial in `variable` and in radicals of polynomials in it,
     with the coefficient of each product of radicals reduced modulo `factor`; None
     where it isn't such a polynomial."""
+    if not reach.manageable(expression):
+        raise _Oversized
     expanded = sp.expand(expression)
     radicals = {
         power: sp.Dummy()
@@ -8538,12 +8576,8 @@ def _reduced_modulo(
         return None
 
 
-#: The work, in units of `budget`, that `_from_eliminants` may do before `_split` turns
-#: to the branches of the factors of the eliminant. Where it gives solutions, it needs
-#: at most 0.21 million units in the suite. On `[4*x^3 - 4*y - 2*t*x = 0, 4*y^3 - 4*x -
-#: 8*t*y = 0, x^2 + 4*y^2 = 9]`, without its limit on the size of a root, it matches
-#: combinations of roots of hundreds of operations for 76 million units, a minute.
-_ELIMINATED = 2_000_000
+#: How many combinations of roots to match before solving the branches separately.
+_ROOT_COMBINATIONS = 1024
 
 
 def _from_eliminants(
@@ -8567,6 +8601,8 @@ def _from_eliminants(
     root is larger than `_WRITTEN_BRANCH`: evaluating combinations of such roots takes
     minutes, and the solutions they make take minutes more to write.
     """
+    if not _small_system(residuals, chosen):
+        return None
     if any(
         sp.fraction(sp.together(residual))[1].has(*chosen) for residual in residuals
     ):
@@ -8600,7 +8636,11 @@ def _from_eliminants(
     # A univariate element vanishes at every root of the eliminant, which divides it.
     checked = [element for element in elements if len(element.free_symbols) > 1]
     points: list[dict[sp.Symbol, sp.Basic]] = [{}]
+    remaining = _ROOT_COMBINATIONS
     for variable in reversed(chosen):
+        remaining -= len(points) * len(candidates[variable])
+        if remaining < 0:
+            return None
         known = {variable, *points[0]}
         now = [
             element
@@ -8619,6 +8659,8 @@ def _from_eliminants(
                 extended.append(point)
                 if len(extended) > count:
                     return None
+        if not extended:
+            return None
         points = extended
     if len(points) != count:
         return None
@@ -8912,7 +8954,6 @@ def _polynomial_roots(
                 discriminant = bounded(
                     discriminant,
                     lambda d: sp.expand(sp.expand_log(d, factor=True)),
-                    budget.DECIDING,
                 )
             if discriminant == 0:
                 exact = exact.diff()
@@ -8924,9 +8965,11 @@ def _polynomial_roots(
         # SymPy 1.14 and 1.15.0rc3, even for a quintic.
         linear: list[sp.Basic] = []
         if exact.degree() > 2 and exact.has(sp.sin, sp.cos):
-            linear = budget.within(
-                budget.DECIDING, functools.partial(_wave_roots, exact)
-            ) or []
+            linear = _wave_roots(exact) or []
+            if not linear and len(exact.atoms(sp.sin, sp.cos)) > 4:
+                # The gcd in the unreduced generators has the same growth
+                # even where some of the roots resist factorization.
+                return None
         factors = [] if linear else exact.sqf_part().factor_list()[1]
     except Exception:
         return None
@@ -8945,9 +8988,7 @@ def _polynomial_roots(
             and (factor.degree() <= 2 or factor.degree() < exact.degree())
             and factor.has(sp.sin, sp.cos)
         ):
-            recovered = budget.within(
-                budget.DECIDING, functools.partial(_wave_roots, factor)
-            )
+            recovered = _wave_roots(factor)
             if recovered:
                 linear.extend(recovered)
                 continue
@@ -8979,7 +9020,7 @@ def _same_root(left: sp.Basic, right: sp.Basic) -> bool:
     difference = left - right
     if difference.is_Add and difference.has(sp.atan):
         difference = bounded(difference, trigonometry.arc_tangent_sum)
-    return bounded(difference, sp.simplify, budget.DECIDING) == 0
+    return bounded(difference, sp.simplify) == 0
 
 
 def _wave_roots(factor: sp.Poly) -> list[sp.Basic] | None:
@@ -8989,8 +9030,21 @@ def _wave_roots(factor: sp.Poly) -> list[sp.Basic] | None:
     the whole polynomial to split, then restore real sines and cosines
     so checks of reality and interval membership can use them."""
     try:
+        if factor.degree() > 12 or not reach.manageable(factor.as_expr(), nodes=256):
+            return None
         expression = factor.as_expr().rewrite(sp.sin, sp.cos, sp.exp)
+        if not reach.manageable(expression, nodes=512, power=64):
+            return None
+        # A multiple angle k becomes a power of exp(i) of degree k, even if
+        # there are just two exponentials in the expression.
+        calls = expression.atoms(sp.exp)
+        if len(calls) > 16 or any(
+            abs(call.args[0].as_coeff_Mul()[0]) > 128 for call in calls
+        ):
+            return None
         waves = sp.Poly(expression, factor.gen)
+        if len(getattr(waves.domain, "symbols", ())) > 4:
+            return None
         reduced = waves.sqf_part()
         if waves.degree() != factor.degree() or reduced.degree() >= factor.degree():
             return None
@@ -11113,7 +11167,7 @@ def _along_the_line(holds: sp.Set, parameter: sp.Symbol) -> sp.Basic:
 
 
 # Narrowing the domain, deciding each relation and writing each branch of the
-# answer can all ask for the same set. Sympy clears this cache at each command.
+# answer can all ask for the same set.
 @cacheit
 def _holding(condition: sp.Basic, parameter: sp.Symbol) -> sp.Set | None:
     """The real values of `parameter` at which `condition` holds, solved exactly as

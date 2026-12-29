@@ -432,10 +432,8 @@ operations in a particular spelling usually is not. A conservative
 domain may instead restrict both its inputs and its emitted products
 to a class closed under the relevant conversions.
 
-The runtime work meter remains a separate safeguard. It counts operations,
-independently of elapsed time. A construction interrupted by this safeguard
-must not publish partial progress. The current exact-value path retains
-the input and the command path reports an interruption without replay.
+Input bounds and search step counts are independent of elapsed time and
+cache state. An optional calculation declines a reduction as a whole.
 For a proof covering resource limits, decoding an emitted value must
 either recover the value or return that exact input unchanged. A nested
 failure must propagate to the owner of the enclosing choice. A partial

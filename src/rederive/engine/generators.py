@@ -46,8 +46,8 @@ def has_symbols(expression: sp.Basic) -> bool:
     """Whether a scalar has any free symbols.
 
     The writer and the coordinate table both ask at each level of a
-    nested expression. Remember the boolean for the command instead
-    of gathering the entire set of symbols on every visit.
+    nested expression. Cache the boolean to avoid gathering the entire
+    set of symbols on every visit.
     """
     return bool(expression.free_symbols)
 

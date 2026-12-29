@@ -13,8 +13,7 @@ import sympy as sp
 from sympy.core.cache import cacheit
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
-from rederive.engine import budget
-from rederive.engine.budget import within
+from rederive.engine.reach import manageable
 from rederive.engine.rewriting import attempt
 
 __all__ = ["waving", "zeros_between", "zeros_in_a_period"]
@@ -95,23 +94,20 @@ def zeros_in_a_period(
     tangents of linear arguments with commensurable slopes, and as many zeros are found
     as there are.
 
-    With `u = TAN(w*x/2)`, for a `w` every slope is a multiple of, the expression is a
-    rational function of `u`, whose real zeros a Sturm sequence counts. The one other zero
-    there may be is where `u` is infinite.
+    For a `w` every slope is a multiple of, some harmonics form a polynomial in
+    `SIN(w*x)` or `COS(w*x)`. More generally, the expression is a rational function
+    of `u = TAN(w*x/2)`. Its real zeros and a possible zero at infinity cover a period.
     """
-    found = within(
-        budget.DECIDING,
-        lambda: attempt(expression, lambda e: _zeros(e, variable)),
-    )
+    if not manageable(expression, nodes=160, power=16, bits=256):
+        return None
+    found = attempt(expression, lambda e: _zeros(e, variable))
     if not found:
         return None
     period, *zeros = found
     return period, zeros
 
 
-# A sign check and the cuts of several intervals can need the very same
-# period. Remember its immutable list for this command, inside the budget so
-# that an interrupted search doesn't count as having found no answer.
+# A sign check and the cuts of several intervals can need the same period.
 @cacheit
 def _zeros(expression: sp.Basic, variable: sp.Basic) -> sp.Tuple:
     return sp.Tuple(*_counted_zeros(expression, variable))
@@ -148,7 +144,20 @@ def _counted_zeros(expression: sp.Basic, variable: sp.Basic) -> list[sp.Basic]:
         if expression.func in (sp.sin, sp.tan):
             return [period, sp.S.Zero, period / 2]
         return [period, period / 4, 3 * period / 4]
-    count = _number_of_zeros(expression, variable, unit)
+    multiples = {wave: sp.cancel(slope / unit) for wave, slope in slopes.items()}
+    if len(waves) > 8 or any(abs(n) > 12 for n in multiples.values()):
+        return []
+    if len(waves) > 1:
+        roots = _in_one_wave(expression, variable, unit, multiples)
+        if roots is not None:
+            return [period, *roots]
+        # The half-angle polynomial can have twice the highest frequency.
+        # Avoid radical searches over larger mixed harmonics.
+        if len(waves) > 3 or max(map(abs, multiples.values())) > 4:
+            return []
+    count = _half_angle_zeros(expression, variable, unit, waves)
+    if isinstance(count, list):
+        return [period, *count]
     if count is None:
         return []
     if not count:
@@ -171,10 +180,70 @@ def _counted_zeros(expression: sp.Basic, variable: sp.Basic) -> list[sp.Basic]:
     return [period, *zeros]
 
 
-def _number_of_zeros(
-    expression: sp.Basic, variable: sp.Basic, unit: sp.Basic
-) -> int | None:
-    """How many zeros the expression has in each period of `2*pi/unit`, or None."""
+def _real_levels(polynomial: sp.Poly, cuts: tuple[int, ...]) -> list[sp.Basic]:
+    """Distinct real roots that can be placed on the inverse function's arcs.
+
+    Quadratic and binomial factors can give familiar angles even at high
+    degree. If cancellation in a radical obscures its side of a cut, keep
+    isolating intervals for the comparisons instead.
+    """
+    roots = [r for r, _ in polynomial.real_roots(multiple=False)]
+    isolated = None
+    for i, root in enumerate(roots):
+        if any((root < cut) not in (sp.true, sp.false) for cut in cuts):
+            if isolated is None:
+                isolated = polynomial.real_roots(multiple=False, radicals=False)
+            roots[i] = isolated[i][0]
+    return roots
+
+
+def _in_one_wave(
+    expression: sp.Basic, variable: sp.Basic, unit: sp.Basic,
+    multiples: dict[sp.Basic, sp.Integer],
+) -> list[sp.Basic] | None:
+    """Invert a polynomial in sin(unit*t) or cos(unit*t) on each monotone arc.
+
+    T_n(cos(a)) = cos(n*a). Substituting pi/2 - a for a gives a signed sine
+    for odd n and a signed cosine for even n. Both forms avoid a polynomial
+    of twice the degree in the tangent of the half angle.
+    """
+    y = sp.Dummy("y")
+    in_cosine = all(wave.func == sp.cos for wave in multiples)
+    replacements = {}
+    for wave, n in multiples.items():
+        if wave.args[0] != n * unit * variable:
+            return None
+        if in_cosine:
+            replacements[wave] = sp.chebyshevt(abs(n), y)
+        elif wave.func == (sp.sin if n % 2 else sp.cos):
+            replacements[wave] = (-1) ** (int(n) // 2 % 2) * sp.chebyshevt(abs(n), y)
+        else:
+            return None
+    written = expression.xreplace(replacements)
+    if not manageable(written, power=16) or not written.is_polynomial(y):
+        return None
+    polynomial = sp.Poly(written, y)
+    if not (polynomial.domain.is_ZZ or polynomial.domain.is_QQ):
+        return None
+    if polynomial.is_zero or polynomial.degree() > 16:
+        return None
+    levels = [r for r in _real_levels(polynomial, (-1, 0, 1)) if -1 <= r <= 1]
+    if in_cosine:
+        return [
+            *(sp.acos(r) / unit for r in reversed(levels)),
+            *((2 * sp.pi - sp.acos(r)) / unit for r in levels if -1 < r < 1),
+        ]
+    return [
+        *(sp.asin(r) / unit for r in levels if r >= 0),
+        *((sp.pi - sp.asin(r)) / unit for r in reversed(levels) if -1 <= r < 1),
+        *((2*sp.pi + sp.asin(r)) / unit for r in levels if -1 < r < 0),
+    ]
+
+
+def _half_angle_zeros(
+    expression: sp.Basic, variable: sp.Basic, unit: sp.Basic, waves: list[sp.Basic]
+) -> int | list[sp.Basic] | None:
+    """The zeros in a period, or their count to check a simpler solution against."""
     linear = _linear_in_one_wave(expression, variable)
     if linear is not None and isinstance(linear[0], (sp.sin, sp.cos)):
         # `SIN(u) = c` with any real number `c`.
@@ -206,6 +275,8 @@ def _number_of_zeros(
             sp.cos(angle): (1 - half**2) / (1 + half**2),
         }
     )
+    if not manageable(written, nodes=600, power=24):
+        return None
     if written.free_symbols != {half} or not written.is_rational_function(half):
         return None
     top, bottom = sp.fraction(sp.cancel(sp.together(written), extension=True))
@@ -216,6 +287,23 @@ def _number_of_zeros(
     at_infinity = int(bool(polynomial.degree() < sp.degree(bottom, half)))
     if polynomial.degree() == 0:
         return at_infinity
+    if polynomial.degree() > 4:
+        # A polynomial in sines and cosines has no poles. Its only possible
+        # missing zero under the substitution is at pi, where u is infinite.
+        # Isolate the roots directly instead of searching for radical formulas.
+        if not (
+            polynomial.degree() <= 16
+            and (domain.is_QQ or domain.is_ZZ)
+            and all(isinstance(wave, (sp.sin, sp.cos)) for wave in waves)
+            and expression.is_polynomial(*waves)
+        ):
+            return None
+        roots = _real_levels(polynomial, (0,))
+        return [
+            *(2 * sp.atan(r) / unit for r in roots if r >= 0),
+            *([sp.pi / unit] if at_infinity else []),
+            *((2 * sp.pi + 2 * sp.atan(r)) / unit for r in roots if r < 0),
+        ]
     leading = [(part.LC(), part.degree()) for part in sp.sturm(polynomial.to_field())]
     if not all(lead.is_positive or lead.is_negative for lead, _ in leading):
         return None

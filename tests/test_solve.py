@@ -29,9 +29,8 @@ from rederive.engine.computing import (
     solve,
     to_sympy,
 )
-from rederive.engine import budget, solving
+from rederive.engine import solving
 from rederive.engine.context import Angle, Branch, Precision
-from rederive.engine.from_sympy import deep
 from rederive.engine.solve import solved
 from rederive.model.expr import Kind
 from rederive.model.session import Session
@@ -2293,13 +2292,20 @@ def test_a_polynomial_system_writes_the_solutions_on_a_cubic_factor(lagrange_ans
     assert written == elements(numeric, APPROXIMATE)
 
 
-def test_a_polynomial_system_s_branch_by_formula_needs_no_budgeted_solve(
-    monkeypatch, lagrange_answers
-):
-    """The cubic factor's branch is written by formula, not by `solve`, which on the
-    whole system doesn't end in minutes."""
-    monkeypatch.setattr(solving, "_SOLVED_BRANCH", 1)
-    assert sol(LAGRANGE, ("x", "y", "t")) == lagrange_answers
+def test_stopping_root_matching_leaves_the_whole_branch_to_the_formula(monkeypatch):
+    """The three y values fit, but matching each against all three x values
+    doesn't. Recover all three complete pairs from the triangular system."""
+    x, y = sp.symbols("x y")
+    residuals = [x - y, y**3 - y - 1]
+    chosen = (x, y)
+    basis = solving.lex_basis(residuals, chosen)
+    assert len(solving._from_eliminants(basis, chosen, residuals)) == 3
+    monkeypatch.setattr(solving, "_ROOT_COMBINATIONS", 4)
+    assert solving._from_eliminants(basis, chosen, residuals) is None
+    solutions, remaining = solving._split(residuals, chosen)
+    assert not remaining
+    assert len({point[y] for point in solutions}) == 3
+    assert all(point[x] == point[y] for point in solutions)
 
 
 def test_a_polynomial_system_s_real_solutions_on_a_cubic_factor():
@@ -2320,6 +2326,22 @@ def test_a_polynomial_system_s_branch_cubic_in_a_variable_is_written_by_cardano(
     assert all(answer.startswith("x = ") for answer in answers)
     text = "SOLUTIONS([x^3 + x*y + 1 = 0, y^3 - y - 1 = 0], [x, y])"
     assert elements(f"APPROX({text})") == elements(text, APPROXIMATE)
+
+
+@pytest.mark.parametrize("degree", [3, 4])
+def test_a_shifted_power_gives_every_root_on_each_branch(degree):
+    x, y = sp.symbols("x y")
+    equations = [sp.expand((2*x + 1)**degree - y), y**3 - 2]
+    points = solving._branch_written(equations, (x, y))
+    assert len({(p[x], p[y]) for p in points}) == len(points) == 3 * degree
+    for point in points:
+        assert all(sp.expand(e.xreplace(point)) == 0 for e in equations)
+
+
+def test_a_quartic_with_an_extra_linear_term_is_not_a_shifted_power():
+    x, y = sp.symbols("x y")
+    equations = [sp.expand((x - 1)**4 + x - y), y**3 - 2]
+    assert solving._by_formula(equations, (x, y)) is None
 
 
 def test_a_polynomial_system_s_branch_without_a_formula_stays_as_its_equations():
@@ -2351,20 +2373,18 @@ def test_reordering_the_variables_preserves_all_solutions(lagrange_answers):
     assert solutions(order, sol(LAGRANGE, order)) == expected
 
 
-@deep  # Count work on the thread that runs Solve.
 def test_a_polynomial_system_without_a_written_order_keeps_the_listed_one():
     """The eliminant in each variable has a factor whose roots aren't written in
     radicals, so no order writes the solutions: they stay as the equations of the
-    listed order, eliminated to `t`, and trying the others costs little."""
+    listed order, eliminated to `t`."""
     eqn = (
         "[4x^3 - 4y - 2t*(x - 1) = 0, 4y^3 - 4x - 2t*(y - 2) = 0,"
         " (x - 1)^2 + (y - 2)^2 = 9]"
     )
-    (answer,), units = budget.counted(lambda: sol(eqn, ("x", "y", "t")))
+    (answer,) = sol(eqn, ("x", "y", "t"))
     x, y, t = answer.split(" AND ")
     assert x.startswith("x = ") and y.startswith("y = ")
     assert t.startswith("36*t^8 - ") and "x" not in t and "y" not in t
-    assert 0 < units < 1_000_000
 
 
 #: Lagrange's conditions for the extremes of `x^4 + y^4 - 4*x*y` on an ellipse. The
@@ -2373,20 +2393,17 @@ def test_a_polynomial_system_without_a_written_order_keeps_the_listed_one():
 ELLIPSE = "[4x^3 - 4y - 2t*x = 0, 4y^3 - 4x - 8t*y = 0, x^2 + 4y^2 = 9]"
 
 
-@deep  # Count work on the thread that runs Solve.
 def test_a_polynomial_system_too_large_to_write_is_left_as_equations():
     """By the quartic formula, `y = +-SQRT(r(t))` and `x = y*p(t)` are values of 1260
     operations, solutions of 13,000 characters that take half a minute to write;
     matching combinations of each variable's roots takes a minute more. The branch is
-    left as its reduced equations within a few million units of work, about a second,
-    and Approximate solves them."""
-    answers, units = budget.counted(lambda: sol(ELLIPSE, ("x", "y", "t")))
+    left as its reduced equations, and Approximate solves them."""
+    answers = sol(ELLIPSE, ("x", "y", "t"))
     assert answers == [
         "x = y*(594184*t^3 - 11914569*t^2 + 15373316*t - 1955700)/3340860"
         " AND 3340860*y^2 - 594184*t^3 + 11914569*t^2 - 22055036*t = -1955700"
         " AND 2312*t^4 - 49113*t^3 + 142534*t^2 - 138924*t = -40320"
     ]
-    assert 0 < units < 5_000_000
     assert len(elements(f"SOLUTIONS({ELLIPSE}, [x, y, t])", APPROXIMATE)) == 8
 
 
@@ -4790,6 +4807,8 @@ NONLINEAR = [
         },
     ),
     ("SOLVE(x^2 + y^2 = 1 AND x^2 + y^2 = 2, [x, y])", {"false"}),
+    ("SOLVE(a*x^2 + b*y^2 = c AND a*x^2 + b*y^2 = c + 1, [x, y])", {"false"}),
+    ("SOLVE(a*x^2 + b*y^2 = c AND 2*c + pi = 2*(a*x^2 + b*y^2), [x, y])", {"false"}),
     # Inconsistent only where `a` and `b` differ, so not `false`.
     (
         "SOLVE(x^2 + y^2 = a AND x^2 + y^2 = b, [x, y])",

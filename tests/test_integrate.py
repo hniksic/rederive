@@ -348,6 +348,25 @@ def test_a_logarithm_of_an_abs_or_a_special_function_is_integrated_by_parts(
     assert simp(text) == expected
 
 
+def test_a_nested_integral_cannot_disable_parts_for_the_next_command():
+    x, a = sp.symbols("x a", real=True)
+    head = sp.Integral(sp.asin(x/a)/x**2, x)
+    indefinite._integral.cache_clear()
+    with indefinite._parting.set(True):
+        assert indefinite.integral(head) == head
+    assert not indefinite.integral(head).has(sp.Integral)
+
+
+def test_a_nested_integral_cannot_disable_reflection_for_the_next_command():
+    x, n = sp.symbols("x n", real=True)
+    f = sp.sin(x)**n / (sp.sin(x)**n + sp.cos(x)**n)
+    head = sp.Integral(f, (x, 0, sp.pi/2))
+    indefinite._integral.cache_clear()
+    with definite._reflecting.set(True):
+        indefinite.integral(head)
+    assert indefinite.integral(head) == sp.pi/4
+
+
 def test_an_arc_whose_derivative_has_a_sign_is_integrated_by_parts():
     """The derivative of `ASIN(2*x/(x^2 + 1))` is `2*SIGN(1 - x^2)/(x^2 + 1)`, its
     radicand being a square, so the integral left by parts is of a sign times a rational
@@ -1106,7 +1125,7 @@ def test_plain_logarithms_beside_a_rational_part_are_not_searched_for_a_shorter_
         return rules(head, *rest)
 
     monkeypatch.setattr(form, "_by_the_manual_rules", recorded)
-    indefinite._integral.forget()
+    indefinite._integral.cache_clear()
     assert simp("INT(1/(x*(a^2 - x^2)^2), x)") == (
         "-LN(x^2 - a^2)/(2*a^4) + LN(x)/a^4 - 1/(2*a^2*(x^2 - a^2))"
     )
@@ -1161,7 +1180,7 @@ def test_the_manual_rules_search_an_integrand_once_in_a_command(monkeypatch):
         return rules(integrand, variable)
 
     monkeypatch.setattr(indefinite, "_sympy_manualintegrate", recorded)
-    indefinite._integral.forget()
+    indefinite._integral.cache_clear()
     assert simp("INT(x^n*#e^x, x)") == "INT(x^n*#e^x, x)"
     assert searched
     assert len(searched) == len(set(searched))
@@ -1237,8 +1256,8 @@ def test_a_command_searches_no_integrand_again_over_another_dummy(monkeypatch):
         return rules(integrand, variable)
 
     monkeypatch.setattr(indefinite, "_sympy_manualintegrate", recorded)
-    indefinite._integral.forget()
-    indefinite.within_reach.forget()
+    indefinite._integral.cache_clear()
+    indefinite.within_reach.cache_clear()
     assert simp("INT(#e^(-x^2)/x, x, 1, a)") == (
         "IF(a < 0, ?, IF(a = 0, -inf, INT(#e^(-x^2)/x, x, 1, a)))"
     )
@@ -2288,6 +2307,8 @@ STEP_INTEGRALS = [
     ("INT(ABS(SIN(x)), x, -10, 10)", "2*COS(10) + 14"),
     ("INT(SIGN(SIN(x)), x, 0, 3*pi)", "pi"),
     ("INT(SIGN(COS(x)), x, 0, 5)", "5 - 2*pi"),
+    ("INT(SIGN(SIN(t) + SIN(5*t)), t, 0, 1)", "pi/2 - 1"),
+    ("INT(SIGN(COS(t) + COS(5*t)), t, 0, 1)", "1 - pi/6"),
     ("INT(ABS(LN(x)), x, 1/2, 2)", "3*LN(2)/2 - 1/2"),
     # With a symbolic limit, the antiderivative across all the jumps is evaluated.
     ("INT(FLOOR(x), x, 0, a)", "-FLOOR(a)^2/2 + a*FLOOR(a) - FLOOR(a)/2"),
@@ -2438,7 +2459,7 @@ def test_the_sum_over_the_periods_does_not_search_a_composition(monkeypatch):
         "sympy.integrals.heurisch.heurisch",
         lambda f, *args, **kwargs: searched.append(f),
     )
-    indefinite._integral.forget()
+    indefinite._integral.cache_clear()
     text = "INT(#e^(-(ABS(SIN(t)) + t)), t, 0, inf)"
     assert simp(text) == "INT(#e^(-ABS(SIN(t)) - t), t, 0, inf)"
     assert not searched
@@ -2463,6 +2484,10 @@ def test_a_bounded_step_toward_infinity_leaves_a_divergence_at_zero():
         # `solveset` misses the zero at `2*pi`.
         (2 * sp.sin(_T / 2) + sp.sin(2 * _T) / 3, 2),
         (sp.sin(_T) + sp.sin(3 * _T), 4),
+        # Both turning points of cosine count exactly once.
+        (sp.cos(_T) - sp.cos(5 * _T), 8),
+        # A degree-eight half-angle polynomial, with no reduction in sin(t).
+        (3 * sp.sin(_T) + sp.sin(4 * _T) - sp.Rational(1, 3), 2),
     ],
     ids=str,
 )
@@ -2475,11 +2500,40 @@ def test_every_zero_of_a_wave_is_found(wave, count):
     assert len(later) == 2 * count
 
 
+def test_a_power_is_bounded_before_listing_the_individual_waves():
+    assert definite.waves_as_sums(sp.sin(_T)**100 * sp.cos(_T), _T) is None
+
+
+def test_mixed_harmonics_reduce_to_a_quartic_in_the_sine():
+    period, zeros = zeros_in_a_period(
+        3 * sp.sin(_T) + sp.cos(4 * _T) - sp.Rational(1, 3), _T
+    )
+    y = sp.Symbol("y")
+    polynomial = 24*y**4 - 24*y**2 + 9*y + 2
+    level = sp.CRootOf(polynomial, 1)
+    assert period == 2*sp.pi
+    assert zeros == [sp.pi - sp.asin(level), 2*sp.pi + sp.asin(level)]
+
+
+def test_quadratic_factors_of_the_half_angle_polynomial_give_exact_angles():
+    wave = sp.sin(_T) + sp.sin(2 * _T) + sp.sin(3 * _T)
+    # The sum is SIN(2*t)*(1 + 2*COS(t)).
+    assert zeros_in_a_period(wave, _T) == (
+        2 * sp.pi, [k * sp.pi / 6 for k in (0, 3, 4, 6, 8, 9)]
+    )
+
+
+def test_a_root_close_to_zero_is_placed_on_the_right_sine_arc():
+    # The small root of 2*y^2 - 2^191*y - 1 is negative, but cancellation
+    # in the quadratic formula can hide its sign.
+    wave = sp.sin(_T) * (2**191 * sp.sin(_T) + sp.cos(2*_T))
+    period, zeros = zeros_in_a_period(wave, _T)
+    assert period == 2*sp.pi
+    assert len(zeros) == 4 and zeros[:2] == [0, sp.pi]
+
+
 def test_the_zeros_of_waves_are_all_found_or_none():
-    """Those of `3*SIN(t) + COS(4*t) - 1/3` have no closed form, and waves without a
-    common period have no period to look in."""
-    unwritable = 3 * sp.sin(_T) + sp.cos(4 * _T) - sp.Rational(1, 3)
-    assert zeros_in_a_period(unwritable, _T) is None
+    assert zeros_in_a_period(sp.sin(_T) + sp.cos(10**9 * _T), _T) is None
     assert zeros_in_a_period(sp.sin(_T) + sp.sin(sp.sqrt(2) * _T), _T) is None
 
 

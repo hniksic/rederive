@@ -20,15 +20,15 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 from sympy.core.relational import Relational
 
-from rederive.engine import budget, positivity
+from rederive.engine import positivity, trigonometry
 from rederive.engine.boundary import Amount
-from rederive.engine.budget import within
 from rederive.engine.context import Context
 from rederive.engine.factoring import factored_expression
 from rederive.engine.integration import proved_zero
 from rederive.engine.integration.proof import unbroken
 from rederive.engine.intervals import bounded_above, decided
 from rederive.engine.printer import is_written
+from rederive.engine.reach import expanded_terms, manageable
 from rederive.engine.rewriting import attempt
 from rederive.engine.transforms import InverseLaplace, Laplace, Transform
 from rederive.engine.vocabulary import in_vocabulary
@@ -38,8 +38,170 @@ __all__ = ["inverse_transform", "transform"]
 #: What evaluates an unevaluated integral, or gives it back.
 Integrate = Callable[[sp.Basic], sp.Basic]
 
+_WAVES = (sp.sin, sp.cos, sp.sinh, sp.cosh)
+_RATES = 128
+
+
+def _transformable(function: sp.Basic, *, rates: int = _RATES) -> bool:
+    """Bound the table lookup and the independent proof from the integral.
+
+    A shift splits a descending step into two terms. Each wave introduces
+    two exponentials, and its nth power can introduce n+1 distinct rates.
+    Each rate can require a separate integral.
+    """
+    if not manageable(function, nodes=160, power=128):
+        return False
+    terms = 0
+    for term in sp.Add.make_args(function):
+        size = expanded_terms(term)
+        for part in sp.postorder_traversal(term):
+            if isinstance(part, (*_WAVES, sp.Heaviside)):
+                size *= 2
+            elif part.is_Pow and part.exp.is_Integer:
+                n = abs(int(part.exp))
+                if isinstance(part.base, _WAVES):
+                    # Replace the two rates counted for the base. One large
+                    # power alone can make combining denominators prohibitive.
+                    if n > 64:
+                        return False
+                    size = size // 2 * (n + 1)
+                elif part.base.has(*_WAVES, sp.Heaviside):
+                    size *= n
+        terms += size
+    return terms <= rates
+
+
+def _by_powers(
+    head: Transform, integrate: Integrate, context: Context | None = None
+) -> sp.Basic | None:
+    """Apply the power formula before a general transform builds a dense polynomial.
+
+    Only plain powers of the variable get the higher degree limit. A shift
+    or a wave multiplying one still has to fit the expansion limits.
+    """
+    function, variable, point = head.args
+    if not manageable(function, nodes=160) or expanded_terms(function) > 128:
+        return None
+    if function.is_Mul and function.has(sp.Add):
+        function = sp.expand_mul(function, deep=False)
+        if not manageable(function, nodes=160):
+            return None
+    inverse = isinstance(head, InverseLaplace)
+    powers, rest = [], []
+    for term in sp.Add.make_args(function):
+        constant, varying = term.as_independent(variable, as_Add=False)
+        base, power = varying.as_base_exp()
+        if inverse:
+            if base == variable and power.is_Integer and power < 0:
+                n = -power - 1
+                powers.append(constant * point**n / sp.factorial(n))
+            else:
+                rest.append(term)
+        elif varying == 1 or base == variable and power.is_Integer and power > 0:
+            powers.append(term)
+        else:
+            rest.append(term)
+    if not powers:
+        return None
+    if inverse:
+        total = sp.Add(*powers)
+    else:
+        # Splitting off a polynomial is valid only where its integral converges.
+        if (point.is_number or bounded_above(point, context)) and not _beyond(
+            point, sp.S.Zero, context
+        ):
+            return None if rest else _at_a_bounded_point(head, integrate, context)
+        total = sp.Add(*(_power_term(term, variable, point) for term in powers))
+    if not rest:
+        return total
+    left = head.func(sp.Add(*rest), variable, point)
+    if inverse:
+        image = inverse_transform(left, integrate)
+    else:
+        image = transform(left, integrate, context)
+    return None if image == left else total + image
+
 
 # -- the transform --------------------------------------------------------------------
+
+
+def _double_angles(term: sp.Basic) -> sp.Basic:
+    """Pair sines and cosines before expanding a product into exponentials."""
+    if not term.is_Mul:
+        return term
+    powers = term.as_powers_dict()
+    for sine, n in powers.items():
+        if not isinstance(sine, (sp.sin, sp.sinh)) or not n.is_Integer or n <= 0:
+            continue
+        angle = sine.args[0]
+        cosine = sp.cos(angle) if sine.func == sp.sin else sp.cosh(angle)
+        m = powers.get(cosine)
+        if m is None or not m.is_Integer or m <= 0:
+            continue
+        pairs = min(n, m)
+        term /= (sine * cosine)**pairs
+        term *= (sine.func(2 * angle) / 2)**pairs
+    return term
+
+
+def _sine_power(head: Laplace, context: Context | None) -> sp.Basic | None:
+    """Transform a power of SIN(a*t) or SINH(a*t) over its paired poles.
+
+    For f_n = SINH(a*t)^n, f_n'' - (n*a)^2*f_n = n*(n-1)*a^2*f_(n-2).
+    For sine the minus becomes a plus. Both initial values vanish for n >= 2,
+    so each step adds one quadratic factor, ending at 1 or the first power.
+    """
+    function, variable, point = head.args
+    constant, varying = function.as_independent(variable, as_Add=False)
+    wave, n = varying.as_base_exp()
+    if not isinstance(wave, (sp.sin, sp.sinh)) or not n.is_Integer or n < 2:
+        return None
+    angle = wave.args[0]
+    rate = angle.coeff(variable)
+    if angle != rate * variable or rate.has(variable) or not rate.is_real:
+        return None
+    hyperbolic = wave.func == sp.sinh
+    if context is not None:
+        growth = n * abs(rate) if hyperbolic else sp.S.Zero
+        if not _beyond(point, growth, context):
+            if hyperbolic and point.is_real and positivity.nonpositive(point - growth):
+                leading = constant * rate**n
+                if positivity.positive(leading):
+                    return sp.oo
+                if positivity.negative(leading):
+                    return -sp.oo
+            return None
+    sign = -1 if hyperbolic else 1
+    denominator = sp.prod(point**2 + sign * (k * rate)**2 for k in range(n, 0, -2))
+    if n.is_even:
+        denominator *= point
+    return constant * sp.factorial(n) * rate**n / denominator
+
+
+def _wave_product(head: Laplace, context: Context | None) -> sp.Basic | None:
+    """Count distinct rates when harmonics share terms in their expansions.
+
+    With integer powers of linear waves, collecting the exponentials costs
+    only a bounded multiplication of binomials. Keep the usual limit on
+    the number of fractions to combine and skip the general table search.
+    """
+    function, variable, point = head.args
+    constant, varying = function.as_independent(variable, as_Add=False)
+    if not varying.is_Mul or not _transformable(varying, rates=1024):
+        return None
+    for factor in varying.args:
+        wave, n = factor.as_base_exp()
+        if not isinstance(wave, _WAVES) or not n.is_Integer or n <= 0:
+            return None
+        angle = wave.args[0]
+        rate = angle.coeff(variable)
+        if rate.has(variable) or angle != rate * variable:
+            return None
+    written = _in_exponentials(varying, variable)
+    if len(sp.Add.make_args(written)) > _RATES:
+        return None
+    value = _by_rates_alone(Laplace(written, variable, point), context)
+    return None if value is None else constant * value
 
 
 def transform(head: Laplace, integrate: Integrate, context: Context) -> sp.Basic:
@@ -60,7 +222,32 @@ def transform(head: Laplace, integrate: Integrate, context: Context) -> sp.Basic
     function, variable, point = head.args
     if _unknown(function, variable):
         return head
-    if point.is_number or bounded_above(point, context):
+    bounded = point.is_number or bounded_above(point, context)
+    check = context if bounded else None
+    if function.is_Pow and function.base == variable and function.exp.is_Integer:
+        if 0 < function.exp <= 2048 and not bounded:
+            return sp.factorial(function.exp) / point ** (function.exp + 1)
+    if not _transformable(function):
+        powers = _by_powers(head, integrate, context)
+        if powers is not None:
+            return powers
+        if not manageable(function, nodes=160):
+            return head
+        # A product of waves can have far fewer rates in its reduced form.
+        function = sp.Add(*map(_double_angles, sp.Add.make_args(function)))
+        if function.has(sp.sin, sp.cos) and not _transformable(function):
+            function = trigonometry.region(function, context)
+        head = Laplace(function, variable, point)
+        if not _transformable(function):
+            value = _power_product(head, check)
+            if value is None and function.has(*_WAVES):
+                value = _wave_product(head, check)
+            return head if value is None else value
+    if function.has(sp.sin, sp.sinh):
+        value = _sine_power(head, check)
+        if value is not None:
+            return value
+    if bounded:
         return _at_a_bounded_point(head, integrate, context)
     t = sp.Dummy("t", positive=True)
     s = sp.Dummy("s", positive=True)
@@ -74,17 +261,13 @@ def transform(head: Laplace, integrate: Integrate, context: Context) -> sp.Basic
         isinstance(factor, sp.Heaviside) and _step(factor, t).is_Add
         for factor in sp.Mul.make_args(given)
     ):
-        value = within(
-            budget.TRANSFORMED, lambda: _integrated(given, t, s, sp.S.Zero, integrate)
-        )
+        value = _integrated(given, t, s, sp.S.Zero, integrate)
     if value is None:
         found, bound = _by_the_table(given, t, s)
-        value = within(
-            budget.TRANSFORMED, lambda: _defined(given, t, s, bound, integrate)
-        )
+        value = _defined(given, t, s, bound, integrate)
     if value is not None and found is not None:
         # Both hold, and sympy's is usually the shorter.
-        if within(budget.TABLED, lambda: _agrees(found, value)):
+        if _agrees(found, value):
             value = found
     if value is None:
         return head
@@ -128,6 +311,32 @@ def _faster_than_exponential(function: sp.Basic, t: sp.Basic) -> bool:
     return degree >= (2 if base == sp.E else 1) and leading.is_positive is True
 
 
+def _power_product(head: Laplace, context: Context | None) -> sp.Basic | None:
+    """A high power times a few exponential rates, without table lookup."""
+    function, variable, _ = head.args
+    if not function.is_Mul:
+        return None
+    n = function.as_powers_dict().get(variable, sp.S.Zero)
+    if not n.is_Integer or not 128 < n <= 2048:
+        return None
+    factor = function / variable**n
+    # Each rate contributes a factor of degree n + 1 to the denominator.
+    if not _transformable(factor, rates=2049 // (int(n) + 1)):
+        return None
+    # A shift expands (t + a)^n. Bound its size before taking the step.
+    if factor.has(sp.Heaviside) and (n + 1) * expanded_terms(factor) > 256:
+        return None
+    return _by_rates_alone(head, context)
+
+
+def _beyond(point: sp.Basic, rate: sp.Basic, context: Context) -> bool:
+    """Whether exponential decay at the point dominates the given growth rate."""
+    distance = sp.re(point - rate)
+    if _sign(distance) == 1:
+        return True
+    return decided(sp.Gt(distance, 0, evaluate=False), context) is True
+
+
 def _at_a_bounded_point(
     head: Laplace, integrate: Integrate, context: Context
 ) -> sp.Basic:
@@ -137,23 +346,27 @@ def _at_a_bounded_point(
     may go on where its integral diverges, so the integral stands where it has no value.
     At a complex number `head` stands instead, as integrals with complex exponents can run
     for minutes."""
+    value = _by_rates_alone(head, context)
+    if value is not None:
+        return value
+    return _as_the_integral(head, integrate) if head.args[2].is_extended_real else head
+
+
+def _by_rates_alone(head: Laplace, context: Context | None) -> sp.Basic | None:
+    """Transform known terms, checking convergence for a bounded point."""
     function, variable, point = head.args
     t = sp.Dummy("t", positive=True)
     s = sp.Dummy("s", positive=True)
     known, rates, rest = _taken_apart(function.xreplace({variable: t}), t, s)
 
-    def beyond(rate: sp.Basic) -> bool:
-        distance = sp.re(point - rate)
-        if _sign(distance) == 1:
-            return True
-        return decided(sp.Gt(distance, 0, evaluate=False), context) is True
-
-    if not rest and all(beyond(rate) for rate in rates):
-        value = sp.Add(*known)
-        if not function.has(sp.I):
-            value = _with_conjugates_joined(value)
-        return value.subs(s, point)
-    return _as_the_integral(head, integrate) if point.is_extended_real else head
+    if rest:
+        return None
+    if context is not None and not all(_beyond(point, rate, context) for rate in rates):
+        return None
+    value = sp.Add(*known)
+    if not function.has(sp.I):
+        value = _with_conjugates_joined(value)
+    return value.subs(s, point)
 
 
 def _as_the_integral(head: Laplace, integrate: Integrate) -> sp.Basic:
@@ -178,12 +391,15 @@ def _with_conjugates_joined(value: sp.Basic) -> sp.Basic:
     that leaves it real."""
 
     def joined(value: sp.Basic) -> sp.Basic | None:
-        real = sp.cancel(sp.together(value))
+        together = sp.together(value)
+        if not manageable(together):
+            return None
+        real = sp.cancel(together)
         return None if real.has(sp.I) else sp.factor(real)
 
-    if not value.has(sp.I):
+    if not value.has(sp.I) or not manageable(value):
         return value
-    real = within(budget.TABLED, lambda: attempt(value, joined))
+    real = attempt(value, joined)
     return value if real is None else real
 
 
@@ -217,10 +433,7 @@ def _by_the_table(
     """Sympy's transform of `function`, unproved, or None, and the real number it says the
     integral converges to the right of, or 0 if it gives none. That may be too low, and is
     only where to start looking for the transform."""
-    found = within(
-        budget.TABLED,
-        lambda: attempt(function, lambda f: sp.Tuple(*sp.laplace_transform(f, t, s)[:2])),
-    )
+    found = attempt(function, lambda f: sp.Tuple(*sp.laplace_transform(f, t, s)[:2]))
     if found is None:
         return None, sp.S.Zero
     value, bound = found
@@ -392,7 +605,7 @@ def _in_exponentials(function: sp.Basic, t: sp.Basic) -> sp.Basic:
     in `t` written as exponentials."""
 
     def exponential(part: sp.Basic) -> bool:
-        if isinstance(part, (sp.sin, sp.cos, sp.sinh, sp.cosh)):
+        if isinstance(part, _WAVES):
             return part.args[0].is_polynomial(t) and part.has(t)
         return (
             isinstance(part, sp.Pow) and part.exp.has(t) and bool(part.base.is_positive)
@@ -623,7 +836,7 @@ def _by_the_derivative(
     if start is None or not start.is_finite or start.has(sp.Limit, t):
         return None
     slope = attempt(function, lambda f: sp.diff(f, t))
-    if slope is None or _calls(slope) >= _calls(function):
+    if slope is None or _calls(slope) >= _calls(function) or not _transformable(slope):
         return None
     image = _image(slope, t, s, bound, integrate)
     if image is None or image.has(sp.Piecewise, sp.oo):
@@ -639,10 +852,12 @@ def _calls(function: sp.Basic) -> int:
 def _equal(one: sp.Basic, other: sp.Basic) -> bool:
     """Whether the two are proved equal."""
     difference = (one - other).replace(sp.factorial, lambda n: sp.gamma(n + 1))
-    numerator = attempt(
-        difference, lambda d: sp.expand(sp.fraction(sp.together(sp.expand(d)))[0])
-    )
-    return numerator == 0 or proved_zero(difference)
+    if not manageable(difference):
+        return False
+    numerator = attempt(difference, lambda d: sp.fraction(sp.together(sp.expand(d)))[0])
+    if numerator is None or not manageable(numerator):
+        return False
+    return attempt(numerator, sp.expand) == 0 or proved_zero(difference)
 
 
 # -- the inverse ----------------------------------------------------------------------
@@ -660,23 +875,23 @@ def inverse_transform(head: InverseLaplace, integrate: Integrate) -> sp.Basic:
     function, variable, point = head.args
     if _unknown(function, variable):
         return head
+    if not _transformable(function):
+        powers = _by_powers(head, integrate)
+        return head if powers is None else powers
     t = sp.Dummy("t", positive=True)
     s = sp.Dummy("s", positive=True)
     constant, given = function.xreplace({variable: s}).as_independent(s, as_Add=False)
     if constant == 0:
         return constant
-    found = within(
-        budget.TABLED,
-        lambda: attempt(_in_parts(given, s), lambda f: _by_the_rules(f, s, t)),
-    )
-    if found is None or not is_written(in_vocabulary(found)):
+    parts = _in_parts(given, s)
+    if parts is None or not manageable(parts):
+        return head
+    found = attempt(parts, lambda f: _by_the_rules(f, s, t))
+    if found is None or not _transformable(found) or not is_written(in_vocabulary(found)):
         return head
     for candidate in dict.fromkeys((_without_absolutes(found), found)):
-        condition = within(
-            budget.TRANSFORMED,
-            lambda: _transforms_back(candidate, given, t, s, integrate),
-        )
-        if condition is None or condition is sp.false:
+        condition = _transforms_back(candidate, given, t, s, integrate)
+        if condition is sp.false:
             continue
         answer = constant * candidate.subs(t, point)
         if condition is sp.true:

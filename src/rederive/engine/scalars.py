@@ -15,7 +15,7 @@ from functools import partial
 
 import sympy as sp
 
-from rederive.engine import budget, sealing, trigonometry
+from rederive.engine import sealing, trigonometry
 from rederive.engine.context import Context
 from rederive.engine.logarithms import LogView
 from rederive.engine.normal import arithmetic_in, normal_form_in
@@ -55,13 +55,9 @@ def scalar_form(
     if not value.has(sp.log):
         return collect(value)
 
-    def with_logs() -> sp.Basic:
-        # Even with constructed operands, a split or join may introduce
-        # a new argument. Its arithmetic gets a region of its own.
-        new_argument = finish or partial(scalar_form, context=context)
-        logs = LogView(context, writer.calls, new_argument)
-        factors = logs.lower(value, prepare)
-        return logs.write(collect(factors))
-
-    written = budget.within(budget.NORMAL_FORM, with_logs)
-    return value if written is None else written
+    # Even with constructed operands, a split or join may introduce
+    # a new argument. Its arithmetic gets a region of its own.
+    new_argument = finish or partial(scalar_form, context=context)
+    logs = LogView(context, writer.calls, new_argument)
+    factors = logs.lower(value, prepare)
+    return logs.write(collect(factors))

@@ -49,8 +49,7 @@ _wait.SLEEP_IDLE = _wait.SLEEP_GRANULARITY / 20.0
 
 def pytest_configure(config):
     """Run the processes that run the tests with string hashing seeded as the engine's
-    worker seeds it (see `rederive.engine.remote`), so that the work budgets of
-    optional steps cut off what they cut off in the app. A single process (`-n0`) has
+    worker seeds it (see `rederive.engine.remote`). A single process (`-n0`) has
     hashed strings since it started and keeps its own seed.
 
     CUPS is pointed at a server that doesn't exist, so that nothing a test does, in its

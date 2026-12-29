@@ -15,7 +15,7 @@ import sympy as sp
 from rederive.engine import factored
 from rederive.engine.context import Context
 from rederive.engine.evaluate import Environment, _Evaluator
-from rederive.engine.rewriting import bounded
+from rederive.engine.rewriting import forced
 from rederive.engine.sets import SetOf
 from rederive.engine.signs import PlusMinus
 from rederive.engine.to_sympy import FUNCTIONS, SCALAR_FUNCTIONS
@@ -153,7 +153,7 @@ class ValueReader(_Evaluator):
         if value.is_Atom or not _ordinary(value):
             return value
         if value not in self._checked:
-            self._checked[value] = bounded(value, self._checked_operand)
+            self._checked[value] = forced(value, self._checked_operand)
         return self._checked[value]
 
     def _checked_operand(self, value: sp.Expr) -> sp.Expr:

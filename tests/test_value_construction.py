@@ -5,7 +5,7 @@ from itertools import product
 import pytest
 import sympy as sp
 
-from rederive.engine import budget, factored as f, pipeline, to_sympy
+from rederive.engine import factored as f, pipeline, to_sympy
 from rederive.engine.context import Context, Definition, Notation
 from rederive.engine.value_syntax import value_syntax
 from simplifying import declaring, parse, simp
@@ -110,15 +110,11 @@ def test_repeated_elements_are_constructed_once_without_running_commands(monkeyp
     assert visits == [sp.sin(x)]
 
 
-def test_a_budget_exhaustion_cannot_publish_partial_arithmetic(monkeypatch):
-    transform = pipeline._transform
-
-    def interrupt(*args, **kwargs):
-        assert budget.within(1, lambda: sp.Dummy("new")) is None
-        return transform(*args, **kwargs)
-
-    monkeypatch.setattr(pipeline, "_transform", interrupt)
-    assert simp("SIN(x+x)") == "SIN(x + x)"
+def test_declining_a_large_expansion_keeps_all_the_arithmetic():
+    source = "2 + (x+y+z)^20001 + (x+y+z)^20001"
+    answer = simp(source)
+    assert answer == simp(answer)
+    assert answer == simp("2*(x+y+z)^20001 + 2")
 
 
 @pytest.mark.parametrize("calculation", [
@@ -171,13 +167,12 @@ def test_an_interrupted_command_cannot_publish_half_an_answer_or_replay_effects(
 
     def interrupt(value, *args, **kwargs):
         if value == wave:
-            assert budget.within(1, lambda: sp.Dummy("new")) is None
-            return value
+            raise pipeline.StepLimitExceeded("program stopped")
         return transform(value, *args, **kwargs)
 
     monkeypatch.setattr(pipeline, "_transform", interrupt)
     monkeypatch.setattr(pipeline, "evaluate", counted)
-    with pytest.raises(pipeline.StepLimitExceeded, match="constructing"):
+    with pytest.raises(pipeline.StepLimitExceeded, match="program stopped"):
         simp("[GCD(4,2), 2*SIN(x)*COS(x)]")
     assert len(executed) == 1
 
@@ -283,6 +278,11 @@ def test_a_symbolic_power_can_supply_the_factor_for_a_factorial_shift():
     g = "(n-1)!*(x-1)/((n+1-x)!*n^(x-1))"
     assert simp(f"{f} - {g}") == "0"
     assert simp("n^(2-x)*(n-1)! - n^(1-x)*n!") == "0"
+
+
+def test_large_powers_leave_unrelated_factorial_identities_intact():
+    assert simp("u^2049 + (n+1)! - n*n!") == "n! + u^2049"
+    assert simp("u^2049*x!*(-x)!*SIN(pi*x)") == "pi*u^2049*x"
 
 
 def test_a_binomial_remains_defined_at_the_integers_used_for_sampling():

@@ -22,8 +22,9 @@ from collections.abc import Callable, Sequence
 
 import sympy as sp
 
-from rederive.engine import budget
+from rederive.engine import reach
 from rederive.engine.boundary import Amount
+from rederive.engine.enclosure import algebraic_zero
 from rederive.engine.vectors import from_matrix, matrix_of
 
 __all__ = [
@@ -370,14 +371,13 @@ def somewhere_nonzero(entry: sp.Expr, samples: Samples | None) -> bool:
 def _nonzero_at(entry: sp.Expr, point: dict[sp.Symbol, sp.Expr]) -> bool:
     """Whether `entry` is defined at `point` and proved nonzero there."""
 
-    def decided() -> bool:
+    if not reach.manageable(entry, nodes=200, power=64):
+        return False
+    try:
         value = entry.subs(point)
         if not value.is_number or value.has(sp.nan, sp.zoo, sp.oo, -sp.oo):
             return False
         return vanishes(value) is False
-
-    try:
-        return bool(budget.within(budget.DECIDING, decided))
     except Exception:
         return False
 
@@ -386,22 +386,14 @@ def vanishes(entry: sp.Expr) -> bool | None:
     """Whether `entry` is zero for every value of its variables, False if for none,
     None if neither or undecided.
 
-    A number that simplifying leaves undecided is decided by its minimal polynomial, if
-    it is algebraic and that is found within a budget: it is zero exactly if the
-    polynomial is the variable.
+    A small algebraic number that simplifying leaves undecided is zero exactly
+    if its minimal polynomial is the variable.
     """
     known = entry.is_zero
-    if known is not None:
+    if known is not None or not reach.manageable(entry):
         return known
     simplified = sp.simplify(entry)
     known = simplified.is_zero
     if known is not None or not simplified.is_number:
         return known
-    unknown = sp.Dummy()
-    try:
-        minimal = budget.within(
-            budget.DECIDING, lambda: sp.minimal_polynomial(simplified, unknown)
-        )
-    except Exception:
-        return None
-    return None if minimal is None else minimal == unknown
+    return algebraic_zero(simplified)

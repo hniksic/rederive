@@ -712,28 +712,19 @@ therefore bound the product of the per-variable degree ranges as well
 as the anticipated term count. Frequency rank, multiples and the number
 of joint basis choices are also bounded.
 
-`engine/budget.py` limits optional symbolic operations by counts of
-work. For example, a SymPy object construction costs ten units and a
-basic polynomial operation costs one. Large coefficients and dense
-polynomials incur additional charges. Elapsed time plays no role in
-these decisions.
+Optional searches use input sizes and explicit step counts. For example,
+the solver limits the number of root combinations it matches, and the
+integrator limits the number of terms in product-to-sum expansions.
+A search that declines a calculation leaves its input intact. No partial
+arithmetic is published, and programs are never rerun for readback.
 
-Reusing a cached result can avoid constructions that would count
-against a limit on a fresh evaluation. `engine/fresh.py` controls SymPy
-random seeds and cache visibility at command boundaries. Within a
-command the memo records only operations actually computed. Computing
-P → Q supplies no cache entry for Q. An operation that encountered
-a pending dependency or an interruption cannot populate the shared
-memo.
-
-A thread-local count records work interruptions even where the
-interrupted operation can return an equivalent expression. Exact
-construction of an ordinary value then retains the original tree.
-Publishing partial arithmetic could advance by another bounded amount
-on each command. A calculation with effects has no such rollback
-tree. Exhaustion during construction of its final exact answer aborts
-the command through the existing step-limit protocol. Program execution
-is never repeated for readback.
+`engine/fresh.py` seeds SymPy's random generators and clears command-local
+state such as binder substitutions and proof scratch space. SymPy's
+bounded caches and the integrator's bounded result caches survive across
+commands. Their hits have no effect on the limits. The command memo
+records only operations actually computed. Computing P to Q supplies
+no cache entry for Q. An operation that encountered a pending dependency
+cannot populate the shared memo.
 
 ## 6. Interactive plotting
 
@@ -967,7 +958,7 @@ suite locally and in CI.
 | Application and toolkit import isolation | [Package tests](../tests/test_packages.py) in fresh interpreters |
 | Preservation of expression structure, spans and worksheet representation | [Answer round trips](../tests/test_answer_round_trip.py), [printer tests](../tests/test_engine_printer.py), [worksheet loading](../tests/test_worksheets.py) and [calculations from saved worksheets](../tests/test_worksheet_corpus.py) |
 | Arithmetic equivalence, admissible changes of basis and domain restrictions | [Coordinate tests](../tests/test_coordinates.py), [logarithm tests](../tests/test_logarithm_coordinates.py), [wave identities](../tests/test_wave_laws.py) and [solver tests](../tests/test_solve.py) |
-| Stability under fresh evaluation and bounded work | [Value construction](../tests/test_value_construction.py), [reader tests](../tests/test_value_reader.py), [statement tests](../tests/test_statement_forms.py), [idempotence tests](../tests/test_idempotence.py), [shipped expressions](../tests/test_simplify_corpus.py) and [budget tests](../tests/test_budget.py) |
+| Stability under fresh evaluation and bounded work | [Value construction](../tests/test_value_construction.py), [reader tests](../tests/test_value_reader.py), [statement tests](../tests/test_statement_forms.py), [idempotence tests](../tests/test_idempotence.py), [shipped expressions](../tests/test_simplify_corpus.py) and [command order tests](../tests/test_fresh.py) |
 | Numerical sampling, geometry, parameter binding and backend behavior | [Plot tests](../tests/test_plot.py), [slider tests](../tests/test_plot_sliders.py) and [browser plot tests](../tests/test_plot_web.py) |
 
 Mathematical correctness and representational stability are independent
