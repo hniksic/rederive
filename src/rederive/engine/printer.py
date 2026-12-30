@@ -216,10 +216,13 @@ def _variable_key(operand: sp.Basic, order: Sequence[str]) -> tuple:
     """A sort key for the main variable of one literal: by order-list position, then
     alphabetically for variables off the list, then by string for literals with none.
     """
-    names = main_order((symbol.name for symbol in operand.free_symbols), order)
-    if not names:
-        return (2, str(operand))
-    name = names[0]
+    if type(operand) is sp.Symbol:
+        name = operand.name
+    else:
+        names = main_order((symbol.name for symbol in operand.free_symbols), order)
+        if not names:
+            return (2, str(operand))
+        name = names[0]
     if name in order:
         return (0, order.index(name))
     return (1, name)
@@ -251,12 +254,11 @@ def term_order(terms: Sequence[sp.Basic], order: Sequence[str]) -> list[sp.Basic
     leading = [key[0] for key, _ in keyed]
     start = 0
     while start < len(ordered):
+        if leading[start][0] != _CALLED:
+            start += 1
+            continue
         end = start + 1
-        while (
-            end < len(ordered)
-            and leading[start][0] == _CALLED
-            and leading[end][:4] == leading[start][:4]
-        ):
+        while end < len(ordered) and leading[end][:4] == leading[start][:4]:
             end += 1
         ranks = {
             place: rank
@@ -577,6 +579,8 @@ def factor_order(factors: Sequence[sp.Basic], order: Sequence[str]) -> list[sp.B
     """
     ordered = sorted(factors, key=lambda factor: _factor_key(factor, order))
     places = [i for i, factor in enumerate(ordered) if _root_order(factor)]
+    if len(places) < 2:
+        return ordered
     for place, factor in zip(
         places, sorted((ordered[i] for i in places), key=_root_order), strict=True
     ):
@@ -695,8 +699,8 @@ def _kernel_parts(factor: sp.Basic) -> tuple[str, sp.Basic, sp.Basic, str]:
         base, exponent = factor.args
     if not base.free_symbols:
         base, exponent = factor, sp.S.One
-    if not base.free_symbols:
-        return _A_CONSTANT_KERNEL, base, exponent, ""
+        if not base.free_symbols:
+            return _A_CONSTANT_KERNEL, base, exponent, ""
     if isinstance(base, sp.exp):
         return _A_CALLED_KERNEL, base, exponent, _EXPONENTIAL
     if isinstance(base, (sp.Add, sp.Mul)):
@@ -971,6 +975,8 @@ def _degree(exponent: sp.Basic) -> tuple:
     after every numeric one.
     """
     if exponent.is_Rational:
+        if exponent.q == 1:
+            return (0, -int(exponent.p))
         return (0, -Fraction(int(exponent.p), int(exponent.q)))
     if exponent.is_number and exponent.is_extended_real:
         value = sp.N(exponent, 30)
