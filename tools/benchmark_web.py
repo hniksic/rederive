@@ -63,16 +63,10 @@ def compute(page, url):
         f"() => ({SCREEN})().includes({json.dumps(MENU)})", timeout=120000
     )
     common = "import json\nfrom time import perf_counter as clock\n"
-    driver = SETUP + common + f"COMMANDS = {benchmark.COMMANDS!r}\n"
-    driver += inspect.getsource(benchmark.run) + inspect.getsource(benchmark.populated)
-    driver += """
-from rederive.model.session import Session
-sheet = Session(runner=engine)
-await sheet.simplify("2+3")
-times = {}
-await populated(sheet, times, 0)
-json.dumps(times)
-"""
+    cases = benchmark.COMMANDS | benchmark.DEMOS
+    driver = SETUP + common + f"cases = {cases!r}\n"
+    driver += inspect.getsource(benchmark.calculations)
+    driver += "\njson.dumps(await calculations(engine, cases))"
     row = json.loads(
         page.evaluate("code => rederive.pyodide.runPythonAsync(code)", driver)
     )
@@ -135,7 +129,7 @@ def visit(page, url):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("rounds", type=int, nargs="?", default=3)
+    parser.add_argument("rounds", type=int, nargs="?", default=1)
     parser.add_argument(
         "--compute", action="store_true", help="run the desktop workloads after boot"
     )
