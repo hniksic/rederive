@@ -32,6 +32,7 @@ from sympy.concrete.expr_with_limits import ExprWithLimits
 from sympy.core.function import AppliedUndef
 from sympy.core.relational import Relational
 
+from rederive.engine.fresh import forgotten
 from rederive.engine.vectors import Vector
 from rederive.syntax.names import BINDING_FUNCTIONS, BINDING_THROUGHOUT
 
@@ -46,6 +47,7 @@ __all__ = [
     "kept_apart",
     "performed",
     "renamed_apart",
+    "replaceable",
     "replaced",
     "substituted_apart",
     "variable_places",
@@ -241,6 +243,45 @@ def _fresh(name: str, taken: set[str]) -> str:
 
 
 # -- substituting ----------------------------------------------------------------------
+
+
+@functools.lru_cache(maxsize=256)
+def replaceable(value: sp.Basic) -> bool:
+    """Whether substituting a symbol into `value` by `subs` only replaces its
+    occurrences and rebuilds the parts above them: no part binds a variable (an
+    integral, a sum, a derivative, a lambda) or substitutes in its own way (a
+    piecewise function skips its false branches, a deferred limit substitutes into its
+    point only)."""
+    return all(_replaces_plainly(type(part)) for part in sp.preorder_traversal(value))
+
+
+forgotten(replaceable.cache_clear)
+
+
+@functools.cache
+def _replaces_plainly(kind: type) -> bool:
+    """Whether `subs` substitutes a symbol into an object of class `kind` by
+    substituting into its operands and building it again from them."""
+    method = getattr(kind, "_eval_subs", None)
+    return method in _PLAIN_SUBSTITUTION and not any(
+        "bound_symbols" in vars(base) for base in kind.__mro__ if base is not sp.Basic
+    )
+
+
+#: The `_eval_subs` methods that, for a symbol, leave the substitution to the operands
+#: (`Pow` and `exp` replace a base that is the symbol, which is the same).
+_PLAIN_SUBSTITUTION = frozenset(
+    {
+        sp.Basic._eval_subs,
+        sp.Symbol._eval_subs,
+        sp.Number._eval_subs,
+        sp.Add._eval_subs,
+        sp.Mul._eval_subs,
+        sp.Pow._eval_subs,
+        sp.exp._eval_subs,
+        sp.core.function.Application._eval_subs,
+    }
+)
 
 
 def replaced(

@@ -857,7 +857,7 @@ class Session:
         (see `Editing`); what the line declares goes to the session's.
         """
         result, exact = self._entering(text, state)
-        result = self._redrawn(result, state)
+        result = self._redrawn(text, result, state)
         performed = _on_input(result.node, result.declarations)
         self._refuse_invalid_settings(result.node)
         for declaration in performed:
@@ -1015,7 +1015,7 @@ class Session:
         return written(Node(Kind.REL, 0, 0, (shown, value), "="))
 
     def _redrawn(
-        self, result: ParseResult, state: ParseState | None = None
+        self, text: str, result: ParseResult, state: ParseState | None = None
     ) -> ParseResult:
         """`result` written back out from its tree and read again.
 
@@ -1033,9 +1033,10 @@ class Session:
         in place of the session's own, as it read the line.
         """
         try:
-            written = parse_expression(
-                write_expression(result.node), self.state if state is None else state
-            )
+            shown = write_expression(result.node)
+            if shown == text:
+                return result
+            written = parse_expression(shown, self.state if state is None else state)
         except DeriveSyntaxError:
             return result
         return written if _same_tree(written.node, result.node) else result
@@ -4002,7 +4003,7 @@ class Session:
         result, exact = self._entering(text)
         if rename is not None:
             annotation = _rewrite_annotation(annotation, rename)
-        result = self._redrawn(result)
+        result = self._redrawn(text, result)
         ignored = self._declared(_on_input(result.node, result.declarations))
         self._define(result.node if exact is None else exact, result.declarations)
         loaded = self._perform_loads(result.node) if loads else LoadReport()

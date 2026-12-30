@@ -260,6 +260,9 @@ def term_order(terms: Sequence[sp.Basic], order: Sequence[str]) -> list[sp.Basic
         end = start + 1
         while end < len(ordered) and leading[end][:4] == leading[start][:4]:
             end += 1
+        if end == start + 1:
+            start = end
+            continue
         ranks = {
             place: rank
             for place in range(start, end)
@@ -432,9 +435,10 @@ def _merged_roots(factors: Sequence[sp.Basic]) -> list[sp.Basic]:
     A rational coefficient and roots of integers may instead be written as a root of a
     fraction (see `_rational_root`). Roots of an order over `_ORDER` stay as they are.
     """
-    if any(_is_integer_root(factor) and factor.exp.q > _ORDER for factor in factors):
+    roots = [factor for factor in factors if _is_integer_root(factor)]
+    if not roots or any(root.exp.q > _ORDER for root in roots):
         return list(factors)
-    found = _rational_root(factors)
+    found = _rational_root(factors, roots)
     return _integer_roots_merged(factors) if found is None else found
 
 
@@ -467,7 +471,9 @@ def _integer_roots_merged(factors: Sequence[sp.Basic]) -> list[sp.Basic]:
     return merged
 
 
-def _rational_root(factors: Sequence[sp.Basic]) -> list[sp.Basic] | None:
+def _rational_root(
+    factors: Sequence[sp.Basic], roots: list[sp.Pow]
+) -> list[sp.Basic] | None:
     """The factors of a product with its rational coefficient and roots of integers
     written as a number times a root of a fraction, or None where that isn't shorter.
 
@@ -481,8 +487,7 @@ def _rational_root(factors: Sequence[sp.Basic]) -> list[sp.Basic] | None:
     `SQRT(6)/3`, `2^(2/3)/2`. Square roots always do.
     """
     numbers = [factor for factor in factors if isinstance(factor, sp.Rational)]
-    roots = [factor for factor in factors if _is_integer_root(factor)]
-    if not roots or len(numbers) > 1:
+    if len(numbers) > 1:
         return None
     coefficient = numbers[0] if numbers else sp.Integer(1)
     degree = max(root.exp.q for root in roots)
@@ -593,10 +598,10 @@ def _root_order(factor: sp.Basic) -> int:
     1)^(1/3)`, or 0 for any other factor."""
     if (
         isinstance(factor, sp.Pow)
-        and not factor.free_symbols
-        and factor.base.is_positive
         and factor.exp.is_Rational
         and not factor.exp.is_Integer
+        and not factor.free_symbols
+        and factor.base.is_positive
     ):
         return int(factor.exp.q)
     return 0
@@ -1000,8 +1005,10 @@ def named(expression: sp.Basic) -> sp.Basic:
     come back with one variable. Matrix dimensions are excluded, since naming them would
     put a substitutable variable on the worksheet.
     """
-    shapes = _shapes(expression)
-    dummies = sorted(expression.atoms(sp.Dummy) - shapes, key=sp.default_sort_key)
+    found = expression.atoms(sp.Dummy)
+    if not found:
+        return expression
+    dummies = sorted(found - _shapes(expression), key=sp.default_sort_key)
     if not dummies:
         return expression
     taken = {
@@ -1441,6 +1448,7 @@ class TreePrinter(Printer):
         super().__init__()
         self.context = context or Context()
         self.authored = authored or {}
+        self._simple: dict[sp.Expr, Node] = {}
         self._unspelling = False
         # Whether a multiple of pi printed here is written in degrees (see `_angled`).
         self._degrees = self.context.angle is Angle.DEGREE
@@ -1454,6 +1462,20 @@ class TreePrinter(Printer):
         Sets are intercepted here and sent to `_unspelled`, since the notation has no
         name for any of sympy's set classes.
         """
+        # These fragments are independent of angle position. The writer gives
+        # each occurrence its own span when it builds the final tree.
+        if not kwargs and (
+            type(expr) is sp.Symbol
+            or isinstance(expr, sp.Rational)
+            or (
+                type(expr) is sp.Pow
+                and type(expr.base) is sp.Symbol
+                and expr.exp.is_Integer
+            )
+        ):
+            if (node := self._simple.get(expr)) is None:
+                node = self._simple[expr] = super()._print(expr)
+            return node
         if self.authored and isinstance(expr, (sp.Piecewise, AppliedUndef)):
             written = self.authored.get(expr)
             if written is not None:

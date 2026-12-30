@@ -1343,7 +1343,7 @@ def _one_value(relation: Relational, context: Context) -> bool | None:
     """
     if relation.lhs == relation.rhs:
         return True
-    difference = attempt(relation, lambda r: _constructed(r.lhs - r.rhs, context))
+    difference = _difference(relation, context)
     if difference is None or not difference.is_number:
         return None
     # A variable beside an infinity is absorbed by it, so `x = inf` leaves `x` free.
@@ -2288,6 +2288,8 @@ def _summed(expression: sp.Basic) -> sp.Basic:
         )
 
     try:
+        if not expression.has(Commanded):
+            return expression
         return expression.replace(
             lambda found: isinstance(found, sp.Add) and found.has(Commanded), valued
         )
@@ -2539,25 +2541,39 @@ def _against_a_relation(test: sp.Basic) -> bool:
     )
 
 
-def _truths(test: sp.Basic, context: Context) -> list[sp.Basic]:
+def _difference(relation: Relational, context: Context) -> sp.Basic | None:
+    """A test and its subsequent simplification can ask for the same difference."""
+    return attempt(
+        relation, lambda r: _remembered(r.lhs - r.rhs, context, _constructed)
+    )
+
+
+def _truths(test: sp.Basic, context: Context) -> Iterator[sp.Basic]:
     """Forms of `test` worth checking, easiest first.
 
     A difference that is a number is also multiplied out, which a complex one needs:
     `(2 + 3*#i)^2 = 1` is decided by `-6 + 12*#i` being nonzero.
     """
+    yield test
     if not isinstance(test, Relational):
-        return [test]
-    readings = [test, attempt(test, lambda t: t.func(t.lhs, t.rhs))]
+        return
+    reading = attempt(test, lambda t: t.func(t.lhs, t.rhs))
+    if reading is not None:
+        yield reading
     if isinstance(test.lhs, sp.MatrixExpr) or isinstance(test.rhs, sp.MatrixExpr):
         # A difference of vector variables is a matrix expression, which sympy takes
         # for unequal to zero.
-        return [reading for reading in readings if reading is not None]
-    difference = attempt(test, lambda t: _constructed(t.lhs - t.rhs, context))
-    if difference is not None:
-        readings.append(attempt(test, lambda t: t.func(difference, 0)))
-        if difference.is_number and not difference.is_Number:
-            readings.append(attempt(test, lambda t: t.func(sp.expand(difference), 0)))
-    return [reading for reading in readings if reading is not None]
+        return
+    difference = _difference(test, context)
+    if difference is None:
+        return
+    reading = attempt(test, lambda t: t.func(difference, 0))
+    if reading is not None:
+        yield reading
+    if difference.is_number and not difference.is_Number:
+        reading = attempt(test, lambda t: t.func(sp.expand(difference), 0))
+        if reading is not None:
+            yield reading
 
 
 # -- the calculus heads ------------------------------------------------------

@@ -278,11 +278,11 @@ def _blit(
 ) -> None:
     """Draw `box` with its top-left corner at `(top, left)` and record where, and
     where the text of a string went."""
-    places[id(box)] = (top, left)
+    if box.node is not None:
+        places[id(box)] = (top, left)
     if box.text:
         cells = grid[top + box.above]
-        for offset, character in enumerate(box.text):
-            cells[left + offset] = character
+        cells[left : left + len(box.text)] = box.text
         if box.node is not None and box.node.kind is Kind.STRING:
             strings.append((top + box.above, left, left + len(box.text)))
     for placed in box.parts:

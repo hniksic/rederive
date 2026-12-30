@@ -69,6 +69,7 @@ from rederive.engine.approximation import GUARD, simplest_rational
 from rederive.engine.branches import RealPower
 from rederive.engine.context import Branch, Context, DomainKind, Precision
 from rederive.engine.enclosure import bounds, proved_ceiling, proved_floor, proved_sign
+from rederive.engine.fresh import forgotten
 from rederive.engine.generators import common_factors, rational_content
 from rederive.engine.inversion import inverted
 from rederive.engine.matrix_factoring import Samples, somewhere_nonzero, vanishes
@@ -76,6 +77,7 @@ from rederive.engine.ordering import main_order
 from rederive.engine.printer import is_written, spelling, term_order
 from rederive.engine.rewriting import bounded
 from rederive.engine.scalars import scalar_form
+from rederive.engine.scopes import SYMBOL_TYPES, replaceable
 from rederive.engine.signs import polar_logarithms
 from rederive.engine.to_sympy import (
     within_an_octant,
@@ -3660,6 +3662,16 @@ def _inverted_whatever(residual: sp.Basic, variable: sp.Symbol) -> sp.Set | None
     return sp.FiniteSet(*found)
 
 
+@functools.lru_cache(maxsize=32)
+def _simplified_zero(left: sp.Basic) -> bool | None:
+    """Share the simplification in `_satisfies` and `_fails` when their two ways
+    of substituting the candidate yield the same residual."""
+    return sp.simplify(left).is_zero
+
+
+forgotten(_simplified_zero.cache_clear)
+
+
 # SymPy limitation, still in 1.15.0rc3: simplify can't prove that a Lambert W value solves
 # its equation: `x - log(x) - 2` at `-LambertW(-exp(-2), -1)` stays undecided, as does
 # `x*exp(x) - 1` at `LambertW(1)`, which is https://github.com/sympy/sympy/issues/29737,
@@ -3670,7 +3682,7 @@ def _satisfies(residual: sp.Basic, variable: sp.Symbol, value: sp.Basic) -> bool
     """
     try:
         left = residual.subs(variable, value)
-        if sp.simplify(left).is_zero is True:
+        if _simplified_zero(left) is True:
             return True
         if left.has(sp.exp) and _exponentials_cancel(left):
             return True
@@ -3753,7 +3765,7 @@ def _fails(residual: sp.Basic, variable: sp.Symbol, value: sp.Basic) -> bool:
         left = residual.xreplace({variable: value})
         if left.free_symbols:
             return False
-        return sp.simplify(left).is_zero is False
+        return _simplified_zero(left) is False
     except Exception:
         return False
 
@@ -9759,13 +9771,21 @@ def _scan_terms(residual: sp.Basic, variable: sp.Symbol) -> Callable | None:
         return None
 
 
+def _at_point(residual: sp.Basic, variable: sp.Symbol, point: sp.Number) -> sp.Basic:
+    """Substitute at a sample point. A scan or bisection evaluates the same
+    expression at many points, so check once whether simple replacement suffices."""
+    if type(variable) in SYMBOL_TYPES and replaceable(residual):
+        return residual.xreplace({variable: point})
+    return residual.subs(variable, point)
+
+
 def _substituted(
     residual: sp.Basic, variable: sp.Symbol, point: float
 ) -> sp.Basic | None:
     """`residual` with `point` substituted as a float, or None where that fails, as
     `GAMMA` does at a pole: the residual is undefined there."""
     try:
-        return residual.subs(variable, sp.Float(point))
+        return _at_point(residual, variable, sp.Float(point))
     except Exception:
         return None
 
@@ -10015,6 +10035,7 @@ class _HeldPower(sp.Function):
         return sp.Pow(*self.args, evaluate=False).evalf(digits)
 
 
+@functools.lru_cache(maxsize=16)
 def _powers_held(residual: sp.Basic, variable: sp.Symbol) -> sp.Basic:
     """`residual` with each power that a rational `variable` can make one of a rational to
     a long fraction as a `_HeldPower`: one with `variable` in its exponent, or with a long
@@ -10049,7 +10070,7 @@ def _value_at(
     numbers that cancel, and the value is real.
     """
     try:
-        exact = _powers_held(residual, variable).subs(variable, _exact(point))
+        exact = _at_point(_powers_held(residual, variable), variable, _exact(point))
         if exact == 0:
             return _Value(0, mpmath.mpf(0)) if exact is sp.S.Zero else _UNSIGNED
         real, imaginary = exact.evalf(digits, strict=True).as_real_imag()

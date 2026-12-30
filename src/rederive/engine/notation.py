@@ -53,15 +53,14 @@ def decimal(value: Fraction, digits: int) -> str:
     least one digit after the point, which is why `1234567.891` with six digits gives
     `1234567.8`.
     """
-    sign = "-" if value < 0 else ""
-    value = abs(value)
-    whole, rest = divmod(value.numerator, value.denominator)
+    sign = "-" if value.numerator < 0 else ""
+    whole, rest = divmod(abs(value.numerator), value.denominator)
     text = str(whole)
-    remainder = Fraction(rest, value.denominator)
-    if not remainder:
+    if not rest:
         return sign + text
     keep = max(digits - len(text), 1) if whole else digits
-    return sign + text + "." + _expansion(remainder, keep, started=bool(whole))
+    fraction = _expansion(rest, value.denominator, keep, started=bool(whole))
+    return sign + text + "." + fraction
 
 
 def scientific(value: Fraction, digits: int) -> tuple[str, int | None]:
@@ -98,16 +97,24 @@ def exponent(value: Fraction) -> int:
     # Estimate log10 from the bit lengths, then correct by exact comparison.
     # This avoids converting two very long integers to decimal just to
     # find that their ratio is of order one.
-    bits = value.numerator.bit_length() - value.denominator.bit_length()
+    top, bottom = value.numerator, value.denominator
+    bits = top.bit_length() - bottom.bit_length()
     guess = bits * 30103 // 100000
-    while value < _TEN**guess:
+    # Scale the ratio to [1, 10) without reducing a fraction at each comparison.
+    if guess < 0:
+        top *= 10 ** -guess
+    else:
+        bottom *= 10**guess
+    while top < bottom:
+        top *= 10
         guess -= 1
-    while value >= _TEN ** (guess + 1):
+    while top >= 10 * bottom:
+        bottom *= 10
         guess += 1
     return guess
 
 
-def _expansion(rest: Fraction, keep: int, started: bool) -> str:
+def _expansion(rest: int, denominator: int, keep: int, started: bool) -> str:
     """The digits after the point, `keep` significant ones or as far as exact.
 
     `started` is False while emitting the leading zeros of a number below one, which
@@ -115,9 +122,7 @@ def _expansion(rest: Fraction, keep: int, started: bool) -> str:
     """
     digits = []
     while rest and keep:
-        rest *= 10
-        digit = rest.numerator // rest.denominator
-        rest -= digit
+        digit, rest = divmod(rest * 10, denominator)
         digits.append(str(digit))
         if started or digit:
             started = True

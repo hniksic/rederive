@@ -21,7 +21,7 @@ algebras leave the original waves alone.
 
 from __future__ import annotations
 
-from functools import reduce
+from functools import lru_cache, reduce
 from itertools import combinations, product
 from math import prod
 
@@ -33,11 +33,14 @@ from rederive.engine import positivity, sealing
 from rederive.engine.context import Context, Direction, TrigPower
 from rederive.engine.coordinates import Calls, bounded_polynomial, cofactors, support
 from rederive.engine.exponentials import exponent_terms
+from rederive.engine.fresh import forgotten
 from rederive.engine.generators import (
     common_factors, kernel_names, multiplied_out, operands, rational_content, squares_reduced,
 )
 from rederive.engine.intervals import decided
-from rederive.engine.reach import expanded_terms, expands_within_reach, manageable
+from rederive.engine.reach import (
+    expanded_terms, expands_within_reach, manageable, operation_count,
+)
 from rederive.engine.rewriting import attempt, bounded
 from rederive.engine.roots import joined_product
 from rederive.engine.signs import real_where_defined
@@ -301,13 +304,30 @@ def _trig_form(expression: sp.Basic, context: Context, waves: Waves) -> sp.Basic
 def _automatic(value: sp.Expr, waves: Waves) -> sp.Expr:
     if value in waves:
         return value
+    return _automatic_form(value, tuple(waves.items()))
+
+
+@lru_cache
+def _automatic_form(
+    value: sp.Expr, coordinates: tuple[tuple[sp.Expr, Wave], ...]
+) -> sp.Expr:
+    """Choose once for a value in the same ordered wave coordinates.
+
+    The settings that select this calculation and any subsequent choice of sine
+    or cosine powers belong to the caller. A phase's angle and amplitude are part
+    of the key even when only its placeholder appears in the expression.
+    """
+    waves = dict(coordinates)
     reduced = _wave_form(value, waves)
     return reduced if reduced is not None else _choose(value, _auto_forms(value, waves), waves)
 
 
+forgotten(_automatic_form.cache_clear)
+
+
 def _wave_form(value: sp.Expr, waves: Waves) -> sp.Expr | None:
     """Choose from the reduced ratio, independently of its source expression."""
-    if sp.count_ops(value) > WAVE_OPERATIONS:
+    if operation_count(value) > WAVE_OPERATIONS:
         return None
     ratio = WaveRatio.from_waves(value, waves)
     if ratio is None:
@@ -560,13 +580,20 @@ def _auto_forms(value: sp.Expr, waves: Waves) -> list[sp.Expr]:
     """Project the mixed series and its frequency groups."""
     series = _joint(value, waves)
     combined, forms = _partition(value, waves, series, Direction.AUTO)
-    if combined is not None and combined != series:
-        forms.extend(_charts(value, combined))
-    forms.extend(_charts(value, series))
+    if series is None and combined is not None:
+        # Both charts start with the same circle remainders. Without a joint
+        # series those remainders are the entire second chart.
+        circles = _circles(value)
+        forms.extend(_charts(value, combined, circles))
+        forms.extend(circles)
+    else:
+        forms.extend(_charts(value, series))
     return forms
 
 
-def _charts(value: sp.Expr, series: sp.Expr | None) -> list[sp.Expr]:
+def _charts(
+    value: sp.Expr, series: sp.Expr | None, circles: list[sp.Expr] | None = None
+) -> list[sp.Expr]:
     """Project both representations before comparing their supports.
 
     Cancellation can expose an even harmonic, while a local tangent
@@ -574,7 +601,7 @@ def _charts(value: sp.Expr, series: sp.Expr | None) -> list[sp.Expr]:
     subsumes the other. Reduce circles on the input and on each
     distinct Chebyshev projection.
     """
-    forms = _circles(value)
+    forms = _circles(value) if circles is None else circles.copy()
     if series is not None:
         forms.append(series)
         for basis in dict.fromkeys((series, value)):
@@ -597,7 +624,7 @@ def _partition(
     before projecting. Cancellation between groups can leave a single
     harmonic. A constant uses no frequency and consumes no axis.
     """
-    if not (value.is_Add or value.is_Mul) or sp.count_ops(value) > WAVE_OPERATIONS:
+    if not (value.is_Add or value.is_Mul) or operation_count(value) > WAVE_OPERATIONS:
         return series, []
 
     value = sp.Mul(*_wave_factors(value, waves))
@@ -1253,7 +1280,10 @@ def _circles(expression: sp.Expr, basis: TrigPower = TrigPower.AUTO) -> list[sp.
     Multiplication and clearing denominators are internal to division.
     Only a change by a circle relation supplies a candidate.
     """
-    if not expression.has(sp.sin, sp.cos) or sp.count_ops(expression) > WAVE_OPERATIONS:
+    if (
+        not expression.has(sp.sin, sp.cos)
+        or operation_count(expression) > WAVE_OPERATIONS
+    ):
         return []
     return _remainders(expression, basis)
 
@@ -1424,8 +1454,9 @@ def _harmonics(expression: sp.Basic, waves: Waves | None = None) -> sp.Basic | N
     top, bottom = (sp.Poly(part, *symbols) for part in (numerator, denominator))
     if bottom.is_zero:
         return None
-    if len(bottom.terms()) == 1:
-        [(shift, scale)] = bottom.terms()
+    terms = bottom.terms()
+    if len(terms) == 1:
+        [(shift, scale)] = terms
         return _series(top, shift, angles, scale)
     tangent = _tangent_coordinate(top, bottom, angles)
     if tangent is not None:
@@ -1457,7 +1488,7 @@ def _harmonics(expression: sp.Basic, waves: Waves | None = None) -> sp.Basic | N
         # half angles into a supposedly collected answer.
         degree = bottom.degree()
         mirror = sp.Poly.from_dict({
-            (degree - k,): sp.conjugate(c) for (k,), c in bottom.terms()
+            (degree - k,): sp.conjugate(c) for (k,), c in terms
         }, *symbols)
         if mirror.as_expr().has(sp.conjugate) or not all(
             bounded_ratio(p.as_expr() * mirror.as_expr()) for p in (top, bottom)
@@ -1487,10 +1518,11 @@ def _series(
     poly: sp.Poly, shift: tuple, angles: list, scale: sp.Expr = sp.S.One
 ) -> sp.Basic | None:
     """Pair opposite frequencies about the same origin in both polynomials."""
-    if len(poly.terms()) > 2 * _DEGREE + 1:
+    coefficients = poly.terms()
+    if len(coefficients) > 2 * _DEGREE + 1:
         return None
     terms = {}
-    for monomial, value in poly.terms():
+    for monomial, value in coefficients:
         frequency = tuple(n - k for n, k in zip(monomial, shift))
         if sum(map(abs, frequency)) > _DEGREE:
             return None

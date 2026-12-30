@@ -33,7 +33,7 @@ from rederive.engine.context import (
     relaying,
 )
 from rederive.engine.native import given
-from rederive.engine.printer import is_written, named, tree
+from rederive.engine.printer import TreePrinter, is_written, named
 from rederive.engine.to_sympy import Assign, StringLiteral, Vector
 from rederive.model.expr import Kind, Node
 from rederive.syntax import written
@@ -219,7 +219,7 @@ def _from_sympy(
     authored: dict[sp.Basic, Node] | None,
 ) -> Result:
     expression = named(expression)
-    text, node = tree_of(expression, context, authored)
+    text, node = _tree_of(expression, context, authored)
     if node.kind is Kind.STRING and not isinstance(expression, StringLiteral):
         # The printer had no name for a head and quoted it as a string, which is just
         # as dead. Authored strings are not failures.
@@ -233,7 +233,7 @@ def _from_sympy(
         # gives a different number. As in Derive, the worksheet saves the shown form
         # and computes with the exact one, so both are kept (see `Entry.exact`).
         exactly = replace(context, notation=Notation.RATIONAL)
-        exact_text, exact = tree_of(expression, exactly, authored)
+        exact_text, exact = _tree_of(expression, exactly, authored)
         if exact_text == text:
             exact = None
     store = context.store
@@ -285,7 +285,7 @@ def effects(context: Context) -> tuple[Node, ...]:
         parts = [target, sp.Symbol(":=")]
         if value is not CLEARED:
             parts.append(released(value))
-        found.append(tree_of(Assign(*parts), exact)[1])
+        found.append(_tree_of(named(Assign(*parts)), exact)[1])
     return tuple(found)
 
 
@@ -305,13 +305,13 @@ def written_tree(value: sp.Basic, context: Context) -> Node:
     """`value` as a tree, exact, as an answer is (see `from_sympy`), without the
     answer's other parts."""
     exact = replace(context, notation=Notation.RATIONAL)
-    return tree_of(named(value), exact)[1]
+    return _tree_of(named(value), exact)[1]
 
 
-def tree_of(
+def _tree_of(
     expression: sp.Basic,
     context: Context,
     authored: dict[sp.Basic, Node] | None = None,
 ) -> tuple[str, Node]:
-    """`expression`'s text under `context`, and its tree, which the text indexes."""
-    return written(tree(expression, context, authored))
+    """Text and tree of an expression whose dummy variables are already named."""
+    return written(TreePrinter(context, authored).doprint(expression))

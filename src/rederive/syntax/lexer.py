@@ -705,10 +705,8 @@ def _number_value(integer: str, fraction: str, base: int) -> str:
     """
     if base == 10:
         return _decimal(integer, fraction)
-    value = Fraction(int(integer or "0", base))
-    for power, digit in enumerate(fraction, start=1):
-        value += Fraction(int(digit, base), base**power)
-    return _exact(value)
+    digits = int(integer + fraction or "0", base)
+    return _exact(Fraction(digits, base ** len(fraction)))
 
 
 def _decimal(integer: str, fraction: str) -> str:

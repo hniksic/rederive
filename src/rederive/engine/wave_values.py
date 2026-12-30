@@ -18,7 +18,7 @@ from sympy.functions.elementary.trigonometric import TrigonometricFunction
 
 from rederive.engine.coordinates import bounded_dense, bounded_polynomial, support
 from rederive.engine.generators import is_kernel, kernel_names, operands
-from rederive.engine.reach import expanded_terms
+from rederive.engine.reach import expanded_terms, operation_count
 
 AXES = 3
 MULTIPLE_ANGLE = 12
@@ -187,12 +187,21 @@ def wave_as_power(
     call: sp.Basic, rising: sp.Basic, falling: sp.Basic, imaginary: sp.Basic
 ) -> sp.Basic:
     """Euler's formula, shared by harmonics and exact angles in a cyclotomic field."""
+    head = call.func
+    if head in (sp.cos, sp.sec):
+        cosine = (rising + falling) / 2
+        return cosine if head is sp.cos else 1 / cosine
     sine = (rising - falling) / (2 * imaginary)
+    if head is sp.sin:
+        return sine
+    if head is sp.csc:
+        return 1 / sine
     cosine = (rising + falling) / 2
-    return {
-        sp.sin: sine, sp.cos: cosine, sp.tan: sine / cosine, sp.cot: cosine / sine,
-        sp.sec: 1 / cosine, sp.csc: 1 / sine,
-    }[call.func]
+    if head is sp.tan:
+        return sine / cosine
+    if head is sp.cot:
+        return cosine / sine
+    raise KeyError(head)
 
 
 def laurent(
@@ -204,7 +213,7 @@ def laurent(
     A general Laurent calculation also needs the dense multivariate
     limits on axes, multiplication and gcd.
     """
-    if sp.count_ops(expression) > WAVE_OPERATIONS:
+    if operation_count(expression) > WAVE_OPERATIONS:
         return None
     if single:
         if any(w.amplitude not in (None, 1) for w in waves.values()):

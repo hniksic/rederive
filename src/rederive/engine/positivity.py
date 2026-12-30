@@ -245,15 +245,18 @@ def _degree(expression: sp.Expr) -> int | None:
         return 0
     if isinstance(expression, sp.Pow):
         exponent = expression.exp
-        if not (exponent.is_Integer and exponent >= 0):
+        if not (exponent.is_Integer and exponent.p >= 0):
             return None
         base = _degree(expression.base)
         return None if base is None else base * int(exponent)
     if isinstance(expression, (sp.Add, sp.Mul)):
-        degrees = [_degree(arg) for arg in expression.args]
-        if None in degrees:
-            return None
-        return max(degrees) if isinstance(expression, sp.Add) else sum(degrees)
+        total = 0
+        for arg in expression.args:
+            degree = _degree(arg)
+            if degree is None:
+                return None
+            total = max(total, degree) if expression.is_Add else total + degree
+        return total
     return None
 
 

@@ -246,11 +246,21 @@ def _generators(
     return values, dict(zip(values, map(_name, range(len(values)))))
 
 
+@cacheit
+def _fraction(formal: sp.Expr) -> tuple[sp.Expr, sp.Expr]:
+    """Clear denominators once for the same arithmetic on formal indeterminates.
+
+    Only the immutable expressions are shared. Each caller builds its own ring
+    elements and interprets the names in its own coordinate table.
+    """
+    return sp.fraction(sp.together(formal))
+
+
 def _ratio(value: sp.Expr) -> tuple[tuple[sp.Expr, ...], PolyElement, PolyElement]:
     """Clear denominators in the formal ring shared by both sides."""
     values, names = _generators((value,), fractions=True)
     ring = _ring(len(values))
-    parts = sp.fraction(sp.together(value.xreplace(names)))
+    parts = _fraction(value.xreplace(names))
     top, bottom = (_polynomial(p, ring) for p in parts)
     if not bottom:
         raise OutsideRing
@@ -311,6 +321,7 @@ def _pair(
     return values, top, bottom
 
 
+@cacheit
 def cofactors(
     a: sp.Expr, b: sp.Expr, extension: tuple[sp.Expr, ...] = ()
 ) -> tuple[sp.Expr, sp.Expr, sp.Expr] | None:
@@ -738,7 +749,7 @@ class _Rows:
         polynomial part supplied by the input. Preserve the factors of the
         denominator unless a polynomial gcd actually cancelled one.
         """
-        top, bottom = sp.fraction(sp.together(total)) if total.has(sp.Pow) else (total, sp.S.One)
+        top, bottom = _fraction(total) if total.has(sp.Pow) else (total, sp.S.One)
         ring = _ring(len(self.values))
         numerator = _polynomial(top, ring)
         if self.relations:

@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import time
 import warnings
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -980,11 +980,11 @@ class _Numeric:
                 continue
         return self._pointwise(inputs, shape)
 
-    def _attempts(self, inputs: list[np.ndarray]) -> list[list[np.ndarray]]:
+    def _attempts(self, inputs: list[np.ndarray]) -> Iterator[list[np.ndarray]]:
         """The inputs as given, then their real parts (unless already real)."""
-        if self._dtype is np.float64 or not inputs:
-            return [inputs]
-        return [inputs, [_real_part(value) for value in inputs]]
+        yield inputs
+        if self._dtype is not np.float64 and inputs:
+            yield [_real_part(value) for value in inputs]
 
     def _pointwise(
         self, inputs: list[np.ndarray], shape: tuple[int, ...]

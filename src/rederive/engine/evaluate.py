@@ -185,6 +185,7 @@ from rederive.engine.scopes import (
     kept_apart,
     performed,
     renamed_apart,
+    replaceable,
     replaced,
     substituted_apart,
     variable_places,
@@ -908,16 +909,9 @@ class _Evaluator(Converter):
     def at(self, variable: sp.Basic, value: sp.Basic) -> _Evaluator:
         """`self.within(_at(self.env, {variable: value}))`, for an evaluator that has
         evaluated nothing, made by copying it."""
-        env = self.env
-        written = {variable: value}
-        if env.written:
-            written = {
-                **{symbol: _over(each, written) for symbol, each in env.written.items()},
-                **written,
-            }
         made = object.__new__(_Evaluator)
         made.__dict__.update(self.__dict__)
-        made.env = replace(env, written=written)
+        made.env = _at(self.env, {variable: value})
         return made
 
     def within(self, env: Environment) -> _Evaluator:
@@ -3425,10 +3419,11 @@ class _Evaluator(Converter):
         unknowns: `SUM(PRIME(k), k, 1, 3)` is `false + 2*true`.
         """
 
+        variables = index.args if isinstance(index, Vector) else (index,)
+
         def at(*values: sp.Basic) -> sp.Basic:
             if self.env.running:
                 self.context.step()
-            variables = list(index.args) if isinstance(index, Vector) else [index]
             written = dict(zip(variables, values, strict=True))
             return _assigned_value(self.within(_at(inner, written)).convert(body))
 
@@ -3550,9 +3545,11 @@ class _Evaluator(Converter):
                     return self._standing(name, body, index, inner, limits)
                 return joined
             return sp.false if deciding else sp.true
-        results = [at(value) for value in values]
         if name == "MAP":
+            for value in values:
+                at(value)
             return sp.true
+        results = [at(value) for value in values]
         return SetOf(*results) if as_set else Vector(*results)
 
     def _over_unknown_values(
@@ -6168,20 +6165,19 @@ def _at(env: Environment, written: Mapping[sp.Basic, sp.Basic]) -> Environment:
     (see `_Evaluator._name`) rather than here, so a nested binding call that rebinds
     the variable sees the parameter as supplied.
     """
-    return replace(
-        env,
-        written={
+    if env.written:
+        written = {
             **{symbol: _over(value, written) for symbol, value in env.written.items()},
             **written,
-        },
-    )
+        }
+    return replace(env, written=written)
 
 
 def _over(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.Basic:
     """`value` with `written` substituted, where possible.
 
     Where every key is a symbol and every part of `value` substitutes by replacing its
-    operands (see `_replaceable`), `xreplace` does what `subs` would at a fraction of the
+    operands (see `replaceable`), `xreplace` does what `subs` would at a fraction of the
     cost: a value read under bound variables in a loop is substituted into at every
     step."""
     if not written:
@@ -6193,7 +6189,7 @@ def _over(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> sp.Basic:
         binders = _standing_binders(value)
         if binders:
             return _over_binders(value, written, binders)
-        if all(type(key) in SYMBOL_TYPES for key in written) and _replaceable(value):
+        if all(type(key) in SYMBOL_TYPES for key in written) and replaceable(value):
             return settled(value.xreplace(dict(written)))
         return settled(value.subs(written, simultaneous=True))
     except Exception:
@@ -6277,56 +6273,6 @@ def _standing_binders(value: sp.Basic) -> tuple[sp.Basic, ...]:
 
 _BINDERS: dict[sp.Basic, tuple[sp.Basic, ...]] = {}
 forgotten(_BINDERS.clear)
-
-
-def _replaceable(value: sp.Basic) -> bool:
-    """Whether substituting a symbol into `value` by `subs` only replaces its
-    occurrences and rebuilds the parts above them: no part binds a variable (an
-    integral, a sum, a derivative, a lambda) or substitutes in its own way (a
-    piecewise function skips its false branches, a deferred limit substitutes into its
-    point only). Remembered for the values seen last, as `_free_symbols`."""
-    found = _REPLACEABLE.get(value)
-    if found is None:
-        found = all(
-            _replaces_plainly(type(part)) for part in sp.preorder_traversal(value)
-        )
-        if len(_REPLACEABLE) >= _FREE_SYMBOLS_KEPT:
-            _REPLACEABLE.clear()
-        _REPLACEABLE[value] = found
-    return found
-
-
-def _replaces_plainly(kind: type) -> bool:
-    """Whether `subs` substitutes a symbol into an object of class `kind` by
-    substituting into its operands and building it again from them."""
-    found = _REPLACES_PLAINLY.get(kind)
-    if found is None:
-        method = getattr(kind, "_eval_subs", None)
-        found = method in _PLAIN_SUBSTITUTION and not any(
-            "bound_symbols" in vars(base) for base in kind.__mro__ if base is not sp.Basic
-        )
-        _REPLACES_PLAINLY[kind] = found
-    return found
-
-
-#: The `_eval_subs` methods that, for a symbol, leave the substitution to the operands
-#: (`Pow` and `exp` replace a base that is the symbol, which is the same).
-_PLAIN_SUBSTITUTION = frozenset(
-    {
-        sp.Basic._eval_subs,
-        sp.Symbol._eval_subs,
-        sp.Number._eval_subs,
-        sp.Add._eval_subs,
-        sp.Mul._eval_subs,
-        sp.Pow._eval_subs,
-        sp.exp._eval_subs,
-        sp.core.function.Application._eval_subs,
-    }
-)
-
-_REPLACES_PLAINLY: dict[type, bool] = {}
-_REPLACEABLE: dict[sp.Basic, bool] = {}
-forgotten(_REPLACEABLE.clear)
 
 
 def _free_symbols(value: sp.Basic) -> frozenset[sp.Basic]:

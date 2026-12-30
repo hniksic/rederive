@@ -120,13 +120,16 @@ def _flattened(root: Node) -> list[_Flat]:
         if id(node) in places:
             pending.pop()
             continue
-        missing = [child for child in node.children if id(child) not in places]
-        if missing:
-            pending.extend(missing)
-            continue
+        if node.children:
+            missing = [child for child in node.children if id(child) not in places]
+            if missing:
+                pending.extend(missing)
+                continue
+            children = tuple(places[id(child)] for child in node.children)
+        else:
+            children = ()
         pending.pop()
         places[id(node)] = len(flat)
-        children = tuple(places[id(child)] for child in node.children)
         flat.append(
             (node.kind, node.start, node.end, children, node.value, node.surface)
         )
@@ -137,7 +140,7 @@ def _unflattened(flat: list[_Flat]) -> Node:
     """The tree `_flattened` listed."""
     nodes: list[Node] = []
     for kind, start, end, places, value, surface in flat:
-        children = tuple(nodes[place] for place in places)
+        children = tuple(nodes[place] for place in places) if places else ()
         nodes.append(Node(kind, start, end, children, value, surface))
     return nodes[-1]
 

@@ -86,6 +86,7 @@ __all__ = [
     "approximated",
     "approximation_digits",
     "carried",
+    "carried_out",
     "is_approximation",
     "noting_approximations",
     "reapproximated",
@@ -103,14 +104,9 @@ GUARD = 5
 #: zero exhausts it in milliseconds.
 MAX_DIGITS = 1000
 
-_TEN = Fraction(10)
-
-
 #: The magnitude, as a power of ten, from which a number is shown in scientific notation
 #: rather than with all its integer digits.
 _SHOWN_WHOLE = 4
-
-_TENTH = Fraction(1, 10)
 
 
 def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
@@ -150,20 +146,27 @@ def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
         return Fraction(0)
     if value < 0:
         return -simplest(-value, digits, cut)
-    tolerance = value * Fraction(1, 10 ** (digits + 1))
-    shown = _shown(value, digits)
-    low, high = value - tolerance, value + tolerance
+    # The convergent search only cross-multiplies the interval endpoints.
+    # Leave them unreduced unless the search needs a second choice.
+    scale = 10 ** (digits + 1)
+    denominator = value.denominator * scale
+    low = value.numerator * (scale - 1), denominator
+    high = value.numerator * (scale + 1), denominator
     if cut:
-        low = max(low, shown)
+        shown = _shown(value, digits)
+        if shown[0] * denominator > low[0] * shown[1]:
+            low = shown
     found = _first_convergent_between(value, low, high)
-    if _shown(found, digits) == found:
-        other = _simplest_between(low, high)
-        if _shown(other, digits) != other:
-            found = other
-    elif found.denominator > 1:
+    ends = _ends_within(found, digits)
+    if not ends and found.denominator > 1:
         # A convergent p/q with q > 1 already has the nearest numerator. It is
         # exact or |q*value - p| < 1/q_next < 1/2 for the next denominator q_next.
         return found
+    low, high = Fraction(*low), Fraction(*high)
+    if ends:
+        other = _simplest_between(low, high)
+        if not _ends_within(other, digits):
+            found = other
     # For integers and substitutes for convergents, pick the nearest numerator
     # that the interval allows. At six digits the interval for 10^7*355/113
     # contains six integers, and 31415929 is the nearest.
@@ -172,18 +175,39 @@ def simplest(value: Fraction, digits: int, cut: bool = True) -> Fraction:
     return nearest if low <= nearest <= high else found
 
 
-def _shown(value: Fraction, digits: int) -> Fraction:
+def _last_place(value: Fraction, digits: int) -> int:
+    """The power of ten of the last digit shown for a positive value."""
+    first = exponent(value)
+    last = first - digits + 1
+    # Below 10^4 keep at least one digit after the point: 365.92 to three digits
+    # shows as 365.9.
+    return min(last, -1) if first < _SHOWN_WHOLE else last
+
+
+def _shown(value: Fraction, digits: int) -> tuple[int, int]:
     """The positive `value` truncated to the digits it is shown with."""
-    unit = _TEN ** (exponent(value) - digits + 1)
-    if exponent(value) < _SHOWN_WHOLE and unit > _TENTH:
-        # A number below 10^4 is shown with all its integer digits and one after the
-        # point, however few digits are asked for, so that digit must be its own:
-        # 365.92... to three digits shows as 365.9.
-        unit = _TENTH
-    return value // unit * unit
+    place = _last_place(value, digits)
+    if place < 0:
+        scale = 10 ** -place
+        return value.numerator * scale // value.denominator, scale
+    unit = 10**place
+    return value.numerator // (value.denominator * unit) * unit, 1
 
 
-def _first_convergent_between(value: Fraction, low: Fraction, high: Fraction) -> Fraction:
+def _ends_within(value: Fraction, digits: int) -> bool:
+    """Whether truncation leaves the positive fraction unchanged."""
+    if value.denominator > 1 and value.denominator % 2 and value.denominator % 5:
+        return False
+    place = _last_place(value, digits)
+    if place < 0:
+        # In lowest terms only the denominator needs to divide the scale.
+        return 10 ** -place % value.denominator == 0
+    return value.denominator == 1 and value.numerator % 10**place == 0
+
+
+def _first_convergent_between(
+    value: Fraction, low: tuple[int, int], high: tuple[int, int]
+) -> Fraction:
     """The first continued-fraction convergent of the positive `value` between `low`
     and `high`, inclusive, an interval that must contain `value`.
 
@@ -198,8 +222,8 @@ def _first_convergent_between(value: Fraction, low: Fraction, high: Fraction) ->
     inside.
     """
     top, bottom = value.numerator, value.denominator
-    low_top, low_bottom = low.numerator, low.denominator
-    high_top, high_bottom = high.numerator, high.denominator
+    low_top, low_bottom = low
+    high_top, high_bottom = high
     previous_numerator, numerator = 0, 1
     previous_denominator, denominator = 1, 0
     while bottom:
@@ -276,21 +300,7 @@ def approximated(expression: sp.Basic, context: Context) -> sp.Basic:
     digits = context.precision_digits
     match context.precision:
         case Precision.APPROXIMATE:
-            # Approximate each number as a whole, then round any remaining rationals
-            # (e.g. a coefficient multiplied into a rational).
-            #
-            # The second pass skips what the first rounded, since rounding is not
-            # idempotent: the tolerance is measured from the new value, so it could
-            # reach a simpler rational a whole tolerance away and lose a digit.
-            approximate: set[sp.Rational] = set()
-            expression = rescaled(expression, digits)
-            result = _rounded(
-                _approximated(expression, digits, approximate, rounding=True),
-                digits,
-                approximate,
-            )
-            _note(_atoms(result, sp.Rational), digits)
-            return result
+            return _at_precision(expression, digits)
         case Precision.MIXED:
             approximate = set()
             result = _approximated(expression, digits, approximate)
@@ -300,6 +310,36 @@ def approximated(expression: sp.Basic, context: Context) -> sp.Basic:
             )
             return result
     return expression
+
+
+def _at_precision(expression: sp.Basic, digits: int) -> sp.Basic:
+    """Approximate each number as a whole, then round the remaining rationals.
+
+    The second pass skips what the first rounded. Rounding is not idempotent:
+    the tolerance is measured from the new value and could reach a simpler
+    rational a whole tolerance away.
+    """
+    if isinstance(expression, sp.Rational):
+        result = _rounded(expression, digits)
+        _note((result,), digits)
+        return result
+    if type(expression) is Vector and all(
+        isinstance(e, sp.Rational) for e in expression.args
+    ):
+        # A vector of rationals contains no products to rescale and no compound
+        # numbers to evaluate. Its entries are all the numbers to record.
+        result = _rounded(expression, digits)
+        _note(result.args, digits)
+        return result
+    approximate: set[sp.Rational] = set()
+    expression = rescaled(expression, digits)
+    result = _rounded(
+        _approximated(expression, digits, approximate, rounding=True),
+        digits,
+        approximate,
+    )
+    _note(_atoms(result, sp.Rational), digits)
+    return result
 
 
 def carried(value: sp.Basic, context: Context) -> sp.Basic:
@@ -334,47 +374,45 @@ def carried(value: sp.Basic, context: Context) -> sp.Basic:
     if isinstance(value, sp.Integer) and abs(value.p) < 10**digits:
         # Its own rounding, and the commonest value a loop carries: a counter.
         return value
-    return _numbers_carried(value, _working(context))
+    return _numbers_carried(value, digits)
 
 
 def carried_out(value: sp.Basic, context: Context) -> sp.Basic:
     """`value`, computed under `context`, as handed to a computation at another
     precision, as a function with a local `Precision` setting returns it: under
     Approximate, its numbers rounded to working precision (see `carried`), as the
-    precision's last step, and as it is under any other precision."""
+    precision's last step, and as it is under any other precision.
+
+    Guard digits keep errors from compounding. The manual's
+    `ITERATES(#e^(-x/20), x, 1, 5)` shows `0.953441` at the fourth iterate.
+    Rounding each step to six digits gives `0.953440`.
+    """
     if context.precision is not Precision.APPROXIMATE:
         return value
-    return approximated(value, _working(context))
+    return _at_precision(value, context.precision_digits + GUARD)
 
 
-def _working(context: Context) -> Context:
-    """`context` at working precision, `GUARD` digits past its own."""
-    return context.with_precision(
-        Precision.APPROXIMATE, context.precision_digits + GUARD
-    )
-
-
-def _numbers_carried(value: sp.Basic, working: Context) -> sp.Basic:
-    contained = _elementwise(value, lambda e: _numbers_carried(e, working))
+def _numbers_carried(value: sp.Basic, digits: int) -> sp.Basic:
+    contained = _elementwise(value, lambda e: _numbers_carried(e, digits))
     if contained is not None:
         return contained
     if isinstance(value, Vector):
-        return _vector_carried(value, working)
+        return _vector_carried(value, digits)
     if isinstance(value, sp.Rational):
         # What `approximated` makes of a rational, without walking it as an expression.
-        result = simplest_rational(value, working.precision_digits, exact=True)
-        _note([result], working.precision_digits)
+        result = simplest_rational(value, digits, exact=True)
+        _note([result], digits)
         return result
     if not isinstance(value, sp.Expr) or not _numeric(value):
         return value
     token = _noted.set(None)
     try:
-        rounded = approximated(value, working)
+        rounded = _at_precision(value, digits)
     finally:
         _noted.reset(token)
     if _written_size(value) <= _written_size(rounded):
         return value
-    _note(_atoms(rounded, sp.Rational), working.precision_digits)
+    _note(_atoms(rounded, sp.Rational), digits)
     return rounded
 
 
@@ -390,7 +428,7 @@ def _written_size(value: sp.Basic) -> int:
     return size
 
 
-def _vector_carried(vector: Vector, working: Context) -> Vector:
+def _vector_carried(vector: Vector, digits: int) -> Vector:
     """`_numbers_carried` of a vector: each element carried.
 
     A program carries the vector it builds at every step, so a vector that carrying
@@ -400,7 +438,6 @@ def _vector_carried(vector: Vector, working: Context) -> Vector:
     carried. A made vector is marked too: carried again, its numbers would only be
     rounded a second time, each by up to its tolerance.
     """
-    digits = working.precision_digits
     noted = _noted.get()
     state = vector.__dict__
     known = state.get(_CARRIED_AS)
@@ -409,10 +446,10 @@ def _vector_carried(vector: Vector, working: Context) -> Vector:
     base = state.get(_CARRIED_FROM)
     if base is not None and base[0][0] == digits and base[0][1] is noted:
         # Made by a list function from a vector carried so, with `added` new.
-        if all(_unchanged(element, working) for element in base[1]):
+        if all(_unchanged(element, digits) for element in base[1]):
             state[_CARRIED_AS] = (digits, noted)
             return vector
-    elements = [_numbers_carried(element, working) for element in vector.args]
+    elements = [_numbers_carried(element, digits) for element in vector.args]
     if all(
         new is old or (type(new) is type(old) and new == old)
         for new, old in zip(elements, vector.args, strict=True)
@@ -424,9 +461,9 @@ def _vector_carried(vector: Vector, working: Context) -> Vector:
     return made
 
 
-def _unchanged(element: sp.Basic, working: Context) -> bool:
+def _unchanged(element: sp.Basic, digits: int) -> bool:
     """Whether carrying `element` leaves it as it is (see `_vector_carried`)."""
-    new = _numbers_carried(element, working)
+    new = _numbers_carried(element, digits)
     return new is element or (type(new) is type(element) and new == element)
 
 
@@ -552,7 +589,7 @@ R = TypeVar("R")
 
 #: The approximate numbers produced by the running command, if any, each with the fewest
 #: digits it was made to.
-_noted: ContextVar[dict[Fraction, int] | None] = ContextVar("noted", default=None)
+_noted: ContextVar[dict[tuple[int, int], int] | None] = ContextVar("noted", default=None)
 
 
 def noting_approximations(command: Callable[P, R]) -> Callable[P, R]:
@@ -588,14 +625,14 @@ def _noting() -> Iterator[None]:
 def is_approximation(value: Fraction) -> bool:
     """Whether `value` is an approximation produced by the current command."""
     noted = _noted.get()
-    return noted is not None and value in noted
+    return noted is not None and value.as_integer_ratio() in noted
 
 
 def approximation_digits(value: Fraction) -> int | None:
     """The digits the approximation `value` was made to by the current command, the
     fewest if it was made more than once, or None if it is no approximation."""
     noted = _noted.get()
-    return None if noted is None else noted.get(value)
+    return None if noted is None else noted.get(value.as_integer_ratio())
 
 
 def _note(numbers: Iterable[sp.Rational], digits: int) -> None:
@@ -604,7 +641,7 @@ def _note(numbers: Iterable[sp.Rational], digits: int) -> None:
     if noted is None:
         return
     for number in numbers:
-        value = _fraction(number)
+        value = number.p, number.q
         known = noted.get(value)
         if known is None or digits < known:
             noted[value] = digits
@@ -615,10 +652,6 @@ def _atoms(expression: sp.Basic, kind: type) -> set:
         return expression.atoms(kind)
     except Exception:
         return set()
-
-
-def _fraction(number: sp.Rational) -> Fraction:
-    return Fraction(int(number.p), int(number.q))
 
 
 def _evalf(expression: sp.Basic, digits: int) -> sp.Basic:
@@ -706,16 +739,19 @@ def simplest_rational(
     if isinstance(number, sp.Float):
         value = Fraction(Decimal(str(number)))
         return sp.Rational(simplest(value, digits, cut))
-    rational = sp.Rational(number)
+    rational = number if isinstance(number, sp.Rational) else sp.Rational(number)
     numerator, denominator = int(rational.p), int(rational.q)
+    if exact and denominator == 1 and abs(numerator) < 10**digits:
+        return rational
     if exact and numerator:
         # A SymPy rational is already reduced. Passing its numerator and
         # denominator separately would compute a potentially huge gcd again.
         magnitude = abs(Fraction(rational))
-        if _shown(magnitude, digits) == magnitude:
+        if _ends_within(magnitude, digits):
             return rational
     if numerator.bit_length() + denominator.bit_length() <= _REMEMBERED_BITS:
-        return sp.Rational(*_simplest_ratio(numerator, denominator, digits, cut))
+        p, q = _simplest_ratio(numerator, denominator, digits, cut)
+        return sp.Rational.from_coprime_ints(p, q)
     value = _shortened(numerator, denominator, digits)
     return sp.Rational(simplest(value, digits, cut))
 
@@ -1710,8 +1746,10 @@ def _by_periods(
             return orientation * total
 
     first = value(working, 0)
+    if first is None:
+        return None
     second = value(working + GUARD, 1)
-    if first is None or second is None or not mpmath.isfinite(second):
+    if second is None or not mpmath.isfinite(second):
         return None
     if abs(first - second) > abs(second) * mpmath.mpf(10) ** (-digits):
         return None

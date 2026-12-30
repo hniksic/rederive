@@ -12,6 +12,7 @@ reach, and leaves the expression as written where it isn't.
 from __future__ import annotations
 
 import sympy as sp
+from sympy.core.cache import cacheit
 
 __all__ = [
     "EXPANSION",
@@ -22,6 +23,7 @@ __all__ = [
     "expands_within_reach",
     "explodes",
     "manageable",
+    "operation_count",
 ]
 
 #: Maximum number of terms in an expansion the engine builds where it was not asked to
@@ -31,6 +33,12 @@ __all__ = [
 #: generator give half a million terms) and gcds of numerators nobody asked to expand.
 #: The largest expansion in the corpus is 120 terms, two orders of magnitude below this.
 EXPANSION = 20_000
+
+
+@cacheit
+def operation_count(expression: sp.Basic) -> int:
+    """Share the cost of sizing an expression across bounds and form comparisons."""
+    return sp.count_ops(expression)
 
 
 def manageable(
@@ -69,12 +77,21 @@ def expanded_terms(expression: sp.Basic) -> int:
     arguments are past reach: multiplying out reaches inside them. The count is capped
     at `_CEILING` so that nested powers can't make estimating expensive.
     """
+    if not expression.args:
+        return 1
     if isinstance(expression, sp.Add):
-        return min(sum(expanded_terms(term) for term in expression.args), _CEILING)
+        total = 0
+        for term in expression.args:
+            total += expanded_terms(term)
+            if total >= _CEILING:
+                return _CEILING
+        return total
     if isinstance(expression, sp.Mul):
         total = 1
         for factor in expression.args:
-            total = min(total * expanded_terms(factor), _CEILING)
+            total *= expanded_terms(factor)
+            if total >= _CEILING:
+                return _CEILING
         return total
     if isinstance(expression, sp.Pow) and expression.exp.is_Integer:
         return _power_terms(expression)

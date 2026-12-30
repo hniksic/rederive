@@ -376,10 +376,21 @@ def _collected(
     """
     if not isinstance(expression, sp.Add):
         return expression
+    names = set(variables)
+    # SymPy already combines like monomials with rational coefficients. There
+    # are no other coefficients to collect if every term is of this form.
+    if len(names) == len(variables) and all(
+        factor.is_Rational
+        or factor in names
+        or (factor.is_Pow and factor.base in names and factor.exp.is_Integer)
+        for term in expression.args
+        for factor in sp.Mul.make_args(term)
+    ):
+        return expression
     groups: dict[tuple[tuple[sp.Expr, ...], sp.Expr], list[sp.Expr]] = {}
     for term in expression.args:
         degrees, rest = _degrees(term, variables)
-        kernel, coefficient = _kernel(rest, variables)
+        kernel, coefficient = _kernel(rest, names)
         groups.setdefault((degrees, kernel), []).append(coefficient)
     return sp.Add(
         *(
@@ -391,13 +402,13 @@ def _collected(
     )
 
 
-def _kernel(rest: sp.Expr, variables: tuple[sp.Symbol, ...]) -> tuple[sp.Expr, sp.Expr]:
+def _kernel(rest: sp.Expr, variables: set[sp.Symbol]) -> tuple[sp.Expr, sp.Expr]:
     """What of a term's factors past the powers of the variables still involves them,
     such as `SIN(x)`, and the rest, its coefficient. Terms of different kernels are
     independent and are not collected: `x^2*SIN(x) + x^2` stays two terms."""
     involved, free = [], []
     for factor in sp.Mul.make_args(rest):
-        (involved if factor.free_symbols & set(variables) else free).append(factor)
+        (free if variables.isdisjoint(factor.free_symbols) else involved).append(factor)
     return sp.Mul(*involved), sp.Mul(*free)
 
 

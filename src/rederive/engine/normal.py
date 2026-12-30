@@ -126,6 +126,7 @@ from collections.abc import Callable, Iterator, Sequence
 from itertools import combinations
 
 import sympy as sp
+from sympy.core.cache import cacheit
 from sympy.core.function import AppliedUndef
 from sympy.core.mul import _keep_coeff
 
@@ -165,6 +166,7 @@ from rederive.engine.reach import (
     digits,
     expanded_terms,
     expands_within_reach,
+    operation_count,
 )
 from rederive.engine.roots import (
     Roots,
@@ -452,7 +454,9 @@ class _Writer:
         # A sum of radicals can share an irrational factor. Consider
         # its content on the same footing as expanding the product.
         content = _content(number) if number.is_Add and not number.has(sp.Function) else number
-        return min(number, value, content, _constants_divided(number), key=sp.count_ops)
+        return min(
+            number, value, content, _constants_divided(number), key=operation_count
+        )
 
     # -- products -----------------------------------------------------------
 
@@ -1612,6 +1616,7 @@ def _factored_terms(total: sp.Expr) -> sp.Expr:
     return sp.factor_terms(written).xreplace(back)
 
 
+@cacheit
 def _content(top: sp.Expr) -> sp.Expr:
     if not isinstance(top, sp.Add):
         return top
@@ -1717,7 +1722,7 @@ def _arithmetic(number: sp.Expr) -> sp.Expr | None:
     if not expands_within_reach(number):
         return None
     expanded = sp.expand(number, log=False)
-    if sp.count_ops(expanded) > 2 * sp.count_ops(number) + _GROWTH:
+    if operation_count(expanded) > 2 * operation_count(number) + _GROWTH:
         return None
     rationalized = sp.radsimp(expanded)
     if not expands_within_reach(rationalized):

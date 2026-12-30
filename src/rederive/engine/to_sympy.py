@@ -48,7 +48,9 @@ from sympy.ntheory.factor_ import factorint, perfect_power
 
 from rederive import library
 from rederive.engine import enclosure
-from rederive.engine.approximation import GUARD, approximated, carried_over, rescaled
+from rederive.engine.approximation import (
+    approximated, carried_out, carried_over, rescaled,
+)
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
 from rederive.engine.branches import RealPower, entire
 from rederive.engine.context import (
@@ -5354,7 +5356,7 @@ def _fit(conv: Converter, args: list) -> sp.Basic:
         raise TypeError("not data variables")
     if len(set(variables)) != len(variables):
         raise ValueError("a data variable twice")
-    data = matrix_of(_worked_out(data, conv.context))
+    data = matrix_of(carried_out(data, conv.context))
     if data is None or not all(_one_value(entry) for entry in data):
         raise TypeError("not a data matrix")
     if data.cols != len(variables) + 1:
@@ -5369,9 +5371,9 @@ def _fit(conv: Converter, args: list) -> sp.Basic:
         for row in data.tolist()
     ]
     design, targets = sp.linear_eq_to_matrix(equations, parameters)
-    design = _worked_out(design, conv.context)
-    targets = _worked_out(targets, conv.context)
-    solution = _worked_out(design.solve_least_squares(targets), conv.context)
+    design = carried_out(design, conv.context)
+    targets = carried_out(targets, conv.context)
+    solution = carried_out(design.solve_least_squares(targets), conv.context)
     return expression.subs(dict(zip(parameters, solution)))
 
 
@@ -8598,7 +8600,7 @@ def _sort(conv: Converter, args: list) -> sp.Basic:
             _collected(conv, collection),
             lambda u, v: settled(test.subs({first: u, second: v}, simultaneous=True)),
         )
-    elements = _collected(conv, _worked_out(_one(args), conv.context))
+    elements = _collected(conv, carried_out(_one(args), conv.context))
     for element in elements:
         _sorting_rank(element)
     return Vector(*sorted(elements, key=functools.cmp_to_key(_sorting_order)))
@@ -9045,7 +9047,7 @@ def iterated(
     `step` computes the next iterate. Conversion substitutes values into the converted
     `body`; the evaluator passes its own step, which re-evaluates the body each time.
     """
-    sequence = _sequence(conv, variable, start, rest, step, body)
+    sequence = _sequence(conv, variable, start, rest, step, body, keep=name == "ITERATES")
     if name == "ITERATES":
         return Vector(*sequence)
     if rest:
@@ -9131,8 +9133,10 @@ def _sequence(
     rest: list,
     step: Step | None,
     body: sp.Basic | None,
+    *,
+    keep: bool,
 ) -> list[sp.Basic]:
-    """The iterates, as many as requested.
+    """The iterates, just the last for a finite count unless `keep` is set.
 
     A count that isn't an integer is truncated toward zero, as in Derive:
     `ITERATES(x + 1, x, 0, 5/2)` is `[0, 1, 2]` and `ITERATES(x + 1, x, 0, -5/2)` is
@@ -9170,15 +9174,17 @@ def _sequence(
         except ValueError:
             step = _solved_at_each_value(body, names)
         count = -count
-    iterates = [_state(names, values)]
+    iterates = []
     for left in reversed(range(int(count))):
+        if keep:
+            iterates.append(_state(names, values))
         if left == 0 and len(names) > 1:
             # The last iterate of a system needn't be a vector of values, as when
             # an undecided `IF` chooses it, since nothing is substituted into it.
-            iterates.append(_worked_out(step(names, values), conv.context))
-            break
+            iterates.append(carried_out(step(names, values), conv.context))
+            return iterates
         values = _updated(conv, step, names, values)
-        iterates.append(_state(names, values))
+    iterates.append(_state(names, values))
     return iterates
 
 
@@ -9285,7 +9291,7 @@ def _updated(conv: Converter, step: Step, names: list, values: list) -> list:
     every transcendental head, and SOLVE.MTH's `NEWTONS` over `#e^(x*y)` and
     `ATAN(x*y)` builds a six-deep tower that never reduces to the printed six digits.
     """
-    written = _worked_out(step(names, values), conv.context)
+    written = carried_out(step(names, values), conv.context)
     if len(names) == 1:
         return [written]
     elements = _elements(written)
@@ -9294,25 +9300,10 @@ def _updated(conv: Converter, step: Step, names: list, values: list) -> list:
     return elements
 
 
-def _worked_out(value: sp.Basic, context: Context) -> sp.Basic:
-    """`value` evaluated numerically, in Approximate mode only.
-
-    This is an intermediate value, so it carries guard digits to avoid compounding
-    rounding errors. The manual's `ITERATES(#e^(-x/20), x, 1, 5)` shows `0.953441` at
-    the fourth iterate, not the `0.953440` that rounding each step to six digits gives.
-
-    Exact and Mixed modes stay exact throughout, however large the values grow.
-    """
-    if context.precision is not Precision.APPROXIMATE:
-        return value
-    digits = context.precision_digits + GUARD
-    return approximated(value, context.with_precision(Precision.APPROXIMATE, digits))
-
-
 def _as_shown(value: sp.Basic, context: Context) -> sp.Basic:
     """`value` at displayed precision, used to compare iterates.
 
-    The counterpart of `_worked_out`, which adds guard digits; this removes them. Exact
+    The counterpart of `carried_out`, which adds guard digits; this removes them. Exact
     iterates are returned unchanged.
 
     A number nearer a nonzero integer than a unit of the digit after the last is that
@@ -9756,9 +9747,9 @@ def _row_reduce(conv: Converter, args: list) -> sp.Basic:
     so zero-testing is trivial.
     """
     matrix, *rest = args
-    matrix = _linear(_worked_out(matrix, conv.context))
+    matrix = _linear(carried_out(matrix, conv.context))
     if rest:
-        adjoined = _worked_out(_one(rest), conv.context)
+        adjoined = carried_out(_one(rest), conv.context)
         if isinstance(adjoined, Vector) and not is_matrix(adjoined):
             adjoined = column(adjoined)
         matrix = sp.Matrix.hstack(matrix, _linear(adjoined))
@@ -9781,7 +9772,7 @@ def _rank(conv: Converter, args: list) -> sp.Basic:
     maintainer's decision, made after reviewing Derive's answer; don't change it to follow
     Derive without asking.
     """
-    value = _worked_out(_one(args), conv.context)
+    value = carried_out(_one(args), conv.context)
     _, pivots = reduced_echelon(_linear(value), generic=False)
     return sp.Integer(len(pivots))
 
@@ -9841,18 +9832,12 @@ def _eigenvalues(conv: Converter, args: list) -> sp.Basic:
     as_values = len(args) == 1
     approximate = conv.context.precision is not Precision.EXACT
     try:
-        zeros = sorted(matrix.eigenvals(trig=True), key=sp.default_sort_key)
+        zeros = matrix.eigenvals(trig=True)
     except MatrixError:
         zeros = None
-    if zeros and all(zero.is_number for zero in zeros):
-        from rederive.engine.solving import listed_in_order
-
-        zeros = [row[0] for row in listed_in_order([(zero,) for zero in zeros])]
     if zeros is None or any(zero.has(sp.CRootOf) for zero in zeros):
         return _eigenvalues_by_factors(matrix, variable, as_values, approximate)
-    if as_values:
-        return Vector(*zeros)
-    return Vector(*(sp.Eq(variable, zero, evaluate=False) for zero in zeros))
+    return _listed_eigenvalues(zeros, variable, as_values)
 
 
 def _eigenvalues_by_factors(
@@ -9878,8 +9863,19 @@ def _eigenvalues_by_factors(
             unsolved.append(sp.Eq(factor, 0, evaluate=False))
     if not zeros:
         raise ValueError("no closed form")
+    return _listed_eigenvalues(zeros, variable, as_values, unsolved)
+
+
+def _listed_eigenvalues(
+    zeros: Iterable[sp.Basic],
+    variable: sp.Symbol,
+    as_values: bool,
+    unsolved: Sequence[sp.Basic] = (),
+) -> Vector:
+    """Order only the zeros being returned. Ordering numbers evaluates each one,
+    which can be expensive for roots given implicitly."""
     ordered = sorted(zeros, key=sp.default_sort_key)
-    if all(zero.is_number for zero in ordered):
+    if ordered and all(zero.is_number for zero in ordered):
         from rederive.engine.solving import listed_in_order
 
         ordered = [row[0] for row in listed_in_order([(zero,) for zero in ordered])]
@@ -10590,7 +10586,7 @@ def _null_space(conv: Converter, args: list) -> sp.Basic:
     as written. In Approximate mode the entries are evaluated numerically first, as for
     `ROW_REDUCE`.
     """
-    matrix = _linear(_worked_out(_one(args), conv.context))
+    matrix = _linear(carried_out(_one(args), conv.context))
     echelon, pivots = reduced_echelon(matrix, generic=True, samples=conv.samples)
     free = [col for col in range(matrix.cols) if col not in pivots]
     if not free:

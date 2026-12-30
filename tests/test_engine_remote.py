@@ -16,6 +16,7 @@ import pickle
 import signal
 import threading
 import time
+from dataclasses import replace
 
 import psutil
 import pytest
@@ -228,6 +229,17 @@ async def test_a_deeply_nested_expression_goes_through_the_child(remote, text, a
     session = Session(runner=remote)
     session.author(text)
     assert (await session.simplify("#1")).text == answer
+
+
+def test_pickling_preserves_shared_and_distinct_leaves():
+    vector = tree("[pi, pi, pi]")
+    leaf = vector.children[0]
+    original = replace(vector, children=(leaf, replace(leaf), leaf))
+    restored = pickle.loads(pickle.dumps(original))
+    assert restored == original
+    first, second, third = restored.children
+    assert first is third
+    assert first is not second
 
 
 def test_a_deep_tree_is_pickled_on_a_small_stack():

@@ -698,14 +698,24 @@ forgotten(holds.cache_clear)
 #: cheap steps fail.
 _SIMPLIFIED_OPERATIONS = 400
 
+
+@lru_cache(maxsize=32)
+def _cancelled(expression: sp.Basic) -> sp.Basic:
+    """Several proof steps can produce exactly the same input to cancellation."""
+    return sp.cancel(sp.together(expression))
+
+
+forgotten(_cancelled.cache_clear)
+
+
 #: Cheap exact steps tried before `sympy.simplify`: put over a common denominator,
 #: plain and after expanding special functions, rewriting trigonometric and hyperbolic
 #: functions as exponentials, or rationalizing denominators.
 _ZERO_STEPS: tuple[Rewrite, ...] = (
-    lambda d: sp.cancel(sp.together(d)),
-    lambda d: sp.cancel(sp.together(sp.expand_func(d))),
-    lambda d: sp.cancel(sp.together(d.rewrite(sp.exp))),
-    lambda d: sp.cancel(sp.together(rationalized(sp.together(d)))),
+    _cancelled,
+    lambda d: _cancelled(sp.expand_func(d)),
+    lambda d: _cancelled(d.rewrite(sp.exp)),
+    lambda d: _cancelled(rationalized(sp.together(d))),
 )
 
 
@@ -726,7 +736,7 @@ def proved_zero(difference: sp.Basic) -> bool:
     except Exception:
         return False
     simplified = attempt(difference, sp.simplify)
-    if simplified is None:
+    if simplified is None or simplified == difference:
         return False
     return simplified == 0 or any(
         attempt(simplified, step) == 0 for step in _ZERO_STEPS
