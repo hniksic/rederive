@@ -29,6 +29,8 @@ This module offers:
 
 from __future__ import annotations
 
+from enum import Enum, auto
+
 from rederive.engine.boundary import Amount, PlotForm, Result
 from rederive.engine.context import (
     Angle,
@@ -150,24 +152,88 @@ def decomposes(node: Node) -> bool:
     return False
 
 
-def expansion_needs_amount(node: Node, context: Context | None = None) -> bool:
-    """Whether `node` is a quotient or contains a root sum over a fixed polynomial.
+class _Position(Enum):
+    """Where Expand encounters a name, including through an assignment."""
 
-    Like Derive, Expand asks about a denominator only at the top level, as in
-    `x^2/x` but not `2/x + 1/x`. A ROOT_SUM can be one term of an antiderivative,
-    so look for it throughout the expression.
+    SCALAR = auto()
+    OPERAND = auto()
+    ROOT_SUMS_ONLY = auto()
+    SELECTED_LOG = auto()
+    NESTED_LOG = auto()
+
+
+def expansion_needs_amount(node: Node, context: Context | None = None) -> bool:
+    """Whether an expansion amount can affect a fraction, root sum or logarithm.
+
+    As in the original, Expand asks about a denominator only at the top level, as in
+    `x^2/x` but not `2/x + 1/x`. Root sums and complex logarithms can be terms of an
+    antiderivative. A complex declaration alone suffices for a selected logarithm.
     """
     if node.kind is Kind.BINOP and node.value == "/":
         return True
-    pending = [node]
+    pending = [(node, _Position.SCALAR)]
+    visited: set[tuple[str, _Position]] = set()
     while pending:
-        part = pending.pop()
-        if part.kind is Kind.CALL and len(part.children) == 4:
-            head, polynomial, variable, _ = part.children
-            if head.value == "ROOT_SUM" and _fixed_polynomial(polynomial, variable, context):
+        part, position = pending.pop()
+        in_log = position in (_Position.SELECTED_LOG, _Position.NESTED_LOG)
+        children = part.children
+        if in_log and _negative_square_root(part):
+            return True
+        if part.kind is Kind.NAME:
+            name = str(part.value)
+            if in_log and name == "#i":
                 return True
-        pending.extend(part.children)
+            if context and name not in CONSTANTS and (name, position) not in visited:
+                visited.add((name, position))
+                if (value := context.assigned(name)) is not None:
+                    pending.append((value, position))
+                elif position is _Position.SELECTED_LOG and (
+                    context.domain(name).kind is DomainKind.COMPLEX
+                ):
+                    return True
+            continue
+        if part.kind is Kind.CALL:
+            head, children = children[0], children[1:]
+            if head.value == "ROOT_SUM" and len(children) == 3:
+                if _fixed_polynomial(children[0], children[1], context):
+                    return True
+                # The root can be nonreal. Only nested root sums can be expanded here.
+                position = _Position.ROOT_SUMS_ONLY
+            if head.value in ("LN", "LOG"):
+                if position is _Position.SCALAR:
+                    position = _Position.SELECTED_LOG
+                elif position is _Position.OPERAND:
+                    position = _Position.NESTED_LOG
+        if position is _Position.SCALAR and part.kind not in (
+            Kind.VECTOR, Kind.SET, Kind.REL, Kind.ASSIGN, Kind.FUNDEF,
+        ):
+            position = _Position.OPERAND
+        if part.kind is Kind.BINOP and part.value == "^" and not in_log:
+            # Root sums are substituted even in exponents. Logarithms are left alone.
+            base, exponent = children
+            pending.append((exponent, _Position.ROOT_SUMS_ONLY))
+            pending.append((base, position))
+        else:
+            pending.extend((child, position) for child in children)
     return False
+
+
+def _negative_square_root(node: Node) -> bool:
+    """A square root of a written negative number, as SQRT or a half power."""
+    if node.kind is Kind.CALL and len(node.children) == 2:
+        head, base = node.children
+        if head.value != "SQRT":
+            return False
+    elif node.kind is Kind.BINOP and node.value == "^":
+        base, power = node.children
+        if power.kind is not Kind.BINOP or power.value != "/":
+            return False
+        top, bottom = power.children
+        if top.value != "1" or bottom.value != "2":
+            return False
+    else:
+        return False
+    return base.kind is Kind.UNOP and base.value == "-" and decomposes(base)
 
 
 def _fixed_polynomial(polynomial: Node, variable: Node, context: Context | None) -> bool:

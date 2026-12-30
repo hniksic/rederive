@@ -169,12 +169,11 @@ AMOUNT = Menu(
 #: (`tUring`) or by Gram-Schmidt (`scHmidt`), rather than factor its elements.
 MATRIX_AMOUNTS = ("tUring", "scHmidt")
 
-#: How far Expand factors a denominator for partial fractions or a polynomial
-#: in a root sum.
+#: Expand can split a fraction, a sum over roots or a complex logarithm.
 EXPAND_AMOUNT = Menu(
     "EXPAND: Amount:",
     tuple(word for word in AMOUNT.words if word not in MATRIX_AMOUNTS),
-    message=AMOUNT.message,
+    message="Select amount of expansion",
 )
 
 #: The eight Calculus commands. Each asks for an expression and a variable before its own

@@ -30,6 +30,7 @@ from rederive.syntax.names import BINDING_THROUGHOUT
 __all__ = [
     "evaluated_names",
     "expression_variables",
+    "free_symbols",
     "relation_in",
     "relation_of",
     "variables_in",
@@ -99,10 +100,10 @@ def evaluated_names(node: Node, context: Context) -> tuple[sp.Basic, frozenset[s
 
 def variables_in(value: sp.Basic, inert: frozenset[str] = frozenset()) -> list[str]:
     """The names of the variables in `value`, leaving out the names in `inert`."""
-    return _variables(_free(value), inert)
+    return _variables(free_symbols(value), inert)
 
 
-def _free(value: sp.Basic) -> set[sp.Basic]:
+def free_symbols(value: sp.Basic) -> set[sp.Basic]:
     """The free symbols of `value`, where the variable of a summation, generated vector
     or other binding call that stands is bound in its body, as sympy's own `Sum` binds
     its index: `PRODUCT(1 - 1/v_ SUB 1, v_, FACTORS(n))` holds only `n`."""
@@ -112,7 +113,7 @@ def _free(value: sp.Basic) -> set[sp.Basic]:
 
 
 def _unbound(value: sp.Basic) -> set[sp.Basic]:
-    """`_free`, by a walk."""
+    """`free_symbols`, by a walk."""
     if _binds(value):
         places, indexes = binding_parts(value)
         bound = {getattr(symbol, "name", None) for symbol in indexes}

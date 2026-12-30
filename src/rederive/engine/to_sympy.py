@@ -1856,9 +1856,16 @@ class Converter:
         bound = frozenset(str(n.value) for n in names if n.kind is Kind.NAME)
         outer = self.held
         self.held = outer | bound
+        context = self.context
         try:
+            if head.value == "ROOT_SUM" and index.kind is Kind.NAME and len(arguments) == 3:
+                # The root is complex throughout, including in the summand.
+                domains = {**context.domains, str(index.value): Domain(DomainKind.COMPLEX)}
+                self.context = replace(context, domains=domains)
+                return [self.convert(argument) for argument in arguments]
             body = self.convert(arguments[0])
         finally:
+            self.context = context
             self.held = outer
         return [body, *(self.convert(argument) for argument in arguments[1:])]
 
@@ -6276,7 +6283,7 @@ def _terms(conv: Converter, args: list) -> sp.Basic:
     order = conv.context.order
     if rest:
         amount, variables = _amount_and_variables(rest, expanding=True)
-        value = expanded_expression(value, amount, variables, order=order)
+        value = expanded_expression(value, amount, variables, context=conv.context)
         order = _expansion_order(variables, order)
     if is_logical(value):
         if isinstance(value, (sp.And, sp.Or, sp.Not, sp.Xor, sp.Implies, sp.Equivalent)):

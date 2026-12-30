@@ -796,7 +796,8 @@ class Command:
     """What differs between Factor and Expand, which ask the same questions.
 
     `needs_amount` says whether to ask for the amount: Factor asks unless the
-    expression is a number, and Expand asks for a quotient or a root sum.
+    expression is a number, and Expand asks for a quotient, root sum or
+    complex logarithm.
     """
 
     #: The command word in prompts and in the amount menu title.

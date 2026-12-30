@@ -5366,7 +5366,7 @@ def _factor_head(name: str, args: list, context: Context) -> sp.Basic:
             variables.append(argument.name)
     if expanding:
         return expanded_expression(
-            target, amount or DEFAULT_AMOUNT, variables, order=context.order
+            target, amount or DEFAULT_AMOUNT, variables, context=context
         )
     if amount in MATRIX_AMOUNTS:
         product = matrix_product(target, amount, samples=Converter(context).samples)

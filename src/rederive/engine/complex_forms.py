@@ -520,15 +520,18 @@ def _as_exponential(power: sp.Pow) -> sp.Basic:
     return sp.exp(sp.expand(power.exp * sp.log(power.base)))
 
 
-def _phase(argument: sp.Basic) -> sp.Basic | None:
-    """Keep both coordinates when the point can cross the negative real axis."""
-    parts = plain_parts(argument)
-    if parts is None:
-        return None
-    real, imaginary = parts
+def phase_of_parts(real: sp.Basic, imaginary: sp.Basic) -> sp.Basic:
+    """Measure from the imaginary axis when the ordinate has a known nonzero sign.
+
+    Keep both coordinates when the ordinate can vanish. On the negative real axis
+    the principal phase is pi, even when approaching from below would give -pi.
+    """
     if real == 0:
         return sp.pi * sp.sign(imaginary) / 2
-    return sp.atan2(imaginary, real)
+    phase = sp.atan2(imaginary, real)
+    if isinstance(phase, sp.atan2) and (side := positivity.sign(imaginary)):
+        return side * (sp.pi / 2 - sp.atan(real / (side * imaginary)))
+    return phase
 
 
 def _is_complex_constant(expression: sp.Basic) -> bool:
@@ -597,8 +600,8 @@ def head(node: sp.Basic) -> sp.Basic:
     if isinstance(node, (sp.re, sp.im)):
         return bounded(node, _parts_of_powers)
     if isinstance(node, sp.arg):
-        phase = _phase(node.args[0])
-        return node if phase is None else phase
+        parts = plain_parts(node.args[0])
+        return node if parts is None else phase_of_parts(*parts)
     if _is_complex_constant(node):
         return bounded(node, _principal_value)
     if _is_complex_power(node) or (_is_off_the_line(node) and node.exp.q == 2):

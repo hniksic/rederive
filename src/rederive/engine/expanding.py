@@ -20,11 +20,12 @@ expansion instead: long division if the numerator's degree allows, then factorin
 denominator by the *amount*, then splitting the proper part over the factors by
 undetermined coefficients or from the roots. Complex allows linear factors even at
 nonreal roots. For a ROOT_SUM, raDical and Complex ask for the corresponding
-explicit sum, with conjugate logarithms paired under raDical.
+explicit sum, with conjugate logarithms paired under raDical. Complex also
+separates the real and imaginary parts of existing complex logarithms.
 
-Exponents are never expanded: `2^(x + 1)` is not `2*2^x` to Derive. Trigonometric,
-exponential and logarithmic expansion belong to the Trigonometry and Exponential
-options, per the manual.
+Exponents are never expanded: `2^(x + 1)` stays intact instead of becoming `2*2^x`.
+Per the manual, the direction settings control trigonometric identities and the
+splitting of logarithms of products.
 
 Every transformation runs inside a `try` and a failure keeps the previous form, so
 like Simplify this never turns a valid entry into an error.
@@ -39,10 +40,14 @@ import sympy as sp
 
 from rederive.engine import cubics
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount
+from rederive.engine.context import Context
 from rederive.engine.factoring import Finish, factored_expression
-from rederive.engine.ordering import ORDER_LIST, main_order
+from rederive.engine.ordering import main_order
+from rederive.engine.reach import manageable
 from rederive.engine.root_expansion import expanded_sum
+from rederive.engine.scopes import binds_values
 from rederive.engine.shape import attempt, distributed
+from rederive.engine.variables import free_symbols
 
 __all__ = ["EXPAND_AMOUNTS", "expanded_expression"]
 
@@ -56,13 +61,13 @@ def expanded_expression(
     amount: Amount = DEFAULT_AMOUNT,
     variables: Sequence[str] = (),
     finish: Finish | None = None,
-    order: Sequence[str] = ORDER_LIST,
+    context: Context | None = None,
 ) -> sp.Basic:
     """`expression` written as a sum, about `variables`.
 
     `variables` names the expansion variables in the order chosen. Empty means all of
-    them, per the manual, unlike in `factoring`, where empty lets sympy pick. `order`
-    is the session's order list, used to order "all of them".
+    them, per the manual, unlike in `factoring`, where empty lets sympy pick. `context`
+    supplies the variable order and the settings for simplifying logarithms.
 
     Each scalar in the expression is expanded and then passed through `finish`, so
     rounding applies to the terms rather than to the original. A logical formula is
@@ -70,7 +75,7 @@ def expanded_expression(
 
     Never raises on output of the conversion layer; a failed rewrite is skipped.
     """
-    request = _Request(amount, tuple(variables), finish, tuple(order))
+    request = _Request(amount, tuple(variables), finish, context or Context())
     return distributed(
         expression, lambda scalar: _leaf(scalar, request), _disjunctive
     )
@@ -92,14 +97,20 @@ class _Request:
     amount: Amount
     variables: tuple[str, ...]
     finish: Finish | None
-    order: tuple[str, ...]
+    context: Context
 
 
 def _leaf(expression: sp.Basic, request: _Request) -> sp.Basic:
     """One scalar, expanded about the chosen variables it contains."""
     if not isinstance(expression, sp.Expr):
         return expression
-    variables = _generators(expression, request.variables, request.order)
+    variables = _generators(expression, request.variables, request.context.order)
+    if request.amount is Amount.COMPLEX and expression.has(sp.log):
+        # Substitute roots last so each resulting logarithm can be selected separately.
+        chosen = set(variables) if request.variables else None
+        expression = attempt(
+            expression, lambda e: _complex_logs(e, chosen, request.context)
+        )
     if variables:
         expression = attempt(
             expression, lambda e: _expanded(e, variables, request.amount)
@@ -112,6 +123,69 @@ def _leaf(expression: sp.Basic, request: _Request) -> sp.Basic:
         }
         expression = attempt(expression, lambda e: e.xreplace(replacements))
     return request.finish(expression) if request.finish else expression
+
+
+def _complex_logs(
+    expression: sp.Expr, chosen: set[sp.Symbol] | None, context: Context
+) -> sp.Expr:
+    """Split visible complex logarithms outside bound expressions and exponents.
+
+    A complex declaration alone warrants introducing coordinates only when expanding
+    the logarithm itself. Multiplying out `(x + 1)^2*LN(x)` should keep `LN(x)` intact.
+    """
+    def split(node: sp.Expr) -> sp.Expr:
+        if not node.has(sp.log) or isinstance(node, (*_BOUND, sp.exp)) or binds_values(node):
+            return node
+        if chosen is not None and not node.free_symbols.intersection(chosen):
+            return node
+        selected = node is expression
+        if node.is_Pow:
+            args = (split(node.base), node.exp)
+        else:
+            args = tuple(split(arg) for arg in node.args)
+        if args != node.args:
+            node = node.func(*args)
+        if isinstance(node, sp.log) and (selected or node.has(sp.I)):
+            return attempt(node, lambda log: _split_log(log, context))
+        return node
+
+    return split(expression)
+
+
+def _split_log(logarithm: sp.log, context: Context) -> sp.Expr:
+    """Reduce the log of the modulus before Expand multiplies out its argument."""
+    # Both modules use the normal form, which imports _BOUND from this module.
+    from rederive.engine.complex_forms import phase_of_parts, plain_parts
+    from rederive.engine.scalars import scalar_form
+
+    (z,) = logarithm.args
+    coordinates = {
+        s: sp.re(s) + sp.I * sp.im(s)
+        for s in free_symbols(z)
+        if s.is_complex and s.is_real is None
+    }
+    if not z.has(sp.I):
+        if not coordinates or not manageable(z):
+            return logarithm
+        # Take the modulus of each factor before multiplying out. Only the modulus
+        # distributes over products and powers. Keep the principal phase of the whole.
+        if z.is_Mul or (z.is_Pow and z.exp.is_Integer):
+            modulus = sp.Mul(*(sp.Abs(f) for f in sp.Mul.make_args(z)))
+            return scalar_form(sp.log(modulus), context) + sp.I * sp.arg(z)
+    z = z.xreplace(coordinates)
+    if not manageable(z):
+        return logarithm
+    parts = plain_parts(z) or plain_parts(sp.expand_mul(z, deep=False))
+    if parts is None:
+        return logarithm
+    x, y = parts
+    square = x**2 + y**2
+    if not manageable(square):
+        return logarithm
+    real = sp.log(sp.Abs(y)) if x == 0 else sp.log(square) / 2
+    if square.is_rational_function():
+        real = scalar_form(real, context)
+    return real + sp.I * phase_of_parts(x, y)
 
 
 def _generators(
@@ -130,7 +204,7 @@ def _generators(
     # aren't variables.
     free = {
         symbol.name: symbol
-        for symbol in expression.free_symbols
+        for symbol in free_symbols(expression)
         if type(symbol) is sp.Symbol
     }
     chosen = variables if variables else main_order(free, order)
@@ -244,7 +318,7 @@ def _frozen(
         if not exponent.is_Number:
             exponent = _held(exponent, held)
         return sp.Pow(_frozen(base, variables, held), exponent)
-    if isinstance(expression, _BOUND):
+    if isinstance(expression, (*_BOUND, sp.exp)) or binds_values(expression):
         return _held(expression, held)
     if expression.args:
         return expression.func(

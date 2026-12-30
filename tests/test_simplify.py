@@ -3559,6 +3559,16 @@ def test_an_assigned_variable_is_replaced_by_its_value():
     assert simp("u + u", context) == "4*w"
 
 
+def test_a_root_sum_does_not_assume_its_variable_is_real():
+    # At a = 1 each logarithm has imaginary part pi. The real-variable identity
+    # LN(t^2) = 2*LN(ABS(t)) would lose both phases before the roots are known.
+    assert simp("ROOT_SUM(t^2 + a, t, LN(t^2))") == "ROOT_SUM(a + t^2, t, LN(t^2))"
+    definition = Definition.of(parse("f(u) := ROOT_SUM(u^2 + a, u, LN(u^2))"))
+    assert simp("f(t)", Context(functions={"f": definition})) == (
+        "ROOT_SUM(a + t^2, t, LN(t^2))"
+    )
+
+
 def test_a_bound_name_survives_an_assignment_wherever_the_head_binds_it():
     """A root sum binds its variable in both the polynomial and the summand.
 

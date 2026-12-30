@@ -3071,6 +3071,17 @@ class _Evaluator(Converter):
             if names is None:
                 return self._unbound(name, arguments, index)
         inner = self._scope(name, names, shadowed, dummy)
+        if name == "ROOT_SUM" and len(rest) == 1 and not isinstance(index, Vector):
+            # A polynomial's roots need not belong to the domain of the worksheet
+            # name. Bind the same complex symbol in the polynomial and the summand.
+            (variable,) = names
+            root = sp.Symbol(variable, complex=True)
+            if type(index) is sp.Symbol:
+                inner = _at(inner, {index: root})
+            else:
+                # A singleton interval can make the outer name a number.
+                inner = replace(inner, bindings={**inner.bindings, variable: root})
+            index = root
         evaluator = self.within(inner)
         outer = evaluator if name in BINDING_THROUGHOUT else self
         limits = [_value_of(outer.convert(argument)) for argument in rest]

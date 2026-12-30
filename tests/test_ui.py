@@ -671,8 +671,7 @@ async def test_a_name_that_is_no_variable_is_refused(app):
 
 # -- Expand, which asks the same three questions ------------------------------
 #
-# Expand shares Factor's flow, but asks for an amount only for a ratio or an
-# expression containing a root sum.
+# Expand asks for an amount for a ratio, a root sum or a complex logarithm.
 
 
 async def test_expand_asks_for_the_expression_and_answers(app):
@@ -711,7 +710,7 @@ async def test_a_ratio_is_asked_about_and_a_polynomial_is_not(app):
         assert band(app) == [
             " EXPAND: Amount: Trivial Squarefree Rational raDical Complex"
         ]
-        assert message(app) == "Select amount of factoring"
+        assert message(app) == "Select amount of expansion"
         assert highlighted_menu_option(app) == "Rational"
         await pilot.press("r")
         assert entries(app)[-1] == "1/(2*(x - 1)) - 1/(2*(x + 1))"
@@ -728,6 +727,14 @@ async def test_expand_asks_for_an_amount_on_a_selected_root_sum(app):
         assert highlighted_menu_option(app) == "Rational"
         await pilot.press("d")
         assert entries(app)[-1] == "(y + 1)^2 + LN(x^2 + 1)"
+        assert annotation(app) == "Expd(#1')"
+
+
+async def test_expand_complex_can_split_a_selected_logarithm(app):
+    async with app.run_test() as pilot:
+        authored(app, "y + LN(x - #i)")
+        await pilot.press("right", "end", "e", "enter", "c")
+        assert entries(app)[-1] == "y + (LN(x^2 + 1)/2 + #i*ATAN(x) - #i*pi/2)"
         assert annotation(app) == "Expd(#1')"
 
 
@@ -754,7 +761,7 @@ async def test_the_variables_come_before_the_amount(app):
         await pilot.press("x", "enter")
         # Ending the variable list is what brings the amount menu up.
         await pilot.press("enter")
-        assert message(app) == "Select amount of factoring"
+        assert message(app) == "Select amount of expansion"
         await pilot.press("r")
         assert entries(app)[-1] == "x^2/(a^2 - 1) + 2*x/(a^2 - 1) + 1/(a^2 - 1)"
 

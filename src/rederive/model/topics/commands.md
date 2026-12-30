@@ -27,8 +27,7 @@ Commands use the highlighted expression unless you specify another one.
 
 ## Factoring and expanding
 
-When Factor or Expand asks for an amount, choose how far to factor. Each choice includes
-the previous ones.
+Factor and Expand share the following amounts. Each includes the previous ones.
 
 | Amount | Effect |
 |---|---|

@@ -546,7 +546,7 @@ def test_a_sum_over_the_roots_of_a_polynomial_converts_back_from_its_bound_form(
     the second argument. Reading back must rebuild the `RootSum` itself, since a sum
     reassembled from its parts is a different object that prints differently.
     """
-    x, t = sp.Symbol("x", real=True), sp.Symbol("t", real=True)
+    x, t = sp.Symbol("x", real=True), sp.Symbol("t", complex=True)
     summed = convert("ROOT_SUM(t^3 + t + 1, t, t*LN(x - t))")
     assert summed == sp.RootSum(t**3 + t + 1, sp.Lambda(t, t * sp.log(x - t)), t)
     assert roundtrip("ROOT_SUM(t^3 + t + 1, t, t*LN(x - t))") == (
