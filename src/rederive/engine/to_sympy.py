@@ -45,6 +45,7 @@ from sympy.integrals import meijerint as sympy_meijerint
 from sympy.logic.boolalg import Boolean, BooleanAtom, BooleanFunction
 from sympy.matrices.exceptions import MatrixError
 from sympy.ntheory.factor_ import factorint, perfect_power
+from sympy.polys.matrices import DomainMatrix
 
 from rederive import library
 from rederive.engine import enclosure
@@ -7978,7 +7979,29 @@ def _determinant(conv: Converter, args: list) -> sp.Basic:
     value = _one(args)
     if _symbolic_matrix(value):
         return sp.Determinant(value).doit()
-    return _square(value).det()
+    matrix = _square(value)
+    # Inspect the original entries to avoid converting every rational back from QQ.
+    entries = (entry for row in value.args for entry in row.args)
+    if not all(isinstance(entry, sp.Rational) for entry in entries):
+        return matrix.det()
+    d = matrix.to_DM()
+    # The strongly connected components put d in block triangular form by the
+    # same permutation of rows and columns, so only the diagonal blocks matter.
+    blocks = d.scc()
+    if len(blocks) == 1:
+        return _block_determinant(d)
+    return sp.Mul(*(_block_determinant(d.extract(b, b)) for b in blocks))
+
+
+def _block_determinant(block: DomainMatrix) -> sp.Rational:
+    """The determinant of a ZZ or QQ block by integer elimination."""
+    if block.domain.is_ZZ:
+        return block.domain.to_sympy(block.det())
+    # num = den * block, with one denominator per row on the diagonal.
+    den, num = block.clear_denoms_rowwise(convert=True)
+    # SymPy issue, still in 1.15.0rc3: a zero row leaves QQ(1) in
+    # the ZZ matrix den, so den.det() can raise TypeError.
+    return sp.Rational(num.det(), math.prod(den.diagonal()))
 
 
 def _trace(conv: Converter, args: list) -> sp.Basic:

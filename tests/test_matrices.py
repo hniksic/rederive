@@ -14,6 +14,7 @@ import time
 import pytest
 import sympy as sp
 from simplifying import declared, declaring, parse, simp
+from sympy.polys.matrices import DomainMatrix
 
 from rederive.engine.computing import Context, Definition, StepLimitExceeded
 from rederive.engine.matrix_factoring import reduced_echelon
@@ -195,6 +196,21 @@ def test_a_singular_matrix_inverse_comes_back_unsimplified():
     assert simp(singular) == singular
 
 
+def test_determinant_limits_dense_elimination_to_diagonal_blocks(monkeypatch):
+    # Rows and columns 1 and 3 form one block, 2 and 4 the other. Eliminating
+    # across blocks can take seconds even when each block is only 2 by 2.
+    det = DomainMatrix.det
+    sizes = []
+
+    def block_det(matrix):
+        sizes.append(matrix.shape[0])
+        return det(matrix)
+
+    monkeypatch.setattr(DomainMatrix, "det", block_det)
+    assert simp("DET([[1/2,9,2,0],[0,2,0,1],[1,0,3,7],[0,1,0,3]])") == "-5/2"
+    assert max(sizes, default=0) <= 2
+
+
 # -- vectors and matrices -----------------------------------------------------
 
 VECTORS = [
@@ -202,6 +218,12 @@ VECTORS = [
     ("[2, a, 5] . [2*a, 3, -1]", "7*a - 5"),
     ("[2, 3]*[4, 5]", "23"),
     ("DET([[1, 2], [3, 4]])", "-2"),
+    ("DET([[0, 2, 1], [3, 4, 5], [6, 7, 8]])", "9"),
+    ("DET([[1, 2], [2, 4]])", "0"),
+    ("DET([[1/2, 1/3], [1/5, 1/4]])", "7/120"),
+    ("DET([[0, 0, 0], [1, 1, 1], [0, 1/2, 1]])", "0"),
+    ("DET([[1/2, 3], [0, -2/3]])", "-1/3"),
+    ("DET([[0, 0], [1, 2]])", "0"),
     ("TRACE([[1, 2], [3, 4]])", "5"),
     ("DIMENSION([1, 2, 3])", "3"),
     ("[[1, 2], [3, 4]]`", "[[1, 3], [2, 4]]"),
