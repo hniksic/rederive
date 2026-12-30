@@ -54,7 +54,7 @@ from sympy.core.relational import Relational
 from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.logic.boolalg import Boolean, BooleanAtom, BooleanFunction
 
-from rederive.engine.branches import RealPower, fixed_sheets
+from rederive.engine.branches import RealPower, entire, fixed_sheets, phases_at_cut
 from rederive.engine.approximation import approximated, noting_approximations
 from rederive.engine.boundary import DEFAULT_AMOUNT, Amount, Result
 from rederive.engine.context import (
@@ -4424,6 +4424,56 @@ def _limit_at_both_infinities(head: sp.Limit) -> sp.Basic:
     return head
 
 
+# SymPy issue, still in 1.15.0rc3: the left limits of arg(-1 + I*y) and
+# atan2(sin(y), -1) at zero are pi instead of -pi.
+def _limit_at_cut(head: sp.Limit) -> sp.Basic | None:
+    """Follow a phase to the negative real axis from the side its path takes.
+
+    An analytic ordinate with a nonzero leading coefficient has an isolated
+    zero. Its sign on each side follows from the parity of the order. For a
+    fixed abscissa distinguish zero explicitly: the phase of x + i*y tends
+    to +/-pi/2 there, even when x is a nonnegative parameter such as a^2.
+
+    Inside a larger expression keep the whole angle for cancellations. Measure
+    it from the imaginary axis, dividing by the ordinate only off the endpoint.
+    """
+    expression, variable, point, direction = head.args
+    replacements = {}
+    for phase, x, y in phases_at_cut(expression, {variable: point}):
+        if not (real_where_defined(x) and real_where_defined(y)):
+            return head
+        t = sp.Dummy(real=True)
+        shifted = y.subs(variable, point + t)
+        if not manageable(shifted):
+            return head
+        if not entire(shifted, shifted.free_symbols) and not (
+            shifted.free_symbols == {t} and shifted.is_rational_function(t)
+        ):
+            return head
+        coefficient, order = shifted.leadterm(t)
+        sign = positivity.sign(coefficient)
+        if not sign or not (order.is_Integer and order.is_positive):
+            return head
+        if phase == expression and not x.has(variable):
+            angle = sign * sp.pi
+            if order.is_odd:
+                if str(direction) == "+-":
+                    angle = PlusMinus(sp.pi)
+                elif str(direction) == "-":
+                    angle = -angle
+            return sp.Piecewise((0, x > 0), (angle, x < 0), (angle / 2, True))
+        # A parameter in the quotient can change its order of vanishing.
+        # For instance, (a^2 + y)/y tends to 1 at a = 0 only.
+        if x.free_symbols - {variable}:
+            return head
+        replacements[phase] = sp.pi * sp.sign(y) / 2 - sp.atan(x / y)
+    if not replacements:
+        return None
+    beside = expression.xreplace(replacements)
+    answer = _limit(sp.Limit(beside, variable, point, dir=direction))
+    return head if answer.has(sp.Limit) else answer
+
+
 def _limit(head: sp.Limit) -> sp.Basic:
     """A limit, taken over the closed forms of the sums and products inside it.
 
@@ -4475,6 +4525,13 @@ def _limit(head: sp.Limit) -> sp.Basic:
     geometric = _geometric_terms_limit(expression, variable, point)
     if geometric is not None:
         return geometric
+    if point.is_real and expression.has(sp.arg, sp.atan2):
+        try:
+            phase_limit = _limit_at_cut(head)
+        except Exception:
+            return head
+        if phase_limit is not None:
+            return phase_limit
     closed = _closed_forms(expression)
     constant, varying = sp.S.One, closed
     try:

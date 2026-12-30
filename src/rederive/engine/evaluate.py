@@ -78,7 +78,7 @@ from sympy.logic.boolalg import BooleanAtom, BooleanFunction
 from rederive import library
 from rederive.engine import reach
 from rederive.engine.approximation import approximated, carried, carried_out
-from rederive.engine.branches import RealPower, fixed_sheets
+from rederive.engine.branches import RealPower, fixed_sheets, phases_at_cut
 from rederive.engine.context import (
     CLEARED,
     CLEARED_SETTING,
@@ -6887,6 +6887,8 @@ def substitutable(value: sp.Basic, written: Mapping[sp.Basic, sp.Basic]) -> bool
         if any(isinstance(point, Vector) for point in points):
             return True
         if not fixed_sheets(value, written) or not _divisors_nonzero(value, written):
+            return False
+        if any(phases_at_cut(value, written)):
             return False
         return all(
             _away(jump.subs(written), integer)

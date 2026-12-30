@@ -9,7 +9,7 @@ multiplication internally.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 import sympy as sp
 
@@ -145,6 +145,29 @@ def entire(value: sp.Basic, variables: set[sp.Basic]) -> bool:
     if isinstance(value, (sp.exp, sp.sin, sp.cos, sp.sinh, sp.cosh)):
         return entire(value.args[0], variables)
     return False
+
+
+def phases_at_cut(
+    expression: sp.Basic, points: Mapping[sp.Basic, sp.Basic]
+) -> Iterator[tuple[sp.Basic, sp.Basic, sp.Basic]]:
+    """Phases whose ordinate varies and may reach the nonpositive real axis.
+
+    The value on the negative axis is pi even when the path arrives from below.
+    Return both coordinates so a limit can follow the path instead of substituting.
+    """
+    if not expression.has(sp.arg, sp.atan2):
+        return
+    for phase in expression.atoms(sp.arg, sp.atan2):
+        if not phase.free_symbols.intersection(points):
+            continue
+        if isinstance(phase, sp.arg):
+            x, y = phase.args[0].as_real_imag()
+        else:
+            y, x = phase.args
+        if not y.has(*points) or positivity.nonzero(y.subs(points)):
+            continue
+        if not positivity.positive(x.subs(points)):
+            yield phase, x, y
 
 
 def fixed_sheets(

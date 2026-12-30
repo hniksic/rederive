@@ -1306,6 +1306,27 @@ def test_a_two_sided_limit_whose_sides_disagree_is_plus_or_minus():
     assert simp("LIM(SIGN(x), x, 0)") == "±1"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("LIM(PHASE(-1 + #i*y), y, 0, 1)", "pi"),
+        ("LIM(PHASE(-1 + #i*y), y, 0, -1)", "-pi"),
+        ("LIM(ATAN(y, -1), y, 0)", "±pi"),
+        ("LIM(IM(LN(-1 - #i*y^2)), y, 0)", "-pi"),
+        ("LIM(ATAN(SIN(y), -1), y, pi, 1)", "-pi"),
+        ("LIM(PHASE(x + #i*y), y, 0, -1)", "IF(x > 0, 0, IF(x < 0, -pi, -pi/2))"),
+        ("LIM(ATAN(y, x^2), y, 0, -1)", "IF(x^2 > 0, 0, -pi/2)"),
+        ("LIM((ATAN(y, -1) + pi)/y, y, 0, -1)", "-1"),
+        ("LIM(ATAN(a*y, -1), y, 0, -1)", "LIM(ATAN(a*y, -1), y, 0, -1)"),
+    ],
+    ids=str,
+)
+def test_phase_at_the_branch_cut(text, expected):
+    """The phase on the negative axis is pi, but a path below it approaches -pi,
+    even when it touches the axis without crossing it."""
+    assert simp(text) == expected
+
+
 def test_a_bounded_limit_that_never_settles_is_the_range_it_keeps_to():
     """The answer is `INTERVAL(a, b)` when there's no single value.
 
