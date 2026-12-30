@@ -34,6 +34,10 @@ terminal UIO over over a SymPy-based engine. Python 3.15+, managed with `uv`.
   description corrected. Don't add a paragraph to give a change a mention: if the
   document has no existing place for the fact, it doesn't cover that kind of fact. What
   changed is described in the commit message.
+- Before adding to help, ask whether documenting every comparable feature at the same
+  level of detail would make the help better. Match the scope and brevity of neighboring
+  entries. Command help describes general behavior. Function-specific behavior belongs
+  in the function's entry, if anywhere.
 - Worktrees start from the local HEAD, never from a remote ref (local branches have
   unpushed commits). Don't use the harness's worktree features (`isolation: "worktree"`,
   `EnterWorktree`, `--worktree`); run `git worktree add <path> -b <name> HEAD` yourself,
