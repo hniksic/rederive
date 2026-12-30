@@ -194,7 +194,10 @@ def expansion_needs_amount(node: Node, context: Context | None = None) -> bool:
             continue
         if part.kind is Kind.CALL:
             head, children = children[0], children[1:]
-            if head.value == "ROOT_SUM" and len(children) == 3:
+            if head.value in ("EXP", "MAP") and not in_log:
+                # EXP holds its exponent. MAP evaluates its body only for its effects.
+                position = _Position.ROOT_SUMS_ONLY
+            elif head.value == "ROOT_SUM" and len(children) == 3:
                 if _fixed_polynomial(children[0], children[1], context):
                     return True
                 # The root can be nonreal. Only nested root sums can be expanded here.

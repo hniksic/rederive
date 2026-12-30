@@ -682,6 +682,24 @@ def test_a_closed_form_inside_a_larger_answer_is_the_larger_answer_s_to_shape():
     assert simp("SUM(k, k, 0, n) - n^2/2") == "n/2"
 
 
+def test_logarithms_over_fixed_poles_follow_horizontal_lines():
+    total = "ROOT_SUM(t^5 - t + 1, t, LN(x - t)/(5*t^4 - 1))"
+    constant = "ROOT_SUM(t^5 - t + 1, t, LN(-t)/(5*t^4 - 1))"
+    assert simp(f"LIM({total}, x, 0)") == constant
+    assert simp(f"TAYLOR({total}, x, 0, 2)") == f"x^2/2 + x + {constant}"
+
+
+def test_a_root_sum_can_hit_a_pole_or_cross_the_logarithm_cut():
+    # For t = SQRT(2), moving along the cut is safe until x reaches the root.
+    assert simp("LIM(ROOT_SUM(t^2 - 2, t, LN(x - t)), x, 0)") == (
+        "ROOT_SUM(t^2 - 2, t, LN(-t))"
+    )
+    pole = "LIM(ROOT_SUM(t^2 - 2, t, LN(x - t)), x, SQRT(2))"
+    crossing = "LIM(ROOT_SUM(t^2 - 2, t, LN(-t + #i*x)), x, 0)"
+    assert simp(pole) == pole
+    assert simp(crossing) == crossing
+
+
 def test_a_taylor_polynomial_that_does_not_exist_is_undefined():
     """No derivatives at the point means no polynomial.
 

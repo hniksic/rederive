@@ -53,6 +53,8 @@ POLYNOMIALS = [
     ("(x + 1)^3", "x^3 + 3*x^2 + 3*x + 1"),
     ("(a + b + c)^2", "a^2 + 2*a*b + 2*a*c + b^2 + 2*b*c + c^2"),
     ("SQRT(x)*(SQRT(x) + 1)", "x + SQRT(x)"),
+    ("(x + 1)*(#e^x + 1)", "x*#e^x + #e^x + x + 1"),
+    ("x^2*2^x + x^2", "x^2*2^x + x^2"),
     # Not polynomials; left alone rather than refused.
     ("SIN(x + y)", "SIN(x + y)"),
     ("#e^(x + y)", "#e^(x + y)"),
@@ -62,6 +64,7 @@ POLYNOMIALS = [
     ("SIN((x + 1)^2)", "SIN(x^2 + 2*x + 1)"),
     # Expand doesn't reach into exponents.
     ("2^(x + 1)", "2^(x + 1)"),
+    ("#e^((x + 1)^2)", "#e^((x + 1)^2)"),
 ]
 
 
@@ -110,6 +113,13 @@ def test_a_collected_coefficient_keeps_its_common_factor_outside():
     # expanded, and collecting keeps the middle coefficient's `2` outside the bracket.
     text = "a*(x + 1)^2 + b*(x + 1)^2"
     assert exp(text, variables=["x"]) == "x^2*(a + b) + 2*x*(a + b) + a + b"
+
+
+def test_only_terms_with_the_same_exponential_are_collected():
+    assert exp("a*x*#e^x + b*x*#e^x + c*x", variables=["x"]) == (
+        "x*#e^x*(a + b) + c*x"
+    )
+    assert exp("x*#e^y + x", variables=["x"]) == "x*(#e^y + 1)"
 
 
 def test_a_factor_free_of_the_variables_is_not_reached_into():
@@ -563,6 +573,8 @@ RATIOS = [
     ("LN(x + (-2)^(1/2))", True),
     ("LN(x + SQRT(2))", False),
     ("2^LN(x + #i)", False),
+    ("EXP(LN(x + #i)^2)", False),
+    ("MAP(LN(t + #i), t, v)", False),
     ("ROOT_SUM(t^2 + a, t, ROOT_SUM(u^2 + 1, u, LN(x - t - u)))", True),
     ("#i*LN(x)", False),
     ("x^2/x", True),

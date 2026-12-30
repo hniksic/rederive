@@ -170,6 +170,22 @@ def phases_at_cut(
             yield phase, x, y
 
 
+def _horizontal_logs(total: sp.RootSum, points: Mapping[sp.Basic, sp.Basic]) -> bool:
+    """Whether the only variation in the summand is LN(x - t) away from every pole.
+
+    For real x the imaginary part of x - t is constant. A nonreal root stays off the
+    cut, and a real root keeps the argument on the same real half-axis locally.
+    """
+    if len(points) != 1:
+        return False
+    ((x, point),) = points.items()
+    (t,), body = total.fun.args
+    if not x.is_real or not point.is_real or x == t or x in total.poly.free_symbols:
+        return False
+    _, varying = body.as_independent(x, as_Add=False)
+    return varying == sp.log(x - t) and positivity.nonzero(total.poly.as_expr(point))
+
+
 def fixed_sheets(
     expression: sp.Basic, points: Mapping[sp.Basic, sp.Basic], direction: str = "+-"
 ) -> bool:
@@ -197,7 +213,13 @@ def fixed_sheets(
             path[variable] = sp.Dummy(real=True)
         else:
             path[variable] = sp.Dummy()
-    for node in expression.atoms(RealPower, sp.Pow, sp.log):
+    nodes = sp.preorder_traversal(expression)
+    for node in nodes:
+        if isinstance(node, sp.RootSum) and _horizontal_logs(node, points):
+            nodes.skip()
+            continue
+        if not isinstance(node, (RealPower, sp.Pow, sp.log)):
+            continue
         if isinstance(node, sp.Pow) and node.exp.is_integer:
             continue
         argument = node.args[0]

@@ -275,9 +275,16 @@ def held_about(
 def _polynomial(expression: sp.Expr, variables: tuple[sp.Symbol, ...]) -> sp.Expr:
     """Multiplied out about `variables`, then collected by their powers."""
     held: dict[sp.Dummy, sp.Expr] = {}
-    frozen = _frozen(expression, set(variables), held)
+    chosen = set(variables)
+    frozen = _frozen(expression, chosen, held)
     # Expand doesn't split powers: `x^(a + b)` stays, as does `(x*y)^n`.
     multiplied = sp.expand(frozen, power_exp=False, power_base=False)
+    # An exponent or bound expression can depend on the expansion variables. Restore
+    # those dependencies before collecting so x*EXP(x) and x have different kernels.
+    # Keep coefficients opaque while taking out their common numeric factor.
+    dependent = {d: value for d, value in held.items() if value.free_symbols & chosen}
+    if dependent:
+        multiplied = multiplied.xreplace(dependent)
     return _collected(multiplied, variables).xreplace(held)
 
 
