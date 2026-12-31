@@ -2773,7 +2773,7 @@ async def test_a_redefined_function_does_not_inherit_the_library_description(app
         authored(app, "CHI_SQUARE(t) := t^2")
         await pilot.press("a", *"chi", "tab")
         rows = text_of(app.query_one("#completions")).plain.splitlines()
-        assert "CHI(a, z, b)" in rows[0] and "1 inside" in rows[0]
+        assert "CHI(a, z, b)" in rows[0] and "−1 for b < z < a" in rows[0]
         assert "CHI_SQUARE(t)" in rows[1] and "user-defined" in rows[1]
 
 

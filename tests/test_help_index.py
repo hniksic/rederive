@@ -20,6 +20,20 @@ def test_every_function_has_a_completion_description_including_old_spellings():
     assert functions["DIF"].parameters == "u, x, n"
 
 
+def test_functions_sharing_a_help_row_have_distinct_completions_unless_synonymous():
+    document = helps.document()
+    synonyms = (
+        {"STIRLING1", "STIRLING_CYCLE"},
+        {"STIRLING2", "STIRLING_SUBSET"},
+        {"CHEBYCHEV_T_LIST", "CHEBYSHEV_T_LIST"},
+    )
+    for row in document.rows:
+        functions = set(helps.row_names(row)) & document.functions.keys()
+        if len(functions) > 1 and functions not in synonyms:
+            descriptions = {document.functions[name].description for name in functions}
+            assert len(descriptions) == len(functions), functions
+
+
 def test_every_library_variable_and_constant_has_a_completion_description():
     descriptions = helps.document().value_descriptions
     assert descriptions.keys() == library.VARIABLES | names.CONSTANTS
