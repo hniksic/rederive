@@ -1,0 +1,27 @@
+name: Native build dependencies
+description: Install the compiler and libraries needed by SymPy and Qt.
+runs:
+  using: composite
+  steps:
+    # Qt loads xcb by name in a desktop session. PyInstaller can otherwise
+    # produce a working headless bundle that cannot open a plot window.
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libxcb-cursor0 libegl1 libgl1 gcc-14 libgmp-dev
+        echo "CC=gcc-14" >> "$GITHUB_ENV"
+
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew install gmp
+        echo "GMP_PREFIX=$(brew --prefix gmp)" >> "$GITHUB_ENV"
+        echo "ARCHFLAGS=-arch $(uname -m)" >> "$GITHUB_ENV"
+
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $prefix = "$env:RUNNER_TEMP\gmp"
+        & "$env:CONDA\Scripts\conda.exe" create -y -p $prefix --override-channels -c conda-forge gmp=6.3.0
+        "GMP_PREFIX=$prefix\Library" >> $env:GITHUB_ENV

@@ -6,8 +6,7 @@ properly, or skip the binaries and run Rederive from source.
 
 The binaries want a system from the last few years: Ubuntu 22.04, Debian 12 or RHEL 9
 and newer on Linux, macOS 14 and newer, Windows 10 and newer. They are a bit over a
-hundred megabytes to download. From source, Rederive asks for Python 3.15 and nothing
-else.
+hundred megabytes to download. From source, `uv` can install Python 3.15 for you.
 
 The download links below follow the latest version available on all three platforms.
 A newer version may already be live in the browser or available for your platform
@@ -82,7 +81,12 @@ says so if that directory is not on your `PATH`. Options go through `sh` - `sh -
 1. Download Rederive with `git clone https://github.com/hniksic/rederive`, or [grab the
    ZIP](https://github.com/hniksic/rederive/archive/refs/heads/master.zip) and unpack it.
 2. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
-3. In the `rederive` directory, run `uv run rederive`.
+3. For the accelerated SymPy used by the releases, install Git, a C compiler and
+   the GMP development files. See the [build instructions for Linux, macOS and
+   Windows](https://github.com/hniksic/sympy-cython/blob/master/CYTHON.md) for the
+   prerequisites and how to set `GMP_PREFIX`. Leave the build itself to `uv`.
+4. In the `rederive` directory, run `uv run rederive`. The first run compiles SymPy
+   and installs the other dependencies, including Qt for the plot windows.
 
-The first run has `uv` install everything Rederive needs, Qt for the plot windows
-included.
+To skip step 3 and use stock SymPy, run `uv run --no-sources rederive` each time.
+This rewrites `uv.lock` locally. Leave that change out of any commits.

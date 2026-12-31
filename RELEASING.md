@@ -91,7 +91,8 @@ platforms and saves the binaries as Actions artifacts. It creates no GitHub
 release and publishes no page.
 
 To build by hand instead - there is no cross-compilation, so this is once per
-platform, from a clean checkout of the tag. On Linux, install `libxcb-cursor0` first:
+platform, from a clean checkout of the tag. Install the [native build
+prerequisites](INSTALL.md#running-from-source). On Linux install `libxcb-cursor0` too:
 a bundle carries the libraries the build machine had, and without it Qt's xcb plugin
 ships incomplete and the binary opens no window on X11.
 
