@@ -7,8 +7,9 @@
 
 Contents and their sources:
 
-* the Pyodide runtime and the sympy, mpmath, numpy and scipy wheels, from the CDN's
-  precompiled `pyc` channel;
+* the Pyodide runtime, numpy and scipy from the CDN's precompiled `pyc` channel;
+* SymPy built from the same commit as the desktop and mpmath from uv.lock.
+  A cold build needs Linux with Node.js 24, a C compiler, Make, curl and tar;
 * xterm.js with its fit, unicode11, WebGL and canvas addons, uPlot, three.js and the
   DejaVu Sans Mono font, from npm, with the WebGL addon taught to draw the pieces of
   tall delimiters;
@@ -20,28 +21,32 @@ Contents and their sources:
 **Nothing is fetched at run time.** Every URL the page uses is inside the output
 directory, so the build works offline, behind a proxy, and on a restricted static host.
 
-The output is about 115 MB, or about 41 MB compressed, almost all of it the scipy and
-sympy wheels, numpy and the stdlib (three.js, the largest JavaScript piece, is 0.8 MB).
+The output is about 126 MB, almost all of it the scipy and sympy wheels, numpy
+and the stdlib (three.js, the largest JavaScript piece, is 0.8 MB).
 `python -m http.server` doesn't compress, which is fine for local testing; GitHub Pages
 does.
 
 No special headers are needed. Without `SharedArrayBuffer` or `setInterruptBuffer`,
 there's no need for COOP or COEP; abort works by terminating the worker.
 
-The `pyc` channel was chosen deliberately: it reaches a usable prompt four times faster
-and recovers from Esc four times faster, for 4.7 MB more download. `--channel full` is
-for a Pyodide release without a precompiled build.
+The `pyc` channel saves compiling Python sources at startup and after Esc restarts
+the worker. `--channel full` is for a Pyodide release without a precompiled build.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.metadata
 import json
 import shutil
 import subprocess
 import sys
+import tempfile
+import tomllib
 import urllib.request
 from pathlib import Path
+from typing import NamedTuple
 
 from rederive.display.glyphs import SHAPES
 
@@ -66,10 +71,11 @@ RUNTIME = (
     "pyodide-lock.json",
 )
 
-#: Packages the engine worker loads from the distribution, by lock-file name. Numpy and
-#: scipy are for plot sampling and are loaded only by the worker; the main thread loads
-#: no math.
-DISTRIBUTED = ("sympy", "mpmath", "numpy", "scipy")
+#: The worker gets NumPy and SciPy from the CDN and the algebra packages from
+#: the project's lock. All four load together through Pyodide's package loader.
+DISTRIBUTED = ("numpy", "scipy")
+ALGEBRA = ("sympy", "mpmath")
+BUILDER = HERE / "build_web_sympy.py"
 
 #: xterm.js with four addons, plus the plot libraries. unicode11 is insurance (every
 #: character the display emits measured as one cell either way), and canvas is the
@@ -151,9 +157,7 @@ DELIMITER_GLYPHS = {
 WEBGL_TABLE = "customGlyphDefinitions={"
 WEBGL_LINE = '"│":{type:2,data:"M.5,0 L.5,1",strokeWidth:1}'
 
-#: Pure-Python dependencies of the main-thread app: Textual and its dependencies. Sympy
-#: must not be here; the main thread does no math, and the worker gets sympy from the
-#: Pyodide distribution.
+#: Pure-Python dependencies of the main-thread app. Only the worker loads SymPy.
 DEPENDENCIES = (
     "textual",
     "rich",
@@ -167,20 +171,28 @@ DEPENDENCIES = (
     "typing_extensions",
 )
 
+
 def main(arguments: list[str] | None = None) -> int:
     parsed = _command_line(arguments)
     output = Path(parsed.output).resolve()
     cache = Path(parsed.cache).resolve()
+    algebra = _algebra_sources()
+    key = algebra.cache_key(parsed.version, parsed.channel)
+    if parsed.sympy_cache_key:
+        print(key)
+        return 0
     pyodide = _pyodide(cache, parsed.version, parsed.channel, parsed.offline)
+    directory = cache / "algebra" / key
+    _algebra_wheels(directory, algebra, parsed.channel, parsed.offline)
     terminal = _terminal(cache, parsed.offline)
     wheels = _wheels(cache, parsed.offline)
 
     _fresh(output)
     for name in RUNTIME:
         _copy(pyodide / name, output / "pyodide" / name)
-    distributed = _distributed(pyodide)
-    for name in distributed:
+    for name in _distributed(pyodide):
         _copy(pyodide / name, output / "pyodide" / name)
+    _install_algebra(output / "pyodide", directory, algebra)
     for package, source in terminal:
         _copy(source, output / SERVED.get(package, "xterm") / source.name)
     _draw_delimiters(output / "xterm" / "addon-webgl.js")
@@ -204,7 +216,7 @@ def main(arguments: list[str] | None = None) -> int:
                 # packages, and the worker gets the engine and sympy.
                 "page": [f"wheels/{name.name}" for name in wheels],
                 "worker": [f"wheels/{name.name}" for name in package],
-                "packages": list(DISTRIBUTED),
+                "packages": list(ALGEBRA + DISTRIBUTED),
             },
             indent=2,
         )
@@ -218,6 +230,9 @@ def _command_line(arguments: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build the web directory.")
     parser.add_argument("--output", default=str(ROOT / "build" / "web"))
     parser.add_argument("--cache", default=str(ROOT / "build" / "vendor"))
+    parser.add_argument(
+        "--sympy-cache-key", action="store_true", help="print the CI cache key and exit"
+    )
     parser.add_argument("--version", default=PYODIDE, help="which Pyodide to vendor")
     parser.add_argument("--channel", default="pyc", choices=("pyc", "full"))
     parser.add_argument(
@@ -252,6 +267,79 @@ def _distributed(directory: Path) -> list[str]:
     lock = json.loads((directory / "pyodide-lock.json").read_text())
     packages = lock["packages"]
     return [packages[name]["file_name"] for name in DISTRIBUTED]
+
+
+class Algebra(NamedTuple):
+    revision: str
+    sympy: str
+    mpmath: str
+    url: str
+    checksum: str
+
+    def cache_key(self, version: str, channel: str) -> str:
+        # The script pins Python and pyodide-build. The fork pins the SDK and GMP.
+        recipe = hashlib.sha256(BUILDER.read_bytes() + self.checksum.encode())
+        return f"{version}-{channel}-{self.revision}-{recipe.hexdigest()}"
+
+
+def _algebra_sources() -> Algebra:
+    """Use the Git entry even when the lock also lists stock SymPy."""
+    packages = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    sympy = next(
+        (p for p in packages if p["name"] == "sympy" and "git" in p["source"]), None
+    )
+    if sympy is None:
+        raise SystemExit(
+            "Missing SymPy Git revision in uv.lock. Restore the committed lock."
+        )
+    revision = sympy["source"]["git"].split("#")[1]
+    mpmath = next(p for p in packages if p["name"] == "mpmath")
+    (wheel,) = mpmath["wheels"]
+    return Algebra(
+        revision, sympy["version"], mpmath["version"], wheel["url"], wheel["hash"]
+    )
+
+
+def _algebra_wheels(
+    directory: Path, source: Algebra, channel: str, offline: bool
+) -> None:
+    if directory.exists():
+        return
+    if offline:
+        raise SystemExit(f"{directory}: not cached - run without --offline")
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    # Cache only a complete pair. An interrupted cross-build must not leave
+    # a cache hit on the next attempt.
+    with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
+        command = ["uv", "run", "--script", str(BUILDER)]
+        inputs = [source.revision, source.url, source.checksum, channel]
+        _run([*command, *inputs, temp], ROOT)
+        Path(temp).rename(directory)
+
+
+def _install_algebra(target: Path, wheels: Path, algebra: Algebra) -> None:
+    """Replace the two entries in the site's copy of the Pyodide lock."""
+    path = target / "pyodide-lock.json"
+    lock = json.loads(path.read_text())
+    info = lock["info"]
+    python = "cp" + "".join(info["python"].split(".")[:2])
+    platform = f"pyemscripten_{info['abi_version']}_{info['arch']}"
+    for name, version in zip(ALGEBRA, (algebra.sympy, algebra.mpmath)):
+        (source,) = wheels.glob(f"{name}-*.whl")
+        if source.name.split("-")[1] != version:
+            raise SystemExit(f"{source.name}: expected version {version}")
+        if name == "sympy" and not source.name.endswith(
+            f"-{python}-{python}-{platform}.whl"
+        ):
+            raise SystemExit(f"{source.name}: incompatible with {python} on {platform}")
+        _copy(source, target / source.name)
+        lock["packages"][name].update(
+            file_name=source.name,
+            version=version,
+            sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+            unvendored_tests=True,
+        )
+    path.write_text(json.dumps(lock))
 
 
 def _terminal(cache: Path, offline: bool) -> list[tuple[str, Path]]:
@@ -302,12 +390,14 @@ def _wheels(cache: Path, offline: bool) -> list[Path]:
         stale.unlink()
     _run(["uv", "build", "--wheel", "--out-dir", str(directory)], ROOT)
     if not offline:
-        held = _versions()
-        pinned = [f"{name}=={held[_normal(name)]}" for name in DEPENDENCIES]
+        pinned = [
+            f"{name}=={importlib.metadata.version(name)}" for name in DEPENDENCIES
+        ]
         _run(
             [
                 "uv",
                 "run",
+                "--no-project",
                 "--with",
                 "pip",
                 "--",
@@ -328,33 +418,6 @@ def _wheels(cache: Path, offline: bool) -> list[Path]:
     if not found:
         raise SystemExit(f"{directory}: no wheels - run without --offline")
     return found
-
-
-def _versions() -> dict[str, str]:
-    """Return the installed package versions in the project's environment.
-
-    Queried via `uv run`, since the project's environment is what the suite runs
-    against.
-    """
-    program = (
-        "import json;from importlib.metadata import distributions;"
-        "print(json.dumps({d.metadata['Name']: d.version for d in distributions()}))"
-    )
-
-    answer = subprocess.run(
-        ["uv", "run", "python", "-c", program],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return {_normal(name): held for name, held in json.loads(answer.stdout).items()}
-
-
-def _normal(name: str) -> str:
-    """Normalize a package name, e.g. `Pygments` -> `pygments` and `typing_extensions`
-    -> `typing-extensions`."""
-    return name.lower().replace("_", "-")
 
 
 # -- helpers -----------------------------------------------------------------

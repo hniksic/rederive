@@ -19,6 +19,9 @@ Plus `install.sh`, which the Unix instructions pipe into `sh`, and
 
 Most users run the [web build](https://hniksic.github.io/rederive/). It carries a
 wheel built from the tagged source and ships independently of the downloads.
+The browser's SymPy wheel is cross-compiled from the same Git revision in
+`uv.lock` as the native builds. The web workflow caches it together with the
+locked mpmath wheel. Neither needs a separate release.
 The site's [manifest](https://hniksic.github.io/rederive/manifest.json) names the
 version being served.
 

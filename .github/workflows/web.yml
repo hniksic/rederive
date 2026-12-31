@@ -44,10 +44,8 @@ jobs:
   smoke:
     name: Build it and open it
     runs-on: ubuntu-24.04
-    # The build fetches Pyodide, npm and the wheels, and then two browsers boot a
-    # Python interpreter each. Ten minutes is the ordinary run; anything past
-    # thirty is a hang rather than a slow day.
-    timeout-minutes: 30
+    # A cold build includes the Emscripten SDK, GMP and SymPy.
+    timeout-minutes: 45
     steps:
       # `inputs.ref` is empty unless a by-hand run names one, and empty is the
       # checkout's own default: the commit the run was started for.
@@ -55,36 +53,16 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
-      - uses: astral-sh/setup-uv@v9.0.0
-        with:
-          enable-cache: true
-
-      # npm is what the terminal and the two plotting libraries are vendored
-      # with. Nothing is fetched from it at run time - the built directory names
-      # no host but its own.
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-
-      # Without the dev group: what the build reads out of the environment is the
-      # version of Textual and the pure-Python wheels under it, so that the page
-      # runs what the suite ran against. Qt is no part of that and is 200 MB.
-      - name: Install dependencies
-        run: uv sync --frozen --managed-python --no-dev
-
-      # The script imports from the package, so it runs in the project's environment;
-      # `--no-sync` keeps `uv run` from adding back the dev group left out above.
-      - name: Build the web version
-        run: uv run --no-sync python tools/build_web.py
+      - uses: ./.github/actions/build-web
 
       # Playwright is a correctness gate here and nothing else. Its Firefox runs
       # WebAssembly several times slower than a real one, which is why no timing
       # is taken through it and why the waits in the smoke test are generous.
       - name: Install the browsers
-        run: uv run --with playwright playwright install --with-deps chromium firefox
+        run: uv run --no-project --with playwright playwright install --with-deps chromium firefox
 
       - name: Open it in Chromium and Firefox
-        run: uv run --with playwright python tools/smoke_web.py --shots build/shots
+        run: uv run --no-project --with playwright python tools/smoke_web.py --shots build/shots
 
       # The screen either browser was looking at, kept whether the run passed or
       # failed: a build that broke is a picture worth having, and one that worked
@@ -109,7 +87,7 @@ jobs:
       version: ${{ steps.site.outputs.version }}
     if: inputs.publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -117,22 +95,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
-      - uses: astral-sh/setup-uv@v9.0.0
-        with:
-          enable-cache: true
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-
-      - name: Install dependencies
-        run: uv sync --frozen --managed-python --no-dev
-
-      # Built again rather than carried over from the smoke job, so that what is
-      # published is a directory this job made out of this commit and nothing
-      # else. It is four minutes and it removes a whole class of question.
-      - name: Build the web version
-        run: uv run --no-sync python tools/build_web.py
+      - uses: ./.github/actions/build-web
 
       - id: site
         run: |
