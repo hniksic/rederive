@@ -103,10 +103,9 @@ jobs:
           version=$(jq -er .rederive build/web/manifest.json)
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # Pages serves this compressed, which is the difference between 24 MB and
-      # 64 MB on a first visit. It sets no COOP or COEP headers and needs to set
-      # none: there is no `SharedArrayBuffer` here, so nothing on the page asks
-      # for cross-origin isolation.
+      # Pages compresses the wheels and WebAssembly but serves the Python
+      # standard library ZIP as is. The site uses no SharedArrayBuffer, so
+      # it needs no COOP or COEP headers for cross-origin isolation.
       - uses: actions/upload-pages-artifact@v5
         with:
           path: build/web

@@ -60,9 +60,8 @@ const OPENING = [
   'Rederive simplifies, solves, expands and plots, symbolically and' +
     ' numerically, and typesets its answers. The menu along the foot of the' +
     ' screen is the whole of the interface.',
-  'All of it runs in this tab. About 41 MB comes down the first time and is' +
-    ' cached afterwards, and what follows that is compiling Python a desktop' +
-    ' would have compiled once.',
+  'All of it runs in this tab. Your browser downloads about 50 to 60 MB' +
+    ' on the first visit and can reuse cached files on later visits.',
 ];
 
 // What the page says once the program has left the screen to it again.
