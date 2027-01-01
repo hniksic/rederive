@@ -81,12 +81,14 @@ says so if that directory is not on your `PATH`. Options go through `sh` - `sh -
 1. Download Rederive with `git clone https://github.com/hniksic/rederive`, or [grab the
    ZIP](https://github.com/hniksic/rederive/archive/refs/heads/master.zip) and unpack it.
 2. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
-3. For the accelerated SymPy used by the releases, install Git, a C compiler and
-   the GMP development files. See the [build instructions for Linux, macOS and
-   Windows](https://github.com/hniksic/sympy-cython/blob/master/CYTHON.md) for the
-   prerequisites and how to set `GMP_PREFIX`. Leave the build itself to `uv`.
-4. In the `rederive` directory, run `uv run rederive`. The first run compiles SymPy
-   and installs the other dependencies, including Qt for the plot windows.
+3. For the accelerated SymPy and mpmath used by the releases, install Git, a C
+   compiler and the GMP and MPFR development files. See the build instructions for
+   [SymPy](https://github.com/hniksic/sympy-cython/blob/master/CYTHON.md) and
+   [mpmath](https://github.com/hniksic/mpmath-cython/blob/master/CYTHON.md) for the
+   prerequisites on Linux, macOS and Windows and how to set `GMP_PREFIX` and
+   `MPFR_PREFIX`. Leave the builds to `uv`.
+4. In the `rederive` directory, run `uv run rederive`. The first run compiles both
+   libraries and installs the other dependencies, including Qt for the plot windows.
 
-To skip step 3 and use stock SymPy, run `uv run --no-sources rederive` each time.
-This rewrites `uv.lock` locally. Leave that change out of any commits.
+To use stock SymPy and mpmath, skip step 3 and run `uv run --no-sources rederive`
+each time. This rewrites `uv.lock` locally. Leave that change out of any commits.

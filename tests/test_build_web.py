@@ -16,9 +16,11 @@ def builder(monkeypatch, tmp_path):
     return build_web
 
 
-def test_browser_tracks_the_git_revision_even_at_the_same_version(builder, tmp_path):
-    lock = tmp_path / "uv.lock"
-    packages = """
+@pytest.fixture
+def lock(tmp_path):
+    path = tmp_path / "uv.lock"
+    path.write_text(
+        """
 [[package]]
 name = "sympy"
 version = "1.14.0"
@@ -27,43 +29,55 @@ source = { registry = "https://pypi.org/simple" }
 [[package]]
 name = "sympy"
 version = "1.14.0+cython.1"
-source = { git = "https://github.com/hniksic/sympy-cython.git#REVISION" }
+source = { git = "https://github.com/hniksic/sympy-cython.git#SYMPY_REV" }
 
 [[package]]
 name = "mpmath"
 version = "1.3.0"
-wheels = [{ url = "mpmath.whl", hash = "sha256:digest" }]
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "mpmath"
+version = "1.3.0+cython.1"
+source = { git = "https://github.com/hniksic/mpmath-cython.git#MPMATH_REV" }
 """
-    lock.write_text(packages.replace("REVISION", "a" * 40))
+    )
+    return path
+
+
+@pytest.mark.parametrize("revision", ["SYMPY_REV", "MPMATH_REV"])
+def test_cache_tracks_each_revision_at_the_same_version(builder, lock, revision):
     first = builder._algebra_sources()
-    assert first.sympy == "1.14.0+cython.1"
-    lock.write_text(packages.replace("REVISION", "b" * 40))
+    lock.write_text(lock.read_text().replace(revision, "NEW_REV"))
     second = builder._algebra_sources()
     assert first.cache_key("314", "pyc") != second.cache_key("314", "pyc")
 
 
-def test_worker_loads_local_wheels_by_name(builder, tmp_path):
+def test_worker_loads_local_wheels_by_name(builder, tmp_path, lock):
     wheels = tmp_path / "wheels"
     wheels.mkdir()
-    sympy = "sympy-1.14.0+cython.1-cp314-cp314-pyemscripten_2026_0_wasm32.whl"
-    mpmath = "mpmath-1.3.0-cp314-none-any.whl"
+    tag = "cp314-cp314-pyemscripten_2026_0_wasm32.whl"
+    sympy = f"sympy-1.14.0+cython.1-{tag}"
+    mpmath = f"mpmath-1.3.0+cython.1-{tag}"
     (wheels / sympy).write_bytes(b"compiled")
     (wheels / mpmath).write_bytes(b"locked")
     path = tmp_path / "pyodide-lock.json"
     info = {"python": "3.14.2", "abi_version": "2026_0", "arch": "wasm32"}
     packages = {"sympy": {"depends": ["mpmath"]}, "mpmath": {"version": "1.4.1"}}
     path.write_text(json.dumps({"info": info, "packages": packages}))
-    pair = builder.Algebra("rev", "1.14.0+cython.1", "1.3.0", "url", "hash")
+    pair = builder._algebra_sources()
     builder._install_algebra(tmp_path, wheels, pair)
     installed = json.loads(path.read_text())["packages"]
     assert installed["sympy"]["depends"] == ["mpmath"]
-    assert installed["mpmath"]["version"] == "1.3.0"
+    assert installed["sympy"]["version"] == "1.14.0+cython.1"
+    assert installed["mpmath"]["version"] == "1.3.0+cython.1"
     for package, filename in [("sympy", sympy), ("mpmath", mpmath)]:
         assert installed[package]["file_name"] == filename
         digest = hashlib.sha256((tmp_path / filename).read_bytes()).hexdigest()
         assert installed[package]["sha256"] == digest
 
-    info["abi_version"] = "2027_0"
-    path.write_text(json.dumps({"info": info, "packages": packages}))
-    with pytest.raises(SystemExit, match="incompatible"):
-        builder._install_algebra(tmp_path, wheels, pair)
+        wrong_abi = wheels / filename.replace("2026_0", "2027_0")
+        (wheels / filename).rename(wrong_abi)
+        with pytest.raises(SystemExit, match="incompatible"):
+            builder._install_algebra(tmp_path, wheels, pair)
+        wrong_abi.rename(wheels / filename)

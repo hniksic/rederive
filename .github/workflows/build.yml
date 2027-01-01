@@ -75,7 +75,7 @@ jobs:
       contents: write
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
-    # Allow for a cold build of the SymPy extensions before the suite and
+    # Allow for a cold build of the SymPy and mpmath extensions before the suite and
     # the two PyInstaller builds.
     timeout-minutes: 55
     strategy:
@@ -139,7 +139,7 @@ jobs:
           uv run python packaging/smoke.py $check "dist/rederive${{ matrix.exe }}"
           uv run python packaging/smoke.py $check "dist/tree/rederive/rederive${{ matrix.exe }}"
 
-      # A bundle brings its own interpreter, its own sympy and its own Qt, and from
+      # A bundle brings its own interpreter, math libraries and Qt, and from
       # outside it there is no way to tell which. So each one is asked, and the answer
       # is held against the two files that decide it. What this catches is a build made
       # against something other than what the suite ran on: the program still starts,
@@ -152,13 +152,17 @@ jobs:
           version_of() {
             sed -n "/^name = \"$1\"\$/{n;s/^version = \"\(.*\)\"\$/\1/p;}" uv.lock
           }
-          expected_python=$(cat .python-version)
-          # The lock also contains stock SymPy for other Python versions.
-          expected_sympy=$(uv run --no-sync python -c '
-          import tomllib
+          # The lock also contains stock versions for other platforms.
+          git_version_of() {
+            uv run --no-sync python -c '
+          import sys, tomllib
           packages = tomllib.load(open("uv.lock", "rb"))["package"]
-          print(next(p["version"] for p in packages if p["name"] == "sympy" and "git" in p["source"]))
-          ')
+          print(next(p["version"] for p in packages if p["name"] == sys.argv[1] and "git" in p["source"]))
+          ' "$1"
+          }
+          expected_python=$(cat .python-version)
+          expected_sympy=$(git_version_of sympy)
+          expected_mpmath=$(git_version_of mpmath)
           expected_qt=$(version_of pyside6-essentials | cut -d. -f1,2)
           expected_pyqtgraph=$(version_of pyqtgraph)
           for binary in "dist/rederive${{ matrix.exe }}" \
@@ -166,9 +170,10 @@ jobs:
             reported=$("$binary" --version)
             python=$(echo "$reported" | awk '$1 == "Python" { print $2 }')
             sympy=$(echo "$reported" | awk '$1 == "sympy" { print $2 }')
+            mpmath=$(echo "$reported" | awk '$1 == "mpmath" { print $2 }')
             qt=$(echo "$reported" | awk '$1 == "Qt" { print $2 }')
             pyqtgraph=$(echo "$reported" | awk '$1 == "pyqtgraph" { print $2 }')
-            echo "$binary: Python $python, sympy $sympy, Qt $qt, pyqtgraph $pyqtgraph"
+            echo "$binary: Python $python, sympy $sympy, mpmath $mpmath, Qt $qt, pyqtgraph $pyqtgraph"
             case "$python" in
               "$expected_python".* | "$expected_python") ;;
               *) echo "expected Python $expected_python.x, not $python"; exit 1 ;;
@@ -179,6 +184,10 @@ jobs:
             esac
             if [ "$sympy" != "$expected_sympy" ]; then
               echo "expected sympy $expected_sympy, not $sympy"
+              exit 1
+            fi
+            if [ "$mpmath" != "$expected_mpmath" ]; then
+              echo "expected mpmath $expected_mpmath, not $mpmath"
               exit 1
             fi
             if [ "$pyqtgraph" != "$expected_pyqtgraph" ]; then

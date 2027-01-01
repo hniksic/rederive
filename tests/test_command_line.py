@@ -193,14 +193,15 @@ async def test_files_read_first_are_there_for_the_demonstration_to_use(files):
 def test_provenance_names_the_program_and_what_it_runs_on():
     """One `name version` per line, the format the build workflow reads.
 
-    A release bundles its own interpreter, sympy and Qt, so this is the only record of
-    what a binary contains; the workflow checks the middle four against
+    A release bundles its own interpreter and libraries. The workflow checks the
+    versions of Python, SymPy, mpmath, Qt and pyqtgraph against
     `.python-version` and `uv.lock`.
     """
     reported = dict(line.split(maxsplit=1) for line in provenance().splitlines())
     assert reported["rederive"] == __version__
     assert reported["Python"].split(".")[0] == "3"
     assert reported["sympy"][0].isdigit()
+    assert reported["mpmath"][0].isdigit()
     assert reported["Qt"][0].isdigit()
     assert reported["pyqtgraph"][0].isdigit()
     assert "platform" in reported

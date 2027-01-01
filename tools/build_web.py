@@ -8,7 +8,7 @@
 Contents and their sources:
 
 * the Pyodide runtime, numpy and scipy from the CDN's precompiled `pyc` channel;
-* SymPy built from the same commit as the desktop and mpmath from uv.lock.
+* SymPy and mpmath built from the same Git revisions as the desktop.
   A cold build needs Linux with Node.js 24, a C compiler, Make, curl and tar;
 * xterm.js with its fit, unicode11, WebGL and canvas addons, uPlot, three.js and the
   DejaVu Sans Mono font, from npm, with the WebGL addon taught to draw the pieces of
@@ -21,7 +21,7 @@ Contents and their sources:
 **Nothing is fetched at run time.** Every URL the page uses is inside the output
 directory, so the build works offline, behind a proxy, and on a restricted static host.
 
-The output is about 126 MB, almost all of it the scipy and sympy wheels, numpy
+The output is about 128 MB, almost all of it the scipy and sympy wheels, numpy
 and the stdlib (three.js, the largest JavaScript piece, is 0.8 MB).
 `python -m http.server` doesn't compress, which is fine for local testing; GitHub Pages
 does.
@@ -75,7 +75,7 @@ RUNTIME = (
 #: the project's lock. All four load together through Pyodide's package loader.
 DISTRIBUTED = ("numpy", "scipy")
 ALGEBRA = ("sympy", "mpmath")
-BUILDER = HERE / "build_web_sympy.py"
+BUILDER = HERE / "build_web_algebra.py"
 
 #: xterm.js with four addons, plus the plot libraries. unicode11 is insurance (every
 #: character the display emits measured as one cell either way), and canvas is the
@@ -178,7 +178,7 @@ def main(arguments: list[str] | None = None) -> int:
     cache = Path(parsed.cache).resolve()
     algebra = _algebra_sources()
     key = algebra.cache_key(parsed.version, parsed.channel)
-    if parsed.sympy_cache_key:
+    if parsed.algebra_cache_key:
         print(key)
         return 0
     pyodide = _pyodide(cache, parsed.version, parsed.channel, parsed.offline)
@@ -231,7 +231,7 @@ def _command_line(arguments: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--output", default=str(ROOT / "build" / "web"))
     parser.add_argument("--cache", default=str(ROOT / "build" / "vendor"))
     parser.add_argument(
-        "--sympy-cache-key", action="store_true", help="print the CI cache key and exit"
+        "--algebra-cache-key", action="store_true", help="print the CI cache key and exit"
     )
     parser.add_argument("--version", default=PYODIDE, help="which Pyodide to vendor")
     parser.add_argument("--channel", default="pyc", choices=("pyc", "full"))
@@ -269,35 +269,36 @@ def _distributed(directory: Path) -> list[str]:
     return [packages[name]["file_name"] for name in DISTRIBUTED]
 
 
-class Algebra(NamedTuple):
+class Source(NamedTuple):
+    version: str
     revision: str
-    sympy: str
-    mpmath: str
-    url: str
-    checksum: str
+
+
+class Algebra(NamedTuple):
+    sympy: Source
+    mpmath: Source
 
     def cache_key(self, version: str, channel: str) -> str:
-        # The script pins Python and pyodide-build. The fork pins the SDK and GMP.
-        recipe = hashlib.sha256(BUILDER.read_bytes() + self.checksum.encode())
-        return f"{version}-{channel}-{self.revision}-{recipe.hexdigest()}"
+        # The script pins Python and pyodide-build. The forks pin the SDK and libraries.
+        recipe = hashlib.sha256(BUILDER.read_bytes()).hexdigest()
+        revisions = f"{self.sympy.revision}-{self.mpmath.revision}"
+        return f"{version}-{channel}-{revisions}-{recipe}"
 
 
 def _algebra_sources() -> Algebra:
-    """Use the Git entry even when the lock also lists stock SymPy."""
+    """Select the Git entries even when the lock also lists stock versions."""
     packages = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
-    sympy = next(
-        (p for p in packages if p["name"] == "sympy" and "git" in p["source"]), None
-    )
-    if sympy is None:
+
+    def source(name: str) -> Source:
+        for package in packages:
+            if package["name"] == name and "git" in package["source"]:
+                revision = package["source"]["git"].split("#")[1]
+                return Source(package["version"], revision)
         raise SystemExit(
-            "Missing SymPy Git revision in uv.lock. Restore the committed lock."
+            f"Missing {name} Git revision in uv.lock. Restore the committed lock."
         )
-    revision = sympy["source"]["git"].split("#")[1]
-    mpmath = next(p for p in packages if p["name"] == "mpmath")
-    (wheel,) = mpmath["wheels"]
-    return Algebra(
-        revision, sympy["version"], mpmath["version"], wheel["url"], wheel["hash"]
-    )
+
+    return Algebra(source("sympy"), source("mpmath"))
 
 
 def _algebra_wheels(
@@ -312,7 +313,7 @@ def _algebra_wheels(
     # a cache hit on the next attempt.
     with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
         command = ["uv", "run", "--script", str(BUILDER)]
-        inputs = [source.revision, source.url, source.checksum, channel]
+        inputs = [source.sympy.revision, source.mpmath.revision, channel]
         _run([*command, *inputs, temp], ROOT)
         Path(temp).rename(directory)
 
@@ -324,13 +325,12 @@ def _install_algebra(target: Path, wheels: Path, algebra: Algebra) -> None:
     info = lock["info"]
     python = "cp" + "".join(info["python"].split(".")[:2])
     platform = f"pyemscripten_{info['abi_version']}_{info['arch']}"
-    for name, version in zip(ALGEBRA, (algebra.sympy, algebra.mpmath)):
+    for name, package in zip(ALGEBRA, algebra):
+        version = package.version
         (source,) = wheels.glob(f"{name}-*.whl")
         if source.name.split("-")[1] != version:
             raise SystemExit(f"{source.name}: expected version {version}")
-        if name == "sympy" and not source.name.endswith(
-            f"-{python}-{python}-{platform}.whl"
-        ):
+        if not source.name.endswith(f"-{python}-{python}-{platform}.whl"):
             raise SystemExit(f"{source.name}: incompatible with {python} on {platform}")
         _copy(source, target / source.name)
         lock["packages"][name].update(

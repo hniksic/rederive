@@ -1,5 +1,5 @@
 name: Build the web version
-description: Assemble the static site with the locked SymPy built for Pyodide.
+description: Assemble the static site with the locked SymPy and mpmath built for Pyodide.
 runs:
   using: composite
   steps:
@@ -11,13 +11,13 @@ runs:
       with:
         node-version: '24'
 
-    # Only the browser runs SymPy. Keep the host environment free of a second
-    # build for the runner's own architecture.
+    # Only the browser runs the math libraries. Skip both native builds.
     - id: wheels
       shell: bash
       run: |
-        uv sync --frozen --managed-python --no-dev --no-install-package sympy
-        echo "key=$(uv run --no-sync python tools/build_web.py --sympy-cache-key)" >> "$GITHUB_OUTPUT"
+        uv sync --frozen --managed-python --no-dev \
+          --no-install-package sympy --no-install-package mpmath
+        echo "key=$(uv run --no-sync python tools/build_web.py --algebra-cache-key)" >> "$GITHUB_OUTPUT"
 
     - uses: actions/cache@v5
       with:

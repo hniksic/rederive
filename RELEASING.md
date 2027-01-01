@@ -19,9 +19,9 @@ Plus `install.sh`, which the Unix instructions pipe into `sh`, and
 
 Most users run the [web build](https://hniksic.github.io/rederive/). It carries a
 wheel built from the tagged source and ships independently of the downloads.
-The browser's SymPy wheel is cross-compiled from the same Git revision in
-`uv.lock` as the native builds. The web workflow caches it together with the
-locked mpmath wheel. Neither needs a separate release.
+The web workflow cross-compiles SymPy and mpmath from the same Git revisions
+in `uv.lock` as the native builds and caches both wheels. Neither library needs
+a separate release.
 The site's [manifest](https://hniksic.github.io/rederive/manifest.json) names the
 version being served.
 
@@ -137,8 +137,8 @@ complete, attach `install.sh` and `SHA256SUMS` before marking the release Latest
 
 - `--frozen` matters: the test suite ran against `uv.lock`, so ship what it tested.
 - `rederive --version` reports what a bundle carries rather than what the machine has
-  installed, which is the only way to tell the two apart from outside. Python, sympy,
-  Qt and pyqtgraph are all on it, and the workflow holds all four against
+  installed, which is the only way to tell the two apart from outside. Python, SymPy,
+  mpmath, Qt and pyqtgraph are all on it, and the workflow checks them against
   `.python-version` and `uv.lock`; building by hand, run it and read it. It is also
   the first thing to ask for in a bug report - which Qt a bundle carries is where a
   plot that misbehaves is answered from.

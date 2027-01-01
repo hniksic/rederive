@@ -37,7 +37,7 @@ def main() -> None:
         for line in version.stdout.splitlines()
         if len(line.split(maxsplit=1)) == 2
     )
-    for name in ("rederive", "Python", "sympy", "Qt", "pyqtgraph"):
+    for name in ("rederive", "Python", "sympy", "mpmath", "Qt", "pyqtgraph"):
         if not reported.get(name, "")[:1].isdigit():
             raise SystemExit(f"missing version for {name}")
 

@@ -28,8 +28,8 @@ if TYPE_CHECKING:
 USAGE = "usage: rederive [--version] [-m|-u|-t|-d] FILE ..."
 
 #: Print version information instead of starting the app. A release binary bundles its
-#: own interpreter, sympy and Qt, so this is the only way to tell what it runs. The build
-#: workflow checks its output against `.python-version` and `uv.lock`.
+#: own interpreter and libraries. The build workflow checks this output against
+#: `.python-version` and `uv.lock`.
 VERSION = "--version"
 
 #: Switches that say how the following files are read. The original used a slash suffix
@@ -155,10 +155,10 @@ def _reported(report: LoadReport, blocks: int) -> str:
 
 
 def provenance() -> str:
-    """Return the versions of this program, Python, sympy, and the platform.
+    """Return the versions of this program, Python, the math libraries and the platform.
 
     One `name version` per line, readable by people and easy for a workflow to check.
-    The lines after the first three come from `rederive.platform`, since they depend on
+    The lines after the first four come from `rederive.platform`, since they depend on
     the environment (e.g. whether there is Qt).
 
     The app process otherwise never imports sympy (it belongs to the worker) or the GUI
@@ -167,6 +167,7 @@ def provenance() -> str:
     """
     import platform
 
+    import mpmath
     import sympy
 
     from rederive.platform import current
@@ -175,6 +176,7 @@ def provenance() -> str:
         f"rederive {__version__}\n"
         f"Python {platform.python_version()}\n"
         f"sympy {sympy.__version__}\n"
+        f"mpmath {mpmath.__version__}\n"
         f"{current().provenance()}"
     )
 

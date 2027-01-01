@@ -44,7 +44,7 @@ jobs:
   smoke:
     name: Build it and open it
     runs-on: ubuntu-24.04
-    # A cold build includes the Emscripten SDK, GMP and SymPy.
+    # A cold build includes the Emscripten SDK, GMP, MPFR, SymPy and mpmath.
     timeout-minutes: 45
     steps:
       # `inputs.ref` is empty unless a by-hand run names one, and empty is the

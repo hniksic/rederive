@@ -40,7 +40,8 @@ live algorithms are in there too, reached by imports written inside the function
 that need them, and an engine that meets one in a bundle without it has its worker
 die rather than answer. The corpus does not reach any of them, so this is insurance
 and not a fix: it costs about eight megabytes, which is the cheaper side of the
-trade.
+trade. The compiled modules in mpmath.libmp also import one another out of
+sight of the analysis, so collect that subpackage in full.
 
 PyOpenGL is the third, and it goes wrong the way the help topics would rather than the way
 sympy might. It chooses its platform backend - `egl`, `glx`, the Windows and macOS
@@ -101,6 +102,7 @@ a = Analysis(  # noqa: F821
         (str(PACKAGE / "ui" / "rederive.tcss"), "rederive/ui"),
     ],
     hiddenimports=collect_submodules("sympy")
+    + collect_submodules("mpmath.libmp")
     + collect_submodules("OpenGL")
     + ["scipy.constants"],
     hookspath=[],

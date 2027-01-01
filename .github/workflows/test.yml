@@ -23,7 +23,7 @@ jobs:
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # Include the time to compile SymPy on a cache miss.
+    # Include the time to compile SymPy and mpmath on a cache miss.
     timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 50 || 35 }}
     strategy:
       fail-fast: false
