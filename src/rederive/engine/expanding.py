@@ -139,7 +139,38 @@ def _generators(
     return tuple(free[name] for name in chosen if name in free)
 
 
+class _Logarithm(sp.Function):
+    """A logarithm whose argument can expand without splitting the logarithm."""
+
+
 def _expanded(
+    expression: sp.Expr, variables: tuple[sp.Symbol, ...], amount: Amount
+) -> sp.Expr:
+    # Polynomial division, partial fractions and expansion all multiply out
+    # their operands. Only the logarithm setting may split a product under LN.
+    if not expression.has(sp.log):
+        return _expanded_form(expression, variables, amount)
+    # A logarithm independent of the chosen variables stays whole even in
+    # a residue, where apart can expand the coefficients of a polynomial.
+    coefficients = {}
+
+    def protect(node: sp.Basic) -> sp.Basic:
+        # A bound variable is local to its operation. Its logarithm must
+        # never be mistaken for a constant in the surrounding expression.
+        if not node.has(sp.log) or isinstance(node, _BOUND) or binds_values(node):
+            return node
+        if isinstance(node, sp.log):
+            if node.free_symbols.isdisjoint(variables):
+                return coefficients.setdefault(node, sp.Dummy())
+            return _Logarithm(*map(protect, node.args))
+        return node.func(*map(protect, node.args))
+
+    result = _expanded_form(protect(expression), variables, amount)
+    restore = {name: call for call, name in coefficients.items()}
+    return result.replace(_Logarithm, sp.log).xreplace(restore)
+
+
+def _expanded_form(
     expression: sp.Expr, variables: tuple[sp.Symbol, ...], amount: Amount
 ) -> sp.Expr:
     """One scalar, by whichever of the two expansions applies.

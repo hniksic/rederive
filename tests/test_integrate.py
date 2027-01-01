@@ -384,7 +384,7 @@ def test_an_arc_whose_derivative_has_a_sign_is_integrated_by_parts():
     vanishes where the sign jumps."""
     answer = simp("INT(ASIN(2*x/(x^2 + 1)), x)")
     assert answer == (
-        "(LN(x^2 + 1) - LN(2))*SIGN(x - 1)*SIGN(x + 1)"
+        "SIGN(x - 1)*SIGN(x + 1)*LN((x^2 + 1)/2)"
         " + x*ASIN(2*x/(x^2 + 1))"
     )
     assert simp(answer) == answer
@@ -2857,7 +2857,7 @@ def test_logarithms_of_negative_arguments_cancel_on_the_declared_interval():
     # Both a + 1 and a + COSH(1) stay negative up to the upper bound.
     context = declared("a :epsilon Real (-10, -3)")
     text = "INT(SINH(x)/(a + COSH(x)), x, 0, 1)"
-    assert simp(text, context) == "LN(2*a + #e + #e^(-1)) - LN(2*a + 2)"
+    assert simp(text, context) == "LN(2*a + #e + #e^(-1)) - LN(2*(a + 1))"
 
 
 def test_both_halves_of_an_integral_use_all_the_parameter_bounds():
@@ -3056,7 +3056,7 @@ def test_a_function_defined_by_cases_is_integrated_up_to_a_variable_past_its_tes
         # Up to its own variable, from the side of the lower end, and up to another,
         # past the pole.
         ("INT(1/x, x, -3, x)", "LN(-x/3)"),
-        ("INT(1/(t - 1), t, -3, x)", "IF(x <= 1, LN(1 - x) - 2*LN(2), ?)"),
+        ("INT(1/(t - 1), t, -3, x)", "IF(x <= 1, LN((1 - x)/4), ?)"),
         # Sympy's answer is on the polar plane, `-POLYLOG(2, (x - 1)*EXP_POLAR(pi*#i))`.
         ("INT(LN(x)/(x - 1), x)", "-POLYLOG(2, 1 - x)"),
     ],

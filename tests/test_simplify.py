@@ -1725,7 +1725,7 @@ SIGNED = [
     ("SIGN(LN(x))", "SIGN(LN(x))", None),
     ("SIGN(LN(x + 1))", "SIGN(LN(x + 1))", None),
     ("SIGN(LN(COS(x)))", "SIGN(LN(COS(x)))", None),
-    ("SIGN(LN(COS(x) + 1/2))", "SIGN(LN(COS(x) + 1/2))", None),
+    ("SIGN(LN(COS(x) + 1/2))", "SIGN(LN((2*COS(x) + 1)/2))", None),
     # An exponential crosses 1 at zero.
     ("SIGN(#e^x - 1)", "SIGN(x)", None),
     ("SIGN(1 - #e^x)", "-SIGN(x)", None),
@@ -2390,7 +2390,7 @@ REDUCED_ARGUMENTS = [
     ),
     (
         "LN(1024*COS(t)^6 + 1024*SIN(t)^6 - 3072*SIN(t)^4 + 2304*SIN(t)^2 + 1024)",
-        "LN(768*COS(t)^2 + 1280)",
+        "LN(256*(3*COS(t)^2 + 5))",
     ),
     (
         "ABS(1024*COS(t)^6 + 1024*SIN(t)^6 - 3072*SIN(t)^4 + 2304*SIN(t)^2 + 1024)",
@@ -2833,13 +2833,14 @@ LOGARITHM_SUMS = [
     ("LN(x*y^2 + x)", "LN(x*(y^2 + 1))", None),
     ("LN(x^2 - x) - LN(x)", "LN(x^2 - x) - LN(x)", None),
     ("x*LN(2*x) + x*LN(SQRT(q^2 + 1) - q)", "x*LN(2*x*(SQRT(q^2 + 1) - q))", None),
-    # Logarithms of rationals are one, and go into an argument to a whole power; into a
-    # sum only as a whole factor.
+    # A rational scale raised to a whole power stays factored in the logarithm of a sum.
     ("3/2*LN(9) - LN(x)", "-LN(x/27)", None),
     ("LN(x + 1) + LN(6)/2", "LN(x + 1) + LN(6)/2", None),
-    ("LN(x + 1) - LN(2)", "LN(x + 1) - LN(2)", None),
-    ("LN(x/2 + 1/2)", "LN(x + 1) - LN(2)", None),
-    ("LN(x + 1) + LN(2)", "LN(2*x + 2)", None),
+    ("LN(x + 1) - LN(2)", "LN((x + 1)/2)", None),
+    ("LN(x/2 + 1/2)", "LN((x + 1)/2)", None),
+    ("LN(x + 1) + LN(2)", "LN(2*(x + 1))", None),
+    ("LN(x + 1) - LN(1000)", "LN((x + 1)/1000)", None),
+    ("LN(x + 1) - LN(1001)", "LN(x + 1) - LN(1001)", None),
     ("LN(8/(SQRT(q^2 + 4) + q)^(5/2))", "3*LN(2) - 5*LN(SQRT(q^2 + 4) + q)/2", None),
     ("LN((4/(9*(x - 2)))^2) - LN(x)", "2*LN(4/(9*ABS(x - 2))) - LN(x)", None),
     # A power of an argument of unknown sign is one entry with its absolute value.
@@ -3366,9 +3367,10 @@ def test_logarithms_expose_the_same_modulus_and_phase(text, equivalent):
     assert simp(answer) == answer
 
 
-def test_a_positive_scale_stays_outside_the_squared_modulus():
+def test_a_positive_scale_multiplies_the_whole_squared_modulus():
     answer = simp("LN(2*(x+#i*y))")
-    assert answer == "LN(x^2 + y^2)/2 + LN(2) + #i*ATAN(y, x)"
+    assert answer == "LN(4*(x^2 + y^2))/2 + #i*ATAN(y, x)"
+    assert answer == simp("LN(x+#i*y)+LN(2)")
     assert simp(answer) == answer
 
 

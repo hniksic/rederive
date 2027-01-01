@@ -69,9 +69,9 @@ def test_unknown_phases_stay_separate_in_the_constant_term(direction, expected):
 @pytest.mark.parametrize(
     ("extra", "answer"),
     [
-        ("", "LN(-COS(x) + SIN(x) - 1) - LN(2)"),
+        ("", "LN(-(COS(x) - SIN(x) + 1)/2)"),
         ("+LN(2)", "LN(-COS(x) + SIN(x) - 1)"),
-        ("+LN(6)", "LN(-3*COS(x) + 3*SIN(x) - 3)"),
+        ("+LN(6)", "LN(3*(-COS(x) + SIN(x) - 1))"),
     ],
 )
 def test_a_join_exposes_content_before_the_row_places_its_rationals(direction, extra, answer):
@@ -291,8 +291,8 @@ def test_wave_coefficients_join_after_the_change_of_basis(direction):
 
 @pytest.mark.parametrize(("text", "answer"), [
     ("LN(((1-COS(2*x))/2)^2)", "4*LN(ABS(SIN(x)))"),
-    ("LN((x/2+3/2)^2)", "2*LN(ABS(x + 3)) - 2*LN(2)"),
-    ("LN(SQRT(x/2+3/2))", "LN(x + 3)/2 - LN(2)/2"),
+    ("LN((x/2+3/2)^2)", "2*LN(ABS(x + 3)/2)"),
+    ("LN(SQRT(x/2+3/2))", "LN((x + 3)/2)/2"),
 ])
 def test_a_power_exposes_the_content_of_its_base(text, answer):
     assert simp(text) == answer
@@ -301,7 +301,7 @@ def test_a_power_exposes_the_content_of_its_base(text, answer):
 
 def test_a_collected_harmonic_has_its_own_logarithmic_content():
     context = Context(trigonometry=Direction.COLLECT)
-    answer = "LN(-4*COS(2*x) + COS(4*x) + 3) - 3*LN(2)"
+    answer = "LN(-(4*COS(2*x) - COS(4*x) - 3)/8)"
     assert simp("LN(SIN(x)^4)", context) == answer
     assert simp(answer, context) == answer
 
@@ -414,6 +414,28 @@ def test_numeric_join_is_a_primitive_sum_or_rational_valuations(direction, text,
     context = Context(logarithm=direction)
     assert simp(text, context) == answer
     assert simp(answer, context) == answer
+
+
+@pytest.mark.parametrize("direction", list(Direction))
+def test_integer_scale_of_a_nonnegative_sum_stays_factored(direction):
+    context = Context(logarithm=direction)
+    separate = "LN(x^2 + 1)/2 + LN(3)"
+    combined = "LN(9*(x^2 + 1))/2"
+    expected = separate if direction is Direction.EXPAND else combined
+    for text in (separate, combined, "LN(9*x^2 + 9)/2"):
+        assert simp(text, context) == expected
+
+
+def test_the_scale_of_a_sum_is_independent_of_its_sign():
+    positive = declared("x :epsilon Real (0, inf)")
+    for context in (Context(), positive, declared("x :epsilon Complex")):
+        assert simp("LN(2*x+2)", context) == "LN(2*(x + 1))"
+        assert simp("LN(x^2+1)/2-LN(3)", context) == "LN((x^2 + 1)/9)/2"
+
+
+def test_a_scale_inside_a_magnitude_joins_like_one_outside():
+    for text in ("LN(ABS(x/2+1/2))", "LN(ABS(x+1))-LN(2)", "LN(ABS(x + 1)/2)"):
+        assert simp(text) == "LN(ABS(x + 1)/2)"
 
 
 def test_a_reassembled_polynomial_does_not_depend_on_the_input_spelling():

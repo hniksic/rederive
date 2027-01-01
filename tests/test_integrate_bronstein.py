@@ -39,8 +39,8 @@ CASES = [
     ("p386.10", "INT(1/SIN(x)^2, x)", "-COT(x)"),
     ("p386.11", "INT(SINH(x), x)", "#e^x/2 + #e^(-x)/2"),
     ("p386.12", "INT(COSH(x), x)", "#e^x/2 - #e^(-x)/2"),
-    ("p386.13", "INT(TANH(x), x)", "LN(#e^x + #e^(-x)) - LN(2)"),
-    ("p386.14", "INT(COTH(x), x)", "LN(#e^x - #e^(-x)) - LN(2)"),
+    ("p386.13", "INT(TANH(x), x)", "LN((#e^x + #e^(-x))/2)"),
+    ("p386.14", "INT(COTH(x), x)", "LN((#e^x - #e^(-x))/2)"),
     ("p386.15", "INT(1/COSH(x)^2, x)", "(#e^x - 1)*(#e^x + 1)/(#e^(2*x) + 1)"),
     ("p386.16", "INT(1/SINH(x)^2, x)", "-(#e^(2*x) + 1)/(#e^(2*x) - 1)"),
     ("p386.17", "INT(1/(a^2 + x^2), x)", "ATAN(x/a)/a"),
@@ -358,8 +358,8 @@ CASES = [
     (
         "330",
         "INT(x/COS(a*x)^2, x)",
-        "(LN(TAN(a*x/2) + 1) + LN(-COS(a*x) + SIN(a*x) - 1)"
-        " + a*x*TAN(a*x) - LN(2))/a^2",
+        "(LN(TAN(a*x/2) + 1) + LN(-(COS(a*x) - SIN(a*x) + 1)/2)"
+        " + a*x*TAN(a*x))/a^2",
     ),
     ("336", "INT(COS(a*x)/(1 + COS(a*x)), x)", "x - TAN(a*x/2)/a"),
     ("341", "INT(1/(1 - COS(a*x))^2, x)", "-(COT(a*x/2)^2 + 3)*COT(a*x/2)/(6*a)"),
@@ -395,7 +395,7 @@ CASES = [
     ("425b", "INT(1/(1 - COT(a*x)), x)", "LN(COS(a*x) - SIN(a*x))/(2*a) + x/2"),
     # -- Integrals of hyperbolic functions -----------------------------------------------
     ("426", "INT(SINH(a*x), x)", "(#e^(a*x) + #e^(-a*x) - 2)/(2*a)"),
-    ("437", "INT(COTH(a*x), x)", "(LN(#e^(a*x) - #e^(-a*x)) - LN(2))/a"),
+    ("437", "INT(COTH(a*x), x)", "LN((#e^(a*x) - #e^(-a*x))/2)/a"),
     (
         "442",
         "INT(COSH(a*x)*SINH(b*x), x)",
@@ -428,8 +428,8 @@ CASES = [
     (
         "494",
         "INT(x*ACOS(x/a), x)",
-        "x^2*ACOS(x/a)/2 - (x*SQRT(a^2 - x^2) + #i*a^2*LN(-2*x/a^2 + "
-        "2*#i*SQRT(a^2 - x^2)/a^2))*SIGN(a)/4",
+        "x^2*ACOS(x/a)/2 - (x*SQRT(a^2 - x^2) + #i*a^2*LN(2*(-x/a^2 + "
+        "#i*SQRT(a^2 - x^2)/a^2)))*SIGN(a)/4",
     ),
     (
         "499",

@@ -94,7 +94,7 @@ def factored_expression(
     """
     if content and isinstance(expression, Vector):
         whole = amount is not Amount.TRIVIAL
-        pulled = _attempt(expression, lambda vector: vector_content(vector, whole))
+        pulled = _factored(expression, lambda vector: vector_content(vector, whole))
         if pulled is not expression:
             return pulled
     request = _Request(amount, tuple(variables), finish)
@@ -198,6 +198,24 @@ class _Request:
 # -- one scalar --------------------------------------------------------------
 
 
+def _factored(expression: sp.Expr, rewrite: Finish) -> sp.Expr:
+    """Keep finished logarithms intact through polynomial expansion and gcds.
+
+    Factor can extract a common logarithm, but only the logarithm setting
+    decides whether to split a product inside it.
+    """
+    if not expression.has(sp.log):
+        return _attempt(expression, rewrite)
+    from rederive.engine import sealing
+
+    def factor(value: sp.Expr) -> sp.Expr:
+        held, seal = sealing.sealed(value, {sealing.LOGARITHM})
+        product = rewrite(held)
+        return value if product is held else seal.restored(product, "factoring")
+
+    return _attempt(expression, factor)
+
+
 def _leaf(expression: sp.Basic, request: _Request) -> sp.Basic:
     """One scalar, factored by the requested amount.
 
@@ -216,7 +234,7 @@ def _leaf(expression: sp.Basic, request: _Request) -> sp.Basic:
             # Trivial factors no sum, so it multiplies nothing out.
             amount = Amount.TRIVIAL
         generators = _generators(expression, request.variables)
-        product = _attempt(expression, lambda e: _AMOUNTS[amount](e, generators))
+        product = _factored(expression, lambda e: _AMOUNTS[amount](e, generators))
     return request.finish(product) if request.finish else product
 
 
@@ -385,7 +403,9 @@ def _from_roots(
 
 
 def _primary(expression: sp.Expr) -> sp.Symbol:
-    return min(expression.free_symbols, key=lambda symbol: symbol.name)
+    from rederive.engine import sealing
+
+    return min(sealing.variables(expression), key=lambda symbol: symbol.name)
 
 
 def _split(base: sp.Expr, variable: sp.Symbol, complex_allowed: bool) -> sp.Expr:

@@ -14,6 +14,7 @@ from math import gcd
 from typing import NamedTuple
 
 import sympy as sp
+from sympy.core.mul import _keep_coeff
 
 from rederive.engine import complex_forms, positivity
 from rederive.engine.complex_forms import plain_parts
@@ -443,8 +444,11 @@ class _Logarithms:
             return sp.S.One
         if part.is_Add:
             return self._sum_taken(part, scale)
-        # A magnitude shares the coordinate of its square (see split).
-        if not isinstance(part, sp.Abs) and _positive_factor(part):
+        if isinstance(part, sp.Abs):
+            # A positive rational scale contributes the same logarithm on
+            # either side of the bars. Retain the magnitude of the rest.
+            return sp.Abs(self.primitive(part.args[0], scale))
+        if _positive_factor(part):
             self._positive(part, scale)
             return sp.S.One
         return part
@@ -690,11 +694,8 @@ def _rejoined(
     The smooth rational product goes into the first argument that takes it to a whole
     power, or under Collect to any small rational one, `-LN(x/27)` for `3*LN(3) -
     LN(x)` and `LN(2^(1/3)*SQRT(y))` for `LN(y)/2 + LN(2)/3`, as a fraction of at most
-    `_LOG_POWER` in numerator and denominator. Into an argument that is otherwise one
-    sum, which sympy multiplies it into, a fraction goes only where it leaves a term of
-    coefficient 1: `LN(x + 1) + LN(2)` is `LN(2*x + 2)` and `LN(x^2 + x/2 + 1)` stays,
-    while `LN(x + 1) - LN(2)` stays where Derive 6.10 gives `LN((x + 1)/2)`, which here
-    would be `LN(x/2 + 1/2)`.
+    `_LOG_POWER` in numerator and denominator. A sum keeps its scale as a factor,
+    as in `LN(9*(x^2 + 1))/2` and `LN((x + 1)/2)`. Only the scale has to be positive.
 
     The positive bases no argument takes are joined among themselves the same way,
     about the one of least coefficient, written positive unless all are negative:
@@ -750,31 +751,14 @@ def _rejoined(
             return partner**-power
         return p**power
 
-    def argument(
-        product: sp.Basic, value: sp.Basic, weight: sp.Basic,
-    ) -> sp.Basic | None:
-        """The product scaled by the rational `value`, or None where that is a
-        sum of unknown sign which a fraction, multiplied into it, leaves with no term of
-        coefficient 1: `LN(x + 1) - LN(2)` stays, while `x^2 + x/2 + 1` and the
-        positive `#e^x/2 + #e^(-x)/2` are written so."""
-        joined = product * value
-        # A positive scale can be inside or outside a magnitude. Decide
-        # on it from the same sum in LN(ABS(u)) and LN(u) so that taking
-        # the log of a square and of a square root agree about its content.
-        scaled = product.args[0] * value if isinstance(product, sp.Abs) else joined
-        if not scaled.is_Add:
-            # In a product a fraction stays short, of numerator and denominator at
-            # most `_LOG_POWER`, as `648` in `-LN(x/648)`; a longer one reads better as
-            # a logarithm of its own.
-            short = value.is_Integer or _small_rational(value) or not value.is_Rational
-            return joined if short else None
-        # A half-weight log of a nonnegative sum represents a modulus.
-        # Keep its scale outside instead of distributing the square.
-        if scaled.is_nonnegative and weight.is_Rational and weight.q % 2 == 0:
+    def argument(product: sp.Basic, value: sp.Basic) -> sp.Basic | None:
+        """Finish the scaled argument, or return None to keep the scale separate."""
+        if value.is_Rational and not value.is_Integer and not _small_rational(value):
             return None
-        if value.is_Integer:
-            return joined
-        return joined if any(abs(t.as_coeff_Mul()[0]) == 1 for t in scaled.args) else None
+        if product.is_Add and value.is_Rational:
+            # Finish the sum first so multiplying by the scale cannot distribute it.
+            return _keep_coeff(value, written(product))
+        return written(product * value)
 
     def numeric(power: sp.Basic) -> sp.Basic | None:
         """The number the logarithm of rationals brings to an argument it goes into to
@@ -827,8 +811,8 @@ def _rejoined(
     ):
         u, m = hosts[place]
         value = numeric(weight / m)
-        if value is not None and (scaled := argument(u, value, m)) is not None:
-            hosts[place] = written(scaled), m
+        if value is not None and (scaled := argument(u, value)) is not None:
+            hosts[place] = scaled, m
             weight = sp.S.Zero
             break
     terms.extend(m * logarithm(u) for u, m in hosts)
@@ -856,14 +840,14 @@ def _rejoined(
         k = -step if negative and weight <= 0 else step
         factors = group(members, k)
         value = numeric(weight / k)
-        if value is not None and (joined := argument(factors, value, k)) is not None:
+        if value is not None and (joined := argument(factors, value)) is not None:
             weight = sp.S.Zero
         else:
             if negative and k > 0:
                 k = -k
                 factors = group(members, k)
-            joined = factors
-        terms.append(k * logarithm(written(joined)))
+            joined = written(factors)
+        terms.append(k * logarithm(joined))
     if weight != 0 and fractions and _small_power(base, weight):
         q = sp.Rational(weight).q
         terms.append(sp.log(base ** (weight * q)) / q)

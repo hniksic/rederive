@@ -190,6 +190,15 @@ def test_a_polynomial_in_something_that_is_not_a_variable():
     assert fact("SIN(x)^2 - 4", RATIONAL) == "(SIN(x) - 2)*(SIN(x) + 2)"
 
 
+def test_factor_extracts_a_whole_logarithm():
+    assert fact("x*LN(2*x^2+2)+LN(2*x^2+2)") == "(x + 1)*LN(2*(x^2 + 1))"
+    assert fact("SIN(LN(2*x+2))", SQUAREFREE) == "SIN(LN(2*(x + 1)))"
+
+
+def test_vector_content_keeps_a_whole_logarithm():
+    assert simp("FACTOR([LN(2*x^2+2),2*LN(2*x^2+2)])") == "[1, 2]*LN(2*(x^2 + 1))"
+
+
 # -- numbers ------------------------------------------------------------------
 
 NUMBERS = [

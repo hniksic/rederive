@@ -207,6 +207,16 @@ def test_the_amount_says_how_far_the_denominator_is_factored(text, amount, expec
     assert exp(text, amount) == expected
 
 
+def test_partial_fractions_keep_a_whole_logarithm():
+    text = "LN(2*x^2+2)/(y^2-1)"
+    assert exp(text, Amount.COMPLEX, ["y"]) == (
+        "LN(2*(x^2 + 1))/(2*(y - 1)) - LN(2*(x^2 + 1))/(2*(y + 1))"
+    )
+    assert exp(text, Amount.COMPLEX) == (
+        "LN(2*x^2 + 2)/(2*(y - 1)) - LN(2*x^2 + 2)/(2*(y + 1))"
+    )
+
+
 def test_an_improper_ratio_is_divided_out_first():
     """The quotient is expanded and the proper part decomposed; the printer decides the
     term order."""

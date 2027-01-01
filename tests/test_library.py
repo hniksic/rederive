@@ -2200,7 +2200,7 @@ LIBRARY_CASES = [
         "SEPARABLE",
         (
             "SEPARABLE(-1/x, (1 + y^2)/y, x, y, 3, 2)",
-            "LN(y^2 + 1) = LN(45) - 2*LN(x)",
+            "LN((y^2 + 1)/5) = -2*LN(x/3)",
         ),
         (
             "SEPARABLE(p*p*t*α*#e^(-p*t), 1, t, c, 0, 0)",
@@ -2418,8 +2418,8 @@ LIBRARY_CASES = [
         ("AUTONOMOUS_CONSERVATIVE(0, x, y, 0, 0, 1)", "x = y"),
         (
             "AUTONOMOUS_CONSERVATIVE(y, x, y, 0, 1, 1)",
-            "x = IF(y < 1, 2*LN(ABS(y) - 2*ABS(ABS(y)/2 + y/2 - 1) + y + 2) "
-            "- LN(16*y), LN(y))",
+            "x = IF(y < 1, 2*LN((ABS(y) - 2*ABS(ABS(y)/2 + y/2 - 1) + y + 2)/4) "
+            "- LN(y), LN(y))",
         ),
     ),
     (
