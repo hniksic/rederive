@@ -462,12 +462,15 @@ def test_relations_joined_over_one_variable_are_solved():
         # AND x < pi`.
         "SIN(x) = 0 AND COS(x) = 1",
         "SIN(x) > 0 AND x < 5",
-        "#e^(#i*x) = 1 AND x > 1",
     ],
     ids=str,
 )
 def test_relations_periodic_in_the_variable_are_not_solved_in_one_period(text):
     assert simp(text) == text
+
+
+def test_an_exponential_equation_retains_all_periods():
+    assert simp("#e^(#i*x) = 1 AND x > 1") == "COS(x) + #i*SIN(x) = 1 AND x > 1"
 
 
 def test_a_range_is_written_as_the_chain_the_original_writes():

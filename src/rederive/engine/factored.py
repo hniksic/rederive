@@ -354,29 +354,83 @@ def presentation(value: Value) -> Value:
     A polynomial in e can shift its origin by a unit. Choose the shift
     separately in each part of a rectangular sum.
     """
-    def monomial(t: Term) -> Value:
-        replacements = {
-            (b, n): (factor, n)
-            for b, n in t.powers
-            if isinstance(b, Sum) and (factor := _laurent(b)) is not None
-        }
+    def monomial(t: Term, *, shift: bool) -> Value:
+        replacements = {}
+        for b, n in t.powers:
+            if not isinstance(b, Sum):
+                continue
+            factor = _hyperbolic(b) if n == 1 else None
+            if factor is not None and not _circular_factor(t):
+                factor = None
+            if factor is None and shift:
+                factor = _laurent(b)
+            if factor is None:
+                factor = components(b)
+            if factor != b:
+                replacements[b, n] = factor, n
         if not replacements:
             return t
         rest = Term(t.coefficient, t.powers.difference(replacements))
         return product(((rest, 1), *replacements.values()))
 
+    def components(bracket: Sum) -> Value:
+        # A circular wave can occur in any row, even under a common factor.
+        rows = [(t, monomial(t, shift=False)) for t in bracket.terms]
+        if all(t is row for t, row in rows):
+            return bracket
+        return total((row, 1) for _, row in rows)
+
     if isinstance(value, Term):
-        return monomial(value)
+        return monomial(value, shift=True)
     parts = []
     for rows in sp.sift(value.terms, lambda t: (sp.I, 1) in t.powers, binary=True):
         if not rows:
             continue
         if len(rows) == 1:
-            parts.append(monomial(rows[0]))
+            parts.append(monomial(rows[0], shift=True))
         else:
             component = Sum(frozenset(rows))
-            parts.append(_laurent(component) or component)
+            parts.append(_laurent(component) or components(component))
     return total((v, 1) for v in parts)
+
+
+def _circular_factor(term: Term) -> bool:
+    """A sine or cosine, possibly in a sum such as COS(x) + SIN(x)."""
+    return any(
+        isinstance(b, (sp.sin, sp.cos))
+        or isinstance(b, Sum) and any(_circular_factor(t) for t in b.terms)
+        for b, _ in term.powers
+    )
+
+
+def _hyperbolic(value: Sum) -> Value | None:
+    """Keep the two components of a complex wave readable after exponential arithmetic."""
+    if len(value.terms) != 2:
+        return None
+    terms = {}
+    for row in value.terms:
+        if len(row.powers) != 1:
+            return None
+        (base, n), = row.powers
+        if base is sp.E:
+            angle = sp.Integer(n)
+        elif isinstance(base, sp.exp):
+            angle = n * base.args[0]
+        else:
+            return None
+        terms[angle] = row.coefficient
+    if len(terms) != 2:
+        return None
+    a, b = terms
+    if a != -b or not a.is_real:
+        return None
+    if a.could_extract_minus_sign():
+        a, b = b, a
+    if terms[a] == terms[b]:
+        return read(2 * terms[a] * sp.cosh(a))
+    if terms[a] == -terms[b]:
+        return read(2 * terms[a] * sp.sinh(a))
+    return None
 
 
 def _laurent(value: Sum) -> Value | None:

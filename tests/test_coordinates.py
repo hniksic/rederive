@@ -263,6 +263,21 @@ def test_gcd_actually_receives_the_bounded_box(monkeypatch, extension):
     assert (common * p - a).expand() == (common * q - b).expand() == 0
 
 
+def test_real_denominator_cancels_the_factor_in_both_components(monkeypatch):
+    x, y = sp.symbols("x y")
+    original = c.PolyElement.cofactors
+
+    def checked(left, right):
+        assert left.ring.domain == sp.QQ
+        return original(left, right)
+
+    monkeypatch.setattr(c.PolyElement, "cofactors", checked)
+    # Cancelling x+i*y as well would introduce i in a real denominator.
+    top = (x + sp.I*y)*(x - 1)
+    bottom = (x**2 + y**2)*(x - 1)
+    assert c.cofactors(top, bottom, (sp.I,)) == (x - 1, x + sp.I*y, x**2 + y**2)
+
+
 def test_limits_on_the_polynomial_view(monkeypatch):
     x = sp.Symbol("x")
     monkeypatch.setattr(c, "_DEGREE", 8)
@@ -409,7 +424,10 @@ def test_one_frequency_choice_for_the_region(monkeypatch):
 
     monkeypatch.setattr(trigonometry, "region", choose)
     monkeypatch.setattr(normal._Writer, "finished", record)
-    assert simp("LN(2)*(COS(x)+#i*SIN(x))^2+LN(3)*COS(2*x)") == (
+    # An explicit unit phase raised to a power already has its
+    # multiple angle at construction. Use the expanded coordinates
+    # to exercise a change of basis inside the arithmetic region.
+    assert simp("LN(2)*(COS(x)^2-SIN(x)^2+2*#i*SIN(x)*COS(x))+LN(3)*COS(2*x)") == (
         "LN(6)*COS(2*x) + #i*LN(2)*SIN(2*x)"
     )
     [(collected, calls)] = visits

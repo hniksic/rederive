@@ -971,10 +971,9 @@ def test_a_quotient_in_exponentials_of_one_exponent_cancels(text, expected):
     assert simp(text) == expected
 
 
-#: Exponentials of imaginary multiples of real angles are cosines and sines where that
-#: makes the expression real or shorter. Where neither holds, as with arbitrary
-#: coefficients or a lone exponential, they stay.
+#: Cancel in the exponential basis before writing the remaining phases.
 OVER_SINES = [
+    ("EXP(#i*x)", "COS(x) + #i*SIN(x)"),
     ("(#e^(#i*x) - #e^(-#i*x))/(2*#i)", "SIN(x)"),
     ("(a - #i*b)*#e^(#i*x)/2 + (a + #i*b)*#e^(-#i*x)/2", "a*COS(x) + b*SIN(x)"),
     ("#e^((-1 + #i)*x)/2 + #e^((-1 - #i)*x)/2", "#e^(-x)*COS(x)"),
@@ -984,8 +983,8 @@ OVER_SINES = [
         " + (a - b*#e^(#i*y))*#e^(#i*x*y)/(1 - #e^(2*#i*y))",
         "(b*SIN(x*y) - a*SIN(y*(x - 1)))/SIN(y)",
     ),
-    ("a*#e^(#i*x) + b*#e^(-#i*x)", "a*#e^(#i*x) + b*#e^(-#i*x)"),
-    ("#e^(x + #i*y)", "#e^(x + #i*y)"),
+    ("a*#e^(#i*x) + b*#e^(-#i*x)", "(a + b)*COS(x) + #i*(a - b)*SIN(x)"),
+    ("#e^(x + #i*y)", "#e^x*(COS(y) + #i*SIN(y))"),
 ]
 
 
@@ -2566,7 +2565,7 @@ LOGARITHMS = [
     ("LN(2*EXP(x))", "x + LN(2)", None),
     ("LN(4*x^2*EXP(x))", "2*LN(2*ABS(x)) + x", None),
     ("LN(x*EXP(x))", "LN(x*#e^x)", COMPLEX_X),
-    ("LN(x*EXP(#i*y))", "LN(x*#e^(#i*y))", None),
+    ("LN(x*EXP(#i*y))", "LN(ABS(x)) + #i*ATAN(x*SIN(y), x*COS(y))", None),
     ("LN(2*x) + x", "LN(2*x) + x", None),
     ("LN(x*y)", "LN(x*y)", Context(logarithm=Direction.EXPAND)),
     (
@@ -2783,7 +2782,11 @@ LOGARITHM_SUMS = [
     # Conjugate arguments have opposite phases except on the negative real axis.
     # At x = -1, y = 0 both principal logarithms contribute #i*pi.
     ("LN(x+#i) + LN(x-#i)", "LN(x^2 + 1)", None),
-    ("LN(x+#i*y) + LN(x-#i*y)", "LN(x - #i*y) + LN(x + #i*y)", None),
+    (
+        "LN(x+#i*y) + LN(x-#i*y)",
+        "LN(x^2 + y^2) + #i*(ATAN(-y, x) + ATAN(y, x))",
+        None,
+    ),
     ("LN(x^2+#i*y) + LN(x^2-#i*y)", "LN(x^4 + y^2)", None),
     ("LN(x^2+#i/y) + LN(x^2-#i/y)", "LN(x^4 + 1/y^2)", None),
     ("LN(2+#i) + LN(2-#i)", "LN(5)", None),
@@ -2794,14 +2797,17 @@ LOGARITHM_SUMS = [
         None,
     ),
     ("LN(x+#i) + LN(x-#i)", "LN(x - #i) + LN(x + #i)", COMPLEX_X),
-    ("LN(x+#i) - LN(x-#i)", "-LN(x - #i) + LN(x + #i)", None),
+    ("LN(x+#i) - LN(x-#i)", "#i*(pi - 2*ATAN(x))", None),
     ("2*LN(x+2*#i) + 2*LN(x-2*#i) - LN(x^2+4)", "LN(x^2 + 4)", None),
-    # An unpaired complex constant keeps its own logarithm. Moving a half inside a
-    # complex logarithm can introduce nested radicals.
-    ("LN(2+#i) + LN(3)", "LN(3) + LN(2 + #i)", None),
-    ("LN(2+#i)/2", "LN(2 + #i)/2", _COLLECT),
-    ("LN(x+#i)/2", "LN(x + #i)/2", _COLLECT),
-    ("a*(b*LN(y+#i)+c)+a*b*LN(x)", "a*(b*LN(x) + b*LN(y + #i) + c)", None),
+    # Only the log of the modulus participates in collection.
+    ("LN(2+#i) + LN(3)", "LN(45)/2 + #i*ATAN(1/2)", None),
+    ("LN(2+#i)/2", "LN(5)/4 + #i*ATAN(1/2)/2", _COLLECT),
+    ("LN(x+#i)/2", "LN(x^2 + 1)/4 + #i*(pi - 2*ATAN(x))/4", _COLLECT),
+    (
+        "a*(b*LN(y+#i)+c)+a*b*LN(x)",
+        "a*(b*(2*LN(x) + LN(y^2 + 1)) + 2*c)/2 + #i*a*b*(pi - 2*ATAN(y))/2",
+        None,
+    ),
     # Collect coefficients before joining. The two logs first meet
     # in the constant term or in the coefficient of x.
     ("(x+1)*LN(2)-x*LN(2)+LN(3)", "LN(6)", None),
@@ -3189,10 +3195,13 @@ IMAGINARY_ROOTS = [
     ("#i*SQRT(2 + SQRT(2))", "#i*SQRT(SQRT(2) + 2)"),
     ("[x = SQRT(1 - SQRT(5))]", "[x = #i*SQRT(SQRT(5) - 1)]"),
     # In an exponent too, on either side of a derivative.
-    ("#e^(SQRT(1 - SQRT(5))*x)", "#e^(#i*SQRT(SQRT(5) - 1)*x)"),
+    (
+        "#e^(SQRT(1 - SQRT(5))*x)",
+        "COS(SQRT(SQRT(5) - 1)*x) + #i*SIN(SQRT(SQRT(5) - 1)*x)",
+    ),
     (
         "DIF(#e^(x*SQRT(1 - SQRT(5))), x)",
-        "#i*SQRT(SQRT(5) - 1)*#e^(#i*SQRT(SQRT(5) - 1)*x)",
+        "-SQRT(SQRT(5) - 1)*(SIN(SQRT(SQRT(5) - 1)*x) - #i*COS(SQRT(SQRT(5) - 1)*x))",
     ),
     # A sum with a variable, proved negative for every value of it.
     ("SQRT(a - SQRT(a^2 + 1))", "#i*SQRT(SQRT(a^2 + 1) - a)"),
@@ -3300,14 +3309,25 @@ RECTANGULAR_VALUES = [
     ),
     ("1/(y + (1 - pi)^(1/3) + #i*x)", "1/(y + (1 - pi)^(1/3) + #i*x)"),
     ("1/(y + (-2)^SQRT(2) + #i*x)", "1/(y + (-2)^(SQRT(2)) + #i*x)"),
-    # Not where `#i` stands in a call or a root, nor beside a kernel that may not be
-    # real: `(a + #i*b)/(SQRT(x) + #i)` rationalized is undefined at `x = -1`.
-    ("SIN(a + #i*b)", "SIN(a + #i*b)"),
-    ("LN(a + #i*b)", "LN(a + #i*b)"),
+    ("SIN(a + #i*b)", "SIN(a)*COSH(b) + #i*COS(a)*SINH(b)"),
+    ("RE(SIN(x + #i*y))", "SIN(x)*COSH(y)"),
+    ("IM(SIN(x + #i*y))", "COS(x)*SINH(y)"),
+    ("a*(SIN(x + #i*y) + 1)", "a*(SIN(x)*COSH(y) + 1 + #i*COS(x)*SINH(y))"),
+    ("COS(x + #i*y)", "COS(x)*COSH(y) - #i*SIN(x)*SINH(y)"),
+    ("LN(x + #i*y)", "LN(x^2 + y^2)/2 + #i*ATAN(y, x)"),
+    ("LN(#i*y)", "LN(ABS(y)) + #i*pi*SIGN(y)/2"),
+    ("LN((x+#i)^2)", "LN(x^2 + 1) + #i*ATAN(2*x, x^2 - 1)"),
+    ("LN(1/(x+#i))", "-LN(x^2 + 1)/2 + #i*(2*ATAN(x) - pi)/2"),
+    ("IM(LN(x - #i*(y^2 + 1)))", "ATAN(x/(y^2 + 1)) - pi/2"),
+    ("EXP(LN(x + #i*y))", "x + #i*y"),
+    ("SINH(x+#i*y)", "SINH(x)*COS(y) + #i*COSH(x)*SIN(y)"),
+    ("COSH(x+#i*y)", "COSH(x)*COS(y) + #i*SINH(x)*SIN(y)"),
+    ("LN(x + #i*SQRT(y))", "LN(x + #i*SQRT(y))"),
     ("SQRT(a + #i*b)", "SQRT(a + #i*b)"),
+    # Rationalizing the quotient would make it undefined at x = -1.
     ("(a + #i*b)/(SQRT(x) + #i)", "(a + #i*b)/(SQRT(x) + #i)"),
     ("LN(x)*(x + #i)^2", "(x + #i)^2*LN(x)"),
-    ("#e^(#i*x) + (x + #i)^2", "#e^(#i*x) + x^2 - 1 + 2*#i*x"),
+    ("#e^(#i*x) + (x + #i)^2", "COS(x) + x^2 - 1 + #i*(SIN(x) + 2*x)"),
     ("inf + #i", "inf + #i"),
 ]
 
@@ -3317,7 +3337,63 @@ def test_a_complex_value_is_its_real_part_plus_its_imaginary_part(text, expected
     assert simp(text) == expected
 
 
-@pytest.mark.parametrize("text", ["(x + #i)^2", "1/(x + #i)"], ids=str)
+@pytest.mark.parametrize(("tangent", "sine", "cosine"), [
+    ("TAN", "SIN", "COS"), ("TANH", "SINH", "COSH"),
+])
+def test_complex_tangents_agree_with_the_quotient(tangent, sine, cosine):
+    z = "(x + #i*y)"
+    answer = simp(tangent + z)
+    assert tangent not in answer
+    assert simp(answer) == answer
+    assert simp(f"{tangent}{z} - {sine}{z}/{cosine}{z}") == "0"
+
+
+@pytest.mark.parametrize(("text", "equivalent"), [
+    ("LN(SQRT(x+#i*y))", "LN(x+#i*y)/2"),
+    ("LN((x+#i*y)^(1/3))", "LN(x+#i*y)/3"),
+    ("LN(1/SQRT(x+#i*y))", "-LN(x+#i*y)/2"),
+    ("LN(SQRT(x+#i))", "LN(x+#i)/2"),
+    ("LN(3*SQRT(x+#i))", "LN(3)+LN(x+#i)/2"),
+    ("LN(EXP(x)*(x+#i*y))", "x+LN(x+#i*y)"),
+    ("LN((x+#i*y)/(a+#i*b))", "LN((x^2+y^2)/(a^2+b^2))/2+#i*ATAN(a*y-b*x,a*x+b*y)"),
+    ("ATAN(y*(a^2+1),x*(a^2+1))", "ATAN(y,x)"),
+    ("ATAN(y/a^2,x/a^2)", "ATAN(y,x)"),
+    ("ATAN(x^2*y,x^3)", "ATAN(y,x)"),
+])
+def test_logarithms_expose_the_same_modulus_and_phase(text, equivalent):
+    answer = simp(text)
+    assert answer == simp(equivalent)
+    assert simp(answer) == answer
+
+
+def test_a_positive_scale_stays_outside_the_squared_modulus():
+    answer = simp("LN(2*(x+#i*y))")
+    assert answer == "LN(x^2 + y^2)/2 + LN(2) + #i*ATAN(y, x)"
+    assert simp(answer) == answer
+
+
+def test_a_positive_scale_keeps_its_absolute_value_on_branch_any():
+    context = Context(branch=Branch.ANY)
+    answer = simp("LN(ABS(a))+LN(x+#i*y)", context)
+    assert "LN(ABS(a))" in answer
+    assert simp(answer, context) == answer
+
+
+def test_rectangular_wave_generated_from_a_logarithm():
+    context = Context(trigonometry=Direction.EXPAND)
+    answer = simp("SIN(LN(SQRT(x+#i*y)))", context)
+    assert answer == simp("SIN(LN(x+#i*y)/2)", context)
+    assert simp(answer, context) == answer
+
+
+def test_conjugate_logs_only_cancel_their_phases_off_the_cut():
+    answer = simp("LN(x - #i*y) + LN(x + #i*y)")
+    assert simp(f"SUBST({answer}, [x, y], [-1, 0])") == "2*#i*pi"
+
+
+@pytest.mark.parametrize("text", [
+    "(x + #i)^2", "1/(x + #i)", "#e^(#i*x)", "SIN(x + #i*y)", "LN(x + #i*y)",
+], ids=str)
 def test_a_value_with_a_complex_variable_is_left_whole(text):
     assert simp(text, COMPLEX_X) == text
 
@@ -3354,7 +3430,7 @@ COMPLEX_CONSTANTS = [
     # is not a rational part of a turn.
     ("#e^(#i*pi/5)", "#e^(#i*pi/5)"),
     ("#e^(#i*pi/7)", "#e^(#i*pi/7)"),
-    ("#e^#i", "#e^#i"),
+    ("#e^#i", "COS(1) + #i*SIN(1)"),
     # A cosine or sine of a complex number is split around its real angle, and the
     # powers of `#e` collected over the lowest (Derive).
     ("COS(pi + #i)", "-(#e^2 + 1)*#e^(-1)/2"),
@@ -3362,7 +3438,7 @@ COMPLEX_CONSTANTS = [
         "COS(pi/3 + #i)",
         "(#e^2 + 1)*#e^(-1)/4 - SQRT(3)*#i*(#e^2 - 1)*#e^(-1)/4",
     ),
-    ("COS(1 + #i)", "COS(1 + #i)"),
+    ("COS(1 + #i)", "COS(1)*COSH(1) - #i*SIN(1)*SINH(1)"),
 ]
 
 

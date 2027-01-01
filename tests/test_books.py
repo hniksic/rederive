@@ -1409,7 +1409,8 @@ EXPLORING_MATH = [
         "S [re((1+#i)^n),im((1+#i)^n)]",
         "[2^(n/2)*COS(pi*n/4), 2^(n/2)*SIN(pi*n/4)]",
     ),
-    ("p. 86", "S re(sin(x+x#i))", "(#e^x + #e^(-x))*SIN(x)/2"),
+    # Glynn writes the COSH factor as (#e^x + #e^(-x))/2.
+    ("p. 86", "S re(sin(x+x#i))", "COSH(x)*SIN(x)"),
     # Chapter 9, trigonometry in degrees
     (
         "p. 89",

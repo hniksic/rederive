@@ -6286,7 +6286,7 @@ def _terms(conv: Converter, args: list) -> sp.Basic:
     order = conv.context.order
     if rest:
         amount, variables = _amount_and_variables(rest, expanding=True)
-        value = expanded_expression(value, amount, variables, context=conv.context)
+        value = expanded_expression(value, amount, variables, order=order)
         order = _expansion_order(variables, order)
     if is_logical(value):
         if isinstance(value, (sp.And, sp.Or, sp.Not, sp.Xor, sp.Implies, sp.Equivalent)):

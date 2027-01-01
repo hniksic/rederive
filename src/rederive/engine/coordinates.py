@@ -45,6 +45,7 @@ __all__ = [
     "exact_quotient",
     "factorization",
     "factors_reduced",
+    "reduced_fraction",
     "support",
 ]
 
@@ -198,6 +199,30 @@ def _without_monomial(poly: PolyElement) -> tuple[tuple[int, ...], PolyElement]:
     return shift, poly
 
 
+def _real_divisor(
+    top: PolyElement, bottom: PolyElement
+) -> tuple[PolyElement, PolyElement, PolyElement]:
+    """Cancel only real factors when a Gaussian numerator has a real denominator.
+
+    A real polynomial divides A+i*B exactly when it divides both A and B.
+    Intersect the three factors over QQ. This keeps the denominator real
+    and avoids a multivariate gcd over the Gaussian rationals.
+    """
+    ring = top.ring
+    rational = _ring(ring.ngens)
+    real = rational.from_dict({m: c.x for m, c in top.items()})
+    imaginary = rational.from_dict({m: c.y for m, c in top.items()})
+    denominator = rational.from_dict({m: c.x for m, c in bottom.items()})
+    common = denominator
+    for part in sorted((real, imaginary), key=len):
+        if part:
+            common = common.gcd(part)
+            if common.is_ground:
+                return ring.one, top, bottom
+    common = common.set_ring(ring)
+    return common, top.exquo(common), bottom.exquo(common)
+
+
 def _cofactors(
     top: PolyElement, bottom: PolyElement
 ) -> tuple[PolyElement, PolyElement, PolyElement]:
@@ -209,7 +234,10 @@ def _cofactors(
     if len(top) > 1 and len(bottom) > 1:
         left, top = _without_monomial(top)
         right, bottom = _without_monomial(bottom)
-    common, a, b = top.cofactors(bottom)
+    if ring.domain == sp.QQ_I and all(not c.y for c in bottom.values()):
+        common, a, b = _real_divisor(top, bottom)
+    else:
+        common, a, b = top.cofactors(bottom)
     if any(left) or any(right):
         shift = ring.monomial_gcd(left, right)
         common = common.mul_monom(shift)
@@ -265,6 +293,20 @@ def _ratio(value: sp.Expr) -> tuple[tuple[sp.Expr, ...], PolyElement, PolyElemen
     if not bottom:
         raise OutsideRing
     return values, top, bottom
+
+
+def reduced_fraction(value: sp.Expr) -> sp.Expr:
+    """Collect a quotient in its visible generators, within polynomial reach."""
+    try:
+        values, top, bottom = _ratio(value)
+        if not top:
+            return sp.S.Zero
+        if len(bottom) == 1:
+            return value
+        _, top, bottom = _cofactors(top, bottom)
+        return top.as_expr(*values) / bottom.as_expr(*values)
+    except (OutsideRing, ValueError, sp.PolynomialError):
+        return value
 
 
 def support(
@@ -543,8 +585,8 @@ class Calls:
             if head is sp.asin:
                 right = columns.get((sp.acos, arg))
             else:
-                # Numeric arctangents have their own exact sum algorithm.
-                if arg.is_number:
+                # Only rational arctangents have their own exact sum algorithm.
+                if arg.is_Rational:
                     continue
                 reciprocal = self.argument(1 / arg)
                 right = columns.get((sp.atan, reciprocal))

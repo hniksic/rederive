@@ -30,12 +30,16 @@ from sympy.functions.elementary.trigonometric import TrigonometricFunction
 from sympy.simplify.fu import TR2, TR2i
 
 from rederive.engine import positivity, sealing
+from rederive.engine.complex_forms import phase_coordinates
 from rederive.engine.context import Context, Direction, TrigPower
-from rederive.engine.coordinates import Calls, bounded_polynomial, cofactors, support
+from rederive.engine.coordinates import (
+    Calls, bounded_polynomial, cofactors, factorization, support,
+)
 from rederive.engine.exponentials import exponent_terms
 from rederive.engine.fresh import forgotten
 from rederive.engine.generators import (
-    common_factors, kernel_names, multiplied_out, operands, rational_content, squares_reduced,
+    common_factors, kernel_names, multiplied_out, operands, rational_content, rational_gcd,
+    squares_reduced,
 )
 from rederive.engine.intervals import decided
 from rederive.engine.reach import (
@@ -55,8 +59,9 @@ def _phase(power: sp.exp) -> Wave | None:
     """Read exp(a + i*t) with a real amplitude exp(a).
     Euler's formula is valid even when t is complex."""
     exponent = power.args[0]
-    direct = exponent.as_coefficient(sp.I)
-    if direct is not None:
+    # A product of phases can supply several terms with overlapping
+    # angles. Collect them before constructing sine and cosine.
+    if not exponent.is_Add and (direct := exponent.as_coefficient(sp.I)) is not None:
         return Wave(direct, sp.S.One)
     real, angles = [], []
     for term in exponent_terms(exponent):
@@ -178,6 +183,14 @@ def call(node: sp.Basic, context: Context) -> sp.Basic:
 
 
 def _inverse(node: sp.Basic, context: Context) -> sp.Basic:
+    if isinstance(node, sp.atan2):
+        y, x = node.args
+        if real_where_defined(x) and real_where_defined(y):
+            _, a, b = phase_coordinates(x, y)
+            if (x, y) != (a, b):
+                node = sp.atan2(b, a)
+                if not isinstance(node, sp.atan2):
+                    return node
     triangle = _triangle_arc(node, context)
     if triangle is not None:
         return triangle
@@ -204,7 +217,7 @@ def region(value: sp.Basic, context: Context, *, calls: Calls | None = None) -> 
     if not involves_waves(value):
         return value
     leaves = kernel_names([value], rational=True)
-    waves: Waves = {}
+    phases: Waves = {}
     names = {}
     if calls is None:
         calls = Calls()
@@ -238,7 +251,7 @@ def region(value: sp.Basic, context: Context, *, calls: Calls | None = None) -> 
             if amplitude != 1:
                 amplitude = name(amplitude)
             symbol = replacements[leaf] = name(leaf)
-            waves[symbol] = Wave(angle(phase.angle), amplitude)
+            phases[symbol] = Wave(angle(phase.angle), amplitude)
         elif not leaf.is_Atom and not (leaf.is_number and not leaf.has(sp.Function)):
             replacements[leaf] = name(leaf)
     # A power too large for polynomial arithmetic can still be a coefficient
@@ -250,7 +263,7 @@ def region(value: sp.Basic, context: Context, *, calls: Calls | None = None) -> 
     original = expression = value.xreplace(replacements)
     if expression.has(sp.pi) and expression.has(sp.Add, sp.Mul):
         expression = bounded(expression, _trigonometric_constants)
-    waves.update(_circular(expression))
+    waves = phases | _circular(expression)
     if waves:
         expression = _trig_form(expression, context, waves)
     # Constructing waves over temporary names can change their spelling.
@@ -259,6 +272,205 @@ def region(value: sp.Basic, context: Context, *, calls: Calls | None = None) -> 
     if expression == original and len(set(replacements.values())) == len(replacements):
         return value
     return expression.xreplace(restore)
+
+
+def phase_power(power: sp.Pow) -> sp.Expr | None:
+    """De Moivre's formula on an explicitly written unit phase.
+
+    Integer powers of an exponential combine at construction. Combine
+    the matching rectangular powers before they enter the same sum.
+    """
+    base, n = power.args
+    if not (n.is_Integer and base.is_Add and len(base.args) == 2 and base.has(sp.I)):
+        return None
+    for cosine, other in (base.args, base.args[::-1]):
+        if not isinstance(cosine, sp.cos):
+            continue
+        angle = cosine.args[0]
+        if not real_where_defined(angle):
+            return None
+        for sign in (1, -1):
+            if other == sign * sp.I * sp.sin(angle):
+                return sp.exp(sign * sp.I * n * angle)
+    return None
+
+
+def _phase_power_quotient(
+    top: sp.Expr, bottom: sp.Expr, phases: dict[sp.Dummy, sp.Expr]
+) -> sp.Expr | None:
+    """Clear a repeated pole while the phases are still Laurent monomials.
+
+    On the unit circle the conjugate of z is 1/z. Multiply the numerator
+    by the conjugate power, but form the norm just once and keep its power
+    factored. Opposite frequencies then cancel before any angle expansion.
+    """
+    def series(value: sp.Expr) -> sp.Expr | None:
+        terms = []
+        for term in sp.Add.make_args(multiplied_out(value)):
+            scale, wave = term.as_independent(*phases, as_Add=False)
+            powers = wave.as_powers_dict()
+            if wave != 1 and not powers.keys() <= phases.keys():
+                return None
+            angle = sp.Add(*(powers[z] * t for z, t in phases.items()))
+            angle = sp.Add(*exponent_terms(angle))
+            terms.extend((scale * sp.cos(angle), sp.I * scale * sp.sin(angle)))
+        return sp.Add(*terms)
+
+    # A rational primitive or a polynomial division can hand us the
+    # expanded power. Recover it in the same bounded coordinates.
+    if bottom.is_Add:
+        if len(bottom.args) < 3 or not bottom.has(*phases):
+            return None
+        parts = factorization(bottom)
+        if not parts or not any(n > 1 for _, n in parts[1]):
+            return None
+        unit, powers = parts
+        bottom = unit * sp.Mul(*(base**n for base, n in powers))
+
+    conjugates = {sp.conjugate(z): 1 / z for z in phases}
+    factors = []
+    for factor in sp.Mul.make_args(bottom):
+        base, n = factor.as_base_exp()
+        if base in phases:
+            top /= factor
+            continue
+        if not (base.is_Add and base.has(*phases)):
+            factors.append(factor)
+            continue
+        if not n.is_Integer or not 1 < n <= MULTIPLE_ANGLE:
+            return None
+        mirror = sp.conjugate(base).xreplace(conjugates)
+        if mirror.has(sp.conjugate) or expanded_terms(base * mirror) > WAVE_TERMS:
+            return None
+        norm = series(base * mirror)
+        if not norm:
+            return None
+        factors.append(norm**n)
+        top *= mirror**n
+    if expanded_terms(top) > WAVE_TERMS:
+        return None
+    numerator = series(top)
+    if numerator is None:
+        return None
+    if numerator.is_Add:
+        # Pull out the common amplitude without factoring the angles.
+        scale, numerator = common_factors(numerator, lambda b: b.is_Dummy)
+        numerator = sp.Mul(*scale, numerator)
+    return numerator / sp.Mul(*factors)
+
+
+def _phase_fraction(value: sp.Expr) -> sp.Expr:
+    """Cancel in the Laurent coordinates of amplitudes and unit phases.
+
+    With t = exp(x) and z = exp(i*y), the first two harmonics of
+    exp(x+i*y) are t*z and t^2*z^2. Keep that relation through the
+    polynomial gcd, before multiplying a denominator by its conjugate.
+    """
+    if not (value.has(sp.sin) and value.has(sp.cos)):
+        return value
+    # A real denominator is already in rectangular coordinates.
+    poles = [
+        p for p in operands([value], rational=True)
+        if p.is_Pow and p.exp.is_negative and p.base.is_Add and p.base.has(sp.I)
+    ]
+    if not poles:
+        return value
+    leaves = kernel_names([value], rational=True)
+    groups = {}
+    for leaf in leaves:
+        amplitude = leaf is sp.E or isinstance(leaf, sp.exp)
+        if not (amplitude or isinstance(leaf, (sp.sin, sp.cos))):
+            continue
+        angle = sp.S.One if leaf is sp.E else leaf.args[0]
+        if not real_where_defined(angle):
+            continue
+        scale, unit = angle.as_content_primitive()
+        if unit.could_extract_minus_sign():
+            scale, unit = -scale, -unit
+        groups.setdefault((amplitude, unit), {})[leaf] = scale
+    amplitudes = any(a for a, _ in groups)
+    repeated = amplitudes and any(p.exp < -1 for p in poles)
+    if not repeated and not any(len(set(row.values())) > 1 for row in groups.values()):
+        return value
+    changes = {k: k for k in leaves}
+    restore = {}
+    phases = {}
+    for (amplitude, unit), row in groups.items():
+        step = rational_gcd(tuple(row.values()))
+        axis = sp.Dummy(positive=True) if amplitude else sp.Dummy()
+        if not amplitude:
+            phases[axis] = step * unit
+        restore[axis] = sp.exp(step * unit * (1 if amplitude else sp.I))
+        for leaf, scale in row.items():
+            n = scale / step
+            if abs(n) > MULTIPLE_ANGLE:
+                return value
+            power = axis**n
+            changes[leaf] = power if amplitude else wave_as_power(leaf, power, 1 / power, sp.I)
+    lifted = value.xreplace(changes)
+    if lifted.has(sp.zoo, sp.nan) or not manageable(lifted) or not bounded_ratio(lifted):
+        return value
+    # Bringing two poles together can cancel their leading terms
+    # even when there is no polynomial factor left for the gcd.
+    top, bottom = sp.fraction(sp.together(lifted))
+    result = cofactors(top, bottom, (sp.I,))
+    if result is None:
+        return value
+    common, top, bottom = result
+    if amplitudes and phases and (repeated or bottom.is_Add):
+        cleared = _phase_power_quotient(top, bottom, phases)
+        if cleared is not None:
+            return cleared.xreplace(restore)
+    reduced = top / bottom
+    if common == 1 and operation_count(reduced) >= operation_count(lifted):
+        return value
+    if bottom != 1 and bottom.as_coeff_Mul()[1].as_powers_dict().keys() <= restore.keys():
+        # A monomial denominator shifts every frequency of a finite series.
+        reduced = sp.Add(*(term / bottom for term in sp.Add.make_args(top)))
+    return reduced.xreplace(restore)
+
+
+def rectangular_phases(value: sp.Expr, context: Context) -> sp.Expr:
+    """Expose the real coordinates of visible phases with real angles.
+
+    An exponential and its sine and cosine must be interchangeable
+    before clearing any denominator. A kernel inside a root or a call
+    belongs to a different region and keeps its own coordinates.
+    """
+    if not value.has(sp.I) or not manageable(value):
+        return value
+    coordinates = _rectangular(value, context)
+    reduced = _phase_fraction(coordinates)
+    return coordinates if reduced == coordinates else _rectangular(reduced, context)
+
+
+def _rectangular(value: sp.Expr, context: Context) -> sp.Expr:
+    if not value.has(sp.exp) or not value.has(sp.I):
+        return value
+    leaves = kernel_names([value], rational=True)
+    phases = [k for k in leaves if isinstance(k, sp.exp) and k.has(sp.I)]
+    if not phases:
+        return value
+    changes = {}
+    for leaf in phases:
+        wave = _phase(leaf)
+        if not wave or not real_where_defined(wave.angle):
+            continue
+        # Preserve a compact root of unity or a principal numeric power.
+        if leaf.is_number and (
+            (wave.angle / sp.pi).is_Rational or wave.angle.has(sp.log)
+        ):
+            continue
+        cosine, sine = sp.cos(wave.angle), sp.sin(wave.angle)
+        if isinstance(cosine, TrigonometricFunction):
+            cosine = call(cosine, context)
+        if isinstance(sine, TrigonometricFunction):
+            sine = call(sine, context)
+        changes[leaf] = wave.amplitude * (cosine + sp.I * sine)
+    if not changes:
+        return value
+    result = value.xreplace({k: changes.get(k, k) for k in leaves})
+    return result if manageable(result) and expands_within_reach(result) else value
 
 
 def _scaled(value: sp.Basic, waves: Waves) -> tuple[sp.Expr, sp.Expr]:
@@ -281,9 +493,16 @@ def _trig_form(expression: sp.Basic, context: Context, waves: Waves) -> sp.Basic
     if mode is Direction.AUTO:
         value = _automatic(value, waves)
     elif mode is Direction.EXPAND:
-        value = bounded(value, _expanded_angles)
-        forms = _circles(value)
-        if any(w.amplitude is not None for w in waves.values()) and original not in waves:
+        # A norm is quadratic in the original waves. Expanding their
+        # angles first can put even that circle relation beyond reach.
+        reduced = bounded(value, pythagorean)
+        value = bounded(reduced, _expanded_angles)
+        phases = any(w.amplitude is not None for w in waves.values())
+        # If neither step changed a circular expression, pythagorean
+        # already compared exactly these remainders in the same basis.
+        compared = not phases and original == reduced == value and manageable(value)
+        forms = [] if compared else _circles(value)
+        if phases and original not in waves:
             series = _joint(value, waves)
             if series is not None:
                 forms.append(bounded(series, _expanded_angles))
@@ -294,8 +513,20 @@ def _trig_form(expression: sp.Basic, context: Context, waves: Waves) -> sp.Basic
         if series is None:
             series, _ = _partition(value, waves, None, mode)
         value = bounded(value if series is None else series, _collected_angles)
+        # Frequency collection can leave a norm over separate axes.
+        value = bounded(value, pythagorean)
     if context.trigpower is not TrigPower.AUTO:
         value = next(iter(_circles(value, context.trigpower)), value)
+    if value != original and value.has(sp.I):
+        if mode is Direction.EXPAND:
+            value = bounded(value, TR2i)
+        if mode is Direction.COLLECT and value.is_Mul:
+            # The harmonic numerator can acquire a common scale through
+            # cancellation. Give it the same treatment as an input scale.
+            top, bottom = sp.fraction(value)
+            if top.is_Add and bottom != 1:
+                multiplier, numerator = _scaled(top, _circular(top))
+                value = multiplier * numerator / bottom
     # The common scale belongs to the calculation. The writer owns
     # factoring, including when a cancellation leaves just this sum.
     return expression if value == original else scalar * value

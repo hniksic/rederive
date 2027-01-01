@@ -68,7 +68,6 @@ expanding into a sum. Everything free of `variables` (empty meaning all) is left
 which is how `(x + 2*y + 1)^3` expands about `x` in powers of `2*y + 1`. A ratio whose
 denominator holds an expansion variable becomes partial fractions. The first five
 amounts of Factor control how far to factor the denominator or expand a `ROOT_SUM`.
-Complex also separates the real and imaginary parts of complex logarithms.
 
 `solve(node, context, variables, bounds)` is Derive's soLve. It uses
 `pipeline.for_solving` to retain the original divisors when preparing the equations.

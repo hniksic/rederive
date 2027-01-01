@@ -2587,8 +2587,8 @@ def _evaluate(head: sp.Basic, context: Context) -> sp.Basic:
     and needs the derivative, not a `Derivative`.
 
     A head that doesn't evaluate is retried with its operands spelled as an answer would
-    spell them. A `COSH` never appears in an answer, and Derive integrates over the
-    exponentials it stands for: BESSEL.MTH's
+    spell them. Derive integrates over the exponentials defining `COSH`.
+    For example, BESSEL.MTH's
     `INT(#e^(-z*COSH(t))*COSH(n*t), t, 0, inf)` becomes two integrals of exponentials,
     as Derive prints. Left as `COSH`, the integral would stand and later rewrites would
     change its integrand.
@@ -2689,7 +2689,23 @@ def _worked_out(head: sp.Basic, context: Context) -> sp.Basic:
     if isinstance(head, (sp.Limit, Taylor)):
         expression, variable, point = head.args[:3]
         direction = str(head.args[3]) if isinstance(head, sp.Limit) else "+-"
-        if not fixed_sheets(expression, {variable: point}, direction):
+        points = {variable: point}
+        if not fixed_sheets(expression, points, direction):
+            # Keep each logarithm's phase in its surroundings. Two jumps can
+            # cancel and the one-sided limits of a square can agree.
+            if not point.is_real or not manageable(expression) or not any(
+                variable in node.free_symbols and node.has(sp.I)
+                for node in expression.atoms(sp.log)
+            ):
+                return head
+            split = _finished(expression, context)
+            if split == expression or not fixed_sheets(split, points, direction):
+                return head
+            expression = split
+            head = head.func(expression, *head.args[1:])
+        if isinstance(head, Taylor) and any(phases_at_cut(expression, points)):
+            # A series from one side need not represent the principal phase
+            # on the other side, even when both derivatives agree.
             return head
     if isinstance(head, sp.Integral):
         pieces = _integral_by_branches(head, context)
@@ -2724,7 +2740,7 @@ def _worked_out(head: sp.Basic, context: Context) -> sp.Basic:
         return _summation(head)
     if isinstance(head, sp.Limit):
         geometric = _geometric_terms_limit(*head.args[:3], context)
-        return _limit(head) if geometric is None else geometric
+        return _limit(head, context) if geometric is None else geometric
     if isinstance(head, Antidifference):
         return _antidifference(head, context)
     if isinstance(head, Laplace):
@@ -4442,7 +4458,7 @@ def _limit_at_both_infinities(head: sp.Limit) -> sp.Basic:
 
 # SymPy issue, still in 1.15.0rc3: the left limits of arg(-1 + I*y) and
 # atan2(sin(y), -1) at zero are pi instead of -pi.
-def _limit_at_cut(head: sp.Limit) -> sp.Basic | None:
+def _limit_at_cut(head: sp.Limit, context: Context | None) -> sp.Basic | None:
     """Follow a phase to the negative real axis from the side its path takes.
 
     An analytic ordinate with a nonzero leading coefficient has an isolated
@@ -4450,11 +4466,12 @@ def _limit_at_cut(head: sp.Limit) -> sp.Basic | None:
     fixed abscissa distinguish zero explicitly: the phase of x + i*y tends
     to +/-pi/2 there, even when x is a nonnegative parameter such as a^2.
 
-    Inside a larger expression keep the whole angle for cancellations. Measure
-    it from the imaginary axis, dividing by the ordinate only off the endpoint.
+    Inside a larger expression keep the whole angle for cancellations. At a
+    negative abscissa, follow each side on its own continuous branch. When the
+    abscissa may vanish, measure from the imaginary axis off the endpoint.
     """
     expression, variable, point, direction = head.args
-    replacements = {}
+    right, left = {}, {}
     for phase, x, y in phases_at_cut(expression, {variable: point}):
         if not (real_where_defined(x) and real_where_defined(y)):
             return head
@@ -4462,10 +4479,17 @@ def _limit_at_cut(head: sp.Limit) -> sp.Basic | None:
         shifted = y.subs(variable, point + t)
         if not manageable(shifted):
             return head
-        if not entire(shifted, shifted.free_symbols) and not (
-            shifted.free_symbols == {t} and shifted.is_rational_function(t)
-        ):
-            return head
+        if not entire(shifted, shifted.free_symbols):
+            # A quotient of entire functions is analytic away from its poles.
+            if shifted.has(sp.tan):
+                shifted = shifted.replace(sp.tan, lambda a: sp.sin(a) / sp.cos(a))
+            num, den = shifted.as_numer_denom()
+            if not (
+                entire(num, num.free_symbols)
+                and entire(den, den.free_symbols)
+                and positivity.nonzero(den.subs(t, 0))
+            ):
+                return head
         coefficient, order = shifted.leadterm(t)
         sign = positivity.sign(coefficient)
         if not sign or not (order.is_Integer and order.is_positive):
@@ -4478,19 +4502,37 @@ def _limit_at_cut(head: sp.Limit) -> sp.Basic | None:
                 elif str(direction) == "-":
                     angle = -angle
             return sp.Piecewise((0, x > 0), (angle, x < 0), (angle / 2, True))
+        # Near a strictly negative abscissa, measure from the negative axis.
+        # This leaves a continuous ratio even when the ordinate vanishes.
+        if entire(x, x.free_symbols) and positivity.negative(x.subs(variable, point)):
+            offset = sp.atan(y / x)
+            right[phase] = offset + sign * sp.pi
+            left[phase] = offset - sign * sp.pi if order.is_odd else right[phase]
+            continue
         # A parameter in the quotient can change its order of vanishing.
         # For instance, (a^2 + y)/y tends to 1 at a = 0 only.
         if x.free_symbols - {variable}:
             return head
-        replacements[phase] = sp.pi * sp.sign(y) / 2 - sp.atan(x / y)
-    if not replacements:
+        right[phase] = left[phase] = sp.pi * sp.sign(y) / 2 - sp.atan(x / y)
+    if not right:
         return None
-    beside = expression.xreplace(replacements)
-    answer = _limit(sp.Limit(beside, variable, point, dir=direction))
+
+    def along(side: str) -> sp.Basic:
+        beside = expression.xreplace(left if side == "-" else right)
+        # Collect before comparing the two sides. For instance, the
+        # modulus can contribute log(4)/2 - log(2) on both sides.
+        answer = _limit(sp.Limit(beside, variable, point, dir=side), context)
+        if context is not None and not answer.has(sp.Limit):
+            answer = _finished(answer, context)
+        return bounded(answer, sp.signsimp)
+
+    if str(direction) == "+-" and right != left:
+        return _joined_limits(head, along("+"), along("-"))
+    answer = along(str(direction))
     return head if answer.has(sp.Limit) else answer
 
 
-def _limit(head: sp.Limit) -> sp.Basic:
+def _limit(head: sp.Limit, context: Context | None = None) -> sp.Basic:
     """A limit, taken over the closed forms of the sums and products inside it.
 
     Sums and products under a limit stand when their closed form needs a function
@@ -4543,7 +4585,7 @@ def _limit(head: sp.Limit) -> sp.Basic:
         return geometric
     if point.is_real and expression.has(sp.arg, sp.atan2):
         try:
-            phase_limit = _limit_at_cut(head)
+            phase_limit = _limit_at_cut(head, context)
         except Exception:
             return head
         if phase_limit is not None:
@@ -5262,7 +5304,11 @@ def _undecided(head: sp.Basic) -> sp.Basic:
         except Exception:
             return head
         sides.append(_bounds_settled(side))
-    right, left = sides
+    return _joined_limits(head, *sides)
+
+
+def _joined_limits(head: sp.Limit, right: sp.Basic, left: sp.Basic) -> sp.Basic:
+    """Combine the two one-sided limits with the worksheet's ± convention."""
     if right.has(sp.Limit) or left.has(sp.Limit):
         return head
     if right == left:
@@ -5382,7 +5428,7 @@ def _factor_head(name: str, args: list, context: Context) -> sp.Basic:
             variables.append(argument.name)
     if expanding:
         return expanded_expression(
-            target, amount or DEFAULT_AMOUNT, variables, context=context
+            target, amount or DEFAULT_AMOUNT, variables, order=context.order
         )
     if amount in MATRIX_AMOUNTS:
         product = matrix_product(target, amount, samples=Converter(context).samples)
@@ -5819,7 +5865,7 @@ class _Builder:
         if node.is_Atom:
             return node
         if node not in self.memo:
-            construct = self.held if isinstance(node, (*_BOUND, Antidifference)) else self.construct
+            construct = self.held if _binds(node) else self.construct
             self.memo[node] = forced(node, construct)
         return self.memo[node]
 
@@ -5861,6 +5907,16 @@ class _Builder:
         """Consume information that lowering an operand would destroy."""
         if isinstance(node, sp.Piecewise):
             return self.cases(node)
+        if isinstance(node, (sp.asin, sp.acos, sp.atan)) and node.has(sp.I):
+            # A vertical strip can settle the inverse before its inner
+            # function is written in real and imaginary parts.
+            inverse = settled_head(node, self.context)
+            if inverse != node:
+                return self.build(inverse)
+        if isinstance(node, sp.log) and node.has(sp.I):
+            extracted = complex_forms.logarithm_of_root(node.args[0])
+            if extracted is not None:
+                return self.build(extracted)
         if node.is_Mul and node.has(sp.sign):
             node = self.sign_factors(node)
         node = sign_head(node, self.finish)
@@ -5929,6 +5985,9 @@ class _Builder:
         if value != node:
             return value
         if node.is_Pow:
+            phase = trigonometry.phase_power(node)
+            if phase is not None:
+                return phase
             root = trigonometry.half_angle_root(node)
             if root != node:
                 return root
@@ -5970,7 +6029,7 @@ class _Builder:
         settled = settled_head(node, self.context)
         if settled != node:
             return settled
-        if isinstance(node, (sp.re, sp.im, sp.arg, sp.sin, sp.cos)):
+        if isinstance(node, complex_forms.RECTANGULAR_CALLS):
             value = complex_forms.head(node)
             if value != node:
                 # The real components of a complex angle can contain

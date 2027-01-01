@@ -30,7 +30,7 @@ from rederive.engine.computing import Context, approx, simplify, to_sympy
 from rederive.engine.integration import definite, form, indefinite, special
 from rederive.engine.integration.definite import between_the_ends
 from rederive.engine.integration.indefinite import by_a_positive_substitution
-from rederive.engine.integration.proof import unbroken
+from rederive.engine.integration.proof import proved_zero, unbroken
 from rederive.engine.integration.waves import zeros_between, zeros_in_a_period
 from rederive.model.expr import Kind
 from rederive.syntax import ParseState, parse_expression
@@ -1650,6 +1650,22 @@ def test_each_root_sum_uses_its_own_partial_fraction():
     )
     assert simp(answer) == answer
     assert simp(f"DIF({answer}, x)") == simp(f"{left} + {right}")
+
+
+def test_checking_a_phase_primitive_needs_only_the_numerator(monkeypatch):
+    x, y, a = sp.symbols("x y a", real=True)
+    phase = sp.exp(x + sp.I*y)
+    literal = sp.exp(x)*(sp.cos(y) + sp.I*sp.sin(y))
+    cancel = sp.cancel
+
+    def checked(value, *args, **kwargs):
+        if value.has(sp.I) and sp.fraction(value)[1].has(a):
+            pytest.fail("unnecessary Gaussian gcd with the common denominator")
+        return cancel(value, *args, **kwargs)
+
+    monkeypatch.setattr(sp, "cancel", checked)
+    derivative = sp.diff(-1/(3*(a + phase)**3), x)
+    assert proved_zero(derivative - literal/(a + literal)**4)
 
 
 def test_a_septic_root_sum_differentiates_back_to_its_fraction():

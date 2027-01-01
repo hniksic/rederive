@@ -169,7 +169,7 @@ AMOUNT = Menu(
 #: (`tUring`) or by Gram-Schmidt (`scHmidt`), rather than factor its elements.
 MATRIX_AMOUNTS = ("tUring", "scHmidt")
 
-#: Expand can split a fraction, a sum over roots or a complex logarithm.
+#: Expand can split a fraction or a sum over roots.
 EXPAND_AMOUNT = Menu(
     "EXPAND: Amount:",
     tuple(word for word in AMOUNT.words if word not in MATRIX_AMOUNTS),

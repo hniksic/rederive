@@ -672,19 +672,9 @@ async def test_expand_prompts_for_a_root_sum_with_a_parameter(session):
     assert "ROOT_SUM" not in (await session.expand("#1", Amount.COMPLEX)).text
 
 
-async def test_expand_recognizes_complex_logarithms_from_the_session(session):
-    session.author("LN(z)")
-    assert not session.expansion_needs_amount("#1")
-    session.author("z := x + #i")
-    assert session.expansion_needs_amount("#1")
-    session.author("u := LN(z)")
+def test_expand_follows_assignments_to_root_sums(session):
+    session.author("u := ROOT_SUM(t^2 + 1, t, LN(x - t))")
     assert session.expansion_needs_amount("u")
-    assert (await session.expand("u", Amount.COMPLEX)).text == (
-        "LN(x^2 + 1)/2 - #i*ATAN(x) + #i*pi/2"
-    )
-    session.author("w :epsilon Complex")
-    assert session.expansion_needs_amount("LN(w)")
-    assert not session.expansion_needs_amount("(w + 1)^2*LN(w)")
 
 
 def test_a_ratio_is_recognised_before_an_amount_is_asked_for(session):

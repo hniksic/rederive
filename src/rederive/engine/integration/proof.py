@@ -701,8 +701,13 @@ _SIMPLIFIED_OPERATIONS = 400
 
 @lru_cache(maxsize=32)
 def _cancelled(expression: sp.Basic) -> sp.Basic:
-    """Several proof steps can produce exactly the same input to cancellation."""
-    return sp.cancel(sp.together(expression))
+    """Only the numerator needs to vanish on the domain of the difference.
+
+    Computing its gcd with the denominator can be much more expensive
+    than checking the identity, especially over the Gaussian rationals.
+    """
+    top, _ = sp.fraction(sp.together(expression))
+    return sp.cancel(top)
 
 
 forgotten(_cancelled.cache_clear)

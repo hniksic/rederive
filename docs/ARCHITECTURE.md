@@ -378,7 +378,9 @@ This also protects the result of an explicit `FACTOR` command from
 distribution and a held integral from reevaluation during collection.
 The formal polynomial ring normally has rational coefficients. An
 operation can explicitly extend it, for example by adjoining the
-imaginary unit with the relation `i² = −1`.
+imaginary unit with the relation `i² = −1`. When the denominator is
+real, cancellation preserves that property. A real factor must divide
+both parts of the numerator, so two gcds over the rationals suffice.
 
 These scopes separate algebraic independence from dependence on a
 worksheet variable. A polynomial calculation may treat `SIN(x)` as an
@@ -393,13 +395,20 @@ coordinates. The sequence for a fully constructed scalar is as follows.
 
 1. `LogView.lower` expresses logarithms in additive coordinates where
    signs and branch conditions permit decomposition.
-2. The arithmetic writer in `normal.py` collects terms using the
-   worksheet's variable order. It retains compact products and recursively
-   collects like powers in sums and their coefficients.
+2. Visible phases with real angles enter the same arithmetic as their
+   explicit sines and cosines. A quotient with related harmonics can
+   cancel in Laurent coordinates before the writer in `normal.py` clears
+   a complex denominator. For repeated poles with an exponential
+   amplitude, conjugation reverses the unit frequencies while leaving
+   the amplitude fixed. This lets the quotient keep a power of one
+   norm and combine frequencies before opening any angle sums.
+   The writer retains compact products and
+   recursively collects like powers in worksheet variable order.
 3. `trigonometry.region` selects a basis from the collected expression.
-   New arithmetic over the surviving names goes to the same writer.
-   Its coefficients can now include a constant term absent before the
-   change of basis. Frequency selection is complete.
+   Expand reduces circle relations before expanding angle sums, while
+   their norms are still small. New arithmetic over the surviving names
+   goes to the same writer. It can introduce a constant coefficient
+   absent from the input.
 4. `LogView.write` reconstructs logarithms from the final coefficients.
    Newly introduced arguments undergo construction in their own regions.
 5. The builder imports the resulting rows into factored arithmetic.
@@ -520,6 +529,11 @@ determine group membership. The sign of the common multiplier determines
 which factors appear in the numerator. Reversing this orientation
 preserves membership, so the writer need only partition the row once.
 
+For explicit real coordinates, Simplify writes `LN(x+#i*y)` as the
+logarithm of the modulus plus `#i*ATAN(y,x)`. The two-argument angle
+retains the quadrant and the value on the negative real axis. A
+complex declaration alone does not introduce coordinates.
+
 A logarithm row separates unknown phases, positive factors, rational
 valuations and the remaining constant. Equal weights on conjugate
 arguments contribute the logarithm of their squared modulus when the
@@ -633,6 +647,24 @@ no weight. A linear series can omit the last criterion. An existing
 one-letter polynomial or a monomial may remain on a tie. Explicit
 Collect and Expand select frequency collection and angle expansion
 respectively.
+
+For a complex angle with explicit real coordinates, Simplify separates
+the real and imaginary parts of the circular and hyperbolic functions.
+The arithmetic uses exponentials for hyperbolic functions. The writer
+can recover `COSH` and `SINH` beside a sine or cosine in a product.
+
+Integer powers of a unit phase multiply its angle in either spelling.
+An exponential amplitude has its own Laurent coordinate. With
+`t = EXP(x)` and `z = EXP(#i*y)`, the square of `EXP(x+#i*y)` has
+coordinates `t^2*z^2`, so a common factor of `t*z-1` is visible to
+polynomial division.
+
+Numeric angles and real exponents use a common step for each family
+of rational multiples. For example, `SIN(1)` and `SIN(1/2)` are the
+second and first harmonics of the same angle. The offset in `SIN(x+1/2)`
+uses that same first harmonic when Expand opens the sum. The corresponding
+exponential coordinates are powers of a positive unit. These relations
+survive substitution of a number into a symbolic result.
 
 ### 5.5 Idempotence at representation boundaries
 

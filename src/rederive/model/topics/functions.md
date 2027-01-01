@@ -51,7 +51,7 @@ NSOLVE(COS(x) = x, x)
 | Function | Meaning |
 |---|---|
 | `FACTOR(u)`, `FACTOR(u, x, ...)` | factor in all variables or just those named. For a matrix, see [Vectors and matrices](help:functions/vectors-and-matrices) |
-| `EXPAND(u)`, `EXPAND(u, x, ...)` | write u as a sum or in partial fractions. [Radical or Complex](help:commands/factoring-and-expanding) can go before x. Complex also splits complex logarithms into real and imaginary parts |
+| `EXPAND(u)`, `EXPAND(u, x, ...)` | write u as a sum or in partial fractions. [Radical or Complex](help:commands/factoring-and-expanding) can go before x |
 | `APPROX(u)`, `APPROX(u, n)` | approximate to the current precision or to n significant digits |
 | `TERMS(u)` | vector of terms in a sum. `TERMS(x + 1)` gives `[x, 1]` |
 | `FACTORS(u)` | vector of base and exponent pairs. `FACTORS(2x^3)` gives `[[2, 1], [x, 3]]` |

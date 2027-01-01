@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 import sympy as sp
 
-from rederive.engine import positivity
+from rederive.engine import complex_forms, positivity
 from rederive.engine.complex_forms import plain_parts
 from rederive.engine.conjugates import conjugates, minuses
 from rederive.engine.context import Branch, Context, Direction, Precision
@@ -159,6 +159,18 @@ class LogView:
                     continue
                 parts = _Logarithms(self.branch, self.direction)
                 parts.split(argument, self.finish)
+                # Removing a positive factor or a fractional power can
+                # expose a complex base. Split before collecting columns
+                # so its log modulus participates in the same arithmetic.
+                for base in tuple(parts.unknown):
+                    if base != argument and base.has(sp.I):
+                        log = sp.log(base)
+                        if not isinstance(log, sp.log):
+                            continue
+                        split = complex_forms.head(log)
+                        if split != log:
+                            weight = parts.unknown.pop(base)
+                            parts.others.append(weight * self.lower(self.finish(split)))
                 free = sp.Add(*parts.others)
                 coordinates = self._coordinates(parts)
                 # A real exponent lowered to a coefficient can itself
@@ -354,7 +366,11 @@ class _Logarithms:
             coefficient *= amount
         bars = base.atoms(sp.Abs)
         # Keep a sum under the bars factored.
-        if bars and base.is_nonnegative and not any(bar.has(sp.Add) for bar in bars):
+        # Under Any a square would lose the bars on extraction.
+        if (
+            bars and base.is_nonnegative and self.branch is not Branch.ANY
+            and not any(bar.has(sp.Add) for bar in bars)
+        ):
             base, coefficient = base**2, coefficient / 2
         # A new base has its own arithmetic. The same coefficient row
         # must receive any positive factors exposed there. In particular
@@ -734,7 +750,9 @@ def _rejoined(
             return partner**-power
         return p**power
 
-    def argument(product: sp.Basic, value: sp.Basic) -> sp.Basic | None:
+    def argument(
+        product: sp.Basic, value: sp.Basic, weight: sp.Basic,
+    ) -> sp.Basic | None:
         """The product scaled by the rational `value`, or None where that is a
         sum of unknown sign which a fraction, multiplied into it, leaves with no term of
         coefficient 1: `LN(x + 1) - LN(2)` stays, while `x^2 + x/2 + 1` and the
@@ -750,6 +768,10 @@ def _rejoined(
             # a logarithm of its own.
             short = value.is_Integer or _small_rational(value) or not value.is_Rational
             return joined if short else None
+        # A half-weight log of a nonnegative sum represents a modulus.
+        # Keep its scale outside instead of distributing the square.
+        if scaled.is_nonnegative and weight.is_Rational and weight.q % 2 == 0:
+            return None
         if value.is_Integer:
             return joined
         return joined if any(abs(t.as_coeff_Mul()[0]) == 1 for t in scaled.args) else None
@@ -805,7 +827,7 @@ def _rejoined(
     ):
         u, m = hosts[place]
         value = numeric(weight / m)
-        if value is not None and (scaled := argument(u, value)) is not None:
+        if value is not None and (scaled := argument(u, value, m)) is not None:
             hosts[place] = written(scaled), m
             weight = sp.S.Zero
             break
@@ -834,7 +856,7 @@ def _rejoined(
         k = -step if negative and weight <= 0 else step
         factors = group(members, k)
         value = numeric(weight / k)
-        if value is not None and (joined := argument(factors, value)) is not None:
+        if value is not None and (joined := argument(factors, value, k)) is not None:
             weight = sp.S.Zero
         else:
             if negative and k > 0:

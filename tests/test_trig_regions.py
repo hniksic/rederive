@@ -360,6 +360,155 @@ def test_a_phase_is_the_same_monomial_in_a_sum_or_product(direction, n, sign):
         assert simp(text, context) == answer
 
 
+@pytest.mark.parametrize(("direction", "text", "phase", "rectangular"), [
+    (Direction.AUTO, "1/(2+@)", "EXP(#i*x)", "COS(x)+#i*SIN(x)"),
+    (Direction.EXPAND, "(2+@)^(-3)", "EXP(-2*#i*x)", "COS(2*x)-#i*SIN(2*x)"),
+    (Direction.AUTO, "@/(a+@)", "EXP(x+#i*y)", "#e^x*(COS(y)+#i*SIN(y))"),
+    (Direction.EXPAND, "(a+@)*(b+@)", "EXP(x+#i*y)", "#e^x*(COS(y)+#i*SIN(y))"),
+    (Direction.COLLECT, "1/(x+@)+1/(x-@)", "EXP(#i*x)", "COS(x)+#i*SIN(x)"),
+    (Direction.EXPAND, "(1-@)/(1+@)", "EXP(-2*#i*x)", "COS(2*x)-#i*SIN(2*x)"),
+    (Direction.AUTO, "1/(2+@)", "EXP(1+#i)", "#e*(COS(1)+#i*SIN(1))"),
+    (Direction.AUTO, "(2+@)^(-3)", "EXP(#i)", "COS(1)+#i*SIN(1)"),
+    (Direction.EXPAND, "@*SIN(x)/(1+@)", "EXP(-2*#i*x)", "COS(2*x)-#i*SIN(2*x)"),
+    (Direction.EXPAND, "@*SIN(x)/(1+@)", "EXP(1+#i)", "#e*(COS(1)+#i*SIN(1))"),
+    (Direction.EXPAND, "(a+@)*(b+@)", "EXP(1+#i)", "#e*(COS(1)+#i*SIN(1))"),
+])
+def test_phase_arithmetic_matches_rectangular_input(direction, text, phase, rectangular):
+    context = Context(trigonometry=direction)
+    direct = text.replace("@", phase)
+    literal = text.replace("@", f"({rectangular})")
+    answer = simp(direct, context)
+    assert answer == simp(literal, context)
+    assert simp(answer, context) == answer
+    assert simp(f"({direct}) - ({literal})", context) == "0"
+
+
+def test_an_angle_sum_keeps_its_circle_relation_through_denominator_clearing():
+    context = Context(trigonometry=Direction.EXPAND)
+    answer = simp("(2+EXP(#i*(x+y)))^(-3)", context)
+    for angle in ("x", "y"):
+        assert f"COS({angle})^2 + SIN({angle})^2" not in answer
+    assert simp(answer, context) == answer
+
+
+def test_a_product_of_phases_collects_the_generated_angle():
+    text = "EXP(#i*x)*EXP(#i*(x+y))"
+    assert simp(text) == simp("EXP(#i*(2*x+y))")
+
+
+def test_a_circle_relation_survives_projection_onto_the_real_axis():
+    context = Context(trigonometry=Direction.EXPAND)
+    assert simp("RE(EXP(1+2*#i)) - #e*(COS(1)^2-SIN(1)^2)", context) == "0"
+
+
+def test_phase_powers_agree_before_clearing_a_polynomial_denominator():
+    template = "1/(1+@+@^2)"
+    phase = template.replace("@", "EXP(x+#i*y)")
+    literal = template.replace("@", "(#e^x*(COS(y)+#i*SIN(y)))")
+    assert simp(f"{phase} - {literal}") == "0"
+
+
+@pytest.mark.parametrize(("phase", "quotient", "reduced", "direction"), [
+    ("EXP(x+#i*y)", "(@^2+1)/(@+#i)", "@-#i", Direction.AUTO),
+    ("(#e^x*(COS(y)+#i*SIN(y)))", "(1-@^3)/(1-@)", "@^2+@+1", Direction.AUTO),
+    ("EXP(x/2-#i*y/3)", "(@^3-@)/(@-1)", "@^2+@", Direction.EXPAND),
+    ("EXP(x+#i*y)", "@/(1+@)-@^2/(1+@)^2", "@/(1+@)^2", Direction.AUTO),
+    ("EXP(x+#i*y)", "DIF(@/(1+@),x)", "@/(1+@)^2", Direction.AUTO),
+])
+def test_cancel_before_rationalizing_a_phase_quotient(phase, quotient, reduced, direction):
+    context = Context(trigonometry=direction)
+    answer = simp(quotient.replace("@", phase), context)
+    assert answer == simp(reduced.replace("@", phase), context)
+    assert simp(answer, context) == answer
+
+
+def test_repeated_phase_pole_keeps_the_power_of_the_norm(monkeypatch):
+    original = PolyElement.cofactors
+
+    def checked(left, right):
+        if left.ring.domain == sp.QQ_I and all(not c.y for c in right.values()):
+            pytest.fail("Gaussian gcd with a real phase norm")
+        return original(left, right)
+
+    monkeypatch.setattr(PolyElement, "cofactors", checked)
+    p = "EXP(x+#i*y)"
+    answer = simp(f"{p}*EXP(x+#i*z)/(1+{p})^3")
+    assert answer.endswith("/(#e^(2*x) + 2*#e^x*COS(y) + 1)^3")
+    assert "COS(2*y - z)" in answer
+    assert simp(answer) == answer
+
+
+def test_expanded_phase_denominator_recovers_the_repeated_pole():
+    p = "EXP(x+#i*y)"
+    answer = simp(f"1/(1+2*{p}+EXP(2*x+2*#i*y))")
+    assert answer == simp(f"1/(1+{p})^2")
+    assert answer.endswith("/(#e^(2*x) + 2*#e^x*COS(y) + 1)^2")
+
+
+def test_expand_shifts_the_frequencies_before_opening_a_phase_offset():
+    context = Context(trigonometry=Direction.EXPAND)
+    phase = "EXP(2*x+#i*(y+1))"
+    answer = simp(f"DIF(1/(1+{phase})^3,x)", context)
+    assert answer == simp(f"-6*{phase}/(1+{phase})^4", context)
+    assert simp(answer, context) == answer
+
+
+def test_numeric_waves_share_an_axis_with_offsets_in_symbolic_angles():
+    context = Context(trigonometry=Direction.EXPAND)
+    product = "(COS(1)+#i*SIN(1))*(COS(z+1)-#i*SIN(z+1))"
+    assert simp(f"{product}-COS(z)+#i*SIN(z)", context) == "0"
+    answer = simp("EXP(#i*(z+1/2))/(1+EXP(#i/2))", context)
+    assert simp(answer, context) == answer
+
+
+def test_related_offsets_share_a_step_before_expansion_produces_numeric_waves():
+    context = Context(trigonometry=Direction.EXPAND)
+    answer = simp("EXP(x+#i*(y+1)) + EXP(2*x+#i*(2*y+2))", context)
+    assert simp(answer, context) == answer
+
+
+@pytest.mark.parametrize(("function", "argument", "point", "direction"), [
+    ("SIN", "x+#i", "1", Direction.AUTO),
+    ("TAN", "x+#i", "1", Direction.AUTO),
+    ("TANH", "x+#i*x", "1", Direction.EXPAND),
+    ("CSC", "x+#i", "1", Direction.COLLECT),
+    ("SECH", "x+#i*x", "1", Direction.AUTO),
+    ("LN", "x+#i*SQRT(2)", "1", Direction.AUTO),
+    ("LN", "pi*x+#i", "1/3", Direction.AUTO),
+    ("SECH", "pi*x+#i", "1/3", Direction.AUTO),
+    ("TAN", "x+2*#i", "1/2", Direction.EXPAND),
+    ("SEC", "x+#i*SQRT(2)", "3", Direction.EXPAND),
+])
+def test_complex_call_commutes_with_substitution(function, argument, point, direction):
+    context = Context(trigonometry=direction)
+    symbolic = f"{function}({argument})"
+    direct = symbolic.replace("x", f"({point})")
+    substituted = f"SUBST({symbolic}, x, {point})"
+    assert simp(f"{direct} - {substituted}", context) == "0"
+    for text in (direct, substituted):
+        answer = simp(text, context)
+        assert simp(answer, context) == answer
+
+
+def test_collect_reduces_each_circle_in_a_shared_denominator():
+    context = Context(trigonometry=Direction.COLLECT)
+    answer = simp("1/(2+EXP(#i*x)+EXP(#i*y))", context)
+    assert "^2" not in answer
+    assert simp(answer, context) == answer
+
+
+def test_a_complex_quotient_can_have_a_numeric_coordinate():
+    assert simp("TAN(x+#i) - SIN(x+#i)/COS(x+#i)") == "0"
+    assert simp("COTH(x+#i)") == simp("COSH(x+#i)/SINH(x+#i)")
+
+
+def test_collect_orients_the_reciprocal_after_harmonic_division():
+    context = Context(trigonometry=Direction.COLLECT)
+    answer = simp("CSC(x+#i*y)", context)
+    assert answer == simp("1/SIN(x+#i*y)", context)
+    assert simp(answer, context) == answer
+
+
 def test_a_factored_angle_and_an_expanded_multiple_share_one_axis():
     z = "(COS((x+1)*(y+1))+#i*SIN((x+1)*(y+1)))^2"
     assert simp(f"({z}-#e^(2*#i*(x*y+x+y+1)))/(1+{z})") == "0"
@@ -374,7 +523,7 @@ def test_reduced_support_determines_the_output_coordinates():
             assert answer == simp(quotient, context) == "COT(y/2 + pi/4)"
             assert simp(answer, context) == answer
     total = f"{zero}+y*(COS(x)+SIN(x))"
-    assert simp(total) == simp("y*COS(x)+y*SIN(x)")
+    assert simp(total) == simp("y*(COS(x)+SIN(x))")
     assert simp(total, collect) == "SQRT(2)*y*SIN(x + pi/4)"
     assert simp("1-COS(4*x)") == "2*SIN(2*x)^2"
 

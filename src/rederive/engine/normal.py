@@ -440,7 +440,7 @@ class _Writer:
         Prefer an evaluated power. For other constants compare the
         costs of collecting, expanding and removing common content.
         """
-        if number.is_Add and number.has(sp.asin, sp.acos):
+        if number.is_Add and number.has(sp.asin, sp.acos, sp.atan):
             number = self.calls.complementary(number, self.written)
         number = surds_written(self.roots.written(number))
         if is_surd_number(number):
@@ -600,7 +600,20 @@ class _Writer:
             scale = (*tops, *(1 / bottom for bottom in bottoms))
             real.append(sp.Mul(*scale, parts.constant))
             imaginary.append(sp.Mul(*scale, parts.linear))
-        return Quadratic(self.written(sp.Add(*real)), self.written(sp.Add(*imaginary)))
+
+        def component(terms: list[sp.Expr]) -> sp.Expr:
+            total = sp.Add(*terms)
+            result = self.written(total)
+            # Collection can create a compound coefficient that exposes
+            # a common factor across the remaining rows.
+            if result != total and result.is_Add and any(map(is_compound, result.args)):
+                if (generator := self._main(result)) is not None:
+                    common = self._common_factor(result, generator)
+                    if common is not None:
+                        return common
+            return result
+
+        return Quadratic(component(real), component(imaginary))
 
     def separated(self, expression: sp.Expr) -> _Separated | None:
         """Scalar factors and a pair of coefficients modulo `t^2 + 1`,
@@ -613,6 +626,12 @@ class _Writer:
 
     def _separated(self, expression: sp.Expr) -> _Separated | None:
         if not expression.has(sp.I):
+            # A closed radical can contribute an imaginary unit to
+            # the product even when its radicand is real.
+            if is_root(expression) and expression.is_number:
+                written = self.written(expression)
+                if written.has(sp.I):
+                    return self.separated(written)
             return *_fraction(expression), Quadratic(sp.S.One, sp.S.Zero)
         if expression is sp.I:
             return [], [], Quadratic(sp.S.Zero, sp.S.One)

@@ -1,4 +1,4 @@
-"""Complex arithmetic at the power, product or sum that owns the choice.
+"""Complex arithmetic at the operation that owns the choice.
 
 Factors can share a phase. A single power on its own can instead use
 nested radicals. The solver uses the same identities with the additional
@@ -14,9 +14,10 @@ import sympy as sp
 
 from rederive.engine import positivity, sealing
 from rederive.engine.context import Context, Precision
-from rederive.engine.generators import multiplied_out
+from rederive.engine.coordinates import cofactors
+from rederive.engine.generators import multiplied_out, rational_gcd
 from rederive.engine.normal import normal_form_in
-from rederive.engine.reach import expands_within_reach
+from rederive.engine.reach import expands_within_reach, manageable
 from rederive.engine.rewriting import bounded
 from rederive.engine.surds import is_numeric_root
 from rederive.engine.signs import real_where_defined
@@ -520,18 +521,138 @@ def _as_exponential(power: sp.Pow) -> sp.Basic:
     return sp.exp(sp.expand(power.exp * sp.log(power.base)))
 
 
+def logarithm_of_root(argument: sp.Expr) -> sp.Expr | None:
+    """Use a principal root's phase before the root introduces radicals.
+
+    For -1 < r < 1 the argument of z raised to r stays strictly between
+    -pi and pi. A positive multiplier preserves it. RealPower has its
+    own branch and does not qualify as a principal power.
+    """
+    factors = sp.Mul.make_args(argument)
+    for i, root in enumerate(factors):
+        if (
+            root.is_Pow and root.exp.is_Rational and -1 < root.exp < 1
+            and root.base.has(sp.I)
+        ):
+            scale = sp.Mul(*factors[:i], *factors[i + 1:])
+            if positivity.nonnegative(scale):
+                return sp.log(scale) + root.exp * sp.log(root.base)
+    return None
+
+
+def _positive_scale(factor: sp.Expr) -> bool:
+    if factor.is_Pow and factor.exp.is_Rational and factor.exp.is_negative:
+        return positivity.nonnegative(1 / factor)
+    return positivity.nonnegative(factor)
+
+
+def phase_coordinates(x: sp.Expr, y: sp.Expr) -> tuple[sp.Expr, sp.Expr, sp.Expr]:
+    """Cancel a positive scale without losing a quadrant.
+
+    A shared nonnegative factor must be positive wherever the phase is
+    defined. At zero both coordinates would vanish.
+    """
+    if not x or not y:
+        return sp.S.One, x, y
+    a, left = x.as_coeff_Mul(rational=True)
+    b, right = y.as_coeff_Mul(rational=True)
+    scale = rational_gcd([a, b])
+    first, second = left.as_powers_dict(), right.as_powers_dict()
+    for base in first.keys() & second.keys():
+        m, n = first[base], second[base]
+        if m.is_Integer and n.is_Integer:
+            # Even powers can be shared by terms of different degrees.
+            # An odd power of a signed base must retain its sign.
+            power = min(m, n)
+            if power.is_positive and power.is_odd and not positivity.nonnegative(base):
+                power -= 1
+        elif m == n:
+            power = m
+        else:
+            continue
+        factor = base**power
+        if _positive_scale(factor):
+            scale *= factor
+    if scale != 1:
+        x, y = x / scale, y / scale
+    if (x.is_Add or y.is_Add) and not x.free_symbols.isdisjoint(y.free_symbols):
+        reduced = cofactors(x, y)
+        if reduced and reduced[0] != 1 and _positive_scale(reduced[0]):
+            factor, x, y = reduced
+            scale *= factor
+    return scale, x, y
+
+
 def phase_of_parts(real: sp.Basic, imaginary: sp.Basic) -> sp.Basic:
     """Measure from the imaginary axis when the ordinate has a known nonzero sign.
 
     Keep both coordinates when the ordinate can vanish. On the negative real axis
     the principal phase is pi, even when approaching from below would give -pi.
     """
+    if imaginary.could_extract_minus_sign() and (
+        positivity.nonnegative(real) or positivity.nonzero(imaginary)
+    ):
+        return -phase_of_parts(real, -imaginary)
     if real == 0:
         return sp.pi * sp.sign(imaginary) / 2
     phase = sp.atan2(imaginary, real)
     if isinstance(phase, sp.atan2) and (side := positivity.sign(imaginary)):
         return side * (sp.pi / 2 - sp.atan(real / (side * imaginary)))
     return phase
+
+
+_WAVES = (
+    sp.sin, sp.cos, sp.tan, sp.cot, sp.sinh, sp.cosh, sp.tanh, sp.coth, sp.sech, sp.csch,
+)
+RECTANGULAR_CALLS = (sp.re, sp.im, sp.arg, sp.log, *_WAVES)
+
+
+def _elementary(node: sp.Basic) -> sp.Basic:
+    """Split only explicit real coordinates. A complex name stays a single name."""
+    (argument,) = node.args
+    # Each enclosing function can duplicate both parts of its argument.
+    if not manageable(argument, nodes=100) or not expands_within_reach(argument):
+        return node
+    parts = plain_parts(argument)
+    if parts is None and argument.is_Mul:
+        expanded = sp.expand_mul(argument, deep=False)
+        if manageable(expanded, nodes=100):
+            parts = plain_parts(expanded)
+    if parts is None:
+        return node
+    x, y = parts
+    if isinstance(node, sp.log):
+        scale, x, y = phase_coordinates(x, y)
+        real = sp.log(sp.Abs(y)) if x == 0 else sp.log(x**2 + y**2) / 2
+        return sp.log(scale) + real + sp.I * phase_of_parts(x, y)
+    # A fractional multiple of a logarithm would introduce two powers
+    # of its argument, duplicating the radicals of inverse functions.
+    hyperbolic = y if isinstance(node, (sp.sin, sp.cos, sp.tan, sp.cot)) else x
+    coefficient, unit = hyperbolic.as_coeff_Mul()
+    if isinstance(unit, sp.log) and not coefficient.is_Integer:
+        return node
+    if isinstance(node, sp.sin):
+        return sp.sin(x) * sp.cosh(y) + sp.I * sp.cos(x) * sp.sinh(y)
+    if isinstance(node, sp.cos):
+        return sp.cos(x) * sp.cosh(y) - sp.I * sp.sin(x) * sp.sinh(y)
+    if isinstance(node, sp.sinh):
+        return sp.sinh(x) * sp.cos(y) + sp.I * sp.cosh(x) * sp.sin(y)
+    if isinstance(node, sp.cosh):
+        return sp.cosh(x) * sp.cos(y) + sp.I * sp.sinh(x) * sp.sin(y)
+    if isinstance(node, sp.sech):
+        return 1 / sp.cosh(argument)
+    if isinstance(node, sp.csch):
+        return 1 / sp.sinh(argument)
+    if isinstance(node, sp.cot):
+        return (sp.sin(2 * x) - sp.I * sp.sinh(2 * y)) / (sp.cosh(2 * y) - sp.cos(2 * x))
+    if isinstance(node, sp.coth):
+        return (sp.sinh(2 * x) - sp.I * sp.sin(2 * y)) / (sp.cosh(2 * x) - sp.cos(2 * y))
+    if isinstance(node, sp.tanh):
+        denominator = sp.cosh(2 * x) + sp.cos(2 * y)
+        return (sp.sinh(2 * x) + sp.I * sp.sin(2 * y)) / denominator
+    assert isinstance(node, sp.tan)
+    denominator = sp.cos(2 * x) + sp.cosh(2 * y)
+    return (sp.sin(2 * x) + sp.I * sp.sinh(2 * y)) / denominator
 
 
 def _is_complex_constant(expression: sp.Basic) -> bool:
@@ -541,7 +662,7 @@ def _is_complex_constant(expression: sp.Basic) -> bool:
             and expression.exp.is_number
             and expression.exp.is_real is False
         )
-    if isinstance(expression, (sp.exp, sp.sin, sp.cos)):
+    if isinstance(expression, sp.exp):
         argument = expression.args[0]
         return bool(argument.is_number and argument.is_real is False)
     return False
@@ -555,21 +676,7 @@ def _principal_value(expression: sp.Basic) -> sp.Basic:
         real, imaginary = sp.log(base).as_real_imag()
         logarithm = real + sp.I * imaginary
         return _rectangular_exponential(sp.exp(sp.expand(exponent * logarithm)))
-    if isinstance(expression, sp.exp):
-        return _rectangular_exponential(expression)
-    real, imaginary = expression.args[0].as_real_imag()
-    # As with polar powers, expand only when both coordinates are plain.
-    # An angle with a logarithmic part would introduce powers of its
-    # argument, and duplicate the radical or call inside that logarithm.
-    if real == 0 or not _plainly_written(imaginary):
-        return expression
-    angle = _plain_angle(real)
-    if angle is None:
-        return expression
-    cosine, sine = angle
-    if isinstance(expression, sp.cos):
-        return cosine * sp.cosh(imaginary) - sp.I * sine * sp.sinh(imaginary)
-    return sine * sp.cosh(imaginary) + sp.I * cosine * sp.sinh(imaginary)
+    return _rectangular_exponential(expression)
 
 
 def _rectangular_exponential(power: sp.Basic) -> sp.Basic:
@@ -604,6 +711,10 @@ def head(node: sp.Basic) -> sp.Basic:
         return node if parts is None else phase_of_parts(*parts)
     if _is_complex_constant(node):
         return bounded(node, _principal_value)
+    if isinstance(node, (sp.log, *_WAVES)):
+        if not node.has(sp.I):
+            return node
+        return bounded(node, _elementary)
     if _is_complex_power(node) or (_is_off_the_line(node) and node.exp.q == 2):
         return bounded(node, _in_rectangular)
     if _is_symbolic_complex_root(node):

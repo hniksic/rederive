@@ -671,7 +671,7 @@ async def test_a_name_that_is_no_variable_is_refused(app):
 
 # -- Expand, which asks the same three questions ------------------------------
 #
-# Expand asks for an amount for a ratio, a root sum or a complex logarithm.
+# Expand asks for an amount for a ratio or a root sum.
 
 
 async def test_expand_asks_for_the_expression_and_answers(app):
@@ -730,10 +730,10 @@ async def test_expand_asks_for_an_amount_on_a_selected_root_sum(app):
         assert annotation(app) == "Expd(#1')"
 
 
-async def test_expand_complex_can_split_a_selected_logarithm(app):
+async def test_expand_skips_the_amount_for_a_selected_logarithm(app):
     async with app.run_test() as pilot:
         authored(app, "y + LN(x - #i)")
-        await pilot.press("right", "end", "e", "enter", "c")
+        await pilot.press("right", "end", "e", "enter")
         assert entries(app)[-1] == "y + (LN(x^2 + 1)/2 + #i*ATAN(x) - #i*pi/2)"
         assert annotation(app) == "Expd(#1')"
 

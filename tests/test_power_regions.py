@@ -402,7 +402,7 @@ def test_an_odd_root_approaching_the_cut_cannot_substitute_a_negative_value():
 
 @pytest.mark.parametrize("branch", [Branch.PRINCIPAL, Branch.REAL])
 @pytest.mark.parametrize("expression", [
-    "((-1 + #i*x)^(1/6))^2", "#e^(LN(-1 + #i*x)/3)", "SQRT(-1 + #i*x)", "LN(-1 + #i*x)",
+    "((-1 + #i*x)^(1/6))^2", "#e^(LN(-1 + #i*x)/3)", "SQRT(-1 + #i*x)",
 ])
 def test_the_principal_argument_jumps_across_the_same_cut(expression, branch):
     context = Context(branch=branch)
@@ -413,11 +413,50 @@ def test_the_principal_argument_jumps_across_the_same_cut(expression, branch):
         assert simp(template.format(expression), context) == template.format(written)
 
 
+@pytest.mark.parametrize("branch", [Branch.PRINCIPAL, Branch.REAL])
+def test_limits_follow_the_phase_but_no_single_taylor_series_crosses_the_cut(branch):
+    context = Context(branch=branch)
+    for value in ("LN(-1 + #i*x)", "LN(x^2 + 1)/2 + #i*ATAN(x, -1)"):
+        assert simp(f"LIM({value}, x, 0)", context) == "±#i*pi"
+        assert simp(f"LIM({value}, x, 0, -1)", context) == "-#i*pi"
+        assert simp(f"LIM({value}, x, 0, 1)", context) == "#i*pi"
+        assert simp(f"TAYLOR({value}, x, 0, 1)", context) == (
+            "TAYLOR(LN(x^2 + 1)/2 + #i*ATAN(x, -1), x, 0, 1)"
+        )
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("LIM(2*LN(-1 + #i*x), x, 0)", "±2*#i*pi"),
+    ("LIM(LN(-1 + #i*x)^2, x, 0)", "-pi^2"),
+    ("LIM(LN(-1 + #i*x) + LN(-1 - #i*x), x, 0)", "0"),
+    ("LIM((LN(-1 + #i*x) - #i*pi)/x, x, 0, 1)", "-#i"),
+    ("LIM(LN(-a^2 - 1 + #i*x), x, 0, -1)", "LN(a^2 + 1) - #i*pi"),
+    ("LIM(x + LN(-1 + #i*SINH(x)), x, 0)", "±#i*pi"),
+    ("LIM(LN(-1 + #i*TAN(x)), x, 0)", "±#i*pi"),
+    ("LIM(LN(-1 + #i*TANH(x)), x, 0)", "±#i*pi"),
+    ("LIM(LN(LN(-1 + #i*x)), x, 0, -1)", "LN(pi) - #i*pi/2"),
+    ("LIM(SIN(LN(-1 + #i*x)), x, 0)", "±#i*(#e^(-pi) - #e^pi)/2"),
+    (
+        "LIM(TAN(LN(-1 + #i*x)), x, 0)",
+        "±#i*(1 - #e^(2*pi))/(#e^(2*pi) + 1)",
+    ),
+])
+def test_limits_keep_the_phase_in_the_whole_expression(text, expected):
+    assert simp(text) == expected
+    assert simp(expected) == expected
+
+
+def test_touching_the_cut_from_one_side_gives_a_single_limit():
+    assert simp("LIM(LN(-1 + #i*x^2), x, 0)") == "#i*pi"
+    assert simp("LIM(LN(-1 - #i*x^2), x, 0)") == "-#i*pi"
+    assert simp("TAYLOR(LN(-1 + #i*x^2), x, 0, 2)") == "#i*(pi - x^2)"
+
+
 def test_an_entire_argument_can_reach_either_side_of_the_cut():
     assert simp("LIM(LN(1 + #i*SIN(x)), x, 0)") == "0"
     assert simp("TAYLOR(SQRT(1 + #i*SIN(x)), x, 0, 1)") == "1 + #i*x/2"
     crossing = "LIM(LN(-1 + #i*SIN(x)), x, 0)"
-    assert simp(crossing) == crossing
+    assert simp(crossing) == "±#i*pi"
 
 
 @pytest.mark.parametrize(("expression", "expected"), [

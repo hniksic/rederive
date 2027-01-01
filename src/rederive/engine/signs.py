@@ -527,7 +527,9 @@ def real_where_defined(argument: sp.Basic) -> bool:
     """
     if argument.is_extended_real:
         return True
-    if isinstance(argument, (sp.Add, sp.Mul)):
+    if isinstance(argument, sp.log):
+        return positivity.nonnegative(argument.args[0])
+    if isinstance(argument, (sp.Add, sp.Mul, sp.atan2)):
         return all(
             isinstance(part, sp.Expr) and real_where_defined(part)
             for part in argument.args

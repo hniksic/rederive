@@ -454,64 +454,11 @@ def test_a_root_and_a_free_variable_can_share_a_name():
     assert "LN(t^2 + 1)/2" in answer
 
 
-def test_complex_logarithms_in_exponents_stay_intact():
-    assert exp("#e^(LN(x + #i)^2)", Amount.COMPLEX) == "#e^(LN(x + #i)^2)"
+def test_logarithms_simplify_independently_of_the_partial_fraction_field():
+    for amount in (RATIONAL, Amount.COMPLEX):
+        assert exp("LN(x + #i*y)", amount) == "LN(x^2 + y^2)/2 + #i*ATAN(y, x)"
 
-
-def test_complex_expands_only_the_logarithms_in_the_chosen_variable():
-    text = "[LN(x + #i*y), LN(y + #i), LN(x), LN(2 + #i)]"
-    assert exp(text, Amount.COMPLEX, ["x"]) == (
-        "[LN(x^2 + y^2)/2 + #i*ATAN(y, x), LN(y + #i), LN(x), LN(2 + #i)]"
-    )
-    assert exp("LN(2 + #i)", Amount.COMPLEX) == "LN(5)/2 + #i*ATAN(1/2)"
-    assert exp("LN(x + #i*y)", RADICAL) == "LN(x + #i*y)"
-
-
-def test_complex_logarithms_on_and_beside_the_imaginary_axis():
-    assert exp("LN(#i*y)", Amount.COMPLEX) == "LN(ABS(y)) + #i*pi*SIGN(y)/2"
-    assert exp("LN(x - #i*(y^2 + 1))", Amount.COMPLEX) == (
-        "LN(x^2 + y^4 + 2*y^2 + 1)/2 + #i*ATAN(x/(y^2 + 1)) - #i*pi/2"
-    )
-    assert simplify(parse("IM(LN(x - #i*(y^2 + 1)))"), Context()).text == (
-        "ATAN(x/(y^2 + 1)) - pi/2"
-    )
-
-
-@pytest.mark.parametrize(("argument", "answer"), [
-    ("1/(x + #i)", "-LN(x^2 + 1)/2 + #i*ATAN(x) - #i*pi/2"),
-    ("(x + #i)^2", "LN(x^2 + 1) + #i*ATAN(2*x, x^2 - 1)"),
-])
-def test_log_modulus_reduces_before_multiplying_out(argument, answer):
-    assert exp(f"LN({argument})", Amount.COMPLEX) == answer
-
-
-def test_conjugate_logs_only_cancel_their_phases_off_the_cut():
-    assert exp("LN(x - #i) + LN(x + #i)", Amount.COMPLEX) == "LN(x^2 + 1)"
-    answer = exp("LN(x - #i*y) + LN(x + #i*y)", Amount.COMPLEX)
-    assert answer.count("ATAN(") == 2
-    assert simplify(parse(f"SUBST({answer}, [x, y], [-1, 0])"), Context()).text == "2*#i*pi"
-    assert exp(answer, Amount.COMPLEX) == answer
-
-
-def test_a_complex_coordinate_is_not_assumed_real():
-    assert exp("LN(x)", Amount.COMPLEX, context=COMPLEX_X) == (
-        "LN(IM(x)^2 + RE(x)^2)/2 + #i*ATAN(IM(x), RE(x))"
-    )
-    assert exp("LN(x + #i*SQRT(y))", Amount.COMPLEX) == "LN(x + #i*SQRT(y))"
-
-
-@pytest.mark.parametrize(("text", "answer"), [
-    ("LN(2*x)", "LN(ABS(x)) + LN(2) + #i*PHASE(x)"),
-    ("LN(x*y)", "LN(ABS(x)*ABS(y)) + #i*PHASE(x*y)"),
-    ("LN(x*(y + 1))", "LN(ABS(x)*ABS(y + 1)) + #i*PHASE(x*(y + 1))"),
-    ("LN((x + 1)^2)", "2*LN(ABS(x + 1)) + #i*PHASE(x^2 + 2*x + 1)"),
-    ("LN(x^2)", "2*LN(ABS(x)) + #i*PHASE(x^2)"),
-    ("LN(1/x)", "-LN(ABS(x)) + #i*PHASE(1/x)"),
-    ("(x + 1)^2*LN(x)", "x^2*LN(x) + 2*x*LN(x) + LN(x)"),
-    ("LN(x)/(x^2 + 1)", "LN(x)/(x^2 + 1)"),
-])
-def test_a_complex_declaration_splits_only_a_selected_logarithm(text, answer):
-    assert exp(text, Amount.COMPLEX, context=COMPLEX_X) == answer
+    assert exp("LN(x)", Amount.COMPLEX, context=COMPLEX_X) == "LN(x)"
 
 
 # -- Simplify runs first ------------------------------------------------------
@@ -567,16 +514,8 @@ RATIOS = [
     ("1/(x^2 - 1)", True),
     ("7/12", True),
     ("1 + ROOT_SUM(t^2 + 1, t, LN(x - t))", True),
-    ("LN(x + #i*y)", True),
-    ("LN(x - #i) + LN(x + #i)", True),
-    ("LN(x + SQRT(-2))", True),
-    ("LN(x + (-2)^(1/2))", True),
-    ("LN(x + SQRT(2))", False),
-    ("2^LN(x + #i)", False),
-    ("EXP(LN(x + #i)^2)", False),
-    ("MAP(LN(t + #i), t, v)", False),
+    ("LN(x + #i*y)", False),
     ("ROOT_SUM(t^2 + a, t, ROOT_SUM(u^2 + 1, u, LN(x - t - u)))", True),
-    ("#i*LN(x)", False),
     ("x^2/x", True),
     ("SIN(x)/2", True),
     # Written as a power, not a quotient.

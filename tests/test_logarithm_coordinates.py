@@ -281,7 +281,7 @@ def test_wave_coefficients_join_after_the_change_of_basis(direction):
     assert simp("LN(2)*SIN(t)^2+LN(2)*COS(t)^2+LN(3)", context) == "LN(6)"
     text = "LN(2)*(COS(x)+#i*SIN(x))^2+LN(3)*COS(2*x)"
     answer = (
-        "2*LN(6)*COS(x)^2 - LN(6) + 2*#i*LN(2)*SIN(x)*COS(x)"
+        "LN(6)*(2*COS(x)^2 - 1) + 2*#i*LN(2)*SIN(x)*COS(x)"
         if direction is Direction.EXPAND
         else "LN(6)*COS(2*x) + #i*LN(2)*SIN(2*x)"
     )
