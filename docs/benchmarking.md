@@ -13,16 +13,21 @@ mkdir -p build
 uv run tools/benchmark.py > build/desktop.json
 ```
 
-All three groups are self-contained and run by default.
-Use `--only worksheet`, `--only plots` or `--only demos` to repeat one group.
+All four groups are self-contained and run by default. Pass one or more
+group names to `--only` to select a subset.
 Each group starts in a fresh process without flushing the OS file cache.
 Use `--rounds N` to collect multiple rounds and their medians.
 
 - `worksheet` times individual requests after a warm-up calculation, including
   parsing, the worker round trip and rendering the answer in the session.
   Examples from Derive demos and Derive User Group newsletters appear
-  alongside common calculations such as Taylor expansions, determinants
-  and numerical integration. Sources are noted in `tools/benchmark.py`.
+  alongside Taylor expansions, determinants, eigenvalues and iteration.
+- `numeric` uses the same timing boundaries for slow requests that spend
+  appreciable time in mpmath. Examples include Bessel functions, Carlson
+  elliptic integrals, oscillatory quadrature and an infinite sum of integrals.
+  Before adding a case, time a single request with stock mpmath and profile
+  the worker to see how much of the delay comes from numerical evaluation.
+  Keep fast numerical edge cases in the test suite.
 - `demos` times calculations adapted from contributed worksheets and scripts,
   including tensor transformations, grouping curvature components and
   gradient descent. Each case starts in a fresh worksheet. The benchmark
@@ -31,6 +36,17 @@ Use `--rounds N` to collect multiple rounds and their medians.
   view, a pan and a zoom. Compare time to the first outline and time to
   completion separately. Both start at the beginning of sampling and
   exclude drawing.
+
+For changes to numerical evaluation, run
+
+```sh
+uv run tools/benchmark.py --only numeric --rounds 5 > build/numeric.json
+```
+
+Compare `numeric_total` and individual cases in `median_seconds_or_MiB`.
+The total is the sum of request times in each round, with setup excluded.
+Check the individual rounds for variation. Add `plots` after `numeric` to
+include pointwise evaluation of polylogarithms in a separate group.
 
 Peak memory sums resident sizes across the process tree in MiB, so shared
 pages can count more than once. It includes setup.
@@ -46,7 +62,8 @@ uv run --with playwright tools/benchmark_web.py build/web --compute > build/comp
 uv run --with playwright tools/benchmark_web.py build/web > build/startup.jsonl
 ```
 
-Use `--compute` for the same worksheet, demo and plot checks as on the desktop.
+Use `--compute` for the same worksheet, numeric, demo and plot checks as on
+the desktop.
 The worksheet uses the page's worker and the sampling runs inside it.
 For multiple rounds, pass the count after the site directory.
 The separate run without `--compute` measures startup, the first calculation,

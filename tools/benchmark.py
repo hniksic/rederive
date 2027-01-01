@@ -34,7 +34,7 @@ def multinomial(variables, degree):
 
 
 # Each timing is one request. The newsletter references are issue/file and entry.
-COMMANDS = {
+WORKSHEET = {
     # DUG 78/Bugs_1.dfw #4
     "integral_log": (
         "INT(LN((d*x+c)/(b*x+a)),x)",
@@ -104,11 +104,6 @@ COMMANDS = {
         "NSOLVE(F_DISTRIBUTION(x,14,11)=0.025,x)",
         "x = 3.358810223",
     ),
-    # DUG 88/stat_4.dfw #79
-    "nsolve_chi_square": (
-        "NSOLVE(CHI_SQUARE(x,5)=0.95,x)",
-        "x = 11.07049769",
-    ),
     # DUG 108/GlockenspielSum2.dfw #7
     "sum_radicals": (
         (
@@ -161,16 +156,6 @@ COMMANDS = {
             " 0.03574181627, 0.3429295484, 1.751919670]"
         ),
     ),
-    # DUG 104/Griffiths.dfw #3-4
-    "approx_system": (
-        "APPROX(SOLUTIONS([2*a+b+c=0,a*(b+c)+b*(c-1)=0,a*b*c+c=0],[a,b,c]))",
-        (
-            "[[0, 0, 0], [0.5651977173, -1.769292354, 0.6388969194], [1, -2, 0],"
-            " [1, -1, -1], [-0.7825988586 + 0.5217137179*#i, 0.8846461771 + 0.5897428050*#i,"
-            " 0.6805515402 - 1.633170240*#i], [-0.7825988586 - 0.5217137179*#i,"
-            " 0.8846461771 - 0.5897428050*#i, 0.6805515402 + 1.633170240*#i]]"
-        ),
-    ),
     # DUG 114/hank_probs2.dfw #9, h(n) at the worksheet's n = 10000.
     "approx_iteration": (
         (
@@ -182,6 +167,22 @@ COMMANDS = {
     "approx_binomial_sum": (
         "APPROX(SUM(1/(n^3*COMB(2*n,n)),n,1,inf),40)",
         "0.5229461921333351084911851835273035401630",
+    ),
+}
+
+
+# Choose requests with noticeable end-to-end latency and a substantial cost
+# in mpmath on a stock installation. Profile the whole request before adding one.
+NUMERIC = {
+    # DUG 104/Griffiths.dfw #3-4
+    "approx_system": (
+        "APPROX(SOLUTIONS([2*a+b+c=0,a*(b+c)+b*(c-1)=0,a*b*c+c=0],[a,b,c]))",
+        (
+            "[[0, 0, 0], [0.5651977173, -1.769292354, 0.6388969194], [1, -2, 0],"
+            " [1, -1, -1], [-0.7825988586 + 0.5217137179*#i, 0.8846461771 + 0.5897428050*#i,"
+            " 0.6805515402 - 1.633170240*#i], [-0.7825988586 - 0.5217137179*#i,"
+            " 0.8846461771 - 0.5897428050*#i, 0.6805515402 + 1.633170240*#i]]"
+        ),
     ),
     # Adapted from DUG 18/BESSEL_C_new.dfw #19,35.
     "approx_bessel": (
@@ -206,7 +207,50 @@ COMMANDS = {
         "APPROX(INT(SIN(1000*t)*#e^SIN(t),t,0,1))",
         "-0.0003035592665",
     ),
+    # tests/test_approximate.py. The offset survives cancellation over a full
+    # period. Quadrature has to recover ten digits of the small remainder.
+    "approx_cancellation": (
+        "APPROX(INT(10^-30+COS(t)*#e^SIN(t)*SIN(SIN(t)^3),t,0,2*pi))",
+        "6.283185307*10^-30",
+    ),
+    "approx_sharp_peak": (
+        "APPROX(INT(COS(SIN(t))/(10^-4+(t-1/3)^2),t,0,1))",
+        "292.7138670",
+    ),
+    # The two oscillating tails must converge separately.
+    "approx_odd_tails": ("APPROX(INT(SIN(t)/LN(t^2+2),t,-inf,inf))", "0"),
+    "approx_infinite_product": ("APPROX(PRODUCT(COS(1/k),k,1,inf))", "0.3885361533"),
+    "approx_sum_of_integrals": (
+        "APPROX(SUM(INT(SIN(t^k),t,0,1)/2^k,k,1,inf))",
+        "0.3570287397",
+    ),
+    # CarlsonEllipticIntegrals.dmo, the seven real and complex R_F examples.
+    # Twelve duplication steps suffice for ten digits without the correction series.
+    "approx_carlson": (
+        (
+            "dup(v,s,h):=PROG(s:=VECTOR(SQRT(t),t,v),"
+            "h:=s SUB 1*s SUB 2+s SUB 2*s SUB 3+s SUB 3*s SUB 1,"
+            "VECTOR((t+h)/4,t,v))"
+        ),
+        "rf(v):=1/SQRT(AVERAGE(ITERATE(dup(u),u,v,12)))",
+        (
+            "APPROX(VECTOR(rf(v),v,[[1,2,0],[#i,-#i,0],[0.5,1,0],[#i-1,#i,0],"
+            "[2,3,4],[#i,-#i,2],[#i-1,#i,1-#i]]))"
+        ),
+        (
+            "[1.311028777, 1.854074677, 1.854074677, 0.7961258658 - 1.213856669*#i,"
+            " 0.5840828416, 1.044144565, 0.9391205021 - 0.5329625201*#i]"
+        ),
+    ),
+    # DUG 88/stat_4.dfw #79
+    "nsolve_chi_square": (
+        "NSOLVE(CHI_SQUARE(x,5)=0.95,x)",
+        "x = 11.07049769",
+    ),
 }
+
+# The browser runs both sets of worksheet requests on the same worker.
+COMMANDS = WORKSHEET | NUMERIC
 
 
 # Reduced examples from the contributed demos. Each case ends with the request
@@ -408,7 +452,8 @@ def measure(command):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rounds", type=int, default=1)
-    groups = ["worksheet", "demos", "plots"]
+    requests = {"worksheet": WORKSHEET, "numeric": NUMERIC, "demos": DEMOS}
+    groups = [*requests, "plots"]
     parser.add_argument("--only", nargs="+", choices=groups, default=groups)
     parser.add_argument("--child", choices=groups, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -418,10 +463,14 @@ def main():
         if args.child == "plots":
             times = plots()
         else:
-            times = asyncio.run(worksheet(DEMOS if args.child == "demos" else COMMANDS))
+            times = asyncio.run(worksheet(requests[args.child]))
         print(json.dumps(times))
         return
     os.environ.update(OPENBLAS_NUM_THREADS="1", PYTHONHASHSEED="0")
+    # A wheel on PYTHONPATH takes precedence over the same package in the venv.
+    packages = {}
+    for distribution in importlib.metadata.distributions():
+        packages.setdefault(distribution.name, distribution.version)
     result = {
         "revision": subprocess.check_output(
             ["git", "describe", "--always", "--dirty"], text=True
@@ -433,7 +482,7 @@ def main():
         "cores": os.cpu_count(),
         "frequency_MHz": getattr(psutil.cpu_freq(), "max", None),
         "ram": psutil.virtual_memory().total,
-        "packages": {d.name: d.version for d in importlib.metadata.distributions()},
+        "packages": packages,
         "cache": "fresh processes per round, OS cache not flushed",
         "groups": args.only,
         "rounds": [],
@@ -445,6 +494,8 @@ def main():
             command = [sys.executable, __file__, "--child", name]
             times, row[name + "_MiB"] = measure(command)
             row.update(times)
+            if name == "numeric":
+                row["numeric_total"] = sum(times.values())
         result["rounds"].append(row)
     result["peak_MiB"] = {
         k: max(r[k] for r in result["rounds"]) for k in row if k.endswith("_MiB")
