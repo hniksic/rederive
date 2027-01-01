@@ -13,6 +13,9 @@ such as `ax+b` or `sin^2x`.
 
 <p align="center"><img src="docs/images/demo.webp" alt="An animated Rederive session" width="700"></p>
 
+The people who have contributed to Rederive are listed in
+[CONTRIBUTORS.md](CONTRIBUTORS.md).
+
 ## Motivation
 
 I was introduced to Derive in a school computer lab in Croatia in the early 1990s. It was
@@ -202,22 +205,25 @@ Laplace transforms.
 
 ## How Rederive was built
 
-Rederive is mostly AI-coded. I directed the implementation, following the UI and
-mathematics of the original, and diverging where it made sense to do so. A from-scratch
+Rederive is mostly AI-coded. I designed the program and directed its implementation over
+the course of thousands of exchanges with AI coding assistants, covering everything from
+the behavior of individual keystrokes to the internal architecture of the simplifier. I
+went to considerable lengths to establish how the original worked, reproduce its behavior
+where desirable, and ensure the quality of the implementation. A from-scratch
 reimplementation of a commercial CAS is not a weekend project, and AI assistance is what
 finally made it feasible for one person, decades after I first wished for it.
 
-Note, however, that the *mathematics* is not AI-written. Most symbolic computation is
-entrusted to [SymPy](https://www.sympy.org/en/index.html), a library developed by humans
-for two decades. Rederive provides the user interface and the layer deciding which SymPy
-machinery to invoke and how to present the results. That layer is verified by an extensive
-test suite checking behavior against the responses from the original Derive recorded in
-preserved manuals and other sources.
+The mathematical foundation of Rederive is [SymPy](https://www.sympy.org/en/index.html),
+a symbolic mathematics library developed by humans for two decades. Rederive builds on
+that foundation with some mathematical machinery of its own. Throughout development I
+insisted on extensive automated testing, both to check the correctness of the results and
+to guard against regressions. Particularly valuable in this respect were examples of
+Derive's actual output preserved in manuals, books, course materials and decades' worth
+of worksheets contributed by its users.
 
 If AI provenance bothers you, that is a reasonable position. But this is not a demo
 one-shotted in an afternoon: it is used and maintained by its human author, who welcomes
-bug reports and ideas for improvement. The people who have contributed to it are listed in
-[CONTRIBUTORS.md](CONTRIBUTORS.md).
+bug reports and ideas for improvement.
 
 ## License
 
