@@ -62,6 +62,7 @@ import numpy as np
 
 from rederive.engine.context import Context
 from rederive.model.expr import Kind, Node
+from rederive.plot.contour import contour
 from rederive.plot.model import SOLID_PALETTE, Spelled
 from rederive.plot.session import cancelled
 
@@ -87,6 +88,7 @@ __all__ = [
     "finite_fraction",
     "grid_boundary",
     "grid_eval",
+    "implicit",
     "mask",
     "number",
     "pair",
@@ -94,7 +96,7 @@ __all__ = [
     "placed",
     "points",
     "polar_curve",
-    "polar_grids",
+    "polar_field",
     "polar_points",
     "sample_adaptive",
     "sample_curve",
@@ -379,49 +381,61 @@ def polar_points(
     return radii * np.cos(angles * turn), radii * np.sin(angles * turn)
 
 
-def polar_grids(
+def polar_field(
+    f: Callable[..., np.ndarray],
+    degrees: bool = False,
+    side: int = 0,
+    opposite: bool = False,
+) -> Callable[..., np.ndarray]:
+    """Read `f(r, θ)` at points of the plane, on the grid and between its samples.
+
+    A region takes the nonnegative radius, since allowing negative radii would
+    make `r < 1` the whole plane. An implicit curve uses both representations in
+    each half-plane (see `implicit`). The axis belongs to both halves, at the
+    angle that continues each.
+    """
+    turn = 180.0 / np.pi if degrees else 1.0
+
+    def field(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        radius = np.hypot(x, y)
+        angle = side * np.arctan2(np.abs(y), x) if side else np.arctan2(y, x)
+        if opposite:
+            return f(-radius, (angle - side * np.pi) * turn)
+        return f(radius, angle * turn)
+
+    return field
+
+
+def implicit(
     f: Callable[..., np.ndarray],
     xrange: tuple[float, float],
     yrange: tuple[float, float],
     nx: int,
     ny: int,
+    polar: bool = False,
     degrees: bool = False,
-    both: bool = True,
-) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray], ...]:
-    """Evaluate `f(r, θ)` over a rectangle of the plane, as `grid_eval` evaluates a
-    field in Cartesian coordinates, at the polar coordinates of each point.
+) -> tuple[np.ndarray, np.ndarray]:
+    """The zero contour of `f` as paths separated by gaps.
 
-    The angle runs over one turn, from -π to π in the worksheet's angle unit. A point
-    has two coordinates there, `[r, θ]` with r at least 0 and `[-r, θ ± π]`, and `both`
-    evaluates `f` at each, so that a contour finds every point of the curve `f = 0`:
-    the rose `r = SIN(2*θ)` is four petals, two of them at negative r. Without `both`,
-    for a region, only the coordinates with r at least 0 are evaluated, as Desmos does,
-    since a region holding every negative r, as `r < 1` does, would be the whole plane.
-
-    The angle jumps by a turn across the negative x axis, and the opposite angle
-    across the positive one, where a contour would see a crossing that isn't there.
-    So for `both` the upper and lower halves of the plane are evaluated apart, in each
-    of which both angles are continuous, each half with its two grids. The axis
-    between them is a row of both, at the angle that continues each.
+    In polar coordinates a point has two representations over one turn from -π
+    to π, `[r, θ]` and `[-r, θ ± π]`. Both are needed to find every point of the
+    curve: the rose `r = SIN(2*θ)` has four petals, two of them at negative r.
+    The angle jumps across the negative x axis and the opposite angle across the
+    positive one, so draw each half-plane separately to keep both continuous.
     """
-    turn = 180.0 / np.pi if degrees else 1.0
-    if not both:
-        xs, ys, x, y = _mesh(xrange, yrange, nx, ny)
-        return ((xs, ys, f(np.hypot(x, y), np.arctan2(y, x) * turn)),)
-    low, high = float(yrange[0]), float(yrange[1])
-    grids = []
-    for side, bottom, top in ((1.0, max(low, 0.0), high), (-1.0, low, min(high, 0.0))):
+    if not polar:
+        return contour(*grid_eval(f, xrange, yrange, nx, ny), f)
+    low, high = yrange
+    pieces = []
+    for side, bottom, top in ((1, max(low, 0.0), high), (-1, low, min(high, 0.0))):
         if top <= bottom:
             continue
         rows = max(2, round(ny * (top - bottom) / (high - low)))
-        xs, ys, x, y = _mesh(xrange, (bottom, top), nx, rows)
-        # From 0 to π in the upper half, and from -π to 0 in the lower, where the
-        # axis is at -π rather than π.
-        angle = side * np.arctan2(np.abs(y), x)
-        radius = np.hypot(x, y)
-        grids.append((xs, ys, f(radius, angle * turn)))
-        grids.append((xs, ys, f(-radius, (angle - side * np.pi) * turn)))
-    return tuple(grids)
+        for opposite in (False, True):
+            field = polar_field(f, degrees, side, opposite)
+            grid = grid_eval(field, xrange, (bottom, top), nx, rows)
+            pieces.append(contour(*grid, field))
+    return np.concatenate([p[0] for p in pieces]), np.concatenate([p[1] for p in pieces])
 
 
 class _Given:

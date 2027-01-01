@@ -77,7 +77,6 @@ from rederive.plot.appearance import (
     STEP_FAST_SHARE,
     STEP_SHARE,
 )
-from rederive.plot.contour import contour
 from rederive.plot.model import (
     ANGLE,
     FIELDS,
@@ -1307,14 +1306,14 @@ class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
             self.session.trouble(self.number, plot.label, str(answer))
             self.say(f"{plot.label}: {answer}")
             return
-        if plot.kind in FIELDS:
+        if plot.kind is PlotKind.REGION:
             self._shaded(plot, answer)
         elif plot.kind in PARAMETRIZED:
             self._ridden(plot, answer)
         else:
             plot.closure, plot.xs, plot.ys = answer
             plot.item.setData(plot.xs, plot.ys, connect="finite")
-        if plot.kind not in FIELDS and not np.isfinite(plot.ys).any():
+        if plot.kind is not PlotKind.REGION and not np.isfinite(plot.ys).any():
             self._nothing_real(plot)
         elif fresh:
             self._frame_new(plot)
@@ -1337,23 +1336,9 @@ class Window2D(FlatWindow, QtWidgets.QMainWindow, SlidingWindow):
             )
 
     def _shaded(self, plot: Drawn, answer: Any) -> None:
-        """Draw an implicit contour or a region from the evaluated grids.
-
-        A contour is drawn as a stroke with NaNs between its pieces. A region is an image
-        behind the curves, one pixel per cell of its one grid, stretched over the
-        evaluated rectangle.
-        """
-        plot.closure, grids = answer
-        if plot.kind is PlotKind.IMPLICIT:
-            # A contour per grid, which together are the curve (see `resample._field`).
-            pieces = [contour(*grid) for grid in grids]
-            plot.xs = np.concatenate([piece[0] for piece in pieces])
-            plot.ys = np.concatenate([piece[1] for piece in pieces])
-            plot.item.setData(plot.xs, plot.ys, connect="finite")
-            if not plot.xs.size:
-                self._nothing_real(plot)
-            return
-        plot.grid = xs, ys, values = grids[0]
+        """Draw a region as an image behind the curves, stretched over its grid."""
+        plot.closure, plot.grid = answer
+        xs, ys, values = plot.grid
         plot.fill.setImage(_shading(values, plot.color), autoLevels=False)
         plot.fill.setRect(
             QtCore.QRectF(

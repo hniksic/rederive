@@ -1822,6 +1822,25 @@ def test_an_implicit_curve_comes_back_as_a_contour():
     assert np.allclose(np.hypot(xs[real], ys[real]), 2.0, atol=0.05)
 
 
+def test_a_logarithmic_spiral_has_no_stroke_along_the_branch_cut():
+    # The imaginary part jumps by a turn on the negative x axis. Only the outer
+    # end of the spiral meets it, at x = -exp(π).
+    answer = _answered(
+        _sample(
+            "RE(LN(x + #i*y)) = IM(LN(x + #i*y))",
+            PlotKind.IMPLICIT,
+            ("x", "y"),
+            xrange=(-25.0, 5.0),
+            yrange=(-2.0, 9.0),
+        )
+    )
+    xs, ys = answer["xs"], answer["ys"]
+    assert np.flatnonzero(np.isnan(xs)).tolist() == [xs.size - 1]
+    assert np.nanmin(xs) == pytest.approx(-np.exp(np.pi), abs=0.1)
+    assert np.nanmin(ys) < -0.3
+    assert not np.any((xs < -1) & (xs > -22) & (np.abs(ys) < 0.1))
+
+
 def test_an_implicit_curve_with_no_solution_in_view_says_so():
     answer = _answered(
         _sample(

@@ -105,7 +105,8 @@ def job(
     """The sampling job for a 2D plot over a view.
 
     The result depends on the plot kind: the closure and a pair of arrays for a function
-    or data plot, a sampled path for a parametric or polar curve, grids for a field.
+    or data plot or an implicit curve, a sampled path for a parametric or polar curve,
+    a grid for a region.
     """
     from rederive.plot import evaluate
 
@@ -419,9 +420,8 @@ def _field(
     view changes, so zooming into a contour reveals detail rather than magnifying it.
     The grid is at half the canvas resolution (see `GRID_SHARE`).
 
-    The answer is the closure and the grids it was evaluated over: one in Cartesian
-    coordinates and for a region, and for an implicit curve in polar coordinates those
-    `evaluate.polar_grids` makes, whose contours together are the curve.
+    Trace the contour here so that checking crossings between grid points runs on
+    the sampling thread too. A region only needs the grid itself.
     """
     from rederive.plot import evaluate
 
@@ -442,10 +442,9 @@ def _field(
             f = reading(node, context, names, pointwise)
         f = evaluate.slid(f, held)
         evaluate.budgeted(f)
-        if polar:
-            grids = evaluate.polar_grids(f, xrange, yrange, nx, ny, degrees, implicit)
-        else:
-            grids = (evaluate.grid_eval(f, xrange, yrange, nx, ny),)
-        return f, grids
+        if implicit:
+            return f, *evaluate.implicit(f, xrange, yrange, nx, ny, polar, degrees)
+        field = evaluate.polar_field(f, degrees) if polar else f
+        return f, evaluate.grid_eval(field, xrange, yrange, nx, ny)
 
     return work

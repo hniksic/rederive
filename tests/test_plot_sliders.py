@@ -587,11 +587,11 @@ def test_every_kind_is_drawn_at_its_sliders():
         _plot("[a*COS(t), b*SIN(t)]", PlotKind.PARAMETRIC, "t", "ab"), 3.0, 2.0
     )
     assert np.allclose((sampled.xs / 3) ** 2 + (sampled.ys / 2) ** 2, 1)
-    _, ((xs, ys, values),) = _sampled(
+    _, xs, ys = _sampled(
         _plot("x^2 + y^2 = r^2", PlotKind.IMPLICIT, "xy", "r"), 2.0
     )
-    assert values[0, 0] == pytest.approx(46)
-    _, ((xs, ys, inside),) = _sampled(_plot("x < a", PlotKind.REGION, "x", "a"), 2.0)
+    assert np.nanmax(np.abs(np.hypot(xs, ys) - 2)) < 0.001
+    _, (xs, ys, inside) = _sampled(_plot("x < a", PlotKind.REGION, "x", "a"), 2.0)
     assert (inside == (xs[:, None] < 2)).all()
     _, xs, ys = _sampled(_plot("[[0, 0], [a, 2*a]]", PlotKind.DATA, "", "a"), 1.5)
     assert ys.tolist() == [0, 3]

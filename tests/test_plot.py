@@ -844,13 +844,8 @@ def test_data_points_in_polar_coordinates_are_a_radius_and_an_angle():
 
 def _polar_contour(text, names, view=(-2.0, 2.0), n=201, degrees=False):
     """The zero contour of an equation over a view in polar coordinates, as points."""
-    from rederive.plot.contour import contour
-
     f = evaluate.difference(parsed(text), Context(), names)
-    grids = evaluate.polar_grids(f, view, view, n, n, degrees)
-    drawn = [contour(*grid) for grid in grids]
-    xs = np.concatenate([piece[0] for piece in drawn])
-    ys = np.concatenate([piece[1] for piece in drawn])
+    xs, ys = evaluate.implicit(f, view, view, n, n, polar=True, degrees=degrees)
     real = np.isfinite(xs) & np.isfinite(ys)
     return xs[real], ys[real]
 
@@ -891,8 +886,8 @@ def test_a_polar_region_holds_only_where_the_radius_is_not_negative():
     # whole plane, which every point would be at some negative r.
     for text, inside in (("r < 1", lambda r: r < 1), ("r > -1", lambda r: r >= 0)):
         f = evaluate.mask(parsed(text), Context(), ("r", "θ"))
-        ((xs, ys, values),) = evaluate.polar_grids(
-            f, (-2.0, 2.0), (-2.0, 2.0), 41, 41, both=False
+        xs, ys, values = evaluate.grid_eval(
+            evaluate.polar_field(f), (-2.0, 2.0), (-2.0, 2.0), 41, 41
         )
         grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
         assert np.array_equal(values, inside(np.hypot(grid_x, grid_y)))
@@ -902,6 +897,17 @@ def test_a_polar_field_takes_its_angle_in_the_worksheets_unit():
     # `θ = 90` is the vertical line through the origin in degrees.
     xs, ys = _polar_contour("θ = 90", ("r", "θ"), degrees=True)
     assert xs.size and np.allclose(xs, 0.0, atol=0.03)
+
+
+def test_an_implicit_curve_distinguishes_a_steep_zero_from_a_pole():
+    # Both sign changes lie between grid columns. The transition at the zero is
+    # narrow enough to look like a step for the first few bisections.
+    def field(x, y):
+        return np.tanh(1000 * (x - 0.123)) / (x + 0.125)
+
+    xs, ys = evaluate.implicit(field, (-1.0, 1.0), (-1.0, 1.0), 10, 10)
+    assert np.allclose(xs[np.isfinite(xs)], 0.123, atol=0.001)
+    assert (np.nanmin(ys), np.nanmax(ys)) == (-1.0, 1.0)
 
 
 def test_a_contour_is_joined_into_as_few_paths_as_it_has_pieces():

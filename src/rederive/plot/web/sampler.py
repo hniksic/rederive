@@ -20,9 +20,8 @@ For everything in a 3D window, the answer is the geometry from `plot/surface.py`
 (triangles, wireframe and per-vertex colors) rather than the sampled grid; the page only
 displays and rotates it.
 
-The zero contour of an implicit plot is found here, as the desktop finds it (see
-`plot/contour.py`). Region shading is sent as the boolean grid itself, one byte per
-cell, for the page to render as an image.
+The zero contour of an implicit plot is sent as a stroke. Region shading is sent as
+the boolean grid itself, one byte per cell, for the page to render as an image.
 """
 
 from __future__ import annotations
@@ -36,7 +35,6 @@ import numpy as np
 
 from rederive.plot import box as boxes
 from rederive.plot import evaluate, resample, tracing, view
-from rederive.plot.contour import contour
 from rederive.plot import surface as geometry
 from rederive.plot.model import (
     FIELDS,
@@ -188,7 +186,9 @@ def _drawn(
     """Run a sampling job and unpack its answer according to the plot kind."""
     kind = plot.kind
     if kind in FIELDS:
-        return _field(held, plot, work(_nothing))
+        return _field(held, plot, work(_nothing)) | {
+            "extent": [*request.xrange, *request.yrange]
+        }
     if kind in PARAMETRIZED:
         return _path(held, plot, work(_nothing), request)
     if kind is PlotKind.DATA:
@@ -239,40 +239,21 @@ def _path(
 
 
 def _field(held: Closures, plot: Riding, answer: Any) -> dict[str, Any]:
-    """Answer for an implicit contour or a region over the evaluated grids.
-
-    A contour is paths separated by gaps, drawn like any other stroke, the contours of
-    all the grids together (see `resample._field`). A region is the boolean grid, one
-    byte per cell, in image order (rows from the top) so the page can shade it directly.
-    """
-    made, grids = answer
-    _remember(held, plot, made)
-    xs, ys, values = grids[0]
-    extent = [
-        float(min(grid[0][0] for grid in grids)),
-        float(max(grid[0][-1] for grid in grids)),
-        float(min(grid[1][0] for grid in grids)),
-        float(max(grid[1][-1] for grid in grids)),
-    ]
+    """Return a contour as a stroke or a region as a grid in image order."""
+    _remember(held, plot, answer[0])
     if plot.kind is PlotKind.IMPLICIT:
-        pieces = [contour(*grid) for grid in grids]
-        cx = np.concatenate([piece[0] for piece in pieces])
-        cy = np.concatenate([piece[1] for piece in pieces])
-        # An empty implicit curve gets its own message: the grid evaluated, but there
-        # is no solution in view.
-        said = "" if cx.size else f"{plot.label}: no solutions in view"
-        return _stroke(cx, cy) | {
-            "extent": extent,
-            "empty": not bool(cx.size),
-            "words": said,
+        _, xs, ys = answer
+        return _stroke(xs, ys) | {
+            "empty": not bool(xs.size),
+            "words": "" if xs.size else f"{plot.label}: no solutions in view",
         }
+    _, (_, _, values) = answer
     inside = np.asarray(values, dtype=bool)
     return {
         "shape": REGION,
         "mask": np.ascontiguousarray(inside.T[::-1], dtype=np.uint8).ravel(),
         "nx": int(inside.shape[0]),
         "ny": int(inside.shape[1]),
-        "extent": extent,
     }
 
 

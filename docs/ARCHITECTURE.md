@@ -892,11 +892,13 @@ rejected as a possible pole. This separates measurement precision from
 the pixel spacing of the displayed curve.
 
 For an implicit equation `u = v`, the sampled quantity is the field
-`u − v`. Marching squares in `plot/contour.py` interpolates zero
-crossings along cell edges. A fixed rule resolves ambiguous saddle
-cells and also determines connectivity on the shared faces of
-three-dimensional grid cells. Inequalities produce shaded regions
-from the Boolean grid.
+`u − v`. Marching squares in `plot/contour.py` locates sign changes
+along cell edges. The sampler bisects each such edge until it finds
+a zero or the gap in values shrinks enough to interpolate a crossing.
+It discards segments where the gap persists, as at a pole or a
+branch cut. A fixed rule resolves ambiguous saddle cells and also
+determines connectivity on the shared faces of three-dimensional grid
+cells. Inequalities produce shaded regions from the Boolean grid.
 
 Polar coordinates belong to the window. An implicit polar curve may
 require both representations of a point, `(r, θ)` and

@@ -11,6 +11,8 @@ Pure numpy, so the browser's worker runs the same module.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 
 __all__ = ["BOTTOM", "CASES", "LEFT", "RIGHT", "TOP", "contour", "crossed"]
@@ -19,6 +21,11 @@ __all__ = ["BOTTOM", "CASES", "LEFT", "RIGHT", "TOP", "contour", "crossed"]
 #: order from the lower left: along x at the lower y, along y at the higher x, along x
 #: at the higher y, and along y at the lower x. Marching squares crosses at most two.
 BOTTOM, RIGHT, TOP, LEFT = 0, 1, 2, 3
+
+#: A linear crossing loses half its range in one bisection. Allow some curvature
+#: and give steep transitions down to 1/4096 of a grid step a chance to resolve.
+HELD_FRACTION = 0.75
+MAX_DEPTH = 12
 
 #: Edge pairs the contour crosses for each of the sixteen corner sign combinations, bit k
 #: set where corner k is positive. Each pair runs with the positive side on its right, so
@@ -86,33 +93,81 @@ def crossed(
 
 
 def contour(
-    xs: np.ndarray, ys: np.ndarray, values: np.ndarray
+    xs: np.ndarray,
+    ys: np.ndarray,
+    values: np.ndarray,
+    f: Callable[..., np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute the zero contour of a grid as one stroke, with a NaN after each piece.
 
     The segments are those `crossed` finds, each end placed on its edge by linear
-    interpolation. They are joined into paths, which Qt draws in half the time it takes
-    for as many separate segments.
+    interpolation. Given the field `f`, check the sign changes before joining the
+    segments into paths, which Qt draws in half the time it takes for as many separate
+    segments.
     """
     values = np.asarray(values, dtype=np.float64)
     i, j, first, second = crossed(values)
     if not i.size:
         return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
-    across = (float(xs[-1]) - float(xs[0])) / (len(xs) - 1)
-    up = (float(ys[-1]) - float(ys[0])) / (len(ys) - 1)
+    # Neighboring cells share a crossing. Check and place it once for both.
     width = values.shape[1]
-    path = _joined(_numbered(i, j, first, width), _numbered(i, j, second, width))
-    gap = path < 0
-    node, rising = np.divmod(np.where(gap, 0, path), 2)
+    edges, inverse = np.unique(
+        [_numbered(i, j, first, width), _numbered(i, j, second, width)],
+        return_inverse=True,
+    )
+    starts, ends = inverse.reshape(2, -1)
+    node, rising = np.divmod(edges, 2)
     i, j = np.divmod(node, width)
-    # The two ends of a crossed edge are finite, and only one of them is above zero, so
-    # they differ. Where their difference overflows, the share is 0.
-    here, there = values[i, j], values[i + (rising == 0), j + rising]
+    ii, jj = i + (rising == 0), j + rising
+    start = xs[i], ys[j], values[i, j]
+    end = xs[ii], ys[jj], values[ii, jj]
+    if f is not None:
+        found = _refine(f, start, end)
+        keep = found[starts] & found[ends]
+        starts, ends = starts[keep], ends[keep]
+    path = _joined(starts, ends)
+    x0, y0, here = start
+    x1, y1, there = end
     with np.errstate(all="ignore"):
         share = here / (here - there)
-    x = float(xs[0]) + (i + np.where(rising, 0.0, share)) * across
-    y = float(ys[0]) + (j + np.where(rising, share, 0.0)) * up
-    return np.where(gap, np.nan, x), np.where(gap, np.nan, y)
+    x = x0 + share * (x1 - x0)
+    y = y0 + share * (y1 - y0)
+    return np.where(path < 0, np.nan, x[path]), np.where(path < 0, np.nan, y[path])
+
+
+type _Endpoint = tuple[np.ndarray, np.ndarray, np.ndarray]
+
+
+def _refine(
+    f: Callable[..., np.ndarray], start: _Endpoint, end: _Endpoint
+) -> np.ndarray:
+    """Which sign changes look like zeros, as opposed to jumps or poles?
+
+    Bisect each edge in place, keeping the half with the sign change. On even
+    a very steep slope the difference in values eventually halves with the width.
+    Across a branch cut it persists, and at a pole it grows. Most edges pass
+    after one midpoint, so only the doubtful ones need further samples.
+    """
+    x0, y0, a = start
+    x1, y1, b = end
+    found = (a == 0) | (b == 0)
+    pending = np.flatnonzero(~found)
+    with np.errstate(all="ignore"):
+        limit = HELD_FRACTION * np.abs(a - b)
+        for _ in range(MAX_DEPTH):
+            if not pending.size:
+                break
+            x = (x0[pending] + x1[pending]) / 2
+            y = (y0[pending] + y1[pending]) / 2
+            middle = f(x, y)
+            same = (middle > 0) == (a[pending] > 0)
+            for mask, (xs, ys, values) in ((same, start), (~same, end)):
+                at = pending[mask]
+                xs[at], ys[at], values[at] = x[mask], y[mask], middle[mask]
+            gap = np.abs(a[pending] - b[pending])
+            found[pending] = (middle == 0) | (gap <= limit[pending])
+            pending = pending[np.isfinite(middle) & ~found[pending]]
+    return found
 
 
 def _corners(values: np.ndarray) -> tuple[np.ndarray, ...]:
