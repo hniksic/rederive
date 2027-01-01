@@ -34,7 +34,9 @@ Rederive's UI is modeled on the DOS versions of Derive, down to the text menus, 
 be familiar to its old-time users. It runs in a text-mode terminal, but it makes use of
 Unicode, the mouse works, plots use OpenGL, and the editor supports tab completion,
 undo/redo, and access to the system clipboard. The language and built-in functions are
-compatible with Derive 6 wherever possible.
+compatible with Derive 6 wherever possible. Rederive can also load original Derive
+utility files and worksheets. Compatibility has been tested on over 800 worksheets from
+the [Derive User Group newsletter archive](https://www.austromath.at/dug/dnl53.php).
 
 ## Installing
 
@@ -126,44 +128,38 @@ parametric curve.
 
 ## For the math nerds
 
-Mathematically, Rederive covers exact rational arithmetic, as well as algebra over
-polynomials, rational functions, and elementary transcendental expressions. Equations can
-be solved algebraically or numerically. The calculus menu offers limits, derivatives,
-symbolic integration, Taylor polynomials, and closed forms for sums and products (`Σ
-1/k^2` from 1 to ∞ is `π²/6`). Vectors and matrices are supported too, including symbolic
-linear algebra, eigenvalues, and vector calculus. In the original Derive, loadable utility
-files extended the core with ordinary differential equations, recurrence equations,
-special functions (Bessel, elliptic, hypergeometric, zeta, and others), number theory, and
-unit conversion. These utilities, [still found](https://archive.org/details/derive314cas)
-in Internet archives, work in Rederive, which also bundles some definitions that were
-autoloaded by the original. A small functional programming language based on conditionals,
-iteration, and recursion lets users define their own functions.
+Rederive does symbolic algebra and calculus over the real and complex numbers. It solves
+equations and inequalities, individually or in systems, and finds roots numerically. Its
+repertoire includes polynomial factorization, partial fraction decomposition, and Gröbner
+bases. It does symbolic integration, finds closed forms for sums and products, and
+supports symbolic linear algebra and vector calculus. Rederive comes with over 400
+functions from Derive's utility library, covering subjects ranging from number theory to
+ordinary differential equations. Most are written in the same small programming language
+you can use to define your own functions.
 
-Its chief strength is the care behind its simplifier. The goal is a "sufficiently simple"
-result, one with no superfluous variables, roots, or reducible degrees, while transforming
-the input as little as necessary: `x^2 - (x + (y+1)^50)·(x - (y+1)^50)` simplifies to
-`(y + 1)^100`, not to a degree-100 polynomial, because expressions are not needlessly
-expanded or forced over common denominators. It also never guesses: an identity is applied
-only where it holds for every value the variables are declared to take. Variables are real
-by default, so `√(x^2)` is `|x|`, but `ln(x^2 - x) - ln(x)` is only rewritten to `ln(x -
-1)` after you declare x positive. Users control behavior through declarations of variable
-domains, branch selection for multivalued functions, and switchable exact, approximate,
-and mixed precision modes.
+Its chief strength is the care behind its simplifier. Like Derive, it aims for a
+"sufficiently simple" result, eliminating superfluous variables, roots, and reducible
+degrees while otherwise changing the input as little as possible. For example,
+`x^2 - (x + (y+1)^50)·(x - (y+1)^50)` simplifies to `(y + 1)^100` without expanding it
+into a polynomial of degree 100. It can untangle nested radicals, simplifying
+`√(5 + 2√6)` to `√3 + √2`. It leaves `sin(3x)` alone, but spots the cancellation in
+`sin(3x) + 4sin(x)^3` and returns `3sin(x)`. To accomplish the latter, Rederive can
+enlist SymPy's polynomial arithmetic by representing trigonometric expressions as
+Laurent polynomials in complex exponentials.
 
 Rederive is exact all the way down - it doesn't use floating point to calculate or
 represent numbers. Numeric literals are rational, and irrationals are symbolic, meaning
-that 0.1 is exactly 1/10, √2 and π stay as they are, and √2·√2 becomes 2. Approximating an
-irrational expression to n digits works out its value with sufficient precision and then
-replaces it by the simplest rational that matches those digits (π to six digits becomes
-355/113, displayed as 3.14159). The only inexactness is the one you request.
+that 0.1 is exactly 1/10, √2 and π stay as they are, and √2·√2 becomes 2. Even
+approximations are represented by rational numbers (π to six digits becomes 355/113,
+displayed as 3.14159).
 
 Compared with large systems such as Mathematica or Maple, Rederive's coverage is narrower.
-Exact polynomial solving works only for equations reducible to quartics. The programming
-language is minimal, with few data structures beyond vectors and matrices, so libraries
-that extend it with substantial new mathematics are impractical. If you need that, you
-should probably turn to SymPy (or Mathematica) directly. Within its chosen scope, however,
-Rederive strives to be small and dependable. That trade-off defined the original: a system
-simple but powerful enough to be useful, especially in the classroom.
+The programming language is minimal, with few data structures beyond vectors and
+matrices, so libraries that extend it with substantial new mathematics are impractical.
+If you need that, you should probably turn to SymPy (or Mathematica) directly. Within
+its chosen scope, however, Rederive strives to be small and dependable. That trade-off
+defined the original: a system simple but powerful enough to be useful, especially in
+the classroom.
 
 ## Departures from Derive
 
