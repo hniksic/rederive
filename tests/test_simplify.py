@@ -3367,6 +3367,11 @@ def test_logarithms_expose_the_same_modulus_and_phase(text, equivalent):
     assert simp(answer) == answer
 
 
+def test_a_phase_and_its_complement_agree_off_the_real_axis():
+    assert simp("ATAN(y,x) - (pi*SIGN(y)/2 - ATAN(x/y))") == "0"
+    assert simp("SUBST(ATAN(y,x), [x,y], [-1,0])") == "pi"
+
+
 def test_a_positive_scale_multiplies_the_whole_squared_modulus():
     answer = simp("LN(2*(x+#i*y))")
     assert answer == "LN(4*(x^2 + y^2))/2 + #i*ATAN(y, x)"

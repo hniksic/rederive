@@ -1141,8 +1141,31 @@ _ARCTANGENT_MULTIPLE = 12
 _ARCTANGENT_BITS = 4096
 
 
+def _complementary_phase(expression: sp.Add) -> sp.Basic:
+    """Measure a real phase from the imaginary axis where x/y is defined.
+
+    Only combine an existing pair. Introducing x/y into ATAN(y, x) would
+    lose the value on the real axis. If y canceled out of x/y, the sum
+    itself can be defined at y = 0 and the identity need not hold there.
+    """
+    terms = expression.as_coefficients_dict()
+    for phase, weight in terms.items():
+        if not isinstance(phase, sp.atan2):
+            continue
+        y, x = phase.args
+        if not (real_where_defined(x) and real_where_defined(y)) or y.is_zero:
+            continue
+        ratio = x / y
+        if sp.fraction(ratio)[1] not in (y, -y):
+            continue
+        sign, arc = sp.atan(ratio).as_coeff_Mul()
+        if isinstance(arc, sp.atan) and terms.get(arc) == sign * weight:
+            return expression + weight * (sp.pi * sp.sign(y) / 2 - phase - sign * arc)
+    return expression
+
+
 def arc_tangent_sum(expression: sp.Add) -> sp.Basic:
-    """This sum with its arctangents of rationals combined.
+    """Combine a phase with its complement and arctangents of rationals.
 
     `ATAN(p/q)` with `q > 0` is the argument of the Gaussian integer `q + p*#i`, so an
     integer combination of them is the argument of a product of such integers, up to
@@ -1158,6 +1181,10 @@ def arc_tangent_sum(expression: sp.Add) -> sp.Basic:
     Terms are grouped by their non-rational coefficient, so this works in degree mode
     (where each arc has a factor of `180/pi`) and for `y*ATAN(1/2) + y*ATAN(1/3)`.
     """
+    if expression.has(sp.atan2):
+        expression = _complementary_phase(expression)
+        if not expression.is_Add:
+            return expression
     groups: dict[sp.Basic, list[tuple[sp.Rational, sp.Rational]]] = {}
     rest = []
     for term in expression.args:

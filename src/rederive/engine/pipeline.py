@@ -4456,6 +4456,22 @@ def _limit_at_both_infinities(head: sp.Limit) -> sp.Basic:
     return head
 
 
+def _additive_phase(expression: sp.Basic, phase: sp.Basic, variable: sp.Basic) -> bool:
+    """Can the finite limit of this phase be taken separately?
+
+    Sums and constant multiples preserve a vanishing error. In a quotient
+    such as (ATAN(y, -1) + pi)/y the error can determine the entire limit.
+    """
+    if expression == phase or not expression.has(phase):
+        return True
+    if expression.is_Add:
+        return all(_additive_phase(term, phase, variable) for term in expression.args)
+    if expression.is_Mul:
+        varying = [factor for factor in expression.args if factor.has(variable)]
+        return len(varying) == 1 and _additive_phase(varying[0], phase, variable)
+    return False
+
+
 # SymPy issue, still in 1.15.0rc3: the left limits of arg(-1 + I*y) and
 # atan2(sin(y), -1) at zero are pi instead of -pi.
 def _limit_at_cut(head: sp.Limit, context: Context | None) -> sp.Basic | None:
@@ -4467,11 +4483,12 @@ def _limit_at_cut(head: sp.Limit, context: Context | None) -> sp.Basic | None:
     to +/-pi/2 there, even when x is a nonnegative parameter such as a^2.
 
     Inside a larger expression keep the whole angle for cancellations. At a
-    negative abscissa, follow each side on its own continuous branch. When the
-    abscissa may vanish, measure from the imaginary axis off the endpoint.
+    negative abscissa, follow each side on its own continuous branch. A phase
+    with a fixed abscissa can also contribute its limit as an additive term.
     """
     expression, variable, point, direction = head.args
     right, left = {}, {}
+    conditional = False
     for phase, x, y in phases_at_cut(expression, {variable: point}):
         if not (real_where_defined(x) and real_where_defined(y)):
             return head
@@ -4494,14 +4511,16 @@ def _limit_at_cut(head: sp.Limit, context: Context | None) -> sp.Basic | None:
         sign = positivity.sign(coefficient)
         if not sign or not (order.is_Integer and order.is_positive):
             return head
-        if phase == expression and not x.has(variable):
-            angle = sign * sp.pi
-            if order.is_odd:
-                if str(direction) == "+-":
-                    angle = PlusMinus(sp.pi)
-                elif str(direction) == "-":
-                    angle = -angle
-            return sp.Piecewise((0, x > 0), (angle, x < 0), (angle / 2, True))
+        if not x.has(variable) and _additive_phase(expression, phase, variable):
+            # SIGN(0) is ±1 on the worksheet. A vertical approach gives
+            # exactly pi/2 from above. Keep the direction outside the
+            # cases so the phases of conjugates can cancel.
+            angle = sp.Piecewise((0, x > 0), (sp.pi, x < 0), (sp.pi / 2, True))
+            right[phase] = sign * angle
+            left[phase] = -right[phase] if order.is_odd else right[phase]
+            if order.is_odd and positivity.sign(x) is None:
+                conditional = True
+            continue
         # Near a strictly negative abscissa, measure from the negative axis.
         # This leaves a continuous ratio even when the ordinate vanishes.
         if entire(x, x.free_symbols) and positivity.negative(x.subs(variable, point)):
@@ -4527,7 +4546,9 @@ def _limit_at_cut(head: sp.Limit, context: Context | None) -> sp.Basic | None:
         return bounded(answer, sp.signsimp)
 
     if str(direction) == "+-" and right != left:
-        return _joined_limits(head, along("+"), along("-"))
+        answer = _joined_limits(head, along("+"), along("-"))
+        # A jump for negative x need not rule out a limit for positive x.
+        return head if conditional and answer is sp.nan else answer
     answer = along(str(direction))
     return head if answer.has(sp.Limit) else answer
 

@@ -1332,8 +1332,8 @@ def test_a_two_sided_limit_whose_sides_disagree_is_plus_or_minus():
         ("LIM(ATAN(y, -1), y, 0)", "±pi"),
         ("LIM(IM(LN(-1 - #i*y^2)), y, 0)", "-pi"),
         ("LIM(ATAN(SIN(y), -1), y, pi, 1)", "-pi"),
-        ("LIM(PHASE(x + #i*y), y, 0, -1)", "IF(x > 0, 0, IF(x < 0, -pi, -pi/2))"),
-        ("LIM(ATAN(y, x^2), y, 0, -1)", "IF(x^2 > 0, 0, -pi/2)"),
+        ("LIM(PHASE(x + #i*y), y, 0, -1)", "-IF(x > 0, 0, IF(x < 0, pi, pi/2))"),
+        ("LIM(ATAN(y, x^2), y, 0, -1)", "-IF(x^2 > 0, 0, pi/2)"),
         ("LIM((ATAN(y, -1) + pi)/y, y, 0, -1)", "-1"),
         ("LIM(ATAN(a*y, -1), y, 0, -1)", "LIM(ATAN(a*y, -1), y, 0, -1)"),
     ],
@@ -1343,6 +1343,20 @@ def test_phase_at_the_branch_cut(text, expected):
     """The phase on the negative axis is pi, but a path below it approaches -pi,
     even when it touches the axis without crossing it."""
     assert simp(text) == expected
+
+
+def test_logarithm_approaching_the_real_axis():
+    angle = "IF(x > 0, 0, IF(x < 0, pi, pi/2))"
+    assert simp("LIM(LN(x+#i*y), y, 0, 1)") == f"LN(ABS(x)) + #i*{angle}"
+    assert simp("LIM(2*LN(x+#i*y)+z+SIN(y), y, 0, -1)") == (
+        f"2*LN(ABS(x)) + z - 2*#i*{angle}"
+    )
+    assert simp("SUBST(LIM(PHASE(x+#i*y), y, 0, -1), x, 0)") == "-pi/2"
+    # The existence of a two-sided limit depends on x unless the jumps cancel.
+    assert simp("LIM(LN(x+#i*y), y, 0)") == (
+        "LIM(LN(x^2 + y^2)/2 + #i*ATAN(y, x), y, 0)"
+    )
+    assert simp("LIM(LN(x+#i*y)+LN(x-#i*y), y, 0)") == "2*LN(ABS(x))"
 
 
 def test_a_bounded_limit_that_never_settles_is_the_range_it_keeps_to():
